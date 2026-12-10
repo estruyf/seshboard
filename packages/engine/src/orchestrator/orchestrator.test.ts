@@ -815,6 +815,37 @@ describe('Orchestrator: a session that asks to start one on another computer', (
     expect(outbox.pending('c1')).toHaveLength(1);
   });
 
+  it('sends your @ message to a companion’s chat there now, and brings back its reply when that turn ends (#424)', async () => {
+    const { computers, calls, localProject, outbox, go } = flaky();
+    // It goes the agents' way, so this computer's Outgoing level for mystic must be Message.
+    const { orchestrator } = setup({ computers, localProject, outbox, agentsOut: () => ({ ...READ, level: 'message' }) });
+    await orchestrator.remoteListed('c1', [{ id: 'nova-chat', status: 'idle' }]);
+    const { ended } = await orchestrator.askThere('plain', 'remote:c1:nova-chat', 'Is the build green?', 60_000);
+    expect(calls.at(-1)).toEqual({ computerId: 'c1', method: 'session.message', params: { sessionId: 'nova-chat', text: 'Is the build green?', agent: { sessionId: 'plain', title: 'A session' } } });
+    await orchestrator.remoteListed('c1', [{ id: 'nova-chat', status: 'working' }]);
+    await orchestrator.remoteListed('c1', [{ id: 'nova-chat', status: 'unread' }]);
+    expect(await ended).toEqual({ end: 'finished', reply: 'myapp://auth/callback' });
+    // Away: it never waits in the outbox, it says so at once.
+    go(false);
+    await expect(orchestrator.askThere('plain', 'remote:c1:nova-chat', 'And now?', 60_000)).rejects.toThrow('mystic is not connected now');
+    expect(outbox.pending('c1')).toEqual([]);
+  });
+
+  it('throws what that computer said when it refuses your @ message, and times out without an answer (#424)', async () => {
+    const refusing = flaky('session.message');
+    const { orchestrator } = setup({ computers: refusing.computers, localProject: refusing.localProject, agentsOut: () => ({ ...READ, level: 'message' }) });
+    await expect(orchestrator.askThere('plain', 'remote:c1:nova-chat', 'go', 60_000)).rejects.toThrow('UNAVAILABLE');
+    const quiet = flaky();
+    const second = setup({ computers: quiet.computers, localProject: quiet.localProject, agentsOut: () => ({ ...READ, level: 'message' }) });
+    const { ended } = await second.orchestrator.askThere('plain', 'remote:c1:nova-chat', 'go', 5);
+    expect(await ended).toEqual({ end: 'timeout', reply: null });
+    // Below Message out from here: refused before anything goes.
+    const low = flaky();
+    const third = setup({ computers: low.computers, localProject: low.localProject, agentsOut: () => READ });
+    await expect(third.orchestrator.askThere('plain', 'remote:c1:nova-chat', 'go', 60_000)).rejects.toThrow(/may not message sessions on mystic/);
+    expect(low.calls.map((c) => c.method)).not.toContain('session.message');
+  });
+
   it('tells the sender when the computer refuses a message that waited (#419)', async () => {
     const { computers, localProject, outbox, go } = flaky('session.message');
     const { orchestrator, sent } = setup({ computers, localProject, outbox, agentsOut: () => ({ ...READ, level: 'message' }) });

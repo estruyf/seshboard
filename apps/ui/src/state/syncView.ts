@@ -171,9 +171,12 @@ export function sizeText(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/** Seshboard's preferences that mean the same on every device: not a pause of notifications, not internal counters. */
-const LOCAL_PREFERENCES = new Set(['notificationsPausedUntil', 'fileLinkClickRevision', 'updateChannel']);
-/** A companion's place on the left rail (`@id`): companions live on one device, so their places don't sync. */
+/**
+ * Seshboard's preferences that mean the same on every device: not a pause of notifications, not internal counters, not
+ * the other computers' companions pinned to this device's rail (a computer is paired with this device, not the others).
+ */
+const LOCAL_PREFERENCES = new Set(['notificationsPausedUntil', 'fileLinkClickRevision', 'updateChannel', 'navRailRemoteCompanions']);
+/** A companion's place on the left rail (`@id`, `@computerId:companionId` for another computer's): companions live on one device, so their places don't sync. */
 const isCompanionSlot = (slot: unknown) => typeof slot === 'string' && slot.startsWith('@');
 export function syncedPreferences(prefs: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(

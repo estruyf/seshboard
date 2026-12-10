@@ -54,16 +54,40 @@ describe('jobTags', () => {
     expect(jobTags(items, started)).toEqual(['job-a', 'job-a', null, null]);
   });
 
-  it('leaves the text of a turn that touches several jobs untagged', () => {
+  it('leaves the text of a turn that touches several jobs untagged, and gives each call its own job', () => {
     const items = [update('u1', 'job-a'), tool('t1', 'mcp__seshboard__message_session', { session_id: 'job-b', text: 'Wait for A' }, 'Sent.'), text('a1')];
-    expect(jobTags(items, started)).toEqual(['job-a', null, null]);
+    expect(jobTags(items, started)).toEqual(['job-a', 'job-b', null]);
     const starting = [update('u1', 'job-a'), startCall('t1', 'job-b'), text('a1')];
     expect(jobTags(starting, started)).toEqual(['job-a', 'job-b', null]);
   });
 
-  it('keeps the job through a turn that only reads that session', () => {
+  it('keeps the job through a turn that only reads that session, the call with it', () => {
     const items = [update('u1', 'job-a'), tool('t1', 'mcp__seshboard__read_session', { session_id: 'job-a' }, '…'), text('a1')];
-    expect(jobTags(items, started)).toEqual(['job-a', null, 'job-a']);
+    expect(jobTags(items, started)).toEqual(['job-a', 'job-a', 'job-a']);
+  });
+
+  it('puts a message_session call on a job, and the reply after it, with the job (Nova, 10 December)', () => {
+    // A Session update, message_session with wait, then the companion's summary to the user.
+    const items = [update('u1', 'job-a'), tool('t1', 'mcp__seshboard__message_session', { session: 'job-a', text: 'Reply in short', wait: true }, '"Fix" finished its turn.'), text('a1', 'Editing a schedule now saves it.')];
+    expect(jobTags(items, started)).toEqual(['job-a', 'job-a', 'job-a']);
+  });
+
+  it('puts a call on a job in a turn you started with the job, and leaves the reply in the overview', () => {
+    const items = [user('p1', 'Ask A how it goes'), tool('t1', 'mcp__seshboard__message_session', { session: 'job-a', text: 'How is it going?' }, 'Sent.'), text('a1', 'Asked.')];
+    expect(jobTags(items, started)).toEqual([null, 'job-a', null]);
+    // The message to it is in its thread, not where it began.
+    expect(jobStarts(items, jobTags(items, started)).has('job-a')).toBe(false);
+  });
+
+  it('ties a start that waited in the queue to the session Seshboard started for it later', () => {
+    const queued = tool('t1', 'mcp__seshboard__start_session', { title: 'Collapsible Companions section in the sidebar' }, 'The user allowed it. "Collapsible Companions section in the sidebar" waits in the queue: You\'re at your focus limit (3 of 3). It starts when a slot frees. Seshboard starts it by itself in Seshboard. Do not start it again.');
+    const items = [user('p1', 'make the companions section also collapsable'), { ...queued, at: 1_000 } as DisplayItem, text('a1', 'I queued it.'), update('u1', 'job-q')];
+    const jobs = [...started, { sessionId: 'job-old', title: 'Collapsible Companions section in the sidebar', startedAt: -600_000 }, { sessionId: 'job-q', title: 'Collapsible Companions section in the sidebar', startedAt: 3_000 }];
+    const tags = jobTags(items, jobs);
+    expect(tags).toEqual([null, 'job-q', null, 'job-q']);
+    expect(jobStarts(items, tags)).toEqual(new Map([['job-q', 'p1']]));
+    // Not started yet: no job.
+    expect(jobTags(items, started)[1]).toBeNull();
   });
 
   it('tags a message a started session sent', () => {

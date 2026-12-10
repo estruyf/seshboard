@@ -1421,4 +1421,77 @@ export const migrations: readonly string[] = [
   `
   ALTER TABLE agent_access ADD COLUMN relay_approvals INTEGER NOT NULL DEFAULT 0;
   `,
+  // v94: an ask to a companion on another paired computer (#424, `@Innie@involv-elio …` in a session): that computer's
+  // id and name, null for one here. Kept with the rest of `companion_asks`.
+  `
+  ALTER TABLE companion_asks ADD COLUMN computer_id TEXT;
+  ALTER TABLE companion_asks ADD COLUMN computer_name TEXT;
+  `,
+  // v95: the folders a companion reaches besides its projects, under its reach 'folders' (Its projects and these
+  // folders), as a JSON array of full paths. Its reach column takes the new value; existing rows keep theirs and get
+  // no folders. Your choice: kept with the rest of `companions`.
+  `
+  ALTER TABLE companions ADD COLUMN folders_json TEXT NOT NULL DEFAULT '[]';
+  `,
+  // v96: each job a companion started gets a lane colour when it starts (#424, board 14): the first one no other live
+  // job of that companion uses. Null for rows from before, which get one when they are read. Kept with the row.
+  `
+  ALTER TABLE companion_sessions ADD COLUMN lane INTEGER;
+  `,
+  // v97: what you have seen of each job a companion started (#424, board 14): the time of the newest item you saw in it,
+  // shared by every window and the phone (NEW, the echoes, "Since you looked"). Your state: kept when rebuilding.
+  `
+  CREATE TABLE companion_seen (
+    companion_id TEXT NOT NULL,
+    job_id       TEXT NOT NULL,
+    seen_at      INTEGER NOT NULL,
+    PRIMARY KEY (companion_id, job_id)
+  );
+  `,
+  // v98: the folder a session moved to (`SessionFolders`): its own was removed (an agent removed its worktree), or its
+  // agent moved it with switch_folder. Claude Code records only the folder it started in. Nothing else has it: kept.
+  `
+  CREATE TABLE session_folders (
+    session_id TEXT PRIMARY KEY,
+    cwd        TEXT NOT NULL,
+    moved_from TEXT,
+    moved_at   INTEGER NOT NULL
+  );
+  `,
+  // v99: a job a companion started turns unread when its turn ends again (To review), where before it never did. The
+  // jobs from before count as read now, so they don't all come back to review at once. Kept in `session_flags`.
+  `
+  INSERT INTO session_flags (id, viewed_at)
+    SELECT DISTINCT session_id, CAST(strftime('%s', 'now') AS INTEGER) * 1000 FROM companion_sessions WHERE kind != 'own'
+    ON CONFLICT (id) DO UPDATE SET viewed_at = MAX(COALESCE(session_flags.viewed_at, 0), excluded.viewed_at);
+  `,
+  // v100: "Merged #123" on a Done row shows only while the merge's own move to Done still stands. `done_pr` stays the
+  // "merge handled" marker; `merged_at` is the `archived_at` the merge set. Sessions in Done from a merge keep their label.
+  `
+  ALTER TABLE session_flags ADD COLUMN merged_at INTEGER;
+  UPDATE session_flags SET merged_at = archived_at WHERE done_pr IS NOT NULL AND archived_at IS NOT NULL;
+  `,
+  // v101: a run row started from New session goes to Done when its pull request merges, once, like a session
+  // (`session_flags.done_pr` and `merged_at` v100): the merge handled, and the `archived_at` the merge set.
+  `
+  ALTER TABLE pipeline_runs ADD COLUMN done_pr INTEGER;
+  ALTER TABLE pipeline_runs ADD COLUMN merged_at INTEGER;
+  `,
+  // v102: when an event's start failed (`failed_at`), for the failed count of a trigger's cost and outcome over a window
+  // (#408). Null for events from before and for those that never failed. Kept with the rest of `trigger_events`.
+  `
+  ALTER TABLE trigger_events ADD COLUMN failed_at INTEGER;
+  `,
+  // v103: a trigger's Watch only (#408): a dry run that records what it would start as `watched` events and starts
+  // nothing. Existing triggers run for real. Your choice: kept with the rest of `triggers`.
+  `
+  ALTER TABLE triggers ADD COLUMN watch_only INTEGER NOT NULL DEFAULT 0;
+  `,
+  // v104: where a companion's job started (#424, board 16): the message in its chat that began the turn it was started
+  // in (its uuid), and that message's first line, for "Started by Nova from your message" on the phone. Null for jobs
+  // from before, and for a job a session's report or the companion's own look started. Kept with `companion_sessions`.
+  `
+  ALTER TABLE companion_sessions ADD COLUMN started_from_key TEXT;
+  ALTER TABLE companion_sessions ADD COLUMN started_from_excerpt TEXT;
+  `,
 ];

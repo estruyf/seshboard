@@ -70,6 +70,27 @@ export function matchProject(projects: readonly RemoteProject[], local: LocalPro
   return byName ? { project: byName, by: 'name' } : null;
 }
 
+/**
+ * `matchProject`, plus renamed repositories: a checkout made before GitHub renamed its repository still points at the
+ * old name, which GitHub redirects. Without a match by repository, the project there with this project's name whose
+ * repository differs has both names looked up (`currentName`: the repository's name now on GitHub, or null when it
+ * can't tell) and matches when they are the same repository. Only same-named projects are looked up, so a normal match
+ * asks GitHub nothing.
+ */
+export async function matchProjectFollowingRenames(projects: readonly RemoteProject[], local: LocalProject, currentName: (repo: string) => Promise<string | null>): Promise<{ project: RemoteProject; by: 'repo' | 'name' } | null> {
+  const direct = matchProject(projects, local);
+  if (direct || !local.repos.length) return direct;
+  const name = squash(local.name);
+  const candidates = projects.filter((p) => p.repo && squash(p.name) === name);
+  if (!candidates.length) return null;
+  const here = new Set((await Promise.all(local.repos.map((repo) => currentName(repo)))).filter((repo): repo is string => repo !== null));
+  for (const project of candidates) {
+    const there = await currentName(project.repo!.toLowerCase());
+    if (there && here.has(there)) return { project, by: 'repo' };
+  }
+  return null;
+}
+
 /** `projects.list` from another computer, whose answer is checked here: it comes unchecked. */
 export function readProjects(result: unknown): RemoteProject[] {
   const parsed = z.object({ projects: z.array(RemoteProject) }).safeParse(result);

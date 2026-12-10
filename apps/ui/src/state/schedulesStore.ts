@@ -6,6 +6,7 @@ import { useEngineConnection } from '../engine/useEngine.ts';
 import { useProjects } from './projectsStore.ts';
 import { useSessions } from './sessionsStore.ts';
 import { toast } from './toastStore.ts';
+import { editSavedMessage } from './scheduleEdit.ts';
 import { skippedToast } from './upcoming.ts';
 import { SWITCH_ON } from './triggerSwitches.ts';
 
@@ -85,6 +86,17 @@ export function scheduledMessage(schedule: Schedule, now = Date.now()): string {
 export async function saveSchedule(schedule: ScheduleSave): Promise<Schedule> {
   const { schedule: saved } = await clientNow().call('schedules.save', { schedule });
   toast(scheduledMessage(saved), { data: { 'data-schedule-saved-toast': true } });
+  return saved;
+}
+
+/**
+ * New session's Save on an open schedule: the changes, with a short toast, and nothing started. `runNow` (Save and run
+ * now) then runs it, by the same rules as Run now.
+ */
+export async function saveEditedSchedule(schedule: ScheduleSave, { runNow = false } = {}): Promise<Schedule> {
+  const { schedule: saved } = await clientNow().call('schedules.save', { schedule });
+  if (runNow) await runScheduleNow(saved);
+  else toast(editSavedMessage(saved), { data: { 'data-schedule-saved-toast': true } });
   return saved;
 }
 

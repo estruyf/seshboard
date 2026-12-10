@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ALWAYS_ASK, AUTONOMY_PRESETS, moveRailPin, parseCompanionAddress, pinToRail, presetChanges, autonomyPresetOf, presetTools, railPinCount, railPinned, resolveRule, ruleChoicesFor, ruleLine, unpinFromRail, type AutonomyPreset, type CompanionRule, type RuleTool } from './companions.ts';
+import { ALWAYS_ASK, AUTONOMY_PRESETS, companionMention, companionMessageFrom, computerSlug, moveRailPin, parseCompanionAddress, pinToRail, presetChanges, autonomyPresetOf, presetTools, railPinCount, railPinned, resolveRule, ruleChoicesFor, ruleLine, unpinFromRail, type AutonomyPreset, type CompanionRule, type RuleTool } from './companions.ts';
 
 const rule = (over: Partial<CompanionRule>): CompanionRule => ({ companionId: 'c1', projectRoot: null, tool: 'start_session', choice: 'allow', lastAppliedAt: null, ...over });
 
@@ -29,6 +29,47 @@ describe('companion rules', () => {
   it('reads an address at the start of a message only', () => {
     expect(parseCompanionAddress('@Nova: go', [{ name: 'Nova' }])?.text).toBe('go');
     expect(parseCompanionAddress('go @Nova', [{ name: 'Nova' }])).toBeNull();
+  });
+
+  describe('a companion on another computer (@Nova@involv-elio)', () => {
+    const here = { name: 'Nova', computer: null, key: 'here' };
+    const there = { name: 'Nova', computer: 'involv-elio', key: 'there' };
+    const innie = { name: 'Innie', computer: 'involv-elio', key: 'innie' };
+    const mac = { name: 'Innie', computer: "Elio's iMac", key: 'mac' };
+
+    it('keeps the plain @Nova for the one here, as before', () => {
+      expect(parseCompanionAddress('@Nova check the build', [here, there])).toMatchObject({ companion: { key: 'here' }, text: 'check the build' });
+      expect(parseCompanionAddress('@nova, go', [here])?.text).toBe('go');
+      expect(parseCompanionAddress('@Nova', [here, there])).toBeNull();
+      expect(parseCompanionAddress('@Juno hi', [here, there])).toBeNull();
+    });
+
+    it('reads the remote form without regard to case, and tells twins apart', () => {
+      expect(parseCompanionAddress('@Nova@involv-elio check the build', [here, there])).toMatchObject({ companion: { key: 'there' }, text: 'check the build' });
+      expect(parseCompanionAddress('@NOVA@Involv-Elio: go', [here, there])).toMatchObject({ companion: { key: 'there' }, text: 'go' });
+      expect(parseCompanionAddress('@Nova@elsewhere go', [here, there])).toBeNull();
+      expect(parseCompanionAddress('@Nova@involv-elio', [here, there])).toBeNull();
+    });
+
+    it('takes a plain name for the one other computer’s companion of that name, never a guess between two', () => {
+      expect(parseCompanionAddress('@Innie hand this over', [here, innie])).toMatchObject({ companion: { key: 'innie' } });
+      expect(parseCompanionAddress('@Innie hand this over', [here, innie, mac])).toBeNull();
+      expect(parseCompanionAddress("@Innie@Elio's-iMac go", [innie, mac])).toMatchObject({ companion: { key: 'mac' } });
+    });
+
+    it('writes the mention with a computer name that has spaces as one word', () => {
+      expect(computerSlug("Elio's iMac")).toBe("Elio's-iMac");
+      expect(companionMention('Innie', "Elio's iMac")).toBe("@Innie@Elio's-iMac");
+      expect(companionMention('Nova')).toBe('@Nova');
+      const mention = companionMention(mac.name, mac.computer);
+      expect(parseCompanionAddress(`${mention} go`, [innie, mac])).toMatchObject({ companion: { key: 'mac' } });
+    });
+  });
+
+  it('notes where a message to another computer’s companion came from, and how to read more of it', () => {
+    expect(companionMessageFrom('go', { title: 'Fix  login' })).toBe('go\n\n(Sent from the session "Fix login". Its brief is below. To read more of it, use read_session.)');
+    expect(companionMessageFrom('go', { title: 'Fix login', sessionId: 's-1' }, { computer: 'mystic', readable: true })).toBe('go\n\n(Sent from the session "Fix login" on mystic. Its brief is below. To read more of it, use read_session with session "s-1" and computer "mystic".)');
+    expect(companionMessageFrom('go', { title: 'Fix login', sessionId: 's-1' }, { computer: 'mystic', readable: false })).toContain('doesn’t let agents on your computer read its sessions');
   });
 });
 

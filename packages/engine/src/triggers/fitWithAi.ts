@@ -439,7 +439,7 @@ export interface FitDeps {
  * Fit with AI: asks the helper on `profileId` and `model`, records its tokens (also for an answer that can't be used:
  * they were spent), and checks the answer. Throws `FitError` with a message for people when there is no usable answer.
  */
-export async function fitTrigger(deps: FitDeps, input: FitInput, pick: { profileId: string; model: string }): Promise<FitResult & { inputTokens: number; outputTokens: number }> {
+export async function fitTrigger(deps: FitDeps, input: FitInput, pick: { profileId: string; model: string | null }): Promise<FitResult & { inputTokens: number; outputTokens: number }> {
   if (deps.stub) return { ...(await checkFitAnswer(stubFitAnswer(input), input)), inputTokens: 0, outputTokens: 0 };
   let result: AskResult;
   try {

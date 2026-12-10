@@ -93,6 +93,7 @@ It uses the Claude Code you already have installed, with your login, settings, c
 - **Home** (⌘⇧H, or **Home** on the rail) shows what needs you, what is working, and your projects. **Upcoming** (⌘⇧Y) shows your queue, the scheduled runs of the next 7 days and every schedule, across projects. **Close a session** with the × in its header to go back to Home. A session that is working keeps running; pick it in the sidebar to open it again.
 - **Tools** (below the message box): the session's MCP servers, with their status and tools (turn them on or off, or reconnect, while the session runs in Seshboard), plus its skills, commands, agents and plugins.
 - A built-in terminal per session: ⌘J (or **Terminal** in the header) opens a shell in the session's folder. Outside a session, ⌘J opens a terminal too: in the project's folder on its page, otherwise in your home folder. **⋯ → Open in → Claude Code** opens the session in the full Claude Code terminal interface.
+- When a session's folder is removed (an agent removed its own worktree), the session moves to the repository's main checkout, or the nearest folder that is still there, and says so. Claude Code starts again there once its turn is over, and the terminal and run buttons follow. Seshboard never makes the removed folder again.
 - **Project actions**: one-click buttons for things like *Commit*, *Test* or *Publish*, running a command or sending Claude a prompt. See [Project actions](docs/project-actions.md).
 - **Open in** your editor, terminal or Finder (⌘O), or on GitHub. Click a file path in the conversation to show it in Finder, or ⇧-click to open it in your editor at that line.
 - **Continue in VS Code** (under **⋯** in the session header): stops the session in Seshboard and opens it in Claude Code's VS Code extension, in the window for its folder.
@@ -368,8 +369,9 @@ On Windows and Linux, ⌘ is Ctrl, ⌥ is Alt and ⇧ is Shift, and the app show
 | ⇧⇥ | Previous blank (in a saved prompt; Backspace in an empty blank takes it out of the prompt) |
 | ↑ or ↓ | Bring back an earlier message (at the start of your text; Esc goes back to what you were typing) |
 | ⌥↑ or ⌥↓ | Highlight a message to reply to (in a companion's chat, with the message box empty; Esc takes the highlight off) |
-| R | Reply to the highlighted message (in a companion's chat, with a message highlighted and the message box empty; The reply quotes it. Esc or × cancels the reply) |
-| ⌘⌥J | Find a job to filter the chat by (in a companion's chat, outside its view; Opens Jobs ▾ with its search. ⌘J is the terminal) |
+| R | Reply to the highlighted message (in a companion's chat, with a message highlighted and the message box empty, or a job's card focused; The reply quotes it. Esc or × cancels the reply) |
+| ⌘⇧↩ | Send to the other target once (in a job's thread in a companion's chat; To the companion when the switch says The session, and the other way round. The switch stays as it is) |
+| ⌘⌥J | Find a job to filter the chat by (in a companion's chat; Opens Jobs ▾ with its search. ⌘J is the terminal) |
 
 **Permissions and questions**
 

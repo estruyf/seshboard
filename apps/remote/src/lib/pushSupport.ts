@@ -73,13 +73,15 @@ export interface PushPrefs {
   on: boolean;
   needsYou: boolean;
   finished: boolean;
+  /** A session's Remind me later coming back. */
+  reminders: boolean;
   /** The moments that come only while nobody uses the computer that sends them (keyboard or mouse for 5 minutes, locked or asleep). */
-  onlyWhenAway: { needsYou: boolean; finished: boolean };
+  onlyWhenAway: { needsYou: boolean; finished: boolean; reminders: boolean };
   /** Companions (#424) whose pushes this phone doesn't want, by their key in the list (`<computer>:<id>`). */
   mutedCompanions: string[];
 }
 
-export const DEFAULT_PREFS: PushPrefs = { on: false, needsYou: true, finished: true, onlyWhenAway: { needsYou: true, finished: true }, mutedCompanions: [] };
+export const DEFAULT_PREFS: PushPrefs = { on: false, needsYou: true, finished: true, reminders: true, onlyWhenAway: { needsYou: true, finished: true, reminders: true }, mutedCompanions: [] };
 
 export function parsePrefs(raw: string | null): PushPrefs {
   try {
@@ -88,7 +90,12 @@ export function parsePrefs(raw: string | null): PushPrefs {
     // Saved before the away choice: away is the default, since a phone that pings while you sit at the computer is noise.
     const away = value.onlyWhenAway && typeof value.onlyWhenAway === 'object' ? value.onlyWhenAway : {};
     const muted = Array.isArray(value.mutedCompanions) ? value.mutedCompanions.filter((k): k is string => typeof k === 'string').slice(0, 200) : [];
-    return { on: value.on === true, needsYou: value.needsYou !== false, finished: value.finished !== false, onlyWhenAway: { needsYou: away.needsYou !== false, finished: away.finished !== false }, mutedCompanions: muted };
+    const finished = value.finished !== false;
+    const finishedAway = away.finished !== false;
+    // Saved before reminders had their own choice: they came with Finished, so they start as Finished is.
+    const reminders = typeof value.reminders === 'boolean' ? value.reminders : finished;
+    const remindersAway = typeof away.reminders === 'boolean' ? away.reminders : finishedAway;
+    return { on: value.on === true, needsYou: value.needsYou !== false, finished, reminders, onlyWhenAway: { needsYou: away.needsYou !== false, finished: finishedAway, reminders: remindersAway }, mutedCompanions: muted };
   } catch {
     return DEFAULT_PREFS;
   }
@@ -96,7 +103,13 @@ export function parsePrefs(raw: string | null): PushPrefs {
 
 /** A moment's choice in Settings: always, only while you're away from the computer, or never. */
 export type MomentMode = 'always' | 'away' | 'off';
-export type Moment = 'needsYou' | 'finished';
+export type Moment = 'needsYou' | 'finished' | 'reminders';
+
+/** Every moment, in the order the rows show. */
+export const MOMENT_KEYS: readonly Moment[] = ['needsYou', 'finished', 'reminders'];
+
+/** Whether any moment is on: with none, the computers forget this device's subscription. */
+export const anyMoment = (prefs: Pick<PushPrefs, Moment>): boolean => MOMENT_KEYS.some((moment) => prefs[moment]);
 
 export function momentMode(prefs: PushPrefs, moment: Moment): MomentMode {
   if (!prefs.on || !prefs[moment]) return 'off';

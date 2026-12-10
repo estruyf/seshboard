@@ -7,6 +7,8 @@ import {
   capMode,
   ORCHESTRATOR_TOKEN_ENV,
   COMPANION_GREETING,
+  companionMessageFrom,
+  type AgentLevel,
   COMPANIONS_FOLDER,
   writeStub,
   agentName,
@@ -131,7 +133,7 @@ import { readWorkflowRuns } from './claude/workflowFiles.ts';
 import { createProjectResolver } from './claude/projectResolver.ts';
 import { sdkSessionSource, type SessionSource } from './claude/sessionSource.ts';
 import { TranscriptCache } from './claude/transcriptCache.ts';
-import { findCheckout, githubPage, githubRepo, githubRepos } from './git/remotes.ts';
+import { currentGithubName, findCheckout, githubPage, githubRepo, githubRepos } from './git/remotes.ts';
 import { ChecksWatcher, readCheckLogs, readChecks } from './git/prChecks.ts';
 import { createPullRequest, defaultGh, draftRefusal, firstUsefulLine, ghStatus, parseRemoteUrl, PrFailure, prOf, readPrDraft, runGh } from './git/pullRequest.ts';
 import { githubStarStatus, StarFailure, starSeshboard } from './git/githubStar.ts';
@@ -161,9 +163,11 @@ import { LaterStore } from './later/laterStore.ts';
 import { QueueAutoStarter } from './later/autoStart.ts';
 import { ScheduleStore } from './schedules/scheduleStore.ts';
 import { Scheduler, type RunHold } from './schedules/scheduler.ts';
+import { GhHealthReader } from './triggers/ghHealth.ts';
 import { branchExists, readFitRepo, readRepoInfo } from './triggers/repoInfo.ts';
 import { FIT_SMALL_MODEL, FitError, fitTrigger, readProjectDocs } from './triggers/fitWithAi.ts';
 import { TriggerStore } from './triggers/triggerStore.ts';
+import { triggerOutcome } from './triggers/triggerOutcome.ts';
 import { AutomationSettingsStore } from './triggers/automationSettings.ts';
 import { TriggerWatcher } from './triggers/watcher.ts';
 import { DeletedTriggers, eventsForUndo, eventsFromUndo, lookAgainQueued, lookTargets, offUntilProblem, oncePerItem } from './triggers/engineGlue.ts';
@@ -179,7 +183,7 @@ import { readExport } from './memory/memoryImport.ts';
 import { findSecrets } from './memory/secrets.ts';
 import { PERSONAL_DIR_KEY } from './settings/settingsTransfer.ts';
 import { repoFacts } from './sessions/looseEndsFacts.ts';
-import { mergedMoves } from './sessions/mergedDone.ts';
+import { mergedMoves, runCandidate } from './sessions/mergedDone.ts';
 import { BreakThrough, dueNow } from './sessions/reminders.ts';
 import { isCandidate, type BranchSession, type RepoFacts } from './sessions/looseEnds.ts';
 import { LooseEndsStore, LooseEndsWatcher, type RepoToCheck } from './sessions/looseEndsWatcher.ts';
@@ -195,9 +199,12 @@ import { OrchestratorBridge } from './orchestrator/orchestratorBridge.ts';
 import { OrchestratorStore } from './orchestrator/orchestratorStore.ts';
 import { CompanionStore, companionStarterOf } from './companions/companionStore.ts';
 import { Companions } from './companions/companions.ts';
-import { companionsOn, CompanionsSeen, handOffRefusal, parseCompanionThere, writeCompanionsThere, type PairedComputerLite } from './companions/companionsElsewhere.ts';
+import { companionsOn, CompanionsSeen, forYou, handOffRefusal, parseCompanionThere, readsHere, userHandOffRefusal, writeCompanionsThere, type CompanionsThere, type PairedComputerLite } from './companions/companionsElsewhere.ts';
+import { computerName } from './remote/computerName.ts';
 import { lastTurn } from './catchUp/turn.ts';
 import { createSessionSettingsStore } from './host/sessionSettings.ts';
+import { folderInstead, isFolder, moveNotice, sameRepository } from './host/folderMove.ts';
+import { SessionFolders } from './host/sessionFolders.ts';
 import { UsageMonitor } from './host/usageMonitor.ts';
 import { commandRunMessage, shellName } from './terminals/outputMessage.ts';
 import { readTaskOutput } from './host/taskOutput.ts';
@@ -258,7 +265,7 @@ import { AgentOutbox } from './orchestrator/agentOutbox.ts';
 import { AgentLinks } from './orchestrator/agentLinks.ts';
 import { parseRemoteKey, remoteSessionKey } from './orchestrator/remoteStart.ts';
 import { MESSAGES_PER_HOUR, MESSAGES_WITHOUT_YOU } from './orchestrator/agentWaits.ts';
-import { NO_GLOBAL_MODEL, type GlobalModel } from './remote/remoteView.ts';
+import { NO_GLOBAL_MODEL, projectIdOf, type GlobalModel } from './remote/remoteView.ts';
 import { CloneService, trustNeededError } from './projects/cloneService.ts';
 import { ComputerHub } from './remote/computerHub.ts';
 import { SessionTools } from './sessionTools/sessionTools.ts';
@@ -280,7 +287,7 @@ import { PipelineStore } from './pipelines/pipelineStore.ts';
 import { isRunId, RunStore } from './pipelines/runStore.ts';
 import { PipelineRunner, type StepHold } from './pipelines/runner.ts';
 import { findNamed, runActionsFirst, runCommand } from './pipelines/actionsFirst.ts';
-import { checkoutStamp, commitAndOpen, previewPush } from './pipelines/push.ts';
+import { checkoutStamp, commitAndOpen, nothingToPush, previewPush } from './pipelines/push.ts';
 import pkg from '../package.json' with { type: 'json' };
 import { createSync, SYNC_AFTER_EVENTS, SYNC_AFTER_REQUESTS } from './sync/syncWiring.ts';
 import type { SyncSecretBridge } from './sync/secretVault.ts';
@@ -326,6 +333,8 @@ export interface EngineOptions {
   vibe?: ProviderOptions['vibe'];
   /** How long `worktrees.list` waits for the facts of the worktrees before it answers without them (tests set 0). Defaults to 1.5 seconds. */
   worktreeFactsWaitMs?: number;
+  /** How long Fit with AI's picker waits for a provider's models (tests shorten it). */
+  fitModelsWaitMs?: number;
   /** Start watching ~/.claude immediately. Defaults to true. */
   watchSessions?: boolean;
   /** Claude Code itself. Defaults to the Agent SDK (tests pass a fake). */
@@ -522,7 +531,7 @@ export interface Engine {
    * a turn, `idle` ends it with `outcome`, `closed` takes it away. `needs-you` holds a made-up permission prompt, which
    * goes when the session moves on, or when Allow or Deny answers it (the menu bar's Allow).
    */
-  smokeQueueHost(host: { sessionId: string; cwd: string; state: 'running' | 'needs-you' | 'idle' | 'closed'; outcome?: 'clean' | 'error' | 'stopped'; compacting?: boolean; apiRetry?: ApiRetry | null; fast?: { blocked: string | null; on?: boolean }; suggestion?: string | null }): void;
+  smokeQueueHost(host: { sessionId: string; cwd: string; state: 'running' | 'needs-you' | 'idle' | 'closed'; outcome?: 'clean' | 'error' | 'stopped'; compacting?: boolean; apiRetry?: ApiRetry | null; fast?: { blocked: string | null; on?: boolean }; suggestion?: string | null; /** With needs-you: it asks this question (AskUserQuestion, Yes or No) instead of a command. */ question?: string }): void;
   /**
    * With `stubQueueStarts` only: made-up waits and check-ins for Activity › Waiting (the smoke test's), or null to take
    * exactly those away again. Real ones are left alone.
@@ -614,6 +623,9 @@ export interface Engine {
 
 /** The built-in profile keeps the key used before profiles existed. */
 /** The smoke test's stand-in model that has fast mode (`smokeQueueHost`). */
+/** How long an ask to a companion on another computer waits for its answer before it says none came (`companions.messageThere`). */
+const REMOTE_ASK_WAIT_MS = 60 * 60_000;
+
 const SMOKE_FAST_MODEL: ModelOption = { value: 'smoke-fast', displayName: 'Smoke Fast', description: 'Stand-in', supportsEffort: true, supportsFastMode: true };
 
 const commandCacheKey = ({ profileId, cwd }: { profileId: string; cwd: string }) =>
@@ -627,6 +639,9 @@ const statSafe = (path: string) => {
     return undefined;
   }
 };
+
+/** How long Fit with AI's picker waits for a provider's model list before it lists the profile without one. */
+const FIT_MODELS_WAIT_MS = 5_000;
 
 export function createEngine(options: EngineOptions): Engine {
   const startedAt = Date.now();
@@ -739,8 +754,8 @@ export function createEngine(options: EngineOptions): Engine {
       const { sessionId, asks } = payload as { sessionId: string; asks: CompanionAsk[] };
       remote?.companionAsksChanged(sessionId, asks);
     }
-    // Pipeline runs are part of a phone's list, and what they say is a push.
-    if (name === 'runs.changed' || name === 'runs.removed') remote?.sessionsChanged();
+    // Pipeline runs (and each session's loose ends) are part of a phone's list; what runs say is a push.
+    if (name === 'runs.changed' || name === 'runs.removed' || name === 'sessions.looseEnds') remote?.sessionsChanged();
     // So are the orchestrators: a start, a queued one and a pull request change the overview there.
     if (name === 'orchestrator.changed' || name === 'companions.changed') remote?.sessionsChanged();
     if (name === 'runs.notice') remote?.runNotice((payload as { notice: PipelineNotice }).notice);
@@ -846,6 +861,8 @@ export function createEngine(options: EngineOptions): Engine {
     (cache.db.prepare('SELECT id, cwd FROM owned_sessions WHERE cwd IS NOT NULL').all() as Array<{ id: string; cwd: string }>).map((r) => [r.id, r.cwd]),
   );
   const markStartedIn = cache.db.prepare('UPDATE owned_sessions SET cwd = ? WHERE id = ?');
+  /** Where sessions moved to: their own folder was removed, or their agent moved them (switch_folder). */
+  const sessionFolders = new SessionFolders(cache.db);
   /** What `providers.detect` found, asked once per run (it starts each provider's CLI for a moment); Check again asks again. */
   let detected: Promise<ProviderDetection[]> | null = null;
   const detectProviders = (refresh: boolean) => {
@@ -1420,8 +1437,17 @@ export function createEngine(options: EngineOptions): Engine {
   const awakeForLink = (info: HostInfo) => {
     if (!awake.has(info.sessionId) && info.state !== 'closed' && info.state !== 'error' && !sessionDone(info) && orchestrator.linkedAcross(info.sessionId)) awake.set(info.sessionId, true, info);
   };
-  /** A host as the windows see it: with its Keep awake flag. */
-  const withAwake = (info: HostInfo): HostInfo => (awake.has(info.sessionId) ? { ...info, keepAwake: true } : info);
+  /**
+   * Sessions running a turn a companion sent them (#424: message_session, a relay), not one you or a start began. The
+   * focus limit leaves them out while they work; the mark goes when the turn ends.
+   */
+  const companionTurns = new Set<string>();
+  /** A host as the windows see it: with its Keep awake flag, and whether a companion sent its turn. */
+  const withAwake = (info: HostInfo): HostInfo => {
+    const marked = companionTurns.has(info.sessionId);
+    if (!marked && !awake.has(info.sessionId)) return info;
+    return { ...info, ...(awake.has(info.sessionId) ? { keepAwake: true } : {}), ...(marked ? { companionTurn: true } : {}) };
+  };
   /**
    * What hosts report, the same for Claude Code's (`HostManager`) and other providers' (`ProviderHosts`): the windows,
    * the transcript, catch-up, pipelines, triggers and the queue treat both alike.
@@ -1441,6 +1467,8 @@ export function createEngine(options: EngineOptions): Engine {
       transcripts.running(info.sessionId, info.state === 'running' || info.state === 'starting');
       // A turn that ended, or a session that closed or failed, writes nothing more.
       if (info.state === 'idle' || info.state === 'closed' || info.state === 'error') streamBlocks.delete(info.sessionId);
+      // A companion's turn ends with the turn (`onTurnEnd`), or with the session.
+      if (info.state === 'closed' || info.state === 'error') companionTurns.delete(info.sessionId);
       if (info.state === 'idle') {
         touchGit(info.sessionId);
         transcripts.settled(info.sessionId);
@@ -1487,6 +1515,9 @@ export function createEngine(options: EngineOptions): Engine {
       runner?.answered(sessionId);
     },
     onTurnEnd: (sessionId, outcome) => {
+      companionTurns.delete(sessionId);
+      // The agent may have removed its own folder (git worktree remove): the session goes on in one that is there.
+      void moveIfGone(sessionId).catch((error: Error) => log('warn', `Moving ${sessionId} out of its removed folder failed: ${error.message}`));
       retitle(sessionId);
       autoStarter?.turnEnded(sessionId, outcome);
       triggerWatcher?.turnEnded(sessionId, outcome);
@@ -1750,6 +1781,8 @@ export function createEngine(options: EngineOptions): Engine {
     agentTitle: (id) => companions.ofSession(id)?.name ?? null,
     agentCompanion: (id) => companions.ofSession(id) !== null,
     localProject: async (root) => ({ name: listProjects().find((p) => p.root === root)?.name ?? root.split(/[\\/]/).filter(Boolean).pop() ?? root, repos: await githubRepos(root) }),
+    // A checkout made before its repository was renamed on GitHub still finds it on another computer.
+    currentRepoName: (repo) => currentGithubName(repo),
   });
   let orchestratorBase: McpStdioServer | null = null;
   /** Terminals a tool waits on (run_action): told when the run ends, with its output. */
@@ -1770,7 +1803,17 @@ export function createEngine(options: EngineOptions): Engine {
     for (const hit of search.search(query, 300, [...byId.keys()])) if (!found.includes(hit.sessionId)) found.push(hit.sessionId);
     return found.slice(0, limit).map((id) => ({ id, title: byId.get(id)!.title, updatedAt: byId.get(id)!.updatedAt }));
   };
+  // Triggers settings' usage guard: the 5-hour window or an unscoped weekly one of the account the trigger starts
+  // with, from its plan usage (read at most every 10 minutes; the helper sends `/usage`, which uses no tokens).
+  // The watcher and list_triggers both ask it, so they can't disagree.
+  const usageAbove = async ({ profileId, cwd }: { profileId: string | null; cwd: string }, percent: number): Promise<string | null> => {
+    const id = profileId && profiles.has(profileId) ? profileId : folderProfile(cwd);
+    const read = await planUsage(id, false, 10 * 60_000);
+    const over = read?.usage?.limits.find((l) => (l.kind === 'session' || (l.kind.startsWith('weekly') && l.scope === null)) && l.percent >= percent);
+    return over ? `its ${over.kind === 'session' ? '5-hour' : 'weekly'} limit is at ${Math.round(over.percent)}%` : null;
+  };
   const sessionTools = new SessionTools({
+    usageAbove,
     session: (id) => {
       const summary = sessions.get(id) ?? null;
       // A session started a moment ago has no summary yet (nor the smoke test's stand-ins): its folder, from its host.
@@ -1823,6 +1866,11 @@ export function createEngine(options: EngineOptions): Engine {
         return canvases.open(cwd, id, input);
       },
       projectFor: (sessionId, id) => canvasSessionProjects.get(`${sessionId}\n${id}`) ?? null,
+      openElsewhere: (sessionId) =>
+        [...canvasSessionProjects].flatMap(([key, project]) => {
+          const [session, id] = key.split('\n') as [string, string];
+          return session === sessionId ? [{ id, project }] : [];
+        }),
       useProject: (sessionId, id, project) => void (project ? canvasSessionProjects.set(`${sessionId}\n${id}`, project) : canvasSessionProjects.delete(`${sessionId}\n${id}`)),
       action: (cwd, id, name, input) => canvases.action(cwd, id, name, input),
       log: (cwd, id) => canvases.log(cwd, id),
@@ -1845,6 +1893,9 @@ export function createEngine(options: EngineOptions): Engine {
       orchestrator.child(sessionId, parentId, title);
       return sessionId;
     },
+    moveSession: (sessionId, from, to) => moveSession(sessionId, from, to, 'asked'),
+    isFolder,
+    sameRepository: (a, b) => sameRepository(a, b, homedir()),
     mergedWorktrees: async (root) => {
       if (!resolver.resolve(root).gitDir) return [];
       const listing = await readWorktrees(root, { sessions: sessionPlaces() });
@@ -1935,14 +1986,28 @@ export function createEngine(options: EngineOptions): Engine {
         appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'send', sessionId, text })}\n`);
         return;
       }
-      const sent = await hosts.send({ sessionId, text, attachments, fork: false, mode: 'queue' });
-      sessions.wake(sessionId);
-      return { queued: sent.queued, id: sent.messageUuid };
+      // A companion's message to a session it started is talk, not new work: the focus limit leaves its turn out. Only
+      // when the session is quiet now: one at work keeps counting for its own turn, which the message waits behind.
+      const busy = hosts.list().hosts.some((h) => h.sessionId === sessionId && (h.state === 'running' || h.state === 'starting' || h.state === 'needs-you'));
+      const marks = !busy && !companions.ofSession(sessionId);
+      if (marks) companionTurns.add(sessionId);
+      try {
+        const sent = await hosts.send({ sessionId, text, attachments, fork: false, mode: 'queue' });
+        sessions.wake(sessionId);
+        return { queued: sent.queued, id: sent.messageUuid };
+      } catch (error) {
+        if (marks) companionTurns.delete(sessionId);
+        throw error;
+      }
     },
     asksChanged: (sessionId, asks) => broadcast('companions.asks', { sessionId, asks }),
     relaysChanged: (sessionId, relays) => {
       broadcast('companions.relays', { sessionId, relays });
       remote?.companionRelaysChanged(sessionId, relays);
+    },
+    seenChanged: (id, seen) => {
+      broadcast('companions.seen', { id, seen });
+      remote?.companionSeenChanged(id, seen);
     },
     stub: (label, id) => writeStub(label, id),
     askMessage: async (fromSessionId, name, text) =>
@@ -2056,6 +2121,8 @@ export function createEngine(options: EngineOptions): Engine {
     adopted: (sessionId) => sessions.republish(sessionId),
     log,
   });
+  // A job's card shows its pull request (#424, board 16): a new one, or a new state, sends the companions again.
+  linkStore.onPrChanged = (sessionId) => companions.prChanged(sessionId);
   /** The companions other computers listed last (#424), so a message still finds one's chat while its computer is away. */
   const companionsSeen = new CompanionsSeen();
   const askCompanionsThere = async (picked: readonly PairedComputerLite[], origin: RemoteAgentOrigin) => {
@@ -2200,7 +2267,11 @@ export function createEngine(options: EngineOptions): Engine {
       return true;
     },
     refreshLive: scanLive,
-    sessionCwd: (id) => sessions.get(id)?.cwd ?? liveList().find((l) => l.sessionId === id)?.cwd ?? null,
+    // Where a session starts: where it moved to, else where it started; never a folder that is gone (`liveFolder`).
+    sessionCwd: (id) => liveFolder(id, sessionFolders.get(id) ?? sessions.get(id)?.cwd ?? liveList().find((l) => l.sessionId === id)?.cwd ?? null),
+    ensureFolder: async (id) => {
+      await moveIfGone(id);
+    },
     sessionProfile,
     ...hostEvents,
     installedPlugins: (profileId) => installedPlugins(profiles.runtime(profileId).configDir),
@@ -2237,6 +2308,7 @@ export function createEngine(options: EngineOptions): Engine {
     systemOutdated: (id, startedWith) => companions.systemOutdated(id, startedWith),
     // A companion's own session keeps to its projects as they are at each call (#424): the hook reads them then.
     scopeGuardFor: (cwd) => (companions.ofFolder(cwd) ? (name, input) => companions.scopeCheck(cwd, name, input) : undefined),
+    allowFolder: (id, folder) => companions.allowFolder(id, folder),
     askerFor: (id) => companions.ofSession(id)?.name ?? null,
     planModeInstructionsFor: (cwd) => projects.defaultsOf(addedProjectOfCwd(cwd) ?? resolver.resolve(cwd).root).planModeInstructions?.trim() || null,
     models: appState.get('models') as ModelOption[] | null,
@@ -2286,7 +2358,8 @@ export function createEngine(options: EngineOptions): Engine {
     askerFor: (id) => companions.ofSession(id)?.name ?? null,
     appendSystem: () => (skimMarksOn ? SKIM_MARKS_PROMPT : null),
     profileOf: providerProfileOf,
-    sessionCwd: (id) => sessions.get(id)?.cwd ?? null,
+    // Where it moved to, as for Claude Code's sessions; never a folder that is gone.
+    sessionCwd: (id) => liveFolder(id, sessionFolders.get(id) ?? sessions.get(id)?.cwd ?? null),
     openElsewhere: async (adapter, id) => (await adapter.inUse?.(id)) ?? false,
     readOnly: (id) => runner?.isReadOnly(id) ?? false,
     links: hostLinks,
@@ -2479,8 +2552,41 @@ export function createEngine(options: EngineOptions): Engine {
     },
     useModel: () => activitySummaries,
   });
-  /** Where a session works now: its process's folder (a worktree once it has one), else what its transcript says. */
-  const sessionCwd = (id: string) => hosts.list().hosts.find((h) => h.sessionId === id)?.cwd ?? sessions.get(id)?.cwd ?? liveList().find((l) => l.sessionId === id)?.cwd ?? null;
+  /**
+   * Where a session works now: its process's folder (a worktree once it has one), else where it moved to, else what its
+   * transcript says.
+   */
+  const sessionCwd = (id: string) => hosts.list().hosts.find((h) => h.sessionId === id)?.cwd ?? sessionFolders.get(id) ?? sessions.get(id)?.cwd ?? liveList().find((l) => l.sessionId === id)?.cwd ?? null;
+  /**
+   * Moves a session to `to`: kept (`SessionFolders`), said in the session, and its Claude Code process starts again
+   * there (now when idle, else once its turn is over, `HostManager.move`).
+   */
+  const moveSession = (sessionId: string, from: string, to: string, why: 'removed' | 'asked') => {
+    sessionFolders.set(sessionId, to, from);
+    log('info', `Session ${sessionId}: ${why === 'removed' ? `${from} was removed` : `moved from ${from}`}, now in ${to}`);
+    transcripts.notice(sessionId, moveNotice(from, to, why, Date.now()));
+    return hosts.move(sessionId, to);
+  };
+  /** Where a session whose folder `gone` was removed goes on: the repository's main checkout, or the nearest folder above. */
+  const folderAfter = (sessionId: string, gone: string) => folderInstead(gone, { home: homedir(), projectRoot: sessions.get(sessionId)?.projectRoot ?? null });
+  /**
+   * `cwd` for a session, unless that folder is gone (an agent removed its own worktree): then the session moves
+   * (`folderAfter`), and that is the answer. The removed folder is never made again.
+   */
+  const liveFolder = (sessionId: string, cwd: string | null): string | null => {
+    if (!cwd || isFolder(cwd)) return cwd;
+    const to = folderAfter(sessionId, cwd);
+    void moveSession(sessionId, cwd, to, 'removed').catch((error: Error) => log('warn', `Moving ${sessionId} to ${to} failed: ${error.message}`));
+    return to;
+  };
+  /** Before a message, a turn's end, a terminal or a run: a session whose folder is gone moves, and waits for its process to start again there. */
+  const moveIfGone = async (sessionId: string): Promise<string | null> => {
+    const cwd = sessionCwd(sessionId);
+    if (!cwd || isFolder(cwd)) return cwd;
+    const to = folderAfter(sessionId, cwd);
+    await moveSession(sessionId, cwd, to, 'removed');
+    return to;
+  };
   touchGit = (id) => {
     const cwd = sessionCwd(id);
     if (cwd) gitStatus.touch(cwd);
@@ -2651,12 +2757,18 @@ export function createEngine(options: EngineOptions): Engine {
         }),
       // Without a title of its own, the first line of what it was asked, as a queued item's.
       start: (draft, title) => startScheduled(draft, title ?? (draft.prompt.split('\n')[0] ?? '').trim().slice(0, 80)),
+      companions: () => companions.infos().map((c) => ({ id: c.id, name: c.name, paused: c.paused, projects: c.reach === 'anywhere' ? null : c.projects })),
     }),
     branch: (folder) => resolver.branch(resolver.resolve(folder)),
     logged: (folder, id) => broadcast('canvases.logged', { folder, id }),
     projectByRepo: (repo) => {
       const wanted = `github.com/${repo}`.toLowerCase();
       return listProjects().find((p) => p.added && remoteOf(p.root)?.toLowerCase() === wanted)?.root ?? null;
+    },
+    companionNamed: (wanted) => {
+      const all = companions.infos();
+      const found = all.find((c) => c.id === wanted) ?? all.find((c) => c.name.localeCompare(wanted, undefined, { sensitivity: 'accent' }) === 0);
+      return found ? { id: found.id, name: found.name } : null;
     },
     githubItem: async (repo, number, type) => {
       for (const kind of type ? [type] : (['pr', 'issue'] as const)) {
@@ -2729,6 +2841,8 @@ export function createEngine(options: EngineOptions): Engine {
   const smokeHosts = new Map<string, HostInfo>();
   /** The stand-ins holding a made-up permission prompt (`needs-you`). */
   const smokePermissions = new Set<string>();
+  /** The stand-ins that ask a question rather than a command (`smokeQueueHost`'s `question`), by session id. */
+  const smokeQuestions = new Map<string, string>();
   /** Main sends the focus limit (`setQueueFocus`): an item that starts by itself waits for a free slot instead of asking. */
   let queueFocus: { limit: number | null; countExternal: boolean } = { limit: null, countExternal: false };
   /**
@@ -2760,13 +2874,15 @@ export function createEngine(options: EngineOptions): Engine {
   };
   /** How many sessions count toward the focus limit now: the same count as the window's (without other computers'). */
   const focusCount = () => {
-    const hostMap = new Map<string, HostInfo>([...hosts.list().hosts, ...smokeHosts.values()].map((h) => [h.sessionId, h]));
+    const hostMap = new Map<string, HostInfo>([...hosts.list().hosts, ...smokeHosts.values()].map((h) => [h.sessionId, withAwake(h)]));
     const live = new Map(liveList().map((l) => [l.sessionId, l]));
     const summaries = new Map([...hostMap.keys(), ...live.keys()].flatMap((id) => {
       const summary = sessions.get(id);
       return summary ? [[id, summary] as const] : [];
     }));
-    return focusSessions({ hosts: hostMap, live, sessions: summaries, permissions: hosts.list().permissions, countExternal: queueFocus.countExternal }).length;
+    // A companion's own chat is talk with its sessions, never a piece of work of yours (#424).
+    const companionChats = new Set(companions.infos().flatMap((c) => (c.sessionId ? [c.sessionId] : [])));
+    return focusSessions({ hosts: hostMap, live, sessions: summaries, permissions: hosts.list().permissions, countExternal: queueFocus.countExternal, companionChats }).length;
   };
   /**
    * Where a queued or triggered draft starts: a worktree with a made-up name, or the current checkout on its branch. A
@@ -2862,8 +2978,9 @@ export function createEngine(options: EngineOptions): Engine {
    * A stand-in session this app "runs" (`stubQueueStarts` only): the smoke test drives one through a turn, and the
    * screenshots' demo shows a session queued items start after (`DemoUsage.queueHosts`).
    */
-  const standInHost: Engine['smokeQueueHost'] = ({ sessionId, cwd, state, outcome, compacting, apiRetry, fast, suggestion }) => {
+  const standInHost: Engine['smokeQueueHost'] = ({ sessionId, cwd, state, outcome, compacting, apiRetry, fast, suggestion, question }) => {
     if (!options.stubQueueStarts) return;
+    if (state === 'needs-you' && question && !smokePermissions.has(sessionId)) smokeQuestions.set(sessionId, question);
     const before = smokeHosts.get(sessionId);
     const info: HostInfo = {
       ...(before ?? {
@@ -2908,30 +3025,56 @@ export function createEngine(options: EngineOptions): Engine {
       smokePermissions.add(sessionId);
       broadcast('session.permission', smokePermission(sessionId));
     } else if (state !== 'needs-you' && smokePermissions.delete(sessionId)) {
+      smokeQuestions.delete(sessionId);
       broadcast('session.permissionResolved', { requestId, sessionId });
     }
     autoStarter?.onHost(info);
   };
   /** A stand-in's made-up permission prompt, as a host sends one. */
-  const smokePermission = (sessionId: string): PermissionRequest => ({
-    requestId: `smoke-permission-${sessionId}`,
-    sessionId,
-    toolName: 'Bash',
-    toolUseId: null,
-    input: { command: 'echo smoke' },
-    title: 'Claude wants to run echo smoke',
-    description: null,
-    decisionReason: null,
-    blockedPath: null,
-    alwaysLabel: null,
-    agentId: null,
-    createdAt: Date.now(),
-  });
+  /** The folder outside its projects a companion's stand-in chat reaches for, so its card offers Always allow (#424). */
+  const smokeOutsideFolder = join(options.seshboardHome ?? join(options.dataDir, 'seshboard-home'), 'smoke-shared');
+  const smokePermission = (sessionId: string): PermissionRequest => {
+    const companion = companions.ofSession(sessionId) !== null;
+    const question = smokeQuestions.get(sessionId);
+    if (question !== undefined) {
+      return {
+        requestId: `smoke-permission-${sessionId}`,
+        sessionId,
+        toolName: 'AskUserQuestion',
+        toolUseId: null,
+        input: { questions: [{ question, header: 'Question', multiSelect: false, options: [{ label: 'Yes', description: '' }, { label: 'No', description: '' }] }] },
+        title: null,
+        description: null,
+        decisionReason: null,
+        blockedPath: null,
+        alwaysLabel: null,
+        agentId: null,
+        createdAt: Date.now(),
+      };
+    }
+    return {
+      requestId: `smoke-permission-${sessionId}`,
+      sessionId,
+      toolName: 'Bash',
+      toolUseId: null,
+      input: { command: companion ? `cat ${join(smokeOutsideFolder, 'notes.md')}` : 'echo smoke' },
+      title: companion ? 'Claude wants to read a file outside its projects' : 'Claude wants to run echo smoke',
+      description: null,
+      decisionReason: null,
+      blockedPath: null,
+      alwaysLabel: null,
+      ...(companion ? { alwaysFolder: smokeOutsideFolder } : {}),
+      agentId: null,
+      createdAt: Date.now(),
+    };
+  };
   /** Allow or Deny on a stand-in's prompt (the menu bar's Allow): the session works again, or stops on Deny. */
   const respondStandIn = (requestId: string, decision: PermissionDecision): boolean => {
     const sessionId = requestId.startsWith('smoke-permission-') ? requestId.slice('smoke-permission-'.length) : null;
     const host = sessionId && smokePermissions.has(sessionId) ? smokeHosts.get(sessionId) : undefined;
     if (!host) return false;
+    // Always allow on a companion's card adds the folder, as a real card's does (`HostManager.respond`).
+    if (decision.behavior === 'allow' && decision.folder && companions.ofSession(host.sessionId)) companions.allowFolder(host.sessionId, smokeOutsideFolder);
     standInHost({ sessionId: host.sessionId, cwd: host.cwd, state: decision.behavior === 'allow' ? 'running' : 'idle' });
     return true;
   };
@@ -3028,7 +3171,7 @@ export function createEngine(options: EngineOptions): Engine {
   const startScheduled = async (draft: LaterDraft, title: string): Promise<string> => {
     // The smoke test never sends a prompt to Claude: the run is recorded with a session that doesn't exist.
     if (options.stubQueueStarts) return `smoke-scheduled-${randomUUID()}`;
-    const { sessionId } = await createSession({
+    const { sessionId, ready } = await createSession({
       cwd: draft.cwd,
       prompt: draft.prompt,
       attachments: draft.attachments ?? [],
@@ -3038,6 +3181,14 @@ export function createEngine(options: EngineOptions): Engine {
       profileId: draft.profileId && profiles.has(draft.profileId) ? draft.profileId : null,
       ...draftWorkspace(draft),
     });
+    // A schedule or a trigger records its session as started only once its worktree is there (#390). One that can't be
+    // made fails the start, so the trigger tries again and the run says why, instead of a session that never ran and
+    // that nothing finds after a restart.
+    const failed = await ready;
+    if (failed) {
+      hosts.close(sessionId);
+      throw new Error(failed);
+    }
     pendingTitles.set(sessionId, title);
     applyTitles([sessionId]);
     return sessionId;
@@ -3173,14 +3324,7 @@ export function createEngine(options: EngineOptions): Engine {
     queued: (itemId) => !!later.get(itemId),
     queuedAt: (itemId) => later.get(itemId)?.createdAt ?? null,
     hold: scheduleHold,
-    // Triggers settings' usage guard: the 5-hour window or an unscoped weekly one of the account the trigger starts
-    // with, from its plan usage (read at most every 10 minutes; the helper sends `/usage`, which uses no tokens).
-    usageAbove: async ({ profileId, cwd }, percent) => {
-      const id = profileId && profiles.has(profileId) ? profileId : folderProfile(cwd);
-      const read = await planUsage(id, false, 10 * 60_000);
-      const over = read?.usage?.limits.find((l) => (l.kind === 'session' || (l.kind.startsWith('weekly') && l.scope === null)) && l.percent >= percent);
-      return over ? `its ${over.kind === 'session' ? '5-hour' : 'weekly'} limit is at ${Math.round(over.percent)}%` : null;
-    },
+    usageAbove,
     start: async (draft, title) => {
       if (!options.stubQueueStarts) return startScheduled(draft, title);
       const sessionId = `smoke-triggered-${randomUUID()}`;
@@ -3250,6 +3394,8 @@ export function createEngine(options: EngineOptions): Engine {
   };
   /** What the trigger editor shows about a project's repository; each part that gh can't answer is left empty. */
   const triggerRepoInfo = (root: string) => readRepoInfo(ghIn, root);
+  // gh's sign-in and rate limit for the Triggers view's health line: asked at most every few minutes, from the home folder.
+  const ghHealth = new GhHealthReader({ gh: ghIn, cwd: homedir() });
 
   const scheduler = new Scheduler({
     store: schedules,
@@ -3468,11 +3614,15 @@ export function createEngine(options: EngineOptions): Engine {
     },
     push: async (run, request) => {
       // The smoke test never commits or pushes.
-      if (options.stubQueueStarts) return null;
+      if (options.stubQueueStarts) return { kind: 'pushed', pr: null, renamed: null };
       await assertCheckoutIdle(run.cwd);
-      const pr = await commitAndOpen(run.cwd, request, { env: (await shell.ready).env, gh: defaultGh(), projectBase: projectPrBase(listProjects().find((p) => p.root === run.projectRoot)?.defaults ?? {}) });
-      void pullRequestsFor(run.projectRoot, true);
-      return pr;
+      const outcome = await commitAndOpen(run.cwd, request, { env: (await shell.ready).env, gh: defaultGh(), projectBase: projectPrBase(listProjects().find((p) => p.root === run.projectRoot)?.defaults ?? {}) });
+      if (outcome.kind === 'pushed') void pullRequestsFor(run.projectRoot, true);
+      return outcome;
+    },
+    nothingToPush: async (run) => {
+      if (options.stubQueueStarts) return false;
+      return nothingToPush(run.cwd, { projectBase: projectPrBase(listProjects().find((p) => p.root === run.projectRoot)?.defaults ?? {}) });
     },
     changed: (state) => {
       broadcast('runs.changed', { state });
@@ -4077,7 +4227,10 @@ export function createEngine(options: EngineOptions): Engine {
       githubOrigins.save(sessionId, origin, { cwd: top, branch });
     }
     underParent(sessionId, params.parentSessionId);
-    return { sessionId };
+    // When the worktree made here is there: null, or git's reason it couldn't be made (it never rejects, so callers that
+    // don't wait leave nothing unhandled). The session opens before it, so New session doesn't wait for git.
+    const ready: Promise<string | null> = prepared ? prepared.then(() => null, (error: Error) => `Could not make the worktree: ${error.message}`) : Promise.resolve(null);
+    return { sessionId, ready };
   };
 
   /** Sessions with an unsent message or a queued prompt (Up next too): the sidebar's lists keep them whatever their age. */
@@ -4134,6 +4287,7 @@ export function createEngine(options: EngineOptions): Engine {
       ...(options.remote.runAppUpdate ? { runAppUpdate: options.remote.runAppUpdate } : {}),
       sources: () => ({ summaries: sessions.snapshot().sessions, live: liveList(), ...hosts.list(), kept: keptSessions() }),
       triggerSessions: () => triggers.sessions(),
+      looseEnds: () => looseEnds?.all() ?? new Map(),
       // The phone's triggers and switches (`automation.*`): the engine's own requests, so their rules hold. Turning on sends
       // no `onResume` and no `run`: Triggers settings decide, and each schedule follows its own Missed setting.
       automation: {
@@ -4171,6 +4325,8 @@ export function createEngine(options: EngineOptions): Engine {
         answer: (id, suggestionId, action) => companions.answer(id, suggestionId, action),
         asks: (sessionId) => companions.asks(sessionId),
         relays: (sessionId) => companions.relays(sessionId),
+        seen: (id) => companions.seen(id),
+        markSeen: (id, seen) => companions.markSeen(id, seen),
         relay: async (id, sessionId, text, quote) => void (await relayToSession({ id, sessionId, text, quote })),
         activity: (id) => {
           const a = companions.activity(id);
@@ -4206,6 +4362,7 @@ export function createEngine(options: EngineOptions): Engine {
         companions.prompted(sessionId);
         const sent = await hosts.send({ sessionId, text, attachments: images, fork: false, mode });
         if (sent.sessionId === sessionId) sessions.wake(sessionId);
+        companions.noteTurnStart(sessionId, sent.messageUuid, text);
         return { messageUuid: sent.messageUuid, queued: sent.queued };
       },
       dequeue: (sessionId, id) => void hosts.dequeue(sessionId, id),
@@ -4261,7 +4418,7 @@ export function createEngine(options: EngineOptions): Engine {
           pendingTitles.set(created.sessionId, title);
           applyTitles([created.sessionId]);
         }
-        return created;
+        return { sessionId: created.sessionId };
       },
       repoOf: (root) => githubRepo(root),
       // The remote branches and what `fresh` starts from go with them, for a new worktree's Branch from.
@@ -4544,15 +4701,32 @@ export function createEngine(options: EngineOptions): Engine {
       donePr: summary.donePr ?? null,
       looseEnds: loose.has(summary.id),
     }));
-    const moves = mergedMoves(facts, candidates, looseEndsOwner);
+    // A run row of its own (started from New session) takes the merge of its steps' branch, as a session does.
+    const byId = new Map(candidates.map((c) => [c.id, c]));
+    const runs = (runner?.list() ?? []).filter(({ run }) => !run.parentSessionId).flatMap(({ run, steps }) => {
+      const mine = steps.flatMap((step) => byId.get(step.sessionId ?? '') ?? []);
+      const goesOn = run.status === 'running' || run.status === 'waiting' || run.status === 'paused';
+      return mine.length ? [runCandidate({ ...run, goesOn }, mine, loose.has(run.id), now, retention.archiveAfterDays)] : [];
+    });
+    const moves = mergedMoves(facts, [...candidates, ...runs], looseEndsOwner);
     if (moves.length === 0) return;
-    sessions.markMerged(moves);
+    sessions.markMerged(moves.filter((m) => !isRunId(m.sessionId)));
     for (const { sessionId, pr } of moves) {
+      let title = sessions.get(sessionId)?.title ?? 'Untitled session';
+      if (isRunId(sessionId)) {
+        try {
+          runner?.archive(sessionId, true, pr);
+        } catch (error) {
+          log('warn', `Couldn't move run ${sessionId} to Done: ${error instanceof Error ? error.message : String(error)}`);
+          continue;
+        }
+        title = runner?.state(sessionId)?.run.title ?? title;
+      }
       // As Done by hand: a trigger's issue loses its labels, and the checks stop being followed.
       triggerWatcher?.released(sessionId);
       checksWatcher.release(sessionId);
-      mergedPending.push({ id: sessionId, title: sessions.get(sessionId)?.title ?? 'Untitled session', pr });
-      log('info', `Moved session ${sessionId} to Done: pull request #${pr} merged`);
+      mergedPending.push({ id: sessionId, title, pr });
+      log('info', `Moved ${isRunId(sessionId) ? 'run' : 'session'} ${sessionId} to Done: pull request #${pr} merged`);
     }
     flushMerged();
   };
@@ -4597,34 +4771,55 @@ export function createEngine(options: EngineOptions): Engine {
   });
   // --- Fit with AI (Duplicate to…, Sync from…) ------------------------------------------------------------------------
   /**
-   * The profiles Fit with AI runs on: Claude Code's. Other providers answer only as a fork of one of their sessions
-   * (their driver's `ask`), not one question without a session, so they are left out until they can.
+   * The profiles Fit with AI runs on: Claude Code's, and a provider's whose driver answers one question with no tools
+   * (`ProviderDriver.answerOnce`, Copilot's). The other providers can't turn their tools off, so they get none.
    */
-  const fitUsable = (id: string) => profiles.has(id) && profiles.providerOf(id) === 'claude';
+  const fitUsable = (id: string) => profiles.has(id) && (profiles.providerOf(id) === 'claude' || providerHosts.canAnswerOnce(id));
   /**
    * The profile Fit with AI runs on when the dialog picks none (Triggers settings', else the built-in one), and the
-   * model a profile runs with when the dialog picks no model: the settings' model on the settings' profile, else Haiku.
+   * model a profile runs with when the dialog picks no model: the settings' model on the settings' profile, else Haiku
+   * on Claude Code and the provider's own default on another.
    */
   const fitDefaults = () => {
     const settings = automation.triggerSettings().fitWithAi;
-    const profileId = settings.profileId && fitUsable(settings.profileId) ? settings.profileId : BUILTIN_PROFILE_ID;
-    return { profileId, modelFor: (id: string) => (id === profileId ? (settings.model ?? FIT_SMALL_MODEL) : FIT_SMALL_MODEL) };
+    // The saved model belongs to the saved profile ("Default profile" too): one that can't run Fit any more takes its
+    // model with it, so the built-in profile never runs another provider's model.
+    const savedHolds = settings.profileId === null || fitUsable(settings.profileId);
+    const profileId = settings.profileId && savedHolds ? settings.profileId : BUILTIN_PROFILE_ID;
+    const fallback = (id: string) => (profiles.providerOf(id) === 'claude' ? FIT_SMALL_MODEL : null);
+    return { profileId, modelFor: (id: string) => (id === profileId && savedHolds ? (settings.model ?? fallback(id)) : fallback(id)) };
   };
-  const fitProfiles = () => {
+  const fitProfiles = async () => {
     const defaults = fitDefaults();
     // Claude Code reports one model list for all its profiles; each profile gets its own, with the model it runs on.
     const listed = hosts.listModels().map((m) => m.value);
-    return profiles
-      .snapshot()
-      .profiles.filter((p) => p.provider === 'claude')
+    const all = profiles.snapshot().profiles;
+    const claude = all
+      .filter((p) => p.provider === 'claude')
       .map((p) => {
-        const defaultModel = defaults.modelFor(p.id);
+        const defaultModel = defaults.modelFor(p.id)!;
         return { profileId: p.id, name: p.name, provider: p.provider, defaultModel, models: [...new Set([defaultModel, FIT_SMALL_MODEL, ...listed])] };
       });
+    // Another provider's profile is listed too: with its own models where it can run Fit with AI, else unavailable.
+    const others = await Promise.all(
+      all
+        .filter((p) => p.provider !== 'claude')
+        .map(async (p) => {
+          if (!providerHosts.canAnswerOnce(p.id)) return { profileId: p.id, name: p.name, provider: p.provider, defaultModel: null, models: [], unavailable: `${PROVIDER_NAMES[p.provider]} can't answer with its tools off` };
+          const defaultModel = defaults.modelFor(p.id);
+          // A stuck provider never holds up the picker: past the wait it is listed on its own default model.
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const waited = new Promise<[]>((resolve) => (timer = setTimeout(() => resolve([]), options.fitModelsWaitMs ?? FIT_MODELS_WAIT_MS)));
+          const listedModels = providerProfiles.adapter(p.id)?.driver?.models().catch(() => []) ?? Promise.resolve([]);
+          const models = (await Promise.race([listedModels, waited]).finally(() => clearTimeout(timer))).map((m) => m.value);
+          return { profileId: p.id, name: p.name, provider: p.provider, defaultModel, models: [...new Set([...(defaultModel ? [defaultModel] : []), ...models])] };
+        }),
+    );
+    return [...claude, ...others];
   };
   /** Rewrites a trigger for another project with a short helper; nothing is saved. */
   const fitTriggerFor = async (trigger: TriggerSave, targetRoot: string, profileId: string | null, model: string | null) => {
-    if (profileId && !fitUsable(profileId)) throw new RpcError('INVALID', 'Fit with AI runs on Claude Code profiles. Pick another profile.');
+    if (profileId && !fitUsable(profileId)) throw new RpcError('INVALID', 'Fit with AI isn’t available on that profile. Pick another profile.');
     const defaults = fitDefaults();
     const runOn = profileId ?? defaults.profileId;
     if (!statSafe(targetRoot)?.isDirectory()) throw new RpcError('NOT_FOUND', 'That project’s folder isn’t there.');
@@ -4644,10 +4839,13 @@ export function createEngine(options: EngineOptions): Engine {
     try {
       return await fitTrigger(
         {
-          ask: (params) => hosts.answerOnce(params),
-          // Kept as Ask about this session's are, on the profile's usage scope: the helper leaves no transcript.
+          // Another provider's profile answers through its own CLI and login, never through Claude Code.
+          ask: (params) => (profiles.providerOf(params.profileId) === 'claude' ? hosts.answerOnce(params) : providerHosts.answerOnce(params)),
+          // Kept as Ask about this session's are, on the profile's usage scope (a provider's: its folder): the helper
+          // leaves no transcript.
           record: (usedProfile, usage) => {
-            askStore.recordUsage(scopeOf(profiles.runtime(usedProfile).configDir), null, `fit-${randomUUID()}`, Date.now(), usage);
+            const provider = profiles.providerProfiles().find((p) => p.id === usedProfile);
+            askStore.recordUsage(scopeOf(provider?.home ?? profiles.runtime(usedProfile).configDir), null, `fit-${randomUUID()}`, Date.now(), usage);
             broadcast('usage.tokens', { profileIds: [usedProfile], scan: null });
           },
           stub: options.stubFit,
@@ -4702,6 +4900,7 @@ export function createEngine(options: EngineOptions): Engine {
     pinnedTabs.forget(sessionId);
     owned.delete(sessionId);
     startedFolders.delete(sessionId);
+    sessionFolders.forget(sessionId);
     unmarkOwned.run(sessionId);
     continued.delete(sessionId);
     unmarkContinued.run(sessionId);
@@ -4813,11 +5012,15 @@ export function createEngine(options: EngineOptions): Engine {
   };
 
   /** Your message to a session (the message box, and To the session from a companion's chat). */
-  const sendAsYou = async (params: Parameters<Handlers<Contract>['session.send']>[0]) => {
+  const sendAsYou = async (request: Parameters<Handlers<Contract>['session.send']>[0]) => {
+    // In a companion's chat: what you told its sessions from their threads since its last turn goes with it (board 16).
+    const params = request.fork ? request : { ...request, text: companions.withRelayNote(request.sessionId, request.text) };
     // The smoke test's stand-ins have no agent: what one would get goes to its log, never to Claude Code.
     if (options.stubQueueStarts && smokeHosts.has(params.sessionId)) {
-      appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'send', sessionId: params.sessionId, text: params.text, from: 'you' })}\n`);
-      return { sessionId: params.sessionId, messageUuid: randomUUID(), queued: false };
+      appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'send', sessionId: params.sessionId, text: params.text, from: 'you', attachments: params.attachments.length })}\n`);
+      const messageUuid = randomUUID();
+      companions.noteTurnStart(params.sessionId, messageUuid, request.text);
+      return { sessionId: params.sessionId, messageUuid, queued: false };
     }
     // Another provider's session that can run here goes to its driver (`RoutedHostManager`); one that can't is refused.
     if (!providerHosts.handles(params.sessionId)) assertClaudeSession(params.sessionId, 'Sending');
@@ -4828,21 +5031,23 @@ export function createEngine(options: EngineOptions): Engine {
     companions.prompted(params.sessionId);
     const sent = await hosts.send(params);
     if (sent.sessionId === params.sessionId) sessions.wake(params.sessionId);
+    // In a companion's chat: a job it starts in this turn started from your message (board 16).
+    if (!params.fork) companions.noteTurnStart(params.sessionId, sent.messageUuid, request.text);
     return sent;
   };
   /**
    * To the session (#424, board 10): a reply from a companion's chat goes to one of the sessions it started as your
    * prompt there (queued while it works), then the chat's row of it. The companion gets no prompt.
    */
-  const relayToSession = async ({ id, sessionId, text, quote }: { id: string; sessionId: string; text: string; quote: { key: string; excerpt: string } }) => {
+  const relayToSession = async ({ id, sessionId, text, quote, attachments = [] }: { id: string; sessionId: string; text: string; quote?: { key: string; excerpt: string } | undefined; attachments?: Parameters<Handlers<Contract>['session.send']>[0]['attachments'] }) => {
     try {
       companions.relayTarget(id, sessionId);
     } catch (error) {
       throw new RpcError('INVALID', (error as Error).message);
     }
     // The smoke test's sessions are stand-ins: what they would get goes to its log instead.
-    if (options.stubQueueStarts) appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'send', sessionId, text, from: 'relay' })}\n`);
-    else await sendAsYou({ sessionId, text, attachments: [], fork: false, mode: 'queue' });
+    if (options.stubQueueStarts) appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'send', sessionId, text, from: 'relay', attachments: attachments.length })}\n`);
+    else await sendAsYou({ sessionId, text, attachments, fork: false, mode: 'queue' });
     return companions.recordRelay(id, sessionId, text, quote);
   };
   const handlers: Handlers<Contract> = {
@@ -5214,7 +5419,8 @@ export function createEngine(options: EngineOptions): Engine {
       const list = hosts.list();
       return { ...list, hosts: [...list.hosts, ...smokeHosts.values()].map(withAwake), permissions: [...list.permissions, ...[...smokePermissions].map(smokePermission)] };
     },
-    'session.create': (params) => createSession(params),
+    // Only the id goes out: `ready` is a promise, which can't cross the port.
+    'session.create': async (params) => ({ sessionId: (await createSession(params)).sessionId }),
     'session.send': (params) => sendAsYou(params),
     'session.queue.remove': ({ sessionId, id }) => ({ message: hosts.dequeue(sessionId, id) }),
     'session.queue.move': ({ sessionId, id, toIndex }) => {
@@ -5758,6 +5964,38 @@ export function createEngine(options: EngineOptions): Engine {
         throw new RpcError('INVALID', (error as Error).message);
       }
     },
+    'companions.messageThere': async ({ computerId, companionId, name, text, fromSessionId }) => {
+      const session = sessions.get(fromSessionId);
+      const title = session?.title || 'A session';
+      const paired = (computers?.status().computers ?? []).find((c) => c.id === computerId);
+      if (!paired || !computers) throw new RpcError('NOT_FOUND', 'That computer is no longer paired with this one.');
+      const computer = { id: paired.id, name: paired.name, connected: paired.state === 'connected', features: paired.features ?? [] };
+      const here = computerName();
+      const agentsOn = remote?.status().settings.agents !== false;
+      const outgoing = agentAccess.get('out', computer.id);
+      // Both computers' settings, checked before anything goes: a refusal says which setting to turn on, and where.
+      const base = { computer, here, name, agentsOn, outgoing };
+      const ownSide = userHandOffRefusal(base);
+      if (ownSide) throw new RpcError('FORBIDDEN', ownSide);
+      const row = (await askCompanionsThere([computer], { sessionId: fromSessionId, title: title.slice(0, 200) })).find((r) => r.computerId === computer.id);
+      const companion = row && 'companions' in row ? (row.companions.find((c) => c.name.toLowerCase() === name.toLowerCase()) ?? null) : null;
+      const refused = userHandOffRefusal({ ...base, listed: row && 'refused' in row ? { refused: row.refused } : { companion } });
+      if (refused || !companion?.sessionId) throw new RpcError('FORBIDDEN', refused ?? `${name} on ${computer.name} has no chat yet.`);
+      // Whether its agents may read this session here, so the note says how to read more of it.
+      const policy = (await computers.call(computer.id, 'agents.policy', { engineKey: remote?.engineKey() ?? undefined }).catch(() => null)) as { out?: AgentLevel; deviceId?: string } | null;
+      const projectId = session?.projectRoot ? projectIdOf(session.projectRoot) : null;
+      const readable = readsHere(policy?.out, policy?.deviceId ? agentAccess.get('in', policy.deviceId) : null, agentsOn, projectId);
+      await links.warm(fromSessionId).catch(() => {});
+      const brief = await links.briefElsewhere(title, fromSessionId).catch(() => '');
+      const body = [companionMessageFrom(text, { title, sessionId: fromSessionId }, { computer: here, readable }), brief].filter(Boolean).join('\n\n');
+      const key = remoteSessionKey(computer.id, companion.sessionId);
+      try {
+        return await companions.messageThere({ computerId: computer.id, computerName: computer.name, companionId, name: companion.name }, text, fromSessionId, body, (message) => orchestrator.askThere(fromSessionId, key, message, REMOTE_ASK_WAIT_MS));
+      } catch (error) {
+        if (error instanceof RpcError) throw error;
+        throw new RpcError('FORBIDDEN', forYou((error as Error).message));
+      }
+    },
     'companions.setRule': ({ id, projectRoot, tool, choice }) => {
       try {
         companions.setRule(id, projectRoot, tool, choice);
@@ -5772,6 +6010,14 @@ export function createEngine(options: EngineOptions): Engine {
       } catch (error) {
         throw new RpcError('NOT_FOUND', (error as Error).message);
       }
+    },
+    'companions.setReach': ({ id, reach, folders }) => {
+      try {
+        companions.setReach(id, reach, folders);
+      } catch (error) {
+        throw new RpcError('INVALID', (error as Error).message);
+      }
+      return {};
     },
     'companions.setLook': ({ id, look }) => {
       try {
@@ -5792,6 +6038,8 @@ export function createEngine(options: EngineOptions): Engine {
     },
     'companions.asks': ({ sessionId }) => ({ asks: companions.asks(sessionId) }),
     'companions.relays': ({ sessionId }) => ({ relays: companions.relays(sessionId) }),
+    'companions.seen': ({ id }) => ({ seen: companions.seen(id) }),
+    'companions.markSeen': ({ id, seen }) => (companions.markSeen(id, seen), {}),
     'companions.relay': async (params) => ({ relay: await relayToSession(params) }),
     'companions.setRailPins': ({ ids }) => {
       try {
@@ -5954,9 +6202,29 @@ export function createEngine(options: EngineOptions): Engine {
       if (!triggers.event(eventId)) throw new RpcError('NOT_FOUND', 'That event is gone');
       return { event: (await triggerWatcher?.startEvent(eventId)) ?? null };
     },
-    'triggers.fitProfiles': () => ({ profiles: fitProfiles() }),
+    'triggers.fitProfiles': async () => ({ profiles: await fitProfiles() }),
     'triggers.fit': ({ trigger, targetRoot, profileId, model }) => fitTriggerFor(trigger, targetRoot, profileId ?? null, model ?? null),
     'triggers.history': ({ id }) => ({ versions: triggers.history(id) }),
+    'triggers.outcome': ({ id, days }) => {
+      if (!triggers.get(id)) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
+      const since = scheduleNow() - days * 86_400_000;
+      const hostList = [...hosts.list().hosts, ...smokeHosts.values()];
+      const outcome = triggerOutcome(days, triggers.sessionsOf(id, since), triggers.failedSince(id, since), {
+        work: (linked) => {
+          // A pipeline run's id: its steps' sessions, Done with its row, failed when it stopped.
+          const run = runner?.state(linked);
+          if (run) return { sessionIds: run.steps.flatMap((step) => (step.sessionId ? [step.sessionId] : [])), done: run.run.archivedAt !== null, failed: run.run.status === 'stopped' };
+          const host = hostList.find((h) => h.sessionId === linked);
+          const session = sessions.get(linked);
+          // Neither running here nor on disk: deleted (or a run that was).
+          if (!host && !session) return null;
+          return { sessionIds: [linked], done: (session?.archivedAt ?? null) !== null, failed: host?.state === 'error' };
+        },
+        cost: (sessionId) => insights.sessionCost(sessionProfile(sessionId), sessionId),
+        prStates: (sessionId) => linkStore.prsOf(sessionId).map((pr) => pr.state),
+      });
+      return { outcome };
+    },
     'triggers.clearHistory': ({ id }) => {
       if (!triggers.get(id)) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
       triggers.clearHistory(id);
@@ -5977,6 +6245,7 @@ export function createEngine(options: EngineOptions): Engine {
       return saveTrigger({ ...version.trigger, activeHours: version.trigger.activeHours ?? null, id, projectRoot: current.projectRoot, paused: current.paused, priority: current.priority, copiedFrom: current.copiedFrom }, 'restore');
     },
     'triggers.repoInfo': ({ root }) => triggerRepoInfo(root),
+    'triggers.ghHealth': ({ fresh }) => ghHealth.read(fresh),
     // --- Pipelines (#179) -------------------------------------------------------------------------------------------
     'pipelines.list': ({ root }) => ({ pipelines: root ? pipelineStore.forProject(root) : pipelineStore.list() }),
     'pipelines.showBuiltIns': ({ show }) => {
@@ -6449,7 +6718,8 @@ export function createEngine(options: EngineOptions): Engine {
           throw new RpcError('SESSION_BUSY_ELSEWHERE', 'This session is open in another Claude Code window. Close it there first, or open a fork.');
         }
       }
-      const cwd = params.cwd ?? homedir();
+      // A session's folder that is gone: the folder the session moved to (`moveIfGone`), never the removed one.
+      const cwd = params.sessionId && params.cwd && !isFolder(params.cwd) ? ((await moveIfGone(params.sessionId)) ?? params.cwd) : (params.cwd ?? homedir());
       const profileId = params.profileId ? requireProfile(params.profileId) : (params.sessionId ? sessionProfile(params.sessionId) : folderProfile(cwd));
       if (questions.contains(cwd)) questions.ensure();
       try {
@@ -6458,7 +6728,9 @@ export function createEngine(options: EngineOptions): Engine {
         throw new RpcError('TERMINAL_FAILED', (error as Error).message);
       }
     },
-    'terminal.run': async ({ sessionId, cwd, command, sendOutput }) => {
+    'terminal.run': async ({ sessionId, cwd: asked, command, sendOutput }) => {
+      // The run button of a session whose folder is gone runs where the session moved to (`moveIfGone`).
+      const cwd = isFolder(asked) ? asked : ((await moveIfGone(sessionId)) ?? asked);
       const firstLine = command.split('\n')[0]!.trim();
       const title = firstLine.length > 40 ? `${firstLine.slice(0, 39)}…` : firstLine;
       try {

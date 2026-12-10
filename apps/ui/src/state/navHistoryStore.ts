@@ -11,6 +11,7 @@ import { leafIds, removeLeaves } from './tiling.ts';
 import { openUsage, useUsageView } from './usageViewStore.ts';
 import { openCanvasView, useCanvasView } from './canvasViewStore.ts';
 import { companionViewHistory, useCompanionView } from './companionViewStore.ts';
+import { openThreadOf, useCompanionThread } from './companionThreadStore.ts';
 
 export const useNavHistory = create<{ history: NavHistory }>()(() => ({ history: emptyHistory }));
 
@@ -19,8 +20,9 @@ function currentPlace(): NavPlace {
   const s = useSessions.getState();
   switch (s.view) {
     case 'session': {
-      const { id: companion, job } = useCompanionView.getState();
-      return { view: 'session', layout: s.layout, active: s.selectedId, ...(companion ? { companion } : {}), ...(companion && job ? { job } : {}) };
+      const companion = useCompanionView.getState().id;
+      const thread = openThreadOf(s.selectedId);
+      return { view: 'session', layout: s.layout, active: s.selectedId, ...(companion ? { companion } : {}), ...(thread ? { thread } : {}) };
     }
     case 'settings':
       return { view: 'settings', section: s.settingsSection, from: s.settingsFrom };
@@ -74,8 +76,10 @@ function show(place: NavPlace) {
       const was = companionViewHistory.screen();
       companionViewHistory.quietly(() => {
         useSessions.setState({ view: 'session', layout, paneIds: leafIds(layout), selectedId: active });
-        companionViewHistory.apply(place.companion ?? null, was, place.job ?? null);
+        companionViewHistory.apply(place.companion ?? null, was);
       });
+      // The job's thread beside a companion's chat comes back with its place, or closes.
+      if (active) useCompanionThread.getState().setThread(active, place.thread ?? null);
       break;
     }
     case 'settings':
@@ -151,7 +155,10 @@ export function startRecording(): () => void {
   const stopCanvas = useCanvasView.subscribe(note);
   // And whether a companion's view is on.
   const stopCompanionView = useCompanionView.subscribe(note);
+  // And the job thread open beside a companion's chat.
+  const stopThread = useCompanionThread.subscribe(note);
   return () => {
+    stopThread();
     stopCompanionView();
     stopCanvas();
     stopSessions();

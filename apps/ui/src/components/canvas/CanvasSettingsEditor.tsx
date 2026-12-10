@@ -14,6 +14,8 @@ import { Radio, RadioGroup } from '../ui/Radio.tsx';
 import { Select } from '../ui/Select.tsx';
 import { Switch } from '../ui/Toggle.tsx';
 import { fieldValue, settingsFields } from './canvasSettingsForm.ts';
+import { companionChoices, toggleCompanion } from './canvasCompanions.ts';
+import { useCompanions } from '../../state/companionsStore.ts';
 
 type Scope = 'any' | 'none' | 'list';
 const DEFAULT = '';
@@ -35,7 +37,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
  * with, and its own settings from the schema it declared on its last run. Save writes it; a running canvas hears its
  * own settings at once.
  */
-export function CanvasSettingsEditor({ canvas, onDone }: { canvas: MyCanvas; onDone(): void }) {
+export function CanvasSettingsEditor({ canvas, onDone, inDialog = false }: { canvas: MyCanvas; onDone(): void; /** In the canvas's Configure dialog: no line above it. */ inDialog?: boolean }) {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const listed = useProjects((s) => s.listed);
@@ -47,6 +49,9 @@ export function CanvasSettingsEditor({ canvas, onDone }: { canvas: MyCanvas; onD
   const [session, setSession] = useState<CanvasSettings['session']>(saved.session);
   const [values, setValues] = useState<Record<string, unknown>>(saved.values);
   const [icon, setIcon] = useState<CanvasIconName | undefined>(saved.icon);
+  const [companionNames, setCompanionNames] = useState<string[]>(saved.companions);
+  const companions = useCompanions((s) => s.companions);
+  const companionRows = useMemo(() => companionChoices(companionNames, companions), [companionNames, companions]);
   const [busy, setBusy] = useState(false);
   const fields = useMemo(() => settingsFields(canvas.schema), [canvas.schema]);
   const projects = useMemo(() => {
@@ -70,6 +75,7 @@ export function CanvasSettingsEditor({ canvas, onDone }: { canvas: MyCanvas; onD
       version: 1,
       ...(scope === 'none' ? { projects: 'none' as const } : scope === 'list' ? { projects: folders.map((folder) => ({ folder, remote: Array.isArray(saved.projects) ? (saved.projects.find((p) => p.folder === folder)?.remote ?? null) : null })) } : {}),
       session,
+      companions: companionNames,
       ...(icon ? { icon } : {}),
       values,
     };
@@ -84,7 +90,7 @@ export function CanvasSettingsEditor({ canvas, onDone }: { canvas: MyCanvas; onD
   };
 
   return (
-    <div className="grid gap-3 border-t border-border pt-3" data-canvas-settings-editor={canvas.id}>
+    <div className={inDialog ? 'grid gap-3' : 'grid gap-3 border-t border-border pt-3'} data-canvas-settings-editor={canvas.id}>
       <Row label="Works on">
         <RadioGroup label={`What ${canvas.name} works on`} className="grid gap-1.5">
           <Radio checked={scope === 'any'} onSelect={() => setScope('any')} dataAttrs={{ 'data-canvas-scope': 'any' }}>
@@ -107,6 +113,17 @@ export function CanvasSettingsEditor({ canvas, onDone }: { canvas: MyCanvas; onD
             ))}
           </div>
         )}
+      </Row>
+      <Row label="Companions">
+        <div className="grid max-h-40 gap-1 overflow-y-auto" data-canvas-companions>
+          {companionRows.length === 0 && <span className="text-meta text-muted">You have no companions yet. Create one with New companion… in the command palette.</span>}
+          {companionRows.map((c) => (
+            <Checkbox key={c.id ?? `name:${c.name}`} checked={c.attached} onChange={(on) => setCompanionNames((names) => toggleCompanion(names, c, on))} dataAttrs={{ 'data-canvas-companion': c.name }}>
+              <span className="text-ui">{c.id ? c.name : `${c.name} (not on this computer)`}</span>
+            </Checkbox>
+          ))}
+        </div>
+        {companionRows.length > 0 && <span className="text-meta text-faint">Their chats show in the message box beside it, and it can hand them work.</span>}
       </Row>
       <div className="grid gap-3 sm:grid-cols-2">
         <Row label="Agent">

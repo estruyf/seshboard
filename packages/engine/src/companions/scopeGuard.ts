@@ -1,8 +1,14 @@
 import { posix, win32 } from 'node:path';
 import { isSameOrInside, type CompanionReach, type RuleChoice } from '@seshboard/protocol';
+import { inTempFolder, type TempScope } from './tempFolders.ts';
 
-/** What the companion's scope hook says about one tool call: refuse it, show its card whatever the settings say, or go on. */
-export type ScopeCheck = { decision: 'deny'; reason: string } | { decision: 'ask'; reason: string } | null;
+/**
+ * What the companion's scope hook says about one tool call: refuse it, show its card whatever the settings say, or go
+ * on. `outside` is the full path that made it refuse or ask, when a path did (not a `gh` repository, not `~` without a
+ * home folder): the companion turns it into the card's "Always allow" folder (`reachFolders.ts`). `folder` is that
+ * offer, set by the companion, never by this pure check.
+ */
+export type ScopeCheck = { decision: 'deny' | 'ask'; reason: string; outside?: string; folder?: string } | null;
 
 /** The tools that take a file or folder, and the fields they take it in. */
 const PATH_FIELDS: Record<string, readonly string[]> = {
@@ -19,6 +25,8 @@ const PATH_FIELDS: Record<string, readonly string[]> = {
 
 /** Said when a companion reaches for a folder outside its projects. */
 export const OUT_OF_SCOPE_REASON = 'That folder is outside your projects. Work only in the projects you reach (list_projects names them) and your own folder. If the user needs another project, say so: they add it in Settings › Companions.';
+/** Said on the card of a file tool outside its projects and folders, when the card can offer to always allow its folder. */
+export const outsideFileReason = (folder: string) => `This reaches outside the companion’s projects and folders. Allow it once, or always allow ${folder}.`;
 /** Said on the card of each of its shell commands while its Run shell commands rule is Ask (the default). */
 export const SHELL_REASON = 'A companion asks before every command it runs, also read-only ones, until Run shell commands is allowed in its Rules.';
 /** Said when its Run shell commands rule is Block. */
@@ -41,7 +49,8 @@ function globBase(pattern: string): string {
 }
 
 /**
- * A companion's own session reaches only its projects (as they are now) and its own folder: a tool that takes a path
+ * A companion's own session reaches only its projects (as they are now), the folders you chose (its reach `folders`,
+ * passed in `roots` like projects) and its own folder: a tool that takes a path
  * outside them is refused, whether it reads or writes. Its shell commands follow its Run shell commands rule: Ask (the
  * default) puts every one on its card, also one your settings or Claude Code would let through (a read-only `gh` or
  * `git` can still read any repository); Block refuses them; Allow leaves them to the chat's mode, except a command that
@@ -50,16 +59,19 @@ function globBase(pattern: string): string {
  *
  * With its reach set to `anywhere`, the folders are no limit: path tools go on to the usual permissions wherever they
  * point, and an allowed command is left to the chat's mode whatever it reaches. Ask and Block on its shell stay.
+ *
+ * The system's temporary folders (`temp`, plus `/tmp` and the like on POSIX) and `/dev/null` and its kind always
+ * count as within reach, for path tools and commands alike: a build log in `/tmp` reaches no other project.
  */
-export function companionScopeCheck(name: string, input: Record<string, unknown>, cwd: string, roots: readonly string[], platform: string = process.platform, home = '', shell: ShellScope = { rule: 'ask', repos: [] }, reach: CompanionReach = 'projects'): ScopeCheck {
+export function companionScopeCheck(name: string, input: Record<string, unknown>, cwd: string, roots: readonly string[], platform: string = process.platform, home = '', shell: ShellScope = { rule: 'ask', repos: [] }, reach: CompanionReach = 'projects', temp: TempScope = { folders: [] }): ScopeCheck {
   if (name === 'Bash' || name === 'PowerShell') {
     if (shell.rule === 'block') return { decision: 'deny', reason: SHELL_BLOCKED_REASON };
     if (shell.rule === 'ask') return { decision: 'ask', reason: SHELL_REASON };
     if (reach === 'anywhere') return null;
     // Allowed: the chat's own mode decides, unless the command plainly reaches outside its projects.
     const command = typeof input.command === 'string' ? input.command : '';
-    const outside = shellReachesOutside(command, cwd, roots, shell.repos, name === 'PowerShell' ? 'win32' : platform, home);
-    return outside ? { decision: 'ask', reason: shellOutsideReason(outside) } : null;
+    const outside = shellOutside(command, cwd, roots, shell.repos, name === 'PowerShell' ? 'win32' : platform, home, temp);
+    return outside ? { decision: 'ask', reason: shellOutsideReason(outside.what), ...(outside.path ? { outside: outside.path } : {}) } : null;
   }
   const fields = PATH_FIELDS[name];
   if (!fields || reach === 'anywhere') return null;
@@ -68,6 +80,7 @@ export function companionScopeCheck(name: string, input: Record<string, unknown>
     const raw = input[field];
     if (typeof raw !== 'string' || !raw.trim()) continue;
     let value = raw.trim();
+    if (HARMLESS_PATHS.includes(value)) continue;
     // A Glob pattern without a folder of its own searches under `path`, or the session's folder: that is checked as `path`.
     if (field === 'pattern') {
       value = globBase(value);
@@ -79,7 +92,8 @@ export function companionScopeCheck(name: string, input: Record<string, unknown>
     }
     // Resolved, so `..` can't climb out of a project that the folder seems to start in.
     const full = path.resolve(cwd, value);
-    if (!roots.some((root) => isSameOrInside(full, root))) return { decision: 'deny', reason: OUT_OF_SCOPE_REASON };
+    const inside = (p: string) => roots.some((root) => isSameOrInside(p, root));
+    if (!inside(full) && !inTempFolder(full, platform, temp, inside)) return { decision: 'deny', reason: OUT_OF_SCOPE_REASON, outside: full };
   }
   return null;
 }
@@ -161,9 +175,19 @@ const CD_COMMANDS = ['cd', 'pushd', 'chdir', 'Set-Location', 'sl', 'Push-Locatio
  * none of `repos`, or reading across repositories (`gh search`, `gh repo list`, `gh status`, `gh api` on search or a
  * list of repositories). Pure.
  */
-export function shellReachesOutside(line: string, cwd: string, roots: readonly string[], repos: readonly string[], platform: string = process.platform, home = ''): string | null {
+export function shellReachesOutside(line: string, cwd: string, roots: readonly string[], repos: readonly string[], platform: string = process.platform, home = '', temp: TempScope = { folders: [] }): string | null {
+  return shellOutside(line, cwd, roots, repos, platform, home, temp)?.what ?? null;
+}
+
+/**
+ * `shellReachesOutside`, with the full path that reaches outside when a path does (a word, or a `cd` or `git -C`
+ * target): null for `~` without a home folder and for `gh` on another repository, which no folder stands for. The
+ * system's temporary folders (`temp`, plus `/tmp` and the like on POSIX) count as inside.
+ */
+export function shellOutside(line: string, cwd: string, roots: readonly string[], repos: readonly string[], platform: string = process.platform, home = '', temp: TempScope = { folders: [] }): { what: string; path: string | null } | null {
   const path = platform === 'win32' ? win32 : posix;
-  const inside = (full: string) => roots.some((root) => isSameOrInside(full, root));
+  const inRoots = (full: string) => roots.some((root) => isSameOrInside(full, root));
+  const inside = (full: string) => inRoots(full) || inTempFolder(full, platform, temp, inRoots);
   /** A word as a full path, when it plainly is one: absolute, `~`, `$HOME`, or a relative one that climbs with `..`. */
   const asPath = (raw: string, from: string, always = false): string | null => {
     let value = raw.replace(/^\d*>>?|^</, '').replace(/^--?[\w-]+=/, '');
@@ -191,7 +215,7 @@ export function shellReachesOutside(line: string, cwd: string, roots: readonly s
       const target = args.find((a) => !a.text.startsWith('-'));
       if (target?.text === '-') continue;
       const full = target ? asPath(target.text, here, true) : home ? home : null;
-      if (full === '~' || (full !== null && !inside(full))) return `cd to ${target?.text ?? '~'}`;
+      if (full === '~' || (full !== null && !inside(full))) return { what: `cd to ${target?.text ?? '~'}`, path: full === '~' ? null : full };
       if (full) here = full;
       continue;
     }
@@ -204,11 +228,11 @@ export function shellReachesOutside(line: string, cwd: string, roots: readonly s
       if (word.quoted && /[\s^$|()[\]{}+]/.test(word.text)) continue;
       const always = name === 'git' && args[i - 1]?.text === '-C';
       const full = asPath(word.text, here, always);
-      if (full === '~' || (full !== null && !inside(full))) return word.text;
+      if (full === '~' || (full !== null && !inside(full))) return { what: word.text, path: full === '~' ? null : full };
     }
     if (name === 'gh') {
       const outside = ghOutside(args.map((a) => a.text), repos);
-      if (outside) return outside;
+      if (outside) return { what: outside, path: null };
     }
   }
   return null;

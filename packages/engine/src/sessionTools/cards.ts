@@ -171,6 +171,10 @@ export function triggerCard(
   const afterPauseBefore = before?.afterPause ?? null;
   const afterPause = trigger.afterPause ?? afterPauseBefore ?? 'default';
   if (afterPauseBefore === null ? afterPause !== 'default' : afterPause !== afterPauseBefore) lines.push(line('After a pause', AFTER_PAUSE_WORDS[afterPause]));
+  // Watch only on a new one, or a change of a saved one's. Left out of a change, it stays.
+  const watchBefore = before?.watchOnly ?? false;
+  const watchOnly = trigger.watchOnly ?? watchBefore;
+  if (watchOnly !== watchBefore) lines.push(line('Mode', watchOnly ? 'Watch only: records what it would start, starts nothing' : 'Runs for real: what comes in from now on starts'));
   // A new one's own hours, or a change of a saved one's (back to none too). Left out of a change, they stay.
   const hoursBefore = before?.activeHours ?? null;
   const hours = trigger.activeHours === undefined ? hoursBefore : trigger.activeHours;
@@ -248,7 +252,33 @@ export function actionCard(action: ProjectAction, projectName: string, shared: b
   };
 }
 
-/** A card with only lines and blocks: pause, delete, run now, start later and the rest. */
-export function simpleCard(kind: ApprovalCard['kind'], allowLabel: string, lines: Array<[string, string | null]>, blocks: Block[] = []): ApprovalCard {
-  return { kind, allowLabel, lines: lines.map(([text, detail]) => line(text, detail)), blocks, options: [], editor: null, draft: null };
+/** A card with only lines and blocks: pause, delete, run now, start later and the rest. A line's third value indents it. */
+export function simpleCard(kind: ApprovalCard['kind'], allowLabel: string, lines: Array<[string, string | null] | [string, string | null, number]>, blocks: Block[] = []): ApprovalCard {
+  return { kind, allowLabel, lines: lines.map(([text, detail, depth]) => line(text, detail, depth ?? 0)), blocks, options: [], editor: null, draft: null };
+}
+
+/** How many of a canvas's own settings a card lists before it sums up the rest. */
+export const SETTINGS_SHOWN = 8;
+
+/** One setting's value in words: a string as it is, anything else as compact JSON. */
+function settingValue(value: unknown): string {
+  if (typeof value === 'string') return value || '""';
+  if (value === undefined) return 'null';
+  return JSON.stringify(value) ?? String(value);
+}
+
+/**
+ * A canvas's own settings (its `values`) as card lines: a heading line, then one indented `key: value` line each, so a
+ * narrow card reads them as rows instead of one long line of JSON. Past `max`, one line says how many more there are.
+ */
+export function settingsLines(values: Record<string, unknown>, max = SETTINGS_SHOWN): Array<[string, string | null, number]> {
+  const entries = Object.entries(values);
+  if (!entries.length) return [];
+  const shown = entries.length > max ? entries.slice(0, max - 1) : entries;
+  const rest = entries.length - shown.length;
+  return [
+    ['Its own settings', `${entries.length} ${entries.length === 1 ? 'setting' : 'settings'}`, 0],
+    ...shown.map(([key, value]): [string, string | null, number] => [key, settingValue(value), 1]),
+    ...(rest > 0 ? ([[`and ${rest} more`, null, 1]] as Array<[string, string | null, number]>) : []),
+  ];
 }

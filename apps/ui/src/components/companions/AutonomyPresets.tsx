@@ -64,7 +64,7 @@ export function AutonomyPicker({ value, onChange, disabled, hook }: { value: Aut
 export function AutonomyLimits({ later }: { later?: boolean }) {
   return (
     <p className="text-meta text-muted" data-companion-autonomy-limits>
-      Allowed shell commands follow its chat’s mode, which you set in its composer (Auto or Ask first). A command that reaches outside its projects, deleting automation and cleaning up worktrees always ask. It never starts a session that bypasses permission prompts.
+      Allowed shell commands follow its chat’s mode, which you set in its composer (Auto or Ask first). A command outside its reach, deleting automation and cleaning up worktrees always ask. It never starts a session that bypasses permission prompts.
       {later ? ' You can change this later under Rules in Settings › Companions.' : ''}
     </p>
   );

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findComputer, matchProject, parseRemoteKey, readProjects, writeComputerList } from './remoteStart.ts';
+import { findComputer, matchProject, matchProjectFollowingRenames, parseRemoteKey, readProjects, writeComputerList } from './remoteStart.ts';
 
 describe('findComputer', () => {
   const computers = [
@@ -31,6 +31,35 @@ describe('matchProject', () => {
   it('matches by name where there is nothing to compare: no GitHub remote here, or an older Seshboard there', () => {
     expect(matchProject([{ id: 'a', name: 'Notes', repo: null }], { name: 'notes', repos: [] })?.by).toBe('name');
     expect(matchProject([{ id: 'a', name: 'app' }], { name: 'app', repos: ['me/app'] })).toEqual({ project: { id: 'a', name: 'app' }, by: 'name' });
+  });
+});
+
+describe('matchProjectFollowingRenames', () => {
+  // GitHub renamed me/old-name to me/app: one checkout still points at the old name.
+  const renamed = async (repo: string) => (repo === 'me/old-name' ? 'me/app' : repo);
+
+  it('matches a project there whose checkout points at the old name of this repository', async () => {
+    const projects = [{ id: 'a', name: 'app', repo: 'me/old-name' }];
+    expect(await matchProjectFollowingRenames(projects, { name: 'app', repos: ['me/app'] }, renamed)).toEqual({ project: projects[0], by: 'repo' });
+  });
+
+  it('follows a rename here too', async () => {
+    const projects = [{ id: 'a', name: 'app', repo: 'me/app' }];
+    expect(await matchProjectFollowingRenames(projects, { name: 'app', repos: ['me/old-name'] }, renamed)).toEqual({ project: projects[0], by: 'repo' });
+  });
+
+  it('still never matches another repository by its name', async () => {
+    expect(await matchProjectFollowingRenames([{ id: 'a', name: 'app', repo: 'someone/app' }], { name: 'app', repos: ['me/app'] }, renamed)).toBeNull();
+    // GitHub can't tell (offline, private): no match.
+    expect(await matchProjectFollowingRenames([{ id: 'a', name: 'app', repo: 'me/old-name' }], { name: 'app', repos: ['me/app'] }, async () => null)).toBeNull();
+  });
+
+  it('asks GitHub nothing for a match by repository, or for projects with another name', async () => {
+    const asked: string[] = [];
+    const ask = async (repo: string) => (asked.push(repo), repo);
+    await matchProjectFollowingRenames([{ id: 'a', name: 'other', repo: 'me/app' }], { name: 'app', repos: ['me/app'] }, ask);
+    await matchProjectFollowingRenames([{ id: 'b', name: 'web', repo: 'me/web' }], { name: 'app', repos: ['me/app'] }, ask);
+    expect(asked).toEqual([]);
   });
 });
 

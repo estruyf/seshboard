@@ -78,3 +78,32 @@ export async function findCheckout(folders: string[], repo: string, reposOf: (cw
   }
   return null;
 }
+
+const currentNames = new Map<string, Promise<string | null>>();
+
+/**
+ * A GitHub repository's name now (`owner/name`, lowercased): github.com redirects a renamed repository's page to its new
+ * name, so a HEAD request without following tells. Asked once per repository while the engine runs (a failed request again).
+ * shortcut: a private repository answers 404 without a login, so its rename isn't followed; ask `gh api` if that matters.
+ */
+export function currentGithubName(repo: string, request: typeof fetch = fetch): Promise<string | null> {
+  const key = repo.toLowerCase();
+  let answer = currentNames.get(key);
+  if (!answer) {
+    answer = (async () => {
+      if (!/^[a-z0-9._-]+\/[a-z0-9._-]+$/.test(key)) return null;
+      try {
+        const response = await request(`https://github.com/${key}`, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(5000) });
+        if (response.status === 200) return key;
+        const moved = response.status === 301 || response.status === 308 ? response.headers.get('location') : null;
+        return moved ? githubRepoFromUrl(new URL(moved, 'https://github.com').href) : null;
+      } catch {
+        // Offline or slow: asked again next time.
+        currentNames.delete(key);
+        return null;
+      }
+    })();
+    currentNames.set(key, answer);
+  }
+  return answer;
+}

@@ -116,6 +116,19 @@ describe('rpc', () => {
     await expect(client.call('slow', {})).rejects.toMatchObject({ code: 'TIMEOUT' });
   });
 
+  it('lets one call wait longer than the client does', async () => {
+    const { client } = setup(20);
+    const outcome = await Promise.race([
+      client.call('slow', {}, { timeoutMs: Infinity }).then(
+        () => 'answered',
+        (error: RpcError) => error.code,
+      ),
+      new Promise((resolve) => setTimeout(() => resolve('still waiting'), 80)),
+    ]);
+    expect(outcome).toBe('still waiting');
+    await expect(client.call('slow', {}, { timeoutMs: 10 })).rejects.toMatchObject({ code: 'TIMEOUT' });
+  });
+
   it('fails a call at once when the transport cannot send it', async () => {
     const client = createRpcClient<TestContract>({
       send: () => {

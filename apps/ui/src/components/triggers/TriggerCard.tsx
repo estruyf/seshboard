@@ -1,4 +1,4 @@
-import { AlertTriangle, Clock, ListTree, MoreHorizontal, Pause, RefreshCw, Tag, Zap } from 'lucide-react';
+import { AlertTriangle, Clock, Eye, ListTree, MoreHorizontal, Pause, RefreshCw, Tag, Zap } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { BUILT_IN_PIPELINES, type Trigger, type TriggerEvent } from '@seshboard/protocol/client';
 import { modelLabel } from '../../lib/autoModel.ts';
@@ -19,6 +19,7 @@ import { Pill } from '../ui/Pill.tsx';
 import { Switch } from '../ui/Toggle.tsx';
 import { SourceIcon } from './TriggerEditor.tsx';
 import { triggerEntries } from './triggerMenu.tsx';
+import { TriggerOutcomeLine } from './TriggerOutcomeLine.tsx';
 import { useCopyParts } from './useCopyParts.ts';
 import { useTriggerSessions } from './useTriggerSessions.ts';
 import { openWebLink } from '../../state/browserActions.ts';
@@ -76,9 +77,10 @@ export function TriggerCard({ trigger, events, now }: { trigger: Trigger; events
   return (
     <article
       className="grid gap-3 rounded-xl border border-border bg-card p-4"
-      aria-label={`${trigger.name}${paused ? `, ${paused}` : pill ? `, ${pill.text}` : ''}`}
+      aria-label={`${trigger.name}${trigger.watchOnly ? ', Watch only' : ''}${paused ? `, ${paused}` : pill ? `, ${pill.text}` : ''}`}
       data-trigger-card={trigger.id}
       data-trigger-paused={trigger.paused || undefined}
+      data-trigger-watch-only={trigger.watchOnly || undefined}
     >
       <div className="flex min-w-0 items-start gap-3">
         <span className={trigger.paused ? 'opacity-55' : ''}>
@@ -96,6 +98,11 @@ export function TriggerCard({ trigger, events, now }: { trigger: Trigger; events
             {who && (
               <Pill className="font-normal" data-trigger-filter-assignee>
                 @{who === '@me' ? (login ?? 'me') : who}
+              </Pill>
+            )}
+            {trigger.watchOnly && (
+              <Pill icon={<Eye size={11} aria-hidden />} className="font-medium" data-trigger-watch-only-pill>
+                Watch only
               </Pill>
             )}
             {pill && (
@@ -164,6 +171,7 @@ export function TriggerCard({ trigger, events, now }: { trigger: Trigger; events
               The last {trigger.failures === 1 ? 'check' : `${trigger.failures} checks`} failed: {trigger.lastError}. It pauses after 5 in a row.
             </p>
           )}
+          <TriggerOutcomeLine triggerId={trigger.id} events={events} />
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {trigger.paused ? (
@@ -238,6 +246,8 @@ export function TriggerEventRow({ event, state, now, position, of }: { event: Tr
       <AlertTriangle size={14} className="text-caution" aria-hidden />
     ) : event.status === 'failed' ? (
       <AlertTriangle size={14} className="text-error" aria-hidden />
+    ) : event.status === 'watched' ? (
+      <Eye size={14} className="text-muted" aria-hidden />
     ) : (
       <Zap size={14} className="text-faint" aria-hidden />
     );

@@ -1,10 +1,12 @@
 import { useEffect } from 'react';
 import { OVERLAY_SELECTOR } from '../components/session/permissionKeys.ts';
 import { listForView, useSidebarList } from './browserViewStore.ts';
-import { companionWorld, entered, escapeLeaves, escapeStep, left, listStaysInView, mainStaysInView, threadStays, withJob, type ViewBefore } from './companionView.ts';
+import { companionWorld, entered, escapeAction, left, listStaysInView, mainStaysInView, type ViewBefore } from './companionView.ts';
 import { companionViewHistory, useCompanionView } from './companionViewStore.ts';
+import { openThreadOf, useCompanionThread } from './companionThreadStore.ts';
 import { ensureCompanionSession, useCompanions } from './companionsStore.ts';
 import { useComputers } from './computersStore.ts';
+import { useDrafts } from './draftsStore.ts';
 import { isRemoteRowId } from './remoteSelection.ts';
 import { useSessions } from './sessionsStore.ts';
 import { useSidebar } from './sidebarStore.ts';
@@ -40,7 +42,7 @@ export function screenNow(): ViewBefore {
  * the panel, opened if it was closed. Another companion's view switches straight to this one; this companion's view
  * goes back to its chat. Its session starts first when it has none.
  */
-export async function enterCompanionView(id: string): Promise<void> {
+export async function enterCompanionView(id: string, { focus = false }: { focus?: boolean } = {}): Promise<void> {
   const sessionId = await ensureCompanionSession(id);
   if (!sessionId || !useCompanions.getState().companions.some((c) => c.id === id)) return;
   asCompanionView(() => {
@@ -49,29 +51,15 @@ export async function enterCompanionView(id: string): Promise<void> {
     useSidebarList.getState().setList('companion');
     useSidebar.getState().setState('open');
   });
+  // `focus` (its face on the rail): the cursor in its chat's box once it shows, unless a dialog or a permission card holds it.
+  if (focus) useDrafts.getState().requestFocus(sessionId, { soft: true });
 }
 
-/**
- * Back to everything with the companion: its whole chat, from one of its sessions or a job's thread (the panel's
- * header, the back arrow, its crumb).
- */
+/** Back to a companion's chat from one of its sessions (the back arrow, its crumb, its header in the panel). */
 export function showCompanionChat(): void {
-  pickCompanionJob(null);
-}
-
-/**
- * Picks a job in the panel: the chat shows only its messages (null: everything). The chat comes back first when one of
- * its sessions was open.
- */
-export function pickCompanionJob(job: string | null): void {
-  const state = useCompanionView.getState();
-  const sessionId = useCompanions.getState().companions.find((c) => c.id === state.id)?.sessionId;
-  if (!sessionId) return;
-  asCompanionView(() => {
-    useCompanionView.setState(withJob(state, job));
-    const s = useSessions.getState();
-    if (s.view !== 'session' || s.paneIds.length !== 1 || s.paneIds[0] !== sessionId) s.showAlone(sessionId);
-  });
+  const id = useCompanionView.getState().id;
+  const sessionId = useCompanions.getState().companions.find((c) => c.id === id)?.sessionId;
+  if (sessionId) asCompanionView(() => useSessions.getState().showAlone(sessionId));
 }
 
 /**
@@ -81,6 +69,32 @@ export function pickCompanionJob(job: string | null): void {
 export function openInCompanionView(sessionId: string): void {
   if (isRemoteRowId(sessionId)) useComputers.setState({ pageId: null, starting: null });
   asCompanionView(() => useSessions.getState().showAlone(sessionId));
+}
+
+/** A job's thread beside the companion's chat (its panel row, board 14): the chat comes back, with the thread open. */
+export function openJobThread(chatSessionId: string, job: string): void {
+  asCompanionView(() => useSessions.getState().showAlone(chatSessionId));
+  useCompanionThread.getState().setThread(chatSessionId, job);
+}
+
+/**
+ * A job's thread at what it asks you (Needs you, Waiting for you, a Since you looked chip, the job card's Answer): the
+ * chat comes back with the thread open, its question card scrolled into view and focused, never the job's session.
+ */
+export function openJobAtQuestion(chatSessionId: string, job: string): void {
+  asCompanionView(() => useSessions.getState().showAlone(chatSessionId));
+  useCompanionThread.getState().openAtQuestion(chatSessionId, job);
+}
+
+/**
+ * The same from outside the companion's view (its sidebar row's "needs you" line): enters the view first. Falls back to
+ * the job's session when the companion has no chat.
+ */
+export async function openCompanionQuestion(companionId: string, job: string): Promise<void> {
+  await enterCompanionView(companionId);
+  const chat = useCompanions.getState().companions.find((c) => c.id === companionId)?.sessionId;
+  if (chat) openJobAtQuestion(chat, job);
+  else useSessions.getState().select(job);
 }
 
 /** A session is still there (a pane whose session was deleted meanwhile is left out on the way back). */
@@ -116,14 +130,12 @@ export function leaveCompanionView({ restore = true }: { restore?: boolean } = {
  * Back and forward (`navHistoryStore`): puts a place's view on or off as it was, without putting anything back (the
  * place itself says what is on screen).
  */
-export function companionViewForHistory(id: string | null, was: ViewBefore | null = screenNow(), job: string | null = null): void {
+export function companionViewForHistory(id: string | null, was: ViewBefore | null = screenNow()): void {
   const state = useCompanionView.getState();
+  if (state.id === id) return;
   if (id === null) return leaveCompanionView({ restore: false });
-  if (state.id !== id) {
-    useCompanionView.setState(entered(state, id, was ?? screenNow()));
-    useSidebarList.getState().setList('companion');
-  }
-  useCompanionView.setState(withJob(useCompanionView.getState(), job));
+  useCompanionView.setState(entered(state, id, was ?? screenNow()));
+  useSidebarList.getState().setList('companion');
 }
 
 /**
@@ -137,19 +149,10 @@ export function followCompanionView(): () => void {
     const companion = useCompanions.getState().companions.find((c) => c.id === id);
     if (!companion) return leaveCompanionView({ restore: true });
     if (!mainStaysInView(companion, useSessions.getState())) return leaveCompanionView({ restore: false });
-    if (!listStaysInView(useSidebarList.getState().list)) return leaveCompanionView({ restore: false });
-    const { job } = useCompanionView.getState();
-    // The job's session went (the companion no longer lists it): back to everything.
-    if (job && !threadStays(companion.started, job, false, false)) useCompanionView.setState(withJob(useCompanionView.getState(), null));
+    if (!listStaysInView(useSidebarList.getState().list)) leaveCompanionView({ restore: false });
   };
   const stopSessions = useSessions.subscribe((s, prev) => {
     if (s.view !== prev.view || s.paneIds !== prev.paneIds) check();
-    // The job's session was deleted while its thread shows: back to everything.
-    const { job } = useCompanionView.getState();
-    if (job && s.sessions !== prev.sessions) {
-      const companion = useCompanions.getState().companions.find((c) => c.id === useCompanionView.getState().id);
-      if (companion && !threadStays(companion.started, job, prev.sessions.has(job), s.sessions.has(job))) useCompanionView.setState(withJob(useCompanionView.getState(), null));
-    }
   });
   const stopList = useSidebarList.subscribe((s, prev) => {
     if (s.list !== prev.list) check();
@@ -188,11 +191,11 @@ function reportCompanionView(): () => void {
   };
 }
 
-/** Where Esc was pressed, for `escapeLeaves`. */
-function escapeTarget(): { target: 'composer' | 'field' | 'other'; composerEmpty: boolean } {
+/** Where Esc was pressed, for `escapeLeaves`. A job thread's message box counts as a message box. */
+export function escapeTarget(): { target: 'composer' | 'field' | 'other'; composerEmpty: boolean } {
   const el = document.activeElement as HTMLElement | null;
   if (!el) return { target: 'other', composerEmpty: true };
-  const composer = el.closest<HTMLElement>('[data-composer]');
+  const composer = el.closest<HTMLElement>('[data-composer], [data-companion-thread-composer]');
   if (composer) return { target: 'composer', composerEmpty: !(el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) || el.value.trim() === '' };
   const field = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el.isContentEditable;
   return { target: field ? 'field' : 'other', composerEmpty: true };
@@ -208,17 +211,19 @@ export function useCompanionViewSync(): void {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (useCompanionView.getState().id === null) return;
-      const leaves = escapeLeaves({
+      const chat = useSessions.getState().selectedId;
+      const action = escapeAction({
         key: event.key,
         defaultPrevented: event.defaultPrevented,
         overlayOpen: document.querySelector(`${OVERLAY_SELECTOR}, [data-popover]`) !== null,
         findOpen: document.querySelector('[data-find-bar]') !== null,
+        threadOpen: openThreadOf(chat) !== null,
         ...escapeTarget(),
       });
-      if (!leaves) return;
+      if (!action) return;
       event.preventDefault();
-      // From a job's thread, Esc goes back to everything first.
-      if (escapeStep(useCompanionView.getState()) === 'everything') showCompanionChat();
+      // Esc closes the job's thread first, then leaves the view.
+      if (action === 'close-thread') useCompanionThread.getState().setThread(chat!, null);
       else leaveCompanionView();
     };
     window.addEventListener('keydown', onKey);

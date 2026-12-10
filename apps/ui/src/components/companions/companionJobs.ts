@@ -1,21 +1,5 @@
-import { parseAgentMessage, parseCompanionReply, parseSessionUpdate, stepJob } from '@seshboard/protocol/client';
-import type { DisplayItem } from '../transcript/displayItems.ts';
-
-/**
- * The job filter's row and Jobs ▾ (#424, board 13), where no panel lists the jobs: live chips, and every job searched
- * and grouped. In the protocol, so the phone sorts and folds the same way.
- */
-export { fitChips, jobChips, jobGroups, liveJobs, shownJobs, stepJob, type JobChipRow, type JobGroup, type JobItem } from '@seshboard/protocol/client';
-
-/**
- * What a key in Jobs ▾'s search does: ↑ and ↓ move the highlight through the rows shown (`ids`), Enter picks the
- * highlighted one, and anything else is typing (null). Esc is the popover's: it closes and gives focus back.
- */
-export function pickerKey(key: string, ids: readonly string[], current: string | null): { highlight: string | null } | { pick: string } | null {
-  if (key === 'ArrowDown' || key === 'ArrowUp') return { highlight: stepJob(ids, current, key === 'ArrowDown' ? 1 : -1) };
-  if (key === 'Enter' && current) return { pick: current };
-  return null;
-}
+import { matchQueuedStarts, parseAgentMessage, parseCompanionReply, parseSessionUpdate, queuedStartTitle } from '@seshboard/protocol/client';
+import type { DisplayItem, RenderItem } from '../transcript/displayItems.ts';
 
 /*
  * Which job each item of a companion's chat is about (#424, board 10). The jobs are the sessions the companion
@@ -23,9 +7,11 @@ export function pickerKey(key: string, ids: readonly string[], current: string |
  * tests import it.
  */
 
-/** A session the companion started, as the tags need it. */
+/** A session the companion started, as the tags need it: its title and start time tie a queued start to it. */
 export interface JobSession {
   sessionId: string;
+  title?: string;
+  startedAt?: number;
 }
 
 /** The tool's own name, without the MCP server's prefix (`mcp__seshboard__start_session`). */
@@ -46,11 +32,64 @@ export function startedBy(item: DisplayItem, started: readonly JobSession[]): st
   return /\bas session ([^\s,]+?)[.,]?(?:\s|$)/.exec(text)?.[1] ?? null;
 }
 
+/**
+ * The session each start_session call started, by index. A start that waited in the queue names none: it is tied to
+ * the session Seshboard recorded under its title once a slot freed (`matchQueuedStarts`), so it gets its card, lane
+ * and thread like any other.
+ */
+export function startedSessions(items: readonly DisplayItem[], started: readonly JobSession[]): Map<number, string> {
+  const begun = new Map<number, string>();
+  const queued: Array<{ index: number; title: string; at: number | null }> = [];
+  items.forEach((item, index) => {
+    const direct = startedBy(item, started);
+    if (direct) return void begun.set(index, direct);
+    if (item.kind !== 'tool' || toolName(item.name) !== 'start_session' || !item.result || item.result.isError) return;
+    const title = queuedStartTitle(item.result.text);
+    if (title !== null) queued.push({ index, title, at: item.at });
+  });
+  if (!queued.length) return begun;
+  const candidates = started.flatMap((s) => (typeof s.title === 'string' ? [{ sessionId: s.sessionId, title: s.title, startedAt: s.startedAt ?? 0 }] : []));
+  const matched = matchQueuedStarts(queued, candidates, new Set(begun.values()));
+  queued.forEach((call, i) => matched[i] && begun.set(call.index, matched[i]!));
+  return begun;
+}
+
 /** The session another session tool (message_session, read_session, wait_for_session) acted on, when it is a job. */
 function touchedBy(item: Extract<DisplayItem, { kind: 'tool' }>, started: readonly JobSession[]): string | null {
   if (!SESSION_TOOLS.has(toolName(item.name))) return null;
   const input = JSON.stringify(item.input ?? '');
   return started.find((s) => input.includes(s.sessionId))?.sessionId ?? null;
+}
+
+/** A title short enough to be a common word ("Fix") is no sign of its job in the text. */
+const MIN_TITLE = 4;
+
+const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * The jobs an item is about, from the sessions it names (#424, board 16): their ids or titles in a message's text, or
+ * the sessions its tool calls act on (start_session's result, message_session, read_session, wait_for_session). In the
+ * order the companion started them. A message about several stays in the overview, with an About chip for each.
+ */
+export function jobsMentioned(item: DisplayItem | RenderItem, started: readonly JobSession[]): string[] {
+  const found = new Set<string>();
+  const visit = (one: DisplayItem | RenderItem) => {
+    if (one.kind === 'activity') return one.items.forEach(visit);
+    if (one.kind === 'tool') {
+      const begun = startedBy(one, started);
+      if (begun) found.add(begun);
+      const touched = touchedBy(one, started);
+      if (touched) found.add(touched);
+      return;
+    }
+    if (one.kind !== 'text' || one.subagent) return;
+    for (const s of started) {
+      if (one.text.includes(s.sessionId)) found.add(s.sessionId);
+      else if (s.title && s.title.trim().length >= MIN_TITLE && new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegex(s.title.trim())}(?![\\p{L}\\p{N}])`, 'iu').test(one.text)) found.add(s.sessionId);
+    }
+  };
+  visit(item);
+  return started.flatMap((s) => (found.has(s.sessionId) ? [s.sessionId] : []));
 }
 
 /** A message that starts a turn: one of yours, or one Seshboard or another session sent. */
@@ -69,15 +108,36 @@ function startJob(item: DisplayItem, started: readonly JobSession[]): string | n
 }
 
 /**
+ * The starts that still wait in the queue, by the call's key, with the title they will start with: no session yet. The
+ * overview shows each as a Queued card in place of its call, until it starts and becomes a job like any other.
+ */
+export function queuedStarts(items: readonly DisplayItem[], started: readonly JobSession[]): Map<string, string> {
+  const begun = startedSessions(items, started);
+  const out = new Map<string, string>();
+  items.forEach((item, index) => {
+    if (begun.has(index) || item.kind !== 'tool' || toolName(item.name) !== 'start_session' || !item.result || item.result.isError) return;
+    const title = queuedStartTitle(item.result.text);
+    if (title !== null) out.set(item.key, title);
+  });
+  return out;
+}
+
+/** A queued start's stand-in job in the overview, until it starts: never a session id, never stored as seen. */
+export const QUEUED_JOB = 'queued:';
+export const isQueuedJob = (job: string): boolean => job.startsWith(QUEUED_JOB);
+
+/**
  * Every item's job, by index:
  * - a session update: its session; a reply: the job of what it quotes; a started session's message: that session;
- * - a start_session call: the session it started;
- * - the companion's text in the turn after a session update or a reply about a job: that job, unless the turn also
- *   touches another job (a start, a message to another session);
- * - a turn your plain message started: none.
+ * - a start_session call: the session it started (a queued one: once it started);
+ * - a message_session, read_session or wait_for_session call on a job: that job, so it goes to its thread;
+ * - the companion's text, thinking and tool calls in the turn after a session update or a reply about a job: that job,
+ *   unless the turn also touches another job (a start, a message to another session), or the text names another one;
+ * - a turn your plain message started: none, except the calls above.
  */
 export function jobTags(items: readonly DisplayItem[], started: readonly JobSession[]): Array<string | null> {
   const tags: Array<string | null> = items.map(() => null);
+  const begunAt = startedSessions(items, started);
   let i = 0;
   while (i < items.length) {
     // One turn: its first item, up to the next message that starts one.
@@ -90,17 +150,27 @@ export function jobTags(items: readonly DisplayItem[], started: readonly JobSess
     for (let j = i; j < end; j++) {
       const item = items[j]!;
       if (item.kind !== 'tool') continue;
-      const begun = startedBy(item, started);
+      const begun = begunAt.get(j);
       if (begun) {
         tags[j] = begun;
         touched.add(begun);
         continue;
       }
-      const other = touchedBy(item, started);
-      if (other) touched.add(other);
+      const other = item.subagent ? null : touchedBy(item, started);
+      if (other) {
+        tags[j] = other;
+        touched.add(other);
+      }
     }
     if (first && touched.size === 1) {
-      for (let j = i + 1; j < end; j++) if (items[j]!.kind === 'text' && !(items[j] as { subagent: boolean }).subagent) tags[j] = first;
+      for (let j = i + 1; j < end; j++) {
+        const item = items[j]!;
+        if (tags[j] !== null) continue;
+        // A message that names another job is about several: it has no single job (`jobsMentioned`).
+        if (item.kind === 'text' && !item.subagent && jobsMentioned(item, started).some((job) => job !== first)) continue;
+        if ((item.kind === 'text' || item.kind === 'tool') && !item.subagent) tags[j] = first;
+        else if (item.kind === 'thinking') tags[j] = first;
+      }
     }
     i = end;
   }
@@ -122,7 +192,36 @@ export function jobStarts(items: readonly DisplayItem[], tags: ReadonlyArray<str
   items.forEach((item, index) => {
     if (startsTurn(item)) turnStart = item.key;
     const tag = tags[index];
-    if (item.kind === 'tool' && tag && turnStart && !starts.has(tag)) starts.set(tag, turnStart);
+    // Only the call that started it: a later message_session to it is in its thread, not where it began.
+    if (item.kind === 'tool' && toolName(item.name) === 'start_session' && tag && turnStart && !starts.has(tag)) starts.set(tag, turnStart);
   });
   return starts;
+}
+
+/**
+ * The jobs each of the companion's messages is about, by its key, for its About chips: what it names, the jobs its
+ * turn's calls act on (message_session, read_session, wait_for_session), and its own job (`tags`). Only messages about at least one job are listed.
+ */
+export function aboutJobs(items: readonly DisplayItem[], tags: ReadonlyArray<string | null>, started: readonly JobSession[]): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  let i = 0;
+  while (i < items.length) {
+    let end = i + 1;
+    while (end < items.length && !startsTurn(items[end]!)) end++;
+    const byTools = new Set<string>();
+    // The sessions its calls act on (a start has its card already, right there).
+    for (let j = i; j < end; j++) {
+      const item = items[j]!;
+      const touched = item.kind === 'tool' && !item.subagent ? touchedBy(item, started) : null;
+      if (touched) byTools.add(touched);
+    }
+    for (let j = i; j < end; j++) {
+      const item = items[j]!;
+      if (item.kind !== 'text' || item.subagent) continue;
+      const jobs = new Set([...(tags[j] ? [tags[j]!] : []), ...jobsMentioned(item, started), ...byTools]);
+      if (jobs.size) out.set(item.key, started.flatMap((s) => (jobs.has(s.sessionId) ? [s.sessionId] : [])).concat([...jobs].filter((job) => !started.some((s) => s.sessionId === job))));
+    }
+    i = end;
+  }
+  return out;
 }

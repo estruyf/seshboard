@@ -156,13 +156,13 @@ export async function runBrowserViewStep(win: BrowserWindow, deps: BrowserSmokeD
   if (!(await waitInPage(win, `${listed}?.querySelector('img[src]')?.complete && ${listed}.querySelector('img').naturalWidth > 0`, 5_000))) return `the page's favicon is not on its tab (${String(await js(`${listed}?.innerHTML`)).slice(0, 300)})`;
   // A large icon (this one is over 30KB) is kept shrunk to a small PNG.
   if (!(await js(`${listed}.querySelector('img').src.startsWith('data:image/png') && ${listed}.querySelector('img').naturalWidth <= 40`))) return 'the large favicon was not shrunk to a small PNG';
-  // A long title is cut in its row: no row, nor the ⋯ of any, goes past the list's edge.
+  // A long title is cut in its row: no row, nor the × of any, goes past the list's edge.
   await js(`${q('[data-browser-tab-list] [data-browser-open-tab]')}.click()`);
   await setFieldValue(win, '[data-browser-view] [data-browser-address]', `${url.replace('http://', '')}long`);
   await js(`${q('[data-browser-view] [data-browser-address]')}.form.requestSubmit()`);
   const longRow = `[...document.querySelectorAll('[data-browser-tab-list] [data-browser-tab]')].find((t) => t.textContent.includes('Smoke browser long'))`;
   if (!(await waitInPage(win, longRow, 10_000))) return "the long page's title is not in the tab list";
-  const overflow = `(() => { const list = ${q('[data-browser-tab-list]')}.getBoundingClientRect(); return [...document.querySelectorAll('[data-browser-tab-list] [data-browser-tab], [data-browser-tab-list] [data-browser-tab-menu]')].some((el) => el.getBoundingClientRect().right > list.right + 1); })()`;
+  const overflow = `(() => { const list = ${q('[data-browser-tab-list]')}.getBoundingClientRect(); return [...document.querySelectorAll('[data-browser-tab-list] [data-browser-tab], [data-browser-tab-list] li > [data-browser-tab-close]')].some((el) => el.getBoundingClientRect().right > list.right + 1); })()`;
   if (await js(overflow)) return 'a long title pushes the tab rows past the edge of the list';
   // Dragged onto the top half of the short page's row, the long one goes before it; ⌥↓ on it puts it back after.
   // `listed` finds the first row with the short title, which is the long one once it moved first.
@@ -184,9 +184,14 @@ export async function runBrowserViewStep(win: BrowserWindow, deps: BrowserSmokeD
   if (!(await waitInPage(win, `${order} === 'long first'`, 3_000))) return 'dragging a tab onto another did not move it before that one';
   await js(`${longRow}.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', code: 'ArrowDown', altKey: true, bubbles: true, cancelable: true }))`);
   if (!(await waitInPage(win, `${order} === 'short first'`, 3_000))) return '⌥↓ on a tab did not move it down';
-  // Closed again, so the steps after this find the short page's tab alone.
-  await js(`${longRow}.dispatchEvent(new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true }))`);
-  if (!(await waitInPage(win, `!${longRow}`, 3_000))) return 'a middle click did not close the long tab';
+  // Closed again with its × while the short page's tab is in front, so the steps after this find that tab alone.
+  // The × closes the long tab without bringing it to the front first.
+  await js(`${short}.click()`);
+  if (!(await waitInPage(win, `${short}.getAttribute('aria-current') === 'page'`, 3_000))) return 'a click on the short tab did not bring it to the front';
+  const longClose = `${longRow}.closest('li').querySelector(':scope > [data-browser-tab-close]')`;
+  if (!(await js(`${longClose}?.getAttribute('aria-label')?.startsWith('Close ') && ${longClose}.dataset.tooltip === 'Close tab'`))) return "the tab's row has no × named Close tab";
+  await js(`${longClose}.click()`);
+  if (!(await waitInPage(win, `!${longRow} && ${short}?.getAttribute('aria-current') === 'page'`, 3_000))) return "the × did not close the long tab, or the short one left the front";
   await deps.shot('browser-view');
   // A middle click closes it; ⌘⇧T in the Browser view brings it back.
   await js(`${listed}.dispatchEvent(new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true }))`);
@@ -200,7 +205,7 @@ export async function runBrowserViewStep(win: BrowserWindow, deps: BrowserSmokeD
   if (!(await waitInPage(win, `document.activeElement?.matches('[data-settings-page="browser"] [data-new-browser-profile]')`, 3_000))) return 'Browser profiles did not open Settings › Browser at its profiles';
   await js(`${q('[data-open-settings]')}.click()`);
   if (!(await waitInPage(win, `${q('[data-browser-view]')} && ${q('[data-browser-tab-list]')}`, 3_000))) return 'closing Settings did not go back to the Browser view and its tabs';
-  return `ok: ${url} opened in a Browser tab with Copy address in its bar, its title and favicon in the list, moved by a drag and ⌥↓, closed with a middle click and reopened with ⌘⇧T, and Browser profiles opened Settings at the profiles`;
+  return `ok: ${url} opened in a Browser tab with Copy address in its bar, its title and favicon in the list, moved by a drag and ⌥↓, closed by its × without coming to the front and with a middle click and reopened with ⌘⇧T, and Browser profiles opened Settings at the profiles`;
 }
 
 /**
@@ -395,15 +400,15 @@ export async function runBrowserPinStep(win: BrowserWindow, deps: BrowserSmokeDe
   if (!(await waitInPage(win, `${pin}?.getAttribute('aria-pressed') === 'true'`, 3_000))) return 'the restored pinned tab does not show its pin pressed';
   await js(`${pin}.click()`);
   if (!(await waitInPage(win, `!${pinnedRow} && ${listed}`, 3_000))) return 'Unpin tab left the pin';
-  const tabId = (await js(`${listed}.dataset.browserTab`)) as string;
   // Bookmark tab… shows the bookmark to name and file, and the tab stays in the list. Removed again for what follows.
-  await js(`${q(`[data-browser-tab-menu="${tabId}"]`)}.click()`);
+  // The tab's menu is on a right click (its row shows × in place of a ⋯).
+  await menuOn(listed);
   if (!(await waitInPage(win, q('[data-browser-tab-bookmark]'), 2_000))) return 'the tab menu has no Bookmark tab…';
   await js(`${q('[data-browser-tab-bookmark]')}.click()`);
   if (!(await waitInPage(win, `${q('[data-bookmark-dialog] [data-bookmark-name]')} && ${listed}`, 3_000))) return 'Bookmark tab… did not show the bookmark, or the tab left the list';
   await js(`${q('[data-bookmark-remove]')}.click()`);
   if (!(await waitInPage(win, `!${q('[data-bookmark-dialog]')}`, 2_000))) return 'Remove did not close the bookmark';
-  await js(`${q(`[data-browser-tab-menu="${tabId}"]`)}.click()`);
+  await menuOn(listed);
   if (!(await waitInPage(win, q('[data-browser-tab-favorite]'), 2_000))) return 'the tab menu has no Add to favourites';
   await js(`${q('[data-browser-tab-favorite]')}.click()`);
   if (!(await waitInPage(win, `${tile}?.hasAttribute('data-browser-favorite-open') && !${listed}`, 3_000))) return 'Add to favourites did not move the tab to an open tile';

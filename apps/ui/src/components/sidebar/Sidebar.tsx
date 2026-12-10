@@ -1,7 +1,7 @@
 import { AppWindow, Archive, Check, Clock, Ellipsis, GitBranch, Globe, SquareTerminal, Bell, CircleDashed, Inbox, ListEnd, NotebookPen, ListTree, PencilLine, Pin, PinOff, Repeat, RotateCcw, Search, Settings, Trash2, TriangleAlert, UserRound, Zap } from 'lucide-react';
 import { CanvasList } from '../canvas/CanvasList.tsx';
-import type { SidebarStyle } from '@seshboard/protocol/bridge';
-import { isOtherProviderSession, PROVIDER_NAMES, providerOf, runOfParent as protocolRunOfParent, type CatchUp, type RunView } from '@seshboard/protocol/client';
+import type { SidebarSort, SidebarStyle } from '@seshboard/protocol/bridge';
+import { isOtherProviderSession, startedBy as companionStarter, PROVIDER_NAMES, providerOf, runOfParent as protocolRunOfParent, type CatchUp, type RunView } from '@seshboard/protocol/client';
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { basename, shortAge } from '../../lib/format.ts';
 import { openUnsentList } from '../drafts/UnsentList.tsx';
@@ -48,7 +48,7 @@ import { rowLimitLabel, stoppedBy } from '../../lib/usageLimit.ts';
 import { useSidebar } from '../../state/sidebarStore.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
 import { openSessionManager } from '../../state/sessionManagerStore.ts';
-import { archivedPlacement, archivedRevealTop, buildListRows, buildSessionList, GROUP_LABEL, doneReason, doneReasonLabel, headerSummary, inScope, isActive, rowStatus, sessionsByHeader, triageOrder, waitingLabel, type HeaderKey, type RowStatus, type SidebarListRow } from '../../state/sidebarRows.ts';
+import { archivedPlacement, archivedRevealTop, buildListRows, buildSessionList, groupLabel, doneReason, doneReasonLabel, headerSummary, inScope, isActive, rowStatus, sessionsByHeader, triageOrder, waitingLabel, type HeaderKey, type RowStatus, type SidebarListRow } from '../../state/sidebarRows.ts';
 import { NO_PICKS, pickGroup, rangePick, stepPick, togglePick, visiblePicks, type Picks } from '../../state/sessionPicks.ts';
 import type { MenuEntry } from '../Menu.tsx';
 import { PROFILE_DOT } from '../profiles/ProfileBadge.tsx';
@@ -85,6 +85,7 @@ import { oldestRequest, waitingFor as waitOfRow } from '../../state/attention.ts
 import { waitingDetail, type WaitingRequest } from '../../state/sidebarOrder.ts';
 import { remoteRowId } from '../../state/remoteSelection.ts';
 import type { WaitingOrder } from '../../state/sidebarRows.ts';
+import { useHeldRead } from '../../state/heldRead.ts';
 import { STATE_FILL, STATE_RING, STATE_TEXT, STATE_TINT, StateSquare } from '../attention/AttentionLook.tsx';
 import { StatusIcon } from './StatusIcon.tsx';
 import { ProviderMark } from '../providers/ProviderMark.tsx';
@@ -96,6 +97,7 @@ import { QueueRow } from './QueueRow.tsx';
 import { CompanionsSection } from '../companions/CompanionsSection.tsx';
 import { isCompanionSession } from '../../state/companions.ts';
 import { useCompanions } from '../../state/companionsStore.ts';
+import { CompanionAvatar } from '../companions/CompanionAvatar.tsx';
 import { reducedMotion, tween } from './archivedMotion.ts';
 import { usePipelines, runOfParent } from '../../state/pipelinesStore.ts';
 import { runIsActive } from '../../state/pipelines.ts';
@@ -161,12 +163,12 @@ const pickButton = 'min-w-0 px-1.5!';
  * Needs you can close: the chevron sits in the gutter, pointing down while open, a closed header
  * says what matters inside ("2 unread"), ⌥-click opens or closes them all, and ← → close and open the focused one.
  */
-function GroupHeader({ row, selectAll, onToggle }: { row: Extract<SidebarListRow, { kind: 'group' | 'queue-header' }>; selectAll: ReactNode; onToggle(section: SectionKey, all: boolean): void }) {
+function GroupHeader({ row, sort, selectAll, onToggle }: { row: Extract<SidebarListRow, { kind: 'group' | 'queue-header' }>; sort: SidebarSort; selectAll: ReactNode; onToggle(section: SectionKey, all: boolean): void }) {
   const section = sectionOfHeader(row);
   const status = row.kind === 'group' && (row.group === 'needs-you' || row.group === 'working') ? row.group : row.kind === 'group' && row.group === 'still-working' ? 'working' : null;
   const summary = headerSummary(row);
   const queue = row.kind === 'queue-header';
-  const label = queue ? 'Queue' : GROUP_LABEL[row.group];
+  const label = queue ? 'Queue' : groupLabel(row.group, sort);
   // Minimal mode: no colours and no count badges in the headers; the count is plain text after the name.
   const minimal = useMinimal();
   return (
@@ -396,6 +398,13 @@ export const SessionRow = memo(function SessionRow({
   // With a project filter on, every row is in that project: the name would only repeat.
   const filtered = useProjects((s) => s.filter !== null) || inProject;
   const status = rowStatus(data);
+  // The companion that started it, when one did: its face on the row, in Waiting for you and To review too.
+  // Its summary says so once indexed; the companion's own list does from the start, as "Started by" over the session.
+  const starterCompanion = useCompanions((s) => {
+    if (remote) return null;
+    const id = data.summary?.startedByCompanion;
+    return (id ? s.companions.find((c) => c.id === id) : null) ?? companionStarter(s.companions, data.id);
+  });
   // Settings › Attention: why it waits, in its colours (not in Done).
   const att = archived ? null : attention;
   // Its colours only while its state's colour is on; off, the row looks as it always did, with the timer.
@@ -486,6 +495,12 @@ export const SessionRow = memo(function SessionRow({
     />
   );
   const pin = data.pinned && <Pin size={11} className="shrink-0 text-faint" aria-hidden />;
+  // A companion started it (#424): its head says so, wherever the row is listed.
+  const companionMark = starterCompanion && (
+    <span className="flex shrink-0" role="img" aria-label={`Started by ${starterCompanion.name}`} data-row-companion={starterCompanion.id}>
+      <CompanionAvatar companion={starterCompanion} state="default" size={16} labelled={false} />
+    </span>
+  );
   // With quick actions the steps toggle is the toolbar's last button, in the chevron's place, so a click aimed at the
   // chevron never lands on Done. The chevron only shows while the pointer is elsewhere.
   const tree = expanded !== undefined && onToggleTree ? { open: expanded, count: childCount, onToggle: () => onToggleTree(data.id) } : undefined;
@@ -567,9 +582,9 @@ export const SessionRow = memo(function SessionRow({
     'data-picked': picked || undefined,
     'data-has-draft': draft !== null || undefined,
     'data-attention': att?.state,
-    // A companion owns the attention of a session it started (#424): never unread here.
+    // A session a companion started (#424): it turns unread to review like any other, without a notification of its own.
     'data-companion-started': data.summary?.startedByCompanion ? true : undefined,
-    'aria-label': [sessionRowLabel({ attention: att ? { word: ATTENTION_LABEL[att.state], waited: att.ms === null ? null : waitedWords(att.ms) } : null, title: data.title, project: projectName, status, pinned: data.pinned, archived: doneText, note, left: leftLines, reminder: reminderText, picked, beside, ownWindow, draft: draft !== null, agent, pipeline: runShown ? (runRow ? runRowLine(runShown, null) : parentRunLine(runShown, null)) : null, updatedAt: data.updatedAt, now }), scheduled ? 'from a schedule' : null, data.summary && isOtherProviderSession(data.summary) ? `${PROVIDER_NAMES[providerOf(data.summary)]} session` : null, triggered !== null ? `started by ${triggered || 'a trigger'}` : null, limitText, ...opened.map((kind) => `${kind} open`)].filter(Boolean).join(', '),
+    'aria-label': [sessionRowLabel({ attention: att ? { word: ATTENTION_LABEL[att.state], waited: att.ms === null ? null : waitedWords(att.ms) } : null, title: data.title, project: projectName, status, pinned: data.pinned, archived: doneText, note, left: leftLines, reminder: reminderText, picked, beside, ownWindow, draft: draft !== null, agent, pipeline: runShown ? (runRow ? runRowLine(runShown, null) : parentRunLine(runShown, null)) : null, updatedAt: data.updatedAt, now }), scheduled ? 'from a schedule' : null, data.summary && isOtherProviderSession(data.summary) ? `${PROVIDER_NAMES[providerOf(data.summary)]} session` : null, triggered !== null ? `started by ${triggered || 'a trigger'}` : null, starterCompanion ? `started by ${starterCompanion.name}` : null, limitText, ...opened.map((kind) => `${kind} open`)].filter(Boolean).join(', '),
     onClick: (e: MouseEvent) => onClick(e, data),
     // A middle-click archives a finished session, as closing a tab would.
     onAuxClick: (e: MouseEvent) => {
@@ -603,6 +618,7 @@ export const SessionRow = memo(function SessionRow({
       style === 'compact' ? branch : null,
       style === 'compact' ? waitingFor : null,
       limitText,
+      starterCompanion ? `Started by ${starterCompanion.name}. ${starterCompanion.name} follows it.` : null,
       profile ? `Profile: ${profile.name}` : null,
       data.summary?.cwd,
       remote && !away ? `On ${remote.computerName}` : null,
@@ -684,6 +700,7 @@ export const SessionRow = memo(function SessionRow({
         {rail}
         {picking ? icon(16) : look ? <StateSquare state={look.state} size={16} /> : dot(inProject ? 18 : 16)}
         <span className={`min-w-0 flex-1 truncate text-body ${titleTone}`}>{data.title}</span>
+        {companionMark}
         {pin}
         {windowMark}
         {pen}
@@ -718,6 +735,7 @@ export const SessionRow = memo(function SessionRow({
       </span>
       <span className="flex h-4 min-w-0 items-center gap-1.5 text-meta text-faint">
         <ProviderMark session={whose} />
+        {companionMark}
         {triggered !== null && <Zap size={11} className="shrink-0 text-trigger" aria-label={`Started by ${triggered || 'a trigger'}`} role="img" data-row-triggered />}
         {scheduled && <Repeat size={11} className="shrink-0" aria-label="From a schedule" role="img" data-row-scheduled />}
         {look ? (
@@ -942,6 +960,8 @@ export function Sidebar() {
   const started = useMemo(() => startedBy(orchestrators, startedChildren), [orchestrators, startedChildren]);
   const forest = useMemo(() => sidebarForest(merged, runs.values(), now, archiveAfterDays, kept, remoteRuns, started), [merged, runs, now, archiveAfterDays, kept, remoteRuns, started]);
   const openParents = usePipelineTree((s) => s.open);
+  // Sessions read while open keep their section (`heldRead.ts`): the list regroups when one is released.
+  const heldRead = useHeldRead((s) => s.ids);
   const { active, archived, snoozed } = useMemo(
     () => buildSessionList(forest.roots, { search, project: projectFilter, now, archiveAfterDays, children: forest.children }),
     [forest, search, projectFilter, now, archiveAfterDays],
@@ -1059,7 +1079,7 @@ export function Sidebar() {
         ...(searching ? { snoozed } : {}),
         waiting: waitingOrder,
       }),
-    [active, archived, archivedAt, now, queueEntries, queueReady, closed, listSelected, sort, quick, forest, openParents, searching, snoozed, byProject, byComputer, computers, hidden, projectMap, folded, waitingOrder],
+    [active, archived, archivedAt, now, queueEntries, queueReady, closed, listSelected, sort, quick, forest, openParents, searching, snoozed, byProject, byComputer, computers, hidden, projectMap, folded, waitingOrder, heldRead],
   );
   // The projects (or computers) on screen, for ⌥-click and Collapse all.
   const projectKeys = useMemo(() => rows.flatMap((row) => (row.kind === 'project' || row.kind === 'computer' ? [row.key] : [])), [rows]);
@@ -1663,7 +1683,7 @@ export function Sidebar() {
                       Queued
                     </p>
                   ) : row.kind === 'group' || row.kind === 'queue-header' ? (
-                    <GroupHeader row={row} selectAll={row.kind === 'group' ? selectAll(row.group) : null} onToggle={toggleSection} />
+                    <GroupHeader row={row} sort={sort} selectAll={row.kind === 'group' ? selectAll(row.group) : null} onToggle={toggleSection} />
                   ) : row.kind === 'hidden' ? (
                     <p className="flex h-full items-start justify-end px-3 text-meta text-faint" data-section-hidden={row.group}>
                       +{row.count} hidden

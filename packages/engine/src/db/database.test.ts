@@ -132,6 +132,83 @@ describe('cache database', () => {
     cache.close();
   });
 
+  it('upgrades a cache at v97 with session folders, keeping what companions stored', () => {
+    const path = join(tempDir(), 'cache.sqlite');
+    const old = new DatabaseSync(path);
+    for (const migration of migrations.slice(0, 97)) old.exec(migration);
+    old.exec('PRAGMA user_version = 97');
+    old.exec("INSERT INTO companion_seen (companion_id, job_id, seen_at) VALUES ('c1', 'j1', 42)");
+    old.close();
+    const cache = openCacheDatabase(path);
+    expect(cache.fallback).toBeNull();
+    expect(schemaVersion(cache.db)).toBe(migrations.length);
+    expect(cache.db.prepare('SELECT companion_id, job_id, seen_at FROM companion_seen').all()).toEqual([{ companion_id: 'c1', job_id: 'j1', seen_at: 42 }]);
+    cache.db.prepare('INSERT INTO session_folders (session_id, cwd, moved_from, moved_at) VALUES (?, ?, ?, ?)').run('s1', '/repo', '/repo/.wt', 1);
+    expect(cache.db.prepare('SELECT session_id, cwd, moved_from FROM session_folders').all()).toEqual([{ session_id: 's1', cwd: '/repo', moved_from: '/repo/.wt' }]);
+    cache.close();
+  });
+
+  it('upgrades a cache at v98 with the jobs companions started read, so they don’t all come back to review', () => {
+    const path = join(tempDir(), 'cache.sqlite');
+    const old = new DatabaseSync(path);
+    for (const migration of migrations.slice(0, 98)) old.exec(migration);
+    old.exec('PRAGMA user_version = 98');
+    old.exec("INSERT INTO companion_sessions (companion_id, session_id, project_root, title, kind, started_at) VALUES ('c1', 'job', '/repo', 'Job', 'worker', 1), ('c1', 'chat', '/c1', 'Nova', 'own', 1), ('c1', 'seen', '/repo', 'Seen', 'worker', 1)");
+    old.exec("INSERT INTO session_flags (id, pinned, viewed_at) VALUES ('seen', 1, 99999999999999), ('other', 0, 5)");
+    old.close();
+    const before = Date.now();
+    const cache = openCacheDatabase(path);
+    const rows = cache.db.prepare('SELECT id, pinned, viewed_at FROM session_flags ORDER BY id').all() as Array<{ id: string; pinned: number; viewed_at: number }>;
+    expect(rows.map((r) => r.id)).toEqual(['job', 'other', 'seen']);
+    expect(rows[0]!.viewed_at).toBeGreaterThanOrEqual(Math.floor(before / 1000) * 1000);
+    // A later look and the other flags stay; sessions no companion started are left alone, and so is its own chat.
+    expect(rows[1]).toEqual({ id: 'other', pinned: 0, viewed_at: 5 });
+    expect(rows[2]).toEqual({ id: 'seen', pinned: 1, viewed_at: 99999999999999 });
+    cache.close();
+  });
+
+  it('upgrades a cache at v99 so sessions in Done from a merge keep "Merged #…" and the handled marker', () => {
+    const path = join(tempDir(), 'cache.sqlite');
+    const old = new DatabaseSync(path);
+    for (const migration of migrations.slice(0, 99)) old.exec(migration);
+    old.exec('PRAGMA user_version = 99');
+    old.exec("INSERT INTO session_flags (id, archived_at, done_pr) VALUES ('done', 7, 12), ('reopened', NULL, 13), ('plain', 8, NULL)");
+    old.close();
+    const cache = openCacheDatabase(path);
+    expect(cache.db.prepare('SELECT id, done_pr, merged_at FROM session_flags ORDER BY id').all()).toEqual([
+      { id: 'done', done_pr: 12, merged_at: 7 },
+      { id: 'plain', done_pr: null, merged_at: null },
+      { id: 'reopened', done_pr: 13, merged_at: null },
+    ]);
+    cache.close();
+  });
+
+  it('upgrades a cache at v101 with failed_at on trigger events, empty for the events from before', () => {
+    const path = join(tempDir(), 'cache.sqlite');
+    const old = new DatabaseSync(path);
+    for (const migration of migrations.slice(0, 101)) old.exec(migration);
+    old.exec('PRAGMA user_version = 101');
+    old.exec("INSERT INTO trigger_events (id, trigger_id, key, kind, title, url, fields_json, status, created_at) VALUES ('e', 't', 'k', 'issue', 'One', '', '{}', 'failed', 5)");
+    old.close();
+    const cache = openCacheDatabase(path);
+    expect(cache.db.prepare('SELECT id, failed_at FROM trigger_events').all()).toEqual([{ id: 'e', failed_at: null }]);
+    cache.close();
+  });
+
+  it('upgrades a cache at v102 with Watch only off for the triggers from before', () => {
+    const path = join(tempDir(), 'cache.sqlite');
+    const old = new DatabaseSync(path);
+    for (const migration of migrations.slice(0, 102)) old.exec(migration);
+    old.exec('PRAGMA user_version = 102');
+    const columns = (old.prepare('PRAGMA table_info(triggers)').all() as Array<{ name: string }>).map((c) => c.name);
+    old.close();
+    expect(columns).not.toContain('watch_only');
+    const cache = openCacheDatabase(path);
+    const after = cache.db.prepare('PRAGMA table_info(triggers)').all() as Array<{ name: string; dflt_value: string | null }>;
+    expect(after.find((c) => c.name === 'watch_only')?.dflt_value).toBe('0');
+    cache.close();
+  });
+
   it('supports full-text search', () => {
     const cache = openCacheDatabase(join(tempDir(), 'cache.sqlite'));
     cache.db.prepare('INSERT INTO transcript_fts (session_id, uuid, role, at, text) VALUES (?, ?, ?, ?, ?)').run('s1', 'u1', 'user', null, 'Please rewind the worktree changes');

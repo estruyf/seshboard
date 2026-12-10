@@ -59,6 +59,7 @@ const trigger = (over: Partial<Trigger> = {}): Trigger => ({
   copiedFrom: null,
   paused: false,
   afterPause: 'default',
+  watchOnly: false,
   activeHours: null,
   pausedReason: null,
   failures: 0,
@@ -296,6 +297,12 @@ describe('the profile and model Fit with AI runs on', () => {
   it('uses the saved choice, and falls back when its profile is gone', () => {
     expect(fitSelection(profiles, { profileId: 'codex', model: 'gpt' }, {}, 'default')).toMatchObject({ profile: profiles[1], model: 'gpt', explicit: { profileId: 'codex', model: 'gpt' } });
     expect(fitSelection(profiles, { profileId: 'gone', model: 'x' }, {}, 'default').profile).toBe(profiles[0]);
+  });
+
+  it('never picks a profile listed as unavailable', () => {
+    const agy = { profileId: 'agy', name: 'Antigravity', provider: 'antigravity', defaultModel: null, models: [], unavailable: "Antigravity can't answer with its tools off" };
+    expect(fitSelection([agy, ...profiles], { profileId: 'agy', model: null }, {}, 'agy').profile).toBe(profiles[0]);
+    expect(fitSelection([agy], none, {}, 'agy').profile).toBeNull();
   });
 
   it('keeps the saved model while the profile is the default one, and shows the profile\'s own model with nothing saved', () => {

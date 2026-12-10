@@ -1,9 +1,12 @@
 import { randomUUID } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { Effort, ImageAttachment, ModelOption, PermissionDecision, PermissionMode, ProviderMode, ProviderQuota, RewindResult } from '@seshboard/protocol';
 import type { DriverEvents, DriverSession, DriverSessionConfig, DriverStatus, ProviderDriver } from '../provider.ts';
 import { backgroundTasks, cannotRewind, effortsOf, rewindOutcome, rewindPreview, rewindProblem, type CopilotTask } from './copilotActions.ts';
 import { mentionAttachments, type CopilotFileAttachment } from './copilotAttachments.ts';
-import { ASK_TIMEOUT_MS, isReadOnlyTool, READ_ONLY_REASON } from '../../host/sideQuestions.ts';
+import { ASK_TIMEOUT_MS, isReadOnlyTool, NO_TOOLS_REASON, READ_ONLY_REASON, sumByModel, type AskUsage } from '../../host/sideQuestions.ts';
 import type { CopilotEvent } from './copilotEvents.ts';
 import { CopilotLive } from './copilotLive.ts';
 import { commandList, commandOutcome, parseCommand, type CopilotCommand } from './copilotCommands.ts';
@@ -49,6 +52,8 @@ export interface CopilotSdkSession {
 type PermissionAnswer = ReturnType<typeof toCopilotDecision> | { kind: 'user-not-available' };
 
 export interface CopilotSessionOptions {
+  /** Its id, picked here (Fit with AI's throwaway session, registered as ephemeral before it exists). */
+  sessionId?: string;
   workingDirectory: string;
   model?: string;
   /** One of Auto's routing preferences (Fusion), with `model: 'auto'`. */
@@ -62,6 +67,12 @@ export interface CopilotSessionOptions {
   /** Seshboard's text after Copilot's own prompt (Skim's marks). */
   systemMessage?: { mode: 'append'; content: string };
   clientName: string;
+  /** Only these tools (the SDK's `builtin:`, `mcp:` and `custom:` patterns); `[]`: none. */
+  availableTools?: string[];
+  /** Tools turned off, over `availableTools`. */
+  excludedTools?: string[];
+  /** Leaves out the folder's custom instructions (AGENTS.md, `.github/copilot-instructions.md`, CLAUDE.md). */
+  skipCustomInstructions?: boolean;
   onPermissionRequest(request: Record<string, unknown>, invocation: { sessionId: string }): Promise<PermissionAnswer>;
 }
 
@@ -184,6 +195,19 @@ const modelOptions = (model: string | null | undefined): Pick<CopilotSessionOpti
   const { model: id, autoTier } = copilotModel(model);
   return { model: id, ...(autoTier ? { autoTier } : {}) };
 };
+
+/** Every tool Copilot has, by the SDK's patterns: built-in, MCP servers' and custom ones (Fit with AI has none). */
+export const NO_TOOLS = ['builtin:*', 'mcp:*', 'custom:*'];
+
+/** Copilot's `assistant.usage` as Usage's tokens: its input counts the cached part too. */
+export function copilotAskUsage(data: Record<string, unknown>): AskUsage | null {
+  const count = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
+  const cacheRead = count(data.cacheReadTokens);
+  const cacheWrite = count(data.cacheWriteTokens);
+  const tokens = { input: Math.max(0, count(data.inputTokens) - cacheRead - cacheWrite), output: count(data.outputTokens), cacheRead, cacheWrite };
+  if (!tokens.input && !tokens.output && !cacheRead && !cacheWrite) return null;
+  return { model: typeof data.model === 'string' && data.model ? data.model : 'copilot', tokens };
+}
 
 /** Copilot takes names of 1 to 100 characters. */
 const sessionName = (title: string) => title.trim().slice(0, 100);
@@ -345,6 +369,89 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
         await sdk.deleteSession?.(forkId).catch(() => {});
       }
       return { answer, ...(error ? { error } : {}), spent };
+    },
+
+    async answerOnce({ model, system, prompt, timeoutMs, onStart }) {
+      // Named here, so it is kept out of the sidebar before Copilot writes anything of it.
+      const id = randomUUID();
+      onStart(id);
+      let answer: string | null = null;
+      let error: string | undefined;
+      const usage: AskUsage[] = [];
+      let off = () => {};
+      let sdk: CopilotSdkClient | null = null;
+      let session: CopilotSdkSession | null = null;
+      let cwd: string | null = null;
+      /** The run is over (answered, failed or timed out): whatever it still makes is let go of at once. */
+      let over = false;
+      // Nothing of it stays: the session and its folder were only for this question. Safe to call again.
+      const letGo = async () => {
+        off();
+        off = () => {};
+        const open = session;
+        session = null;
+        if (open) await open.disconnect().catch(() => {});
+        if (sdk) await sdk.deleteSession?.(id).catch(() => {});
+        const folder = cwd;
+        cwd = null;
+        if (folder) await rm(folder, { recursive: true, force: true }).catch(() => {});
+      };
+      const run = async () => {
+        const client = await connect();
+        sdk = client;
+        // An empty folder: no project files, instructions or environment of yours for it to see.
+        cwd = await mkdtemp(join(tmpdir(), 'seshboard-fit-'));
+        const made = await client.createSession({
+          sessionId: id,
+          workingDirectory: cwd,
+          ...modelOptions(model),
+          streaming: false,
+          clientName: SESHBOARD_CLIENT,
+          // No tools at all: none offered (the exclusions win over the list), and any request still made is refused.
+          availableTools: [],
+          excludedTools: NO_TOOLS,
+          skipCustomInstructions: true,
+          systemMessage: { mode: 'append', content: system },
+          onPermissionRequest: async () => toCopilotDecision({ behavior: 'deny', message: NO_TOOLS_REASON }),
+        });
+        session = made;
+        if (over) return;
+        const finished = new Promise<void>((resolve) => {
+          off = made.on((event) => {
+            const data = (event.data ?? {}) as Record<string, unknown>;
+            if (event.type === 'assistant.message' && typeof data.content === 'string' && data.content.trim()) answer = data.content;
+            else if (event.type === 'assistant.usage') {
+              const used = copilotAskUsage(data);
+              if (used) usage.push(used);
+            } else if (event.type === 'session.error') {
+              error = typeof data.message === 'string' ? data.message : 'GitHub Copilot stopped with an error';
+              resolve();
+            } else if (event.type === 'session.idle') resolve();
+          });
+        });
+        await made.send({ prompt });
+        await finished;
+      };
+      const running = run();
+      // A start that finishes after the time is up (a slow runtime or MCP server) is let go of then.
+      const late = () => (over ? letGo() : undefined);
+      running.then(late, late);
+      // The whole run is timed, the start included, as Claude Code's `answerOnce` is.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const timedOut = new Promise<'late'>((resolve) => (timer = setTimeout(() => resolve('late'), timeoutMs)));
+        if ((await Promise.race([running, timedOut])) === 'late') {
+          error = 'Copilot took too long to answer';
+          await (session as CopilotSdkSession | null)?.abort().catch(() => {});
+        }
+      } catch (failed) {
+        error = (failed as Error).message;
+      } finally {
+        clearTimeout(timer);
+        over = true;
+        await letGo();
+      }
+      return { answer, ...(error ? { error } : {}), usage: usage.length ? sumByModel(usage) : null };
     },
 
     async renameSession(sessionId, cwd, title) {

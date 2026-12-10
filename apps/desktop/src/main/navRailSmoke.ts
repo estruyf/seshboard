@@ -1,5 +1,6 @@
 import type { BrowserWindow } from 'electron';
 import { settle, setFieldValue, until, waitInPage } from './pageDriver.ts';
+import { focusWindow } from './windowFront.ts';
 import { platformModifiers } from './smokeKeys.ts';
 
 // The smoke steps for the main window's title bar, the nav rail at its left edge and the panel beside it. They open
@@ -39,7 +40,7 @@ function press(win: BrowserWindow, keyCode: string, modifiers: Array<'meta' | 's
 /** ⌘B from the window, not from the terminal (on Windows its Ctrl keys are the shell's). */
 async function toggleKey(win: BrowserWindow): Promise<void> {
   await js(win, "document.activeElement?.closest('.xterm, input, textarea') && document.activeElement.blur()");
-  win.focus();
+  focusWindow(win);
   press(win, 'B', ['meta']);
 }
 
@@ -304,7 +305,7 @@ export async function runNavRailCustomizeStep(win: BrowserWindow, deps: NavRailS
 
     // ⌥↑ on Browser, twice: above Upcoming (Activity is hidden, so once would only pass it in the saved order).
     await js(win, `${item('browser')}.focus()`);
-    win.focus();
+    focusWindow(win);
     for (let i = 0; i < 2; i++) {
       press(win, 'Up', ['alt']);
       await settle(win);
@@ -361,7 +362,7 @@ export async function runNavRailPeekStep(win: BrowserWindow, deps: NavRailSmoke)
 
     // From the keys: → on Sessions opens it with the focus inside; Escape closes it and gives the focus back.
     await js(win, `${item('sessions')}.focus()`);
-    win.focus();
+    focusWindow(win);
     press(win, 'Right');
     if (!(await waitInPage(win, `${peek} && ${peek}.contains(document.activeElement)`, 3_000))) return '→ on Sessions did not open the peek with the focus in it';
     press(win, 'Escape');

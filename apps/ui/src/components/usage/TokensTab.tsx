@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { MessageCircleQuestion, Monitor, NotebookText, Search, X, Zap } from 'lucide-react';
+import { MessageCircleQuestion, Monitor, NotebookText, Search, Sparkles, X, Zap } from 'lucide-react';
 import type { UsageBreakdown, UsagePeriod } from '@seshboard/protocol/client';
 import { thisComputerName } from '../../lib/platform.ts';
 import { useUsageView } from '../../state/usageViewStore.ts';
@@ -173,6 +173,17 @@ function SideQuestionsName({ model }: { model: string | null }) {
   );
 }
 
+/** The Fit with AI row's name: the questions Duplicate to… and Sync from… asked (no transcript either). */
+function FitWithAiName({ model }: { model: string | null }) {
+  return (
+    <span className="flex min-w-0 items-center gap-1.5" data-usage-fit-with-ai>
+      <Sparkles size={13} className="shrink-0 text-muted" aria-hidden />
+      <span className="truncate font-medium">Fit with AI</span>
+      <span className="shrink-0 text-meta font-normal text-faint">· {modelName(model)}</span>
+    </span>
+  );
+}
+
 /** The Catch-up summaries row's name: the calls Haiku made to write the briefings on finished turns (no transcript either). */
 function CatchUpSummariesName({ model }: { model: string | null }) {
   return (
@@ -184,10 +195,11 @@ function CatchUpSummariesName({ model }: { model: string | null }) {
   );
 }
 
-/** The name of a row whose tokens left no transcript (Auto routing, Side questions, Catch-up summaries), or null for any other row. */
+/** The name of a row whose tokens left no transcript (Auto routing, Side questions, Fit with AI, Catch-up summaries), or null for any other row. */
 function apartName(r: MergedRow): ReactNode | null {
   if (r.autoRouting) return <AutoRoutingName model={r.model} />;
   if (r.sideQuestions) return <SideQuestionsName model={r.model} />;
+  if (r.fitWithAi) return <FitWithAiName model={r.model} />;
   if (r.catchUpSummaries) return <CatchUpSummariesName model={r.model} />;
   return null;
 }
@@ -238,6 +250,8 @@ function useColumns(groupBy: UsageViewGroup, across: boolean): Column[] {
         ? `${num(r.autoRouting.picks)} ${r.autoRouting.picks === 1 ? 'pick' : 'picks'}`
         : r.sideQuestions
           ? `${num(r.sideQuestions.asked)} ${r.sideQuestions.asked === 1 ? 'question' : 'questions'}`
+        : r.fitWithAi
+          ? `${num(r.fitWithAi.calls)} ${r.fitWithAi.calls === 1 ? 'question' : 'questions'}`
         : r.catchUpSummaries
           ? `${num(r.catchUpSummaries.calls)} ${r.catchUpSummaries.calls === 1 ? 'summary' : 'summaries'}`
           : num(r.sessions),
@@ -261,7 +275,7 @@ function useColumns(groupBy: UsageViewGroup, across: boolean): Column[] {
         width: across ? 'minmax(170px,1.2fr)' : 'minmax(90px,1fr)',
         cell: (r) => (
           <Named row={r}>
-            <span className="truncate text-muted">{r.autoRouting || r.sideQuestions || r.catchUpSummaries ? '' : rowProjectName(r, nameOf)}</span>
+            <span className="truncate text-muted">{r.autoRouting || r.sideQuestions || r.fitWithAi || r.catchUpSummaries ? '' : rowProjectName(r, nameOf)}</span>
           </Named>
         ),
       },
@@ -390,7 +404,7 @@ function Breakdown({
   const virtualizer = useVirtualizer({ count: shown.length, getScrollElement: () => scrollRef.current, estimateSize: () => ROW_HEIGHT, overscan: 8 });
   const noun = groupBy === 'session' ? 'sessions' : groupBy === 'project' ? 'projects' : groupBy === 'model' ? 'models' : groupBy === 'computer' ? 'computers' : 'days';
 
-  const rowAction = (row: MergedRow) => (row.autoRouting || row.sideQuestions || row.catchUpSummaries ? null : groupBy === 'session' ? open(row) : groupBy === 'model' && row.model ? () => onModel(row.model!) : null);
+  const rowAction = (row: MergedRow) => (row.autoRouting || row.sideQuestions || row.fitWithAi || row.catchUpSummaries ? null : groupBy === 'session' ? open(row) : groupBy === 'model' && row.model ? () => onModel(row.model!) : null);
   const renderRow = (row: MergedRow, style?: CSSProperties) => {
     const action = rowAction(row);
     const selected = groupBy === 'model' && row.model === model;

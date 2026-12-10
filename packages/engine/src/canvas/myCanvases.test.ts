@@ -58,7 +58,7 @@ const writeProject = (root: string, name: string, source = WHERE) => {
 const trustMine = (id: string) => host.trust(null, id, host.listMine().canvases.find((c) => c.id === id)!.hash);
 const projectOf = (folder: string) => (folder.startsWith(blog) ? blog : folder.startsWith(site) ? site : folder);
 
-const make = (idle = 5_000) =>
+const make = (idle = 5_000, extra: Partial<ConstructorParameters<typeof CanvasHost>[0]> = {}) =>
   new CanvasHost({
     runner: () => runner,
     projectRoot: projectOf,
@@ -75,6 +75,7 @@ const make = (idle = 5_000) =>
     dataRoot: join(home, 'app-data', 'canvases'),
     timeouts: { ready: 5_000, call: 5_000, idle },
     home,
+    ...extra,
   });
 
 beforeEach(() => {
@@ -254,6 +255,60 @@ describe('Settings › Canvases', () => {
     expect(existsSync(join(mine, 'notes-2', 'node_modules'))).toBe(false);
     expect(host.listMine().canvases.find((c) => c.id === '~notes-2')!.trusted).toBe(false);
     expect(() => host.copyToMine(blog, '~notes')).toThrow();
+  });
+
+  it('promotes a project\'s canvas with a settings.json that keeps it on that project', () => {
+    writeProject(blog, 'board');
+    expect(host.copyToMine(blog, 'board')).toBe('~board');
+    const settings = JSON.parse(readFileSync(join(mine, 'board', 'settings.json'), 'utf8'));
+    expect(settings).toMatchObject({ version: 1, projects: [{ folder: blog, remote: 'github.com/me/blog' }], companions: [] });
+  });
+
+  it('writes a default settings.json into one of yours that has none', () => {
+    writeMine('plain');
+    expect(existsSync(join(mine, 'plain', 'settings.json'))).toBe(false);
+    expect(host.listMine().canvases.find((c) => c.id === '~plain')!.settings.companions).toEqual([]);
+    expect(JSON.parse(readFileSync(join(mine, 'plain', 'settings.json'), 'utf8'))).toMatchObject({ version: 1, companions: [] });
+    // One you wrote stays as it is.
+    writeMine('kept', WHERE, { companions: ['Nova'] });
+    host.listMine();
+    expect(JSON.parse(readFileSync(join(mine, 'kept', 'settings.json'), 'utf8'))).toEqual({ companions: ['Nova'] });
+  });
+});
+
+describe('a canvas hands work to a companion', () => {
+  const HANDS = `
+import { canvas, serve } from '@seshboard/canvas';
+const host = serve(canvas({
+  api: 1,
+  name: 'Hand out',
+  description: 'Work for a companion',
+  open: () => ({ url: 'http://127.0.0.1:9/' }),
+  actions: {
+    give: { description: 'Give it', run: (input) => (host.compose({ text: 'Take this one.', chips: [{ title: 'Task', text: 'Fix the footer' }], target: { companion: input.to } }), 'ok') },
+  },
+}));
+`;
+  it('sends it to a companion its settings.json attaches, and tells the canvas why not for any other', async () => {
+    await host.dispose();
+    const composed: Array<Record<string, unknown>> = [];
+    const team = [
+      { id: 'c1', name: 'Nova' },
+      { id: 'c2', name: 'Atlas' },
+    ];
+    host = make(5_000, { compose: (folder, id, message) => void composed.push({ folder, id, ...message }), companionNamed: (name) => team.find((c) => c.id === name || c.name.toLowerCase() === name.toLowerCase()) ?? null });
+    writeMine('hands', HANDS, { projects: 'none', companions: ['Nova'] });
+    trustMine('~hands');
+    await host.open(null, '~hands');
+    await host.action(null, '~hands', 'give', { to: 'nova' });
+    await host.action(null, '~hands', 'give', { to: 'Atlas' });
+    await host.action(null, '~hands', 'give', { to: 'Nobody' });
+    const log = () => host.log(null, '~hands').map((l) => l.text).join('\n');
+    const done = () => composed.length === 1 && log().includes('Atlas is not one of this canvas') && log().includes('no companion called "Nobody"');
+    for (let i = 0; i < 100 && !done(); i++) await new Promise((r) => setTimeout(r, 20));
+    expect(log()).toContain('Atlas is not one of this canvas');
+    expect(composed).toHaveLength(1);
+    expect(composed[0]).toMatchObject({ text: 'Take this one.', items: [{ kind: 'text', label: 'Task', text: 'Fix the footer' }], target: { folder: null, repo: null, companion: { id: 'c1', name: 'Nova' } } });
   });
 });
 

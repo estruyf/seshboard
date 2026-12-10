@@ -1,90 +1,227 @@
 import { describe, expect, it } from 'vitest';
-import { writeSessionUpdate } from '@seshboard/protocol/client';
-import type { RenderItem } from '../transcript/displayItems.ts';
-import { chatLayout, chatSide, dayLabel, toolNamesOf, toolSummary } from './companionChatLayout.ts';
+import { writeCompanionReply, writeSessionUpdate } from '@seshboard/protocol/client';
+import type { DisplayItem, RenderItem } from '../transcript/displayItems.ts';
+import { chatLayout, overviewRows, reportLine, threadBeside, threadBesideWidth, threadRoomOf, toolSummary, type OverviewRow } from './companionChatLayout.ts';
+import { threadMessage } from './companionReplyState.ts';
+import { parseCompanionReply } from '@seshboard/protocol/client';
+import { aboutJobs, jobsMentioned, jobStarts, jobTags, queuedStarts, QUEUED_JOB } from './companionJobs.ts';
 
-const now = new Date(2026, 11, 8, 15, 0).getTime();
-const today = (h: number) => new Date(2026, 11, 8, h, 0).getTime();
-const yesterday = (h: number) => new Date(2026, 11, 7, h, 0).getTime();
+const started = [{ sessionId: 'job-a' }, { sessionId: 'job-b' }, { sessionId: 'job-c' }];
 
-const you = (key: string, at: number | null): RenderItem => ({ kind: 'user', key, at, text: 'Fix the redirect', images: [], subagent: false });
-const says = (key: string, at: number | null): RenderItem => ({ kind: 'text', key, at, text: 'On it.', subagent: false });
-const tool = (key: string, name: string, at: number | null = null) => ({ kind: 'tool' as const, key, at, id: key, name, input: {}, result: null, subagent: false }) as unknown as RenderItem;
-const tools = (key: string, names: string[], at: number | null): RenderItem => ({ kind: 'activity', key, items: names.map((name, i) => tool(`${key}-${i}`, name, at)) }) as unknown as RenderItem;
-const update = (key: string, at: number): RenderItem => ({ kind: 'user', key, at, text: writeSessionUpdate({ sessionId: 's1', title: 'Fix login', end: 'finished', did: ['Fixed it.'], need: null, pr: null }), images: [], subagent: false });
+const user = (key: string, text: string, at: number | null = null): DisplayItem => ({ kind: 'user', key, at, text, images: [], subagent: false });
+const text = (key: string, value = 'Noted.', at: number | null = null): DisplayItem => ({ kind: 'text', key, at, text: value, subagent: false });
+const startCall = (key: string, sessionId: string, at: number | null = null): DisplayItem => ({
+  kind: 'tool',
+  key,
+  at,
+  id: `t-${key}`,
+  name: 'mcp__seshboard__start_session',
+  input: { title: sessionId },
+  inputTruncated: false,
+  result: { text: `Started "${sessionId}" in acme as session ${sessionId}, in its own worktree.`, isError: false, truncated: false, images: [], at: null },
+  subagent: false,
+});
+const update = (key: string, sessionId: string, did: string, at: number) => user(key, writeSessionUpdate({ sessionId, title: sessionId, end: 'finished', did: [did], need: null, pr: null }), at);
 
-describe('where items sit', () => {
-  it('puts yours on the right, the companion on the left and updates under its column', () => {
-    expect(chatSide(you('a', 1))).toBe('you');
-    expect(chatSide(says('b', 1))).toBe('companion');
-    expect(chatSide(tools('c', ['Bash'], 1))).toBe('companion');
-    expect(chatSide(update('d', 1))).toBe('update');
-    expect(chatSide({ kind: 'notice', key: 'e', at: 1, text: 'Conversation compacted' })).toBe('center');
+/** The rows in short: `item:<key>`, `card:<job>` or `echo:<job>`. */
+const shape = (rows: OverviewRow[]) => rows.map((r) => (r.kind === 'item' ? `item:${r.item.key}${r.about.length ? `@${r.about.join(',')}` : ''}` : r.kind === 'job-card' ? `card:${r.job}` : `echo:${r.job}`));
+
+function rowsOf(items: RenderItem[], seen: Record<string, number> = {}, now = 1_000) {
+  const tags = jobTags(items as DisplayItem[], started);
+  return overviewRows(items, tags, jobStarts(items as DisplayItem[], tags), seen, now, new Map(), aboutJobs(items as DisplayItem[], tags, started));
+}
+
+describe('overviewRows', () => {
+  it('stacks one card per job under the message that started several at once', () => {
+    const items = [user('p1', 'Do these three', 10), startCall('t1', 'job-a', 11), startCall('t2', 'job-b', 12), startCall('t3', 'job-c', 13), text('a1', 'Started three.', 14)];
+    expect(shape(rowsOf(items))).toEqual(['item:p1', 'card:job-a', 'card:job-b', 'card:job-c', 'item:a1']);
+  });
+
+  it('shows a job with no reports yet as a card with no messages, no line and nothing new', () => {
+    const rows = rowsOf([user('p1', 'Fix it', 10), startCall('t1', 'job-a', 11)]);
+    expect(rows[1]).toMatchObject({ kind: 'job-card', job: 'job-a', count: 0, lastAt: null, fresh: false });
+    expect(shape(rows)).toEqual(['item:p1', 'card:job-a']);
+  });
+
+  it('updates the card in place on a new report and puts an echo where it came while you haven’t seen it', () => {
+    const items = [user('p1', 'Fix it', 10), startCall('t1', 'job-a', 11), text('a1', 'On it.', 12), user('p2', 'Unrelated question', 20), text('a2', 'Answer.', 21), update('u1', 'job-a', 'Opened PR #212', 30), text('a3', 'It finished.', 31)];
+    const rows = rowsOf(items, {}, 90);
+    // The report leaves for the card and its echo; the companion's words about it stay, with an About chip.
+    expect(shape(rows)).toEqual(['item:p1', 'card:job-a', 'item:a1', 'item:p2', 'item:a2', 'echo:job-a', 'item:a3@job-a']);
+    expect(rows[1]).toMatchObject({ count: 2, lastAt: 31, fresh: true });
+    expect(rows[5]).toMatchObject({ kind: 'job-echo', at: 30, age: 60 });
+    // Seen up to it: the echo goes and the card is no longer new, where it is.
+    const seen = rowsOf(items, { 'job-a': 30 });
+    expect(shape(seen)).toEqual(['item:p1', 'card:job-a', 'item:a1', 'item:p2', 'item:a2', 'item:a3@job-a']);
+    expect(seen[1]).toMatchObject({ fresh: false, count: 2 });
+  });
+
+  it('keeps only the latest echo of a job, at the time it came', () => {
+    const items = [user('p1', 'Two jobs', 10), startCall('t1', 'job-a', 11), startCall('t2', 'job-b', 12), update('u1', 'job-a', 'First', 20), update('u2', 'job-b', 'B done', 30), update('u3', 'job-a', 'Second', 40), user('p3', 'Later, unrelated', 50)];
+    const rows = rowsOf(items);
+    expect(shape(rows)).toEqual(['item:p1', 'card:job-a', 'card:job-b', 'echo:job-b', 'echo:job-a', 'item:p3']);
+    expect(rows.find((r) => r.kind === 'job-echo' && r.job === 'job-a')).toMatchObject({ at: 40 });
+  });
+
+  it('keeps what you ask the companion about a job, and its answer, in the overview with the job’s chip', () => {
+    const job = { sessionId: 'job-a', title: 'job-a' };
+    const items = [user('p1', 'Fix it', 10), startCall('t1', 'job-a', 11), user('r1', writeCompanionReply({ to: { key: null, who: 'you', job, excerpt: '' }, text: 'Is this right?' }), 20), text('a1', 'Will do.', 21), user('p2', 'Anything else?', 40)];
+    expect(shape(rowsOf(items, { 'job-a': 99 }))).toEqual(['item:p1', 'card:job-a', 'item:r1@job-a', 'item:a1@job-a', 'item:p2']);
+  });
+
+  it('gives each job its card when its start_session calls are folded into one run of steps', () => {
+    const run: RenderItem = { kind: 'activity', key: 'activity:t1', items: [startCall('t1', 'job-a', 11), startCall('t2', 'job-b', 12), startCall('t3', 'job-c', 13)] };
+    const items: RenderItem[] = [user('p1', 'Do these three', 10), run, text('a1', 'Started three.', 14)];
+    const starts = new Map([['job-a', 'p1'], ['job-b', 'p1'], ['job-c', 'p1']]);
+    expect(shape(overviewRows(items, [null, ['job-a', 'job-b', 'job-c'], null], starts, {}, 0))).toEqual(['item:p1', 'card:job-a', 'card:job-b', 'card:job-c', 'item:a1']);
+  });
+
+  it('puts a card where the job’s first item was when its start isn’t in the chat', () => {
+    const items = [user('p0', 'Hello', 5), update('u1', 'job-a', 'Done', 10), text('a1', 'It is done.', 11)];
+    expect(shape(rowsOf(items, { 'job-a': 11 }))).toEqual(['item:p0', 'card:job-a', 'item:a1@job-a']);
   });
 });
 
-describe('grouping', () => {
-  it('puts the head on the first item of each run of the companion’s, with its time', () => {
-    const items = [you('a', today(9)), tools('b', ['mcp__seshboard__list_computers'], today(9)), says('c', today(9)), says('d', today(9)), you('e', today(10)), says('f', today(10))];
-    const rows = chatLayout(items, () => null, now, false);
-    expect(rows.map((r) => r.head)).toEqual([false, true, false, false, false, true]);
-    expect(rows[1]!.at).toBe(today(9));
-    expect(rows[5]!.at).toBe(today(10));
+describe('a report the companion passes on (Nova, 10 December)', () => {
+  const messageCall = (key: string, sessionId: string, at: number): DisplayItem => ({
+    kind: 'tool',
+    key,
+    at,
+    id: `t-${key}`,
+    name: 'mcp__seshboard__message_session',
+    input: { session: sessionId, text: 'Reply in short', wait: true },
+    inputTruncated: false,
+    result: { text: 'It finished its turn.', isError: false, truncated: false, images: [], at: null },
+    subagent: false,
+  });
+  const items = [user('p1', 'Fix it', 10), startCall('t1', 'job-a', 11), text('a0', 'Started.', 12), update('u1', 'job-a', 'Saved', 100), messageCall('t2', 'job-a', 101), text('a1', 'Editing a schedule now saves it, and nothing starts.\nMore.', 105)];
+
+  it('takes the update and the message_session call off the overview, and keeps the companion’s words there with the job’s chip', () => {
+    const rows = rowsOf(items, { 'job-a': 12 });
+    expect(shape(rows)).toEqual(['item:p1', 'card:job-a', 'item:a0', 'echo:job-a', 'item:a1@job-a']);
+    expect(rows[3]).toMatchObject({ kind: 'job-echo', at: 100 });
+    const card = rows[1] as Extract<OverviewRow, { kind: 'job-card' }>;
+    expect(card).toMatchObject({ fresh: true, lastAt: 105, cardAt: 100 });
   });
 
-  it('starts a new run after a session update', () => {
-    const rows = chatLayout([says('a', today(9)), update('b', today(9)), says('c', today(9))], () => null, now, false);
-    expect(rows.map((r) => [r.side, r.head])).toEqual([
-      ['companion', true],
-      ['update', false],
-      ['companion', true],
-    ]);
-  });
-
-  it('tags a run with its one job, never two, and never inside a thread', () => {
-    const items = [says('a', today(9)), says('b', today(9)), you('c', today(9)), says('d', today(9)), says('e', today(9))];
-    const jobs: Record<string, string> = { a: 'job1', d: 'job1', e: 'job2' };
-    const jobOf = (item: RenderItem) => jobs[item.key] ?? null;
-    const rows = chatLayout(items, jobOf, now, false);
-    expect(rows[0]!.job).toBe('job1');
-    expect(rows[3]!.job).toBeNull();
-    expect(chatLayout(items, jobOf, now, true)[0]!.job).toBeNull();
+  it('drops the echo once the card was seen up to its report: the companion’s words are in the overview already', () => {
+    expect(shape(rowsOf(items, { 'job-a': 100 }))).toEqual(['item:p1', 'card:job-a', 'item:a0', 'item:a1@job-a']);
   });
 });
 
-describe('day separators', () => {
-  it('shows one on the first item of each day, and a new day starts a new run', () => {
-    const items = [you('a', yesterday(18)), says('b', yesterday(18)), says('c', today(9)), says('d', null)];
-    const rows = chatLayout(items, () => null, now, false);
-    expect(rows.map((r) => r.day)).toEqual(['Yesterday', null, 'Today', null]);
-    expect(rows.map((r) => r.head)).toEqual([false, true, true, false]);
+describe('the thread’s layout', () => {
+  it('puts yours on the right, reports as cards and the companion on the left with its head once per run, without job tags', () => {
+    const items = [user('p1', 'Go'), update('u1', 'job-a', 'Done', 1), text('a1'), text('a2'), user('p2', 'Thanks')];
+    const rows = chatLayout(items, () => 'job-a', true);
+    expect(rows.map((r) => r.side)).toEqual(['you', 'update', 'companion', 'companion', 'you']);
+    expect(rows.map((r) => r.head)).toEqual([false, false, true, false, false]);
+    expect(rows.every((r) => r.job === null)).toBe(true);
+    expect(chatLayout(items, () => 'job-a', false)[2]!.job).toBe('job-a');
   });
 
-  it('says Today, Yesterday, or the date', () => {
-    expect(dayLabel(today(1), now)).toBe('Today');
-    expect(dayLabel(yesterday(23), now)).toBe('Yesterday');
-    const older = dayLabel(new Date(2026, 11, 1, 12).getTime(), now);
-    expect(older).not.toMatch(/Today|Yesterday/);
-    expect(older).toMatch(/1/);
+  it('says a report’s first line and a run of tools in short', () => {
+    expect(reportLine(update('u1', 'job-a', 'Opened PR #212', 1))).toBe('Opened PR #212');
+    expect(reportLine(user('p', 'Hi'))).toBeNull();
+    expect(toolSummary(['mcp__seshboard__start_session'])).toBe('start_session');
+    expect(toolSummary(['Read', 'Edit'])).toBe('2 tools');
   });
 });
 
-describe('the folded tool calls', () => {
-  it('says what they did from their names', () => {
-    expect(toolSummary(['mcp__seshboard__list_computers'])).toBe('Checked the computers');
-    expect(toolSummary(['mcp__seshboard__list_computers', 'mcp__seshboard__start_session'])).toBe('Checked the computers, started a session');
-    expect(toolSummary(['mcp__seshboard__start_session', 'mcp__seshboard__start_session'])).toBe('Started 2 sessions');
-    expect(toolSummary(['Read', 'Grep', 'Glob'])).toBe('Read files, searched files');
+describe('a job’s thread', () => {
+  it('opens beside the overview with room for both, and in its place under 1000px', () => {
+    expect(threadBeside(1280)).toBe(true);
+    expect(threadBeside(1000)).toBe(true);
+    expect(threadBeside(999)).toBe(false);
+    expect(threadBeside(null)).toBe(true);
   });
 
-  it('falls back to how many when one is unknown or they did more than two things', () => {
-    expect(toolSummary(['mcp__other__thing', 'Bash', 'Read'])).toBe('Used 3 tools');
-    expect(toolSummary(['Bash', 'Read', 'WebSearch'])).toBe('Used 3 tools');
-    expect(toolSummary(['mcp__other__thing'])).toBe('Used 1 tool');
+  it('counts a panel the rail of tools opened, and only what sits beside the chat', () => {
+    // A 1280px window, the sidebar open: a body of about 1060px beside the rail, with and without a 420px panel.
+    expect(threadBeside(threadRoomOf(1060, threadBesideWidth([])))).toBe(true);
+    expect(threadBeside(threadRoomOf(1060, threadBesideWidth([420])))).toBe(false);
+    expect(threadRoomOf(null, 420)).toBeNull();
+    expect(threadRoomOf(300, 420)).toBe(0);
   });
 
-  it('reads the names in a run of calls', () => {
-    expect(toolNamesOf(tools('t', ['Bash', 'Read'], 1))).toEqual(['Bash', 'Read']);
-    expect(toolNamesOf(says('a', 1))).toEqual([]);
+  it('asks the companion about its job, quoting nothing: tagged with the job, and in the overview with its chip', () => {
+    const job = { sessionId: 'job-a', title: 'job-a' };
+    const prompt = threadMessage('Cover the expired token too', job);
+    expect(parseCompanionReply(prompt)).toEqual({ to: { key: null, who: 'you', job, excerpt: '' }, text: 'Cover the expired token too' });
+    const items = [user('p1', 'Fix it', 10), startCall('t1', 'job-a', 11), user('r1', prompt, 20), text('a1', 'Will do.', 21)];
+    expect(jobTags(items as DisplayItem[], started)).toEqual([null, 'job-a', 'job-a', 'job-a']);
+    expect(shape(rowsOf(items, { 'job-a': 21 }))).toEqual(['item:p1', 'card:job-a', 'item:r1@job-a', 'item:a1@job-a']);
+    expect(threadMessage('/compact', job)).toBe('/compact');
+  });
+});
+
+describe('a start that waits in the queue', () => {
+  it('shows a Queued card in place of its call until it starts, with nothing new and no echo', () => {
+    const call = { ...(startCall('t1', 'x', 11) as Extract<DisplayItem, { kind: 'tool' }>), result: { text: 'The user allowed it. "Fold the section" waits in the queue: You\'re at your focus limit (3 of 3).', isError: false, truncated: false, images: [], at: null } };
+    const items = [user('p1', 'Fold it', 10), call, text('a1', 'Queued.', 12)];
+    expect([...queuedStarts(items, started)]).toEqual([['t1', 'Fold the section']]);
+    const tags = items.map((item) => (item.key === 't1' ? `${QUEUED_JOB}t1` : null));
+    const rows = overviewRows(items, tags, new Map(), {}, 1_000, new Map([[`${QUEUED_JOB}t1`, 'Fold the section']]));
+    expect(shape(rows)).toEqual(['item:p1', `card:${QUEUED_JOB}t1`, 'item:a1']);
+    expect(rows[1]).toMatchObject({ queued: 'Fold the section', fresh: false, lastAt: null });
+    // Once it started, the job's own card.
+    expect(queuedStarts(items, [...started, { sessionId: 'job-q', title: 'Fold the section', startedAt: 20 }]).size).toBe(0);
+  });
+});
+
+describe('jobsMentioned (board 16)', () => {
+  const titled = [
+    { sessionId: 'job-a', title: 'Fix login redirect' },
+    { sessionId: 'job-b', title: 'Docs for SSO' },
+    { sessionId: 'job-c', title: 'Fix' },
+  ];
+  const call = (key: string, name: string, input: unknown): DisplayItem => ({ kind: 'tool', key, at: null, id: `t-${key}`, name, input, inputTruncated: false, result: { text: 'ok', isError: false, truncated: false, images: [], at: null }, subagent: false });
+
+  it('finds the jobs a message names by title, in the order they started', () => {
+    expect(jobsMentioned(text('a1', 'Docs for SSO is done, and fix login redirect needs a test.'), titled)).toEqual(['job-a', 'job-b']);
+  });
+
+  it('finds them by id', () => {
+    expect(jobsMentioned(text('a1', 'See job-b and job-a.'), titled)).toEqual(['job-a', 'job-b']);
+  });
+
+  it('leaves a title that is a common word, and a title inside another word, alone', () => {
+    expect(jobsMentioned(text('a1', 'I will fix it.'), titled)).toEqual([]);
+    expect(jobsMentioned(text('a1', 'Docs for SSOs'), titled)).toEqual([]);
+  });
+
+  it('finds the sessions its tool calls act on', () => {
+    expect(jobsMentioned(call('t1', 'mcp__seshboard__message_session', { session: 'job-b', text: 'Go' }), titled)).toEqual(['job-b']);
+    const run: RenderItem = { kind: 'activity', key: 'activity:t1', items: [call('t1', 'mcp__seshboard__read_session', { session: 'job-a' }), startCall('t2', 'job-c')] };
+    expect(jobsMentioned(run, titled)).toEqual(['job-a', 'job-c']);
+  });
+});
+
+describe('a companion message about several jobs (board 16)', () => {
+  const titled = [
+    { sessionId: 'job-a', title: 'Fix login redirect' },
+    { sessionId: 'job-b', title: 'Docs for SSO' },
+  ];
+  const rows = (items: DisplayItem[]) => {
+    const tags = jobTags(items, titled);
+    return overviewRows(items, tags, jobStarts(items, tags), {}, 1_000, new Map(), aboutJobs(items, tags, titled));
+  };
+
+  it('has no single job, and stays in the overview with an About chip for each', () => {
+    const items = [user('p1', 'Both, please', 10), startCall('t1', 'job-a', 11), startCall('t2', 'job-b', 12), update('u1', 'job-a', 'Fixed it', 20), text('a1', 'Fix login redirect is done; Docs for SSO still runs.', 21)];
+    expect(jobTags(items, titled)[4]).toBeNull();
+    expect(shape(rows(items))).toEqual(['item:p1', 'card:job-a', 'card:job-b', 'echo:job-a', 'item:a1@job-a,job-b']);
+  });
+
+  it('keeps a message about exactly one job in the overview too, with one chip, and never the session’s own reports', () => {
+    const items = [user('p1', 'Both, please', 10), startCall('t1', 'job-a', 11), startCall('t2', 'job-b', 12), update('u1', 'job-a', 'Fixed it', 20), text('a1', 'That one is done.', 21)];
+    const shaped = shape(rows(items));
+    expect(shaped).toContain('item:a1@job-a');
+    expect(shaped).not.toContain('item:u1');
+  });
+
+  it('counts the jobs a turn’s calls act on', () => {
+    const msg: DisplayItem = { kind: 'tool', key: 't3', at: 30, id: 't-t3', name: 'mcp__seshboard__message_session', input: { session: 'job-b', text: 'Wait' }, inputTruncated: false, result: { text: 'Sent.', isError: false, truncated: false, images: [], at: null }, subagent: false };
+    const items = [user('p1', 'Both, please', 10), startCall('t1', 'job-a', 11), startCall('t2', 'job-b', 12), user('p2', 'Tell B to wait', 29), msg, text('a1', 'Told it.', 31)];
+    expect(shape(rows(items)).at(-1)).toBe('item:a1@job-b');
   });
 });

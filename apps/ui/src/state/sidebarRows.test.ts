@@ -3,7 +3,8 @@ import type { LaterItem, LiveSession, SessionHostInfo } from '@seshboard/protoco
 import { toRows, useSessions, type SessionRowData } from './sessionsStore.ts';
 import { useTilingArea } from './tilingArea.ts';
 import type { QueueEntry } from './queue.ts';
-import { archivedPlacement, archivedRevealTop, archivesOnMiddleClick, buildListRows, buildSessionList, doneReason, doneReasonLabel, groupSessions, headerSummary, inScope, isActive, quickestGroups, rowStatus, sectionOfSession, sessionGroup, sessionsByHeader, startupSession, triageOrder, waitingLabel } from './sidebarRows.ts';
+import { holdRead, releaseRead } from './heldRead.ts';
+import { archivedPlacement, archivedRevealTop, archivesOnMiddleClick, buildListRows, buildSessionList, doneReason, doneReasonLabel, groupLabel, groupSessions, headerSummary, inScope, isActive, quickestGroups, rowStatus, sectionOfSession, sessionGroup, sessionsByHeader, startupSession, triageOrder, waitingLabel } from './sidebarRows.ts';
 import { closedSections, DEFAULT_SECTIONS, parseSections, toggleAllSections } from './sidebarSections.ts';
 
 const NOW = Date.UTC(2026, 9, 5, 12);
@@ -164,7 +165,11 @@ describe('doneReason', () => {
   it('says why a session is in Done: marked done by you, or inactive for so many days', () => {
     expect(doneReason(row('listed'), NOW, DAYS)).toBeNull();
     expect(doneReason(row('done', { archivedAt: NOW - HOUR, updatedAt: NOW - 2 * HOUR }), NOW, DAYS)).toEqual({ kind: 'done' });
-    expect(doneReason(row('merged', { archivedAt: NOW - HOUR, updatedAt: NOW - 2 * HOUR, summary: { donePr: 123 } as SessionRowData['summary'] }), NOW, DAYS)).toEqual({ kind: 'merged', pr: 123 });
+    expect(doneReason(row('merged', { archivedAt: NOW - HOUR, updatedAt: NOW - 2 * HOUR, summary: { donePr: 123, mergedPr: 123 } as SessionRowData['summary'] }), NOW, DAYS)).toEqual({ kind: 'merged', pr: 123 });
+    // Reopened after the merge and marked done by hand: donePr stays (merge handled), the label is gone.
+    // A run row has no summary: its own mergedPr says it.
+    expect(doneReason(row('run', { archivedAt: NOW - HOUR, updatedAt: NOW - 2 * HOUR, mergedPr: 7 }), NOW, DAYS)).toEqual({ kind: 'merged', pr: 7 });
+    expect(doneReason(row('hand', { archivedAt: NOW - HOUR, updatedAt: NOW - 2 * HOUR, summary: { donePr: 123, mergedPr: null } as SessionRowData['summary'] }), NOW, DAYS)).toEqual({ kind: 'done' });
     expect(doneReason(row('quiet', { updatedAt: NOW - 5 * DAY - HOUR }), NOW, DAYS)).toEqual({ kind: 'inactive', days: 5 });
     // Marked done before its last activity, it came back; once that ages out it is inactive, not done by you.
     expect(doneReason(row('back', { archivedAt: NOW - 10 * DAY, updatedAt: NOW - 3 * DAY }), NOW, DAYS)).toEqual({ kind: 'inactive', days: 3 });
@@ -177,6 +182,81 @@ describe('doneReason', () => {
     expect(doneReasonLabel({ kind: 'merged', pr: 123 })).toBe('Merged #123');
     expect(doneReasonLabel({ kind: 'inactive', days: 1 })).toBe('Inactive 1 day');
     expect(doneReasonLabel({ kind: 'inactive', days: 4 })).toBe('Inactive 4 days');
+  });
+});
+
+describe('a session read while open', () => {
+  const waitedOn = row('waited-on', { updatedAt: NOW - 2 * HOUR, unread: true });
+  const older = row('older', { updatedAt: NOW - 3 * HOUR, unread: true });
+  const waiting = { sinceOf: (r: SessionRowData) => (r.unread ? r.updatedAt : null), showWaiting: true };
+  const groups = (rows: SessionRowData[]) => groupSessions(rows, waiting).map((g) => [g.group, g.rows.map((r) => r.id)]);
+
+  it('keeps its section and place until you leave it', () => {
+    const read = { ...waitedOn, unread: false };
+    expect(groups([read, older])).toEqual([['needs-you', ['older']], ['open', ['waited-on']]]);
+    holdRead('waited-on');
+    try {
+      expect(groups([read, older])).toEqual([['needs-you', ['older', 'waited-on']]]);
+      expect(sessionGroup({ ...read })).toBe('review');
+      // A reply sets it working: the hold doesn't keep it from moving then.
+      expect(sessionGroup({ ...read, live: live('running') })).toBe('working');
+    } finally {
+      releaseRead('waited-on');
+    }
+    expect(groups([read, older])).toEqual([['needs-you', ['older']], ['open', ['waited-on']]]);
+  });
+});
+
+describe('a session that is not a companion’s, through its turns', () => {
+  const waiting = { sinceOf: (r: SessionRowData) => (r.unread ? r.updatedAt : null), showWaiting: true };
+  const groupOf = (r: SessionRowData) => groupSessions([r], waiting)[0]!.group;
+  const finished = row('mine', { updatedAt: NOW - HOUR, unread: true });
+
+  it('waits for you when its turn ends, stays there while you read it, and goes to Open once you leave', () => {
+    expect(groupOf(finished)).toBe('needs-you');
+    // Opened and read: held in place while it is open.
+    holdRead('mine');
+    try {
+      expect(groupOf({ ...finished, unread: false })).toBe('needs-you');
+    } finally {
+      releaseRead('mine');
+    }
+    expect(groupOf({ ...finished, unread: false })).toBe('open');
+  });
+
+  it('Mark as unread puts it back in Waiting for you, held or not', () => {
+    const read = { ...finished, unread: false };
+    expect(groupOf({ ...read, unread: true })).toBe('needs-you');
+    holdRead('mine');
+    try {
+      expect(groupOf({ ...read, unread: true })).toBe('needs-you');
+    } finally {
+      releaseRead('mine');
+    }
+    expect(groupOf({ ...read, unread: true })).toBe('needs-you');
+  });
+});
+
+describe('a job a companion started, through its turns', () => {
+  const waiting = { sinceOf: (r: SessionRowData) => (r.unread ? r.updatedAt : null), showWaiting: true };
+  const groupOf = (r: SessionRowData) => groupSessions([r], waiting)[0]!.group;
+  const job = row('job', { updatedAt: NOW - HOUR, unread: true, summary: { startedByCompanion: 'nova' } as SessionRowData['summary'] });
+
+  it('waits for you in Waiting for you once it finishes, stays while you read it, then goes to Open', () => {
+    expect(groupOf(job)).toBe('needs-you');
+    holdRead('job');
+    try {
+      expect(groupOf({ ...job, unread: false })).toBe('needs-you');
+    } finally {
+      releaseRead('job');
+    }
+    expect(groupOf({ ...job, unread: false })).toBe('open');
+  });
+
+  it('comes back to Waiting for you with Mark as unread', () => {
+    expect(groupOf({ ...job, unread: false })).toBe('open');
+    expect(groupOf({ ...job, unread: true })).toBe('needs-you');
+    expect(sessionGroup({ ...job, unread: true })).toBe('review');
   });
 });
 
@@ -406,6 +486,13 @@ describe('buildListRows', () => {
     ]);
   });
 
+  it('labels the review group by what Quickest to unblock puts in it', () => {
+    expect(groupLabel('review')).toBe('To review');
+    expect(groupLabel('review', 'recent')).toBe('To review');
+    expect(groupLabel('review', 'quickest')).toBe('Needs you or review');
+    expect(groupLabel('read', 'quickest')).toBe('Read');
+  });
+
   it('never closes Needs review, and says nothing on Still working’s closed header', () => {
     const list = [row('a', { unread: true }), row('b', { live: live('running') })];
     const rows = buildListRows(list, [], { now: NOW, archivedOpen: false, sort: 'quickest', closed: new Set(['still-working']) });
@@ -518,6 +605,14 @@ describe('sidebar sections', () => {
   it('opens or closes every section at once from one header', () => {
     expect(Object.values(toggleAllSections(DEFAULT_SECTIONS, 'open')).every((on) => !on)).toBe(true);
     expect(Object.values(toggleAllSections({ ...DEFAULT_SECTIONS, pinned: false }, 'pinned')).every((on) => on)).toBe(true);
+  });
+
+  it('keeps the Companions fold with the other sections, open by default', () => {
+    expect(DEFAULT_SECTIONS.companions).toBe(true);
+    expect(parseSections({ open: { companions: false } })).toEqual({ ...DEFAULT_SECTIONS, companions: false });
+    // Saved before Companions could fold: it stays open.
+    expect(parseSections({ open: { open: false } }).companions).toBe(true);
+    expect(toggleAllSections(DEFAULT_SECTIONS, 'companions').companions).toBe(false);
   });
 });
 

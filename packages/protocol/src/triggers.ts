@@ -118,6 +118,8 @@ export const TRIGGER_LIMITS = {
 export const TRIGGER_VERSIONS_KEPT = 20;
 /** Events a trigger keeps (plus every one still waiting). */
 export const TRIGGER_EVENTS_KEPT = 50;
+/** What a Watch only trigger would have started that it keeps, apart from its other events, so they never push those out. */
+export const TRIGGER_WATCHED_KEPT = 20;
 /** Checks that fail in a row before a trigger pauses. */
 export const TRIGGER_FAILURES_TO_PAUSE = 5;
 /** How long a rate limit stops a trigger's checks. */

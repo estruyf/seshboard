@@ -229,6 +229,14 @@ export interface ProviderDriver {
    */
   look?(params: { sessionId: string; cwd: string; prompt: string; server: { name: string; config: McpStdioServer }; tools: readonly string[]; onFork(forkId: string): void }): Promise<{ answer: string | null; error?: string; spent: number; usage: AskUsage[] | null }>;
   /**
+   * One question without a session (Fit with AI), as Claude Code's `HostManager.answerOnce`: `system` and `prompt` are
+   * answered with no tools at all (none offered, and any the provider still asks for declined), in a folder with
+   * nothing in it, and the throwaway session is deleted after. `onStart` names it before it exists (to keep it out of
+   * the sidebar). `model` null: the provider's default. `usage`: its tokens by model, null when the provider reported
+   * none. Only a provider that can turn every tool off has it; Fit with AI is unavailable on the others.
+   */
+  answerOnce?(params: { model: string | null; system: string; prompt: string; timeoutMs: number; onStart(sessionId: string): void }): Promise<{ answer: string | null; error?: string; usage: AskUsage[] | null }>;
+  /**
    * MCP Apps (pages an MCP server draws for its tool calls), when the provider shows them (Codex's). A page can be read
    * for any of its sessions; a tool call needs the session running here.
    */

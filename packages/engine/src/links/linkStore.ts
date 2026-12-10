@@ -46,8 +46,13 @@ export class LinkStore {
     return this.statements.linksFrom.all(from) as Array<{ sessionId: string; label: string; at: number }>;
   }
 
+  /** Hears when a session's pull request is new or changed its state (a companion's job card shows it). */
+  onPrChanged: ((sessionId: string) => void) | null = null;
+
   savePr(sessionId: string, pr: Omit<SessionPr, 'seenAt' | 'checkedAt'>, at = Date.now()): void {
+    const before = this.onPrChanged ? this.prsOf(sessionId).find((r) => r.repo === pr.repo && r.number === pr.number) : undefined;
     this.statements.savePr.run(sessionId, pr.repo, pr.number, pr.url, pr.state, pr.base, pr.head, pr.source, at, at);
+    if (this.onPrChanged && (!before || before.state !== pr.state || before.url !== pr.url)) this.onPrChanged(sessionId);
   }
 
   /** A session's pull requests, the newest first. */

@@ -1502,6 +1502,11 @@
       "page": "sessions/orchestrator"
     },
     {
+      "id": "shortcut:companion.thread-send-other",
+      "name": "companion.thread-send-other",
+      "page": "sessions/orchestrator"
+    },
+    {
       "id": "shortcut:companion.find-job",
       "name": "companion.find-job",
       "page": "sessions/orchestrator"
@@ -2207,6 +2212,11 @@
       "page": "new-session/form"
     },
     {
+      "id": "feature:quick-start-companions",
+      "name": "Quick start: Companions after Actions, with each one's face, reach and state, a paired computer's marked \"on <computer>\" and dimmed while offline; needs you first, then working, then the most recently used; typing finds them by name; picking one makes it the token, as a project, and the field takes a message (\"Message Nova…\", ⌫ at the start goes back), with its chat's model, effort and mode for one here; ↩ Send puts it in its chat in the background and says Sent to Nova, ⌘↩ Send and open sends it and opens the companion, and with nothing typed only opens it; pictures go to one here, text alone to another computer's; an offline computer's can't be picked",
+      "page": "new-session/form"
+    },
+    {
       "id": "feature:quick-start-finder",
       "name": "Quick start: pressed over Finder (macOS), Actions starts with Open Finder folder, which opens New session in the folder Finder shows (a single selected folder wins), as seshboard . does in a terminal",
       "page": "new-session/form"
@@ -2328,7 +2338,7 @@
     },
     {
       "id": "feature:computers-filter",
-      "name": "Computers strip and Show sessions from: filter the sidebar by computer",
+      "name": "Computers list in the rail's Computers menu and Show sessions from: filter the sidebar by computer, Mine or All per computer, Show all",
       "page": "other-computers"
     },
     {
@@ -3087,6 +3097,11 @@
       "page": "usage"
     },
     {
+      "id": "feature:fit-with-ai-usage",
+      "name": "Fit with AI in Usage",
+      "page": "usage"
+    },
+    {
       "id": "feature:auto-update-checks",
       "name": "Check for updates automatically",
       "page": "settings/updates"
@@ -3344,6 +3359,11 @@
     {
       "id": "feature:deep-link-new-session",
       "name": "seshboard://new-session",
+      "page": "links"
+    },
+    {
+      "id": "feature:deep-link-companion",
+      "name": "seshboard://companion: open a companion by name or id, here or on a paired computer (computer=), with a message in its box (message=, never sent) and the cursor at its end",
       "page": "links"
     },
     {
@@ -4243,7 +4263,12 @@
     },
     {
       "id": "feature:schedule-start-menu",
-      "name": "Schedule… in New session's Start menu, and Save schedule after Edit…",
+      "name": "Schedule… in New session's Start menu",
+      "page": "new-session/schedules"
+    },
+    {
+      "id": "feature:schedule-edit",
+      "name": "Edit… on a schedule: New session in edit mode (Editing schedule with its timing, Change timing…, Save, Save and run now, Cancel or Esc), nothing starts on Save",
       "page": "new-session/schedules"
     },
     {
@@ -4528,7 +4553,7 @@
     },
     {
       "id": "feature:mark-read-after",
-      "name": "Mark as read after a few seconds of looking at a session (Settings › Sessions)",
+      "name": "Mark as read after a few seconds of looking at a session, with its row kept in place until you leave it (Settings › Sessions)",
       "page": "settings/sessions"
     },
     {
@@ -5787,6 +5812,11 @@
       "page": "projects/triggers"
     },
     {
+      "id": "feature:trigger-cost-outcome",
+      "name": "Cost and outcome per trigger: a trigger's card says what the sessions and pipeline runs it started in the last 30 days cost at API prices, and how many merged a pull request, went to Done, are still open or failed",
+      "page": "projects/triggers"
+    },
+    {
       "id": "feature:trigger-guardrails",
       "name": "Trigger guardrails: never bypass permissions, pause after 5 failed checks, the first check marks what is there as seen",
       "page": "projects/triggers"
@@ -5887,6 +5917,11 @@
       "page": "projects/triggers"
     },
     {
+      "id": "feature:triggers-activity",
+      "name": "Recent activity in the Triggers view: what every trigger started, held back, skipped or failed, and which are paused, newest first, each with its trigger and item; a click opens the session or run it started, else the trigger",
+      "page": "projects/triggers"
+    },
+    {
       "id": "feature:triggers-priority",
       "name": "Trigger priority: High, Normal or Low in the editor's Limits and the row's ⋯ menu (Priority ›), a Priority column and chip, Sort, Group by and a filter for priority in the Triggers view, Settings: Triggers: Projects in order (drag or arrows) and Keep slots for High, and why a waiting event waits when a limit over all triggers holds it",
       "page": "projects/triggers"
@@ -5897,8 +5932,13 @@
       "page": "projects/triggers"
     },
     {
+      "id": "feature:triggers-watch-only",
+      "name": "Watch only: a trigger that checks as usual and lists what it would start (Would start, with a time) without starting anything, changing GitHub or counting towards limits, with Watch only on its card and row and in save_trigger and list_triggers",
+      "page": "projects/triggers"
+    },
+    {
       "id": "feature:triggers-fit-with-ai",
-      "name": "Fit with AI in Duplicate to… and Sync from…: an optional helper (it costs a little) rewrites a trigger's prompt, branch, workflows, labels and pipeline for another project, on the profile and model you pick (default in Settings: Triggers: Fit with AI), with a diff per field to tick before anything is saved",
+      "name": "Fit with AI in Duplicate to… and Sync from…: an optional helper (it costs a little) rewrites a trigger's prompt, branch, workflows, labels and pipeline for another project, on the Claude Code or GitHub Copilot profile and model you pick (default in Settings: Triggers: Fit with AI), with a diff per field to tick before anything is saved",
       "page": "projects/triggers"
     },
     {
@@ -6123,7 +6163,22 @@
     },
     {
       "id": "feature:companion-view",
-      "name": "A companion's view: click a companion pinned to the rail (or Open in its menu) for its own space: its face, name and one line in the panel are the way to everything with it, and its jobs (the sessions it started) are listed under Needs you (only while something waits), Running and Done today; a job picked there shows only its messages in the chat, with its title and state, and what you send there is about that job, while ↗ or a double-click opens the session; the chat reads like a messaging app, its messages on the left under its head, yours on the right, its tool calls folded to one line and a separator per day, with one quiet line of model, profile and context under the box; Esc goes back from a job to everything, then leaves; its Activity and its agent, profile and reach are in its ⋯ menu; outside its view (its page, and on the phone) a row over its chat filters it by job on one line, never scrolling sideways: All, chips only for live jobs (Needs you, then Running), and Jobs ▾ to find any job by title, grouped into Needs you, Running, Done today and Earlier; a job picked there joins the row as a chip with × and a Showing line; its Activity card says its state once; the rail's counts hide, a chip in the title bar lists what waits elsewhere, notifications from outside its world are held (everything but questions by default, everything, or nothing) and sum up in one notification when you leave with Esc, Leave or Sessions on the rail",
+      "name": "A companion's view: click a companion pinned to the rail (or Open in its menu) for its own space: its face, state and reach at the top of the panel (a click opens its chat), Needs you, To review, Running and Done today, its chat in the main area with its Activity folded to one line and the rail of tools beside it (Terminal and Files open in one of its projects, asking which first when it reaches several, with a switcher in their header; Files also offers its Notes; its projects' canvases are there too, each running on its own project for you and the companion), its questions as cards in the chat with Allow and Not now that fold to one line once answered, and its sessions opened inside the view with a breadcrumb back; the rail keeps its counts, a chip in the title bar lists what waits outside the view, notifications from outside its world are held (everything but questions by default, everything, or nothing) and sum up in one notification when you leave with Esc, Leave or Sessions on the rail; its overview shows each job as one card where it started, in its own lane colour, that updates in place with NEW, a one-line echo at the bottom and a Since you looked chip when it reports back, with the job's own session summary on its card and echo (what it does now while it runs); a job's thread is the session itself, live (its last turns with Show earlier, its steps folded, a now row while it works, its questions answerable there), with a pinned “Started by Nova from your message” line and See, ⤢ Open full and ×, and opens beside the overview (or in its place in a narrow window, and as the job's own chat full screen on the phone) from a card, an echo, a chip, a panel row, an About chip or the job filter; its message box sends to the session by default (Nova sees it without a turn) or, with the Send to switch, asks the companion about the job, and ⌘⇧↩ sends to the other one once (the switch on the phone too); the companion's messages stay in the overview with an About chip per job they name; Esc and back and forward close it; what you have seen is the same in every window and on the phone; a job that finishes is In review (unread, on its card and thread header, under To review in its panel, in the job filter, in Waiting for you and Home's To review with its companion's face, with no notification of its own) until you read it at the end of its thread or in Open full (a card in view never reads it), stays there while its thread or session is open, and goes to Done today once you leave it, unless work is still pending: then it shows Follow-up with the step (Uncommitted changes, Not pushed, Next: commit the changes, a question back) and Commit… or Create PR…; Review later and Mark as unread put it back, Done closes it; inside the view a finished job makes no sound",
+      "page": "sessions/orchestrator"
+    },
+    {
+      "id": "feature:companion-job-reply",
+      "name": "Reply about a job from a companion's overview: Reply on a job's card or echo (on hover, or R on the focused card; a tap on the phone) puts \"Reply about <job>\" with its lane square over the message box (× or Esc cancels); what you send goes to the companion tagged with the job, once, and shows in its thread and in the overview with the job's tag, with no echo for your own words",
+      "page": "sessions/orchestrator"
+    },
+    {
+      "id": "feature:companion-job-questions",
+      "name": "Answer a job's question from its companion: a question, permission or plan from a session a companion started shows as a card at the foot of the job's thread (the session's own answers, field and keys), folding to one line once answered; the job's card in the overview says what it asks with Answer, or Allow and Not now for a simple permission; Needs you in the panel, Waiting for you in the Activity, a Since you looked chip and the companion's \"needs you\" line in the sidebar open the thread at the question; a job on another computer is answered there, or says why not with Open the session",
+      "page": "sessions/orchestrator"
+    },
+    {
+      "id": "feature:companions-fold",
+      "name": "The Companions section folds like the sidebar's other sections (chevron, ← →, ⌥-click folds them all) and stays folded after a restart; folded, its heading counts the companions and marks those that need you, are working or have a new reply, remote ones included",
       "page": "sessions/orchestrator"
     },
     {
@@ -6142,6 +6197,11 @@
       "page": "sessions/orchestrator"
     },
     {
+      "id": "feature:companion-address-remote",
+      "name": "@Innie@involv-elio in a session sends your message to a companion on another paired computer, in its chat there, with the session's brief; the @ list shows other computers' companions after yours, with their face and \"on involv-elio\", an offline computer's dimmed; two of the same name insert different mentions; your question shows under \"To Innie on involv-elio\" with Open Innie's chat, and its answer comes back under it; a setting that blocks it says which, on which computer",
+      "page": "sessions/orchestrator"
+    },
+    {
       "id": "feature:companion-relay-approval",
       "name": "A companion passes on your approval to a session it started: a card shows the exact words, and once you allow it the session takes them as yours, shown as \"Nova, approved by you\"; denied, nothing is sent; a rule, Pass on your approvals, can let it go without a card; any session that started another can do the same, always with a card",
       "page": "sessions/orchestrator"
@@ -6152,8 +6212,13 @@
       "page": "sessions/orchestrator"
     },
     {
+      "id": "feature:started-session-link",
+      "name": "A start_session or start_orchestrator call in a chat links to the session it started (Started “Browser history” ›), on another paired computer too; a queued start or one you did not allow says so, without a link",
+      "page": "sessions/orchestrator"
+    },
+    {
       "id": "feature:companion-replies",
-      "name": "Reply to one message in a companion's chat: Reply on a message or a session update (or ⌥↑ ⌥↓ to highlight one, then R; swipe right on the phone) puts a strip with its quote and job on the message box; your reply carries the quote, which jumps back to the message and flashes it, and the companion's answer quotes you with the same job; on a session update To the session sends your words straight to that session instead, with a row in the chat and no companion turn; chips under the chat's header (All, then one per job with its state) filter the chat to one job; on your phone too",
+      "name": "Reply to one message in a companion's chat: Reply on a message or a session update (or ⌥↑ ⌥↓ to highlight one, then R; swipe right on the phone) puts a strip with its quote and job on the message box; your reply carries the quote, which jumps back to the message and flashes it, and the companion's answer quotes you with the same job; on a session update To the session sends your words straight to that session instead, with a row in the chat and no companion turn; a job filter just above the message box filters the chat to one job without scrolling sideways: All and chips for live jobs (waiting for you, then working) on at most two lines, +N for the rest, Jobs ▾ (⌥⌘J) to find any job by title or project, and a done job picked there as a chip with ×; on your phone too",
       "page": "sessions/orchestrator"
     },
     {
@@ -6179,6 +6244,11 @@
     {
       "id": "feature:companions-rail",
       "name": "Companions on the rail: pin up to three companions to the rail from a companion's menu (Pin to rail) or Show on the rail in Settings › Companions; each goes under Sessions, drag it or press ⌥↑ or ⌥↓ to move it anywhere on the rail, right-click to unpin",
+      "page": "sessions/orchestrator"
+    },
+    {
+      "id": "feature:companions-rail-remote",
+      "name": "Another computer's companions on the rail: Pin to rail in its sidebar row's menu (on involv-elio), with a small monitor on its face and its state from that computer; a click opens its chat there; while that computer is offline it stays in its place, dimmed, and says so; it counts toward the three pins",
       "page": "sessions/orchestrator"
     },
     {
@@ -6339,6 +6409,16 @@
     {
       "id": "feature:canvas-compose-target",
       "name": "A canvas's message for another project: a pull request or issue as a chip, a new session in that project (a new worktree on the pull request's branch), or an offer to clone a repository you don't have",
+      "page": "sessions/rail"
+    },
+    {
+      "id": "feature:canvas-compose-companion",
+      "name": "Your canvases work with companions: Configure in a canvas's header picks its projects and companions (settings.json); their chats join the picker of the message box beside it, and the canvas hands them work (host.companions, host.compose with target companion), never sent",
+      "page": "sessions/rail"
+    },
+    {
+      "id": "feature:canvas-promote",
+      "name": "Promote to my canvases: a project's canvas, from its ⋯ menu or its right-click menu on the rail, copied to your canvases with a settings.json that keeps it on that project",
       "page": "sessions/rail"
     },
     {
@@ -6503,8 +6583,13 @@
     },
     {
       "id": "feature:companion-reach",
-      "name": "A companion's Reach in New companion and Settings › Companions: Its projects (the default) or Anywhere on this computer, with a warning; Anywhere lets its file tools and shell use any folder within its rules, its sessions and automation any Seshboard project, and shows as Anywhere in its header",
+      "name": "A companion's Reach in New companion and Settings › Companions: Its projects (the default), Its projects and these folders (a list you add to with a folder picker, or from Always allow on its card), or Anywhere on this computer, with a warning; Anywhere lets its file tools and shell use any folder within its rules, its sessions and automation any Seshboard project, and shows as Anywhere in its header",
       "page": "settings"
+    },
+    {
+      "id": "feature:triggers-gh-health",
+      "name": "Triggers: a line under the header says which account gh is signed in as and whether the rate limit is fine (orange when low, red when gh is signed out or the limit is used up), and one banner when a gh problem (signed out, gh missing, rate limited) holds back two or more triggers, with Check again and Resume",
+      "page": "projects/triggers"
     }
   ]
 }

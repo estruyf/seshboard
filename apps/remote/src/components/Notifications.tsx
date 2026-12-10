@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Bell, X } from 'lucide-react';
-import { modeChange, momentMode, type Moment, type MomentMode, type PushPrefs, type PushSupport } from '../lib/pushSupport.ts';
+import { anyMoment, modeChange, MOMENT_KEYS, momentMode, type Moment, type MomentMode, type PushPrefs, type PushSupport } from '../lib/pushSupport.ts';
 import { awayOutdated, currentSupport, loadPrefs, markOffered, outdated, turnOff, turnOn, update, type PushComputers } from '../lib/push.ts';
 import { Sheet } from './Sheet.tsx';
 import { toast } from './Toasts.tsx';
@@ -10,6 +10,7 @@ import { Button } from './ui.tsx';
 const MOMENTS = [
   { key: 'needsYou', label: 'Needs you', detail: 'Claude asks for a permission, has a question or a plan.', dot: 'bg-warn' },
   { key: 'finished', label: 'Finished', detail: 'Claude finished a turn.', dot: 'bg-unread' },
+  { key: 'reminders', label: 'Reminders', detail: 'A session you said to remind you about later comes back.', dot: 'bg-muted' },
 ] as const;
 
 const MODES: readonly { value: MomentMode; label: string }[] = [
@@ -131,11 +132,11 @@ export function pushNote(support: PushSupport, connected: boolean): string | nul
   return connected ? null : 'Changing these needs the connection.';
 }
 
-/** Notifications on or off as a whole (Settings, the `⋯` menu). On with neither moment picked turns both on. */
+/** Notifications on or off as a whole (Settings, the `⋯` menu). On with no moment picked turns them all on. */
 export function switchPush(push: PushComputers, on: boolean): Promise<PushPrefs> {
   if (!on) return turnOff(push);
   const prefs = loadPrefs();
-  return update(push, prefs.needsYou || prefs.finished ? {} : { needsYou: true, finished: true });
+  return update(push, anyMoment(prefs) ? {} : { needsYou: true, finished: true, reminders: true });
 }
 
 /** The look of a switch (the desktop's, apps/ui components/ui/Toggle.tsx, one size up for a finger). */
@@ -153,11 +154,11 @@ export function SwitchLook({ checked }: { checked: boolean }) {
  */
 export function chooseMode(prefs: PushPrefs, moment: Moment, mode: MomentMode): Partial<PushPrefs> {
   const change = modeChange(prefs, moment, mode);
-  return prefs.on || mode === 'off' ? change : { needsYou: false, finished: false, ...change };
+  return prefs.on || mode === 'off' ? change : { needsYou: false, finished: false, reminders: false, ...change };
 }
 
 /**
- * Needs you and Finished, each Away, Always or Off: the rows in Settings and in the wide screen's sheet. `onChoose`
+ * Needs you, Finished and Reminders, each Away, Always or Off: the rows in Settings and in the wide screen's sheet. `onChoose`
  * gets the change to send.
  */
 export function MomentChoices({ prefs, disabled, onChoose }: { prefs: PushPrefs; disabled: boolean; onChoose: (change: Partial<PushPrefs>) => void }) {
@@ -200,12 +201,12 @@ export function MomentChoices({ prefs, disabled, onChoose }: { prefs: PushPrefs;
 
 /** Computers that ignore Away, named, or null when there are none or nothing waits for away. */
 export function awayNote(push: PushComputers, prefs: PushPrefs): string | null {
-  const waits = (['needsYou', 'finished'] as const).some((moment) => momentMode(prefs, moment) === 'away');
+  const waits = MOMENT_KEYS.some((moment) => momentMode(prefs, moment) === 'away');
   const older = waits ? awayOutdated(push) : [];
   return older.length ? `${older.join(', ')} sends them even while you use it. Update Seshboard there to get Away.` : null;
 }
 
-/** Notifications, from the sidebar's `⋯` menu on a wide screen: Needs you and Finished, as in Settings. */
+/** Notifications, from the sidebar's `⋯` menu on a wide screen: Needs you, Finished and Reminders, as in Settings. */
 export function NotificationsSheet({ push, onClose }: { push: PushComputers; onClose: () => void }) {
   const connected = push.targets.length > 0;
   const older = outdated(push);

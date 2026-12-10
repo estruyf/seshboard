@@ -20,6 +20,7 @@ import {
   type CanvasHostContext,
   type CanvasInfo,
   type CanvasLogLevel,
+  type CanvasCompanion,
   type CanvasNotice,
   type CanvasPlanLimit,
   type CanvasPlanUsage,
@@ -35,7 +36,7 @@ import {
 } from './wire.ts';
 
 export { CANVAS_API };
-export type { CanvasActivityQuery, CanvasChip, CanvasCompose, CanvasContext, CanvasHostContext, CanvasLogLevel, CanvasNotice, CanvasPlanLimit, CanvasPlanUsage, CanvasSession, CanvasSessionFilter, CanvasSessionPr, CanvasSessionStatus, CanvasStart, CanvasStarted, CanvasTokensQuery };
+export type { CanvasActivityQuery, CanvasChip, CanvasCompanion, CanvasCompose, CanvasContext, CanvasHostContext, CanvasLogLevel, CanvasNotice, CanvasPlanLimit, CanvasPlanUsage, CanvasSession, CanvasSessionFilter, CanvasSessionPr, CanvasSessionStatus, CanvasStart, CanvasStarted, CanvasTokensQuery };
 
 /**
  * What `host.tokens` answers, as Seshboard's Usage view reads it: the period, its totals, one row per session, project,
@@ -133,6 +134,11 @@ export interface CanvasHost {
    * the project's. Answers one entry per start, in order; throws when the user says no.
    */
   startSessions(starts: CanvasStart[]): Promise<CanvasStarted[]>;
+  /**
+   * Your companions on this computer, by name, for `compose` with `target: { companion }`: hand work to one of them,
+   * in its chat, for you to read and send.
+   */
+  companions(): Promise<CanvasCompanion[]>;
   /** Where the canvas shows now: the folder, its branch, light or dark, the session beside it. Null until Seshboard said. */
   context(): CanvasHostContext | null;
   /** Called when that changes. Returns a function that stops it. */
@@ -229,6 +235,8 @@ export function standInAnswers(setting: string | undefined, read: (path: string)
         return data.tokens ?? { period: (params as CanvasTokensQuery | null)?.period ?? 'day', from: 0, to: 0, bucket: 'day', totals: { tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, sessions: 0, turns: 0, largestContext: 0 }, rows: [], buckets: [], scan: null };
       case 'activity':
         return data.activity ?? [];
+      case 'companions':
+        return data.companions ?? [];
       case 'startSessions':
         return ((params as { starts?: unknown[] } | null)?.starts ?? []).map(() => ({ sessionId: `stand-in-${++started}`, error: null }));
       default:
@@ -307,6 +315,7 @@ export function serve(definition: CanvasDefinition): CanvasHost {
     badge: (value) => call('badge', { value }),
     notify: (notice) => call('notify', notice),
     startSessions: (starts) => call<CanvasStarted[]>('startSessions', { starts }),
+    companions: () => call<CanvasCompanion[]>('companions'),
     context: () => latest,
     onContext: (listener) => {
       listeners.add(listener);

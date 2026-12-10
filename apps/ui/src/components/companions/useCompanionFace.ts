@@ -69,10 +69,13 @@ export function useCompanionIndicator(companion: NamedCompanion, statusOf: (sess
   return useMemo(() => companionIndicator(indicatorSignals(companion, statusOf, starting), mode), [companion, statusOf, starting, mode]);
 }
 
-/** How many of the sessions a companion started are finished (not working, waiting or failed): one more is a hop. */
+/**
+ * How many of the sessions a companion started are done (not working, waiting, failed or in review): one more is a hop.
+ * A job in review isn't done until you read it, so the hop plays then (board 16).
+ */
 export function useFinishedCount(companion: NamedCompanion): number {
   const statusOf = useStatusOf();
-  return useMemo(() => companion.started.filter((s) => !['running', 'background', 'needs-you', 'error'].includes(statusOf(s.sessionId) ?? '')).length, [companion.started, statusOf]);
+  return useMemo(() => companion.started.filter((s) => !['running', 'background', 'needs-you', 'error', 'unread'].includes(statusOf(s.sessionId) ?? '')).length, [companion.started, statusOf]);
 }
 
 /** Away this long, coming back is a stretch. */

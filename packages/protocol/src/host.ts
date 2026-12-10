@@ -153,6 +153,15 @@ export const ApiRetry = z.object({
 });
 export type ApiRetry = z.infer<typeof ApiRetry>;
 
+/** The call a session is in now (`liveStepOf`): what its live line says (`liveLine`, #424 board 16). */
+export const LiveStepSchema = z.object({
+  tool: z.string().max(200),
+  file: z.string().max(1000).optional(),
+  command: z.string().max(400).optional(),
+  query: z.string().max(400).optional(),
+  agent: z.string().max(200).optional(),
+});
+
 export const SessionHostInfo = z.object({
   sessionId: z.string(),
   /** The session's working directory (the worktree path for worktree sessions, once known). */
@@ -190,6 +199,11 @@ export const SessionHostInfo = z.object({
   cacheTtl: z.enum(['5m', '1h']).nullable().optional(),
   error: z.string().nullable(),
   /**
+   * The turn it runs now came from a companion (#424): a message_session to a session it started, never a new piece of
+   * work, so the focus limit doesn't count it while it works. Missing: you or Claude Code started it.
+   */
+  companionTurn: z.boolean().optional(),
+  /**
    * After a failure (`state: 'error'`): how many messages you sent that Claude Code never got, because it failed before
    * it started. `session.retry` sends them again. Missing: none.
    */
@@ -216,6 +230,11 @@ export const SessionHostInfo = z.object({
    * (`MAX_FINISHED_WORKFLOWS`). Missing: none.
    */
   workflows: z.array(WorkflowRun).optional(),
+  /**
+   * The call of its own it is in now, while it runs (`liveStepOf`): what a companion's job card and thread say it does
+   * (`liveLine`). Missing: between calls, or a session Seshboard doesn't run.
+   */
+  step: LiveStepSchema.optional(),
   /** Claude Code is compacting the conversation (a `/compact` or an automatic one). Missing: it isn't. */
   compacting: z.boolean().optional(),
   /**
@@ -252,7 +271,7 @@ export type SessionHostInfo = z.infer<typeof SessionHostInfo>;
  * Seshboard's approval card (docs/seshboard-tools.md): a tool on a session's `seshboard` server wants to save or start
  * something. The card shows what matters for its kind, in full, and you allow, deny or open it in the editor.
  */
-export const APPROVAL_KINDS = ['pipeline', 'trigger', 'schedule', 'action', 'pause', 'delete', 'run', 'later', 'worktrees', 'handOff', 'clone', 'canvas', 'link', 'message'] as const;
+export const APPROVAL_KINDS = ['pipeline', 'trigger', 'schedule', 'action', 'pause', 'delete', 'run', 'later', 'worktrees', 'handOff', 'clone', 'canvas', 'link', 'message', 'folder'] as const;
 export const APPROVAL_EDITORS = ['pipeline', 'trigger', 'schedule', 'action'] as const;
 export type ApprovalEditor = (typeof APPROVAL_EDITORS)[number];
 export const ApprovalCard = z.object({
@@ -328,6 +347,11 @@ export const PermissionRequest = z.object({
   alwaysDetail: z.string().optional(),
   /** The card also offers "Allow for this session" (the browser tools' cards): kept in memory until the engine restarts. */
   sessionAllow: z.boolean().optional(),
+  /**
+   * A companion's call that reaches outside its projects and folders: the card also offers "Always allow" this folder,
+   * which adds it to the companion's folders (its reach becomes Its projects and these folders) and allows the call.
+   */
+  alwaysFolder: z.string().optional(),
   /** What the call does, in words, for the line under the title (a browser card's "Click “Sign in”"); the input otherwise. */
   detail: z.string().optional(),
   /** Set when a subagent asked. */
@@ -345,6 +369,8 @@ export const PermissionDecision = z.discriminatedUnion('behavior', [
     always: z.boolean().default(false),
     /** "Allow for this session", on a card that offers it (`sessionAllow`). */
     session: z.boolean().optional(),
+    /** "Always allow" the card's folder (`alwaysFolder`), for a companion. */
+    folder: z.boolean().optional(),
     /** Replaces the tool input, e.g. AskUserQuestion answers or an edited command. */
     updatedInput: z.record(z.string(), z.json()).optional(),
   }),

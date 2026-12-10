@@ -1,6 +1,9 @@
 import { PanelRightClose } from 'lucide-react';
 import { useEffect, useMemo, useState, type KeyboardEvent, type PointerEvent } from 'react';
-import { canvasSessionKey, type MyCanvas, type PermissionMode } from '@seshboard/protocol/client';
+import { canvasSessionKey, type MyCanvas, type NamedCompanion, type PermissionMode } from '@seshboard/protocol/client';
+import { CompanionAvatar } from '../companions/CompanionAvatar.tsx';
+import { ensureCompanionSession, useCompanions } from '../../state/companionsStore.ts';
+import { paneCompanion, paneCompanionId } from './canvasCompanions.ts';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { AUTO_MODEL } from '@seshboard/protocol/client';
 import { effectiveModel, modelChoices, modelLabel } from '../../lib/autoModel.ts';
@@ -213,11 +216,33 @@ function CanvasStartBox({ canvas, project, onStarted }: { canvas: MyCanvas; proj
   );
 }
 
+/** A companion's chat in the pane: its session, or a button that starts it when it has none yet. */
+function CompanionChat({ companion }: { companion: NamedCompanion }) {
+  const starting = useCompanions((s) => s.starting.has(companion.id));
+  if (companion.sessionId) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col" data-canvas-chat-session-id={companion.sessionId} data-canvas-chat-companion={companion.name}>
+        <TranscriptView key={companion.sessionId} sessionId={companion.sessionId} embedded />
+      </div>
+    );
+  }
+  return (
+    <div className="m-auto grid justify-items-center gap-3 p-6 text-center text-ui text-muted" data-canvas-chat-companion={companion.name}>
+      <p>{`${companion.name} has no chat yet.`}</p>
+      <Button size="md" onClick={() => void ensureCompanionSession(companion.id)} disabled={starting} aria-busy={starting || undefined} data-canvas-chat-companion-start>
+        {starting ? 'Starting…' : `Start ${companion.name}`}
+      </Button>
+    </div>
+  );
+}
+
 /**
  * The pane beside one of your canvases across the main area (#384): the New session message box for its project, then
- * the session it started. Its header picks one of the sessions this canvas started for the project, or a new one.
+ * the session it started. Its header picks one of the sessions this canvas started for the project, or a new one. With
+ * companions in its settings.json, the picker offers their chats too, and `project` is then `paneCompanion(id)`.
  */
-export function CanvasChatPane({ canvas, project, choices, onProject, onHide }: { canvas: MyCanvas; project: string; /** A project picker for the pane (a canvas with no project). */ choices?: ReadonlyArray<{ root: string; name: string }>; onProject?(root: string): void; onHide(): void }) {
+export function CanvasChatPane({ canvas, project, choices, companions = [], onProject, onHide }: { canvas: MyCanvas; project: string; /** A project picker for the pane (a canvas with no project). */ choices?: ReadonlyArray<{ root: string; name: string }>; /** Its companions here, whose chats the picker offers. */ companions?: readonly NamedCompanion[]; onProject?(root: string): void; onHide(): void }) {
+  const companion = companions.find((c) => c.id === paneCompanionId(project)) ?? null;
   const prefs = usePreferences((s) => s.prefs);
   const update = usePreferences((s) => s.update);
   const sessions = useSessions((s) => s.sessions);
@@ -276,16 +301,22 @@ export function CanvasChatPane({ canvas, project, choices, onProject, onHide }: 
       <header className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-3">
         {choices && onProject && (
           <Select<string>
-            label="Project for its sessions"
+            label={companions.length ? 'Project or companion' : 'Project for its sessions'}
             value={project}
             onChange={onProject}
-            options={(choices.some((c) => c.root === project) ? choices : [...choices, { root: project, name: project }]).map((c) => ({ value: c.root, label: c.name, icon: <ProjectIcon project={projects.get(c.root)} root={c.root} name={c.name} /> }))}
+            options={[
+              ...(companion || choices.some((c) => c.root === project) ? choices : [...choices, { root: project, name: project }]).map((c) => ({ value: c.root, label: c.name, icon: <ProjectIcon project={projects.get(c.root)} root={c.root} name={c.name} /> })),
+              ...companions.map((c) => ({ value: paneCompanion(c.id), label: c.name, hint: 'Companion', icon: <CompanionAvatar companion={c} state="default" size={16} labelled={false} /> })),
+            ]}
             menuWidth={240}
             search="Find a project"
             className="field h-7 max-w-36 shrink-0 px-2.5 text-ui outline-none"
             dataAttrs={{ 'data-canvas-chat-project': true }}
           />
         )}
+        {companion ? (
+          <span className="min-w-0 flex-1 truncate text-ui text-muted" data-canvas-chat-companion-title>{`Chat with ${companion.name}`}</span>
+        ) : (
         <Select<string>
           label="Session"
           value={shown}
@@ -295,9 +326,12 @@ export function CanvasChatPane({ canvas, project, choices, onProject, onHide }: 
           className="field h-7 min-w-0 flex-1 px-2.5 text-ui outline-none"
           dataAttrs={{ 'data-canvas-chat-session': true }}
         />
+        )}
         <Button variant="quiet" size="sm" iconOnly icon={<PanelRightClose size={14} aria-hidden />} aria-label="Hide the message box" data-tooltip="Hide the message box" onClick={onHide} data-canvas-chat-hide />
       </header>
-      {shown === NEW ? (
+      {companion ? (
+        <CompanionChat companion={companion} />
+      ) : shown === NEW ? (
         <CanvasStartBox key={`${canvas.id}\n${project}`} canvas={canvas} project={project} onStarted={remember} />
       ) : (
         <div className="flex min-h-0 flex-1 flex-col" data-canvas-chat-session-id={shown}>

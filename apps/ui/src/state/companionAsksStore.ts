@@ -44,7 +44,7 @@ export const useCompanionAsks = create<CompanionAsksState>()((set) => ({
 const NONE: readonly CompanionAsk[] = [];
 
 /** An ask as it shows before the engine answers: working, with nothing back yet. */
-export function optimisticAsk(fields: { id: string; companionId: string; companionName: string; fromSessionId: string; text: string; attachments: number; at: number }): CompanionAsk {
+export function optimisticAsk(fields: { id: string; companionId: string; companionName: string; fromSessionId: string; text: string; attachments: number; at: number; computer?: { id: string; name: string } | null }): CompanionAsk {
   return { ...fields, state: 'working', answer: null, error: null, doneAt: null };
 }
 

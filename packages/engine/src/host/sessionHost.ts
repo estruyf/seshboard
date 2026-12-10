@@ -1,6 +1,6 @@
 import { randomUUID, type UUID } from 'node:crypto';
 import type { CanUseTool, HookCallback, ModelInfo, Options, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
-import { BROWSER_SERVER, BROWSER_TOOL_NAMES, cacheTtlOf, ORCHESTRATOR_SERVER, ORCHESTRATOR_TOOL_NAMES, SESHBOARD_TOOL_NAMES, SESSIONS_SERVER, SKIM_MARKS_PROMPT, type CacheTtl } from '@seshboard/protocol';
+import { BROWSER_SERVER, BROWSER_TOOL_NAMES, cacheTtlOf, liveStepOf, ORCHESTRATOR_SERVER, ORCHESTRATOR_TOOL_NAMES, SESHBOARD_TOOL_NAMES, SESSIONS_SERVER, SKIM_MARKS_PROMPT, type CacheTtl } from '@seshboard/protocol';
 import type {
   Effort,
   HostState,
@@ -127,7 +127,7 @@ export interface HostConfig {
    * A PreToolUse check for each call, read when the call comes (a companion's scope, which can change while it runs):
    * `deny` refuses it, `ask` shows its card whatever the settings allow, null lets the usual permissions decide.
    */
-  scopeGuard?: (toolName: string, input: Record<string, unknown>) => { decision: 'deny' | 'ask'; reason: string } | null;
+  scopeGuard?: (toolName: string, input: Record<string, unknown>, toolUseId: string | null) => { decision: 'deny' | 'ask'; reason: string } | null;
   /** Let the agent mark its key sentences (Settings › Conversation): `SKIM_MARKS_PROMPT` goes after Claude Code's prompt. */
   skimMarks?: boolean;
   /** The orchestrator's tools (docs/orchestrator.md): Seshboard's `orchestrator` MCP server, tied to this session. */
@@ -238,9 +238,11 @@ export function buildOptions(config: HostConfig, log: HostEvents['log']): Option
     options.hooks = { PreToolUse: [{ hooks: [guard] }] };
   } else if (config.scopeGuard) {
     const check = config.scopeGuard;
-    const guard: HookCallback = async (hook) => {
-      const tool = hook as { tool_name?: string; tool_input?: unknown };
-      const said = check(tool.tool_name ?? '', (tool.tool_input ?? {}) as Record<string, unknown>);
+    const guard: HookCallback = async (hook, toolUseId) => {
+      const tool = hook as { tool_name?: string; tool_input?: unknown; tool_use_id?: unknown };
+      // The id ties an ask to the card it raises next (canUseTool gets the same one), for the card's extra choice.
+      const id = toolUseId ?? (typeof tool.tool_use_id === 'string' ? tool.tool_use_id : null);
+      const said = check(tool.tool_name ?? '', (tool.tool_input ?? {}) as Record<string, unknown>, id);
       return said ? { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: said.decision, permissionDecisionReason: said.reason } } : {};
     };
     options.hooks = { PreToolUse: [{ hooks: [guard] }] };
@@ -838,6 +840,15 @@ export class SessionHost {
     else if (!on && this.info.state === 'needs-you') this.update({ state: 'running' });
   }
 
+  /**
+   * The session goes on in another folder (its own was removed, or the agent asked to move): the header, the terminal
+   * and the run button use it now. Claude Code's own folder is fixed for the life of its process, so it moves when the
+   * process starts again there (`HostManager.move`).
+   */
+  moveTo(cwd: string): void {
+    if (cwd !== this.info.cwd) this.update({ cwd });
+  }
+
   private update(patch: Partial<SessionHostInfo>): void {
     const ended = patch.state === 'closed' || patch.state === 'error';
     if (ended && this.closedAt === undefined) this.closedAt = Date.now();
@@ -847,7 +858,7 @@ export class SessionHost {
     this.info = {
       ...this.info,
       ...patch,
-      ...(ended ? { backgroundTasks: [], compacting: false } : {}),
+      ...(ended ? { backgroundTasks: [], compacting: false, step: undefined } : {}),
       ...(ended && this.info.workflows ? { workflows: endWorkflows(patch.workflows ?? this.info.workflows, Date.now()) } : {}),
       ...(ended || (turnStarts && !('apiRetry' in patch)) ? { apiRetry: undefined } : {}),
       // A suggestion answers the turn before: a new turn, or the end of the process, leaves nothing to answer.
@@ -997,14 +1008,33 @@ export class SessionHost {
   }
 
   private trackToolCalls(message: SDKMessage): void {
-    if (message.type === 'result') return this.openToolCalls.clear();
+    if (message.type === 'result') {
+      this.openToolCalls.clear();
+      return this.setStep(null);
+    }
     if (message.type !== 'assistant' && message.type !== 'user') return;
     const content = (message.message as { content?: unknown }).content;
     if (!Array.isArray(content)) return;
-    for (const block of content as Array<{ type?: string; id?: unknown; tool_use_id?: unknown }>) {
-      if (block.type === 'tool_use' && typeof block.id === 'string') this.openToolCalls.add(block.id);
-      else if (block.type === 'tool_result' && typeof block.tool_use_id === 'string') this.openToolCalls.delete(block.tool_use_id);
+    // The call of its own it is in now (not a subagent's), for the live line of a companion's job (#424, board 16).
+    const own = message.parent_tool_use_id === null;
+    for (const block of content as Array<{ type?: string; id?: unknown; tool_use_id?: unknown; name?: unknown; input?: unknown }>) {
+      if (block.type === 'tool_use' && typeof block.id === 'string') {
+        this.openToolCalls.add(block.id);
+        if (own && typeof block.name === 'string') this.setStep({ id: block.id, name: block.name, input: block.input });
+      } else if (block.type === 'tool_result' && typeof block.tool_use_id === 'string') {
+        this.openToolCalls.delete(block.tool_use_id);
+        if (own && block.tool_use_id === this.stepId) this.setStep(null);
+      }
     }
+  }
+
+  /** The call whose step the host info shows (`SessionHostInfo.step`), by its id. */
+  private stepId: string | null = null;
+
+  private setStep(call: { id: string; name: string; input: unknown } | null): void {
+    if (!call && this.stepId === null && !this.info.step) return;
+    this.stepId = call?.id ?? null;
+    this.update({ step: call ? liveStepOf(call.name, call.input) : undefined });
   }
 
   private handleSystem(message: Extract<SDKMessage, { type: 'system' }>): void {

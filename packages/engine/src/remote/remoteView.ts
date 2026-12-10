@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { skimMarks,
+import { looseEndText, type GitLooseEnd, skimMarks,
   parsePeerMessage,
   peerName,
   inheritedDefault,
@@ -64,6 +64,8 @@ export interface ListOptions {
   runs?: readonly PipelineRunState[];
   /** Who started each session or run from afar (`SessionOrigins`), by id: each session says so (`startedBy`). */
   starters?: ReadonlyMap<string, string>;
+  /** What sessions left behind in git and on GitHub, by owner (`LooseEndsWatcher.all`): each session says so (`looseEnds`). */
+  looseEnds?: ReadonlyMap<string, readonly GitLooseEnd[]>;
   /** The sessions and runs triggers started (by session or run id): the bolt and "Started by …" on the phone too. */
   triggers?: readonly TriggerSession[];
   /** Every orchestrator: those among the sessions listed go along, for their overview. */
@@ -155,12 +157,19 @@ export function remoteSessions(sources: SessionSources, options: ListOptions): R
     background: running.get(s.id)?.backgroundTasks ?? [],
     ...(running.get(s.id)?.apiRetry ? { apiRetry: running.get(s.id)!.apiRetry } : {}),
     ...(running.get(s.id)?.suggestion ? { suggestion: running.get(s.id)!.suggestion } : {}),
+    ...(running.get(s.id)?.step ? { step: running.get(s.id)!.step } : {}),
     parentId: flags.get(s.id)?.parentId ?? stepParent.get(s.id) ?? null,
   }));
   // Who started it: the device that did, or the one that started what it sits under (a pipeline's step, an agent).
   for (const session of sessions) {
     const resume = session.provider ? options.readOnlyProviders?.get(session.provider) : undefined;
     if (resume) session.readOnly = { resumeCommand: resume.replaceAll('{sessionId}', session.id) };
+  }
+  for (const session of sessions) {
+    const note = flags.get(session.id)?.note;
+    if (note) session.note = note;
+    const ends = options.looseEnds?.get(session.id);
+    if (ends?.length) session.looseEnds = ends.slice(0, 10).map(looseEndText);
   }
   if (options.starters) {
     const starters = options.starters;
@@ -254,7 +263,7 @@ export function remoteCompanions(
               updatedAt: known?.session?.updatedAt ?? null,
             }
           : undefined;
-        return { id: s.sessionId, title: s.title.slice(0, 500), startedAt: s.startedAt, ...(computer ? { computer } : {}) };
+        return { id: s.sessionId, title: s.title.slice(0, 500), startedAt: s.startedAt, lane: s.lane, ...(s.pr ? { pr: s.pr } : {}), ...(s.startedFrom ? { startedFrom: { key: s.startedFrom.key.slice(0, 200), excerpt: s.startedFrom.excerpt.slice(0, 300) } } : {}), ...(computer ? { computer } : {}) };
       }),
       suggestions: c.suggestions.slice(-50).map((s) => ({ id: s.id, text: s.text, project: s.projectRoot ? (projectNames.get(s.projectRoot) ?? lastSegment(s.projectRoot)) : null })),
       appearance: c.appearance,

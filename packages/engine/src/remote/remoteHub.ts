@@ -93,6 +93,7 @@ import {
   type NamedCompanion,
   type CompanionAsk,
   type CompanionRelay,
+  type GitLooseEnd,
 } from '@seshboard/protocol';
 import type { AppStateStore } from '../db/appState.ts';
 import type { SessionSources } from '../companion/companionSessions.ts';
@@ -262,8 +263,11 @@ export interface RemoteHubOptions {
     asks?(sessionId: string): readonly CompanionAsk[];
     /** A companion chat's replies sent straight to its sessions (To the session). */
     relays?(chatSessionId: string): readonly CompanionRelay[];
+    /** What you have seen of a companion's jobs, and marking more of it seen (#424, board 14). */
+    seen?(id: string): Record<string, number>;
+    markSeen?(id: string, seen: Readonly<Record<string, number>>): void;
     /** Sends a reply from a companion's chat straight to one of its sessions, and keeps the chat's row of it. */
-    relay?(id: string, sessionId: string, text: string, quote: { key: string; excerpt: string }): Promise<void>;
+    relay?(id: string, sessionId: string, text: string, quote?: { key: string; excerpt: string }): Promise<void>;
   };
   archiveAfterDays(): number;
   /** The sidebar's scope, so the phone lists what the sidebar lists. */
@@ -304,6 +308,8 @@ export interface RemoteHubOptions {
   repoOf?(root: string): Promise<string | null>;
   /** The provider a profile of another provider is (GitHub Copilot), with its own modes; null for Claude Code's. */
   providerOfProfile?(profileId: string): RemoteProfile['provider'] | null;
+  /** What sessions left behind in git and on GitHub, by owner: the loose-ends marker on a phone's rows. */
+  looseEnds?(): ReadonlyMap<string, readonly GitLooseEnd[]>;
   /** Providers whose sessions are read-only here (Codex), with the command that continues one in its own CLI. */
   readOnlyProviders?(): ReadonlyMap<string, string>;
   /** Whether a provider profile can start a session now, and its models. */
@@ -815,6 +821,11 @@ export class RemoteHub {
     for (const [phone, watch] of this.watches) if (watch.sessionId === sessionId) phone.emit('companion.relays', { sessionId, relays: relays.map(remoteRelay) });
   }
 
+  /** What you have seen of a companion's jobs changed: every paired phone hears, so its NEW and echoes follow. */
+  companionSeenChanged(id: string, seen: Readonly<Record<string, number>>): void {
+    this.server.each((rpc) => rpc.emit('companion.seen', { id, seen: { ...seen } }));
+  }
+
   /** A prompt opened: paired phones that want it get a push. */
   permissionAsked(request: PermissionRequest): void {
     const session = this.list().sessions.find((s) => s.id === request.sessionId);
@@ -1082,7 +1093,8 @@ export class RemoteHub {
     const started = this.options.startedChildren?.();
     const companions = this.options.companions?.list();
     const links = this.options.links?.();
-    return remoteSessions(this.options.sources(), { archiveAfterDays: this.options.archiveAfterDays(), scope: this.options.scope(), projectNames, profiles: this.options.profiles().profiles, starters, ...(runs ? { runs } : {}), ...(triggers ? { triggers } : {}), ...(orchestrators ? { orchestrators } : {}), ...(companions ? { companions } : {}), ...(this.options.companions?.remoteStarted ? { remoteStarted: (key: string) => this.options.companions!.remoteStarted!(key) } : {}), ...(started ? { started } : {}), ...(links ? { links } : {}), ...(this.options.readOnlyProviders ? { readOnlyProviders: this.options.readOnlyProviders() } : {}) });
+    const looseEnds = this.options.looseEnds?.();
+    return remoteSessions(this.options.sources(), { archiveAfterDays: this.options.archiveAfterDays(), scope: this.options.scope(), projectNames, profiles: this.options.profiles().profiles, starters, ...(runs ? { runs } : {}), ...(triggers ? { triggers } : {}), ...(orchestrators ? { orchestrators } : {}), ...(companions ? { companions } : {}), ...(this.options.companions?.remoteStarted ? { remoteStarted: (key: string) => this.options.companions!.remoteStarted!(key) } : {}), ...(started ? { started } : {}), ...(links ? { links } : {}), ...(looseEnds ? { looseEnds } : {}), ...(this.options.readOnlyProviders ? { readOnlyProviders: this.options.readOnlyProviders() } : {}) });
   }
 
   /** The sessions in Done, which a phone may list and reopen (nothing else). */
@@ -1830,6 +1842,25 @@ export class RemoteHub {
       'companion.relays': ({ sessionId }) => {
         this.checkSession(sessionId);
         return { relays: (this.options.companions?.relays?.(sessionId) ?? []).map(remoteRelay) };
+      },
+      'companion.seen': ({ id }) => {
+        const seen = this.companions().seen;
+        if (!seen) throw new RpcError('NOT_FOUND', 'This computer keeps no seen state for companions');
+        try {
+          return { seen: seen(id) };
+        } catch (error) {
+          throw new RpcError('NOT_FOUND', (error as Error).message);
+        }
+      },
+      'companion.markSeen': ({ id, seen }) => {
+        const mark = this.companions().markSeen;
+        if (!mark) throw new RpcError('NOT_FOUND', 'This computer keeps no seen state for companions');
+        try {
+          mark(id, seen);
+        } catch (error) {
+          throw new RpcError('NOT_FOUND', (error as Error).message);
+        }
+        return {};
       },
       'companion.relay': async ({ id, sessionId, text, quote }) => {
         const relay = this.companions().relay;

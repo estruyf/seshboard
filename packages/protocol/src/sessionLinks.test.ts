@@ -140,5 +140,8 @@ describe('a message to a companion from a session', () => {
     expect(parseBriefs(old).text).toBe('can you tell me a joke?');
     // Without a brief nothing is taken off.
     expect(parseBriefs('(Sent from the session "x".)').text).toBe('(Sent from the session "x".)');
+    // To a companion on another computer: the longer note comes off too.
+    const elsewhere = `${companionMessageFrom('hand this over', { title: 'Joke request', sessionId: ID }, { computer: 'mystic', readable: true })}\n\n${writeStub('Joke request', ID)}`;
+    expect(parseBriefs(elsewhere).text).toBe('hand this over');
   });
 });

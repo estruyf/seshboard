@@ -231,6 +231,22 @@ describe('scheduler', () => {
     w.scheduler.close();
   });
 
+  it('runs with the choices of an edit: a mode changed from Ask first to Auto applies on the next run', async () => {
+    const w = world({ at: local(10, 19, 7) });
+    const saved = w.store.save(schedule({ draft: { cwd: WEB, prompt: 'Write the daily brief', permissionMode: 'default' } }));
+    w.scheduler.start();
+    await w.advanceTo(local(10, 19, 8) + 1);
+    expect(w.started[0]!.draft.permissionMode).toBe('default');
+    // Edit… › Save in New session: the whole draft, with the new mode, model, effort and worktree.
+    w.store.save({ ...schedule({ draft: { cwd: WEB, prompt: 'Write the daily brief', permissionMode: 'auto', model: 'sonnet', effort: 'high', workspace: 'worktree', profileId: 'work' } }), id: saved.id });
+    w.scheduler.rearm();
+    expect(w.store.get(saved.id)!.draft).toMatchObject({ permissionMode: 'auto', model: 'sonnet', effort: 'high', workspace: 'worktree', profileId: 'work' });
+    await w.advanceTo(local(10, 20, 8) + 1);
+    expect(w.started).toHaveLength(2);
+    expect(w.started[1]!.draft).toMatchObject({ permissionMode: 'auto', model: 'sonnet', effort: 'high', workspace: 'worktree', profileId: 'work' });
+    w.scheduler.close();
+  });
+
   it('runs once on wake after missed runs, with Run when Seshboard starts', async () => {
     const w = world({ at: local(10, 19, 7) });
     const saved = w.store.save(schedule());

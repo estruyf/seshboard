@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseCompanionReply, writeCompanionReply, type RemoteMessage } from '@seshboard/protocol/remote-client';
 import type { TranscriptItem } from './steps.ts';
-import { phoneAnswerQuotes, phoneJobStarts, phoneJobTags, phoneReplySend, phoneReplyTarget, swipeReplies, type PhoneReplyDraft } from './companionReplies.ts';
+import { phoneKeyOf, phoneStartedLine, phoneCardLine, phoneJobsMentioned, phoneThreadSend, phoneAnswerQuotes, phoneBaselineSeen, phoneSeenAfter, phoneThreadMessage, phoneItemFacts, phoneJobs, phoneOverview, phoneSinceYouLooked, phoneJobStarts, phoneJobTags, phoneJobReplyDraft, isPhoneJobReply, phoneReplySend, phoneReplyTarget, swipeReplies, type PhoneReplyDraft } from './companionReplies.ts';
 
 const message = (key: string, text: string): TranscriptItem => ({ kind: 'message', key, message: { uuid: key, role: 'user', timestamp: null, parentToolUseId: null, blocks: [{ type: 'text', text }] } as RemoteMessage });
 const text = (key: string, value = 'Noted.'): TranscriptItem => ({ kind: 'text', key, text: value });
@@ -19,22 +19,37 @@ describe('phoneJobTags', () => {
     expect(phoneJobStarts(items, tags)).toEqual(new Map([['job-a', 'p1']]));
   });
 
-  it('tags a reply with the job it quotes, and leaves a turn about two jobs untagged', () => {
+  it('tags a reply with the job it quotes, and leaves the text of a turn about two jobs untagged', () => {
     const reply = writeCompanionReply({ to: { key: 'u1', who: 'companion', job: { sessionId: 'job-b', title: 'Docs' }, excerpt: 'Done' }, text: 'More?' });
     expect(Object.fromEntries(phoneJobTags([message('m1', reply), text('a1')], started, new Map()))).toEqual({ m1: 'job-b', a1: 'job-b' });
     const mixed = [update('u1'), run('r2', 'mcp__seshboard__message_session', { session_id: 'job-b' }), text('a1')];
-    expect(Object.fromEntries(phoneJobTags(mixed, started, new Map()))).toEqual({ u1: 'job-a' });
+    expect(Object.fromEntries(phoneJobTags(mixed, started, new Map()))).toEqual({ u1: 'job-a', r2: 'job-b' });
+  });
+
+  it('puts a run that messages the job with the job, and the reply after it', () => {
+    const items = [update('u1'), run('r2', 'mcp__seshboard__message_session', { session: 'job-a' }), text('a1')];
+    expect(Object.fromEntries(phoneJobTags(items, started, new Map()))).toEqual({ u1: 'job-a', r2: 'job-a', a1: 'job-a' });
+  });
+
+  it('ties a start that waited in the queue to the session started for it later', () => {
+    const items = [message('p1', 'Make it fold'), run('r1', 'mcp__seshboard__start_session', { title: 'Fold' }), text('a1')];
+    const queued = new Map([['t-r1', { text: 'The user allowed it. "Fold" waits in the queue: You\'re at your focus limit (3 of 3). It starts when a slot frees.', isError: false }]]);
+    const tags = phoneJobTags(items, [...started, 'job-q'], queued, [{ id: 'job-q', title: 'Fold', startedAt: 5 }]);
+    expect(Object.fromEntries(tags)).toEqual({ r1: 'job-q' });
+    expect(phoneJobStarts(items, tags)).toEqual(new Map([['job-q', 'p1']]));
   });
 });
 
 describe('replying on the phone', () => {
-  it('quotes an update, with its job, and may send straight to that session', () => {
-    const target = phoneReplyTarget(update('u1'), null)!;
-    expect(target).toEqual({ to: { key: 'u1', who: 'companion', job: { sessionId: 'job-a', title: 'Fix login redirect' }, excerpt: 'Fix login redirect finished its turn. Opened PR #212' }, update: true });
-    const draft: PhoneReplyDraft = { ...target, route: 'companion' };
+  it('offers no reply on an update: the job’s own chat answers the session (board 16)', () => {
+    expect(phoneReplyTarget(update('u1'), null)).toBeNull();
+  });
+
+  it('sends a reply to the companion, with its quote', () => {
+    const target = phoneReplyTarget(text('a1', 'It is done.'), { sessionId: 'job-a', title: 'Fix login redirect' })!;
+    const draft: PhoneReplyDraft = { ...target };
     const sent = phoneReplySend(draft, 'Cover the expired token too');
-    expect(sent.kind === 'companion' && parseCompanionReply(sent.prompt)).toEqual({ to: target.to, text: 'Cover the expired token too' });
-    expect(phoneReplySend({ ...draft, route: 'session' }, ' Go ')).toEqual({ kind: 'session', sessionId: 'job-a', text: 'Go', quote: { key: 'u1', excerpt: target.to.excerpt } });
+    expect(parseCompanionReply(sent.prompt)).toEqual({ to: target.to, text: 'Cover the expired token too' });
   });
 
   it('quotes your reply by its words, and can’t reply to a run of steps', () => {
@@ -55,6 +70,203 @@ describe('replying on the phone', () => {
     expect(swipeReplies(40, 0)).toBe(false);
     expect(swipeReplies(70, 60)).toBe(false);
     expect(swipeReplies(-80, 0)).toBe(false);
+  });
+});
+
+describe('phoneJobs', () => {
+  it('lists every job the phone knows, with its state, project and last activity', () => {
+    const sessions = [
+      { id: 'old', title: 'Old', projectName: 'p', status: 'idle', updatedAt: 1 },
+      { id: 'unread', title: 'Unread', projectName: 'p', status: 'unread', updatedAt: 2 },
+      { id: 'working', title: 'Working', projectName: 'web', status: 'working', updatedAt: 3 },
+      { id: 'background', title: 'Background', projectName: 'p', status: 'background', updatedAt: 4 },
+      { id: 'needs', title: 'Needs', projectName: 'p', status: 'needs-you', updatedAt: 5 },
+    ];
+    const jobs = phoneJobs(['old', 'unread', 'working', 'background', 'needs', 'gone'], sessions);
+    expect(jobs.map((j) => [j.id, j.state])).toEqual([
+      ['old', 'done'],
+      ['unread', 'review'],
+      ['working', 'running'],
+      ['background', 'running'],
+      ['needs', 'needs-you'],
+    ]);
+    // An older computer says no start: the list's place (newest last) stands for it.
+    expect(jobs[2]).toEqual({ id: 'working', title: 'Working', project: 'web', status: 'working', state: 'running', at: 3, startedAt: 2, lane: 0, pr: null });
+  });
+
+  it('dates each job by its start when the computer says it, so its chip keeps its place', () => {
+    const sessions = [{ id: 'a', title: 'A', projectName: 'p', status: 'working', updatedAt: 99 }];
+    expect(phoneJobs(['a'], sessions, new Map(), new Map([['a', 42]]))[0]?.startedAt).toBe(42);
+  });
+});
+
+describe('the phone’s overview', () => {
+  const at: Record<string, number> = { p1: 10, r1: 11, r2: 12, a1: 13, p2: 20, a2: 21, u1: 30, a3: 31, u2: 40 };
+  const run2 = (key: string, id: string) => run(key, 'mcp__seshboard__start_session', { title: id }, `t-${key}`);
+  const started3 = ['job-a', 'job-b'];
+  const results2 = new Map([
+    ['t-r1', { text: 'Started "A" in acme as session job-a.', isError: false }],
+    ['t-r2', { text: 'Started "B" in acme as session job-b.', isError: false }],
+  ]);
+  function overview(items: TranscriptItem[], seen: Record<string, number> = {}) {
+    const tags = phoneJobTags(items, started3, results2);
+    const starts = phoneJobStarts(items, tags);
+    return phoneOverview(items, (i) => tags.get(i.key) ?? null, starts, (i) => phoneItemFacts(i, at[i.key] ?? null), seen);
+  }
+  const shape = (rows: ReturnType<typeof overview>) => rows.map((r) => (r.kind === 'row' ? r.row.key : `${r.kind === 'job-card' ? 'card' : 'echo'}:${r.job}`));
+
+  it('stacks the cards of the jobs one message started under it, and keeps what isn’t about one job', () => {
+    const items = [message('p1', 'Do both'), run2('r1', 'job-a'), run2('r2', 'job-b'), text('a1', 'Started two.'), message('p2', 'Unrelated'), text('a2', 'Sure.')];
+    expect(shape(overview(items))).toEqual(['p1', 'card:job-a', 'card:job-b', 'a1', 'p2', 'a2']);
+  });
+
+  it('updates the card in place on a report, with an echo at the bottom until you’ve seen it', () => {
+    const items = [message('p1', 'Do both'), run2('r1', 'job-a'), run2('r2', 'job-b'), text('a1', 'Started two.'), message('p2', 'Unrelated'), update('u1'), text('a3', 'A finished.')];
+    const rows = overview(items);
+    // The report leaves for the card and its echo; the companion's words about it stay in the overview (board 16).
+    expect(shape(rows)).toEqual(['p1', 'card:job-a', 'card:job-b', 'a1', 'p2', 'echo:job-a', 'a3']);
+    expect(rows[1]).toMatchObject({ count: 2, latest: 'Opened PR #212', lastAt: 31, fresh: true });
+    expect(rows.at(-1)).toMatchObject({ kind: 'row', about: ['job-a'] });
+    expect(shape(overview(items, { 'job-a': 30 }))).toEqual(['p1', 'card:job-a', 'card:job-b', 'a1', 'p2', 'a3']);
+  });
+
+  it('keeps one echo per job, and your message about it in the overview with its job', () => {
+    const job = { sessionId: 'job-a', title: 'A' };
+    const items = [message('p1', 'Do both'), run2('r1', 'job-a'), update('u1'), text('a3', 'Done.'), message('u2', writeCompanionReply({ to: { key: null, who: 'you', job, excerpt: '' }, text: 'Ship it', overview: true }))];
+    const rows = overview(items);
+    // The echo is for the update (yours is no news), so it sits at the update's time, before your message.
+    expect(shape(rows)).toEqual(['p1', 'card:job-a', 'echo:job-a', 'a3', 'u2']);
+    expect(rows.filter((r) => r.kind === 'job-echo')).toHaveLength(1);
+  });
+
+  it('shows your reply from a job’s card once, with its job, counts it on the card, and gives it no echo', () => {
+    const job = { sessionId: 'job-a', title: 'A' };
+    const draft = phoneJobReplyDraft(job, 3);
+    expect(isPhoneJobReply(draft)).toBe(true);
+    const out = phoneReplySend(draft, 'Ship it');
+    expect(out.kind).toBe('companion');
+    const prompt = (out as { prompt: string }).prompt;
+    expect(parseCompanionReply(prompt)).toEqual({ to: { key: null, who: 'you', job, excerpt: '' }, text: 'Ship it', overview: true });
+    const items = [message('p1', 'Do both'), run2('r1', 'job-a'), message('u2', prompt)];
+    const rows = overview(items);
+    expect(shape(rows)).toEqual(['p1', 'card:job-a', 'u2']);
+    expect(rows[1]).toMatchObject({ count: 1, lastAt: 40 });
+    expect(phoneReplySend(draft, '/compact')).toEqual({ kind: 'companion', prompt: '/compact' });
+  });
+
+  it('lists what changed since you looked: needs you first, then the newest', () => {
+    const jobs = [
+      { id: 'a', state: 'done' as const },
+      { id: 'b', state: 'needs-you' as const },
+      { id: 'c', state: 'running' as const },
+    ];
+    const lastAt = new Map([['a', 10], ['b', 5], ['c', 40]]);
+    expect(phoneSinceYouLooked(jobs, lastAt, { c: 40 }).map((j) => j.id)).toEqual(['b', 'a']);
+  });
+
+  it('lists a job in review right after the ones that need you', () => {
+    const jobs = [
+      { id: 'a', state: 'running' as const },
+      { id: 'b', state: 'review' as const },
+      { id: 'c', state: 'needs-you' as const },
+    ];
+    const lastAt = new Map([['a', 50], ['b', 20], ['c', 10]]);
+    expect(phoneSinceYouLooked(jobs, lastAt, {}).map((j) => j.id)).toEqual(['c', 'b', 'a']);
+  });
+
+  it('gives a companion message about two jobs an About chip for each, and leaves the session’s reports out', () => {
+    const jobs = [{ id: 'job-a', title: 'Fix login redirect' }, { id: 'job-b', title: 'Docs for SSO' }];
+    const items = [message('p1', 'Do both'), run2('r1', 'job-a'), run2('r2', 'job-b'), update('u1'), text('a3', 'Fix login redirect is done; Docs for SSO still runs.')];
+    const tags = phoneJobTags(items, started3, results2);
+    const rows = phoneOverview(items, (i) => tags.get(i.key) ?? null, phoneJobStarts(items, tags), (i) => phoneItemFacts(i, at[i.key] ?? null), {}, (row, job) => [...new Set([...(job ? [job] : []), ...(row.kind === 'text' ? phoneJobsMentioned(row.text, jobs) : [])])]);
+    expect(rows.find((r) => r.kind === 'row' && r.row.key === 'a3')).toMatchObject({ about: ['job-a', 'job-b'] });
+    expect(rows.some((r) => r.kind === 'row' && r.row.key === 'u1')).toBe(false);
+  });
+
+  it('gives each job its lane from the computer', () => {
+    expect(phoneJobs(['job-a'], [{ id: 'job-a', title: 'A', projectName: 'acme', status: 'working', updatedAt: 1 }], new Map([['job-a', 3]]))[0]).toMatchObject({ lane: 3 });
+  });
+});
+
+describe('what you have seen, on the phone', () => {
+  it('marks a job seen up to its newest item, never back, and says when nothing changes', () => {
+    expect(phoneSeenAfter({ a: 10 }, 'a', 20)).toEqual({ a: 20 });
+    expect(phoneSeenAfter({ a: 20 }, 'a', 10)).toBeNull();
+    expect(phoneSeenAfter({}, 'a', null)).toBeNull();
+  });
+
+  it('marks everything seen at the first look only, with the look marked done', () => {
+    const lastAt = new Map<string, number | null>([['a', 30], ['b', null]]);
+    expect(phoneBaselineSeen({}, lastAt)).toEqual({ a: 30, b: 0, '*': 0 });
+    expect(phoneBaselineSeen({ '*': 0 }, lastAt)).toBeNull();
+    expect(phoneBaselineSeen({}, new Map())).toEqual({ '*': 0 });
+  });
+});
+
+describe('a message from a job’s thread on the phone', () => {
+  const job = { sessionId: 'job-a', title: 'A' };
+  it('is about its job, and with Also post shows in the overview too, sent once', () => {
+    expect(parseCompanionReply(phoneThreadMessage('Go on', job, false))).toEqual({ to: { key: null, who: 'you', job, excerpt: '' }, text: 'Go on' });
+    expect(parseCompanionReply(phoneThreadMessage('Ship it', job, true))).toEqual({ to: { key: null, who: 'you', job, excerpt: '' }, text: 'Ship it', overview: true });
+    expect(phoneThreadMessage('/compact', job, true)).toBe('/compact');
+  });
+});
+
+describe('a job’s thread on the phone (board 16)', () => {
+  const jobs = [{ id: 'job-a', title: 'Fix login redirect' }, { id: 'job-b', title: 'Docs for SSO' }, { id: 'job-c', title: 'Fix' }];
+
+  it('finds the jobs a message names, by id or title, never by a short common word', () => {
+    expect(phoneJobsMentioned('Docs for SSO is done, and fix login redirect too.', jobs)).toEqual(['job-a', 'job-b']);
+    expect(phoneJobsMentioned('See job-b.', jobs)).toEqual(['job-b']);
+    expect(phoneJobsMentioned('I will fix it.', jobs)).toEqual([]);
+  });
+
+  it('sends to the session as a relay by default, and to the companion about the job instead', () => {
+    const job = { sessionId: 'job-a', title: 'Fix login redirect' };
+    expect(phoneThreadSend('session', ' Use the cookie ', job, true, false)).toEqual({ kind: 'relay', text: 'Use the cookie' });
+    // An older computer, or a picture: as your plain prompt in the session.
+    expect(phoneThreadSend('session', 'Use the cookie', job, false, false)).toEqual({ kind: 'session', text: 'Use the cookie' });
+    expect(phoneThreadSend('session', 'Look', job, true, true)).toEqual({ kind: 'session', text: 'Look' });
+    const asked = phoneThreadSend('companion', 'Is this right?', job, true, false);
+    expect(asked.kind).toBe('companion');
+    expect(parseCompanionReply((asked as { prompt: string }).prompt)).toEqual({ to: { key: null, who: 'you', job, excerpt: '' }, text: 'Is this right?' });
+  });
+});
+
+describe('a job card on the phone (board 16)', () => {
+  const sessions = [{ id: 'job-a', title: 'Fix', projectName: 'acme', status: 'working', updatedAt: 5, step: { tool: 'Edit', file: '/r/sso/redirect.ts' } }];
+
+  it('says what it does now while it works, in the computer’s words, else its latest report', () => {
+    const [job] = phoneJobs(['job-a'], sessions);
+    expect(phoneCardLine(job!, 'Fixed it')).toBe('Editing sso/redirect.ts');
+    expect(phoneCardLine({ status: 'unread' }, 'Fixed it')).toBe('Fixed it');
+    expect(phoneCardLine({ status: 'working' }, null)).toBe('Working');
+  });
+
+  it('carries its pull request for the chip, or none', () => {
+    expect(phoneJobs(['job-a'], sessions)[0]!.pr).toBeNull();
+    const pr = { number: 212, url: 'https://github.com/o/r/pull/212', state: 'merged' as const };
+    expect(phoneJobs(['job-a'], sessions, new Map(), new Map(), new Map([['job-a', pr]]))[0]!.pr).toEqual(pr);
+  });
+});
+
+describe('Started by on the phone (board 16)', () => {
+  it('says the message of yours the job started from, cut with an ellipsis', () => {
+    expect(phoneStartedLine('Nova', { excerpt: 'Fix the login redirect, write the docs' })).toBe('Started by Nova from your message: “Fix the login redirect, write the docs”');
+    expect(phoneStartedLine('Nova', { excerpt: 'x'.repeat(120) })).toBe(`Started by Nova from your message: “${'x'.repeat(79)}…”`);
+  });
+
+  it('says only who started an older job, or one a report started', () => {
+    expect(phoneStartedLine('Nova', null)).toBe('Started by Nova');
+    expect(phoneStartedLine('Nova', undefined)).toBe('Started by Nova');
+    expect(phoneStartedLine('Nova', { excerpt: '  ' })).toBe('Started by Nova');
+  });
+
+  it('finds that message among the chat’s items by its uuid', () => {
+    const items = [{ key: 'u-1' }, { key: 'u-2:0' }, { key: 'u-2:1' }];
+    expect(phoneKeyOf(items, 'u-2')).toBe('u-2:0');
+    expect(phoneKeyOf(items, 'u-1')).toBe('u-1');
+    expect(phoneKeyOf(items, 'u-9')).toBeNull();
   });
 });
 

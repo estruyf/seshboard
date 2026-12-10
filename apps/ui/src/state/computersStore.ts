@@ -85,6 +85,8 @@ interface ComputersState {
   openPage(computerId: string): void;
   setHidden(hidden: ReadonlySet<string>): void;
   setScope(computerId: string, scope: ComputerScope): void;
+  /** Show all in the Computers popover: every computer's sessions listed again, each paired one on All. */
+  showAll(computerIds: readonly string[]): void;
   /** Opens Settings › Remote at a computer's notifications. */
   openNotifications(computerId: string): void;
   clearNotifyFor(): void;
@@ -150,6 +152,15 @@ export const useComputers = create<ComputersState>()((set) => ({
       writeScopes(scopes);
       return { scopes };
     }),
+  showAll: (computerIds) => {
+    writeHidden(new Set());
+    set((s) => {
+      const scopes = new Map(s.scopes);
+      for (const id of computerIds) scopes.set(id, 'all');
+      writeScopes(scopes);
+      return { hidden: new Set(), scopes };
+    });
+  },
   openNotifications: (computerId) => {
     set({ notifyFor: computerId });
     useSessions.getState().openSettings('remote');

@@ -6,13 +6,14 @@ import type { HookableComponent } from '@seshboard/protocol/client';
 import { useMods } from '../../state/modsStore.ts';
 import { ModReplaced, useExpectedHooked } from '../mods/ModReplaced.tsx';
 import { replaceableOf } from '../mods/modReplace.ts';
-import { memo, useContext, useId, useMemo, useState, type ReactNode } from 'react';
+import { memo, useId, useMemo, useState, type ReactNode } from 'react';
 import { isAbsolutePath, parseAgentMessage, parseSessionUpdate, peerName, VISUAL_TOOL } from '@seshboard/protocol/client';
 import { promptParts } from './promptParts.ts';
 import { SessionUpdateNote } from '../orchestrator/OrchestratorOverview.tsx';
 import { AgentMessageNote } from './AgentMessageNote.tsx';
 import { CompanionAskView } from '../companions/CompanionReplies.tsx';
-import { CompanionChatContext, CompanionUpdateCard, RelayRow, ReplyQuoteOf } from '../companions/CompanionReplyParts.tsx';
+import { RelayRow, ReplyQuoteOf } from '../companions/CompanionReplyParts.tsx';
+import { JobCard, JobEcho } from '../companions/CompanionOverview.tsx';
 import { LinkedSessions } from './LinkedSessions.tsx';
 import { GithubAttached } from './GithubAttached.tsx';
 import { ActionResults, LinkedRuns } from '../pipelines/RunPromptRows.tsx';
@@ -30,6 +31,7 @@ import { MessageText, Speaker } from './MessageText.tsx';
 import { sentLine } from './turnFormat.ts';
 import type { LiveTurnInfo } from './TurnMeta.tsx';
 import { useRemote } from '../../state/remoteStore.ts';
+import { StartedSessionLine } from './StartedSessionLine.tsx';
 import { ToolDetails, ToolImages, type ToolItem } from './ToolDetails.tsx';
 import { messageImageSlots } from './imageLayout.ts';
 import { TranscriptImage } from './TranscriptImage.tsx';
@@ -138,6 +140,8 @@ function ToolCard({ item, cwd, sessionId }: { item: ToolItem; cwd: string | null
         <span className="shrink-0 text-ui font-medium">{label}</span>
         <span className="min-w-0 flex-1 truncate font-mono text-meta text-muted">{detail}</span>
       </Disclosure>
+      {/* A session it started: a link that opens it. */}
+      <StartedSessionLine item={item} />
 
       {/* File changes show their diff without expanding, like the CLI. */}
       {hunks && !failed && (
@@ -303,15 +307,13 @@ function PromptItem({ item, sessionId }: { item: Extract<DisplayItem, { kind: 'u
   const update = useMemo(() => (item.subagent ? null : parseSessionUpdate(item.text)), [item.text, item.subagent]);
   // So is what another session's agent sent it (message_session).
   const message = useMemo(() => (item.subagent ? null : parseAgentMessage(item.text)), [item.text, item.subagent]);
-  // In a companion's chat your messages are bubbles and its session updates compact cards (#424, board 11).
-  const chat = useContext(CompanionChatContext);
-  if (update) return chat ? <CompanionUpdateCard update={update} /> : <SessionUpdateNote update={update} />;
+  if (update) return <SessionUpdateNote update={update} />;
   if (message) return <AgentMessageNote message={message} at={item.at} />;
   return (
     // Your prompt sits on the right as a card, so the conversation reads like a chat.
     <div className="flex justify-end">
       <div
-        className={`group/message relative max-w-[80%] min-w-0 px-3.5 py-2.5 ${chat ? 'rounded-2xl rounded-br-md bg-text/6' : 'rounded-xl border border-border bg-card'}`}
+        className="group/message relative max-w-[80%] min-w-0 rounded-xl border border-border bg-card px-3.5 py-2.5"
         data-remember-from={item.subagent ? undefined : 'user'}
         data-message-key={item.key}
         data-prompt-bubble={item.subagent ? undefined : true}
@@ -396,6 +398,8 @@ function BuiltInItem({
   if (item.kind === 'companion-question') return <CompanionQuestionView item={item} cwd={cwd} />;
   // A reply from a companion's chat that went straight to one of its sessions (#424, board 10).
   if (item.kind === 'companion-relay') return <RelayRow relay={item.relay} />;
+  // A job's card or echo in a companion's overview (#424, board 14).
+  if (item.kind === 'companion-job') return item.row.kind === 'job-card' ? <JobCard row={item.row} /> : <JobEcho row={item.row} />;
   if (item.kind === 'activity') return <ActivityGroupView group={item} cwd={cwd} sessionId={sessionId} active={active} activeLabel={activeLabel} live={live} reveal={reveal} />;
   if (item.kind === 'user') return item.peer ? <PeerMessageItem item={item} peer={item.peer} /> : <PromptItem item={item} sessionId={sessionId} />;
   const indent = 'subagent' in item && item.subagent ? 'ml-6 border-l border-border pl-3' : '';

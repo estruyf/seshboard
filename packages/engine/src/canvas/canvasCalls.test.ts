@@ -56,6 +56,20 @@ function setup(over: Partial<CanvasCallsDeps> = {}) {
   return { calls, caller, shown, files, notices, asked, started, say: (yes: boolean) => void (answer = yes), tick: (ms: number) => void (now += ms) };
 }
 
+describe('host.companions', () => {
+  it('lists your companions here, and none without them', async () => {
+    const nova = { id: 'c1', name: 'Nova', paused: false, projects: null };
+    const atlas = { id: 'c2', name: 'Atlas', paused: true, projects: ['/code/blog'] };
+    const { calls, caller } = setup({ companions: () => [nova, atlas] });
+    // Only the ones its settings.json attaches, by name in any case or by id.
+    expect(await calls.run({ ...caller, companions: ['nova'] }, 'companions', null)).toEqual([nova]);
+    expect(await calls.run({ ...caller, companions: ['c2', 'Juno'] }, 'companions', null)).toEqual([atlas]);
+    expect(await calls.run(caller, 'companions', null)).toEqual([]);
+    const without = setup();
+    expect(await without.calls.run({ ...without.caller, companions: ['Nova'] }, 'companions', null)).toEqual([]);
+  });
+});
+
 describe('host.sessions', () => {
   it('lists the sessions newest first, with their repository and pull requests', () => {
     const prs = (id: string) => (id === 'b' ? [{ repo: 'me/blog', number: 7, url: 'https://github.com/me/blog/pull/7', state: 'open' as const }] : []);

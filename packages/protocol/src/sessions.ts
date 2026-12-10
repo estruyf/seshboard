@@ -50,8 +50,10 @@ export const SessionSummary = z.object({
   remindAt: z.number().nullable().optional(),
   /** When the reminder came due: the session shows under Reminders until you open it, mark it done or snooze it again. */
   remindedAt: z.number().nullable().optional(),
-  /** The pull request whose merge moved it to Done ("Merged #123"); also how a merge is known to be handled. */
+  /** The pull request whose merge was handled (moved it to Done once), so Reopen sticks. Stays after a reopen. */
   donePr: z.number().nullable().optional(),
+  /** The pull request that put it in Done, while it is still there from that merge ("Merged #123"); null after a reopen. */
+  mergedPr: z.number().nullable().optional(),
   /** What's left to do, in your words ("push after review"), one line. Kept in Seshboard's database; null or left out: none. */
   note: z.string().max(SESSION_NOTE_MAX).nullable().optional(),
   /** Started, forked or continued in Seshboard (the default sidebar shows only these). */
@@ -76,8 +78,8 @@ export const SessionSummary = z.object({
   /** The session on that device whose agent started it (#419, start_session with computer), by its id there; null when a person did. */
   startedByAgent: z.string().max(200).nullable().optional(),
   /**
-   * The companion that started it (#424), by its id; null or left out: none did. The companion owns its attention: its
-   * finished turns are never unread and send no notification of their own, the companion's reply does.
+   * The companion that started it (#424), by its id; null or left out: none did. A finished turn makes it unread (To
+   * review) as any session, but sends no notification, sound or Dock badge of its own: the companion reports back.
    */
   startedByCompanion: z.string().max(200).nullable().optional(),
   /** The agent that ran it (missing: Claude Code). Other providers' sessions are read-only (`isOtherProviderSession`). */

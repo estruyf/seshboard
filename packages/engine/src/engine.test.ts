@@ -87,7 +87,7 @@ const asDomPort = (port: MessagePort) => port as unknown as DomLikePort;
 const cleanups: Array<() => void> = [];
 afterEach(() => cleanups.splice(0).forEach((fn) => fn()));
 
-function connect(extra: { worktreeFactsWaitMs?: number; trashed?: string[][]; trashScopes?: TrashScope[]; codex?: EngineOptions['codex']; vibe?: EngineOptions['vibe']; noTrash?: boolean; source?: SessionSource | ((dataDir: string) => SessionSource); sdk?: SdkRuntime; path?: string; onKeepAwake?: (on: boolean) => void; copilot?: EngineOptions['copilot'] } = {}) {
+function connect(extra: { worktreeFactsWaitMs?: number; fitModelsWaitMs?: number; trashed?: string[][]; trashScopes?: TrashScope[]; codex?: EngineOptions['codex']; vibe?: EngineOptions['vibe']; noTrash?: boolean; source?: SessionSource | ((dataDir: string) => SessionSource); sdk?: SdkRuntime; path?: string; onKeepAwake?: (on: boolean) => void; copilot?: EngineOptions['copilot']; spawnPty?: EngineOptions['spawnPty'] } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), 'seshboard-engine-'));
   // A real transcript file, so the index knows where the session lives.
   const projectDir = join(dataDir, 'claude', 'projects', '-work-parser');
@@ -102,9 +102,11 @@ function connect(extra: { worktreeFactsWaitMs?: number; trashed?: string[][]; tr
     shellEnv: Promise.resolve({ shell: '/bin/zsh', env: { PATH: extra.path ?? '' }, resolved: false, durationMs: 0 }),
     claudeBinary: '/nonexistent/claude',
     ...(extra.worktreeFactsWaitMs !== undefined ? { worktreeFactsWaitMs: extra.worktreeFactsWaitMs } : {}),
+    ...(extra.fitModelsWaitMs !== undefined ? { fitModelsWaitMs: extra.fitModelsWaitMs } : {}),
     sessionSource: (typeof extra.source === 'function' ? extra.source(dataDir) : extra.source) ?? fakeSource,
     ...(extra.sdk ? { sdk: async () => extra.sdk! } : {}),
     ...(extra.onKeepAwake ? { onKeepAwake: extra.onKeepAwake } : {}),
+    ...(extra.spawnPty ? { spawnPty: extra.spawnPty } : {}),
     // Never the machine's own `copilot`: without a fake, Copilot CLI isn't installed.
     copilot: extra.copilot ?? { binary: async () => null },
     // Never the machine's own `codex`, nor its `~/.codex`.
@@ -761,6 +763,30 @@ describe('engine over a MessagePort', () => {
     expect((await client.call('hosts.list', {})).hosts.find((h) => h.sessionId === sessionId)?.keepAwake).toBeUndefined();
   });
 
+  it('fails a scheduled start whose worktree can\'t be made, instead of recording a session that never runs (#390)', async () => {
+    const created: Array<{ cwd?: string }> = [];
+    // git runs with the login shell's PATH: this machine's here.
+    const { client } = connect({ sdk: fakeSdk(created), path: process.env.PATH ?? '' });
+    const repo = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-schedule-git-')));
+    cleanups.push(() => rmSync(repo, { recursive: true, force: true }));
+    await git(repo, ['init', '-q', '-b', 'main']);
+    await git(repo, ['-c', 'user.name=T', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'first']);
+    const save = async (baseRef: `refs/heads/${string}`) =>
+      (await client.call('schedules.save', { schedule: { name: `From ${baseRef}`, draft: { cwd: repo, prompt: 'Check the build', workspace: 'worktree', baseRef }, rule: { kind: 'weekdays', time: '08:00' }, missed: 'run', paused: false } })).schedule;
+
+    // A branch that isn't there: Seshboard makes this worktree, git refuses, and the run says so. No session stays behind.
+    const { run } = await client.call('schedules.runNow', { id: (await save('refs/heads/no-such-branch')).id });
+    expect(run).toMatchObject({ result: 'failed', reason: expect.stringMatching(/^Could not make the worktree/) });
+    expect(created).toEqual([]);
+    expect((await client.call('hosts.list', {})).hosts.filter((h) => h.state !== 'closed')).toEqual([]);
+
+    // A branch that is there: started, in its new worktree.
+    const ok = await client.call('schedules.runNow', { id: (await save('refs/heads/main')).id });
+    expect(ok.run).toMatchObject({ result: 'started' });
+    await until(async () => created.length === 1);
+    expect(created[0]!.cwd).toContain(join('.claude', 'worktrees'));
+  });
+
   it('saves, lists, runs now, pauses, deletes and restores schedules, and tells every window', async () => {
     const created: Array<{ cwd?: string; model?: string; permissionMode?: string }> = [];
     const { client, dataDir } = connect({ sdk: fakeSdk(created) });
@@ -1023,7 +1049,11 @@ describe('engine over a MessagePort', () => {
 
   it('answers a question about the session and keeps it in a thread, with nothing added to the transcript or the session file', async () => {
     const created: Array<{ cwd?: string }> = [];
-    const { client, projectDir } = connect({ sdk: fakeSdk(created) });
+    // A folder that is there: a session whose folder is gone would move first (and say so in its transcript).
+    const folder = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-ask-')));
+    cleanups.push(() => rmSync(folder, { recursive: true, force: true }));
+    const source: SessionSource = { ...fakeSource, list: async () => [{ sessionId: SESSION_ID, summary: 'Refactor parser', lastModified: 42, cwd: folder }] };
+    const { client, projectDir } = connect({ sdk: fakeSdk(created), source });
     await new Promise((resolve) => client.on('sessions.changed', resolve));
     const file = join(projectDir, `${SESSION_ID}.jsonl`);
     const before = readFileSync(file, 'utf8');
@@ -1039,7 +1069,7 @@ describe('engine over a MessagePort', () => {
       { sessionId: SESSION_ID, threadId, id, done: true, answer: 'It was --cleanStart (Which flag?)' },
     ]);
     // Answered by a short-lived fork in the session's folder; the session itself wasn't started.
-    expect(created).toEqual([{ cwd: PARSER, model: undefined, permissionMode: 'default' }]);
+    expect(created).toEqual([{ cwd: folder, model: undefined, permissionMode: 'default' }]);
     expect((await client.call('hosts.list', {})).hosts).toEqual([]);
     const { threads } = await client.call('session.askThreads', { sessionId: SESSION_ID });
     expect(threads).toMatchObject([{ id: threadId, title: 'Which flag?', items: [{ id, question: 'Which flag?', answer: 'It was --cleanStart (Which flag?)' }] }]);
@@ -1114,6 +1144,35 @@ describe('engine over a MessagePort', () => {
     db.close();
     const { trigger: restored } = await client.call('triggers.restoreVersion', { id: trigger.id, versionId: 'v-old' });
     expect(restored).toMatchObject({ name: 'From elsewhere', projectRoot: dataDir, priority: 'low' });
+  });
+
+  it('says what a trigger\'s starts of the last 30 days became: one outcome per item over its retries, deleted sessions left out', async () => {
+    const { client, dataDir } = connect();
+    const changed = new Promise((resolve) => client.on('sessions.changed', resolve));
+    await changed;
+    const draft = { projectRoot: dataDir, name: 'Issues', source: { kind: 'issues' as const, label: 'seshboard' }, prompt: 'Fix {{event.title}}', paused: true };
+    const { trigger } = await client.call('triggers.save', { trigger: draft });
+    const now = Date.now();
+    const day = 86_400_000;
+    const db = new DatabaseSync(join(dataDir, 'cache.sqlite'));
+    const link = db.prepare("INSERT INTO trigger_sessions (session_id, trigger_id, event_id, trigger_name, kind, ref, url, at) VALUES (?, ?, ?, 'Issues', 'issue', '#1', '', ?)");
+    // The session on disk merged its pull request; another trigger's line and one from 40 days ago don't count.
+    link.run(SESSION_ID, trigger.id, 'e-merged', now - day);
+    link.run('s-other', 'another-trigger', 'e-other', now);
+    link.run('s-old', trigger.id, 'e-old', now - 40 * day);
+    db.prepare("INSERT INTO session_prs (session_id, repo, number, url, state, base, head, source, seen_at, checked_at) VALUES (?, 'o/r', 7, '', 'merged', NULL, NULL, 'opened', 1, 1)").run(SESSION_ID);
+    // A session that was deleted is left out.
+    link.run('s-deleted', trigger.id, 'e-deleted', now);
+    // Three tries whose sessions are gone, then the event failed: one failed item. Found 40 days ago, it failed today.
+    for (const n of [1, 2, 3]) link.run(`s-try${n}`, trigger.id, 'e-failed', now - n * 1000);
+    const event = db.prepare("INSERT INTO trigger_events (id, trigger_id, key, kind, title, url, fields_json, status, created_at, failed_at) VALUES (?, ?, ?, 'issue', 'Two', '', '{}', 'failed', ?, ?)");
+    event.run('e-failed', trigger.id, '#2', now - 40 * day, now);
+    // It failed 40 days ago: outside the window.
+    event.run('e-failed-old', trigger.id, '#3', now - 41 * day, now - 40 * day);
+    db.close();
+    const { outcome } = await client.call('triggers.outcome', { id: trigger.id });
+    expect(outcome).toMatchObject({ days: 30, merged: 1, done: 0, open: 0, failed: 1 });
+    await expect(client.call('triggers.outcome', { id: 'gone' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 
   it('restores a version from before a trigger had its own hours as any time', async () => {
@@ -1268,13 +1327,99 @@ describe('engine over a MessagePort', () => {
     expect(listed[0]!.models).toContain('sonnet');
     expect(listed[0]!.models).not.toBe(listed[1]!.models);
     await expect(client.call('triggers.fit', { trigger, targetRoot: target, profileId: 'nope' })).rejects.toMatchObject({ code: 'INVALID' });
-    // A profile of another provider isn't offered, and Fit refuses it: the helper runs on Claude Code only.
+    // Copilot's profile is offered, on its own default model; Codex's can't turn its tools off, so it shows as
+    // unavailable and Fit refuses it, never running on Claude Code instead.
     const copilotDir = join(dataDir, 'copilot-home');
     mkdirSync(copilotDir);
     const { id: copilot } = await client.call('profiles.add', { name: 'Copilot', color: 'purple', configDir: copilotDir, provider: 'copilot' });
-    expect((await client.call('triggers.fitProfiles', {})).profiles.map((p) => p.profileId)).not.toContain(copilot);
-    await expect(client.call('triggers.fit', { trigger, targetRoot: target, profileId: copilot })).rejects.toMatchObject({ code: 'INVALID' });
+    const codexDir = join(dataDir, 'codex-home');
+    mkdirSync(codexDir);
+    const { id: codex } = await client.call('profiles.add', { name: 'Codex', color: 'green', configDir: codexDir, provider: 'codex' });
+    const withProviders = (await client.call('triggers.fitProfiles', {})).profiles;
+    expect(withProviders.find((p) => p.profileId === copilot)).toEqual({ profileId: copilot, name: 'Copilot', provider: 'copilot', defaultModel: null, models: [] });
+    expect(withProviders.find((p) => p.profileId === codex)).toEqual({ profileId: codex, name: 'Codex', provider: 'codex', defaultModel: null, models: [], unavailable: expect.stringContaining('Codex') });
+    await expect(client.call('triggers.fit', { trigger, targetRoot: target, profileId: codex })).rejects.toMatchObject({ code: 'INVALID' });
+    const claudeRuns = created.length;
+    // Copilot isn't installed here: Fit fails with Copilot's own message, and Claude Code isn't asked.
+    await expect(client.call('triggers.fit', { trigger, targetRoot: target, profileId: copilot })).rejects.toMatchObject({ code: 'FIT_FAILED' });
+    expect(created).toHaveLength(claudeRuns);
     await expect(client.call('triggers.fit', { trigger, targetRoot: join(dataDir, 'gone') })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+
+  it('fits a trigger on a Copilot profile through Copilot, with no tools, leaving no session, and keeps its tokens under Copilot', async () => {
+    let options: CopilotSessionOptions | undefined;
+    let emit: (event: CopilotEvent) => void = () => {};
+    const calls: string[] = [];
+    const answer = JSON.stringify({ prompt: 'Fix {{event.title}} in api.' });
+    const session = {
+      sessionId: 'fit',
+      on: (handler: (event: CopilotEvent) => void) => ((emit = handler), () => {}),
+      send: async () => {
+        queueMicrotask(() => {
+          emit({ type: 'assistant.message', data: { content: answer } });
+          emit({ type: 'assistant.usage', data: { model: 'gpt-5-mini', inputTokens: 900, cacheReadTokens: 200, outputTokens: 40 } });
+          emit({ type: 'session.idle', data: {} });
+        });
+        return 'm1';
+      },
+      abort: async () => {},
+      disconnect: async () => void calls.push('disconnect'),
+    } as unknown as CopilotSdkSession;
+    const copilotClient = {
+      start: async () => {},
+      stop: async () => {},
+      getAuthStatus: async () => ({ isAuthenticated: true }),
+      listModels: async () => [{ id: 'gpt-5-mini', name: 'GPT-5 mini' }],
+      createSession: async (o: CopilotSessionOptions) => ((options = o), calls.push('create'), session),
+      resumeSession: async () => session,
+      deleteSession: async (id: string) => void calls.push(`delete:${id}`),
+    } as unknown as CopilotSdkClient;
+    const created: Array<{ cwd?: string; model?: string }> = [];
+    const { client, dataDir } = connect({ sdk: fakeSdk(created), copilot: { createClient: async () => copilotClient, binary: async () => ({ path: '/fake/copilot', version: '1.0.105' }) } });
+    const target = join(dataDir, 'api');
+    mkdirSync(target);
+    const copilotHome = join(dataDir, 'copilot');
+    mkdirSync(copilotHome);
+    const { id: profileId } = await client.call('profiles.add', { name: 'Copilot', color: 'purple', configDir: copilotHome, provider: 'copilot' });
+    expect((await client.call('triggers.fitProfiles', {})).profiles.find((p) => p.profileId === profileId)).toEqual({ profileId, name: 'Copilot', provider: 'copilot', defaultModel: null, models: ['gpt-5-mini'] });
+
+    const trigger = { projectRoot: join(dataDir, 'web'), name: 'Issues', source: { kind: 'issues' as const, label: 'seshboard' }, prompt: 'Fix {{event.title}} in web.', paused: false };
+    const fit = await client.call('triggers.fit', { trigger, targetRoot: target, profileId });
+    expect(fit).toMatchObject({ proposal: { prompt: 'Fix {{event.title}} in api.' }, inputTokens: 900, outputTokens: 40 });
+    // Copilot answered, not Claude Code: no tools, no custom instructions, Copilot's default model.
+    expect(created).toEqual([]);
+    expect(options).toMatchObject({ availableTools: [], excludedTools: ['builtin:*', 'mcp:*', 'custom:*'], skipCustomInstructions: true });
+    expect(options!.model).toBeUndefined();
+    // Its throwaway session is gone and never listed.
+    expect(calls).toEqual(['create', 'disconnect', `delete:${options!.sessionId}`]);
+    expect((await client.call('sessions.list', {})).sessions.some((s) => s.id === options!.sessionId)).toBe(false);
+    // Its tokens under the Copilot profile's folder, as a Fit with AI row.
+    const db = new DatabaseSync(join(dataDir, 'cache.sqlite'));
+    expect(db.prepare("SELECT scope, model, input, output, cache_read FROM side_question_usage WHERE id LIKE 'fit-%'").all()).toEqual([{ scope: scopeOf(copilotHome), model: 'gpt-5-mini', input: 700, output: 40, cache_read: 200 }]);
+    db.close();
+    // Triggers settings on Copilot with Copilot's model: once that profile is gone, Fit runs the built-in profile on
+    // Haiku, never on Copilot's model.
+    await client.call('triggers.saveSettings', { settings: { fitWithAi: { profileId, model: 'gpt-5-mini' } } });
+    await client.call('profiles.remove', { id: profileId });
+    await client.call('triggers.fit', { trigger, targetRoot: target });
+    expect(created.map((c) => c.model)).toEqual(['haiku']);
+    expect((await client.call('triggers.fitProfiles', {})).profiles).toEqual([expect.objectContaining({ profileId: 'default', defaultModel: 'haiku' })]);
+  });
+
+  it("lists a Copilot profile that doesn't say its models in time without them, so the picker isn't held up", async () => {
+    const copilotClient = {
+      start: async () => {},
+      stop: async () => {},
+      getAuthStatus: async () => ({ isAuthenticated: true }),
+      listModels: () => new Promise(() => {}),
+    } as unknown as CopilotSdkClient;
+    const { client, dataDir } = connect({ fitModelsWaitMs: 20, copilot: { createClient: async () => copilotClient, binary: async () => ({ path: '/fake/copilot', version: '1.0.105' }) } });
+    const copilotHome = join(dataDir, 'copilot');
+    mkdirSync(copilotHome);
+    const { id: profileId } = await client.call('profiles.add', { name: 'Copilot', color: 'purple', configDir: copilotHome, provider: 'copilot' });
+    const { profiles } = await client.call('triggers.fitProfiles', {});
+    expect(profiles.map((p) => p.profileId)).toEqual(['default', profileId]);
+    expect(profiles[1]).toEqual({ profileId, name: 'Copilot', provider: 'copilot', defaultModel: null, models: [] });
   });
 
   it('renames a session through Claude Code and sends the new title at once', async () => {
@@ -2240,5 +2385,141 @@ describe('a companion on another agent (#424), end to end', () => {
     // On the phone: Nova with its chat, paused, and what it started.
     const phone = remoteCompanions((await rpc.call('companions.list', {})).companions, [], new Map());
     expect(phone).toEqual([expect.objectContaining({ id, name: 'Nova', sessionId, paused: true, started: expect.arrayContaining([expect.any(String), expect.any(String)]) })]);
+  });
+});
+
+describe('a session whose folder was removed', () => {
+  /** A repository and a worktree under .claude/worktrees that a session runs in, until its agent removes it. */
+  async function worktreeSession() {
+    const repo = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-moved-')));
+    cleanups.push(() => {
+      try {
+        rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      } catch {
+        // On Windows the engine, closed by a later cleanup, can still hold the folder (EPERM). A temp folder left behind is harmless.
+      }
+    });
+    await git(repo, ['init', '-q', '-b', 'main']);
+    writeFileSync(join(repo, 'a.txt'), 'a\n');
+    await git(repo, ['add', '.']);
+    await git(repo, ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'one']);
+    const worktree = join(repo, '.claude', 'worktrees', 'keen-falcon');
+    await git(repo, ['worktree', 'add', '-q', '-b', 'keen-falcon', worktree]);
+    const source: SessionSource = { ...fakeSource, list: async () => [{ sessionId: SESSION_ID, summary: 'Clean up', lastModified: 42, cwd: worktree }] };
+    return { repo, worktree, source, remove: () => git(repo, ['worktree', 'remove', worktree]) };
+  }
+  /** Terminals that only record where they would start. */
+  const recordingPty = (cwds: string[]): EngineOptions['spawnPty'] => async () => (_file, _args, options) => {
+    cwds.push(options.cwd);
+    return { pid: 999_997_000 + cwds.length, onData: () => ({ dispose() {} }), onExit: () => ({ dispose() {} }), write() {}, resize() {}, kill() {} };
+  };
+  const indexed = (client: RpcClient<Contract>) => until(async () => (await client.call('sessions.list', {})).sessions.some((s) => s.id === SESSION_ID));
+  const notices = async (client: RpcClient<Contract>) => (await client.call('transcript.get', { sessionId: SESSION_ID })).messages.filter((m) => m.role === 'system').map((m) => m.blocks.map((b) => (b.type === 'text' ? b.text : '')).join('\n'));
+
+  it('runs the run button in the main checkout, says so in the session, and never makes the folder again', async () => {
+    const { repo, worktree, source, remove } = await worktreeSession();
+    const cwds: string[] = [];
+    const { client } = connect({ source, spawnPty: recordingPty(cwds) });
+    await indexed(client);
+    await remove();
+    // The window still has the old folder: the session's, as Claude Code recorded it.
+    const run = await client.call('terminal.run', { sessionId: SESSION_ID, cwd: worktree, command: 'ls' });
+    expect(run.cwd).toBe(repo);
+    expect(cwds).toEqual([repo]);
+    expect(existsSync(worktree)).toBe(false);
+    expect(await notices(client)).toEqual([expect.stringContaining(`Folder ${worktree} was removed, now running in ${repo}`)]);
+    // The shell tab (⌘J) of the session goes there too, and the move is said once.
+    const shellTab = await client.call('terminal.open', { sessionId: SESSION_ID, cwd: worktree, kind: 'shell', cols: 80, rows: 24 });
+    expect(shellTab.cwd).toBe(repo);
+    expect(await notices(client)).toHaveLength(1);
+  });
+
+  it('starts Claude Code in the main checkout for the next message, and keeps it there after a restart of the app', async () => {
+    const { repo, worktree, source, remove } = await worktreeSession();
+    const created: Array<{ cwd?: string }> = [];
+    const { client, dataDir } = connect({ source, sdk: fakeSdk(created) });
+    await indexed(client);
+    await remove();
+    await client.call('session.send', { sessionId: SESSION_ID, text: 'What is left?', attachments: [], fork: false });
+    expect(created.map((c) => c.cwd)).toEqual([repo]);
+    expect(existsSync(worktree)).toBe(false);
+    expect(await notices(client)).toEqual([expect.stringContaining(`Folder ${worktree} was removed, now running in ${repo}`)]);
+    // Kept in the database: Claude Code records only the folder it started in.
+    const db = new DatabaseSync(join(dataDir, 'cache.sqlite'), { readOnly: true });
+    try {
+      expect(db.prepare('SELECT cwd, moved_from FROM session_folders WHERE session_id = ?').get(SESSION_ID)).toEqual({ cwd: repo, moved_from: worktree });
+    } finally {
+      db.close();
+    }
+  });
+
+  /** A Claude Code that reports its folder and works on each message until the test ends the turn, then goes idle. */
+  function turnSdk() {
+    const started: string[] = [];
+    const prompts: Array<{ cwd: string; text: string }> = [];
+    const turns: Array<() => void> = [];
+    const sdk: SdkRuntime = {
+      query: ({ prompt, options }) => {
+        // Only the session's own process: catch-up asks its one question in a process of its own.
+        if (options.resume === SESSION_ID) started.push(options.cwd!);
+        return {
+          async *[Symbol.asyncIterator]() {
+            for await (const message of prompt as AsyncIterable<SDKUserMessage>) {
+              prompts.push({ cwd: options.cwd!, text: (message.message.content as Array<{ text?: string }>).map((c) => c.text ?? '').join('') });
+              yield { type: 'system', subtype: 'init', session_id: SESSION_ID, cwd: options.cwd, model: 'claude-opus-5-5', permissionMode: 'default' };
+              yield { type: 'system', subtype: 'session_state_changed', state: 'running', session_id: SESSION_ID };
+              await new Promise<void>((resolve) => turns.push(resolve));
+              yield { type: 'result', subtype: 'success', is_error: false, result: 'Done.', total_cost_usd: 0 };
+              yield { type: 'system', subtype: 'session_state_changed', state: 'idle', session_id: SESSION_ID };
+            }
+          },
+          interrupt: async () => {},
+          close: () => {},
+          initializationResult: async () => ({}),
+          setPermissionMode: async () => {},
+          setModel: async () => {},
+          supportedCommands: async () => [],
+          supportedModels: async () => [],
+        } as never;
+      },
+      startup: async () => ({ query: () => ({}) as never, close: () => {} }) as never,
+    };
+    return { sdk, started, prompts, endTurn: () => turns.shift()?.() };
+  }
+  const hostIs = (client: RpcClient<Contract>, check: (host: { state: string; cwd: string }) => boolean) => until(async () => (await client.call('hosts.list', {})).hosts.some((h) => h.sessionId === SESSION_ID && check(h)));
+
+  it('starts the running process again in the main checkout once the turn that removed its folder is over', async () => {
+    const { repo, worktree, source, remove } = await worktreeSession();
+    const { sdk, started, endTurn } = turnSdk();
+    const { client } = connect({ source, sdk });
+    await indexed(client);
+    await client.call('session.send', { sessionId: SESSION_ID, text: 'Clean up the worktree', attachments: [], fork: false });
+    await hostIs(client, (h) => h.state === 'running');
+    // The agent removes its own worktree during the turn: nothing moves until the turn is over.
+    await remove();
+    endTurn();
+    await until(async () => started.length === 2);
+    expect(started).toEqual([worktree, repo]);
+    await hostIs(client, (h) => h.cwd === repo);
+    expect(existsSync(worktree)).toBe(false);
+    expect(await notices(client)).toEqual([expect.stringContaining(`Folder ${worktree} was removed, now running in ${repo}`)]);
+  });
+
+  it('moves an idle session whose folder was removed between turns before the next message reaches it', async () => {
+    const { repo, worktree, source, remove } = await worktreeSession();
+    const { sdk, started, prompts, endTurn } = turnSdk();
+    const { client } = connect({ source, sdk });
+    await indexed(client);
+    await client.call('session.send', { sessionId: SESSION_ID, text: 'Make the change', attachments: [], fork: false });
+    await hostIs(client, (h) => h.state === 'running');
+    endTurn();
+    await hostIs(client, (h) => h.state === 'idle');
+    // Removed from outside, while the session waits for you: no turn ends to notice it.
+    await remove();
+    await client.call('session.send', { sessionId: SESSION_ID, text: 'Now push it', attachments: [], fork: false });
+    expect(started).toEqual([worktree, repo]);
+    await until(async () => prompts.some((p) => p.text.includes('Now push it')));
+    expect(prompts.find((p) => p.text.includes('Now push it'))?.cwd).toBe(repo);
+    expect(existsSync(worktree)).toBe(false);
   });
 });

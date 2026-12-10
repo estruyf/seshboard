@@ -140,5 +140,9 @@ describe('railCanvases', () => {
   });
   it('keeps a button for a canvas open in the session', () => {
     expect(railCanvases(canvases, ['~showcase', 'notes'], ['notes\n/repo'], '/repo')).toEqual(['board', 'notes', '~showcase']);
+    // A companion's chat: each canvas hidden for its own project.
+    const of = (id: string) => (id === 'notes' ? '/other' : '/repo');
+    expect(railCanvases(canvases, [], ['notes\n/other'], of)).toEqual(['board']);
+    expect(railCanvases(canvases, [], ['notes\n/repo'], of)).toEqual(['board', 'notes']);
   });
 });

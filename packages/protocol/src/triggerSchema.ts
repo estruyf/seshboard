@@ -161,6 +161,13 @@ export const Trigger = z.object({
    * followed whatever the turn-on asked. `default`: the turn-on's choice, else Triggers settings' `whenOnAgain`.
    */
   afterPause: TriggerAfterPause.default(TRIGGER_DEFAULTS.afterPause),
+  /**
+   * Watch only: a dry run. It checks and matches as usual, and records each match it would start as a `watched` event
+   * (marked as seen), but starts, queues and labels nothing, and counts towards no limit. Turned off, what it already
+   * recorded stays seen: only what comes in after starts. Not in a version, and not copied by Duplicate to… or Sync
+   * from…, like the switch: a restore never turns a dry run into real starts.
+   */
+  watchOnly: z.boolean().default(false),
   /** Why Seshboard paused it ("gh is signed out"); null when you paused it, or it runs. */
   pausedReason: z.string().max(300).nullable().default(null),
   /** Checks that failed in a row; five pause it. */
@@ -209,18 +216,23 @@ export const TriggerSave = Trigger.omit({
   afterPause: TriggerAfterPause.optional().describe(
     'What happens with what came in while it was off (paused, or its switches off): "start" starts it, oldest first; "skip" marks it as seen; "default" (a new trigger\'s) does what the turn-on or Triggers settings say. Leave out to keep what it has.',
   ),
+  /** Left out: a new trigger runs for real, a changed one keeps its own. */
+  watchOnly: z
+    .boolean()
+    .optional()
+    .describe('Watch only, a dry run: true checks and records each match it would start ("Would start") but starts nothing, writes nothing to GitHub and counts towards no limit. false runs it for real: what it already saw stays seen, only what comes in after starts. A new trigger runs for real. Leave out to keep what it has.'),
 });
 export type TriggerSave = z.input<typeof TriggerSave>;
 
 /**
  * What happened to an event. `waiting`: for a slot under `maxAtOnce`. `started`: a session works on it. `queued`: the
  * focus limit or a usage limit held it, so it went to the queue as an item that starts by itself. `skipped`: not
- * started, with the reason (Start anyway). `replaced`: a newer failure of the same workflow took its place. `failed`: its
+ * started, with the reason (Start anyway). `watched`: a Watch only trigger would have started it, and didn't. `replaced`: a newer failure of the same workflow took its place. `failed`: its
  * session couldn't start (its worktree couldn't be made, the process didn't start), with git's or Claude Code's reason:
  * the trigger's next check tries again, up to `TRIGGER_START_TRIES` times in all (`startTries`), then it stays failed
  * (Start anyway).
  */
-export const TriggerEventStatus = z.enum(['waiting', 'started', 'queued', 'skipped', 'replaced', 'failed']);
+export const TriggerEventStatus = z.enum(['waiting', 'started', 'queued', 'skipped', 'replaced', 'failed', 'watched']);
 export type TriggerEventStatus = z.infer<typeof TriggerEventStatus>;
 
 /** How many times a trigger tries to start an event whose start failed, before it stays failed. */
@@ -282,6 +294,29 @@ export const TriggerSession = z.object({
 });
 export type TriggerSession = z.infer<typeof TriggerSession>;
 
+/** How many days `triggers.outcome` looks back when it isn't told. */
+export const TRIGGER_OUTCOME_DAYS = 30;
+
+/**
+ * What a trigger's starts cost and what came of them over the last `days`: its sessions and pipeline runs, each
+ * counted once by where it ended. `usd` is what their tokens would cost at API prices (Usage's estimate), `partial`
+ * when a model without a known price was left out. A start that failed counts under `failed`.
+ */
+export const TriggerOutcome = z.object({
+  days: z.number().int(),
+  usd: z.number().min(0),
+  partial: z.boolean(),
+  /** Its pull request merged. */
+  merged: z.number().int().min(0),
+  /** Moved to Done, without a merged pull request. */
+  done: z.number().int().min(0),
+  /** Still going, waiting for you, or finished but not Done (an open pull request counts here). */
+  open: z.number().int().min(0),
+  /** Its start failed, its session ended in an error, or its run stopped. */
+  failed: z.number().int().min(0),
+});
+export type TriggerOutcome = z.infer<typeof TriggerOutcome>;
+
 /** What the editor shows about the project's repository: who gh is, the default branch, the workflows. */
 export const TriggerRepoInfo = z.object({
   /** `owner/name`; null when the project has no remote on GitHub. */
@@ -306,6 +341,20 @@ export const TriggerRepoInfo = z.object({
   problem: z.string().nullable(),
 });
 export type TriggerRepoInfo = z.infer<typeof TriggerRepoInfo>;
+
+/** How gh is doing for triggers: who it is signed in as and what is left of the rate limit. */
+export const TriggerGhHealth = z.object({
+  /** `ok`: signed in. `signed-out` and `missing` pause triggers; `offline` and `failed` say nothing about the account. */
+  state: z.enum(['ok', 'signed-out', 'missing', 'offline', 'failed']),
+  login: z.string().nullable(),
+  /** The tighter of GitHub's core and GraphQL limits (what triggers use); null when gh couldn't say. */
+  rateLimit: z.object({ limit: z.number(), remaining: z.number(), resetsAt: z.number() }).nullable(),
+  /** gh's own words when `state` isn't `ok`. */
+  message: z.string().nullable(),
+  /** When the engine asked gh (ms); an answer is kept for a few minutes. */
+  at: z.number(),
+});
+export type TriggerGhHealth = z.infer<typeof TriggerGhHealth>;
 
 /** What main's notifier hears: a session started, an issue picked up (it waits for a slot), or a trigger paused. */
 export const TriggerNotice = z.object({
@@ -482,7 +531,10 @@ export const TriggerFitProposal = z.object({
 });
 export type TriggerFitProposal = z.infer<typeof TriggerFitProposal>;
 
-/** A profile Fit with AI can run on: Claude Code's profiles only, which can answer one question without a session. */
+/**
+ * A profile for Fit with AI's picker: Claude Code's, and another provider's whose driver answers one question with no
+ * tools (Copilot's). Another provider's profile is listed with `unavailable`, saying why it can't run it.
+ */
 export const TriggerFitProfile = z.object({
   profileId: z.string(),
   name: z.string(),
@@ -491,6 +543,8 @@ export const TriggerFitProfile = z.object({
   defaultModel: z.string().nullable(),
   /** Models it offers in the picker. */
   models: z.array(z.string()),
+  /** Why Fit with AI can't run on it (a provider that can't turn its tools off); absent where it can. */
+  unavailable: z.string().optional(),
 });
 export type TriggerFitProfile = z.infer<typeof TriggerFitProfile>;
 

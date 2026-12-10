@@ -320,6 +320,7 @@ function setup(
     appendSystemFor?: HostManagerDeps['appendSystemFor'];
     systemOutdated?: HostManagerDeps['systemOutdated'];
     scopeGuardFor?: HostManagerDeps['scopeGuardFor'];
+    allowFolder?: HostManagerDeps['allowFolder'];
     fallbackModel?: HostManagerDeps['fallbackModel'];
     planModeInstructionsFor?: HostManagerDeps['planModeInstructionsFor'];
   } = {},
@@ -405,6 +406,7 @@ function setup(
     appendSystemFor: opts.appendSystemFor,
     systemOutdated: opts.systemOutdated,
     scopeGuardFor: opts.scopeGuardFor,
+    allowFolder: opts.allowFolder,
     fallbackModel: opts.fallbackModel,
     planModeInstructionsFor: opts.planModeInstructionsFor,
     upNext: opts.upNext,
@@ -846,6 +848,36 @@ describe('HostManager', () => {
     await expect(call('Bash', { command: 'gh repo list' })).resolves.toMatchObject({ hookSpecificOutput: { permissionDecision: 'ask' } });
     reach = '/work/other';
     await expect(call('Read', { file_path: '/work/other/a.ts' })).resolves.toEqual({});
+    t.manager.closeAll();
+  });
+
+  it("offers a companion's folder on the card its scope guard asks for, and adds it when you always allow it", async () => {
+    const allowed: Array<[string, string]> = [];
+    const t = setup({
+      cwds: { nova: '/companions/nova' },
+      scopeGuardFor: () => (_name, input) => (String(input.file_path).startsWith('/srv/tools') ? { decision: 'ask', reason: 'Outside.', folder: '/srv/tools' } : null),
+      allowFolder: (sessionId, folder) => (allowed.push([sessionId, folder]), true),
+    });
+    await t.manager.send({ sessionId: 'nova', text: 'Hi', attachments: [], fork: false });
+    const q = t.queries[0]!;
+    const hook = q.options.hooks!.PreToolUse![0]!.hooks[0]!;
+    const signal = new AbortController().signal;
+    const input = { file_path: '/srv/tools/a.ts' };
+    // The hook asks; Claude Code then raises the card for the same call id.
+    await expect(hook({ hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: input } as never, 'tu-1', { signal })).resolves.toMatchObject({ hookSpecificOutput: { permissionDecision: 'ask', permissionDecisionReason: 'Outside.' } });
+    const first = q.options.canUseTool!('Read', input, { signal, toolUseID: 'tu-1' } as never);
+    await until(() => t.permissions.length === 1);
+    expect(t.permissions[0]).toMatchObject({ toolName: 'Read', alwaysFolder: '/srv/tools' });
+    t.manager.respond(t.permissions[0]!.requestId, { behavior: 'allow', folder: true });
+    await expect(first).resolves.toMatchObject({ behavior: 'allow', updatedInput: input });
+    expect(allowed).toEqual([['nova', '/srv/tools']]);
+    // Another call's card, with no ask of the guard behind it, offers no folder; Allow alone adds none.
+    const second = q.options.canUseTool!('Read', input, { signal, toolUseID: 'tu-2' } as never);
+    await until(() => t.permissions.length === 2);
+    expect(t.permissions[1]).not.toHaveProperty('alwaysFolder');
+    t.manager.respond(t.permissions[1]!.requestId, { behavior: 'allow', folder: true });
+    await second;
+    expect(allowed).toHaveLength(1);
     t.manager.closeAll();
   });
 
@@ -2139,6 +2171,22 @@ describe('HostManager', () => {
     await until(() => lastState(t.infos, id) === 'idle');
     t.queries[0]!.out.push({ type: 'system', subtype: 'status', status: null, permissionMode: 'acceptEdits', session_id: id });
     await until(() => t.infos.at(-1)?.permissionMode === 'acceptEdits');
+    t.manager.closeAll();
+  });
+
+  it('keeps the call of its own it is in on its info, for the live line, until its result comes', async () => {
+    const t = setup();
+    const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'hello' });
+    await until(() => lastState(t.infos, id) === 'idle');
+    const out = t.queries[0]!.out;
+    out.push({ type: 'assistant', uuid: 'a-edit', parent_tool_use_id: null, session_id: id, message: { model: 'fake', content: [{ type: 'tool_use', id: 'tu-1', name: 'Edit', input: { file_path: '/w/sso/redirect.ts', old_string: 'a', new_string: 'b' } }] } });
+    await until(() => t.infos.at(-1)?.step?.tool === 'Edit');
+    expect(t.infos.at(-1)!.step).toEqual({ tool: 'Edit', file: '/w/sso/redirect.ts' });
+    // A subagent's call is not its own.
+    out.push({ type: 'assistant', uuid: 'a-sub', parent_tool_use_id: 'tu-x', session_id: id, message: { model: 'fake', content: [{ type: 'tool_use', id: 'tu-2', name: 'Read', input: { file_path: '/w/a.ts' } }] } });
+    out.push({ type: 'user', uuid: 'u-1', parent_tool_use_id: null, session_id: id, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu-1', content: 'ok' }] } });
+    await until(() => !t.infos.at(-1)?.step);
+    expect(t.infos.some((info) => info.step?.tool === 'Read')).toBe(false);
     t.manager.closeAll();
   });
 

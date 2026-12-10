@@ -159,6 +159,8 @@ const PREFERENCE_LABELS: Record<Exclude<keyof Preferences, InternalPreference>, 
   githubHintSeen: 'Projects that showed the GitHub CLI hint',
   providerOffersDismissed: 'Tools found on this computer, not offered again',
   companionRulesHintDismissed: 'Companions whose hint about rules was dismissed',
+  companionThreadAskCompanion: 'Companions whose job threads send to the companion instead of the session',
+  companionThreadWidth: 'Width of a companion’s job thread',
   sidebarSort: 'Sidebar order',
   browserControl: 'Allow Seshboard to control the browser',
   browserScripts: 'Allow scripts in pages',
@@ -178,6 +180,7 @@ const PREFERENCE_LABELS: Record<Exclude<keyof Preferences, InternalPreference>, 
   railOrder: 'Order of the tools on the rail',
   navRailOrder: 'Order of the views on the left rail',
   navRailHidden: 'Views hidden from the left rail',
+  navRailRemoteCompanions: 'Other computers’ companions on the left rail',
   quickActions: 'Quick actions on hover',
   quickActionsShow: 'Quick actions to show',
   githubStar: 'Star on GitHub',
@@ -386,7 +389,7 @@ export function exportSettings(stores: SettingsStores, options: ExportOptions): 
       owned: ids('SELECT id FROM owned_sessions ORDER BY id'),
       continued: ids('SELECT id FROM continued_sessions ORDER BY id'),
       notes: stores.db.prepare('SELECT id, note FROM session_flags WHERE note IS NOT NULL ORDER BY id').all() as Array<{ id: string; note: string }>,
-      donePrs: stores.db.prepare('SELECT id, done_pr AS pr FROM session_flags WHERE done_pr IS NOT NULL ORDER BY id').all() as Array<{ id: string; pr: number }>,
+      donePrs: stores.db.prepare('SELECT id, done_pr AS pr, merged_at AS mergedAt FROM session_flags WHERE done_pr IS NOT NULL ORDER BY id').all() as Array<{ id: string; pr: number; mergedAt: number | null }>,
       reminders: stores.db.prepare('SELECT id, remind_at AS at, reminded_at AS remindedAt FROM session_flags WHERE remind_at IS NOT NULL ORDER BY id').all() as Array<{ id: string; at: number; remindedAt: number | null }>,
     };
   }
@@ -1157,7 +1160,7 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
         note('triggers', label, 'change', 'comes in paused');
         changing.push(existing.id);
         writes.push(() => {
-          triggerStore.restore({ ...incoming, createdAt: existing.createdAt }, triggerStore.eventsOf(existing.id));
+          triggerStore.restore({ ...incoming, createdAt: existing.createdAt, watchOnly: existing.watchOnly }, triggerStore.eventsOf(existing.id));
           triggerStore.recordVersion(incoming.id, versionBy);
         });
       } else note('triggers', label, 'keep', 'yours differs');
@@ -1337,6 +1340,9 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
       writes.push(() => {
         const statement = stores.db.prepare('INSERT INTO session_flags (id, done_pr) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET done_pr = COALESCE(session_flags.done_pr, excluded.done_pr)');
         for (const { id, pr } of newDone) statement.run(id, pr);
+        // The label too, where the session is archived at the very time the merge moved it (the archived list above ran first).
+        const label = stores.db.prepare('UPDATE session_flags SET merged_at = ? WHERE id = ? AND archived_at = ? AND done_pr = ? AND merged_at IS NULL');
+        for (const { id, pr, mergedAt } of newDone) if (mergedAt != null) label.run(mergedAt, id, mergedAt, pr);
       });
     }
     // Reminders: added where a session has none; yours wins.
@@ -1394,6 +1400,7 @@ function withoutLabels(trigger: Trigger) {
 }
 
 /** A trigger as the settings file has it: its choices, without what its checks found or whether it runs here. */
-function exportedTrigger({ pausedReason: _r, failures: _f, lastError: _e, blockedUntil: _b, lastCheckedAt: _l, seededAt: _s, paused: _p, createdAt: _c, updatedAt: _u, ...trigger }: Trigger) {
+// Watch only stays out like the switch: each computer keeps its own mode.
+function exportedTrigger({ pausedReason: _r, failures: _f, lastError: _e, blockedUntil: _b, lastCheckedAt: _l, seededAt: _s, paused: _p, watchOnly: _w, createdAt: _c, updatedAt: _u, ...trigger }: Trigger) {
   return trigger;
 }

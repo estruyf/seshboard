@@ -23,11 +23,13 @@ describe('the remote contracts', () => {
       'changes.get',
       'companion.activity',
       'companion.asks',
+      'companion.markSeen',
       'companion.notes',
       'companion.pause',
       'companion.relay',
       'companion.relays',
       'companion.rename',
+      'companion.seen',
       'companion.start',
       'companion.suggestion',
       'device.visibility',
@@ -94,7 +96,7 @@ describe('the remote contracts', () => {
       'usage.tokens',
       'usage.windowCosts',
     ]);
-    expect(Object.keys(remoteContract.events).sort()).toEqual(['app.icon', 'app.update.changed', 'automation.changed', 'catchup.changed', 'companion.asks', 'companion.relays', 'limits.changed', 'projects.cloneProgress', 'session.ask', 'session.stream', 'sessions.changed', 'theme.changed', 'transcript.updated', 'upNext.changed', 'usage.changed']);
+    expect(Object.keys(remoteContract.events).sort()).toEqual(['app.icon', 'app.update.changed', 'automation.changed', 'catchup.changed', 'companion.asks', 'companion.relays', 'companion.seen', 'limits.changed', 'projects.cloneProgress', 'session.ask', 'session.stream', 'sessions.changed', 'theme.changed', 'transcript.updated', 'upNext.changed', 'usage.changed']);
     expect(Object.keys(remotePairContract.requests)).toEqual(['pair.request']);
   });
 

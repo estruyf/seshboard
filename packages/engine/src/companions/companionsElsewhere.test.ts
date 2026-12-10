@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { REMOTE_FEATURE_AGENT_COMPANIONS, REMOTE_FEATURE_COMPANION_WORK } from '@seshboard/protocol';
-import { companionsOn, CompanionsSeen, handOffRefusal, parseCompanionThere, writeCompanionsThere } from './companionsElsewhere.ts';
+import { REMOTE_FEATURE_AGENT_COMPANIONS, REMOTE_FEATURE_AGENT_MESSAGES, REMOTE_FEATURE_COMPANION_WORK } from '@seshboard/protocol';
+import { companionsOn, CompanionsSeen, forYou, handOffRefusal, parseCompanionThere, readsHere, userHandOffRefusal, writeCompanionsThere, type UserHandOff } from './companionsElsewhere.ts';
 
 const origin = { sessionId: 's1', title: 'Nova' };
 const open = { enabled: true, level: 'read' as const, projects: 'all' as const, modeCap: 'none' as const };
@@ -83,5 +83,47 @@ describe('companions on other computers', () => {
     expect(seen.find('MYSTIC', 'atlas')).toMatchObject({ computerId: 'm', companion: { sessionId: 'chat-1' } });
     expect(seen.find('m', 'Atlas')?.computer).toBe('mystic');
     expect(seen.find('mystic', 'Nova')).toBeNull();
+  });
+});
+
+describe('your @ message to a companion on another computer', () => {
+  const ALL = [REMOTE_FEATURE_AGENT_COMPANIONS, REMOTE_FEATURE_AGENT_MESSAGES, REMOTE_FEATURE_COMPANION_WORK];
+  const base: UserHandOff = { computer: { name: 'involv-elio', connected: true, features: ALL }, here: 'mystic', name: 'Innie', agentsOn: true, outgoing: { level: 'message' } };
+  const innie = { name: 'Innie', sessionId: 'chat-1', takesWork: true };
+
+  it('goes when both computers allow it', () => {
+    expect(userHandOffRefusal(base)).toBeNull();
+    expect(userHandOffRefusal({ ...base, listed: { companion: innie } })).toBeNull();
+  });
+
+  it('names the setting on this computer that stops it', () => {
+    expect(userHandOffRefusal({ ...base, computer: { ...base.computer, connected: false } })).toBe('involv-elio is offline, so Innie can’t get this now. Send it when involv-elio is back.');
+    expect(userHandOffRefusal({ ...base, agentsOn: false })).toBe('Agents across computers are off on this computer. Turn on Let agents work across computers in Settings › Remote.');
+    expect(userHandOffRefusal({ ...base, outgoing: { level: 'read' } })).toBe('This computer doesn’t send messages to involv-elio. In Settings › Remote › Other computers, set involv-elio to Message.');
+    expect(userHandOffRefusal({ ...base, computer: { ...base.computer, features: [REMOTE_FEATURE_AGENT_COMPANIONS] } })).toContain('Update Seshboard on involv-elio first.');
+  });
+
+  it('names the setting on the other computer that stops it', () => {
+    expect(userHandOffRefusal({ ...base, listed: { companion: { ...innie, takesWork: false } } })).toBe('Innie on involv-elio doesn’t take work from mystic. On involv-elio, in Settings › Remote › Paired devices, set mystic to Message and turn on Companions here take work from mystic.');
+    // That computer's own refusal, said to you rather than to an agent.
+    expect(userHandOffRefusal({ ...base, listed: { refused: 'Agents across computers are off on involv-elio. The user turns them on in Settings › Remote there.' } })).toBe('Agents across computers are off on involv-elio. Turn them on in Settings › Remote there.');
+    expect(userHandOffRefusal({ ...base, listed: { companion: null } })).toBe('involv-elio has no companion called Innie now.');
+    expect(userHandOffRefusal({ ...base, listed: { companion: { ...innie, sessionId: null } } })).toBe('Innie on involv-elio has no chat yet. Open it on involv-elio first.');
+    expect(userHandOffRefusal({ ...base, listed: { companion: { ...innie, takesWork: null } } })).toContain('older Seshboard');
+  });
+
+  it('rewrites a sentence for an agent as one for you', () => {
+    expect(forYou('Agents may not find or read sessions on x. The user allows it in Settings › Remote › Paired devices there.')).toBe('Agents may not find or read sessions on x. Allow it in Settings › Remote › Paired devices there.');
+  });
+
+  it('says the other computer can read sessions here only when both levels are at Read', () => {
+    const incoming = { level: 'read' as const, projects: 'all' as const, modeCap: 'none' as const };
+    expect(readsHere('read', incoming, true, 'p1')).toBe(true);
+    expect(readsHere('message', { ...incoming, level: 'message' }, true, 'p1')).toBe(true);
+    expect(readsHere('start', incoming, true, 'p1')).toBe(false);
+    expect(readsHere('read', { ...incoming, level: 'start' }, true, 'p1')).toBe(false);
+    expect(readsHere('read', { ...incoming, projects: ['p2'] }, true, 'p1')).toBe(false);
+    expect(readsHere('read', incoming, false, 'p1')).toBe(false);
+    expect(readsHere(undefined, incoming, true, 'p1')).toBe(false);
   });
 });

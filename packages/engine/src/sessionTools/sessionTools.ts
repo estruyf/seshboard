@@ -2,6 +2,7 @@ import { CANVAS_GUIDE,
   MAX_WORKER_TITLE,
   CANVAS_ICONS,
   isCanvasIconName,
+  isAbsolutePath,
   type CanvasIconInfo,
   CanvasSettings,
   type CanvasSettingsInput,
@@ -20,6 +21,9 @@ import { CANVAS_GUIDE,
   TriggerSave,
   triggerProblem,
   quietUntil,
+  triggerHoldLine,
+  backOnLine,
+  describeHours,
   writeStub,
   writeRunBrief,
   type ApprovalAnswer,
@@ -39,7 +43,7 @@ import { CANVAS_GUIDE,
   type StartSessionArgs,
 } from '@seshboard/protocol';
 import { parseRemoteKey } from '../orchestrator/remoteStart.ts';
-import { actionCard, afterResumeWords, applyPipelineOptions, applyTriggerOptions, pipelineCard, runCard, scheduleCard, simpleCard, sourceWords, stepDetail, triggerCard } from './cards.ts';
+import { actionCard, afterResumeWords, applyPipelineOptions, applyTriggerOptions, pipelineCard, runCard, scheduleCard, settingsLines, simpleCard, sourceWords, stepDetail, triggerCard } from './cards.ts';
 
 /*
  * The `seshboard` server's tools (docs/seshboard-tools.md, #374), for any session: read and set up Seshboard's automation,
@@ -58,6 +62,8 @@ export interface ToolSession {
 
 export interface SessionToolsDeps {
   session(id: string): ToolSession | null;
+  /** Triggers settings' usage guard, as the watcher asks it: why the account a trigger starts with is above `percent`, or null. */
+  usageAbove(target: { profileId: string | null; cwd: string }, percent: number): Promise<string | null>;
   /** The projects you added, for `project` and the cards. */
   projects(): Array<{ root: string; name: string }>;
   /** One of the engine's own RPCs, as a window calls it: the contract checks the params. */
@@ -103,6 +109,15 @@ export interface SessionToolsDeps {
   runAction(sessionId: string, projectRoot: string, cwd: string, actionId: string): Promise<{ exitCode: number | null; stopped: boolean; output: string }>;
   /** Starts the next session of a hand-off, in `cwd`, under `parentId`; its id. */
   handOff(parentId: string, cwd: string, prompt: string, title: string, profileId: string | null): Promise<string>;
+  /**
+   * switch_folder: moves the session to `to`, kept and said in the session; its process starts again there now when
+   * idle, else once its turn is over.
+   */
+  moveSession(sessionId: string, from: string, to: string): Promise<'now' | 'after-turn' | 'not-running'>;
+  /** Whether a path is a folder that is there now. */
+  isFolder(path: string): boolean;
+  /** Whether two folders are checkouts of the same repository (the main checkout or one of its worktrees). */
+  sameRepository(a: string, b: string): boolean;
   /** The worktrees of a project whose branches are merged, with nothing uncommitted and no session working in them. */
   mergedWorktrees(root: string): Promise<Array<{ path: string; branch: string | null }>>;
   /** The project's canvases (docs/canvases.md), from the session's folder. `open` also shows it in the session's panel. */
@@ -126,6 +141,8 @@ export interface SessionToolsDeps {
     /** The project a session's panel shows a canvas on, when not the session's own (open_canvas, or its picker). */
     projectFor?(sessionId: string, id: string): string | null;
     useProject?(sessionId: string, id: string, project: string | null): void;
+    /** The canvases a session's panel shows on another project than its own (a project's canvas opened from a companion's chat). */
+    openElsewhere?(sessionId: string): Array<{ id: string; project: string }>;
     action(cwd: string, id: string, name: string, input: unknown): Promise<unknown>;
     log(cwd: string, id: string): Array<{ at: number; level: string; from: string; text: string }>;
   };
@@ -243,6 +260,8 @@ export class SessionTools {
         return Promise.resolve(this.notify(sessionId, args));
       case 'hand_off':
         return this.handOff(sessionId, args);
+      case 'switch_folder':
+        return this.switchFolder(sessionId, args);
       case 'list_canvases':
         return Promise.resolve(this.listCanvases(sessionId));
       case 'open_canvas':
@@ -347,7 +366,14 @@ export class SessionTools {
 
   private listCanvases(sessionId: string): OrchestratorToolResult {
     const cwd = this.canvasCwd(sessionId);
-    const canvases = cwd ? this.deps.canvases.list(cwd) : [];
+    const here = cwd ? this.deps.canvases.list(cwd) : [];
+    // And the ones its panel shows on another project, with that project: their actions run there.
+    const named = (folder: string) => this.deps.projects().find((p) => p.root === folder)?.name ?? folder;
+    const elsewhere = (this.deps.canvases.openElsewhere?.(sessionId) ?? []).flatMap(({ id, project }) => {
+      const found = this.deps.canvases.list(project).find((c) => c.id === id);
+      return found && !here.some((c) => c.id === id) ? [{ ...found, project: named(project) }] : [];
+    });
+    const canvases: Array<(typeof here)[number] & { project?: string }> = [...here, ...elsewhere];
     if (canvases.length === 0) return { text: 'This project has no canvases (none in .seshboard/canvases), and the user has none for it. canvas_guide says how to write one.' };
     return {
       text: json(
@@ -356,6 +382,7 @@ export class SessionTools {
           // A project's canvas follows the branch; one of the user's (`~` before its id) lives in their canvases folder.
           kind: c.source === 'user' ? "the user's own" : "the project's",
           name: c.name,
+          ...(c.project ? { project: c.project } : {}),
           ...(c.description ? { description: c.description } : {}),
           trusted: c.trusted,
           state: c.state,
@@ -470,7 +497,7 @@ export class SessionTools {
     const parsed = CanvasSettings.safeParse(next);
     if (!parsed.success) return fail(`Those settings are not valid: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`);
     const s = parsed.data.session;
-    const lines: Array<[string, string | null]> = [
+    const lines: Array<[string, string | null] | [string, string | null, number]> = [
       ['Canvas', `${canvas.name} (${id})`],
       ['Projects', scope === 'none' ? 'None: it runs in its own folder' : named.join(', ')],
       ['Agent', profileId ? (profiles.find((p) => p.id === profileId)?.name ?? profileId) : 'The project\u2019s default'],
@@ -478,7 +505,8 @@ export class SessionTools {
       ...(s.effort ? ([['Effort', s.effort]] as Array<[string, string]>) : []),
       ...(s.workspace ? ([['Works in', s.workspace === 'worktree' ? 'A new worktree per session' : 'The project\u2019s folder']] as Array<[string, string]>) : []),
       ...(s.permissionMode ? ([['Mode', s.permissionMode]] as Array<[string, string]>) : []),
-      ...(Object.keys(parsed.data.values).length ? ([['Its own settings', JSON.stringify(parsed.data.values).slice(0, 280)]] as Array<[string, string]>) : []),
+      // One row a setting, not one long line of JSON: the card is often in a narrow pane beside the canvas.
+      ...settingsLines(parsed.data.values),
     ];
     const answer = await this.ask(sessionId, 'save_canvas', args, {
       title: `wants to save the settings of your canvas "${canvas.name}"`,
@@ -630,6 +658,36 @@ export class SessionTools {
     return { text: `The user allowed it. The work goes on in session ${id}, "${title}". Stop here: tell the user in one line that the next session has it.` };
   }
 
+  /**
+   * switch_folder: the session goes on in another folder that is there, so an agent can leave its worktree before it
+   * removes it. The same repository's checkouts need no card; any other folder asks you first.
+   */
+  private async switchFolder(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult> {
+    const session = this.session(sessionId);
+    const asked = typeof args.folder === 'string' ? args.folder.trim() : '';
+    if (!asked) return fail('switch_folder needs the folder to go on in, such as the main checkout from git worktree list.');
+    if (!isAbsolutePath(asked)) return fail(`${asked} is not an absolute path. Give the full path, such as the main checkout from git worktree list.`);
+    // As given, without a trailing separator: the path is this computer's own (git worktree list prints it).
+    const to = asked.replace(/(?<=.)[\\/]+$/, '');
+    if (!this.deps.isFolder(to)) return fail(`${to} is not a folder that exists. Pick the main checkout or another worktree from git worktree list.`);
+    const from = session.cwd ?? session.projectRoot!;
+    if (from.replace(/(?<=.)[\\/]+$/, '') === to) return { text: `This session already runs in ${to}.` };
+    // The session's own folder may be gone already: its project still says which repository it belongs to.
+    const same = this.deps.sameRepository(from, to) || this.deps.sameRepository(session.projectRoot!, to);
+    if (!same) {
+      const answer = await this.ask(sessionId, 'switch_folder', args, {
+        title: `wants to move this session to another folder: ${to}`,
+        description: 'The session, its terminal and its run buttons go on in this folder. It is not part of this session’s repository.',
+        card: simpleCard('folder', 'Move', [['From', from], ['To', to]]),
+      });
+      if (!answer.allowed) return DENIED('move this session to that folder', answer);
+    }
+    const when = await this.deps.moveSession(sessionId, from, to);
+    const prefix = same ? '' : 'The user allowed it. ';
+    if (when === 'after-turn') return { text: `${prefix}This session moves to ${to} when this turn ends: Claude Code starts again there. Until then your shell stays in ${from}. If you remove that folder now, do it as your last command, from the new folder (cd ${to} && git worktree remove ${from}), then end the turn.` };
+    return { text: `${prefix}This session now runs in ${to}.` };
+  }
+
   // --- Agent links (#419) ------------------------------------------------------------------------------------------
 
   /** link_session: another session of this project here, on a card; then the two may message each other. */
@@ -775,8 +833,38 @@ export class SessionTools {
     const state = await this.deps.call('triggers.list', {});
     const triggers = state.triggers.filter((t) => t.projectRoot === project.root);
     if (!triggers.length) return { text: `${project.name} has no triggers. save_trigger saves one; repo_info first.` };
-    // Paused, or a switch above it off: it doesn't check when its hours open either.
-    const runs = (t: Trigger) => !t.paused && state.settings.switch.on && (state.projectSwitches.find((p) => p.root === t.projectRoot)?.switch.on ?? true);
+    const now = this.deps.now();
+    const { settings } = state;
+    const projectSwitch = state.projectSwitches.find((p) => p.root === project.root)?.switch ?? null;
+    const held = !settings.switch.on ? 'all' : projectSwitch && !projectSwitch.on ? 'project' : null;
+    // The usage guard, asked as the watcher asks it, for each account (profile and project) the triggers start with, in parallel.
+    const guard = new Map<string, string | null>();
+    const guardKey = (t: Trigger) => `${t.draft.profileId ?? ''}\n${t.projectRoot}`;
+    if (settings.usageGuardPercent !== null) {
+      const percent = settings.usageGuardPercent;
+      const targets = new Map(triggers.map((t) => [guardKey(t), { profileId: t.draft.profileId, cwd: t.projectRoot }]));
+      await Promise.all([...targets].map(async ([key, target]) => guard.set(key, await this.deps.usageAbove(target, percent).catch(() => null))));
+    }
+    // What holds a trigger back now: paused or a switch off first (they hide the rest), then its hours, a GitHub rate
+    // limit, then the usage guard. It can still wait for the day limit, the cap on starts at once or its first check.
+    const why = (t: Trigger) => {
+      const hold = triggerHoldLine(t, held);
+      if (hold) return hold;
+      const at = quietUntil(t, settings.activeHours, now);
+      if (at !== null) return `Outside its active hours: checks again ${quietWords(at, now)}`;
+      if (t.blockedUntil !== null && t.blockedUntil > now) return `GitHub asked it to slow down: checks again ${quietWords(t.blockedUntil, now)}`;
+      const above = guard.get(guardKey(t));
+      return above ? `Usage guard (${settings.usageGuardPercent}%): ${above}, so it starts nothing new` : null;
+    };
+    // Triggers settings' hours only matter to the triggers without their own.
+    const quiet = settings.activeHours && triggers.some((t) => !t.activeHours) ? quietUntil({ activeHours: null }, settings.activeHours, now) : null;
+    const lines = [
+      `All triggers: ${settings.switch.on ? 'on' : `off, ${backOnLine(settings.switch.offUntil, now)}`}.`,
+      `Triggers of ${project.name}: ${!projectSwitch ? 'on' : `off, ${backOnLine(projectSwitch.offUntil, now)}`}.`,
+      ...(settings.activeHours && quiet !== null ? [`Quiet hours: Triggers settings allow ${describeHours(settings.activeHours)}. Closed now, open again ${quietWords(quiet, now)}.`] : []),
+      ...(settings.usageGuardPercent !== null && [...guard.values()].some(Boolean) ? [`Usage guard: above ${settings.usageGuardPercent}%, so triggers start nothing new.`] : []),
+      'Only the user flips these switches. set_paused pauses or resumes one trigger.',
+    ];
     const out = triggers.map((t) => ({
       id: t.id,
       name: t.name,
@@ -786,9 +874,13 @@ export class SessionTools {
       prompt: t.prompt,
       priority: t.priority,
       afterPause: t.afterPause,
+      // Watch only: it records what it would start (events with status "watched") and starts nothing.
+      watchOnly: t.watchOnly,
       // Its own hours (null: Triggers settings' or any time), and when it checks again if it is outside them now.
       activeHours: t.activeHours,
-      quietUntil: runs(t) ? quietWords(quietUntil(t, state.settings.activeHours, this.deps.now()), this.deps.now()) : null,
+      // What holds it back now (null: no switch, hours, rate limit or usage guard does).
+      why: why(t),
+      quietUntil: !t.paused && !held ? quietWords(quietUntil(t, settings.activeHours, now), now) : null,
       // A copy (Duplicate to…): the trigger it came from, so an agent leaves the link alone.
       copiedFrom: t.copiedFrom ? { triggerId: t.copiedFrom.triggerId, at: t.copiedFrom.at } : null,
       paused: t.paused,
@@ -799,7 +891,7 @@ export class SessionTools {
         .slice(-5)
         .map((e) => ({ title: e.title, status: e.status, reason: e.reason, url: e.url })),
     }));
-    return { text: json(out) };
+    return { text: `${lines.join('\n')}\n\n${json(out)}` };
   }
 
   private async listSchedules(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult> {

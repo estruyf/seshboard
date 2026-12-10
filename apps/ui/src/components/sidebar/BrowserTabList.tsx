@@ -1,4 +1,4 @@
-import { Ellipsis, Plus } from 'lucide-react';
+import { Plus, X } from 'lucide-react';
 import { Fragment } from 'react';
 import { useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { shortUrl } from '@seshboard/protocol/client';
@@ -11,15 +11,16 @@ import { Menu } from '../Menu.tsx';
 import { useQueueDrag } from '../queue/useQueueDrag.ts';
 import { Button } from '../ui/Button.tsx';
 import { hasSound, middleClose, middleDown, SoundButton, TabIcon, tabLabel, TabTitle } from '../webPreview/BrowserPane.tsx';
-import { BROWSER_OWNER, listedTabs, sameGroup, tabName, type BrowserTab } from '../webPreview/browserTabs.ts';
+import { BROWSER_OWNER, closeTabButton, listedTabs, sameGroup, tabName, type BrowserTab } from '../webPreview/browserTabs.ts';
 import { FavoriteBar } from '../webPreview/FavoriteTiles.tsx';
 import { tabMenu } from '../webPreview/tabMenu.tsx';
 import { ProfileMark, useNewTabMenu } from '../webPreview/ProfileMenus.tsx';
 
 /**
  * The Browser view's tabs in the sidebar, in place of the sessions, under your favourites' tiles (`FavoriteBar`): pinned
- * ones first, above a line, then the others, each with its icon and title and a ⋯ menu (Add to favourites, Bookmark tab, Pin tab, Rename tab,
- * Copy address, Open in browser, Close tab), then Open tab. It scrolls on its own. Drag a
+ * ones first, above a line, then the others, each with its icon and title and × on hover, then Open tab. A right click
+ * (or Shift+F10 on a focused tab) shows its menu (`tabMenu`: Add to favourites, Bookmark tab, Pin tab, Rename tab,
+ * Copy address, Open in browser, Close tab). A middle click closes it. It scrolls on its own. Drag a
  * tab (or ⌥↑ ⌥↓ on it) to move it, inside its group: pinned tabs stay above the line.
  */
 export function BrowserTabList() {
@@ -68,6 +69,8 @@ export function BrowserTabList() {
             // A line under the pinned tabs sets them apart, in place of a pin on each.
             const lastPinned = tab.pinned && !tabs[index + 1]?.pinned;
             const mark = drag.markFor(tab.id);
+            const asking = confirming === tab.id;
+            const close = closeTabButton(tab, { selected, asking });
             return (
               <Fragment key={tab.id}>
               <li className={`group relative min-w-0 ${drag.dragging === tab.id ? 'opacity-50' : ''}`} {...drag.props(tab.id)}>
@@ -93,16 +96,18 @@ export function BrowserTabList() {
                   <ProfileMark tab={tab} />
                 </button>
                 <SoundButton tab={tab} className="top-1.5 right-8" />
+                {/* A sibling of the tab, not inside it: a click closes the tab without bringing it to the front. A pinned one asks first (`askClose`). */}
                 <Button
                   variant="quiet"
                   size="sm"
                   iconOnly
-                  icon={<Ellipsis size={13} aria-hidden />}
-                  aria-label={`More for ${tabName(tab)}`}
-                  aria-haspopup="menu"
-                  onClick={(e) => openMenu(e, tab)}
-                  className="absolute top-1 right-1 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-                  data-browser-tab-menu={tab.id}
+                  icon={<X size={13} aria-hidden />}
+                  aria-label={close.label}
+                  data-tooltip={close.tooltip}
+                  shortcut={close.shortcut ? 'browser.close-tab' : undefined}
+                  onClick={() => useWebPreview.getState().askClose(tab.id)}
+                  className={`absolute top-1 right-1 focus-visible:opacity-100 ${asking ? 'text-error opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
+                  data-browser-tab-close={tab.id}
                 />
               </li>
               {lastPinned && <li role="separator" className="mx-2.5 my-1.5 border-t border-border" data-browser-pinned-line="" />}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BROWSER_OWNER, cleanTabName, favoriteTab, linkFavorite, listedTabs, nextZoom, zoomLabel, closeTab, livePages, moveTab, NO_TABS, openTab, ownerTabs, pinTab, rememberClosed, restore, rowIndicators, sameAddress, sameGroup, showTab, stepTab, switchTabProfile, tabName, tabsOfProfile, takeClosed, unpinTab, updateTab, type TabsState } from './browserTabs.ts';
+import { BROWSER_OWNER, cleanTabName, closeTabButton, favoriteTab, linkFavorite, listedTabs, nextZoom, zoomLabel, closeTab, livePages, moveTab, NO_TABS, openTab, ownerTabs, pinTab, rememberClosed, restore, rowIndicators, sameAddress, sameGroup, showTab, stepTab, switchTabProfile, tabName, tabsOfProfile, takeClosed, unpinTab, updateTab, type TabsState } from './browserTabs.ts';
 
 let n = 0;
 const open = (state: TabsState, owner: string, url: string | null, focus = true) => openTab(state, owner, url, { id: `t${++n}`, now: ++n, seq: n, focus });
@@ -287,5 +287,25 @@ describe('favourite tabs', () => {
     expect(listedTabs(state, BROWSER_OWNER)).toEqual([]);
     state = linkFavorite(state, id, null);
     expect(listedTabs(state, BROWSER_OWNER).map((t) => t.id)).toEqual([id]);
+  });
+});
+
+describe('closeTabButton', () => {
+  const tab = (over: Partial<Parameters<typeof closeTabButton>[0]> = {}) => {
+    const r = open(NO_TABS, BROWSER_OWNER, 'https://a.test/');
+    return { ...updateTab(r.state, r.id, { title: 'GitHub' }).tabs[0]!, ...over };
+  };
+
+  it('names the tab and says Close tab', () => {
+    expect(closeTabButton(tab(), { selected: false, asking: false })).toEqual({ label: 'Close GitHub', tooltip: 'Close tab', shortcut: false });
+  });
+
+  it('names ⌘W only on the tab in front, which is the one it closes', () => {
+    expect(closeTabButton(tab(), { selected: true, asking: false }).shortcut).toBe(true);
+    expect(closeTabButton(tab(), { selected: false, asking: false }).shortcut).toBe(false);
+  });
+
+  it('says a pinned tab needs a second click after the first', () => {
+    expect(closeTabButton(tab({ pinned: true }), { selected: true, asking: true })).toMatchObject({ label: 'Close GitHub (pinned)', tooltip: 'Close pinned tab' });
   });
 });

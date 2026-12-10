@@ -98,6 +98,7 @@ const isStartedSession = (value: unknown): boolean =>
     id: isString,
     title: isString,
     startedAt: isNumber,
+    lane: optional(isNumber),
     computer: optional((c) => fields(c, { name: isString, offline: isBoolean, status: nullable(isString), unread: isBoolean, asking: isBoolean, projectName: nullable(isString), updatedAt: nullable(isNumber) })),
   });
 

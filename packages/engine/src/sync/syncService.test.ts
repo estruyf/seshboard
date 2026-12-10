@@ -441,6 +441,8 @@ describe('device sync through Git', GIT, () => {
     expect(text).not.toContain('particular instruction');
     expect(text).not.toContain('secretive');
     expect(text).not.toContain('CLAUDE');
+    // The README is there, and names nothing.
+    expect(read(join(clone, 'README.md'))).toContain('This sync is encrypted');
     expect(readdirSync(join(clone, 'items')).every((f) => /^[0-9a-f]{32}\.json$/.test(f))).toBe(true);
     expect(JSON.parse(read(join(clone, 'keyfile.json')))).toMatchObject({ kind: 'seshboard-sync-keyfile', format: 1 });
 
@@ -1178,5 +1180,126 @@ describe('setup helpers', () => {
     expect(partOf('copilot/copilot/mcp-config.json').label).toBe('MCP servers, without tokens');
     expect(partOf('seshboard/schedule/abc')).toEqual({ key: 'seshboard:schedule', label: 'Schedules' });
     expect(partOf('project-memory/github.com%2Facme%2Fapp/arch.md').label).toBe('Project memory');
+  });
+});
+
+describe('the sync repository’s README', GIT, () => {
+  const bare = () => {
+    const url = join(tempDir('remote'), 'sync.git');
+    execFileSync('git', ['init', '--quiet', '--bare', '--initial-branch=main', url]);
+    return url;
+  };
+  const readme = (url: string) => gitIn(url, 'show', 'HEAD:README.md');
+  const head = (url: string) => gitIn(url, 'rev-parse', 'HEAD').trim();
+  const readmeCommits = (url: string) => gitIn(url, 'log', '--format=%s', 'HEAD', '--', 'README.md').trim().split('\n').filter(Boolean);
+  /** Changes the repository as a person would, from a clone of their own. */
+  const byHand = (url: string, change: (dir: string) => void, message: string) => {
+    const dir = join(tempDir('hand'), 'clone');
+    gitIn(tempDir('hand-parent'), 'clone', '--quiet', '--branch', 'main', url, dir);
+    change(dir);
+    gitIn(dir, 'add', '--all');
+    gitIn(dir, '-c', 'user.name=Me', '-c', 'user.email=me@example.com', 'commit', '--quiet', '-m', message);
+    gitIn(dir, 'push', '--quiet', 'origin', 'HEAD');
+  };
+
+  it('writes it in a new repository, settles it between two computers, and never syncs it as an item', async () => {
+    const url = bare();
+    const a = device('A');
+    const b = device('B');
+    write(join(a.claude, 'skills', 'review', 'SKILL.md'), '---\nname: review\n---\nReview it.\n', 1_000);
+    write(join(a.personal, 'prefs.md'), memory('prefs', 'd', 'one'), 1_000);
+    await a.service.setUp({ backend: { kind: 'git', url }, mode: 'merge' });
+    expect(readme(url).split('\n')[0]).toBe('<!-- seshboard:sync-readme v1 -->');
+    expect(readme(url)).toContain('Skills (1): `review`');
+    expect(readme(url)).toContain('- A\n');
+    expect(readmeCommits(url)).toEqual(['docs: add README']);
+
+    // B joins: its name goes into the README, once, and the README itself is nothing B applies.
+    await b.service.setUp({ backend: { kind: 'git', url }, mode: 'merge' });
+    await a.service.syncNow();
+    expect(readme(url)).toContain('- A\n- B\n');
+    expect(readmeCommits(url)).toEqual(['docs: update README', 'docs: add README']);
+    expect(b.applied.flatMap((s) => s.items.map((i) => i.id))).not.toContain(expect.stringMatching(/readme/i));
+    expect(a.applied).toEqual([]);
+    expect(b.service.status().issues.map((i) => i.kind)).toEqual([]);
+    expect(existsSync(join(b.claude, 'README.md'))).toBe(false);
+
+    // Both computers write the same bytes: more rounds commit nothing.
+    const settled = head(url);
+    await b.service.syncNow();
+    await a.service.syncNow();
+    await b.service.syncNow();
+    expect(head(url)).toBe(settled);
+    expect(read(join(a.data, 'sync', 'repo', 'README.md'))).toBe(read(join(b.data, 'sync', 'repo', 'README.md')));
+
+    // A real change updates it, in its own commit.
+    write(join(b.claude, 'agents', 'helper.md'), 'help\n');
+    await b.service.syncNow();
+    expect(readme(url)).toContain('Agents (1): `helper.md`');
+    expect(gitIn(url, 'log', '-1', '--format=%s', 'HEAD', '--', 'README.md').trim()).toBe('docs: update README');
+    await a.service.syncNow();
+    const again = head(url);
+    await a.service.syncNow();
+    await b.service.syncNow();
+    expect(head(url)).toBe(again);
+  });
+
+  it('adds it once to a repository that has none, and two computers adding it at once settle', async () => {
+    const url = bare();
+    const a = device('A');
+    const b = device('B');
+    write(join(a.personal, 'prefs.md'), memory('prefs', 'd', 'one'), 1_000);
+    await a.service.setUp({ backend: { kind: 'git', url }, mode: 'merge' });
+    await b.service.setUp({ backend: { kind: 'git', url }, mode: 'merge' });
+    await a.service.syncNow();
+    // A sync set up by an older Seshboard: no README.
+    byHand(url, (dir) => rmSync(join(dir, 'README.md')), 'no README');
+    await a.service.syncNow();
+    expect(readmeCommits(url)[0]).toBe('docs: add README');
+    const added = head(url);
+    await a.service.syncNow();
+    expect(head(url)).toBe(added);
+
+    // Both computers add it before either has the other's: B (up to date, then offline) adds it, A adds it and
+    // pushes, B comes back. The first time both write the same bytes; the second time B has a new memory too.
+    const bClone = join(b.data, 'sync', 'repo');
+    for (const round of ['same', 'different']) {
+      byHand(url, (dir) => rmSync(join(dir, 'README.md')), `no README (${round})`);
+      gitIn(bClone, 'fetch', '--quiet', 'origin');
+      gitIn(bClone, 'reset', '--quiet', '--hard', 'origin/main');
+      gitIn(bClone, 'remote', 'set-url', 'origin', 'https://127.0.0.1:9/nowhere.git');
+      if (round === 'different') write(join(b.personal, 'offline.md'), memory('offline', 'd', 'from B'));
+      await b.service.syncNow();
+      expect(gitIn(bClone, 'log', '--format=%s', '-3').split('\n')).toContain('docs: add README');
+      await a.service.syncNow();
+      gitIn(bClone, 'remote', 'set-url', 'origin', url);
+      await b.service.syncNow();
+      expect(b.service.status()).toMatchObject({ state: 'idle', waiting: 0 });
+      expect(existsSync(join(bClone, '.git', 'rebase-merge'))).toBe(false);
+      expect(read(join(bClone, 'README.md'))).not.toContain('<<<<<<<');
+      await b.service.syncNow();
+      await a.service.syncNow();
+      const settled = head(url);
+      await b.service.syncNow();
+      await a.service.syncNow();
+      expect(head(url)).toBe(settled);
+      expect(readme(url)).toBe(read(join(a.data, 'sync', 'repo', 'README.md')));
+      expect(readme(url)).toBe(read(join(bClone, 'README.md')));
+    }
+    expect(readme(url)).toContain('`offline.md`');
+  });
+
+  it('leaves a README the person wrote', async () => {
+    const url = bare();
+    const a = device('A');
+    write(join(a.personal, 'prefs.md'), memory('prefs', 'd', 'one'), 1_000);
+    await a.service.setUp({ backend: { kind: 'git', url }, mode: 'merge' });
+    const mine = '# My settings\n\nKept by Seshboard.\n';
+    byHand(url, (dir) => writeFileSync(join(dir, 'README.md'), mine), 'my own README');
+    await a.service.syncNow();
+    write(join(a.personal, 'more.md'), memory('more', 'd', 'two'));
+    await a.service.syncNow();
+    expect(readme(url)).toBe(mine);
+    expect(readmeCommits(url)[0]).toBe('my own README');
   });
 });

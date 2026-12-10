@@ -1,4 +1,4 @@
-import { ListEnd, Repeat, Zap } from 'lucide-react';
+import { ListEnd, Play, Repeat, Zap } from 'lucide-react';
 import { formatKeys, keysFor } from '../../lib/shortcuts.ts';
 import type { MenuEntry } from '../Menu.tsx';
 import { SplitButton } from '../ui/SplitButton.tsx';
@@ -15,6 +15,8 @@ const ITEM_DATA: Record<StartAction, DataHooks> = {
   trigger: { 'data-trigger-add': true },
   pipeline: { 'data-run-pipeline-start': true },
   'start-worktree': { 'data-start-worktree': true },
+  'save-schedule': { 'data-schedule-edit-save': true },
+  'save-run': { 'data-schedule-edit-save-run': true },
 };
 
 /**
@@ -36,7 +38,7 @@ export function StartButton({
 }) {
   const entryOf = (item: StartButtonState['items'][number]): MenuEntry => ({
     label: item.label,
-    icon: item.action === 'queue' ? <ListEnd size={14} /> : item.action === 'schedule' ? <Repeat size={14} /> : item.action === 'trigger' ? <Zap size={14} /> : undefined,
+    icon: item.action === 'queue' ? <ListEnd size={14} /> : item.action === 'schedule' ? <Repeat size={14} /> : item.action === 'save-run' ? <Play size={14} /> : item.action === 'trigger' ? <Zap size={14} /> : undefined,
     hint: item.shortcut ? formatKeys(keysFor(item.shortcut)) : undefined,
     disabled: item.disabled,
     onSelect: () => onAction(item.action),
@@ -57,7 +59,7 @@ export function StartButton({
       reason={state.reason}
       entries={entries}
       menuDisabled={state.menuDisabled}
-      menuLabel="More ways to start"
+      menuLabel={state.main === 'save-schedule' ? 'More ways to save' : 'More ways to start'}
       data={{ ...data, 'data-start-main': state.main }}
       menuData={{ 'data-start-menu': true }}
     >

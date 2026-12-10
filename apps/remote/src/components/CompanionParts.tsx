@@ -1,3 +1,4 @@
+import { phoneStartedLine } from '../lib/companionReplies.ts';
 import { useEffect, useState, type ReactNode } from 'react';
 import { ArrowUp, Bot, ChevronDown, ChevronRight, ChevronUp, Clock, ImageIcon, Lightbulb, Play } from 'lucide-react';
 import { SwipeRow } from './SwipeRow.tsx';
@@ -136,21 +137,25 @@ export function CompanionsStrip({ companions, prompts, variant, labelOf, selecte
   );
 }
 
-/** Over a session a companion started: "Started by Nova", which opens the companion's chat. */
-export function StartedByCompanion({ name, onOpen }: { name: string; onOpen: (() => void) | null }) {
+/**
+ * Over a session a companion started: "Started by Nova", with the message of yours it started from when the computer
+ * knows it (board 16). A tap opens the companion's chat, at that message.
+ */
+export function StartedByCompanion({ name, from = null, onOpen }: { name: string; from?: { excerpt: string } | null; onOpen: (() => void) | null }) {
+  const line = phoneStartedLine(name, from);
   return (
     <div className="border-b border-border bg-sidebar px-3 py-1.5 sm:px-6" data-remote-started-by-companion={name}>
       <div className="mx-auto flex w-full max-w-3xl items-center gap-2 text-meta text-muted">
         {onOpen ? (
-          <Button variant="quiet" size="md" onClick={onOpen} className="-ml-1 min-w-0 gap-2 px-2!" aria-label={`Started by ${name}. Open its chat`}>
+          <Button variant="quiet" size="md" onClick={onOpen} className="-ml-1 min-w-0 gap-2 px-2!" aria-label={`${line}. Open its chat`} data-remote-started-from={from ? 'message' : undefined}>
             <ArrowUp className="size-4 shrink-0" aria-hidden />
             <Bot className="size-4 shrink-0 text-accent-ink" aria-hidden />
-            <span className="min-w-0 truncate">Started by {name}</span>
+            <span className="min-w-0 truncate">{line}</span>
           </Button>
         ) : (
           <span className="flex items-center gap-2 px-1">
             <Bot className="size-4 shrink-0 text-accent-ink" aria-hidden />
-            Started by {name}
+            <span className="min-w-0 truncate">{line}</span>
           </span>
         )}
       </div>
@@ -333,7 +338,7 @@ function PanelSection({ id, label, rows, tone, onOpen, children }: { id: string;
  * its tokens today and this week. A tap opens a session this computer lists.
  */
 export function CompanionActivitySheet({ name, activity, ownKey, tokens, onOpen, onClose, suggestions }: { name: string; activity: CompanionPanelView; /** Its own chat's key, for its question's row. */ ownKey: string | null; tokens: { today: number; week: number } | null; onOpen: (key: string) => void; onClose: () => void; /** Its suggestion cards (phase 4). */ suggestions?: ReactNode }) {
-  const empty = !activity.ownAsks && !activity.needs.length && !activity.running.length && !activity.doneToday.length;
+  const empty = !activity.ownAsks && !activity.needs.length && !activity.toReview.length && !activity.running.length && !activity.doneToday.length;
   return (
     <Sheet title={`${name}'s activity`} subtitle={tokens ? `${tokenWord(tokens.today)} tokens today · ${tokenWord(tokens.week)} this week` : activity.line} onClose={onClose} tall hook="companion-activity">
       <div className="flex flex-col gap-3 pt-1">
@@ -348,6 +353,7 @@ export function CompanionActivitySheet({ name, activity, ownKey, tokens, onOpen,
             </li>
           )}
         </PanelSection>
+        <PanelSection id="companion-to-review" label="To review" rows={activity.toReview} tone="text-unread" onOpen={onOpen} />
         <PanelSection id="companion-running" label="Running" rows={activity.running} tone="text-accent-ink" onOpen={onOpen} />
         <PanelSection id="companion-done" label="Done today" rows={activity.doneToday} onOpen={onOpen} />
         {empty && <p className="text-body text-muted">{activity.line === 'No sessions yet' ? `Ask ${name} for something. The sessions it starts show here.` : 'Nothing needs you, and nothing runs.'}</p>}
@@ -496,23 +502,6 @@ export function CompanionAskView({ ask, companion, onOpen }: { ask: RemoteCompan
       <span role="status" aria-live="polite" className="sr-only">
         {ask.state === 'answered' ? `${ask.companionName} answered` : ''}
       </span>
-    </div>
-  );
-}
-
-/** A run of the companion's tool calls, folded to one grey line ("Checked the computers · show"); open, the usual run. */
-export function PhoneToolFold({ summary, live, children }: { summary: string; live: boolean; children: ReactNode }) {
-  const [open, setOpen] = useState(false);
-  const shown = open || live;
-  return (
-    <div data-companion-tools={summary}>
-      <p className="text-meta text-muted">
-        {summary} ·{' '}
-        <button type="button" onClick={() => setOpen(!shown)} aria-expanded={shown} className="min-h-8 underline underline-offset-2 pointer-fine:min-h-0" data-companion-tools-toggle>
-          {shown ? 'hide' : 'show'}
-        </button>
-      </p>
-      {shown && <div className="mt-1">{children}</div>}
     </div>
   );
 }

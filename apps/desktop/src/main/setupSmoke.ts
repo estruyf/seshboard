@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import type { BrowserWindow } from 'electron';
 import { preferencesFromDisk, type Preferences } from '@seshboard/protocol/bridge';
 import { until, waitInPage } from './pageDriver.ts';
+import { focusWindow } from './windowFront.ts';
 
 // The smoke steps of the first launch setup (apps/ui/src/components/setup/). They open it through the smoke build's
 // handle (`window.__smoke.setup`, apps/ui/src/state/setupStore.ts), change only the throwaway profile's preferences
@@ -30,7 +31,7 @@ const close = (win: BrowserWindow) => js(win, `${S}?.close()`).catch(() => {});
 
 /** A key as the keyboard sends it. */
 function press(win: BrowserWindow, keyCode: string): void {
-  win.focus();
+  focusWindow(win);
   win.webContents.sendInputEvent({ type: 'keyDown', keyCode });
   win.webContents.sendInputEvent({ type: 'keyUp', keyCode });
 }

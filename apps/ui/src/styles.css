@@ -717,6 +717,13 @@ body {
     cursor: default;
   }
   /*
+   * A text field is typed in, even with a role above (the address bar, the palette and the other search fields are
+   * `combobox` inputs): the I-beam over the whole field, as anywhere else on the system.
+   */
+  :is(input:not([type='checkbox'], [type='radio'], [type='range'], [type='button'], [type='submit'], [type='reset'], [type='color'], [type='file']), textarea):not(:disabled, [readonly]) {
+    cursor: text;
+  }
+  /*
    * Text people can select (messages, code, diffs) gets the browser's own cursor back: the I-beam over
    * the text and the arrow over the space around it, instead of the body's arrow everywhere.
    */
@@ -1509,6 +1516,46 @@ html[data-keyboard-nav] [data-prompt-mark]:focus-visible {
   .reply-flash > * {
     animation: none;
     background-color: color-mix(in srgb, var(--sb-accent) 16%, transparent);
+  }
+}
+
+/*
+ * A job's lane colour in a companion's overview (#424, board 14): `--lane` from the light or dark value the element
+ * carries (`laneVars`), by the mode. The stripe on its card and echo, the bar on its panel row and thread, the square
+ * on its chip.
+ */
+[data-lane] {
+  --lane: var(--lane-light);
+}
+@media (prefers-color-scheme: dark) {
+  [data-lane] {
+    --lane: var(--lane-dark);
+  }
+}
+.theme-dark [data-lane] {
+  --lane: var(--lane-dark);
+}
+.lane-fill {
+  background: var(--lane);
+}
+
+/* A job's card when a report lands: a soft outline in the warning tint for 2s. With reduced motion it shows still. */
+.job-glow {
+  animation: job-glow 2s ease-out;
+}
+@keyframes job-glow {
+  0%,
+  60% {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--sb-warn) 45%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 2px transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .job-glow {
+    animation: none;
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--sb-warn) 45%, transparent);
   }
 }
 

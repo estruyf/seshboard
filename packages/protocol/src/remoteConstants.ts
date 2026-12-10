@@ -154,6 +154,18 @@ export const REMOTE_FEATURE_COMPANIONS = 'companions';
 export const REMOTE_FEATURE_COMPANION_RELAY = 'companion-relay';
 
 /**
+ * In `hello`'s `features`: a job's thread talks to its session (#424, board 16): `companion.relay` takes a message with
+ * no quote, kept for the companion to read with its next turn. Without it the phone sends to the session as a prompt.
+ */
+export const REMOTE_FEATURE_THREAD_RELAY = 'companion-thread-relay';
+
+/**
+ * In `hello`'s `features`: what you have seen of a companion's jobs is the computer's (#424, board 14): `companion.seen`
+ * and `companion.markSeen` answer, and `companion.seen` comes when it changes. Without it the phone keeps its own.
+ */
+export const REMOTE_FEATURE_COMPANION_SEEN = 'companion-seen';
+
+/**
  * In `hello`'s `features`: each companion in `sessions.list` and `sessions.changed` carries `startedSessions`, the
  * sessions it started with their titles, those on other paired computers with that computer's name and their last
  * state there, so the phone shows its panel (Needs you, Running, Done today). Without it the phone has only `started`.

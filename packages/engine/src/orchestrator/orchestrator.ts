@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   agentRefusal,
   DEFAULT_AGENT_POLICY,
@@ -55,7 +56,7 @@ import { RemoteTurns } from './remoteTurns.ts';
 import { AgentWaits, MESSAGES_PER_HOUR, MESSAGES_WITHOUT_YOU, MessageLimits, type WaitEnd } from './agentWaits.ts';
 import type { AgentOutbox } from './agentOutbox.ts';
 import type { AgentLink, AgentLinks } from './agentLinks.ts';
-import { bringsLines, findComputer, matchProject, NO_COMPUTERS, parseRemoteKey, readProfiles, readProjects, remoteSessionKey, writeComputerList, type ComputerLine, type LocalProject, type PairedComputer } from './remoteStart.ts';
+import { bringsLines, findComputer, matchProjectFollowingRenames, NO_COMPUTERS, parseRemoteKey, readProfiles, readProjects, remoteSessionKey, writeComputerList, type ComputerLine, type LocalProject, type PairedComputer } from './remoteStart.ts';
 
 /** A profile a started session can run with: Claude Code's or another provider's (Copilot, Codex). */
 export interface OrchestratorAgent {
@@ -118,6 +119,8 @@ export interface OrchestratorDeps {
   askBrings?(sessionId: string, computer: string, repo: string, lines: Array<[string, string]>): Promise<boolean>;
   /** The project's name and the GitHub repositories its folder's remotes point at, to find it on another computer. */
   localProject?(projectRoot: string): Promise<LocalProject>;
+  /** A GitHub repository's name now (`owner/name`, lowercased), following a rename; null when it can't tell. Left out: renames aren't followed. */
+  currentRepoName?(repo: string): Promise<string | null>;
   /** Messages for a computer that isn't connected, sent when it connects. Left out: such a message is refused. */
   outbox?: AgentOutbox;
   /** How many messages one session sends another (Settings › Remote). Left out: the defaults. */
@@ -555,6 +558,37 @@ export class Orchestrator {
     return this.deliver(from, key, title, route, args);
   }
 
+  /**
+   * Your message from a session to a companion's chat on another computer (`@Innie@involv-elio …`, #424): sent now
+   * through `session.message`, as from that session, the way message_session sends one there (never held in the
+   * outbox: you see at once whether it went). Not counted against the agents' limits: you wrote it. Resolves once it
+   * went, with (in `ended`) how that turn there ends and its last reply then; throws why it couldn't go.
+   */
+  async askThere(from: string, key: string, text: string, timeoutMs: number): Promise<{ ended: Promise<{ end: WaitEnd['end']; reply: string | null }> }> {
+    const remote = parseRemoteKey(key);
+    if (!remote) throw new Error('That is not a session on another computer.');
+    const reach = this.reachable(remote.computerId, 'message', REMOTE_FEATURE_AGENT_MESSAGES);
+    if ('error' in reach) throw new Error(reach.error);
+    const call = (method: 'session.message' | 'session.reply', params: Record<string, unknown>) => this.deps.computers!.call(reach.computer.id, method, { sessionId: remote.sessionId, agent: this.agentOf(from), ...params });
+    // Its own waiter, never the session's: the session's own turns and waits must not end this one.
+    const waiter = `ask:${randomUUID()}`;
+    const ended = this.waits.wait(waiter, key, timeoutMs);
+    try {
+      await call('session.message', { text });
+    } catch (error) {
+      this.waits.ended(waiter, 'stopped', null);
+      throw error;
+    }
+    this.deps.log('info', `Orchestrator: you messaged a companion's chat on ${reach.computer.name} from ${from}`);
+    // Wrapped, so the caller has it once the message went rather than once the turn there ends.
+    return {
+      ended: ended.then(async ({ end }) => {
+        const reply = end === 'finished' || end === 'waiting' ? (((await call('session.reply', {}).catch(() => null)) as { reply?: string | null } | null)?.reply ?? null) : null;
+        return { end, reply };
+      }),
+    };
+  }
+
   /** wait_for_session on a companion's chat on another computer (#424): as for any session there. */
   async waitThere(from: string, key: string, title: string, args: Record<string, unknown>): Promise<OrchestratorToolResult> {
     const remote = parseRemoteKey(key);
@@ -959,7 +993,7 @@ export class Orchestrator {
 
   /** This project on another computer, from its `projects.list`. */
   private async projectOn(computer: PairedComputer, local: LocalProject) {
-    return matchProject(readProjects(await this.deps.computers!.call(computer.id, 'projects.list', {})), local);
+    return matchProjectFollowingRenames(readProjects(await this.deps.computers!.call(computer.id, 'projects.list', {})), local, this.deps.currentRepoName ?? (async () => null));
   }
 
   /**

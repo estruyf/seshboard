@@ -11,7 +11,7 @@ import { Radio, RadioGroup } from '../ui/Radio.tsx';
 import { Select } from '../ui/Select.tsx';
 import { useCompanionAgent } from './companionAgent.tsx';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
-import { CompanionReachField } from './CompanionReachField.tsx';
+import { CompanionReachField, reachIntro } from './CompanionReachField.tsx';
 import { LookRadios, useOtherBodies, type LookChoice, SELECT_FIELD } from './CompanionLookFields.tsx';
 import { applyPreset, AutonomyLimits, AutonomyPicker } from './AutonomyPresets.tsx';
 import { toast } from '../../state/toastStore.ts';
@@ -48,6 +48,7 @@ export function CompanionDialog({ onClose }: { onClose(): void }) {
   const [picked, setPicked] = useState<string[]>([]);
   // Its projects unless you choose otherwise: Anywhere is a choice made with its warning in view.
   const [reach, setReach] = useState<CompanionReach>('projects');
+  const [folders, setFolders] = useState<string[]>([]);
   const [profileId, setProfileId] = useState(BUILTIN_PROFILE_ID);
   const [instructions, setInstructions] = useState('');
   const [persona, setPersona] = useState('');
@@ -73,7 +74,7 @@ export function CompanionDialog({ onClose }: { onClose(): void }) {
     if (!client) return setError('Not connected to the engine');
     setBusy(true);
     setError(null);
-    const draft = { name: name.trim(), projects: all ? null : picked, reach, profileId: profileId === BUILTIN_PROFILE_ID ? null : profileId, model: null, effort: null, instructions, persona, ...lookDraft(look, voice) };
+    const draft = { name: name.trim(), projects: all ? null : picked, reach, folders, profileId: profileId === BUILTIN_PROFILE_ID ? null : profileId, model: null, effort: null, instructions, persona, ...lookDraft(look, voice) };
     let created: { id: string; sessionId: string | null };
     try {
       created = await client.call('companions.create', { draft });
@@ -229,7 +230,8 @@ export function CompanionDialog({ onClose }: { onClose(): void }) {
 
             <div className="flex flex-col gap-1.5">
               <p className="text-ui font-medium text-text">Reach</p>
-              <CompanionReachField name={name.trim() || 'It'} value={reach} onChange={setReach} hook="companion" />
+              <p className="text-meta text-muted">{reachIntro(name.trim() || 'It')}</p>
+              <CompanionReachField name={name.trim() || 'It'} value={reach} onChange={setReach} folders={folders} onFolders={setFolders} hook="companion" />
             </div>
 
             {agent.profiles.length > 1 && (

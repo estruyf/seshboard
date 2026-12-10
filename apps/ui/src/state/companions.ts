@@ -1,4 +1,4 @@
-import { avatarState, BODY_LABELS, isSameOrInside, type CompanionAppearance, type CompanionBody, type CompanionColor, type CompanionVoice, parseCompanionAddress, type AvatarState, type NamedCompanion, type ProjectInfo } from '@seshboard/protocol/client';
+import { avatarState, BODY_LABELS, inJobOrder, companionMention, computerSlug, isSameOrInside, type CompanionAppearance, type CompanionBody, type CompanionColor, type CompanionVoice, parseCompanionAddress, type AvatarState, type NamedCompanion, type ProjectInfo } from '@seshboard/protocol/client';
 import type { RowStatus } from './sidebarRows.ts';
 
 /*
@@ -49,7 +49,7 @@ export interface CompanionRowState {
   line: string;
   /**
    * Its own chat has a reply you haven't read (a summary after a Session update, say). The sessions it started are
-   * never unread themselves (the companion owns their attention), so this is where something new shows.
+   * in To review on their own rows once they finish; this is the companion's own news.
    */
   unread: boolean;
   /** The sessions it started that wait on you (a permission or a question), oldest start first: the row links each. */
@@ -68,19 +68,76 @@ export function companionRowState(own: RowStatus | undefined, hasSession: boolea
   return { status, line: parts.length ? parts.join(' · ') : 'Idle', unread, needs };
 }
 
-/**
- * The companions the `@` list offers at the start of a session's message box: those whose name starts with what was
- * typed (any case), never the one whose own session this is.
- */
-export function companionOptions<C extends Pick<NamedCompanion, 'id' | 'name' | 'sessionId'>>(companions: readonly C[], query: string, selfSessionId: string): Array<{ id: string; name: string }> {
-  const q = query.toLowerCase();
-  return companions.filter((c) => c.sessionId !== selfSessionId && c.name.toLowerCase().startsWith(q)).map((c) => ({ id: c.id, name: c.name }));
+/** A companion the `@` list offers: one here, or one on another paired computer (#424). */
+export interface CompanionPick {
+  /** Unique across computers: `here:<id>`, or the remote entry's `computerId:companionId`. */
+  key: string;
+  /** Its id on its own computer. */
+  id: string;
+  name: string;
+  /** What goes in the box: `@Nova` here, `@Nova@involv-elio` on another computer (`companionMention`). */
+  mention: string;
+  /** Its computer when it is on another one. */
+  computer: { id: string; name: string } | null;
+  /** How its face looks; null for one here without the fields (tests). */
+  look: { name: string; appearance: CompanionAppearance; body: CompanionBody; color: CompanionColor } | null;
+  /** Its computer is not connected: shown dimmed, and it can't be picked. */
+  offline: boolean;
+  /** Why it can't be picked now (offline, no chat yet); null when it can. */
+  unavailable: string | null;
+  /** Another companion in the list has the same name: its row names where it is ("on this computer"). */
+  twin: boolean;
 }
 
-/** A message from a session's box that goes to a companion (`@Nova …`): which, and the words; null for any other. */
-export function companionAddressIn<C extends Pick<NamedCompanion, 'id' | 'name' | 'sessionId'>>(text: string, companions: readonly C[], selfSessionId: string): { companion: C; text: string } | null {
-  const found = parseCompanionAddress(text, companions);
-  return found && found.companion.sessionId !== selfSessionId ? found : null;
+/** What the `@` list needs of a companion on another computer (`RemoteCompanionEntry`). */
+export type RemotePickSource = { key: string; id: string; name: string; computerId: string; computerName: string; offline: boolean; rowId: string | null; look: { name: string; appearance: CompanionAppearance; body: CompanionBody; color: CompanionColor } };
+type LocalPickSource = Pick<NamedCompanion, 'id' | 'name' | 'sessionId'> & Partial<Pick<NamedCompanion, 'appearance' | 'body' | 'color'>>;
+
+function localPick(c: LocalPickSource): CompanionPick {
+  const look = c.appearance && c.body && c.color ? { name: c.name, appearance: c.appearance, body: c.body, color: c.color } : null;
+  return { key: `here:${c.id}`, id: c.id, name: c.name, mention: companionMention(c.name), computer: null, look, offline: false, unavailable: null, twin: false };
+}
+
+function remotePick(e: RemotePickSource): CompanionPick {
+  const unavailable = e.offline ? `${e.computerName} is offline. Send it when it’s back.` : e.rowId === null ? `No chat yet. Open it on ${e.computerName} first.` : null;
+  return { key: e.key, id: e.id, name: e.name, mention: companionMention(e.name, e.computerName), computer: { id: e.computerId, name: e.computerName }, look: e.look, offline: e.offline, unavailable, twin: false };
+}
+
+/** Marks the picks that share a name with another, so their rows say where each is. */
+function markTwins(picks: CompanionPick[]): CompanionPick[] {
+  const count = new Map<string, number>();
+  for (const p of picks) count.set(p.name.toLowerCase(), (count.get(p.name.toLowerCase()) ?? 0) + 1);
+  return picks.map((p) => ((count.get(p.name.toLowerCase()) ?? 0) > 1 ? { ...p, twin: true } : p));
+}
+
+/**
+ * The companions the `@` list offers at the start of a session's message box: this computer's whose name starts with
+ * what was typed (any case), never the one whose own session this is, then other computers' (by name, or by their
+ * computer's name). Twins (a Nova here and one on involv-elio) are marked, and each inserts its own mention.
+ */
+export function companionOptions(companions: readonly LocalPickSource[], query: string, selfSessionId: string, remote: readonly RemotePickSource[] = []): CompanionPick[] {
+  const q = query.toLowerCase();
+  const local = companions.filter((c) => c.sessionId !== selfSessionId && c.name.toLowerCase().startsWith(q)).map(localPick);
+  const there = remote.filter((e) => e.name.toLowerCase().startsWith(q) || computerSlug(e.computerName).toLowerCase().startsWith(q)).map(remotePick);
+  // Twins are told apart against every companion, not only the ones that match what was typed so far.
+  const all = markTwins([...companions.filter((c) => c.sessionId !== selfSessionId).map(localPick), ...remote.map(remotePick)]);
+  const twins = new Set(all.filter((p) => p.twin).map((p) => p.key));
+  return [...local, ...there].map((p) => (twins.has(p.key) ? { ...p, twin: true } : p));
+}
+
+/**
+ * A message from a session's box that goes to a companion (`@Nova …` here, `@Nova@involv-elio …` on another computer):
+ * which, and the words; null for any other. Never the companion whose own session this is.
+ */
+export function companionAddressIn(text: string, companions: readonly LocalPickSource[], selfSessionId: string, remote: readonly RemotePickSource[] = []): { companion: CompanionPick; text: string } | null {
+  // Its own companion stays among the names, so `@Nova` in Nova's chat is no address, as before, rather than another Nova's.
+  const own = new Set(companions.filter((c) => c.sessionId === selfSessionId).map((c) => `here:${c.id}`));
+  const picks = [...companions.map(localPick), ...remote.map(remotePick)];
+  const found = parseCompanionAddress(
+    text,
+    picks.map((pick) => ({ name: pick.name, computer: pick.computer?.name ?? null, pick })),
+  );
+  return found && !own.has(found.companion.pick.key) ? { companion: found.companion.pick, text: found.text } : null;
 }
 
 /** How a session a companion started is doing, as its Activity says it. */
@@ -106,8 +163,8 @@ export function companionActivity(
   statusOf: (sessionId: string) => RowStatus | undefined,
   waiting: ReadonlyArray<{ sessionId: string; createdAt: number }>,
 ): { rows: ActivityRow[]; questions: Array<{ sessionId: string; own: boolean }>; line: string } {
-  const rows = [...companion.started]
-    .sort((a, b) => b.startedAt - a.startedAt)
+  // The jobs' order (`compareJobStart`), as the panel and the job bar: a row stays put while its session works.
+  const rows = inJobOrder(companion.started, (s) => ({ id: s.sessionId, startedAt: s.startedAt }))
     .map((s): ActivityRow => {
       const status = statusOf(s.sessionId);
       const state: ActivityState = status === 'running' || status === 'background' ? 'working' : status === 'needs-you' ? 'waiting' : status === 'error' ? 'failed' : 'done';
@@ -125,20 +182,32 @@ export function companionActivity(
 }
 
 /**
- * The Activity card's one state line (#424, board 13), next to "Activity": what runs, what waits for you, what failed,
- * and what finished today ("1 running · 16 done today", "Nothing running · 17 done today"). "No sessions yet" before
- * it started any.
+ * The Activity folded to one line in a companion's view (#424, board 8): what it did last, newest first ("Started Docs:
+ * new pages · asked you something · finished Date library check"), at most `max` parts; its line when it did nothing yet.
  */
-export function activityStateLine(counts: { running: number; waiting: number; failed: number; doneToday: number; total: number }): string {
-  if (!counts.total && !counts.waiting) return 'No sessions yet';
-  return [
-    counts.running ? `${counts.running} running` : 'Nothing running',
-    counts.waiting ? `${counts.waiting} waiting for you` : null,
-    counts.failed ? `${counts.failed} failed` : null,
-    counts.doneToday ? `${counts.doneToday} done today` : null,
-  ]
-    .filter(Boolean)
-    .join(' · ');
+export function activityStrip(activity: { rows: readonly ActivityRow[]; questions: ReadonlyArray<{ own: boolean }>; line: string }, max = 3): string {
+  const parts: string[] = [];
+  if (activity.questions.some((q) => q.own)) parts.push('asked you something');
+  for (const row of activity.rows) {
+    if (parts.length >= max) break;
+    parts.push(row.state === 'working' ? `Started ${row.title}` : row.state === 'waiting' ? `${row.title} waits for you` : row.state === 'failed' ? `${row.title} failed` : `finished ${row.title}`);
+  }
+  if (!parts.length) return activity.line;
+  const text = parts.join(' · ');
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** Which of its sessions the Activity lists: the ones that need attention (Active), or all of them. */
+export type ActivityFilter = 'active' | 'all';
+
+/**
+ * The rows the Activity's Started list shows under a filter. Active keeps the sessions working or waiting for you; done
+ * and failed ones are hidden (failed still shows in the card's line), and `hidden` counts them for the heading.
+ */
+export function filterActivityRows(rows: readonly ActivityRow[], filter: ActivityFilter): { shown: ActivityRow[]; hidden: number } {
+  if (filter === 'all') return { shown: [...rows], hidden: 0 };
+  const shown = rows.filter((r) => r.state === 'working' || r.state === 'waiting');
+  return { shown, hidden: rows.length - shown.length };
 }
 
 /**
@@ -214,4 +283,36 @@ export function peekOf(questions: readonly PeekQuestion[], options: { openSessio
   const open = options.companions.find((c) => c.sessionId !== null && c.sessionId === options.openSessionId)?.id ?? null;
   const shown = questions.filter((q) => q.companionId !== open && !options.dismissed.has(q.requestId));
   return shown.length ? { question: shown[0]!, more: shown.length - 1 } : null;
+}
+
+/** One companion as the folded Companions header reads it: its own session's state and those of the sessions it started. */
+export interface CompanionFoldInput {
+  own: RowStatus | undefined;
+  hasSession: boolean;
+  started: ReadonlyArray<RowStatus | undefined>;
+  /** On a computer that is offline: counted, but its last state says nothing now. */
+  offline?: boolean;
+}
+
+/** What the folded Companions header says: how many there are, and how many need you, work or have a new reply. */
+export interface CompanionsFoldSummary {
+  count: number;
+  /** It, or a session it started, waits on you. */
+  needsYou: number;
+  /** It or a session it started is working, and nothing of it waits on you. */
+  working: number;
+  /** Its own chat has a reply you haven't read. */
+  unread: number;
+}
+
+export function companionsFoldSummary(items: readonly CompanionFoldInput[]): CompanionsFoldSummary {
+  const summary: CompanionsFoldSummary = { count: items.length, needsYou: 0, working: 0, unread: 0 };
+  for (const item of items) {
+    if (item.offline) continue;
+    const state = companionRowState(item.own, item.hasSession, item.started.map((status, i) => ({ sessionId: String(i), title: '', status })));
+    if (state.status === 'needs-you') summary.needsYou++;
+    else if (item.hasSession && (item.own === 'running' || item.started.some((s) => s === 'running' || s === 'background'))) summary.working++;
+    if (state.unread) summary.unread++;
+  }
+  return summary;
 }

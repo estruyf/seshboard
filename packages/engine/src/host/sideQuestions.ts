@@ -82,6 +82,9 @@ export const READ_ONLY_STEP_REASON = 'This step is read only: read files, search
 /** What Claude is told when it tries anything else. */
 export const READ_ONLY_REASON = 'Questions about the session can only read: read files, search, and run git status, diff, log or show. Nothing else is allowed.';
 
+/** What a one-question helper (`answerOnce`, a provider's too) is told if it tries a tool: it has none. */
+export const NO_TOOLS_REASON = 'No tools are available here. Answer from the prompt alone.';
+
 /**
  * The prompt the fork gets: the session's conversation is already in it, so this frames the question as one asked
  * on the side (and says that a turn may still be running), with the thread's earlier questions and answers.

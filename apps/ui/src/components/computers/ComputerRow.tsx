@@ -416,7 +416,7 @@ export function ComputerRow({
               data: { 'data-computer-notify-option': value },
             })),
             // Which sessions show is a filter where you look (ComputersStrip), not a setting: say where it went.
-            { note: `Which sessions show in the sidebar is a filter on ${name}’s chip there.`, tone: 'faint' as const },
+            { note: `Which sessions show in the sidebar is a filter on ${name}’s row in the Computers menu on the rail.`, tone: 'faint' as const },
           ]}
         />
       )}

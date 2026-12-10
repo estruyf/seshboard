@@ -4,17 +4,18 @@ import type { ModStatus } from '@seshboard/protocol/client';
 import { useSessionMods } from '../../state/modsStore.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
 import { Popover } from '../ui/Popover.tsx';
+import { FOOTER_WORD } from '../composer/footerFit.ts';
 import { fitModChips, plusLabel, screenedBy } from './modFooter.ts';
 import { shownMods } from './modVisibility.ts';
 
 const CHIP = 'flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-ui whitespace-nowrap';
 
-/** The shield and its word; icon-only, the word stays for screen readers. */
+/** The shield and its word; icon-only (or in a narrow box, footerFit.ts), the word stays for screen readers. */
 function ShieldFace({ iconOnly }: { iconOnly: boolean }) {
   return (
     <>
       <ShieldCheck size={12} className="shrink-0" aria-hidden />
-      <span className={iconOnly ? 'sr-only' : undefined}>checked</span>
+      <span className={iconOnly ? 'sr-only' : FOOTER_WORD}>checked</span>
     </>
   );
 }

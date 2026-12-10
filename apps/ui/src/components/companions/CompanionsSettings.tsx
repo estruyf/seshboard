@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { Plus, X } from 'lucide-react';
 import { ALL_PROJECTS_ONLY, ALWAYS_ASK, ruleChoicesFor, BUILTIN_PROFILE_ID, LOOK_HOURS, type LookSchedule, companionNameError, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, MAX_COMPANION_PERSONA, RULE_TOOL_LABELS, RULE_TOOLS, ruleLine, type CompanionReach, type CompanionVoice, type Effort, type NamedCompanion, type RuleChoice, type RuleTool } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
@@ -24,7 +24,8 @@ import type { CompanionAnimations } from '@seshboard/protocol/bridge';
 import { autonomyPresetOf } from '@seshboard/protocol/client';
 import { Notice } from '../ui/Notice.tsx';
 import { Pill } from '../ui/Pill.tsx';
-import { CompanionReachField } from './CompanionReachField.tsx';
+import { CompanionReachField, reachIntro } from './CompanionReachField.tsx';
+import { ConfirmDialog } from '../ConfirmDialog.tsx';
 import { AutonomyLimits, AutonomyPicker, usePresetApply } from './AutonomyPresets.tsx';
 
 /** How much every companion's face moves (#424): one setting for all of them. */
@@ -147,7 +148,6 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
   const [name, setName] = useState(companion.name);
   const [all, setAll] = useState(companion.projects === null);
   const [picked, setPicked] = useState<string[]>(companion.projects ?? []);
-  const [reach, setReach] = useState<CompanionReach>(companion.reach);
   const [profileId, setProfileId] = useState(companion.profileId ?? BUILTIN_PROFILE_ID);
   const [model, setModel] = useState(companion.model ?? '');
   const [effort, setEffort] = useState<string>(companion.effort ?? '');
@@ -173,7 +173,6 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
     name.trim() !== companion.name ||
     all !== (companion.projects === null) ||
     (!all && picked.join('\n') !== (companion.projects ?? []).join('\n')) ||
-    reach !== companion.reach ||
     (profileId === BUILTIN_PROFILE_ID ? null : profileId) !== companion.profileId ||
     (model || null) !== companion.model ||
     (effort || null) !== companion.effort ||
@@ -190,13 +189,27 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
     setBusy(true);
     setError(null);
     try {
-      await client.call('companions.update', { id: companion.id, draft: { name: name.trim(), projects: all ? null : picked, reach, profileId: profileId === BUILTIN_PROFILE_ID ? null : profileId, model: model || null, effort: (effort || null) as Effort | null, instructions, persona, ...lookDraft(look, voice) } });
+      await client.call('companions.update', { id: companion.id, draft: { name: name.trim(), projects: all ? null : picked, profileId: profileId === BUILTIN_PROFILE_ID ? null : profileId, model: model || null, effort: (effort || null) as Effort | null, instructions, persona, ...lookDraft(look, voice) } });
       toast(`Saved ${name.trim()}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
+  };
+  /** Discard: every field back to what is saved. */
+  const discard = () => {
+    setName(companion.name);
+    setAll(companion.projects === null);
+    setPicked(companion.projects ?? []);
+    setProfileId(companion.profileId ?? BUILTIN_PROFILE_ID);
+    setModel(companion.model ?? '');
+    setEffort(companion.effort ?? '');
+    setInstructions(companion.instructions);
+    setLook({ appearance: companion.appearance, body: companion.body, color: companion.color });
+    setVoice(companion.voice);
+    setPersona(companion.persona);
+    setError(null);
   };
   const nameOf = (root: string) => projects.find((p) => p.root === root)?.name ?? root.split(/[\\/]/).filter(Boolean).pop() ?? root;
 
@@ -205,7 +218,7 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
       <div className="flex items-center gap-3">
         {/* Follows the look picked below, live. */}
         <CompanionAvatar companion={{ name: name.trim() || companion.name, ...look }} state={face} size={64} labelled={false} />
-        <h3 id={`${id}-title`} className="min-w-0 flex-1 truncate text-body font-semibold text-text">
+        <h3 id={`${id}-title`} className="min-w-0 flex-1 truncate text-title font-semibold text-text">
           {companion.name}
         </h3>
         {/* Its saved reach, in view at the top: Anywhere lifts the folder limit. */}
@@ -220,6 +233,7 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
 
       <NoRulesHint companion={companion} />
 
+      <SettingsSection title="General" intro="Its name, projects, look and model. Changes here wait for Save, in the bar at the bottom." hook="general">
       <div className="grid grid-cols-[minmax(0,6.5rem)_minmax(0,1fr)] items-start gap-x-4 gap-y-3 @max-[560px]:grid-cols-1">
         <label htmlFor={`${id}-name`} className="pt-1 text-ui text-text">
           Name
@@ -255,9 +269,6 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
             </div>
           )}
         </div>
-
-        <span className="pt-1 text-ui text-text">Reach</span>
-        <CompanionReachField name={name.trim() || companion.name} value={reach} onChange={setReach} hook="companion-settings" />
 
         {agent.profiles.length > 1 && (
           <>
@@ -303,22 +314,98 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
         </label>
         <textarea id={`${id}-instructions`} value={instructions} maxLength={MAX_COMPANION_INSTRUCTIONS} onChange={(e) => setInstructions(e.target.value)} rows={4} placeholder="How it works for you." className={`${FIELD} col-span-full w-full resize-y px-2.5 py-1.5 text-ui`} data-companion-settings-instructions />
       </div>
-      <div className="flex items-center justify-end gap-2">
-        {error && (
-          <p role="alert" className="mr-auto text-ui text-error">
-            {error}
-          </p>
-        )}
-        <Button variant="primary" size="sm" disabled={!canSave} aria-busy={busy || undefined} onClick={() => void save()} data-companion-settings-save>
-          {busy ? 'Saving…' : 'Save'}
-        </Button>
-      </div>
+      </SettingsSection>
 
       <LookSettings companion={companion} />
 
+      <ReachSettings companion={companion} />
+
       {/* Anywhere: its tools take every project, so a rule can be for any of them. */}
       <Rules companion={companion} nameOf={nameOf} projects={companion.projects === null || companion.reach === 'anywhere' ? projects.map((p) => p.root) : companion.projects} />
+
+      {/* Its General fields save together: while one differs, a bar stays in view at the bottom of the pane with Save,
+          wherever you scrolled to in this companion's card. Reach, Background look and Rules apply at once. */}
+      {(changed || error) && (
+        <div className="overlay sticky bottom-3 z-10 flex flex-wrap items-center gap-2 rounded-xl px-3 py-2" role="region" aria-label={`Unsaved changes to ${companion.name}`} data-companion-settings-unsaved>
+          {error ? (
+            <p role="alert" className="mr-auto min-w-0 text-ui text-error">
+              {error}
+            </p>
+          ) : (
+            <p className="mr-auto min-w-0 text-ui text-text">
+              Unsaved changes to {companion.name}
+              {nameError && <span className="text-muted">: {nameError}</span>}
+              {!nameError && !all && picked.length === 0 && <span className="text-muted">: pick at least one project</span>}
+            </p>
+          )}
+          <Button disabled={busy} onClick={discard} data-companion-settings-discard>
+            Discard
+          </Button>
+          <Button variant="primary" disabled={!canSave} aria-busy={busy || undefined} onClick={() => void save()} data-companion-settings-save>
+            {busy ? 'Saving…' : 'Save'}
+          </Button>
+        </div>
+      )}
     </section>
+  );
+}
+
+/** One section of a companion's card: a heading you can spot while scrolling, what it is, then its settings. */
+function SettingsSection({ title, intro, hook, children }: { title: string; intro?: ReactNode; hook: string; children: ReactNode }) {
+  const headingId = useId();
+  return (
+    <section className="flex flex-col gap-3 pt-2" aria-labelledby={headingId} {...{ [`data-companion-section`]: hook }}>
+      <div className="flex flex-col gap-0.5">
+        <h4 id={headingId} className="text-body font-semibold text-text">
+          {title}
+        </h4>
+        {intro && <p className="max-w-[44rem] text-meta text-muted">{intro}</p>}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/**
+ * Its Reach (Settings › Companions): where it reads files and runs commands itself. Applies at once, as its look and
+ * rules do; Anywhere asks first, with what it lets the companion do.
+ */
+function ReachSettings({ companion }: { companion: NamedCompanion }) {
+  const connection = useEngineConnection();
+  const client = connection.status === 'connected' ? connection.client : null;
+  const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const apply = async (reach: CompanionReach, folders: readonly string[]) => {
+    if (!client) return;
+    setBusy(true);
+    try {
+      await client.call('companions.setReach', { id: companion.id, reach, folders: [...folders] });
+    } catch (e) {
+      toast(`Could not change ${companion.name}’s reach: ${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const pick = (reach: CompanionReach) => {
+    if (reach === companion.reach) return;
+    if (reach === 'anywhere') setConfirming(true);
+    else void apply(reach, companion.folders);
+  };
+  return (
+    <SettingsSection title="Reach" intro={reachIntro(companion.name)} hook="reach">
+      <CompanionReachField name={companion.name} value={companion.reach} onChange={pick} folders={companion.folders} onFolders={(folders) => void apply('folders', folders)} hook="companion-settings" disabled={busy} />
+      {confirming && (
+        <ConfirmDialog
+          title={`Let ${companion.name} reach anywhere?`}
+          body={`${companion.name} can then read and change any file and run any command on this computer. Its rules and its chat’s mode still decide what asks you first.`}
+          confirmLabel="Reach anywhere"
+          danger
+          data={{ 'data-companion-reach-confirm': true }}
+          onConfirm={() => apply('anywhere', companion.folders)}
+          onClose={() => setConfirming(false)}
+        />
+      )}
+    </SettingsSection>
   );
 }
 
@@ -343,10 +430,10 @@ function LookSettings({ companion }: { companion: NamedCompanion }) {
   const time = look.kind === 'at' ? look.rule.time : '08:00';
   const set = (next: LookSchedule) => void client?.call('companions.setLook', { id: companion.id, look: next }).catch((e: Error) => toast(`Could not change the look: ${e.message}`));
   return (
-    <div className="flex flex-col gap-2" data-companion-look>
-      <div>
-        <h4 className="text-ui font-semibold text-text">Background look</h4>
-        <p className="text-meta text-muted">While you are away, {companion.name} reads its projects (sessions, git, pull requests, triggers) and leaves suggestions on its Activity. It only reads and suggests. It never looks while paused, under Do not disturb, or at a usage limit; each look costs one turn.</p>
+    <div className="flex flex-col gap-2 pt-2" data-companion-look>
+      <div className="flex flex-col gap-0.5">
+        <h4 className="text-body font-semibold text-text">Background look</h4>
+        <p className="max-w-[44rem] text-meta text-muted">While you are away, {companion.name} reads its projects (sessions, git, pull requests, triggers) and leaves suggestions on its Activity. It only reads and suggests. It never looks while paused, under Do not disturb, or at a usage limit; each look costs one turn.</p>
       </div>
       {!companion.lookAvailable && (
         <p className="text-meta text-muted" data-companion-look-unavailable>
@@ -404,12 +491,12 @@ function Rules({ companion, projects, nameOf }: { companion: NamedCompanion; pro
   const [choice, setChoice] = useState<RuleChoice>('allow');
   const set = (projectRoot: string | null, t: RuleTool, c: RuleChoice | null) => void client?.call('companions.setRule', { id: companion.id, projectRoot, tool: t, choice: c }).catch((e: Error) => toast(`Could not change the rule: ${e.message}`));
   return (
-    <div className="flex flex-col gap-2" data-companion-rules>
-      <div>
-        <h4 className="text-ui font-semibold text-text">Rules</h4>
-        <p className="text-meta text-muted">
-          Each start, message, shell command and automation change asks you on a card, unless a rule here allows or blocks it. Once Run shell commands is allowed, its commands follow its chat’s mode, which you set in its composer (Auto or Ask first).{' '}
-          {companion.reach === 'anywhere' ? 'Its reach is Anywhere, so a command outside its projects asks only when its chat’s mode does.' : 'A command that reaches outside its projects still asks.'}
+    <div className="flex flex-col gap-2 pt-2" data-companion-rules>
+      <div className="flex flex-col gap-0.5">
+        <h4 className="text-body font-semibold text-text">Rules</h4>
+        <p className="max-w-[44rem] text-meta text-muted">
+          What it may do without asking you. Each start, message, shell command and automation change asks you on a card, unless a rule here allows or blocks it. Once Run shell commands is allowed, its commands follow its chat’s mode, which you set in its composer (Auto or Ask first).{' '}
+          {companion.reach === 'anywhere' ? 'Its reach is Anywhere, so a command outside its projects asks only when its chat’s mode does.' : 'A command outside its reach (see Reach above) still asks.'}
         </p>
       </div>
       <AutonomySetting companion={companion} />

@@ -1,5 +1,6 @@
 import type { BrowserWindow } from 'electron';
 import { settle, waitInPage } from './pageDriver.ts';
+import { focusWindow } from './windowFront.ts';
 import { platformModifiers } from './smokeKeys.ts';
 
 // The smoke steps of Minimal mode, the Black and white theme, Code highlighting and Project colours. They change only
@@ -33,7 +34,7 @@ export async function runMinimalPreferenceStep(win: BrowserWindow, deps: Minimal
   const was = deps.prefs().minimalMode;
   if (was) deps.update({ minimalMode: false });
   if (!(await waitInPage(win, `!document.documentElement.hasAttribute('data-minimal')`, 2_000))) return 'Minimal mode was on and did not turn off';
-  win.focus();
+  focusWindow(win);
   pressMinimalKey(win);
   if (!(await waitInPage(win, MINIMAL_ON, 2_000))) return '⌘⇧. did not turn Minimal mode on (no data-minimal="true" on the root)';
   if (!deps.prefs().minimalMode) return 'Minimal mode turned on but was not saved';

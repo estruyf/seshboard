@@ -337,3 +337,16 @@ export function takeClosed(closed: readonly BrowserTab[], owner?: string): { tab
 export function rowIndicators(open: { terminal: boolean; tabs: number }): Array<'terminal' | 'browser'> {
   return [...(open.terminal ? (['terminal'] as const) : []), ...(open.tabs > 0 ? (['browser'] as const) : [])];
 }
+
+/**
+ * A tab's × in the Browser view's list and a session's tab strip: its name for screen readers, its tooltip, and whether
+ * ⌘W (`browser.close-tab`) goes in the tooltip. ⌘W closes the tab in front, so only that tab's × names it. A pinned tab
+ * takes a second click (`askClose`): after the first, the × says so.
+ */
+export function closeTabButton(tab: BrowserTab, { selected, asking }: { selected: boolean; asking: boolean }): { label: string; tooltip: string; shortcut: boolean } {
+  return {
+    label: asking ? `Close ${tabName(tab)} (pinned)` : `Close ${tabName(tab)}`,
+    tooltip: asking ? 'Close pinned tab' : 'Close tab',
+    shortcut: selected,
+  };
+}

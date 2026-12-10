@@ -7,7 +7,7 @@ import type { PushPrefs } from '../lib/pushSupport.ts';
 import { TEXT_SIZES } from '../lib/textSize.ts';
 import { chooseTextSize, subscribeTextSize, textSizeChoice } from '../lib/themeApply.ts';
 import { TONE_DOT } from './ConnectionStatus.tsx';
-import { toggleCompanion } from '../lib/pushSupport.ts';
+import { anyMoment, toggleCompanion } from '../lib/pushSupport.ts';
 import { AWAY_NOTE, awayNote, MomentChoices, pushNote, switchPush, SwitchLook } from './Notifications.tsx';
 import { ColourChoices, ModeChoices } from './ThemeSheet.tsx';
 import { toast } from './Toasts.tsx';
@@ -63,7 +63,7 @@ export function SettingsView({
   const connected = push.targets.length > 0;
   const note = pushNote(support, connected);
   const older = outdated(push);
-  const pushOn = prefs.on && (prefs.needsYou || prefs.finished);
+  const pushOn = prefs.on && anyMoment(prefs);
   const away = awayNote(push, prefs);
   const canChange = support === 'ready' && connected && !busy;
   const change = async (run: () => Promise<PushPrefs>) => {

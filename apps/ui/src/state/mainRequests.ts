@@ -10,6 +10,8 @@ import { PROJECT_TABS, openProject, type ProjectTab } from './projectPageStore.t
 import { useProjects } from './projectsStore.ts';
 import { goToAdjacentSession, goToNextNeedsYou } from './sessionNav.ts';
 import { useSessions, type SettingsSection } from './sessionsStore.ts';
+import { toast } from './toastStore.ts';
+import { findCompanion, openCompanionTarget } from './openCompanionTarget.ts';
 
 /**
  * Shows what a pop-out asked the main window for (`showInMain`): a pop-out has no Settings, Usage, project pages,
@@ -53,6 +55,11 @@ export function runMainRequest(request: MainWindowRequest): void {
       return;
     case 'browser':
       openBrowserView();
+      return;
+    case 'companion':
+      void findCompanion({ id: request.id, name: null, computer: request.computerId })
+        .then((target) => openCompanionTarget(target))
+        .then((why) => why && toast(why));
       return;
     case 'navigate':
       if (request.to === 'needs-you') goToNextNeedsYou();

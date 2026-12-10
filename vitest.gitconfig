@@ -1,0 +1,9 @@
+# The global git config for tests (vitest.setup.ts): an identity for the commits tests make, and signing off, so
+# git tests never depend on the developer's own git config.
+[user]
+	name = Seshboard Tests
+	email = tests@seshboard.invalid
+[commit]
+	gpgsign = false
+[tag]
+	gpgsign = false

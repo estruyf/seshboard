@@ -24,6 +24,7 @@ export function runRowData(state: PipelineRunState, kept = false): SessionRowDat
     isWorktree: run.cwd !== run.projectRoot,
     live: null,
     summary: null,
+    mergedPr: run.mergedPr,
     pinned: false,
     archivedAt: run.archivedAt,
     restoredAt: run.restoredAt,

@@ -85,8 +85,11 @@ function world(options: { hold?: () => StepHold | null; actions?: StepActionResu
   const busy = new Map<string, 'working' | 'waiting'>();
   /** Sessions with background tasks still running. */
   const background = new Set<string>();
-  /** The checkout as Push sees it, and how many previews were written. */
-  const checkout = { stamp: 'a', previews: 0 };
+  /**
+   * The checkout as Push sees it, how many previews were written, whether it has nothing to commit or push, and the
+   * name Push gives the branch when the remote's rules refuse it.
+   */
+  const checkout: { stamp: string; previews: number; nothing: boolean; renamed: { from: string; to: string } | null } = { stamp: 'a', previews: 0, nothing: false, renamed: null };
   /** Sessions with a question or permission waiting for an answer. */
   const asking = new Set<string>();
   const titles = new Map<string, string>();
@@ -145,8 +148,10 @@ function world(options: { hold?: () => StepHold | null; actions?: StepActionResu
     },
     push: async (_run, request) => {
       pushed.push(request);
-      return { number: 152, url: 'https://github.com/demo/web/pull/152' };
+      if (checkout.nothing) return { kind: 'nothing' };
+      return { kind: 'pushed', pr: { number: 152, url: 'https://github.com/demo/web/pull/152' }, renamed: checkout.renamed };
     },
+    nothingToPush: async () => checkout.nothing,
     changed: () => {},
     notify: (notice) => notices.push(notice),
     log: () => {},
@@ -155,6 +160,7 @@ function world(options: { hold?: () => StepHold | null; actions?: StepActionResu
     runner,
     runs,
     started,
+    sessions,
     images,
     notices,
     titles,
@@ -279,6 +285,41 @@ describe('PipelineRunner', () => {
     expect([...w.archived].sort()).toEqual([execute.id, 'parent'].sort());
     w.runner.archive(run.id, false);
     expect(w.archived.size).toBe(0);
+  });
+
+  it('moves a run row to Done for its merged pull request: once, and "Merged" shows only while it stays there', async () => {
+    const w = world();
+    const { run } = await w.runner.start({ pipelineId: executeValidate, task: 'Add dark mode', projectRoot: ROOT });
+    const execute = w.last();
+    await w.runner.stop(run.id);
+    w.runner.archive(run.id, true, 12);
+    expect(w.runner.state(run.id)!.run).toMatchObject({ donePr: 12, mergedPr: 12 });
+    expect(w.archived.has(execute.id)).toBe(true);
+    // Done again (a trigger, say) keeps the merge's moment.
+    w.runner.archive(run.id, true);
+    expect(w.runner.state(run.id)!.run).toMatchObject({ mergedPr: 12 });
+    // Reopened: the merge stays handled (donePr), the label goes.
+    w.runner.archive(run.id, false);
+    expect(w.runner.state(run.id)!.run).toMatchObject({ donePr: 12, mergedPr: null, archivedAt: null });
+    // Marked done by hand afterwards: not "Merged #12".
+    w.runner.archive(run.id, true);
+    expect(w.runner.state(run.id)!.run).toMatchObject({ donePr: 12, mergedPr: null });
+  });
+
+  it('Done by hand takes a new moment when a step had activity after the merge moved the run row', async () => {
+    const w = world();
+    const { run } = await w.runner.start({ pipelineId: executeValidate, task: 'Add dark mode', projectRoot: ROOT });
+    const execute = w.last();
+    await w.runner.stop(run.id);
+    w.runner.archive(run.id, true, 12);
+    const merged = w.state(run.id).run.archivedAt!;
+    // A step writes after the merge: the row is back in the list, and Done by hand must take hold.
+    await new Promise((done) => setTimeout(done, 5));
+    w.sessions.get(execute.id)!.updatedAt = merged + 1;
+    w.runner.archive(run.id, true);
+    const after = w.state(run.id).run;
+    expect(after.archivedAt!).toBeGreaterThanOrEqual(merged + 1);
+    expect(after.mergedPr).toBeNull();
   });
 
   it('archives a run row itself, with its sub-sessions', async () => {
@@ -678,6 +719,41 @@ describe('PipelineRunner', () => {
     await w.end(w.last().id, 'clean', 'Verdict: pass');
     expect(w.state(run.id).run).toMatchObject({ status: 'waiting', waitingFor: 'push' });
     expect(w.pushed).toEqual([]);
+  });
+
+  it('ends Push as done with nothing to push, so a trigger’s run finishes instead of waiting on it', async () => {
+    const steps: PipelineStep[] = [...builtInPipelines()[1]!.steps, { kind: 'push', name: 'Push', draft: false }];
+    const w = world({ pipelines: [{ ...builtInPipelines()[1]!, id: 'mine', name: 'Mine', builtIn: false, steps }] });
+    // The agent did its work in another clone: the run's worktree has nothing to commit or push.
+    w.checkout.nothing = true;
+    const { run } = await w.runner.start({ pipelineId: 'mine', task: 'Fix #7', projectRoot: ROOT, trigger: { title: '#7', context: null, unattended: true, autoPush: true } });
+    await w.end(w.last().id);
+    await w.end(w.last().id, 'clean', 'Verdict: pass');
+    const state = w.state(run.id);
+    expect(state.run).toMatchObject({ status: 'done', waitingFor: null, pr: null });
+    expect(state.steps.at(-1)).toMatchObject({ step: 'Push', status: 'done', reason: 'Nothing to push.' });
+  });
+
+  it('skips the wait at Push when there is nothing to push, and waits when there is', async () => {
+    const steps: PipelineStep[] = [...builtInPipelines()[1]!.steps, { kind: 'push', name: 'Push', draft: false }];
+    const w = world({ pipelines: [{ ...builtInPipelines()[1]!, id: 'mine', name: 'Mine', builtIn: false, steps }] });
+    w.checkout.nothing = true;
+    const { run } = await w.runner.start({ pipelineId: 'mine', task: 'Fix #7', projectRoot: ROOT, trigger: { title: '#7', context: null, unattended: true } });
+    expect(run.pipeline.autoPush).toBe(false);
+    await w.end(w.last().id);
+    await w.end(w.last().id, 'clean', 'Verdict: pass');
+    expect(w.state(run.id).run).toMatchObject({ status: 'done', waitingFor: null });
+    expect(w.notices.filter((n) => n.kind === 'needsYou')).toEqual([]);
+    // With something to push, Push still waits for you; pressing it says when the branch was renamed for the remote's rules.
+    w.checkout.nothing = false;
+    w.checkout.renamed = { from: 'worktree-run-2', to: 'fix/run-2' };
+    const second = (await w.runner.start({ pipelineId: 'mine', task: 'Fix #8', projectRoot: ROOT, trigger: { title: '#8', context: null, unattended: true } })).run;
+    await w.end(w.last().id);
+    await w.end(w.last().id, 'clean', 'Verdict: pass');
+    expect(w.state(second.id).run).toMatchObject({ status: 'waiting', waitingFor: 'push' });
+    await w.runner.continue(second.id);
+    expect(w.state(second.id).run).toMatchObject({ status: 'done', pr: { number: 152 } });
+    expect(w.state(second.id).steps.at(-1)!.reason).toBe("The remote's rules refused worktree-run-2, so it was pushed as fix/run-2. Pull request #152 opened.");
   });
 
   it('refuses a trigger’s run of a pipeline with a step that bypasses permissions', async () => {

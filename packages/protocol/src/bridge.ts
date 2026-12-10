@@ -18,6 +18,7 @@ import { DEFAULT_APP_ICON, isAppIconKey, type AppIconKey } from "./appIcons.ts";
 import type { McpAppCsp } from "./visuals.ts";
 import { DEFAULT_SITE_ACTIONS, sanitizeSiteActions, type SiteAction } from "./sitePages.ts";
 import { BROWSER_SEARCH_ENGINES, SEARCH_URL_MAX, type BrowserSearchEngine } from "./browserSearch.ts";
+import { sanitizeRemoteRailPins, type RemoteRailPin } from "./railRemoteCompanions.ts";
 import { CANVAS_ID, CANVAS_IDLE_MINUTES, isMyCanvas, sanitizeCanvasPrefs, sanitizeCanvasSessions, sanitizeNavCanvases, sanitizeRailHiddenCanvases, type CanvasIdleMinutes, type CanvasPref } from "./canvasPrefs.ts";
 
 export * from "./retention.ts";
@@ -27,6 +28,7 @@ export * from "./browserSites.ts";
 export * from "./orchestrator.ts";
 export * from "./companions.ts";
 export * from "./companionFaces.ts";
+export * from "./railRemoteCompanions.ts";
 export * from "./companionLook.ts";
 export * from "./companionNotes.ts";
 export { channelOf } from "./appUpdate.ts";
@@ -353,7 +355,9 @@ export type MainWindowRequest =
   | { kind: "upcoming"; filter: "all" | "queue" | "schedules" | "triggers" | "reminders" | null; scheduleId: string | null }
   | { kind: "triggers" }
   | { kind: "activity"; day: string | null }
-  | { kind: "browser" };
+  | { kind: "browser" }
+  /** A companion, as its rail face opens it (Quick start): its view here, or its chat on `computerId`. */
+  | { kind: "companion"; id: string; computerId: string | null };
 
 /** Appearance: follow macOS, or always light or dark. */
 export type ColorScheme = "system" | "light" | "dark";
@@ -430,8 +434,8 @@ export const NAV_RAIL_ITEMS = ["home", "sessions", "upcoming", "triggers", "acti
 export type NavRailItem = (typeof NAV_RAIL_ITEMS)[number];
 /** A place on the nav rail: one of its items, one of your canvases on it by its id (`~name`), or a companion pinned to it (`@id`). */
 export type NavRailSlot = NavRailItem | `~${string}` | `@${string}`;
-/** A companion's place on the nav rail: `@` and its id. */
-export const RAIL_COMPANION_SLOT = /^@[A-Za-z0-9-]{1,64}$/;
+/** A companion's place on the nav rail: `@` and its id, or `@computerId:companionId` for another computer's. */
+export const RAIL_COMPANION_SLOT = /^@(?:[A-Za-z0-9-]{1,64}:)?[A-Za-z0-9-]{1,64}$/;
 /** An editor id as `editors.list` gives it, for `railApps`. */
 const RAIL_APP_ID = /^[a-z0-9-]{1,40}$/;
 const RAIL_APPS_MAX = 20;
@@ -827,6 +831,10 @@ export interface Preferences {
   providerOffersDismissed: string[];
   /** Settings › Companions: companions (their ids) whose "asks you before every start" hint was put away. */
   companionRulesHintDismissed: string[];
+  /** A job's thread: the companions (their ids) whose thread sends to the companion ("Ask Nova instead"); the others send to the session. */
+  companionThreadAskCompanion: string[];
+  /** The width of a job's thread beside a companion's overview, in px (resized by dragging its edge). */
+  companionThreadWidth: number;
   /** The sidebar's order (its Recent | Quickest to unblock control). */
   sidebarSort: SidebarSort;
   /** The sidebar's View button: group the sessions by state, by project or by computer. */
@@ -843,6 +851,8 @@ export interface Preferences {
   navRailOrder: NavRailSlot[];
   /** Items left off the nav rail (its right-click menu, or More › Customize the rail). They keep their shortcuts and palette commands. */
   navRailHidden: NavRailItem[];
+  /** Other computers' companions pinned to the nav rail (`railRemoteCompanions.ts`): this device's, never synced. Their places are `@computerId:companionId` in `navRailOrder`. */
+  navRailRemoteCompanions: RemoteRailPin[];
   /** Apps pinned to the rail (its right-click menu), by editor id (`editors.list`), top to bottom. A click opens the session's folder in one. */
   railApps: string[];
   /** Settings › Canvases: your canvases folder; empty is `~/.seshboard/canvases` (docs/canvases.md). */
@@ -967,6 +977,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   githubHintSeen: [],
   providerOffersDismissed: [],
   companionRulesHintDismissed: [],
+  companionThreadAskCompanion: [],
+  companionThreadWidth: 520,
   sidebarSort: "recent",
   sidebarGroup: "state",
   sidebarShowDone: true,
@@ -975,6 +987,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   railOrder: [...RAIL_ORDER],
   navRailOrder: [...NAV_RAIL_ITEMS],
   navRailHidden: [],
+  navRailRemoteCompanions: [],
   railApps: [],
   canvasesFolder: "",
   canvasIdleMinutes: 5,
@@ -1234,6 +1247,10 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
     out.hiddenMods = [...new Set(raw.hiddenMods.filter((m): m is string => typeof m === "string" && m.length > 0 && m.length <= 400))].slice(0, 500);
   if (Array.isArray(raw.providerOffersDismissed))
     out.providerOffersDismissed = [...new Set(raw.providerOffersDismissed.filter((p): p is string => typeof p === "string" && /^[a-z][a-z0-9-]{0,39}$/.test(p)))].slice(0, 20);
+  if (Array.isArray(raw.companionThreadAskCompanion))
+    out.companionThreadAskCompanion = [...new Set(raw.companionThreadAskCompanion.filter((c): c is string => typeof c === "string" && c.length > 0 && c.length <= 100))].slice(-200);
+  if (typeof raw.companionThreadWidth === "number" && Number.isFinite(raw.companionThreadWidth))
+    out.companionThreadWidth = Math.round(Math.min(1200, Math.max(300, raw.companionThreadWidth)));
   if (Array.isArray(raw.companionRulesHintDismissed))
     out.companionRulesHintDismissed = [...new Set(raw.companionRulesHintDismissed.filter((c): c is string => typeof c === "string" && c.length > 0 && c.length <= 100))].slice(-200);
   if (Array.isArray(raw.githubHintSeen))
@@ -1270,6 +1287,7 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
   if (typeof raw.canvasesFolder === "string" && raw.canvasesFolder.length <= 1024) out.canvasesFolder = raw.canvasesFolder;
   if ((CANVAS_IDLE_MINUTES as readonly unknown[]).includes(raw.canvasIdleMinutes)) out.canvasIdleMinutes = raw.canvasIdleMinutes as CanvasIdleMinutes;
   if (raw.canvasPrefs !== undefined) out.canvasPrefs = sanitizeCanvasPrefs(raw.canvasPrefs);
+  if (raw.navRailRemoteCompanions !== undefined) out.navRailRemoteCompanions = sanitizeRemoteRailPins(raw.navRailRemoteCompanions);
   if (raw.navCanvases !== undefined) out.navCanvases = sanitizeNavCanvases(raw.navCanvases);
   if (raw.railHiddenCanvases !== undefined) out.railHiddenCanvases = sanitizeRailHiddenCanvases(raw.railHiddenCanvases);
   if (raw.canvasSessions !== undefined) out.canvasSessions = sanitizeCanvasSessions(raw.canvasSessions);
@@ -1443,6 +1461,17 @@ export type DeepLink =
       url: string;
       /** Open it in this session's Browser panel; null for the Browser view. */
       sessionId: string | null;
+    }
+  | {
+      action: "companion";
+      /** The companion's id (a stable link); `name` is then only a fallback. */
+      id: string | null;
+      /** Its name, matched ignoring case. A local companion wins over another computer's of the same name. */
+      name: string | null;
+      /** A paired computer, by name (ignoring case) or id: the companion on that computer. */
+      computer: string | null;
+      /** Text for the companion's message box. It is never sent: you press Enter. */
+      message: string | null;
     };
 
 /** The browser's Start session, from the window to main: which site action, on which page. */

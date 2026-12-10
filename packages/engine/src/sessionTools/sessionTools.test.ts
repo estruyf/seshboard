@@ -21,6 +21,9 @@ const PIPELINE = {
   ],
 };
 
+/** The JSON list after the lines about the switches that list_triggers starts with. */
+const triggerList = (result: { text: string }) => JSON.parse(result.text.slice(result.text.indexOf('\n\n') + 2)) as unknown;
+
 function setup(overrides: Partial<SessionToolsDeps> = {}) {
   const asks: ApprovalAsk[] = [];
   let answer: ApprovalAnswer = { allowed: true, message: null, reply: { options: {} } };
@@ -30,7 +33,7 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
   /** Triggers settings' choice for what came in while triggers were off. */
   const whenOnAgain: { value: 'ask' | 'start' | 'skip' } = { value: 'ask' };
   /** The switches above the triggers: all of them, and each project's. */
-  const switches: { allOn: boolean; projectsOff: string[] } = { allOn: true, projectsOff: [] };
+  const switches: { allOn: boolean; projectsOff: string[]; offUntil: number | null; settings: Record<string, unknown> } = { allOn: true, projectsOff: [], offUntil: null, settings: {} };
   const schedules: Schedule[] = [];
   const notified: string[] = [];
   const runs: string[] = [];
@@ -49,7 +52,7 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
       events: [],
       sessions: [],
       projectSwitches: switches.projectsOff.map((root) => ({ root, switch: { on: false, offSince: 1, offUntil: null } })),
-      settings: TriggerSettings.parse({ whenOnAgain: whenOnAgain.value, switch: { on: switches.allOn, offSince: switches.allOn ? null : 1, offUntil: null } }),
+      settings: TriggerSettings.parse({ whenOnAgain: whenOnAgain.value, ...switches.settings, switch: { on: switches.allOn, offSince: switches.allOn ? null : 1, offUntil: switches.allOn ? null : switches.offUntil } }),
     }),
     'triggers.save': ({ trigger }) => {
       const saved = { ...trigger, id: trigger.id ?? `t${triggers.length}` } as Trigger;
@@ -71,7 +74,12 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
   };
   const linked: Array<{ id: number; sessionId: string; peerSessionId: string; peerTitle: string }> = [];
   const started: Array<Record<string, unknown>> = [];
+  const moves: Array<{ sessionId: string; from: string; to: string }> = [];
+  /** Folders that are there: the main checkout, the session's worktree and a second one, and another repository. */
+  const folders = new Set([ROOT, `${ROOT}/.claude/worktrees/w1`, `${ROOT}/.claude/worktrees/w2`, OTHER]);
   const tools = new SessionTools({
+    // The usage mock is at 42%.
+    usageAbove: async (_target, percent) => (percent <= 42 ? 'its 5-hour limit is at 42%' : null),
     session: (id) => (id === 'elsewhere' ? { projectRoot: OTHER, cwd: OTHER, profileId: null, title: 'Elsewhere' } : { projectRoot: ROOT, cwd: `${ROOT}/.claude/worktrees/w1`, profileId: 'default', title: id === 'old' ? 'Old work' : 'This one' }),
     projects: () => [
       { root: ROOT, name: 'app' },
@@ -106,6 +114,13 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
     notify: (_id, text) => (notified.push(text), true),
     runAction: async (_id, _root, _cwd, id) => (runs.push(id), { exitCode: 0, stopped: false, output: 'ok 12 tests' }),
     handOff: async () => 'next-1',
+    moveSession: async (sessionId, from, to) => (moves.push({ sessionId, from, to }), 'after-turn'),
+    isFolder: (path) => folders.has(path),
+    // The app's checkouts are one repository; any other folder is its own.
+    sameRepository: (a, b) => {
+      const repo = (path: string) => (path === ROOT || path.startsWith(`${ROOT}/`) ? ROOT : path);
+      return repo(a) === repo(b);
+    },
     mergedWorktrees: async () => [{ path: `${ROOT}/.claude/worktrees/done`, branch: 'done' }],
     canvases: {
       list: () => [
@@ -135,7 +150,7 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
     log: () => {},
     ...overrides,
   });
-  return { tools, linked, started, asks, calls, pipelines, triggers, whenOnAgain, switches, schedules, notified, runs, answer: (a: Partial<ApprovalAnswer>) => (answer = { allowed: true, message: null, reply: {}, ...a }), tick: (ms: number) => (now += ms) };
+  return { tools, linked, started, moves, folders, asks, calls, pipelines, triggers, whenOnAgain, switches, schedules, notified, runs, answer: (a: Partial<ApprovalAnswer>) => (answer = { allowed: true, message: null, reply: {}, ...a }), tick: (ms: number) => (now += ms) };
 }
 
 describe('save_pipeline', () => {
@@ -385,8 +400,8 @@ describe('the other saves', () => {
 
   it('lists each trigger with its priority and its choice after a pause', async () => {
     const { tools, triggers } = setup();
-    triggers.push({ id: 't1', projectRoot: ROOT, name: 'CI', source: { kind: 'ci', branch: null, workflows: [] }, start: { kind: 'session' }, prompt: 'Fix it', paused: false, priority: 'high', afterPause: 'skip', copiedFrom: { triggerId: 'o1', at: 5, fieldsHash: 'abc' } } as unknown as Trigger);
-    const listed = JSON.parse((await tools.run('s1', 'list_triggers', {})).text) as Array<Record<string, unknown>>;
+    triggers.push({ id: 't1', projectRoot: ROOT, name: 'CI', source: { kind: 'ci', branch: null, workflows: [] }, start: { kind: 'session' }, prompt: 'Fix it', draft: {}, paused: false, priority: 'high', afterPause: 'skip', copiedFrom: { triggerId: 'o1', at: 5, fieldsHash: 'abc' } } as unknown as Trigger);
+    const listed = triggerList(await tools.run('s1', 'list_triggers', {})) as Array<Record<string, unknown>>;
     expect(listed[0]).toMatchObject({ id: 't1', priority: 'high', afterPause: 'skip', copiedFrom: { triggerId: 'o1', at: 5 } });
   });
 
@@ -394,16 +409,16 @@ describe('the other saves', () => {
     const { tools, triggers, switches } = setup();
     // The whole of the day after tomorrow: quiet now.
     const hours = { days: [(new Date(Date.UTC(2026, 10, 26, 10, 0)).getDay() + 2) % 7], from: '00:00', to: '00:00' };
-    const base = { projectRoot: ROOT, source: { kind: 'ci', branch: null, workflows: [] }, start: { kind: 'session' }, prompt: 'Fix it', activeHours: hours };
+    const base = { projectRoot: ROOT, source: { kind: 'ci', branch: null, workflows: [] }, start: { kind: 'session' }, prompt: 'Fix it', draft: {}, activeHours: hours };
     triggers.push({ ...base, id: 'on', name: 'On', paused: false } as unknown as Trigger, { ...base, id: 'off', name: 'Paused', paused: true } as unknown as Trigger);
-    const listed = JSON.parse((await tools.run('s1', 'list_triggers', {})).text) as Array<Record<string, unknown>>;
+    const listed = triggerList(await tools.run('s1', 'list_triggers', {})) as Array<Record<string, unknown>>;
     expect(listed.map((t) => [t.id, t.activeHours, typeof t.quietUntil])).toEqual([
       ['on', hours, 'string'],
       ['off', hours, 'object'],
     ]);
     expect(listed[1]!.quietUntil).toBeNull();
     // Its project's switch off, or all triggers off: it doesn't check when its hours open either.
-    const quiet = async () => (JSON.parse((await tools.run('s1', 'list_triggers', {})).text) as Array<Record<string, unknown>>)[0]!.quietUntil;
+    const quiet = async () => (triggerList(await tools.run('s1', 'list_triggers', {})) as Array<Record<string, unknown>>)[0]!.quietUntil;
     switches.projectsOff = [ROOT];
     expect(await quiet()).toBeNull();
     switches.projectsOff = [];
@@ -411,6 +426,51 @@ describe('the other saves', () => {
     expect(await quiet()).toBeNull();
     switches.allOn = true;
     expect(typeof (await quiet())).toBe('string');
+  });
+
+  it('starts with the switches, and says per trigger whether it runs now and why not', async () => {
+    const { tools, triggers, switches, calls } = setup();
+    const base = { projectRoot: ROOT, source: { kind: 'ci', branch: null, workflows: [] }, start: { kind: 'session' }, prompt: 'Fix it', draft: {} };
+    triggers.push({ ...base, id: 'run', name: 'Runs', paused: false } as unknown as Trigger, { ...base, id: 'mine', name: 'Mine', paused: true, pausedReason: null } as unknown as Trigger, { ...base, id: 'sb', name: 'Sb', paused: true, pausedReason: 'gh is signed out.' } as unknown as Trigger);
+    const ask = async () => {
+      const text = (await tools.run('s1', 'list_triggers', {})).text;
+      return { head: text.slice(0, text.indexOf('\n\n')), rows: triggerList({ text }) as Array<{ id: string; why: string | null }> };
+    };
+    let { head, rows } = await ask();
+    expect(head).toBe('All triggers: on.\nTriggers of app: on.\nOnly the user flips these switches. set_paused pauses or resumes one trigger.');
+    expect(rows.map((t) => [t.id, t.why])).toEqual([['run', null], ['mine', 'Paused'], ['sb', 'Paused by Seshboard: gh is signed out']]);
+    switches.projectsOff = [ROOT];
+    ({ head, rows } = await ask());
+    expect(head).toContain('Triggers of app: off, until you turn them on.');
+    expect(rows[0]!.why).toBe('Off: triggers of this project are off');
+    switches.allOn = false;
+    switches.offUntil = Date.UTC(2026, 10, 26, 10, 0) + 3_600_000;
+    ({ head, rows } = await ask());
+    expect(head).toMatch(/^All triggers: off, back on at \d\d:\d\d\./);
+    expect(rows[0]!.why).toBe('Off: all triggers are off');
+    // Quiet hours of Triggers settings and the usage guard (the usage mock is at 42%).
+    switches.allOn = true;
+    switches.projectsOff = [];
+    const day = new Date(Date.UTC(2026, 10, 26, 10, 0)).getDay();
+    switches.settings = { activeHours: { days: [(day + 2) % 7], from: '09:00', to: '17:00' }, usageGuardPercent: 40 };
+    ({ head, rows } = await ask());
+    expect(head).toContain('Quiet hours: Triggers settings allow ');
+    expect(head).toContain('Usage guard: above 40%');
+    expect(rows[0]!.why).toMatch(/^Outside its active hours: checks again /);
+    // Own hours on every trigger: Triggers settings' quiet hours don't matter.
+    for (const t of triggers) t.activeHours = { days: [0, 1, 2, 3, 4, 5, 6], from: '00:00', to: '00:00' };
+    expect((await ask()).head).not.toContain('Quiet hours');
+    for (const t of triggers) t.activeHours = null;
+    switches.settings = { usageGuardPercent: 40 };
+    ({ rows } = await ask());
+    // A GitHub rate limit holds it too.
+    triggers[0]!.blockedUntil = Date.UTC(2026, 10, 26, 10, 0) + 600_000;
+    expect((await ask()).rows[0]!.why).toMatch(/^GitHub asked it to slow down: checks again /);
+    triggers[0]!.blockedUntil = null;
+    ({ rows } = await ask());
+    expect(rows[0]!.why).toBe('Usage guard (40%): its 5-hour limit is at 42%, so it starts nothing new');
+    // Agents never reach the switches: set_paused is per trigger, and no tool calls a switch.
+    expect(calls.some((c) => /switch/i.test(c.method))).toBe(false);
   });
 
   it('shows on the card a change of where a copy came from, and nothing when a save leaves it', async () => {
@@ -507,6 +567,40 @@ describe('the helpers', () => {
     expect((await tools.run('s1', 'hand_off', { brief: 'Goal: X.', computer: 'elsewhere' })).text).toBe('The user did not start it.');
   });
 
+  it('switches to a checkout of the same repository without a card, and says when it takes effect', async () => {
+    const { tools, moves, asks } = setup();
+    const result = await tools.run('s1', 'switch_folder', { folder: ROOT });
+    expect(moves).toEqual([{ sessionId: 's1', from: `${ROOT}/.claude/worktrees/w1`, to: ROOT }]);
+    expect(asks).toEqual([]);
+    // The session is in a turn (the fake says after-turn): the agent is told to remove its folder last, from the new one.
+    expect(result.text).toContain(`moves to ${ROOT} when this turn ends`);
+    expect(result.text).toContain(`cd ${ROOT} && git worktree remove ${ROOT}/.claude/worktrees/w1`);
+    expect((await tools.run('s1', 'switch_folder', { folder: `${ROOT}/.claude/worktrees/w2` })).error).toBeUndefined();
+    expect(moves).toHaveLength(2);
+  });
+
+  it('refuses a folder that is not there, a relative path, or none, and moves nothing', async () => {
+    const { tools, moves, asks } = setup();
+    expect(await tools.run('s1', 'switch_folder', { folder: `${ROOT}/.claude/worktrees/gone` })).toMatchObject({ error: true, text: expect.stringContaining('is not a folder that exists') });
+    expect(await tools.run('s1', 'switch_folder', { folder: 'app' })).toMatchObject({ error: true, text: expect.stringContaining('not an absolute path') });
+    expect(await tools.run('s1', 'switch_folder', {})).toMatchObject({ error: true });
+    expect((await tools.run('s1', 'switch_folder', { folder: `${ROOT}/.claude/worktrees/w1` })).text).toBe(`This session already runs in ${ROOT}/.claude/worktrees/w1.`);
+    expect(moves).toEqual([]);
+    expect(asks).toEqual([]);
+  });
+
+  it('asks on a card before it moves to a folder of another repository, and moves nothing when denied', async () => {
+    const { tools, moves, asks, answer } = setup();
+    answer({ allowed: false, message: 'Stay in the app.' });
+    const denied = await tools.run('s1', 'switch_folder', { folder: OTHER });
+    expect(asks.map((a) => a.card)).toEqual([expect.objectContaining({ kind: 'folder', allowLabel: 'Move', lines: [expect.objectContaining({ text: 'From' }), expect.objectContaining({ text: 'To' })] })]);
+    expect(denied.text).toContain('They said: Stay in the app.');
+    expect(moves).toEqual([]);
+    answer({ allowed: true });
+    expect((await tools.run('s1', 'switch_folder', { folder: OTHER })).text).toMatch(/^The user allowed it\. /);
+    expect(moves).toEqual([{ sessionId: 's1', from: `${ROOT}/.claude/worktrees/w1`, to: OTHER }]);
+  });
+
   it('says the limits, hands off and cleans up merged worktrees after a card', async () => {
     const { tools, calls, asks } = setup();
     expect((await tools.run('s1', 'usage', {})).text).toContain('- session: 42% used');
@@ -572,6 +666,24 @@ describe('canvases', () => {
       { id: 'board', kind: "the project's", name: 'Board', trusted: false, state: 'stopped', actions: 'open_canvas lists them' },
       { id: '~prs', kind: "the user's own", name: 'Pull requests', trusted: true, state: 'stopped', actions: 'open_canvas lists them' },
     ]);
+  });
+
+  it('lists a project\'s canvas its panel shows on another project, naming that project', async () => {
+    const { tools } = setup({
+      canvases: {
+        list: (cwd) => (cwd === OTHER ? [{ id: 'board', source: 'project' as const, name: 'Board', description: null, trusted: true, state: 'running', actions: [] }] : []),
+        myFolder: () => null,
+        mine: () => [],
+        saveSettings: async () => {},
+        profiles: () => [],
+        open: async () => ({ title: null }),
+        openElsewhere: () => [{ id: 'board', project: OTHER }],
+        log: () => [],
+        action: async () => ({}),
+      },
+    });
+    const listed = JSON.parse((await tools.run('s1', 'list_canvases', {})).text) as Array<Record<string, unknown>>;
+    expect(listed).toEqual([{ id: 'board', kind: "the project's", name: 'Board', project: 'site', trusted: true, state: 'running', actions: [] }]);
   });
 
   it('opens one without a card, and says what to do when it is not trusted', async () => {
@@ -703,7 +815,8 @@ describe('save_canvas', () => {
       ['Canvas', 'Pull requests (~prs)'],
       ['Projects', 'app'],
       ['Agent', 'Work'],
-      ['Its own settings', '{"tag":"ai"}'],
+      ['Its own settings', '1 setting'],
+      ['tag', 'ai'],
     ]);
     expect(card.blocks).toEqual([{ label: 'Instructions for its sessions', text: 'Review it.' }]);
     // No icon of its own: none on the card until one is asked for.

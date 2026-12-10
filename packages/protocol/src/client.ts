@@ -2,7 +2,7 @@
  * Renderer-side entry: the RPC client and transport without the zod schemas,
  * so the UI bundle doesn't pay for runtime validation it never runs.
  */
-export { createRpcClient, RpcError, type RpcClient, type ClientOptions, type EventPayload, type ParamsOf, type ResultOf } from './rpc.ts';
+export { createRpcClient, RpcError, type RpcClient, type ClientOptions, type CallOptions, type EventPayload, type ParamsOf, type ResultOf } from './rpc.ts';
 export { isWireMessage, messagePortTransport, type Transport, type WireMessage } from './wire.ts';
 export type * from './contract.ts';
 export * from './bridge.ts';
@@ -79,9 +79,10 @@ export * from './remoteConstants.ts';
 export * from './agentPolicy.ts';
 export * from './agentMessage.ts';
 export * from './companionReply.ts';
+export * from './companionQueuedStart.ts';
 export * from './companionPanel.ts';
-export * from './companionChat.ts';
-export * from './companionJobList.ts';
+export * from './companionJobFilter.ts';
+export * from './companionJobOrder.ts';
 export * from './remoteOrchestrator.ts';
 export * from './appUpdate.ts';
 export type * from './mods.ts';
@@ -108,3 +109,5 @@ export * from './localFiles.ts';
 export * from './browserProfiles.ts';
 export type * from './sync.ts';
 export { SYNC_GROUPS, SYNC_PASSPHRASE_MIN } from './syncConstants.ts';
+export { liveLine, liveStepOf, shortPath, LIVE_COMMAND_MAX, type LiveStep } from './liveLine.ts';
+export { jobPrLabel, type JobPr } from './jobPr.ts';

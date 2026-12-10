@@ -1,5 +1,6 @@
 import { Menu, webContents, type BrowserWindow, type WebContents } from 'electron';
 import { setFieldValue, until, waitInPage } from './pageDriver.ts';
+import { focusWindow } from './windowFront.ts';
 import { MOD_MODIFIER } from './smokeKeys.ts';
 
 // The smoke step for the web preview (#296). A project action starts a tiny server on this computer (Node's own http
@@ -132,7 +133,7 @@ export async function runWebPreviewStep(win: BrowserWindow, deps: WebPreviewSmok
 
     // ⌘K typed in the page opens the palette: main hands the app's keys over. Focus in the page still counts as the window
     // in front, so the session can be marked read (useMarkRead).
-    win.focus();
+    focusWindow(win);
     // A real click in the page, as a person gives it the focus (focus() from a script leaves the app's own element focused).
     // Near its top: a toast in the window's corner (the update notice on the runners) covers the bottom of the page.
     const at = (await js("(() => { const r = document.querySelector('[data-web-preview-page]').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + 20) }; })()")) as { x: number; y: number };

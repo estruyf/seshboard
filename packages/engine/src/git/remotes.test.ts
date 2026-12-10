@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { git } from './gitChanges.ts';
-import { findCheckout, githubPage, githubRepo, githubRepoFromUrl, githubRepos } from './remotes.ts';
+import { currentGithubName, findCheckout, githubPage, githubRepo, githubRepoFromUrl, githubRepos } from './remotes.ts';
 
 describe('githubRepoFromUrl', () => {
   it('reads the forms git accepts for GitHub', () => {
@@ -68,5 +68,44 @@ describe('findCheckout', () => {
     expect(await githubPage(dir)).toEqual({ repo: 'me/fork', url: 'https://github.com/me/fork/tree/feature/l%C3%B8gin' });
     expect(await githubPage(await repoWith('git@gitlab.com:x/y.git'))).toBeNull();
     expect(await githubPage(tmpdir())).toBeNull();
+  });
+});
+
+describe('currentGithubName', () => {
+  /** A github.com that answers each path with a status and maybe a Location, and counts the asks. */
+  const github = (answers: Record<string, [number, string?]>) => {
+    const asked: string[] = [];
+    const request = (async (url: string | URL | Request) => {
+      const path = new URL(String(url)).pathname.slice(1);
+      asked.push(path);
+      const [status, location] = answers[path] ?? [404];
+      return new Response(null, { status, headers: location ? { location } : {} });
+    }) as typeof fetch;
+    return { request, asked };
+  };
+
+  it('follows a renamed repository to its new name, and keeps a repository that wasn’t renamed', async () => {
+    const { request } = github({ 'rename-test/old': [301, 'https://github.com/Rename-Test/New'], 'rename-test/same': [200] });
+    expect(await currentGithubName('rename-test/old', request)).toBe('rename-test/new');
+    expect(await currentGithubName('Rename-Test/Same', request)).toBe('rename-test/same');
+  });
+
+  it('can’t tell for a repository GitHub doesn’t show, or an odd name', async () => {
+    const { request, asked } = github({});
+    expect(await currentGithubName('rename-test/private', request)).toBeNull();
+    expect(await currentGithubName('not a repo', request)).toBeNull();
+    expect(asked).toEqual(['rename-test/private']);
+  });
+
+  it('asks once per repository, but again after a failed request', async () => {
+    const { request, asked } = github({ 'rename-test/once': [200] });
+    await currentGithubName('rename-test/once', request);
+    await currentGithubName('rename-test/once', request);
+    expect(asked).toEqual(['rename-test/once']);
+    let calls = 0;
+    const offline = (async () => (calls++, Promise.reject(new Error('offline')))) as typeof fetch;
+    expect(await currentGithubName('rename-test/offline', offline)).toBeNull();
+    expect(await currentGithubName('rename-test/offline', offline)).toBeNull();
+    expect(calls).toBe(2);
   });
 });

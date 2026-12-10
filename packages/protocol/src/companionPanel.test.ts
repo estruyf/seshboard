@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { companionPanel, jobStateWord, needsCount, panelHeaderLine, panelStateLine, reachLine, requestLine, sessionPanelStatus, startedComputerOf, startOfDay, type PanelStatus } from './companionPanel.ts';
+import { companionPanel, needsCount, panelStateLine, reachLine, requestLine, sessionPanelStatus, startedComputerOf, startOfDay, type PanelStatus } from './companionPanel.ts';
 
 const now = new Date(2026, 11, 7, 15, 0).getTime();
 const today = new Date(2026, 11, 7, 9, 0).getTime();
 const yesterday = new Date(2026, 11, 6, 18, 0).getTime();
 const started = (sessionId: string, startedAt = today) => ({ sessionId, title: sessionId, projectRoot: `/p/${sessionId}`, startedAt });
-const nova = { sessionId: 'chat', started: [started('asks'), started('review'), started('failed'), started('works'), started('done'), started('old', yesterday), started('quiet')] };
+const nova = { sessionId: 'chat', started: [started('asks', today + 3), started('review', today + 2), started('failed', today + 1), started('works'), started('done'), started('old', yesterday), started('quiet')] };
 const status: Record<string, PanelStatus> = { asks: 'needs-you', review: 'unread', failed: 'error', works: 'running', done: 'idle', old: null, quiet: 'background' };
 const at: Record<string, number> = { asks: today + 1, review: today + 2, failed: today + 3, works: today + 4, done: today + 5, old: yesterday, quiet: today + 6 };
 const request = (requestId: string, sessionId: string, extra: Partial<{ toolName: string; title: string | null; input: unknown; createdAt: number }> = {}) => ({ requestId, sessionId, toolName: 'Bash', title: 'Claude wants to run a command', input: {}, createdAt: today, ...extra });
@@ -17,12 +17,26 @@ describe('companionPanel', () => {
     expect(panel.own).toEqual([{ requestId: 'r1', sessionId: 'chat', text: 'Can I run the migration on intranet?', at: today }]);
   });
 
-  it('counts an approval, a question, a review and a failure of its sessions as needs you, longest waiting first', () => {
-    expect(panel.needs.map((s) => s.sessionId)).toEqual(['asks', 'review', 'failed']);
-    expect(needsCount(panel)).toBe(4);
+  it('counts an approval, a question and a failure of its sessions as needs you, longest waiting first', () => {
+    expect(panel.needs.map((s) => s.sessionId)).toEqual(['asks', 'failed']);
+    expect(needsCount(panel)).toBe(3);
   });
 
-  it('lists what runs, in the background too, newest first', () => {
+  it('lists a finished session not read yet under To review, not Needs you or Done today', () => {
+    expect(panel.toReview.map((s) => s.sessionId)).toEqual(['review']);
+  });
+
+  it('keeps a read one in To review while `reviewOf` holds it (open, or a follow-up), then Done today', () => {
+    const held = companionPanel(nova, (id) => status[id], (id) => at[id] ?? null, [], now, (id) => id === 'done');
+    expect(held.toReview.map((s) => s.sessionId)).toEqual(['review', 'done']);
+    expect(held.doneToday).toEqual([]);
+    // It never holds one that runs or waits on you.
+    const busy = companionPanel(nova, (id) => status[id], (id) => at[id] ?? null, [], now, () => true);
+    expect(busy.running.map((s) => s.sessionId)).toEqual(['quiet', 'works']);
+    expect(busy.needs.map((s) => s.sessionId)).toEqual(['asks', 'failed']);
+  });
+
+  it('lists what runs, in the background too, newest started first (by id for the same start)', () => {
     expect(panel.running.map((s) => s.sessionId)).toEqual(['quiet', 'works']);
   });
 
@@ -42,7 +56,7 @@ describe('companionPanel', () => {
 
   it('is empty without sessions or questions', () => {
     const empty = companionPanel({ sessionId: null, started: [] }, () => undefined, () => null, [], now);
-    expect(empty).toEqual({ own: [], needs: [], running: [], doneToday: [] });
+    expect(empty).toEqual({ own: [], needs: [], toReview: [], running: [], doneToday: [] });
     expect(needsCount(empty)).toBe(0);
   });
 
@@ -67,6 +81,11 @@ describe('the header', () => {
     expect(reachLine(['/a'], 'anywhere')).toBe('1 project, Anywhere');
     expect(reachLine(null, 'anywhere')).toBe('All projects, Anywhere');
     expect(reachLine(['/a'], 'projects')).toBe('1 project');
+    expect(reachLine(['/a'], 'folders', ['/x', '/y'])).toBe('1 project, 2 folders');
+    expect(reachLine(null, 'folders', ['/x'])).toBe('All projects, 1 folder');
+    // Folders kept under another reach are not reached, so not said.
+    expect(reachLine(['/a'], 'projects', ['/x'])).toBe('1 project');
+    expect(reachLine(['/a'], 'folders', [])).toBe('1 project');
   });
 
   it('takes a request to one line', () => {
@@ -102,23 +121,16 @@ describe('sessions on another computer', () => {
   });
 });
 
-describe('the header line and the job rows', () => {
-  it('says how many jobs it works on, and its reach', () => {
-    expect(panelHeaderLine('working', 1, false, ['/p/a'])).toBe('Working on 1 job · 1 project');
-    expect(panelHeaderLine('working', 2, false, null)).toBe('Working on 2 jobs · All projects');
-    expect(panelHeaderLine('idle', 0, false, ['/p/a', '/p/b'])).toBe('Asleep · 2 projects');
-    expect(panelHeaderLine('question', 0, false, [], 'anywhere')).toBe('Has a question · No projects, Anywhere');
-    expect(panelHeaderLine('idle', 1, true, ['/p/a'])).toBe('Paused · 1 job running · 1 project');
-  });
-
-  it('names a job’s state in one word, and what a waiting one waits for', () => {
-    expect(jobStateWord('needs-you', 'Question')).toBe('Question');
-    expect(jobStateWord('needs-you')).toBe('Needs you');
-    expect(jobStateWord('running')).toBe('Running');
-    expect(jobStateWord('background')).toBe('In the background');
-    expect(jobStateWord('error')).toBe('Failed');
-    expect(jobStateWord('unread')).toBe('Done');
-    expect(jobStateWord('idle')).toBe('Done');
-    expect(jobStateWord(undefined)).toBe('Done');
+describe('a job reporting back (board 15)', () => {
+  it('moves its row to its new group when its state changes: from Running to To review, then Done today once read', () => {
+    const one = { sessionId: 'chat', started: [started('job')] };
+    const where = (s: PanelStatus) => {
+      const panel = companionPanel(one, () => s, () => today + 10, [], now);
+      return panel.running.length ? 'running' : panel.needs.length ? 'needs' : panel.toReview.length ? 'to-review' : panel.doneToday.length ? 'done-today' : 'none';
+    };
+    expect(where('running')).toBe('running');
+    expect(where('idle')).toBe('done-today');
+    expect(where('unread')).toBe('to-review');
+    expect(where('needs-you')).toBe('needs');
   });
 });

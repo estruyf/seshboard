@@ -1,7 +1,7 @@
 import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { CornerUpLeft, X } from 'lucide-react';
-import { COMPANION_COLORS, isCompanionColor, type RemoteCompanionRelay, type ReplyTarget } from '@seshboard/protocol/remote-client';
-import { REPLY_SWIPE, swipeReplies, type PhoneReplyDraft } from '../lib/companionReplies.ts';
+import { COMPANION_COLORS, isCompanionColor, laneColor, type RemoteCompanionRelay, type ReplyTarget } from '@seshboard/protocol/remote-client';
+import { isPhoneJobReply, REPLY_SWIPE, swipeReplies, type PhoneReplyDraft } from '../lib/companionReplies.ts';
 import { startsEdgeSwipe } from '../lib/drawer.ts';
 import { useReducedMotion } from '../lib/media.ts';
 import { BoxFace, useDark, type BoxCompanion } from './CompanionParts.tsx';
@@ -29,15 +29,6 @@ function JobLabel({ title }: { title: string }) {
 /** The quote at the top of a reply: the bar, whose message and its job, then one line of it. A tap jumps to it. */
 export function PhoneQuote({ to, companion, onJump, className = '' }: { to: ReplyTarget; companion: BoxCompanion | null; onJump: ((key: string) => void) | null; className?: string }) {
   const color = useBarColor(companion);
-  // A message about a job that quotes nothing (sent from its thread): only which job.
-  if (to.key === null) {
-    return to.job ? (
-      <span className={`flex min-w-0 items-center gap-1.5 text-meta text-muted ${className}`} data-reply-about={to.job.sessionId}>
-        About <JobLabel title={to.job.title} />
-      </span>
-    ) : null;
-  }
-  const key = to.key;
   const theirs = to.who === 'companion';
   const name = theirs ? (companion?.name ?? 'The companion') : 'You';
   const body = (
@@ -56,23 +47,40 @@ export function PhoneQuote({ to, companion, onJump, className = '' }: { to: Repl
   const look = `flex w-full min-w-0 gap-2 rounded-lg bg-text/6 py-1.5 pr-2.5 pl-1.5 text-left ${className}`;
   if (!onJump)
     return (
-      <span className={look} data-reply-quote={to.key}>
+      <span className={look} data-reply-quote={to.key ?? undefined}>
         {body}
       </span>
     );
   return (
-    <button type="button" onClick={() => onJump(key)} className={`${look} active:bg-selected pointer-fine:hover:bg-text/10`} aria-label={`Go to ${theirs ? `${name}'s` : 'your'} message: ${to.excerpt}`} data-reply-quote={to.key}>
+    <button type="button" onClick={() => to.key !== null && onJump(to.key)} className={`${look} active:bg-selected pointer-fine:hover:bg-text/10`} aria-label={`Go to ${theirs ? `${name}'s` : 'your'} message: ${to.excerpt}`} data-reply-quote={to.key ?? undefined}>
       {body}
     </button>
   );
 }
 
 /** The strip over the message box while you reply: who and which job, the excerpt, where it goes, and ×. */
-export function PhoneReplyStrip({ draft, companion, onRoute, onCancel }: { draft: PhoneReplyDraft; companion: BoxCompanion; onRoute: ((route: PhoneReplyDraft['route']) => void) | null; onCancel: () => void }) {
+export function PhoneReplyStrip({ draft, companion, onCancel }: { draft: PhoneReplyDraft; companion: BoxCompanion; onCancel: () => void }) {
   const color = useBarColor(companion);
+  const dark = useDark();
   const who = draft.to.who === 'you' ? 'Replying to you' : `Replying to ${companion.name}`;
+  // About a whole job, from its card: "↩ Reply about" with the job's lane square and title.
+  if (isPhoneJobReply(draft)) {
+    return (
+      <div className="mb-1 flex min-w-0 items-center gap-1.5 rounded-lg bg-text/6 py-1 pr-1 pl-2 text-meta" data-reply-strip="job" data-reply-strip-job={draft.to.job!.sessionId}>
+        <CornerUpLeft className="size-3 shrink-0 text-muted" aria-hidden />
+        <span className="shrink-0 text-muted">Reply about</span>
+        <span aria-hidden className="size-2 shrink-0 rounded-[2px]" style={{ background: laneColor(draft.lane ?? 0, dark) }} data-reply-strip-lane />
+        <span className="min-w-0 flex-1 truncate font-semibold text-text" data-reply-strip-title>
+          {draft.to.job!.title}
+        </span>
+        <button type="button" onClick={onCancel} aria-label="Cancel reply" className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted hover:bg-border/50 hover:text-text" data-reply-cancel>
+          <X className="size-4" aria-hidden />
+        </button>
+      </div>
+    );
+  }
   return (
-    <div className="mb-1 flex min-w-0 gap-2 rounded-lg bg-text/6 py-1.5 pr-1 pl-1.5" data-reply-strip={draft.to.key} data-reply-route={draft.route}>
+    <div className="mb-1 flex min-w-0 gap-2 rounded-lg bg-text/6 py-1.5 pr-1 pl-1.5" data-reply-strip={draft.to.key}>
       <span aria-hidden className="w-[3px] shrink-0 self-stretch rounded-full" style={{ background: color }} />
       <div className="min-w-0 flex-1">
         <p className="flex min-w-0 items-center gap-1.5 text-meta">
@@ -80,23 +88,6 @@ export function PhoneReplyStrip({ draft, companion, onRoute, onCancel }: { draft
           {draft.to.job && <JobLabel title={draft.to.job.title} />}
         </p>
         {draft.to.excerpt && <p className="truncate text-meta text-muted">{draft.to.excerpt}</p>}
-        {draft.update && draft.to.job && onRoute && (
-          <div role="radiogroup" aria-label="Send the reply" className="mt-1.5 inline-flex rounded-md bg-card p-0.5">
-            {(['companion', 'session'] as const).map((route) => (
-              <button
-                key={route}
-                type="button"
-                role="radio"
-                aria-checked={draft.route === route}
-                onClick={() => onRoute(route)}
-                className={`min-h-8 rounded px-2.5 text-ui pointer-fine:min-h-6 ${draft.route === route ? 'bg-selected font-medium text-text' : 'text-muted'}`}
-                data-reply-route-option={route}
-              >
-                {route === 'companion' ? `To ${companion.name}` : 'To the session'}
-              </button>
-            ))}
-          </div>
-        )}
       </div>
       <button type="button" onClick={onCancel} aria-label="Cancel reply" className="flex size-8 shrink-0 items-center justify-center self-start rounded-md text-muted hover:bg-border/50 hover:text-text" data-reply-cancel>
         <X className="size-4" aria-hidden />

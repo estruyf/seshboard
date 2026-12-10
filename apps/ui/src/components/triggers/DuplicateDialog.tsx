@@ -176,7 +176,7 @@ function FitIntro({ choice }: { choice: FitChoice }) {
         <span className="text-ui font-medium text-text">Fit with AI</span>
         <span className="text-meta text-muted">Optional, and it costs a little. A short helper reads the project and rewrites the prompt, branch, workflows and labels for it. You see what it changes before anything is saved.</span>
       </div>
-      {choice.profiles && choice.profiles.length === 0 && <span className="text-meta text-muted">Fit with AI needs a Claude Code profile.</span>}
+      {choice.profiles && choice.profiles.every((p) => p.unavailable) && <span className="text-meta text-muted">Fit with AI needs a Claude Code or Copilot profile.</span>}
       {choice.failed && <span className="text-meta text-muted">Couldn't read the profiles it can run on.</span>}
       <FitPickers choice={choice} />
     </section>

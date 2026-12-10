@@ -24,7 +24,7 @@ import {
   toggleOnly,
   toggleSource,
 } from './remoteRows.ts';
-import { remoteCompanionEntries } from './remoteCompanions.ts';
+import { pinComputers, pinOf, railRemoteCompanions, remoteCompanionEntries } from './remoteCompanions.ts';
 import type { SessionRowData } from './sessionsStore.ts';
 import { archivedSince, buildListRows, buildSessionList, doneReason, doneReasonLabel, groupsFor, isActive, rowStatus } from './sidebarRows.ts';
 
@@ -436,4 +436,26 @@ describe('companions on another computer (#424)', () => {
     expect(remoteCompanionEntries([mystic], new Map([['m1', list]]), new Set(['m1']))).toEqual([]);
     expect(remoteCompanionEntries([mystic], new Map())).toEqual([]);
   });
+
+  describe('pinned to the rail', () => {
+  it('draws a pin from its computer’s list, and from the pin alone while the computer is offline with no list', () => {
+    const [innie] = remoteCompanionEntries([mystic], new Map([['m1', list]]));
+    const pin = pinOf(innie!);
+    expect(pin).toEqual({ computerId: 'm1', id: 'c1', name: 'Innie', computerName: 'mystic', appearance: 'face', body: 'cup', color: 'teal' });
+    const [live] = railRemoteCompanions([pin], [mystic], new Map([['m1', list]]));
+    expect(live).toMatchObject({ slot: '@m1:c1', key: 'm1:c1', offline: false, entry: { rowId: 'remote:m1:chat' } });
+    const [off] = railRemoteCompanions([pin], [{ ...mystic, state: 'offline' as const }], new Map());
+    expect(off).toMatchObject({ slot: '@m1:c1', offline: true, entry: null, computerName: 'mystic' });
+    // Shown even when the Computers filter hides that computer's sessions: the pin is your choice.
+    expect(railRemoteCompanions([pin], [], new Map())).toEqual([]);
+  });
+
+  it('tells the pins which companions each computer still has', () => {
+    const { companions: _, ...old } = list;
+    expect(pinComputers([mystic, { ...mystic, id: 'm2', state: 'offline' as const }], new Map<string, RemoteSessions>([['m1', list], ['m2', old as RemoteSessions]]))).toEqual([
+      { id: 'm1', name: 'mystic', connected: true, companions: [expect.objectContaining({ id: 'c1', name: 'Innie', color: 'teal' }), expect.objectContaining({ id: list.companions![1]!.id })] },
+      { id: 'm2', name: 'mystic', connected: false, companions: undefined },
+    ]);
+  });
+});
 });

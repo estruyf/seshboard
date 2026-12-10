@@ -1,0 +1,49 @@
+import { describe, expect, it } from 'vitest';
+import { settingsLines, simpleCard } from './cards.ts';
+
+describe('settingsLines', () => {
+  it('has no lines for no settings', () => {
+    expect(settingsLines({})).toEqual([]);
+  });
+
+  it('puts each setting on its own indented row, strings as they are and the rest as JSON', () => {
+    expect(settingsLines({ personId: '379220', ids: ['1204', '1311'], showClosed: false, limit: 15, board: { name: 'Dev' }, empty: '', none: null })).toEqual([
+      ['Its own settings', '7 settings', 0],
+      ['personId', '379220', 1],
+      ['ids', '["1204","1311"]', 1],
+      ['showClosed', 'false', 1],
+      ['limit', '15', 1],
+      ['board', '{"name":"Dev"}', 1],
+      ['empty', '""', 1],
+      ['none', 'null', 1],
+    ]);
+  });
+
+  it('says one setting, not one settings', () => {
+    expect(settingsLines({ tag: 'ai' })[0]).toEqual(['Its own settings', '1 setting', 0]);
+  });
+
+  it('collapses past the limit into one line that counts the rest', () => {
+    const values = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`key${i}`, i]));
+    const lines = settingsLines(values, 5);
+    expect(lines).toHaveLength(6);
+    expect(lines.slice(1, 5).map(([key]) => key)).toEqual(['key0', 'key1', 'key2', 'key3']);
+    expect(lines[5]).toEqual(['and 8 more', null, 1]);
+  });
+
+  it('shows every setting when they are exactly at the limit', () => {
+    const values = Object.fromEntries(Array.from({ length: 5 }, (_, i) => [`key${i}`, i]));
+    expect(settingsLines(values, 5).map(([key]) => key)).toEqual(['Its own settings', 'key0', 'key1', 'key2', 'key3', 'key4']);
+  });
+});
+
+describe('simpleCard', () => {
+  it('keeps the depth a line asks for, and 0 when it asks none', () => {
+    const card = simpleCard('canvas', 'Save', [['Canvas', 'Productive'], ...settingsLines({ tag: 'ai' })]);
+    expect(card.lines).toEqual([
+      { text: 'Canvas', detail: 'Productive', depth: 0 },
+      { text: 'Its own settings', detail: '1 setting', depth: 0 },
+      { text: 'tag', detail: 'ai', depth: 1 },
+    ]);
+  });
+});

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { companionProjectsLine, companionNameError, startedBy, suggestCompanionName } from '@seshboard/protocol/client';
 import type { RowStatus } from './sidebarRows.ts';
-import { companionActivity, activityStateLine, companionAddressIn, companionAvatarState, companionQuestions, peekOf, lookDraft, sameBodyHint, showsBody, companionEntries, companionOfFolder, companionOptions, companionRowState, isCompanionSession } from './companions.ts';
+import { companionActivity, filterActivityRows, companionAddressIn, companionAvatarState, companionQuestions, peekOf, lookDraft, sameBodyHint, showsBody, companionEntries, companionOfFolder, companionOptions, companionRowState, companionsFoldSummary, isCompanionSession, activityStrip } from './companions.ts';
 
 const started = (...statuses: RowStatus[]) => statuses.map((status, i) => ({ sessionId: `w${i}`, title: `Task ${i}`, status }));
 
@@ -21,7 +21,7 @@ describe('companions in the UI', () => {
   });
 
   it('shows a reply you have not read on the companion, not on the session it started', () => {
-    // The started session finished (idle: never unread, the engine keeps it read); the companion replied about it.
+    // The started session finished and was read (idle); the companion replied about it.
     expect(companionRowState('unread', true, started('idle'))).toEqual({ status: 'unread', line: 'New reply', unread: true, needs: [] });
     expect(companionRowState('unread', true, started('running'))).toMatchObject({ line: 'New reply · 1 working', unread: true });
     // A session waiting on you lifts the row to Needs you, and names that session.
@@ -33,8 +33,8 @@ describe('companions in the UI', () => {
       { id: 'c1', name: 'Nova', sessionId: 'own-1' },
       { id: 'c2', name: 'Atlas', sessionId: 'own-2' },
     ];
-    expect(companionOptions(companions, 'n', 's-1')).toEqual([{ id: 'c1', name: 'Nova' }]);
-    expect(companionOptions(companions, '', 'own-1')).toEqual([{ id: 'c2', name: 'Atlas' }]);
+    expect(companionOptions(companions, 'n', 's-1')).toEqual([{ key: 'here:c1', id: 'c1', name: 'Nova', mention: '@Nova', computer: null, look: null, offline: false, unavailable: null, twin: false }]);
+    expect(companionOptions(companions, '', 'own-1').map((o) => o.name)).toEqual(['Atlas']);
     expect(companionAddressIn('@nova check the build', companions, 's-1')).toMatchObject({ companion: { id: 'c1' }, text: 'check the build' });
     expect(companionAddressIn('@Nova, look:\nthe log', companions, 's-1')?.text).toBe('look:\nthe log');
     expect(companionAddressIn('@Nova', companions, 's-1')).toBeNull();
@@ -43,13 +43,59 @@ describe('companions in the UI', () => {
     expect(companionAddressIn('@Nova hi', companions, 'own-1')).toBeNull();
   });
 
+  describe('companions on other computers in the @ list', () => {
+    const look = (name: string) => ({ name, appearance: 'face' as const, body: 'blob' as const, color: 'violet' as const });
+    const remote = (name: string, computerName: string, extra: { offline?: boolean; rowId?: string | null } = {}) => ({ key: `${computerName}:${name}`, id: `r-${name}`, name, computerId: computerName, computerName, offline: extra.offline ?? false, rowId: extra.rowId === undefined ? `row-${name}` : extra.rowId, look: look(name) });
+    const local = [{ id: 'c1', name: 'Nova', sessionId: 'own-1' }];
+    const innie = remote('Innie', 'involv-elio');
+    const otherNova = remote('Nova', 'involv-elio');
+    const sleepy = remote('Juno', 'winbox', { offline: true });
+    const noChat = remote('Vega', 'involv-elio', { rowId: null });
+
+    it('lists them after this computer’s, each with its computer and its own mention', () => {
+      const options = companionOptions(local, '', 's-1', [innie, sleepy, noChat]);
+      expect(options.map((o) => o.mention)).toEqual(['@Nova', '@Innie@involv-elio', '@Juno@winbox', '@Vega@involv-elio']);
+      expect(options[1]).toMatchObject({ computer: { id: 'involv-elio', name: 'involv-elio' }, offline: false, unavailable: null, look: look('Innie') });
+    });
+
+    it('shows an offline computer’s companion, and one without a chat, as not to be picked, saying why', () => {
+      const [juno, vega] = companionOptions(local, '', 's-1', [sleepy, noChat]).slice(1);
+      expect(juno).toMatchObject({ offline: true, unavailable: 'winbox is offline. Send it when it’s back.' });
+      expect(vega).toMatchObject({ offline: false, unavailable: 'No chat yet. Open it on involv-elio first.' });
+    });
+
+    it('marks twins, even when only one matches what was typed so far', () => {
+      const both = companionOptions(local, 'no', 's-1', [otherNova]);
+      expect(both.map((o) => [o.mention, o.twin])).toEqual([
+        ['@Nova', true],
+        ['@Nova@involv-elio', true],
+      ]);
+      expect(companionOptions(local, '', 's-1', [innie]).every((o) => !o.twin)).toBe(true);
+    });
+
+    it('finds them by their computer’s name too', () => {
+      expect(companionOptions(local, 'invol', 's-1', [innie, sleepy]).map((o) => o.name)).toEqual(['Innie']);
+    });
+
+    it('reads a message to one, and keeps @Nova for the one here', () => {
+      expect(companionAddressIn('@Nova@involv-elio check the build', local, 's-1', [otherNova])).toMatchObject({ companion: { key: 'involv-elio:Nova', computer: { name: 'involv-elio' } }, text: 'check the build' });
+      expect(companionAddressIn('@Nova check the build', local, 's-1', [otherNova])?.companion.key).toBe('here:c1');
+      expect(companionAddressIn('@innie go', local, 's-1', [innie])?.companion.mention).toBe('@Innie@involv-elio');
+      // An offline one is still read, so sending can say why it can't go.
+      expect(companionAddressIn('@Juno@winbox go', local, 's-1', [sleepy])?.companion).toMatchObject({ offline: true, unavailable: expect.stringContaining('offline') });
+      // In Nova's own chat, @Nova is not an address, not even for another computer's Nova.
+      expect(companionAddressIn('@Nova hi', local, 'own-1', [otherNova])).toBeNull();
+      expect(companionAddressIn('@Nova@involv-elio hi', local, 'own-1', [otherNova])?.companion.computer?.name).toBe('involv-elio');
+    });
+  });
+
   it('makes its Activity: what it started and how each does, and the questions waiting', () => {
     const nova = {
       sessionId: 'own',
       started: [
-        { sessionId: 'w1', title: 'Fix', projectRoot: '/a', startedAt: 1, kind: 'worker' as const },
-        { sessionId: 'w2', title: 'Docs', projectRoot: '/a', startedAt: 3, kind: 'worker' as const },
-        { sessionId: 'o1', title: 'Big job', projectRoot: '/b', startedAt: 2, kind: 'orchestrator' as const },
+        { sessionId: 'w1', title: 'Fix', projectRoot: '/a', startedAt: 1, kind: 'worker' as const, lane: 0 },
+        { sessionId: 'w2', title: 'Docs', projectRoot: '/a', startedAt: 3, kind: 'worker' as const, lane: 0 },
+        { sessionId: 'o1', title: 'Big job', projectRoot: '/b', startedAt: 2, kind: 'orchestrator' as const, lane: 0 },
       ],
     };
     const status = new Map([['w1', 'running'], ['w2', 'needs-you'], ['o1', 'error']] as const);
@@ -67,7 +113,7 @@ describe('companions in the UI', () => {
     expect(companionNameError('@nova', [])).toContain('no @');
     expect(companionProjectsLine(null, (r) => r)).toBe('All projects');
     expect(companionProjectsLine(['/a/x', '/a/y'], (r) => r.split('/').pop()!)).toBe('x, y');
-    const nova = { id: 'c1', name: 'Nova', started: [{ sessionId: 's1', title: 'Fix', projectRoot: '/a/x', startedAt: 1, kind: 'worker' as const }] };
+    const nova = { id: 'c1', name: 'Nova', started: [{ sessionId: 's1', title: 'Fix', projectRoot: '/a/x', startedAt: 1, kind: 'worker' as const, lane: 0 }] };
     expect(startedBy([nova], 's1')?.name).toBe('Nova');
     expect(startedBy([nova], 's2')).toBeNull();
   });
@@ -155,11 +201,47 @@ describe('the corner peek', () => {
   });
 });
 
-describe('the Activity card’s state line', () => {
-  it('says its state once: what runs, waits, failed and finished today', () => {
-    expect(activityStateLine({ running: 1, waiting: 0, failed: 0, doneToday: 16, total: 17 })).toBe('1 running · 16 done today');
-    expect(activityStateLine({ running: 0, waiting: 0, failed: 0, doneToday: 17, total: 17 })).toBe('Nothing running · 17 done today');
-    expect(activityStateLine({ running: 2, waiting: 1, failed: 1, doneToday: 0, total: 5 })).toBe('2 running · 1 waiting for you · 1 failed');
-    expect(activityStateLine({ running: 0, waiting: 0, failed: 0, doneToday: 0, total: 0 })).toBe('No sessions yet');
+describe('the Started list of a companion’s Activity', () => {
+  it('lists only working and waiting sessions under Active, and counts the rest as hidden', () => {
+    const row = (sessionId: string, state: 'working' | 'waiting' | 'done' | 'failed') => ({ sessionId, title: sessionId, projectRoot: '/p', kind: 'worker' as const, state, startedAt: 0 });
+    const rows = [row('a', 'working'), row('b', 'done'), row('c', 'waiting'), row('d', 'failed'), row('e', 'done')];
+    expect(filterActivityRows(rows, 'active')).toEqual({ shown: [rows[0], rows[2]], hidden: 3 });
+    expect(filterActivityRows(rows, 'all')).toEqual({ shown: rows, hidden: 0 });
+    expect(filterActivityRows([row('b', 'done')], 'active')).toEqual({ shown: [], hidden: 1 });
+    expect(filterActivityRows([], 'active')).toEqual({ shown: [], hidden: 0 });
+  });
+});
+
+
+describe('activityStrip', () => {
+  const row = (title: string, state: 'working' | 'waiting' | 'done' | 'failed') => ({ sessionId: title, title, projectRoot: '/p', kind: 'worker' as const, state, startedAt: 1 });
+  it('says what it did last, newest first, at most three parts', () => {
+    expect(activityStrip({ rows: [row('Docs: new pages', 'working'), row('Date library', 'done'), row('Login', 'failed'), row('Old', 'done')], questions: [{ own: true }], line: '' })).toBe('Asked you something · Started Docs: new pages · finished Date library');
+    expect(activityStrip({ rows: [row('Upgrade', 'waiting')], questions: [], line: '' })).toBe('Upgrade waits for you');
+  });
+  it('falls back to its line when it did nothing yet', () => {
+    expect(activityStrip({ rows: [], questions: [], line: 'No sessions yet' })).toBe('No sessions yet');
+  });
+});
+
+describe('companionsFoldSummary', () => {
+  const companion = (own: RowStatus | undefined, ...startedStates: RowStatus[]) => ({ own, hasSession: own !== undefined, started: startedStates });
+
+  it('says nothing but the count when no companion needs you, works or has a new reply', () => {
+    expect(companionsFoldSummary([])).toEqual({ count: 0, needsYou: 0, working: 0, unread: 0 });
+    expect(companionsFoldSummary([companion('idle'), companion(undefined)])).toEqual({ count: 2, needsYou: 0, working: 0, unread: 0 });
+  });
+
+  it('counts a companion that needs you, itself or through a session it started, and not as working too', () => {
+    expect(companionsFoldSummary([companion('needs-you'), companion('running', 'needs-you'), companion('idle')])).toEqual({ count: 3, needsYou: 2, working: 0, unread: 0 });
+  });
+
+  it('counts a companion working, itself or through its sessions, and a new reply', () => {
+    expect(companionsFoldSummary([companion('running'), companion('idle', 'background'), companion('unread')])).toEqual({ count: 3, needsYou: 0, working: 2, unread: 1 });
+    expect(companionsFoldSummary([companion('unread', 'running')])).toEqual({ count: 1, needsYou: 0, working: 1, unread: 1 });
+  });
+
+  it('counts a companion on an offline computer, but not its last state', () => {
+    expect(companionsFoldSummary([{ ...companion('needs-you'), offline: true }])).toEqual({ count: 1, needsYou: 0, working: 0, unread: 0 });
   });
 });

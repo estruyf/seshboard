@@ -1,4 +1,4 @@
-import { effectiveMaxAtOnce, PROVIDER_NAMES, quietUntil, triggerOrder, untilClock, type SessionProvider, type Trigger, type TriggerEvent } from '@seshboard/protocol/client';
+import { effectiveMaxAtOnce, PROVIDER_NAMES, quietUntil, triggerOrder, untilClock, type SessionProvider, type Trigger, type TriggerEvent, type TriggerOutcome } from '@seshboard/protocol/client';
 import { checkedLine, PRIORITIES, PRIORITY_NAME, priorityOf, priorityRank, waitReason } from './triggers.ts';
 import { heldBy, needsYouReason, pausedBySeshboard, runState, whyNotRunning, type SwitchState } from './triggerSwitches.ts';
 
@@ -255,12 +255,14 @@ export interface StatusPart {
  */
 export function statusParts(trigger: Trigger, stats: RowStats, state: SwitchState, now: number): StatusPart[] {
   const waiting: StatusPart[] = [...(stats.waiting ? [{ text: `${stats.waiting} waiting`, link: 'waiting' as const }] : []), ...(stats.waiting && stats.waitReason ? [{ text: stats.waitReason.replace(/^waits: /, '') }] : []), ...(stats.queued ? [{ text: `${stats.queued} in the queue`, link: 'queue' as const }] : []), ...(stats.failed ? [{ text: `${stats.failed} failed to start`, tone: 'warn' as const }] : [])];
+  // Next to the rest, never instead of it: what is busy, waits or failed from before still shows.
+  const watch: StatusPart[] = trigger.watchOnly ? [{ text: 'Watch only' }] : [];
   const why = whyNotRunning(trigger, state);
   const needs = needsYouReason(trigger, now);
-  if (why) return [{ text: why, tone: needs && trigger.paused ? ('warn' as const) : undefined }, ...waiting];
+  if (why) return [{ text: why, tone: needs && trigger.paused ? ('warn' as const) : undefined }, ...watch, ...waiting];
   // Outside its active hours it checks nothing: when it does again says more than when it last did.
   const quiet = needs ? null : quietUntil(trigger, state.hours ?? null, now);
-  return [{ text: needs ?? (quiet !== null ? `Quiet until ${untilClock(quiet, now)}` : checkedLine(trigger.lastCheckedAt, now)), tone: needs ? ('warn' as const) : undefined }, ...(needs ? [] : [{ text: stats.busy > 0 ? `${stats.busy} of ${stats.max} busy` : 'idle' }]), ...waiting];
+  return [{ text: needs ?? (quiet !== null ? `Quiet until ${untilClock(quiet, now)}` : checkedLine(trigger.lastCheckedAt, now)), tone: needs ? ('warn' as const) : undefined }, ...watch, ...(needs ? [] : [{ text: stats.busy > 0 ? `${stats.busy} of ${stats.max} busy` : 'idle' }]), ...waiting];
 }
 
 /** "Last started": "14:02" today, "yesterday", a day, or a dash before it started anything. */
@@ -437,4 +439,14 @@ export function cardNews(triggers: readonly Trigger[], events: readonly TriggerE
   const offAll = !state.global.on && triggers.length > 0;
   const offProjects = offAll ? [] : [...new Set(triggers.map((t) => t.projectRoot))].filter((root) => heldBy(state, root) !== null);
   return { needing, waiting, offAll, offProjects, count: needing.length + waiting.length + (offAll ? 1 : offProjects.length) };
+}
+
+/**
+ * A trigger's cost and outcome line (`triggers.outcome`): "Last 30 days: ≈$2.40 · 2 merged · 1 Done · 1 failed".
+ * `cost` is the formatted estimate, null while Show estimated cost is off. Outcomes that are 0 are left out.
+ */
+export function outcomeLine(o: TriggerOutcome, cost: string | null): string {
+  const parts = [o.merged && `${o.merged} merged`, o.done && `${o.done} Done`, o.open && `${o.open} open`, o.failed && `${o.failed} failed`].filter(Boolean);
+  if (!parts.length) return `Nothing started in the last ${o.days} days`;
+  return `Last ${o.days} days: ${[cost, ...parts].filter(Boolean).join(' · ')}`;
 }

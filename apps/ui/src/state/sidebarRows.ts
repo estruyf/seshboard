@@ -1,4 +1,5 @@
 import { archivedSince as archivedSinceOf, isSnoozed, listedInMainList, type ListingState, type SessionScope, type SidebarSort, type StartupView } from '@seshboard/protocol/bridge';
+import { isHeldRead } from './heldRead.ts';
 import type { QueueEntry } from './queue.ts';
 import type { SessionRowData } from './sessionsStore.ts';
 import type { SectionKey } from './sidebarSections.ts';
@@ -100,7 +101,7 @@ export function doneReason(row: SessionRowData, now: number, archiveAfterDays: n
   // The same test as the archive rule: marked done after its last activity, or while it was still working.
   if (listing.archivedAt !== null && (listing.archivedAt >= listing.updatedAt || listing.working)) {
     // Moved by its merged pull request (the engine, `mergedDone.ts`): the number says which.
-    const pr = row.summary?.donePr;
+    const pr = row.summary?.mergedPr ?? row.mergedPr;
     return pr != null ? { kind: 'merged', pr } : { kind: 'done' };
   }
   return { kind: 'inactive', days: Math.max(archiveAfterDays, Math.floor((now - row.updatedAt) / DAY)) };
@@ -185,7 +186,16 @@ export const GROUP_LABEL: Record<SessionGroup, string> = {
   snoozed: 'Snoozed',
 };
 
+/** A section's header. Quickest to unblock lists sessions waiting for you under the same group as finished ones, so it says both. */
+export const groupLabel = (group: SessionGroup, sort: SidebarSort = 'recent'): string => (sort === 'quickest' && group === 'review' ? 'Needs you or review' : GROUP_LABEL[group]);
+
 const GROUP_ORDER: readonly SessionGroup[] = ['needs-you', 'working', 'pinned', 'reminders', 'review', 'open'];
+
+/** The status a row is listed by: a session read while you look at it (`heldRead.ts`) stays listed as unread until you leave it. */
+export function listStatus(row: SessionRowData): RowStatus {
+  const status = rowStatus(row);
+  return isHeldRead(row.id) && (status === null || status === 'idle' || status === 'background') ? 'unread' : status;
+}
 
 /**
  * Which section a main-list session sits in. A pinned session that waits on you or is working shows there, like any
@@ -193,7 +203,7 @@ const GROUP_ORDER: readonly SessionGroup[] = ['needs-you', 'working', 'pinned', 
  * the rest is Open until you archive it or it ages out.
  */
 export function sessionGroup(row: SessionRowData): SessionGroup {
-  const status = rowStatus(row);
+  const status = listStatus(row);
   if (status === 'needs-you') return 'needs-you';
   if (status === 'running') return 'working';
   if (row.pinned) return 'pinned';
@@ -238,16 +248,18 @@ export interface WaitingOrder {
  * rows to review that wait on you join Waiting for you (`WaitingOrder`).
  */
 export function groupSessions(active: readonly SessionRowData[], waiting?: WaitingOrder): { group: SessionGroup; rows: SessionRowData[] }[] {
+  // A held row (`listStatus`) no longer waits, so it keeps the wait it had: since its turn ended.
+  const sinceOf = (row: SessionRowData) => waiting?.sinceOf(row) ?? (isHeldRead(row.id) ? row.updatedAt : null);
   const buckets = new Map<SessionGroup, SessionRowData[]>();
   for (const row of active) {
     let group = sessionGroup(row);
-    if (waiting && group === 'review' && waiting.sinceOf(row) !== null) group = 'needs-you';
+    if (waiting && group === 'review' && sinceOf(row) !== null) group = 'needs-you';
     const bucket = buckets.get(group);
     if (bucket) bucket.push(row);
     else buckets.set(group, [row]);
   }
   buckets.get('working')?.sort(byWorkingSince);
-  if (waiting?.showWaiting) buckets.get('needs-you')?.sort((a, b) => (waiting.sinceOf(a) ?? Infinity) - (waiting.sinceOf(b) ?? Infinity));
+  if (waiting?.showWaiting) buckets.get('needs-you')?.sort((a, b) => (sinceOf(a) ?? Infinity) - (sinceOf(b) ?? Infinity));
   return GROUP_ORDER.flatMap((group) => {
     const rows = buckets.get(group);
     return rows ? [{ group, rows }] : [];
@@ -262,7 +274,7 @@ export interface QuickInfo {
 
 /** Where a row stands in the quickest-to-unblock order: waiting for you, finished and unread (or failed), read, working. */
 export function quickTier(row: SessionRowData): 0 | 1 | 2 | 3 {
-  const status = rowStatus(row);
+  const status = listStatus(row);
   if (status === 'needs-you') return 0;
   if (status === 'running' || status === 'background') return 3;
   if (status === 'unread' || status === 'error') return 1;

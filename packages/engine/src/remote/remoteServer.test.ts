@@ -129,6 +129,8 @@ async function setup(options: { backoff?: Backoff; onBlocked?: () => void } = {}
       'companion.notes': () => ({ text: '' }),
       'companion.relay': () => ({}),
       'companion.relays': () => ({ relays: [] }),
+      'companion.seen': () => ({ seen: {} }),
+      'companion.markSeen': () => ({}),
       'companion.activity': () => ({ today: 0, week: 0 }),
       'companion.suggestion': () => ({}),
       'agents.companions': () => ({ companions: [] }),

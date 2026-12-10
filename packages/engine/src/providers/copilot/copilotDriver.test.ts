@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { existsSync, readdirSync } from 'node:fs';
 import type { BackgroundTask, PermissionRequest, StreamDelta } from '@seshboard/protocol';
 import { vi } from 'vitest';
 import type { RawSessionMessage } from '../../claude/transcript.ts';
@@ -373,6 +374,66 @@ describe('Copilot session actions', () => {
     expect(texts).toEqual([{ delta: 'Two files.' }]);
     // Let go, and gone: the fork was only for this question.
     expect(sdk.calls.slice(-2)).toEqual(['disconnect', 'delete:f0']);
+  });
+
+  it('answers one question with no tools in an empty folder, refuses any tool, and deletes the session after (Fit with AI)', async () => {
+    const sdk = fakeSdk();
+    const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
+    const started: string[] = [];
+    const asked = driver.answerOnce!({ model: 'gpt-5-mini', system: 'Answer with JSON.', prompt: 'Fit this.', timeoutMs: 60_000, onStart: (id) => started.push(id) });
+    await vi.waitFor(() => expect(sdk.calls).toContain('send:Fit this.:0'));
+    const options = sdk.options();
+    // Named before it exists, so it never shows as a session.
+    expect(started).toEqual([options.sessionId]);
+    expect(options).toMatchObject({ model: 'gpt-5-mini', availableTools: [], excludedTools: ['builtin:*', 'mcp:*', 'custom:*'], skipCustomInstructions: true, systemMessage: { mode: 'append', content: 'Answer with JSON.' } });
+    expect(options.mcpServers).toBeUndefined();
+    // Its folder is a new, empty one, not a project's.
+    expect(readdirSync(options.workingDirectory)).toEqual([]);
+    // Even a read is refused.
+    await expect(options.onPermissionRequest({ kind: 'read', path: '/w/a.ts' }, { sessionId: options.sessionId! })).resolves.toMatchObject({ kind: 'reject' });
+    await expect(options.onPermissionRequest({ kind: 'shell', fullCommandText: 'ls' }, { sessionId: options.sessionId! })).resolves.toMatchObject({ kind: 'reject' });
+    sdk.emit({ type: 'assistant.message', id: 'a1', data: { content: '{"prompt":"x"}' } });
+    sdk.emit({ type: 'assistant.usage', data: { model: 'gpt-5-mini', inputTokens: 1000, cacheReadTokens: 300, cacheWriteTokens: 100, outputTokens: 50, cost: 0.33 } });
+    sdk.emit({ type: 'assistant.usage', data: { model: 'gpt-5-mini', inputTokens: 10, outputTokens: 5 } });
+    sdk.emit({ type: 'session.idle', data: {} });
+    expect(await asked).toEqual({ answer: '{"prompt":"x"}', usage: [{ model: 'gpt-5-mini', tokens: { input: 610, output: 55, cacheRead: 300, cacheWrite: 100 } }] });
+    expect(sdk.calls.slice(-2)).toEqual(['disconnect', `delete:${options.sessionId}`]);
+    expect(existsSync(options.workingDirectory)).toBe(false);
+  });
+
+  it('says when one question timed out, keeps what was spent, and reports no tokens as unknown', async () => {
+    const sdk = fakeSdk();
+    const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
+    const asked = driver.answerOnce!({ model: null, system: 's', prompt: 'p', timeoutMs: 20, onStart: () => {} });
+    await vi.waitFor(() => expect(sdk.calls).toContain('send:p:0'));
+    expect(sdk.options().model).toBeUndefined();
+    expect(await asked).toEqual({ answer: null, error: 'Copilot took too long to answer', usage: null });
+    expect(sdk.calls).toContain('abort');
+    expect(sdk.calls.at(-1)).toMatch(/^delete:/);
+  });
+
+  it('times the start of one question too, and lets go of a session that only opens after the time is up', async () => {
+    const sdk = fakeSdk();
+    let open: (session: CopilotSdkSession) => void = () => {};
+    let made: CopilotSdkSession | undefined;
+    let folder = '';
+    const client = await sdk.createClient({ cliPath: '/x', env: {} });
+    // Copilot's start waits (on an MCP server of yours, say) past the time limit.
+    const real = client.createSession.bind(client);
+    client.createSession = async (o) => {
+      folder = o.workingDirectory;
+      made = await real(o);
+      return new Promise((resolve) => (open = resolve));
+    };
+    const driver = copilotDriver({ binary, env, createClient: async () => client });
+    const asked = await driver.answerOnce!({ model: null, system: 's', prompt: 'p', timeoutMs: 20, onStart: () => {} });
+    expect(asked).toEqual({ answer: null, error: 'Copilot took too long to answer', usage: null });
+    expect(sdk.calls).not.toContain('send:p:0');
+    expect(existsSync(folder)).toBe(false);
+    // It opens late: disconnected and deleted then, never sent anything.
+    open(made!);
+    await vi.waitFor(() => expect(sdk.calls.slice(-2)).toEqual(['disconnect', expect.stringMatching(/^delete:/)]));
+    expect(sdk.calls).not.toContain('send:p:0');
   });
 
   it('reads events and open sessions through the runtime only once it runs, and forks', async () => {

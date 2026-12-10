@@ -8,6 +8,7 @@ import { useHosts } from '../../state/hostsStore.ts';
 import { useProfiles } from '../../state/profilesStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import { formOf, formProblem, inOneHour, newForm, REPEAT_LABELS, ruleOf, runsNote, toggleDay, untilAfter, type RepeatKind, type ScheduleForm } from '../../state/schedules.ts';
+import type { ScheduleTiming } from '../../state/scheduleEdit.ts';
 import { saveSchedule } from '../../state/schedulesStore.ts';
 import { EFFORT_LABEL } from '../newSession/route.ts';
 import { ProjectIcon } from '../ProjectIcon.tsx';
@@ -66,9 +67,26 @@ function Row({ label, htmlFor, children, labelId }: { label: string; htmlFor?: s
  * "Schedule a session": New session's prompt, with its choices, at set times. Name, Repeat (every day, Monday to
  * Friday, the picked days of the week, a day of the month), At, If missed, the next three runs (live), and what each
  * run starts with. With the mode on Default it says Claude will stop at its first permission; it doesn't change the
- * mode. Editing a schedule (`schedule`) keeps its other values.
+ * mode. Editing a schedule (`schedule`) keeps its other values. With `onApply` (New session editing a schedule), Done
+ * hands the name and timing back, and New session's Save keeps them with the prompt.
  */
-export function ScheduleDialog({ draft, schedule, prefill = null, onClose, onSaved }: { draft: LaterDraft; schedule: Schedule | null; /** A new schedule's name and rule to start from (an agent's draft, Open in editor). */ prefill?: Schedule | null; onClose(): void; onSaved(schedule: Schedule): void }) {
+export function ScheduleDialog({
+  draft,
+  schedule,
+  prefill = null,
+  onClose,
+  onSaved,
+  onApply,
+}: {
+  draft: LaterDraft;
+  schedule: Schedule | null;
+  /** A new schedule's name and rule to start from (an agent's draft, Open in editor). */
+  prefill?: Schedule | null;
+  onClose(): void;
+  onSaved?(schedule: Schedule): void;
+  /** Only the timing: nothing is saved here. */
+  onApply?(timing: ScheduleTiming): void;
+}) {
   const id = useId();
   const nameRef = useRef<HTMLInputElement>(null);
   const [now] = useState(() => Date.now());
@@ -102,11 +120,15 @@ export function ScheduleDialog({ draft, schedule, prefill = null, onClose, onSav
   const save = async () => {
     setTried(true);
     if (problem || saving) return;
+    if (onApply) {
+      onApply({ name: form.name.trim(), rule, missed: form.missed });
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
       const saved = await saveSchedule({ ...(schedule ? { id: schedule.id, paused: schedule.paused } : { paused: false }), name: form.name.trim(), draft, rule, missed: form.missed });
-      onSaved(saved);
+      onSaved?.(saved);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setSaving(false);
@@ -115,7 +137,7 @@ export function ScheduleDialog({ draft, schedule, prefill = null, onClose, onSav
 
   return (
     <Dialog
-      title={schedule ? 'Save schedule' : 'Schedule a session'}
+      title={onApply ? 'Change timing' : schedule ? 'Save schedule' : 'Schedule a session'}
       icon={<Repeat size={16} className="text-accent-ink" aria-hidden />}
       width="md"
       onClose={onClose}
@@ -128,7 +150,7 @@ export function ScheduleDialog({ draft, schedule, prefill = null, onClose, onSav
             Cancel
           </Button>
           <Button variant="primary" kbd="⌘↵" disabled={saving || (tried && !!problem)} onClick={() => void save()} data-schedule-save>
-            {schedule ? 'Save' : 'Schedule'}
+            {onApply ? 'Done' : schedule ? 'Save' : 'Schedule'}
           </Button>
         </>
       }
@@ -340,7 +362,7 @@ export function ScheduleDialog({ draft, schedule, prefill = null, onClose, onSav
               </span>
               {multipleProfiles && profile && <span>· {profile.name}</span>}
             </p>
-            <p className="text-meta text-muted">From New session, with its prompt. {schedule ? 'Change them there.' : 'Edit changes them there.'}</p>
+            <p className="text-meta text-muted">{onApply ? 'From the message box. Save there keeps the timing too.' : `From New session, with its prompt. ${schedule ? 'Change them there.' : 'Edit changes them there.'}`}</p>
           </div>
         </Row>
 

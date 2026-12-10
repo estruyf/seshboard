@@ -9,6 +9,8 @@ const HOUR = 3_600_000;
 export const AUTO_ROUTING_KEY = 'auto-routing';
 /** The key of the Side questions row: what Ask about this session used to answer. */
 export const SIDE_QUESTIONS_KEY = 'side-questions';
+/** The key of the Fit with AI row: the questions Duplicate to… and Sync from… asked. Stored with the side questions, under ids that start with `fit-`. */
+export const FIT_WITH_AI_KEY = 'fit-with-ai';
 /** The key of the Catch-up summaries row: Haiku's calls that wrote the briefings on finished turns. */
 export const CATCHUP_KEY = 'catch-up-summaries';
 
@@ -260,7 +262,8 @@ export function breakdown(db: DatabaseSync, query: BreakdownQuery, lookup: Sessi
   };
   for (const route of routed) addApart(route, AUTO_ROUTING_KEY, (group) => (group.picks += 1));
   // One question can use more than one model: a row per model, `<question id>:<model>`.
-  for (const row of asked) addApart(row, SIDE_QUESTIONS_KEY, (group) => group.asked.add(row.id.slice(0, row.id.lastIndexOf(':'))));
+  // Fit with AI records into the same table under `fit-<uuid>:<model>` ids (nothing else starts with `fit-`), so its rows are told apart by that.
+  for (const row of asked) addApart(row, row.id.startsWith('fit-') ? FIT_WITH_AI_KEY : SIDE_QUESTIONS_KEY, (group) => group.asked.add(row.id.slice(0, row.id.lastIndexOf(':'))));
   for (const row of spoken) addApart(row, CATCHUP_KEY, (group) => (group.picks += 1));
   /**
    * The model Auto picked for each session, for "· 4 by Auto" on the model rows, and whether you changed it since
@@ -300,6 +303,9 @@ export function breakdown(db: DatabaseSync, query: BreakdownQuery, lookup: Sessi
     }
     if (g.key === SIDE_QUESTIONS_KEY && groupBy !== 'day') {
       return { key: g.key, label: 'Side questions', sessionId: null, projectRoot: null, model: mainModel, sessions: 0, turns: g.turns, fastTurns: 0, tokens: g.tokens, cost: g.cost, largestContext: 0, share: share.share, measured: false, sideQuestions: { asked: g.asked.size } };
+    }
+    if (g.key === FIT_WITH_AI_KEY && groupBy !== 'day') {
+      return { key: g.key, label: 'Fit with AI', sessionId: null, projectRoot: null, model: mainModel, sessions: 0, turns: g.turns, fastTurns: 0, tokens: g.tokens, cost: g.cost, largestContext: 0, share: share.share, measured: false, fitWithAi: { calls: g.asked.size } };
     }
     if (g.key === CATCHUP_KEY && groupBy !== 'day') {
       return { key: g.key, label: 'Catch-up summaries', sessionId: null, projectRoot: null, model: mainModel, sessions: 0, turns: g.turns, fastTurns: 0, tokens: g.tokens, cost: g.cost, largestContext: 0, share: share.share, measured: false, catchUpSummaries: { calls: g.picks } };

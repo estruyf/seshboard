@@ -4,7 +4,8 @@
  * FAKE_GH_REPOS (comma-separated `owner/name`; by default `smoke-owner/smoke-repo` and `smoke-owner/other-repo`) come from the fixed lists below;
  * everything else is refused, so other lists stay empty as without gh.
  */
-const { existsSync } = require('node:fs');
+const { existsSync, readFileSync } = require('node:fs');
+const { execFileSync } = require('node:child_process');
 const argv = process.argv.slice(2);
 const fail = (text, code = 1) => {
   process.stderr.write(`${text}\n`);
@@ -36,7 +37,17 @@ if (process.env.FAKE_GH_TRIGGERS && existsSync(process.env.FAKE_GH_TRIGGERS) && 
   }
 }
 const fromUrl = /github\.com\/([^/]+\/[^/]+)\/(?:issues|pull)\/(\d+)/.exec(argv[2] || '');
-const repo = (flag('--repo') || (fromUrl && fromUrl[1]) || '').toLowerCase();
+// The merged-to-Done smoke step (FAKE_GH_MERGED names a file with {branch, number, mergedAt}, while the step runs): the engine
+// lists a checkout's pull requests with `pr list --state all` in its folder, without --repo, so the repository comes from
+// the folder's origin, and that list gets the merged pull request on the step's branch.
+const mergedPr = process.env.FAKE_GH_MERGED && existsSync(process.env.FAKE_GH_MERGED) ? JSON.parse(readFileSync(process.env.FAKE_GH_MERGED, 'utf8')) : null;
+let originRepo = '';
+if (mergedPr && argv[0] === 'pr' && argv[1] === 'list' && !flag('--repo')) {
+  try {
+    originRepo = (/github\.com[/:]([^/]+\/[^/.]+)/.exec(execFileSync('git', ['remote', 'get-url', 'origin'], { encoding: 'utf8' })) || [])[1] || '';
+  } catch {}
+}
+const repo = (flag('--repo') || (fromUrl && fromUrl[1]) || originRepo || '').toLowerCase();
 const graphqlRepo = argv[0] === 'api' ? `${(argv.find((a) => a.startsWith('owner=')) || '').slice(6)}/${(argv.find((a) => a.startsWith('name=')) || '').slice(5)}`.toLowerCase() : '';
 if (!repos.includes(repo) && !repos.includes(graphqlRepo)) fail("the smoke test's gh never reaches GitHub");
 const owner = (repo || graphqlRepo).split('/')[0];
@@ -65,6 +76,7 @@ const prs = acme
       pr(151, 'Start sessions from issues', 'feat/issue-start', { labels: [{ name: 'enhancement', color: 'a2eeef' }], updatedAt: new Date(Date.now() - 2 * 3_600_000).toISOString(), body: 'Adds the # list and New session from an issue.' }),
       pr(149, 'Fix typo in deep-links docs', 'patch-1', { author: { login: 'someone' }, isCrossRepository: true, headRepositoryOwner: { login: 'someone' }, headRefOid: '2222222222222222222222222222222222222222', body: 'One typo.' }),
     ];
+if (mergedPr && originRepo && flag('--state') === 'all') prs.unshift(pr(mergedPr.number, 'Merged on the smoke branch', mergedPr.branch, { state: 'MERGED', mergedAt: new Date(mergedPr.mergedAt).toISOString() }));
 const thread = (isResolved, path, line, body) => ({ isResolved, path, line, originalLine: line, comments: { nodes: [{ author: { login: 'reviewer' }, body }] } });
 const threads = {
   151: [thread(false, 'apps/ui/src/composer/hash.ts', 42, 'Debounce this.'), thread(false, 'README.md', 12, 'Say it shorter.'), thread(true, 'README.md', 3, 'Done.')],

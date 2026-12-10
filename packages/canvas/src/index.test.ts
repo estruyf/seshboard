@@ -18,6 +18,7 @@ describe('a canvas on its own', () => {
     const empty = standInAnswers('1')!;
     expect(empty('sessions', {})).toEqual([]);
     expect(empty('badge', { value: 3 })).toBeNull();
+    expect(empty('companions', null)).toEqual([]);
     expect((empty('tokens', { period: 'week' }) as { period: string; rows: unknown[] }).period).toBe('week');
     expect(empty('startSessions', { starts: [{}, {}] })).toEqual([
       { sessionId: 'stand-in-1', error: null },

@@ -38,6 +38,8 @@ export function TerminalPanel({
   viewHeight = null,
   tabs,
   shared,
+  place,
+  sessionCwd,
 }: {
   /** Null: the window's own terminal. */
   sessionId: string | null;
@@ -56,6 +58,13 @@ export function TerminalPanel({
   tabs?: (actions: ReactNode) => ReactNode;
   /** As a tab, the width of the right side, which all its tabs share. */
   shared?: { width: number; setWidth(width: number): void };
+  /**
+   * A companion's chat: `cwd` is the project picked for it (null until one is), `switcher` changes it in the toolbar, and
+   * `picker` asks for the first one where the terminal would be.
+   */
+  place?: { switcher: ReactNode; picker: ReactNode | null };
+  /** Where Claude Code opens this session, when it isn't `cwd` (a companion's chat: its own folder). */
+  sessionCwd?: string | null;
 }) {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
@@ -63,6 +72,7 @@ export function TerminalPanel({
   const app = sessionId === null;
   const owner = sessionId ?? APP_TERMINAL;
   const canOpen = app || cwd !== null;
+  const asks = place !== undefined;
   const all = useTerminals((s) => s.terminals);
   const runs = useTerminals((s) => s.runs);
   // Docked below in a short view (a stacked pane), the conversation keeps its minimum height: the same limit as the width.
@@ -108,7 +118,8 @@ export function TerminalPanel({
   }, [activeAction, reloadActions]);
 
   const open = async (kind: TerminalKind, extra: { fork?: boolean } = {}) => {
-    if (client && canOpen) await openTerminal(client, owner, cwd, kind, extra.fork ?? false);
+    const where = kind === 'claude' && sessionCwd ? sessionCwd : cwd;
+    if (client && (canOpen || where)) await openTerminal(client, owner, where, kind, extra.fork ?? false);
   };
 
   // Opening the panel (Terminal button, ⌘J) on a session without terminals starts a shell right away.
@@ -117,9 +128,11 @@ export function TerminalPanel({
     if (!shellWanted || !loaded || !client) return;
     const store = useTerminals.getState();
     if (store.shellWanted !== owner) return;
+    // A companion's chat with no project picked yet: the shell waits for the pick.
+    if (!canOpen && asks) return;
     store.clearShellWanted();
     if (terminals.length === 0 && canOpen) void openTerminal(client, owner, cwd, 'shell');
-  }, [shellWanted, loaded, client, terminals.length, cwd, canOpen, owner]);
+  }, [shellWanted, loaded, client, terminals.length, cwd, canOpen, owner, asks]);
 
   const stopAndOpen = async () => {
     if (!client || !sessionId) return;
@@ -296,7 +309,7 @@ export function TerminalPanel({
                 {terminals.map((t) => {
                   const selected = t.id === active?.id;
                   const status = tabStatus(t);
-                  const label = app ? folderLabel(t.cwd, home) : t.title;
+                  const label = app || place ? folderLabel(t.cwd, home) : t.title;
                   return (
                     <div
                       key={t.id}
@@ -317,7 +330,7 @@ export function TerminalPanel({
                         tabIndex={selected ? 0 : -1}
                         onClick={() => setActive(owner, t.id)}
                         className="flex max-w-56 min-w-0 items-center gap-1.5 outline-none"
-                        data-tooltip={t.exitCode !== null ? `Exited with code ${t.exitCode}. Esc in the terminal closes it.` : app ? tildify(t.cwd, home) : undefined}
+                        data-tooltip={t.exitCode !== null ? `Exited with code ${t.exitCode}. Esc in the terminal closes it.` : app || place ? tildify(t.cwd, home) : undefined}
                       >
                         {t.kind === 'claude' ? <Sparkles size={12} className="shrink-0 text-accent-ink" aria-hidden /> : <SquareTerminal size={12} className="shrink-0" aria-hidden />}
                         <span className="truncate">{label}</span>
@@ -355,6 +368,7 @@ export function TerminalPanel({
               Open preview
             </Button>
           )}
+          {place?.switcher}
           {!tabs && buttons}
         </div>
 
@@ -400,7 +414,9 @@ export function TerminalPanel({
         )}
 
         <div className="relative min-h-0 flex-1">
-          {terminals.length === 0 ? (
+          {terminals.length === 0 && place?.picker ? (
+            place.picker
+          ) : terminals.length === 0 ? (
             // Opening the panel starts a shell, so this shows only for a session switched to with the panel open, or without a folder.
             <div className="flex h-full items-center justify-center text-ui text-muted">
               {canOpen ? <Button onClick={() => void open('shell')}>New terminal</Button> : <p>This session has no folder to open a terminal in.</p>}

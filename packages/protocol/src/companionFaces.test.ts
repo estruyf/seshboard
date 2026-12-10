@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { avatarState, COMPANION_BODIES, COMPANION_COLORS, darken, faceSvg, facePaint, firstUnusedBody, firstUnusedColor, voiceLine, AVATAR_STATES, type AvatarSignals } from './companionFaces.ts';
+import { assignMissingLanes, firstFreeLane, JOB_LANES, laneColor, avatarState, COMPANION_BODIES, COMPANION_COLORS, darken, faceSvg, facePaint, firstUnusedBody, firstUnusedColor, voiceLine, AVATAR_STATES, type AvatarSignals } from './companionFaces.ts';
 import { companionSystemText } from './companions.ts';
 
 /** WCAG contrast of two hex colours. */
@@ -97,5 +97,40 @@ describe('companion faces: the drawing', () => {
   it('draws each state of a body the same way every time', () => {
     const paint = facePaint('violet', false);
     expect(Object.fromEntries(AVATAR_STATES.map((state) => [state, faceSvg('blob', state, 96, paint)]))).toMatchSnapshot();
+  });
+});
+
+describe('job lanes', () => {
+  it('gives the first lane no live job uses, in palette order', () => {
+    expect(firstFreeLane([])).toBe(0);
+    expect(firstFreeLane([0, 1])).toBe(2);
+    expect(firstFreeLane([1, 2])).toBe(0);
+  });
+
+  it('reuses a lane once its job is done, and with every lane taken the one fewest jobs use', () => {
+    expect(firstFreeLane([0, 2])).toBe(1);
+    const all = JOB_LANES.map((_, i) => i);
+    expect(firstFreeLane(all)).toBe(0);
+    expect(firstFreeLane([...all, 0])).toBe(1);
+  });
+
+  it('gives rows from before lanes one by the same rule, oldest first, and leaves the rest', () => {
+    const live = new Set(['a', 'b', 'c']);
+    const lanes = assignMissingLanes([{ sessionId: 'a', lane: 0 }, { sessionId: 'old', lane: null }, { sessionId: 'b', lane: null }, { sessionId: 'c', lane: null }], (id) => live.has(id));
+    expect([...lanes]).toEqual([['old', 1], ['b', 1], ['c', 2]]);
+  });
+
+  it('keeps every lane at 3:1 against the surfaces, in light and in dark, and apart from the state colours', () => {
+    for (const { light, dark } of JOB_LANES) {
+      for (const surface of ['#ffffff', '#f4f6fa']) expect(contrast(light, surface)).toBeGreaterThanOrEqual(3);
+      for (const surface of ['#15181f', '#202736']) expect(contrast(dark, surface)).toBeGreaterThanOrEqual(3);
+    }
+    // Pink needs you, yellow working, blue unread, green background, red failed (Demo Time's), in the same mode.
+    const states = { light: ['#d1186b', '#916c00', '#005cc5', '#00806f', '#d73a49'], dark: ['#ed217c', '#ffd43b', '#74c0fc', '#51cf66', '#ff6b6b'] };
+    const rgb = (hex: string) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
+    const distance = (a: string, b: string) => Math.hypot(...rgb(a).map((v, i) => v - rgb(b)[i]!));
+    for (const lane of JOB_LANES) for (const mode of ['light', 'dark'] as const) for (const state of states[mode]) expect(distance(lane[mode], state)).toBeGreaterThan(45);
+    expect(new Set(JOB_LANES.map((l) => l.light)).size).toBe(JOB_LANES.length);
+    expect(laneColor(JOB_LANES.length + 1, false)).toBe(JOB_LANES[1].light);
   });
 });

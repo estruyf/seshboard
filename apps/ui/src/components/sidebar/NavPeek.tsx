@@ -8,7 +8,8 @@ import { filterBySource } from '../../state/remoteRows.ts';
 import { useRows } from '../../state/rowsStore.ts';
 import { markKept, type SessionRowData } from '../../state/sessionsStore.ts';
 import { sidebarGroups } from '../../state/sidebarOrder.ts';
-import { GROUP_LABEL, inScope, rowStatus } from '../../state/sidebarRows.ts';
+import { useHeldRead } from '../../state/heldRead.ts';
+import { groupLabel, inScope, rowStatus } from '../../state/sidebarRows.ts';
 import { useComputers } from '../../state/computersStore.ts';
 import { openRow, useRemoteRows, useRemoteTreeRuns, useShownRowId } from '../../state/useRemoteRows.ts';
 import { Popover } from '../ui/Popover.tsx';
@@ -112,11 +113,13 @@ function usePeekGroups(now: number) {
   const hidden = useComputers((s) => s.hidden);
   const catchUps = useCatchUp((s) => s.cards);
   const runs = usePipelines((s) => s.runs);
+  // Sessions read while open keep their group until you leave them (`heldRead.ts`).
+  const heldRead = useHeldRead((s) => s.ids);
   return useMemo(() => {
     const all = markKept(baseRows, kept).filter((row) => inScope(row, scope));
     const listed = filterBySource([...all, ...remoteRows], hidden);
     return sidebarGroups(listed, { now, archiveAfterDays, sort, quick: quickInfoOf(catchUps), runs: runs.values(), remoteRuns, openParents: NO_OPEN_PARENTS, kept });
-  }, [baseRows, kept, scope, remoteRows, hidden, now, archiveAfterDays, sort, catchUps, runs, remoteRuns]);
+  }, [baseRows, kept, scope, remoteRows, hidden, now, archiveAfterDays, sort, catchUps, runs, remoteRuns, heldRead]);
 }
 
 /**
@@ -127,6 +130,7 @@ export function NavPeek({ peek, onShowAll }: { peek: Peek; onShowAll(): void }) 
   const now = useNow();
   const minimal = useMinimal();
   const groups = usePeekGroups(now);
+  const sort = usePreferences((s) => s.prefs.sidebarSort);
   const shownId = useShownRowId();
   const list = useRef<HTMLDivElement>(null);
   let left = PEEK_ROWS;
@@ -180,9 +184,9 @@ export function NavPeek({ peek, onShowAll }: { peek: Peek; onShowAll(): void }) 
       <div ref={list} onKeyDown={onKeyDown}>
         {total === 0 && <p className="px-3 py-1.5 text-ui text-muted">No sessions yet.</p>}
         {shown.map(({ group, rows }) => (
-          <div key={group} role="group" aria-label={GROUP_LABEL[group]}>
+          <div key={group} role="group" aria-label={groupLabel(group, sort)}>
             <p aria-hidden className="px-3 pt-1.5 pb-0.5 text-meta font-semibold text-faint">
-              {GROUP_LABEL[group]}
+              {groupLabel(group, sort)}
             </p>
             {rows.map((row) => (
               <button

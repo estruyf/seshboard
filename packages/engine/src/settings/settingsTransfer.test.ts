@@ -293,6 +293,22 @@ describe('settings export and import', () => {
     expect(synced.stores.triggers!.history(saved.id).map((v) => [v.by, v.trigger.name])).toEqual([['sync', 'CI, renamed'], ['sync', 'CI']]);
   });
 
+  it('keeps Watch only out of the file, so each computer keeps its own mode', () => {
+    const before = mac();
+    const web = tempDir();
+    const saved = before.stores.triggers!.save({ projectRoot: web, name: 'CI', source: { kind: 'ci' }, prompt: 'Fix it', paused: false, watchOnly: true });
+    const file = roundTrip(before.stores);
+    expect(file.triggers!.some((t) => 'watchOnly' in (t as object))).toBe(false);
+    const synced = mac();
+    planImport(synced.stores, file, { ...ALL, sections: ['triggers'], mode: 'replace', keepUnlisted: true, versionBy: 'sync' }).apply();
+    expect(synced.stores.triggers!.get(saved.id)!.watchOnly).toBe(false);
+    // Watch only here, the same trigger from the other computer: unchanged, not replaced.
+    synced.stores.triggers!.save({ ...synced.stores.triggers!.get(saved.id)!, watchOnly: true });
+    const plan = planImport(synced.stores, file, { ...ALL, sections: ['triggers'], mode: 'replace', keepUnlisted: true, versionBy: 'sync' });
+    plan.apply();
+    expect(synced.stores.triggers!.get(saved.id)!.watchOnly).toBe(true);
+  });
+
   it('carries a trigger\'s history in a backup, with the folder of this computer, and keeps it out of device sync\'s files', () => {
     const before = mac();
     const web = tempDir();
@@ -674,20 +690,20 @@ describe('settings export and import', () => {
 
   it('carries the pull requests that moved sessions to Done, and keeps yours', () => {
     const before = mac();
-    before.stores.db.prepare("INSERT INTO session_flags (id, archived_at, done_pr) VALUES ('s1', 5, 12), ('s2', 6, 13)").run();
+    before.stores.db.prepare("INSERT INTO session_flags (id, archived_at, done_pr, merged_at) VALUES ('s1', 5, 12, 5), ('s2', 6, 13, NULL)").run();
     const file = roundTrip(before.stores, DEFAULT_PREFERENCES);
     expect(file.sessions?.donePrs).toEqual([
-      { id: 's1', pr: 12 },
-      { id: 's2', pr: 13 },
+      { id: 's1', pr: 12, mergedAt: 5 },
+      { id: 's2', pr: 13, mergedAt: null },
     ]);
     const after = mac();
     after.stores.db.prepare("INSERT INTO session_flags (id, done_pr) VALUES ('s2', 99)").run();
     const plan = planImport(after.stores, file, ALL);
     expect(plan.preview.changes.filter((c) => c.section === 'sessions').map((c) => c.label)).toContain('1 session done by a merged pull request');
     plan.apply();
-    expect(after.stores.db.prepare('SELECT id, done_pr FROM session_flags ORDER BY id').all()).toEqual([
-      { id: 's1', done_pr: 12 },
-      { id: 's2', done_pr: 99 },
+    expect(after.stores.db.prepare('SELECT id, done_pr, merged_at FROM session_flags ORDER BY id').all()).toEqual([
+      { id: 's1', done_pr: 12, merged_at: 5 },
+      { id: 's2', done_pr: 99, merged_at: null },
     ]);
   });
 

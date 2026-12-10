@@ -105,6 +105,8 @@ if (process.platform !== 'win32') {
   childEnv.SESHBOARD_GH = fakeGh;
   // The triggers step's repository: the step writes it, the fake answers triggers' calls from it while it exists.
   childEnv.FAKE_GH_TRIGGERS = join(outDir, 'fake-gh-triggers.json');
+  // The merged-to-Done step's pull request: the step writes it, the fake lists it while it exists.
+  childEnv.FAKE_GH_MERGED = join(outDir, 'fake-gh-merged.json');
 }
 
 // A second computer for Other computers: the real Remote hub over made-up sessions (scripts/remote-demo.ts), in a

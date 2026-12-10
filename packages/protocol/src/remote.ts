@@ -9,13 +9,14 @@ import { AGENT_LEVELS, AGENT_MODE_CAPS } from './agentPolicy.ts';
 import { AGENT_MESSAGE_APPROVALS } from './agentMessage.ts';
 import { ChangedFile } from './git.ts';
 import { ClonePlan, CloneProgress } from './clone.ts';
-import { ApiRetry, AutoTierSchema, BackgroundTask, Effort, ImageAttachment, ModelOption, PermissionDecision, PermissionMode, QueuedMessage, SendMode, SlashCommand, StreamDelta, WorktreeBaseSchema } from './host.ts';
+import { ApiRetry, AutoTierSchema, BackgroundTask, Effort, ImageAttachment, LiveStepSchema, ModelOption, PermissionDecision, PermissionMode, QueuedMessage, SendMode, SlashCommand, StreamDelta, WorktreeBaseSchema } from './host.ts';
 import { Pipeline, PipelineRun, PipelineRunStep, PushPreview } from './pipelineSchema.ts';
 import { ProfileColor } from './profiles.ts';
 import { MAX_WORKER_TITLE } from './orchestrator.ts';
 import { MAX_COMPANION_NAME } from './companions.ts';
 import { NOTE_FILE_MAX } from './companionNotes.ts';
 import { MAX_SUGGESTION } from './companionLook.ts';
+import { SESSION_NOTE_MAX } from './sessionNote.ts';
 import { MAX_PROMPT_LENGTH } from './promptConstants.ts';
 import { MAX_SIDE_QUESTION_LENGTH } from './sideQuestionConstants.ts';
 import { AskEvent, AskThreadList } from './sideQuestions.ts';
@@ -143,6 +144,11 @@ export const RemoteSession = z.object({
    */
   suggestion: z.string().optional(),
   /**
+   * The call it is in now, while it runs (`liveStepOf`): what its live line says (`liveLine`), on a companion's job card.
+   * Left out between calls, and by a Seshboard from before phones knew it.
+   */
+  step: LiveStepSchema.optional().catch(undefined),
+  /**
    * The session or run row it sits under: a pipeline step's sub-session under the session the run started from, or
    * under its run (a run row's id, `RemoteRun.id`). Null on its own; left out by a Seshboard from before phones knew runs.
    */
@@ -160,6 +166,14 @@ export const RemoteSession = z.object({
    * side. Left out when it has none.
    */
   agentLinks: z.array(RemoteAgentLink).max(20).optional(),
+  /** Your note on it ("push after review"), as the sidebar shows it: one line, at most `SESSION_NOTE_MAX`. Left out when it has none, and by a Seshboard from before phones showed it. */
+  note: z.string().max(SESSION_NOTE_MAX).optional().catch(undefined),
+  /**
+   * What it left behind in git or on GitHub (the sidebar's loose-ends marker), one line each ("3 files not committed").
+   * Left out when nothing is left, and by a Seshboard from before phones showed it. A queued prompt or an unsent
+   * message are the computer's own, so they are not here.
+   */
+  looseEnds: z.array(z.string().max(200)).max(10).optional().catch(undefined),
 });
 export type RemoteSession = z.infer<typeof RemoteSession>;
 
@@ -229,6 +243,10 @@ export type RemoteOrchestrator = z.infer<typeof RemoteOrchestrator>;
  * doing, and which sessions it started ("Started by Nova"). Its projects by name, never their folders. With
  * `REMOTE_FEATURE_COMPANIONS`.
  */
+/** What you have seen of a companion's jobs (#424, board 14): by job (its session id), the time of the newest item seen. */
+export const RemoteCompanionSeen = z.record(z.string().min(1).max(400), z.number().nonnegative()).refine((r) => Object.keys(r).length <= 500, 'Too many jobs');
+export type RemoteCompanionSeen = z.infer<typeof RemoteCompanionSeen>;
+
 export const RemoteCompanion = z.object({
   id: z.string().max(100),
   name: z.string().max(MAX_COMPANION_NAME),
@@ -255,6 +273,12 @@ export const RemoteCompanion = z.object({
         id: z.string().max(400),
         title: z.string().max(500),
         startedAt: z.number(),
+        /** Its lane colour (`JOB_LANES`), the one the computer gave it; a computer from before lanes sends none. */
+        lane: z.number().int().min(0).max(63).optional(),
+        /** Its pull request (board 16), for the chip on its card. Left out when it has none, and by an older computer. */
+        pr: z.object({ number: z.number().int(), url: z.string().max(2000), state: z.enum(['open', 'merged', 'closed']) }).optional().catch(undefined),
+        /** The message of yours it started from (board 16): its uuid in the chat and its first line. Left out when none is known. */
+        startedFrom: z.object({ key: z.string().max(200), excerpt: z.string().max(300) }).optional().catch(undefined),
         computer: z
           .object({
             name: z.string().max(200),
@@ -1069,9 +1093,14 @@ export const remoteContract = {
     'companion.asks': { params: z.object({ sessionId: z.string().min(1).max(200) }), result: z.object({ asks: z.array(RemoteCompanionAsk).max(500) }) },
     'companion.notes': { params: z.object({ id: z.string().min(1).max(100), path: z.string().max(300).optional() }), result: z.object({ text: z.string().max(NOTE_FILE_MAX) }) },
     /** A reply from a companion's chat straight to one of its sessions, as your message there; the chat keeps a row of it. */
-    'companion.relay': { params: z.object({ id: z.string().min(1).max(100), sessionId: z.string().min(1).max(200), text: z.string().trim().min(1).max(MAX_PROMPT_LENGTH), quote: z.object({ key: z.string().min(1).max(200), excerpt: z.string().max(2000) }) }), result: z.object({}) },
+    // `quote`: the update it replies to; none from a job's thread (`REMOTE_FEATURE_THREAD_RELAY`).
+    'companion.relay': { params: z.object({ id: z.string().min(1).max(100), sessionId: z.string().min(1).max(200), text: z.string().trim().min(1).max(MAX_PROMPT_LENGTH), quote: z.object({ key: z.string().min(1).max(200), excerpt: z.string().max(2000) }).optional() }), result: z.object({}) },
     /** A companion chat's replies sent straight to its sessions, oldest first. */
     'companion.relays': { params: z.object({ sessionId: z.string().min(1).max(200) }), result: z.object({ relays: z.array(RemoteCompanionRelay).max(500) }) },
+    /** What you have seen of a companion's jobs, the same as in the computer's windows. With `REMOTE_FEATURE_COMPANION_SEEN`. */
+    'companion.seen': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ seen: RemoteCompanionSeen }) },
+    /** Marks jobs seen up to a time each (never back in time). With `REMOTE_FEATURE_COMPANION_SEEN`. */
+    'companion.markSeen': { params: z.object({ id: z.string().min(1).max(100), seen: RemoteCompanionSeen }), result: z.object({}) },
     /** The triggers and the two switches over triggers and schedules; `automation.changed` follows each change. With `REMOTE_FEATURE_AUTOMATION`. */
     'automation.get': { params: z.object({}), result: RemoteAutomation },
     /**
@@ -1100,6 +1129,8 @@ export const remoteContract = {
     'companion.asks': z.object({ sessionId: z.string(), asks: z.array(RemoteCompanionAsk).max(500) }),
     /** The relays of the companion chat the phone watches changed (`companion.relays`). */
     'companion.relays': z.object({ sessionId: z.string(), relays: z.array(RemoteCompanionRelay).max(500) }),
+    /** What you have seen of a companion's jobs changed, in a window or on a phone (`companion.seen`). */
+    'companion.seen': z.object({ id: z.string(), seen: RemoteCompanionSeen }),
     /** A profile's plan usage changed (a new check on the computer). */
     'usage.changed': z.object({ profileId: z.string(), usage: UsageSnapshot.nullable() }),
     /** The usage limit standing of the session the phone watches changed. */

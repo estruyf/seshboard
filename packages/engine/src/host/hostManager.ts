@@ -45,7 +45,7 @@ import { describeSuggestions, RECHECK_MESSAGE, recheckAfterModeChange } from './
 import { readCapabilities } from './capabilities.ts';
 import type { ModsEvents, ModsSurface } from './modsSurface.ts';
 import { buildOptions, SessionHost, systemPromptFor, toModelOption, usableFallback, type HostConfig, type StartQuery, type TurnOutcome } from './sessionHost.ts';
-import { ASK_MAX_TURNS, ASK_TIMEOUT_MS, isReadOnlyTool, readUsage, READ_ONLY_REASON, sumByModel, type AskResult, type AskText, type AskUsage } from './sideQuestions.ts';
+import { ASK_MAX_TURNS, ASK_TIMEOUT_MS, isReadOnlyTool, NO_TOOLS_REASON, readUsage, READ_ONLY_REASON, sumByModel, type AskResult, type AskText, type AskUsage } from './sideQuestions.ts';
 import { createMemorySessionSettings, type SessionSettingsStore } from './sessionSettings.ts';
 import { summarise, type StoredUpNext } from './upNextStore.ts';
 import { limitPrefixes, type LimitStop } from '../usageLimit/usageLimit.ts';
@@ -77,6 +77,11 @@ export interface HostManagerDeps {
   refreshLive?: () => void;
   /** The folder a session ran in (resumes must start there, or tools act in the wrong place). */
   sessionCwd: (sessionId: string) => string | null;
+  /**
+   * Before a message: a session whose folder is gone (its agent removed its worktree) moves to one that is there and
+   * waits for its process to start again there (`move`), so the message never goes to a shell in a removed folder.
+   */
+  ensureFolder?: (sessionId: string) => Promise<void>;
   /** The profile a session was created with (resumes and forks must use the same login). */
   sessionProfile: (sessionId: string) => string;
   onInfo: (info: SessionHostInfo) => void;
@@ -196,7 +201,12 @@ export interface HostManagerDeps {
    * A session in `cwd` that checks each tool call against a scope (a companion's own, in its folder): the check, read
    * at each call. Undefined for every other session, which gets no hook.
    */
-  scopeGuardFor?: (cwd: string) => ((toolName: string, input: Record<string, unknown>) => { decision: 'deny' | 'ask'; reason: string } | null) | undefined;
+  scopeGuardFor?: (cwd: string) => ((toolName: string, input: Record<string, unknown>) => { decision: 'deny' | 'ask'; reason: string; folder?: string } | null) | undefined;
+  /**
+   * "Always allow" a folder on a companion's card (`PermissionRequest.alwaysFolder`, offered by its scope guard): adds
+   * it to the companion's folders. False when it couldn't, and the call is then allowed this once only.
+   */
+  allowFolder?: (sessionId: string, folder: string) => boolean;
   /** Who asks on a session's own cards when it is not "Claude Code": a companion's own chat asks as the companion ("Nova"). */
   askerFor?: (sessionId: string) => string | null;
   /** The project's own plan mode instructions for a session in `cwd`; null for none. Read when a process starts. */
@@ -212,6 +222,12 @@ export interface CommandKey {
   cwd: string;
 }
 const keyOf = ({ profileId, cwd }: CommandKey) => `${profileId}\0${cwd}`;
+
+/**
+ * Whether a session's process may start again in a new folder now (`HostManager.move`): it is idle and Up next has
+ * nothing it is about to send (the next message goes as the session goes idle; a held queue waits for you).
+ */
+export const settledForMove = (info: Pick<SessionHostInfo, 'state' | 'queue' | 'queueHold'>): boolean => info.state === 'idle' && (info.queue.length === 0 || info.queueHold !== null);
 
 /** Commands that only work in the terminal UI; Claude Code reports more at init. */
 const TERMINAL_ONLY = new Set(['doctor', 'color', 'focus', 'reload-plugins']);
@@ -297,9 +313,6 @@ export interface CreateParams {
 }
 
 const NOT_RUNNING_MESSAGE = 'This session is not running in Seshboard';
-/** What a one-question helper (`answerOnce`) is told if it tries a tool: it has none. */
-const NO_TOOLS_REASON = 'No tools are available here. Answer from the prompt alone.';
-
 const DEFAULT_MODELS: ModelOption[] = [
   { value: 'default', displayName: 'Default', description: 'Your Claude Code default', supportsEffort: true },
   { value: 'opus', displayName: 'Opus', description: 'Most capable', supportsEffort: true },
@@ -311,6 +324,8 @@ const DEFAULT_MODELS: ModelOption[] = [
 export class HostManager {
   private readonly hosts = new Map<string, SessionHost>();
   private readonly pending = new Map<string, Pending>();
+  /** The folder a companion's scope guard offers to always allow, by the id of the call it asked about (`scopeGuardOf`). */
+  private readonly folderOffers = new Map<string, string>();
   private readonly commandsByCwd = new Map<string, SlashCommand[]>();
   private models: ModelOption[] = DEFAULT_MODELS;
   private warm: Warm | undefined;
@@ -466,6 +481,7 @@ export class HostManager {
    * A fork, or an idle session, just sends.
    */
   async send(params: { sessionId: string; text: string; attachments: ImageAttachment[]; fork: boolean; mode?: SendMode }): Promise<{ sessionId: string; messageUuid: string; queued: boolean }> {
+    if (!params.fork) await this.deps.ensureFolder?.(params.sessionId);
     if (!params.fork) await this.refreshSystem(params.sessionId);
     const [host] = await Promise.all([this.ensureHost(params.sessionId, params.fork, 'This session is open in another Claude Code window. Fork it to continue here.'), this.deps.links?.warm(params.text)]);
     const mode = params.mode ?? 'queue';
@@ -778,6 +794,27 @@ export class HostManager {
     void host.idleWhenReady();
   }
 
+  /** Sessions that start again in their new folder once their turn is over (`move`). */
+  private readonly moveWhenIdle = new Set<string>();
+
+  /**
+   * Moves a session to another folder (its own was removed, or the agent asked to). Its header, terminal and run button
+   * use it at once. Claude Code's folder is fixed for the life of its process, so the process starts again there: now
+   * when the session is idle, else once its turn is over, so a turn is never cut short. A session not running here
+   * starts there with its next message (`HostManagerDeps.sessionCwd` says where).
+   */
+  async move(sessionId: string, cwd: string): Promise<'now' | 'after-turn' | 'not-running'> {
+    const host = this.hosts.get(sessionId);
+    host?.moveTo(cwd);
+    if (!host?.active) return 'not-running';
+    if (!settledForMove(host.info) || this.starting.has(sessionId)) {
+      this.moveWhenIdle.add(sessionId);
+      return 'after-turn';
+    }
+    await this.restart(sessionId);
+    return 'now';
+  }
+
   /** Stops a session this app runs (if it does) and waits for its process to leave the registry. */
   async release(sessionId: string): Promise<void> {
     if (!this.has(sessionId)) return;
@@ -802,6 +839,8 @@ export class HostManager {
         updatedInput: decision.updatedInput ?? pending.input,
       };
       if (decision.always && pending.suggestions && !pending.own) result.updatedPermissions = pending.suggestions;
+      // The folder joins the companion's folders before the call goes on, so its next calls there don't ask.
+      if (decision.folder && pending.request.alwaysFolder) this.deps.allowFolder?.(pending.request.sessionId, pending.request.alwaysFolder);
       pending.own?.(browserAnswerOf(decision));
       this.settle(requestId, result);
       // "Always" can switch the mode too (Accept edits for this session), which the other waiting prompts miss.
@@ -1455,7 +1494,7 @@ export class HostManager {
         sessions: warm || orchestrate || config.readOnly ? null : ((await this.deps.sessionsServer?.(() => hostRef?.sessionId ?? null, config.cwd)) ?? null),
         skimMarks: this.skimMarks,
         planModeInstructions: this.deps.planModeInstructionsFor?.(config.cwd) ?? null,
-        ...(this.deps.scopeGuardFor?.(config.cwd) ? { scopeGuard: this.deps.scopeGuardFor(config.cwd) } : {}),
+        ...this.scopeGuardOf(config.cwd),
       },
       {
         info: (info) => this.onInfo(host, info),
@@ -1516,6 +1555,16 @@ export class HostManager {
       this.settings.set(info.sessionId, { permissionMode: info.permissionMode });
     }
     this.deps.onInfo(this.withPick(info));
+    // A move that waited for the turn: the process starts again in the new folder once the session is idle and Up next
+    // has nothing it is about to send (it sends the next message as the session goes idle; a held queue waits for you).
+    // A process that ended meanwhile starts there anyway with the next message.
+    if (this.moveWhenIdle.has(info.sessionId) && (settledForMove(info) || !host.active)) {
+      this.moveWhenIdle.delete(info.sessionId);
+      if (host.active) {
+        this.deps.log('info', `Restarting ${info.sessionId} in ${info.cwd}: its folder moved`);
+        void this.restart(info.sessionId).catch((error: Error) => this.deps.log('warn', `Restarting ${info.sessionId} in its new folder failed: ${error.message}`));
+      }
+    }
   }
 
   private ask(sessionId: string, toolName: string, input: Record<string, unknown>, options: Parameters<CanUseTool>[2]): Promise<PermissionResult> {
@@ -1570,6 +1619,26 @@ export class HostManager {
     }
   }
 
+  /**
+   * The session's scope guard (a companion's chat), which notes the folder its asks offer by the call's id: the card
+   * that call raises next (`prompt`) offers to always allow it.
+   */
+  private scopeGuardOf(cwd: string): { scopeGuard?: NonNullable<HostConfig['scopeGuard']> } {
+    const guard = this.deps.scopeGuardFor?.(cwd);
+    if (!guard) return {};
+    return {
+      scopeGuard: (toolName, input, toolUseId) => {
+        const said = guard(toolName, input);
+        if (said?.decision === 'ask' && said.folder && toolUseId) {
+          // A call whose card never comes (the turn stopped) leaves its entry: keep only the newest few.
+          if (this.folderOffers.size >= 100) this.folderOffers.delete(this.folderOffers.keys().next().value!);
+          this.folderOffers.set(toolUseId, said.folder);
+        }
+        return said ? { decision: said.decision, reason: said.reason } : null;
+      },
+    };
+  }
+
   private prompt(sessionId: string, toolName: string, input: Record<string, unknown>, options: Parameters<CanUseTool>[2], own?: OwnCard): Promise<PermissionResult> {
     // Once per call: Claude's new attempt has a new id, so it can't come back here again.
     const before = this.callsBeforeMode.get(sessionId);
@@ -1581,6 +1650,8 @@ export class HostManager {
       const str = (v: unknown) => (typeof v === 'string' && v ? v : null);
       const clipped = clipJson(input, 20_000);
       const always = own ? null : describeSuggestions(options.suggestions);
+      const folder = own ? undefined : this.folderOffers.get(options.toolUseID);
+      if (folder) this.folderOffers.delete(options.toolUseID);
       const request: PermissionRequest = {
         requestId,
         sessionId,
@@ -1594,6 +1665,7 @@ export class HostManager {
         blockedPath: str(options.blockedPath),
         alwaysLabel: always?.label ?? null,
         ...(always ? { alwaysDetail: always.detail } : {}),
+        ...(folder ? { alwaysFolder: folder } : {}),
         agentId: str(options.agentID),
         createdAt: Date.now(),
         // Seshboard's own card (a browser site, a session to start): its words, and Allow for this session when it has one.

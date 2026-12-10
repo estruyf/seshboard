@@ -283,7 +283,7 @@ export function TriggersSettings() {
 
       <Card title="Fit with AI" hook="fit">
         <p className="pb-3 text-meta text-muted">Duplicate to… and Sync from… can ask a short helper to rewrite a trigger for another project: its prompt, branch, workflows and labels. It costs a little, and you see what it changes before anything is saved. This is what it runs on; each dialog can pick another for one run.</p>
-        <Row label="Profile and model" detail={fitProfiles && fitProfiles.length === 0 ? 'Fit with AI needs a Claude Code profile.' : fit.profile ? `Default: ${fit.profile.name}, ${fit.profile.defaultModel ? modelLabel(models, fit.profile.defaultModel) : 'its own default model'}.` : undefined}>
+        <Row label="Profile and model" detail={fitProfiles && fitProfiles.every((p) => p.unavailable) ? 'Fit with AI needs a Claude Code or Copilot profile.' : fit.profile ? `Default: ${fit.profile.name}, ${fit.profile.defaultModel ? modelLabel(models, fit.profile.defaultModel) : 'its own default model'}.` : undefined}>
           {fitProfiles && fitProfiles.length > 1 && (
             <Select<string>
               label="Profile for Fit with AI"
@@ -291,7 +291,7 @@ export function TriggersSettings() {
               value={settings.fitWithAi.profileId ?? ''}
               // Another profile has other models: back to its default one.
               onChange={(value) => setFit({ profileId: value || null, model: null })}
-              options={[{ value: '', label: 'Default profile' }, ...fitProfiles.map((p) => ({ value: p.profileId, label: p.name }))]}
+              options={[{ value: '', label: 'Default profile' }, ...fitProfiles.map((p) => ({ value: p.profileId, label: p.name, ...(p.unavailable ? { disabled: true, hint: p.unavailable } : {}) }))]}
               dataAttrs={{ 'data-fit-settings-profile': true }}
             />
           )}
