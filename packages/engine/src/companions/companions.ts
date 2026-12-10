@@ -866,7 +866,7 @@ export class Companions {
     if (hold) {
       const itemId = this.deps.queue(draft);
       this.items.set(itemId, { companionId: companion.id, projectRoot: project.root, title: args.title, reportBack: args.reportBack === true });
-      return { text: `The user allowed it. "${args.title}" waits in the queue: ${hold.detail} Seshboard starts it by itself in ${project.name}. Do not start it again.` };
+      return { text: `The user allowed it. "${args.title}" waits in the queue: ${hold.detail} Seshboard starts it by itself in ${project.name}. Do not start it again. Tell the user it waits in the queue, and why.` };
     }
     let started: string;
     try {

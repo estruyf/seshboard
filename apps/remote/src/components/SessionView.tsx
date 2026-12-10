@@ -311,11 +311,13 @@ export function SessionView({
   const chat = useMemo(() => {
     if (!ownCompanion || !takesAsks) return null;
     const items = transcriptItems(messages);
-    const tags = phoneJobTags(items, ownCompanion.started, results);
+    const tags = phoneJobTags(items, ownCompanion.started, results, ownCompanion.startedSessions ?? []);
     const titles = new Map(sessions.sessions.map((s) => [s.id, s.title]));
     // Each job's lane, as the computer gave it (the same as there).
     const lanes = new Map((ownCompanion.startedSessions ?? []).flatMap((s) => (typeof s.lane === 'number' ? [[s.id, s.lane] as const] : [])));
-    const jobs = phoneJobs(ownCompanion.started, sessions.sessions, lanes);
+    // When each started, so the chips keep their order while the jobs work (`compareJobStart`).
+    const startedAt = new Map((ownCompanion.startedSessions ?? []).map((s) => [s.id, s.startedAt] as const));
+    const jobs = phoneJobs(ownCompanion.started, sessions.sessions, lanes, startedAt);
     const starts = phoneJobStarts(items, tags);
     // When each job's newest message came, for "Since you looked" and what counts as seen.
     const times = new Map(messages.map((m) => [m.uuid, m.timestamp]));
