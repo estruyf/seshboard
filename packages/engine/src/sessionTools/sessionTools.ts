@@ -39,7 +39,7 @@ import { CANVAS_GUIDE,
   type StartSessionArgs,
 } from '@seshboard/protocol';
 import { parseRemoteKey } from '../orchestrator/remoteStart.ts';
-import { actionCard, afterResumeWords, applyPipelineOptions, applyTriggerOptions, pipelineCard, runCard, scheduleCard, simpleCard, sourceWords, stepDetail, triggerCard } from './cards.ts';
+import { actionCard, afterResumeWords, applyPipelineOptions, applyTriggerOptions, pipelineCard, runCard, scheduleCard, settingsLines, simpleCard, sourceWords, stepDetail, triggerCard } from './cards.ts';
 
 /*
  * The `seshboard` server's tools (docs/seshboard-tools.md, #374), for any session: read and set up Seshboard's automation,
@@ -126,6 +126,8 @@ export interface SessionToolsDeps {
     /** The project a session's panel shows a canvas on, when not the session's own (open_canvas, or its picker). */
     projectFor?(sessionId: string, id: string): string | null;
     useProject?(sessionId: string, id: string, project: string | null): void;
+    /** The canvases a session's panel shows on another project than its own (a project's canvas opened from a companion's chat). */
+    openElsewhere?(sessionId: string): Array<{ id: string; project: string }>;
     action(cwd: string, id: string, name: string, input: unknown): Promise<unknown>;
     log(cwd: string, id: string): Array<{ at: number; level: string; from: string; text: string }>;
   };
@@ -347,7 +349,14 @@ export class SessionTools {
 
   private listCanvases(sessionId: string): OrchestratorToolResult {
     const cwd = this.canvasCwd(sessionId);
-    const canvases = cwd ? this.deps.canvases.list(cwd) : [];
+    const here = cwd ? this.deps.canvases.list(cwd) : [];
+    // And the ones its panel shows on another project, with that project: their actions run there.
+    const named = (folder: string) => this.deps.projects().find((p) => p.root === folder)?.name ?? folder;
+    const elsewhere = (this.deps.canvases.openElsewhere?.(sessionId) ?? []).flatMap(({ id, project }) => {
+      const found = this.deps.canvases.list(project).find((c) => c.id === id);
+      return found && !here.some((c) => c.id === id) ? [{ ...found, project: named(project) }] : [];
+    });
+    const canvases: Array<(typeof here)[number] & { project?: string }> = [...here, ...elsewhere];
     if (canvases.length === 0) return { text: 'This project has no canvases (none in .seshboard/canvases), and the user has none for it. canvas_guide says how to write one.' };
     return {
       text: json(
@@ -356,6 +365,7 @@ export class SessionTools {
           // A project's canvas follows the branch; one of the user's (`~` before its id) lives in their canvases folder.
           kind: c.source === 'user' ? "the user's own" : "the project's",
           name: c.name,
+          ...(c.project ? { project: c.project } : {}),
           ...(c.description ? { description: c.description } : {}),
           trusted: c.trusted,
           state: c.state,
@@ -470,7 +480,7 @@ export class SessionTools {
     const parsed = CanvasSettings.safeParse(next);
     if (!parsed.success) return fail(`Those settings are not valid: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`);
     const s = parsed.data.session;
-    const lines: Array<[string, string | null]> = [
+    const lines: Array<[string, string | null] | [string, string | null, number]> = [
       ['Canvas', `${canvas.name} (${id})`],
       ['Projects', scope === 'none' ? 'None: it runs in its own folder' : named.join(', ')],
       ['Agent', profileId ? (profiles.find((p) => p.id === profileId)?.name ?? profileId) : 'The project\u2019s default'],
@@ -478,7 +488,8 @@ export class SessionTools {
       ...(s.effort ? ([['Effort', s.effort]] as Array<[string, string]>) : []),
       ...(s.workspace ? ([['Works in', s.workspace === 'worktree' ? 'A new worktree per session' : 'The project\u2019s folder']] as Array<[string, string]>) : []),
       ...(s.permissionMode ? ([['Mode', s.permissionMode]] as Array<[string, string]>) : []),
-      ...(Object.keys(parsed.data.values).length ? ([['Its own settings', JSON.stringify(parsed.data.values).slice(0, 280)]] as Array<[string, string]>) : []),
+      // One row a setting, not one long line of JSON: the card is often in a narrow pane beside the canvas.
+      ...settingsLines(parsed.data.values),
     ];
     const answer = await this.ask(sessionId, 'save_canvas', args, {
       title: `wants to save the settings of your canvas "${canvas.name}"`,

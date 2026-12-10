@@ -230,3 +230,24 @@ describe('parseDeepLink: an issue or pull request', () => {
     expect(error('seshboard://new-session?question=1&issue=32')).toBe('A quick question has no issue or pull request.');
   });
 });
+
+describe('parseDeepLink: a companion', () => {
+  it('takes a name, an id, a computer and a message', () => {
+    expect(link('seshboard://companion?name=Nova')).toEqual({ action: 'companion', id: null, name: 'Nova', computer: null, message: null });
+    expect(link('seshboard://companion?id=0b9a7c1e-1234-4abc-9def-001122334455')).toEqual({ action: 'companion', id: '0b9a7c1e-1234-4abc-9def-001122334455', name: null, computer: null, message: null });
+    expect(link('seshboard://companion?name=Innie&computer=involv-elio&message=Ship%20it%0Anow')).toEqual({ action: 'companion', id: null, name: 'Innie', computer: 'involv-elio', message: 'Ship it\nnow' });
+    expect(link('switchboard:companion?name=%20Nova%20')).toMatchObject({ name: 'Nova' });
+    // An empty message is no message.
+    expect(link('seshboard://companion?name=Nova&message=%20')).toMatchObject({ message: null });
+  });
+
+  it('refuses a link without a name or id, a bad id, hidden characters and a long message', () => {
+    expect(error('seshboard://companion')).toBe("The link needs the companion's name or id.");
+    expect(error('seshboard://companion?computer=x')).toBe("The link needs the companion's name or id.");
+    expect(error('seshboard://companion?id=a/b')).toBe('The link does not name a valid companion id.');
+    expect(error('seshboard://companion?name=No%E2%80%8Bva')).toBe('The name in the link contains hidden or control characters.');
+    expect(error('seshboard://companion?name=Nova&computer=a%00b')).toBe('The computer in the link contains hidden or control characters.');
+    expect(error(`seshboard://companion?name=Nova&message=${'x'.repeat(5001)}`)).toBe('The message in the link is longer than 5,000 characters.');
+    expect(error('seshboard://companion/Nova')).toBe('Unexpected path after companion in the link.');
+  });
+});

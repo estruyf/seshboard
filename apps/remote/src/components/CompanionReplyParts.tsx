@@ -47,12 +47,12 @@ export function PhoneQuote({ to, companion, onJump, className = '' }: { to: Repl
   const look = `flex w-full min-w-0 gap-2 rounded-lg bg-text/6 py-1.5 pr-2.5 pl-1.5 text-left ${className}`;
   if (!onJump)
     return (
-      <span className={look} data-reply-quote={to.key}>
+      <span className={look} data-reply-quote={to.key ?? undefined}>
         {body}
       </span>
     );
   return (
-    <button type="button" onClick={() => onJump(to.key)} className={`${look} active:bg-selected pointer-fine:hover:bg-text/10`} aria-label={`Go to ${theirs ? `${name}'s` : 'your'} message: ${to.excerpt}`} data-reply-quote={to.key}>
+    <button type="button" onClick={() => to.key !== null && onJump(to.key)} className={`${look} active:bg-selected pointer-fine:hover:bg-text/10`} aria-label={`Go to ${theirs ? `${name}'s` : 'your'} message: ${to.excerpt}`} data-reply-quote={to.key ?? undefined}>
       {body}
     </button>
   );

@@ -93,6 +93,12 @@ export const CanvasSettings = z.object({
       instructions: z.string().max(4000).default(''),
     })
     .default({ profileId: null, model: null, effort: null, workspace: null, permissionMode: null, instructions: '' }),
+  /**
+   * The companions it works with, by name (#424): the message box beside it offers their chats next to its projects, and
+   * `host.compose` can hand work to them (`host.companions()` lists the ones on this computer). Names, not ids, so the
+   * file means the same on every computer.
+   */
+  companions: z.array(z.string().trim().min(1).max(100)).max(20).default([]),
   /** A lucide icon by name, in place of the one in its definition (`CANVAS_ICONS`). An `icon.svg` in its folder wins. */
   icon: z.enum(CANVAS_ICONS).optional(),
   /** The canvas's own settings, as its `settings` schema describes them (`ctx.settings`). */

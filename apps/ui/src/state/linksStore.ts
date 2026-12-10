@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { create } from 'zustand';
 import type { DeepLink } from '@seshboard/protocol/bridge';
 import { openFavorite } from './browserViewStore.ts';
+import { findCompanion, openCompanionTarget } from './openCompanionTarget.ts';
 import { projectByName } from './projectList.ts';
 import { useProjects } from './projectsStore.ts';
 import { useSessions } from './sessionsStore.ts';
@@ -76,6 +77,13 @@ export const useLinks = create<LinksState>()((set, get) => ({
       if (!sessions.has(link.sessionId) && !live.has(link.sessionId)) return set({ seq, error: { message: `No session ${link.sessionId} on this Mac.`, seq } });
       set({ seq, error: null });
       select(link.sessionId);
+      return;
+    }
+    // A companion: found by id or name (here first, then on a paired computer), and opened as its rail face opens it.
+    if (link.action === 'companion') {
+      set({ seq, error: null });
+      const why = await openCompanionTarget(await findCompanion(link), link.message);
+      if (why) get().fail(why);
       return;
     }
     // A web page (a browser picker such as LinkLane sent it): a tab in the Browser view, the one already on that

@@ -43,6 +43,8 @@ export interface CanvasHostDeps {
   calls?: CanvasCalls;
   /** Your project whose origin is this GitHub repository (`owner/name`), or null. */
   projectByRepo?(repo: string): string | null;
+  /** Your companion on this computer with this id, or this name (any case), or null: where `host.compose` can go. */
+  companionNamed?(nameOrId: string): { id: string; name: string } | null;
   /** A pull request's or issue's title, link and kind, for its chip; null when gh can't say. */
   githubItem?(repo: string, number: number, type: 'pr' | 'issue' | null): Promise<{ type: 'pr' | 'issue'; title: string; url: string } | null>;
   /** The folder's git branch, for `host.context()`. */
@@ -240,11 +242,17 @@ export function composeItems(folder: string, chips: readonly CanvasChip[] | unde
   return items;
 }
 
+/** Whether a companion is among the names (or ids) a canvas's settings.json attaches, ignoring case. */
+export const attachedTo = (attached: readonly string[], companion: { id: string; name: string }): boolean =>
+  attached.some((a) => a === companion.id || a.localeCompare(companion.name, undefined, { sensitivity: 'accent' }) === 0);
+
 /** Where a canvas's composed message goes, when not to the box beside it: a project's folder, or a repository to clone. */
 export interface ComposeTarget {
   folder: string | null;
   /** The repository asked for (`owner/name`), kept when none of your projects is it. */
   repo: string | null;
+  /** One of your companions: the message goes to its chat's box. */
+  companion: { id: string; name: string } | null;
 }
 
 /** The GitHub chips of a canvas's compose: repository and number (and the kind when the canvas says). At most 10. */
@@ -385,10 +393,21 @@ export class CanvasHost {
   /** Your canvases folder now, or null without one. */
   private myRoot = (): string | null => this.deps.myFolder?.() ?? null;
 
-  /** One of your canvases' settings.json, or the defaults (and why it can't be read). */
+  /**
+   * One of your canvases' settings.json, or the defaults (and why it can't be read). One without the file gets it, with
+   * the defaults, so there is always a file to read and edit.
+   */
   readSettings(dir: string): { settings: CanvasSettings; error: string | null } {
     const file = join(dir, SETTINGS_FILE);
-    if (!existsSync(file)) return { settings: CanvasSettings.parse({}), error: null };
+    if (!existsSync(file)) {
+      const settings = CanvasSettings.parse({});
+      try {
+        writeFileSync(file, `${JSON.stringify(settings, null, 2)}\n`, { flag: 'wx' });
+      } catch {
+        // A folder it can't write to (or another window wrote it first): the defaults still apply.
+      }
+      return { settings, error: null };
+    }
     try {
       const parsed = CanvasSettings.safeParse(JSON.parse(readFileSync(file, 'utf8')));
       if (parsed.success) return { settings: parsed.data, error: null };
@@ -638,6 +657,10 @@ export class CanvasHost {
     let name = target.canvas.id;
     for (let n = 2; existsSync(join(root, name)); n++) name = `${target.canvas.id.slice(0, 36)}-${n}`;
     cpSync(target.canvas.dir, join(root, name), { recursive: true, filter: (source) => basename(source) !== 'node_modules' });
+    // Promoted, it still works on the project it came from: its settings.json says so (with the remote, for another computer).
+    const project = this.deps.projectRoot(target.folder ?? cwd ?? target.canvas.dir);
+    const settings = CanvasSettings.parse({ projects: [{ folder: project, remote: this.deps.remote?.(project) ?? null }] });
+    writeFileSync(join(root, name, SETTINGS_FILE), `${JSON.stringify(settings, null, 2)}\n`);
     this.deps.changed(root);
     return `${MY_CANVAS}${name}`;
   }
@@ -882,7 +905,7 @@ export class CanvasHost {
     }
     if (!this.deps.calls) throw new Error(`host.${method} is not available here.`);
     const onScreen = this.viewers.has(this.key(run.folder, run.id));
-    return this.deps.calls.run({ id: run.id, folder: run.folder, name: run.info?.name ?? canvasNameFromId(run.id), onScreen, session: run.target.settings.session }, method, params);
+    return this.deps.calls.run({ id: run.id, folder: run.folder, name: run.info?.name ?? canvasNameFromId(run.id), onScreen, session: run.target.settings.session, companions: run.target.settings.companions }, method, params);
   }
 
   private sessionsTold: ReturnType<typeof setTimeout> | null = null;
@@ -909,8 +932,16 @@ export class CanvasHost {
       items.push({ kind: 'github', type, repo: chip.repo, number: chip.number, title: found?.title ?? `${chip.repo}#${chip.number}`, url: found?.url ?? `https://github.com/${chip.repo}/${type === 'pr' ? 'pull' : 'issues'}/${chip.number}` });
     }
     let target: ComposeTarget | null = null;
-    if (compose.target?.folder && isAbsolute(compose.target.folder)) target = { folder: this.deps.projectRoot(compose.target.folder), repo: compose.target.repo ?? null };
-    else if (compose.target?.repo) target = { folder: this.deps.projectByRepo?.(compose.target.repo) ?? null, repo: compose.target.repo };
+    if (compose.target?.companion) {
+      // A companion by name: one of yours here, or the canvas hears why not (in its log), and nothing is composed.
+      const companion = this.deps.companionNamed?.(compose.target.companion) ?? null;
+      if (!companion) throw new Error(`no companion called "${compose.target.companion}" on this computer. host.companions() lists them.`);
+      // Only the companions its settings.json names: you chose who it hands work to.
+      const attached = this.running.get(this.key(folder, id))?.target.settings.companions ?? [];
+      if (!attachedTo(attached, companion)) throw new Error(`${companion.name} is not one of this canvas's companions. Add it in the canvas's settings (Configure in its header).`);
+      target = { folder: null, repo: null, companion };
+    } else if (compose.target?.folder && isAbsolute(compose.target.folder)) target = { folder: this.deps.projectRoot(compose.target.folder), repo: compose.target.repo ?? null, companion: null };
+    else if (compose.target?.repo) target = { folder: this.deps.projectByRepo?.(compose.target.repo) ?? null, repo: compose.target.repo, companion: null };
     if (text.trim() || items.length) this.deps.compose?.(folder, id, { text, items: items.slice(0, 10), target });
   }
 

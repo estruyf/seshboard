@@ -265,6 +265,13 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     const chips = `[...document.querySelectorAll('[data-remote-session-view] [data-job-chips] [data-job-chip]')].map((c) => c.dataset.jobChip + ':' + (c.dataset.jobChipStatus ?? ''))`;
     const liveRow = `${chips}[0] === 'all:' && ${chips}.length >= 2 && ${chips}.slice(1).every((c) => /:(needs-you|unread|error|working|background)$/.test(c)) && document.querySelector('[data-remote-session-view] [data-job-picker-open]')?.innerText.includes('2')`;
     if (!(await waitInPage(win, `${liveRow} && (() => { const r = document.querySelector('[data-remote-session-view] [data-job-chips]'); return r.scrollWidth <= r.clientWidth + 1; })()`, 5_000))) return `Nova's job row is not All, live chips and Jobs 2, or it scrolls sideways (${await js(`JSON.stringify(${chips})`)})`;
+    // Just above the message box, at its edges.
+    const place = (await js(
+      `(() => { const row = document.querySelector('[data-remote-session-view] [data-job-filter]'); const form = row?.nextElementSibling; const box = form?.tagName === 'FORM' ? form.querySelector('textarea[data-remote-message]')?.closest('.bg-card') : null; const col = row?.querySelector('[data-job-filter-column]')?.getBoundingClientRect(); const b = box?.getBoundingClientRect(); return b && col ? [col.left, col.right, b.left, b.right].map((n) => Math.round(n * 10) / 10) : null; })()`,
+    )) as number[] | null;
+    if (!place) return 'Nova’s job row is not just above the message box';
+    if (Math.abs(place[0]! - place[2]!) > 1 || Math.abs(place[1]! - place[3]!) > 1) return `Nova’s job row (${place[0]}–${place[1]}) is not at the message box's edges (${place[2]}–${place[3]})`;
+    await shot?.(win, 'phone-companion-job-row.png');
     await js(`document.querySelector('[data-remote-session-view] [data-job-picker-open]').click()`);
     if (!(await waitInPage(win, `!!document.querySelector('[data-remote-sheet="companion-jobs"] [data-job-picker-group="live"] [data-job-picker-option]')`, 5_000))) return 'Jobs ▾ did not open a sheet with Nova’s live jobs';
     const search = `document.querySelector('[data-remote-sheet="companion-jobs"] [data-job-picker-search]')`;
@@ -274,6 +281,13 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     await shot?.(win, 'phone-companion-jobs.png');
     await js(`${options}[0].click()`);
     if (!(await waitInPage(win, `!document.querySelector('[data-remote-sheet="companion-jobs"]') && document.querySelector('[data-remote-session-view] [data-job-chips] [aria-selected="true"]')?.innerText.includes('Move the login form')`, 5_000))) return 'picking a job in Jobs ▾ did not filter to it';
+    // Its thread, full screen: back to the overview, the box about the job, and Also post in the overview under it.
+    const alsoPost = `document.querySelector('[data-remote-session-view] [data-companion-thread-also-post]')`;
+    if (!(await waitInPage(win, `!!document.querySelector('[data-remote-session-view] [data-companion-thread] [data-companion-thread-back]') && ${alsoPost}?.dataset.companionThreadAlsoPost === 'off' && (document.querySelector('[data-remote-session-view] textarea[data-remote-message]')?.placeholder ?? '').startsWith('Reply about')`, 3_000))) return 'the job’s thread on the phone has no back button, Reply about box or Also post';
+    await js(`${alsoPost}.click()`);
+    if (!(await waitInPage(win, `${alsoPost}?.dataset.companionThreadAlsoPost === 'on' && ${alsoPost}.getAttribute('aria-checked') === 'true'`, 3_000))) return 'Also post did not turn on';
+    await js(`${alsoPost}.click()`);
+    await shot?.(win, 'phone-companion-thread.png');
     await js(`document.querySelector('[data-remote-session-view] [data-job-chip="all"]').click()`);
     if (!(await waitInPage(win, `document.querySelector('[data-remote-session-view] [data-job-chip="all"]')?.getAttribute('aria-selected') === 'true'`, 3_000))) return 'All did not bring everything back';
     await js("document.querySelector('[data-remote-session-more]').click()");

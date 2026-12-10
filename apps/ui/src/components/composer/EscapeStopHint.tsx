@@ -4,7 +4,7 @@ import { Kbd } from '../ui/Kbd.tsx';
 export function EscapeStopHint({ armed, agent = 'Claude' }: { armed: boolean; agent?: string }) {
   // Always in the DOM, so a screen reader hears it when it appears.
   return (
-    <span role="status" aria-live="polite" className={`text-meta text-text ${armed ? '' : 'sr-only'}`} data-escape-stop-hint={armed || undefined}>
+    <span role="status" aria-live="polite" className={`min-w-0 truncate text-meta text-text ${armed ? '' : 'sr-only'}`} data-escape-stop-hint={armed || undefined}>
       {armed ? (
         <>
           Press <Kbd keys="escape" /> again to stop {agent}

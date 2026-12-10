@@ -5,7 +5,7 @@
  */
 import { isAbsolutePath, isSameOrInside, joinPath, type CanvasSettings, type CompanionSession, type LaterDraft } from '@seshboard/protocol';
 import { z } from 'zod';
-import type { CanvasPlanUsage, CanvasSession, CanvasSessionPr, CanvasSessionStatus, CanvasStarted } from '@seshboard/canvas/wire';
+import type { CanvasCompanion, CanvasPlanUsage, CanvasSession, CanvasSessionPr, CanvasSessionStatus, CanvasStarted } from '@seshboard/canvas/wire';
 
 /** At most one notification a minute and ten an hour per canvas, as `notify_me` allows a session. */
 export const CANVAS_NOTIFY_GAP_MS = 60_000;
@@ -51,6 +51,8 @@ export interface CanvasCallsDeps {
   askStart(caller: CanvasCaller, starts: CanvasStartPlan[]): Promise<boolean>;
   /** Starts a session as a queued item would (`startScheduled`); its id. */
   start(draft: LaterDraft, title: string | null): Promise<string>;
+  /** Your companions on this computer, for `host.companions` (none without it). */
+  companions?(): CanvasCompanion[];
   /** This computer's time zone, for local days. */
   timeZone(): string;
   now(): number;
@@ -65,6 +67,8 @@ export interface CanvasCaller {
   onScreen?: boolean;
   /** Its session settings (Settings › Canvases): what the sessions it starts run with. */
   session?: CanvasSettings['session'];
+  /** The companions its settings.json attaches, by name (or id): the only ones it lists and hands work to. */
+  companions?: readonly string[];
 }
 
 /** A start as the dialog shows it and the engine runs it. */
@@ -192,6 +196,11 @@ export class CanvasCalls {
       }
       case 'startSessions':
         return this.startSessions(caller, read(Starts, params, method).starts);
+      case 'companions': {
+        // Only the ones its settings.json attaches, that are on this computer.
+        const attached = caller.companions ?? [];
+        return (this.deps.companions?.() ?? []).filter((c) => attached.some((a) => a === c.id || a.localeCompare(c.name, undefined, { sensitivity: 'accent' }) === 0));
+      }
       default:
         throw new CanvasCallError(`This Seshboard has no host.${method}. Update Seshboard to use it.`);
     }

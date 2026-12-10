@@ -1,4 +1,6 @@
 import { useReadyReport } from '../../engine/useReadyReport.ts';
+import { useCompanionsSync } from '../../state/companionsStore.ts';
+import { useComputersSync } from '../../state/useComputersSync.ts';
 import { useLaterSync } from '../../state/laterStore.ts';
 import { useLimitsSync } from '../../state/limitsStore.ts';
 import { usePreferencesSync } from '../../state/preferencesStore.ts';
@@ -16,7 +18,7 @@ import { QuickStartPanel } from './QuickStartPanel.tsx';
 
 /**
  * The quick start panel's window (`?quickstart=1`), which the global shortcut shows over any app: the projects,
- * sessions, profiles, models and queue it needs, kept in step with the engine as the main window's are, and only the
+ * sessions, companions, profiles, models and queue it needs, kept in step with the engine as the main window's are, and only the
  * panel. Like the menu bar's panel it saves nothing of the main window's (`secondaryWindow`). Starting can ask the
  * focus limit's question or whether to trust a cloned repository, so those dialogs are here too.
  */
@@ -30,6 +32,9 @@ export function QuickStartApp() {
   useLimitsSync();
   useLaterSync();
   useSignInSync();
+  // Companions, here and on paired computers (#424), as the sidebar lists them.
+  useCompanionsSync();
+  useComputersSync();
   useReadyReport();
   return (
     <>

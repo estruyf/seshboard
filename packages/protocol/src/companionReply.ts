@@ -13,8 +13,11 @@ export interface ReplyJob {
 
 /** What a reply quotes. */
 export interface ReplyTarget {
-  /** The quoted item's key in the chat (`DisplayItem.key`: the transcript entry's uuid, `:<block>` for a reply's part). */
-  key: string;
+  /**
+   * The quoted item's key in the chat (`DisplayItem.key`: the transcript entry's uuid, `:<block>` for a reply's part).
+   * Null for a message about a job that quotes nothing (sent from the job's thread, board 14): it then has a `job`.
+   */
+  key: string | null;
   /** Whose message it is: yours, or the companion's (its answers and the session updates it got). */
   who: 'you' | 'companion';
   job: ReplyJob | null;
@@ -25,10 +28,15 @@ export interface ReplyTarget {
 export interface CompanionReply {
   to: ReplyTarget;
   text: string;
+  /** Sent from a job's thread with "Also post in the overview": the overview shows it too, with a small job tag. */
+  overview?: boolean;
 }
 
 /** The first words of every reply's prompt. */
 export const COMPANION_REPLY_PREFIX = 'Replying to ';
+
+/** The first words of a message about a job that quotes nothing (from the job's thread). */
+export const COMPANION_JOB_PREFIX = 'About the job ';
 
 /** How long an excerpt is at most. */
 export const REPLY_EXCERPT_LENGTH = 200;
@@ -76,7 +84,12 @@ const safeId = (id: string) => id.replace(/\s|-->/g, '');
  * Can it also cover the expired-token case?
  * ```
  */
-export function writeCompanionReply({ to, text }: CompanionReply): string {
+export function writeCompanionReply({ to, text, overview }: CompanionReply): string {
+  // About a job, quoting nothing (from its thread): its head and your words.
+  if (to.key === null) {
+    if (!to.job) return text.trim();
+    return `${COMPANION_JOB_PREFIX}"${oneLine(to.job.title).slice(0, 200)}" (session ${to.job.sessionId}): <!-- reply-to job=${safeId(to.job.sessionId)}${overview ? ' overview' : ''} -->\n\n${text.trim()}`;
+  }
   const job = to.job ? ` job=${safeId(to.job.sessionId)}` : '';
   const excerpt = replyExcerpt(to.excerpt);
   return `${head(to)} <!-- reply-to key=${safeId(to.key)}${job} -->\n>${excerpt ? ` ${excerpt}` : ''}\n\n${text.trim()}`;
@@ -84,8 +97,17 @@ export function writeCompanionReply({ to, text }: CompanionReply): string {
 
 const HEAD = /^Replying to (your update on|your message|my message about|my earlier message)(?: "(.*)" \(session ([^()\s]+)\))?: <!-- reply-to key=(\S+)(?: job=(\S+))? -->$/;
 
+const JOB_HEAD = /^About the job "(.*)" \(session ([^()\s]+)\): <!-- reply-to job=(\S+)( overview)? -->$/;
+
 /** The reply in a prompt, or null when it is a plain message. */
 export function parseCompanionReply(prompt: string): CompanionReply | null {
+  if (prompt.startsWith(COMPANION_JOB_PREFIX)) {
+    const lines = prompt.split('\n');
+    const match = JOB_HEAD.exec(lines[0]!.trimEnd());
+    if (!match || (lines[1] ?? '') !== '') return null;
+    const [, title, , sessionId, overview] = match;
+    return { to: { key: null, who: 'you', job: { sessionId: sessionId!, title: title! }, excerpt: '' }, text: lines.slice(2).join('\n').trim(), ...(overview ? { overview: true } : {}) };
+  }
   if (!prompt.startsWith(COMPANION_REPLY_PREFIX)) return null;
   const lines = prompt.split('\n');
   const match = HEAD.exec(lines[0]!.trimEnd());
