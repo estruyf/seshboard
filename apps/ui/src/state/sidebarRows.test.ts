@@ -4,7 +4,7 @@ import { toRows, useSessions, type SessionRowData } from './sessionsStore.ts';
 import { useTilingArea } from './tilingArea.ts';
 import type { QueueEntry } from './queue.ts';
 import { holdRead, releaseRead } from './heldRead.ts';
-import { archivedPlacement, archivedRevealTop, archivesOnMiddleClick, buildListRows, buildSessionList, doneReason, doneReasonLabel, groupSessions, headerSummary, inScope, isActive, quickestGroups, rowStatus, sectionOfSession, sessionGroup, sessionsByHeader, startupSession, triageOrder, waitingLabel } from './sidebarRows.ts';
+import { archivedPlacement, archivedRevealTop, archivesOnMiddleClick, buildListRows, buildSessionList, doneReason, doneReasonLabel, groupLabel, groupSessions, headerSummary, inScope, isActive, quickestGroups, rowStatus, sectionOfSession, sessionGroup, sessionsByHeader, startupSession, triageOrder, waitingLabel } from './sidebarRows.ts';
 import { closedSections, DEFAULT_SECTIONS, parseSections, toggleAllSections } from './sidebarSections.ts';
 
 const NOW = Date.UTC(2026, 9, 5, 12);
@@ -165,7 +165,11 @@ describe('doneReason', () => {
   it('says why a session is in Done: marked done by you, or inactive for so many days', () => {
     expect(doneReason(row('listed'), NOW, DAYS)).toBeNull();
     expect(doneReason(row('done', { archivedAt: NOW - HOUR, updatedAt: NOW - 2 * HOUR }), NOW, DAYS)).toEqual({ kind: 'done' });
-    expect(doneReason(row('merged', { archivedAt: NOW - HOUR, updatedAt: NOW - 2 * HOUR, summary: { donePr: 123 } as SessionRowData['summary'] }), NOW, DAYS)).toEqual({ kind: 'merged', pr: 123 });
+    expect(doneReason(row('merged', { archivedAt: NOW - HOUR, updatedAt: NOW - 2 * HOUR, summary: { donePr: 123, mergedPr: 123 } as SessionRowData['summary'] }), NOW, DAYS)).toEqual({ kind: 'merged', pr: 123 });
+    // Reopened after the merge and marked done by hand: donePr stays (merge handled), the label is gone.
+    // A run row has no summary: its own mergedPr says it.
+    expect(doneReason(row('run', { archivedAt: NOW - HOUR, updatedAt: NOW - 2 * HOUR, mergedPr: 7 }), NOW, DAYS)).toEqual({ kind: 'merged', pr: 7 });
+    expect(doneReason(row('hand', { archivedAt: NOW - HOUR, updatedAt: NOW - 2 * HOUR, summary: { donePr: 123, mergedPr: null } as SessionRowData['summary'] }), NOW, DAYS)).toEqual({ kind: 'done' });
     expect(doneReason(row('quiet', { updatedAt: NOW - 5 * DAY - HOUR }), NOW, DAYS)).toEqual({ kind: 'inactive', days: 5 });
     // Marked done before its last activity, it came back; once that ages out it is inactive, not done by you.
     expect(doneReason(row('back', { archivedAt: NOW - 10 * DAY, updatedAt: NOW - 3 * DAY }), NOW, DAYS)).toEqual({ kind: 'inactive', days: 3 });
@@ -480,6 +484,13 @@ describe('buildListRows', () => {
       '[still-working 1]',
       'busy',
     ]);
+  });
+
+  it('labels the review group by what Quickest to unblock puts in it', () => {
+    expect(groupLabel('review')).toBe('To review');
+    expect(groupLabel('review', 'recent')).toBe('To review');
+    expect(groupLabel('review', 'quickest')).toBe('Needs you or review');
+    expect(groupLabel('read', 'quickest')).toBe('Read');
   });
 
   it('never closes Needs review, and says nothing on Still working’s closed header', () => {

@@ -167,6 +167,22 @@ describe('cache database', () => {
     cache.close();
   });
 
+  it('upgrades a cache at v99 so sessions in Done from a merge keep "Merged #…" and the handled marker', () => {
+    const path = join(tempDir(), 'cache.sqlite');
+    const old = new DatabaseSync(path);
+    for (const migration of migrations.slice(0, 99)) old.exec(migration);
+    old.exec('PRAGMA user_version = 99');
+    old.exec("INSERT INTO session_flags (id, archived_at, done_pr) VALUES ('done', 7, 12), ('reopened', NULL, 13), ('plain', 8, NULL)");
+    old.close();
+    const cache = openCacheDatabase(path);
+    expect(cache.db.prepare('SELECT id, done_pr, merged_at FROM session_flags ORDER BY id').all()).toEqual([
+      { id: 'done', done_pr: 12, merged_at: 7 },
+      { id: 'plain', done_pr: null, merged_at: null },
+      { id: 'reopened', done_pr: 13, merged_at: null },
+    ]);
+    cache.close();
+  });
+
   it('supports full-text search', () => {
     const cache = openCacheDatabase(join(tempDir(), 'cache.sqlite'));
     cache.db.prepare('INSERT INTO transcript_fts (session_id, uuid, role, at, text) VALUES (?, ?, ?, ?, ?)').run('s1', 'u1', 'user', null, 'Please rewind the worktree changes');

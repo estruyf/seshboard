@@ -56,6 +56,7 @@ export * from './remoteConstants.ts';
 export * from './agentPolicy.ts';
 export * from './agentMessage.ts';
 export * from './companionReply.ts';
+export * from './companionQueuedStart.ts';
 export * from './remoteNoise.ts';
 export * from './remoteChannel.ts';
 export * from './usageLimit.ts';
