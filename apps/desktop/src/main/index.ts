@@ -76,6 +76,7 @@ import { QuickStartActions } from './quickStartActions.ts';
 import { QuickStartUse, shouldPrewarm } from './quickStartUse.ts';
 import { fitsWhereSaved, placePopout, placeWindow, POPOUT_MIN, POPOUT_SIZE, WindowStateStore } from './windowState.ts';
 import { MOD_KEY_PROPERTY, MOD_MODIFIER, platformModifiers } from './smokeKeys.ts';
+import { emulateFocus, focusWindow, keepInBackground, presentWindow, stealAppFocus } from './windowFront.ts';
 
 const here = import.meta.dirname;
 // Claude's visuals are drawn in a page of their own (`visualFrame.ts`). Standard and secure, like https: so URLs in it
@@ -95,6 +96,8 @@ const screenshotOutDir = process.env.SESHBOARD_SCREENSHOTS_OUT;
 // only has to run on a throwaway profile, like the tours above.
 const driven = process.env.SESHBOARD_DRIVEN === '1';
 const scripted = Boolean(smokeOutDir || screenshotOutDir || driven);
+// A scripted run shows its windows without taking the focus from the app you work in.
+keepInBackground(scripted);
 /**
  * Seshboard's own folder (`seshboardHome()`): `~/.seshboard`, `~/.seshboard-dev` for a development build, one in the
  * throwaway profile for scripted runs. The engine gets it, and the smoke steps put your canvases in it. Read when
@@ -720,9 +723,9 @@ ipcMain.on(IpcChannel.focusWindow, (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (!win || win.isDestroyed()) return;
   if (win.isMinimized()) win.restore();
-  win.show();
-  if (process.platform === 'darwin') app.focus({ steal: true });
-  win.focus();
+  presentWindow(win);
+  stealAppFocus();
+  focusWindow(win);
 });
 
 /** Shows a session: in its pop-out when it has one, otherwise in the main window. */
@@ -898,8 +901,8 @@ const quitGuard = new QuitGuard({
     const win = mainWindow;
     if (win && readyRenderers.has(win.webContents.id)) {
       if (win.isMinimized()) win.restore();
-      win.show();
-      win.focus();
+      presentWindow(win);
+      focusWindow(win);
       win.webContents.send(IpcChannel.quitRequested);
       return;
     }
@@ -935,8 +938,8 @@ const pendingMessages = new RendererQueue();
 
 function bringToFront(win: BrowserWindow): void {
   if (win.isMinimized()) win.restore();
-  win.show();
-  win.focus();
+  presentWindow(win);
+  focusWindow(win);
 }
 
 // --- The menu bar (the notification area on Windows) -----------------------------------------------------------------
@@ -1110,9 +1113,9 @@ function showMenuBarPanel(): BrowserWindow {
   const panel = menuBarPanel && !menuBarPanel.isDestroyed() ? menuBarPanel : createMenuBarPanel();
   menuBarIdle.shown();
   placeMenuBarPanel(panel);
-  panel.show();
-  panel.focus();
-  if (process.platform === 'darwin') app.focus({ steal: true });
+  presentWindow(panel);
+  focusWindow(panel);
+  stealAppFocus();
   if (readyRenderers.has(panel.webContents.id)) panel.webContents.send(IpcChannel.menuBarShown);
   return panel;
 }
@@ -1221,8 +1224,8 @@ const quickStartPress = new QuickStartPress<BrowserWindow, Electron.Rectangle>({
     panel.setIgnoreMouseEvents(false);
     if (process.platform !== 'darwin') {
       panel.setOpacity(0);
-      panel.show();
-      panel.focus();
+      presentWindow(panel);
+      focusWindow(panel);
     }
   },
   reveal: (panel) => {
@@ -1230,7 +1233,7 @@ const quickStartPress = new QuickStartPress<BrowserWindow, Electron.Rectangle>({
       // Never `show()` or `app.focus()`: they activate the app, which brings its main window forward. A panel takes the
       // keys without that.
       panel.showInactive();
-      panel.focus();
+      focusWindow(panel);
     } else panel.setOpacity(1);
   },
   sendShown: (panel, keepDraft) => {
@@ -1795,7 +1798,7 @@ function createWindow(): BrowserWindow {
   win.once('ready-to-show', () => {
     // maximize() shows the window, so it waits for the first paint like show().
     if (placed && saved?.maximized) win.maximize();
-    win.show();
+    presentWindow(win);
     if (scripted) {
       // Windows fits a new window to the screen; set the size again now that it is shown.
       win.setContentSize(1280, 820);
@@ -1952,7 +1955,7 @@ function popOut(sessionId: string, view: unknown = null): void {
     webPreferences: webPreferences(),
   });
   popouts.set(sessionId, win);
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => presentWindow(win));
   // Looking at a pop-out is looking at Seshboard: the main window's taskbar button stops flashing (Notifier).
   if (process.platform !== 'darwin') win.on('focus', () => mainWindow?.flashFrame(false));
   win.on('closed', () => {
@@ -1985,12 +1988,21 @@ function returnView(sessionId: string, create: boolean): void {
   sendToWindow(win, IpcChannel.viewReturned, { sessionId, view });
 }
 
+/**
+ * Whether a window is the one somebody is using. A scripted run never takes the focus (`windowFront.ts`), so there a
+ * window on screen counts as in front, as it would with a person at it.
+ */
+const windowInFront = scripted ? windowIsShown : windowIsActive;
+
 // Every window (main, pop-outs, the menu bar panel, Quick start) hears when it moves to or from the foreground, so its page
 // can pause the animations that never end while nobody looks.
 app.on('browser-window-created', (_event, win) => {
+  // A smoke or screenshot run: the page acts as focused while another app keeps the focus. Not with
+  // Playwright driving (website screenshots), which brings its own debugger.
+  if ((smokeOutDir || screenshotOutDir) && !driven) void emulateFocus(win.webContents).catch((error: unknown) => console.warn(`[smoke] focus emulation: ${error instanceof Error ? error.message : String(error)}`));
   trackWindowActivity(win, (active) => {
     if (!win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(IpcChannel.windowActive, active);
-  });
+  }, windowInFront);
   // And whether it can be seen: a window out of sight gets no streamed text (the views stop watching).
   trackWindowActivity(
     win,
@@ -2008,7 +2020,7 @@ app.on('browser-window-created', (_event, win) => {
 });
 ipcMain.on(IpcChannel.getWindowActive, (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);
-  event.returnValue = win ? windowIsActive(win) : true;
+  event.returnValue = win ? windowInFront(win) : true;
 });
 ipcMain.on(IpcChannel.getWindowShown, (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);
@@ -2093,7 +2105,7 @@ function popOutBrowser(sessionId: string, tabs: unknown = null, url: unknown = n
     webPreferences: webPreferences(),
   });
   browserPopouts.set(sessionId, win);
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => presentWindow(win));
   // Looking at a browser window is looking at Seshboard: the main window's taskbar button stops flashing (Notifier).
   if (process.platform !== 'darwin') win.on('focus', () => mainWindow?.flashFrame(false));
   win.on('closed', () => {
@@ -3431,8 +3443,7 @@ async function runPopoutStep(win: BrowserWindow): Promise<string> {
     pop = popouts.get(id)!;
     const popJs = (code: string) => pop!.webContents.executeJavaScript(code);
     const inPop = (expression: string, timeoutMs = 5_000) => waitInPage(pop!, expression, timeoutMs);
-    pop.webContents.debugger.attach('1.3');
-    await pop.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
+    await emulateFocus(pop.webContents);
     const view = `document.querySelector('[data-current-session="${id}"]')`;
     if (!(await inPop(`${view} && ${view}.querySelector('[data-tool-rail] [data-toggle-terminal]')`, 20_000))) return 'failed: the pop-out shows no rail of tools';
     // Its pane in the main window closes: the session is open in one window.
@@ -19577,8 +19588,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   // The page must act as the focused window (toasts count down only then, focus moves as with a person at the
   // keyboard), but macOS won't let an app take focus while another is in front or the screen is locked. Chromium's
   // focus emulation makes the page behave as focused whatever the system does, and leaves your focus alone.
-  win.webContents.debugger.attach('1.3');
-  await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
+  await emulateFocus(win.webContents);
   console.log(`[smoke] page focused: ${await win.webContents.executeJavaScript('document.hasFocus()')} (window focused: ${win.isFocused()})`);
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const step = smokeRun.step.bind(smokeRun);
