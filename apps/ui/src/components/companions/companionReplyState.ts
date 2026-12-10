@@ -1,7 +1,8 @@
-import { parseAgentMessage, parseCompanionReply, parseSessionUpdate, writeCompanionReply, type CompanionRelay, type CompanionReply, type ReplyJob, type ReplyTarget } from '@seshboard/protocol/client';
+import { enteredGroup, parseAgentMessage, parseCompanionReply, parseSessionUpdate, writeCompanionReply, type GroupEntries, type CompanionRelay, type CompanionReply, type ReplyJob, type ReplyTarget } from '@seshboard/protocol/client';
 import type { CompanionRelayItem, DisplayItem, RenderItem } from '../transcript/displayItems.ts';
 import type { JobFilterItem, JobFilterState } from '@seshboard/protocol/client';
 import type { RowStatus } from '../../state/sidebarRows.ts';
+import type { FollowUp, JobReview } from '../../state/jobReview.ts';
 
 /*
  * Replies in a companion's chat (#424, board 10): what a reply quotes, what it sends, which items a job's chip shows,
@@ -17,7 +18,20 @@ export interface ReplyDraft {
   /** It quotes a session update, so it may go straight to that session. */
   update: boolean;
   route: ReplyRoute;
+  /** A reply about a job from the overview (its card's Reply): the job's lane colour, for the chip's square. */
+  lane?: number;
 }
+
+/**
+ * A reply about a job, written in the overview's message box (its card's Reply): it quotes nothing, goes to the
+ * companion tagged with the job (as from its thread), and shows in the overview too.
+ */
+export function jobReplyDraft(job: ReplyJob, lane: number): ReplyDraft {
+  return { to: { key: null, who: 'you', job, excerpt: '' }, update: false, route: 'companion', lane };
+}
+
+/** A draft about a whole job (from its card), not a reply to one message. */
+export const isJobReply = (draft: ReplyDraft): boolean => draft.to.key === null && draft.to.job !== null;
 
 /** A relay as the chat shows it (`withTimed` merges it in by time). */
 export const relayItem = (relay: CompanionRelay): CompanionRelayItem => ({ kind: 'companion-relay', key: `companion-relay:${relay.id}`, at: relay.at, relay });
@@ -44,6 +58,7 @@ export function replyTargetOf(item: RenderItem, job: ReplyJob | null): { to: Rep
 
 /** A reply as the strip says it: "Replying to Nova" or "Replying to you", and the message box's placeholder. */
 export function replyStrip(draft: ReplyDraft, companionName: string): { who: string; placeholder: string | null } {
+  if (isJobReply(draft)) return { who: 'Reply about', placeholder: `Reply about ${draft.to.job!.title}` };
   const who = draft.to.who === 'you' ? 'Replying to you' : `Replying to ${companionName}`;
   return { who, placeholder: draft.to.job ? `Reply about ${draft.to.job.title}` : null };
 }
@@ -52,6 +67,8 @@ export function replyStrip(draft: ReplyDraft, companionName: string): { who: str
 export type ReplySend = { kind: 'companion'; prompt: string } | { kind: 'session'; sessionId: string; text: string; quote: { key: string; excerpt: string } };
 
 export function replySend(draft: ReplyDraft, text: string): ReplySend {
+  // About a whole job, from the overview: job-tagged like a thread message, and posted in the overview too.
+  if (isJobReply(draft)) return { kind: 'companion', prompt: threadMessage(text, draft.to.job!, true) };
   if (draft.route === 'session' && draft.update && draft.to.job && draft.to.key !== null) return { kind: 'session', sessionId: draft.to.job.sessionId, text: text.trim(), quote: { key: draft.to.key, excerpt: draft.to.excerpt } };
   return { kind: 'companion', prompt: writeCompanionReply({ to: draft.to, text }) };
 }
@@ -123,21 +140,38 @@ export interface ChatJob extends JobFilterItem {
   status: RowStatus | undefined;
   /** Its lane colour (`JOB_LANES`). */
   lane: number;
+  /** What it still has pending once read (`followUpOf`): the card says it, with a button for it. */
+  pending: FollowUp | null;
 }
 
-/** Where a job stands for the filter: waiting for you (a question, an error, an answer unread), working, or done. */
-export const jobStateOf = (status: RowStatus | undefined): JobFilterState => (status === 'needs-you' || status === 'unread' || status === 'error' ? 'needs-you' : status === 'running' || status === 'background' ? 'running' : 'done');
+/**
+ * Where a job stands for the filter: waiting for you (a question, an approval, an error), to review (finished and not
+ * read yet; `review` keeps a read one there: open now, or a follow-up), working, or done.
+ */
+export const jobStateOf = (status: RowStatus | undefined, review: JobReview = null): JobFilterState =>
+  status === 'needs-you' || status === 'error' ? 'needs-you' : status === 'running' || status === 'background' ? 'running' : status === 'unread' || review ? 'review' : 'done';
 
-/** Every job the companion started, for the filter. `at` is when something last happened in it; `nameOf` names its project. */
+/**
+ * Every job the companion started, for the filter. `at` is when something last happened in it; `nameOf` names its
+ * project; `reviewOf` its To review state (`useJobReviews`); `entries` pins when each entered its state (shared with
+ * the panel, `jobGroupEntries`).
+ */
 export function chatJobs(
   started: ReadonlyArray<{ sessionId: string; title: string; projectRoot: string; startedAt: number; lane?: number }>,
   statusOf: (sessionId: string) => RowStatus | undefined,
   atOf: (sessionId: string) => number | null,
   nameOf: (root: string) => string,
+  reviewOf: (sessionId: string) => { review: JobReview; followUp: FollowUp | null } | undefined = () => undefined,
+  entries?: GroupEntries,
 ): ChatJob[] {
   return started.map((s) => {
     const status = statusOf(s.sessionId);
-    return { id: s.sessionId, title: s.title, project: nameOf(s.projectRoot), root: s.projectRoot, status, state: jobStateOf(status), at: atOf(s.sessionId) ?? s.startedAt, lane: s.lane ?? 0 };
+    const review = reviewOf(s.sessionId);
+    const state = jobStateOf(status, review?.review ?? null);
+    const at = atOf(s.sessionId) ?? s.startedAt;
+    // When it entered its state, pinned (`enteredGroup`): the chips keep the panel's order while the jobs change.
+    const since = entries ? enteredGroup(entries, s.sessionId, state, at) : undefined;
+    return { id: s.sessionId, title: s.title, project: nameOf(s.projectRoot), root: s.projectRoot, status, state, at, startedAt: s.startedAt, ...(since !== undefined ? { since } : {}), lane: s.lane ?? 0, followUp: review?.review === 'follow-up', pending: review?.followUp ?? null };
   });
 }
 

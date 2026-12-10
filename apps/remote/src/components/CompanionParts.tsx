@@ -333,7 +333,7 @@ function PanelSection({ id, label, rows, tone, onOpen, children }: { id: string;
  * its tokens today and this week. A tap opens a session this computer lists.
  */
 export function CompanionActivitySheet({ name, activity, ownKey, tokens, onOpen, onClose, suggestions }: { name: string; activity: CompanionPanelView; /** Its own chat's key, for its question's row. */ ownKey: string | null; tokens: { today: number; week: number } | null; onOpen: (key: string) => void; onClose: () => void; /** Its suggestion cards (phase 4). */ suggestions?: ReactNode }) {
-  const empty = !activity.ownAsks && !activity.needs.length && !activity.running.length && !activity.doneToday.length;
+  const empty = !activity.ownAsks && !activity.needs.length && !activity.toReview.length && !activity.running.length && !activity.doneToday.length;
   return (
     <Sheet title={`${name}'s activity`} subtitle={tokens ? `${tokenWord(tokens.today)} tokens today · ${tokenWord(tokens.week)} this week` : activity.line} onClose={onClose} tall hook="companion-activity">
       <div className="flex flex-col gap-3 pt-1">
@@ -348,6 +348,7 @@ export function CompanionActivitySheet({ name, activity, ownKey, tokens, onOpen,
             </li>
           )}
         </PanelSection>
+        <PanelSection id="companion-to-review" label="To review" rows={activity.toReview} tone="text-unread" onOpen={onOpen} />
         <PanelSection id="companion-running" label="Running" rows={activity.running} tone="text-accent-ink" onOpen={onOpen} />
         <PanelSection id="companion-done" label="Done today" rows={activity.doneToday} onOpen={onOpen} />
         {empty && <p className="text-body text-muted">{activity.line === 'No sessions yet' ? `Ask ${name} for something. The sessions it starts show here.` : 'Nothing needs you, and nothing runs.'}</p>}

@@ -1,4 +1,4 @@
-import { Check, ChevronLeft } from 'lucide-react';
+import { Check, ChevronLeft, CornerUpLeft } from 'lucide-react';
 import { jobStatusWord, laneColor } from '@seshboard/protocol/remote-client';
 import { PHONE_CHIP_DOT, type PhoneJob } from '../lib/companionReplies.ts';
 import { age } from '../lib/groups.ts';
@@ -13,9 +13,10 @@ import { useDark } from './CompanionParts.tsx';
 const dot = (job: PhoneJob) => PHONE_CHIP_DOT[job.status] ?? 'bg-faint';
 
 /** A job's card: the lane stripe, its title and project, its state, one line, and "n messages · last 2m · Open thread". */
-export function PhoneJobCard({ job, count, line, lastAt, fresh, onOpen }: { job: PhoneJob; count: number; line: string | null; lastAt: number | null; fresh: boolean; onOpen: () => void }) {
+export function PhoneJobCard({ job, count, line, lastAt, fresh, onOpen, onReply }: { job: PhoneJob; count: number; line: string | null; lastAt: number | null; fresh: boolean; onOpen: () => void; onReply?: () => void }) {
   const dark = useDark();
   return (
+    <div className="relative" data-job-card-frame={job.id}>
     <button type="button" onClick={onOpen} className="relative flex w-full min-w-0 flex-col gap-0.5 rounded-xl bg-text/6 py-2.5 pr-3 pl-4 text-left active:bg-selected" data-companion-job-card={job.id} data-lane={job.lane} data-job-card-new={fresh || undefined}>
       <span aria-hidden className="absolute inset-y-0 left-0 w-1 rounded-l-xl" style={{ background: laneColor(job.lane, dark) }} data-lane-stripe />
       <span className="flex min-w-0 items-center gap-2">
@@ -26,7 +27,7 @@ export function PhoneJobCard({ job, count, line, lastAt, fresh, onOpen }: { job:
         </span>
       </span>
       <span className="truncate text-ui text-muted">{line ?? job.project}</span>
-      <span className="flex min-w-0 items-center gap-1.5 text-meta text-muted">
+      <span className={`flex min-w-0 items-center gap-1.5 text-meta text-muted ${onReply ? 'pr-16' : ''}`}>
         <span className="truncate">
           {count} {count === 1 ? 'message' : 'messages'}
           {lastAt !== null && ` · last ${age(lastAt, Date.now())}`} · <span className="text-link">Open thread</span>
@@ -34,6 +35,14 @@ export function PhoneJobCard({ job, count, line, lastAt, fresh, onOpen }: { job:
         {fresh && <span className="ml-auto shrink-0 rounded bg-warn/15 px-1.5 font-semibold text-warn">NEW</span>}
       </span>
     </button>
+    {/* Reply about this job in the overview's message box: a tap, since a phone has no hover. */}
+    {onReply && (
+      <button type="button" onClick={onReply} aria-label={`Reply about ${job.title}`} className="absolute right-1.5 bottom-1 flex min-h-8 items-center gap-1 rounded-md px-2 text-meta text-muted active:bg-selected" data-job-reply={job.id}>
+        <CornerUpLeft className="size-3.5" aria-hidden />
+        Reply
+      </button>
+    )}
+    </div>
   );
 }
 
@@ -82,7 +91,7 @@ export function PhoneSinceYouLooked({ jobs, onOpen }: { jobs: readonly PhoneJob[
         <button key={job.id} type="button" onClick={() => onOpen(job.id)} className="flex min-h-8 max-w-[14rem] shrink-0 items-center gap-1.5 rounded-full bg-text/6 px-3 text-ui active:bg-selected" data-since-chip={job.id}>
           <span aria-hidden className="size-2 shrink-0 rounded-[2px]" style={{ background: laneColor(job.lane, dark) }} />
           <span className="min-w-0 truncate text-text">{job.title}</span>
-          <span className={`shrink-0 text-meta ${job.state === 'needs-you' ? 'text-warn' : job.state === 'running' ? 'text-accent-ink' : 'text-muted'}`}>{jobStatusWord(job)}</span>
+          <span className={`shrink-0 text-meta ${job.state === 'needs-you' ? 'text-warn' : job.state === 'review' ? 'text-unread' : job.state === 'running' ? 'text-accent-ink' : 'text-muted'}`}>{jobStatusWord(job)}</span>
         </button>
       ))}
     </div>

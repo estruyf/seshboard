@@ -175,19 +175,21 @@ describe('SessionIndex', () => {
     expect(again.index.get(ID_B)!.archivedAt).toBeGreaterThan(0);
   });
 
-  it('never marks a session a companion started unread: the companion owns its attention', async () => {
+  it('marks a finished session a companion started unread (To review), and Mark as unread works on it', async () => {
     const db = openCacheDatabase(join(tempDir(), 'cache.sqlite'));
     const t = setup([info(ID_A, { lastModified: 9_000 }), info(ID_B, { lastModified: 9_000 })], db, undefined, companionStarterOf(db.db));
     const store = new CompanionStore(db.db);
     store.addSession('nova', { sessionId: ID_A, projectRoot: '/work/app', title: 'Widen settings pages' });
-    // Its own chat is the companion's: that one turns unread as any session does.
     store.addSession('nova', { sessionId: ID_B, projectRoot: '/companions/nova', title: 'Nova', kind: 'own' });
     await t.index.refresh();
-    expect(t.index.get(ID_A)).toMatchObject({ unread: false, startedByCompanion: 'nova' });
+    // Its finished turn waits for a review like any session's; its summary names the companion that started it.
+    expect(t.index.get(ID_A)).toMatchObject({ unread: true, startedByCompanion: 'nova' });
     expect(t.index.get(ID_B)).toMatchObject({ unread: true, startedByCompanion: null });
-    // Mark as unread can't make it unread either, which is why the sidebar offers Open <companion> in its place.
-    t.index.markUnviewed(ID_A);
+    t.index.markViewed(ID_A);
     expect(t.index.get(ID_A)).toMatchObject({ unread: false });
+    // Review later (Mark as unread) puts it back.
+    t.index.markUnviewed(ID_A);
+    expect(t.index.get(ID_A)).toMatchObject({ unread: true });
   });
 
   it('keeps a note on a session, through Done and a restart, until you clear it', async () => {

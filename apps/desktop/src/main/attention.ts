@@ -54,7 +54,7 @@ export class Attention {
   private readonly summaries = new Map<string, Pick<SessionSummary, 'unread' | 'updatedAt' | 'archivedAt' | 'remindAt' | 'remindedAt'>>();
   /** When each host started, for how long one waits that has nothing else to go by. */
   private readonly hostStarted = new Map<string, number>();
-  /** Sessions a companion started (`SessionSummary.startedByCompanion`): the companion's reply tells you they finished. */
+  /** Sessions a companion started (`SessionSummary.startedByCompanion`): the companion's reply tells you they finished, so their finished turns send nothing and leave the badge alone. */
   private readonly companionStarted = new Set<string>();
   /** Another provider's sessions (Codex, Copilot), from their hosts: their news names that provider. */
   private readonly providers = new Map<string, OptionalProvider>();
@@ -200,7 +200,11 @@ export class Attention {
   attentions(): Map<string, SessionAttention> {
     const hosts = [...this.hostStates].map(([sessionId, state]) => ({ sessionId, state, startedAt: this.hostStarted.get(sessionId) ?? 0 }));
     const live = [...this.cliWaiting].map((sessionId) => ({ sessionId, status: 'needs-you' as const, origin: 'cli' as const, updatedAt: null, startedAt: null }));
-    return sessionAttentions({ hosts, permissions: this.pending.values(), sessions: this.summaries, live, external: true });
+    const out = sessionAttentions({ hosts, permissions: this.pending.values(), sessions: this.summaries, live, external: true });
+    // A finished turn of a session a companion started waits in To review, but its companion reports it: no Dock badge
+    // and no nudge of its own. Its questions, approvals and errors still count.
+    for (const id of this.companionStarted) if (out.get(id)?.state === 'review') out.delete(id);
+    return out;
   }
 
   /** The Dock's count with Settings › Attention: the waiting sessions whose state counts in it. */

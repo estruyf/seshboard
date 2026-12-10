@@ -1,6 +1,7 @@
-import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { ArrowLeft, ArrowUpRight, X } from 'lucide-react';
-import { JOB_LANES, jobStatusWord } from '@seshboard/protocol/client';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { ArrowLeft, ArrowUpRight, Check, Undo2, X } from 'lucide-react';
+import { jobStatusWord } from '@seshboard/protocol/client';
+import { JobReplyButton, jobReplyKey, jobReplyKeys, laneVars } from './JobReply.tsx';
 import { shortAge } from '../../lib/format.ts';
 import { useReducedMotion } from '../../lib/useMedia.ts';
 import { useProjects } from '../../state/projectsStore.ts';
@@ -11,6 +12,8 @@ import { PanelResizeEdge, sidePanelClass } from '../transcript/PanelSize.tsx';
 import type { JobCardRow, JobEchoRow } from './companionChatLayout.ts';
 export { threadBeside, THREAD_SIDE_BY_SIDE } from './companionChatLayout.ts';
 import { CHIP_DOT, type ChatJob } from './companionReplyState.ts';
+import { STATE_FILL, STATE_TEXT } from '../attention/AttentionLook.tsx';
+import type { FollowUpAction } from '../../state/jobReview.ts';
 
 /*
  * A companion's overview and a job's thread (#424, boards 14 and 15): each job as one card where it started, a one-line
@@ -19,11 +22,7 @@ import { CHIP_DOT, type ChatJob } from './companionReplyState.ts';
  * square.
  */
 
-/** A lane's light and dark values as CSS variables (styles.css picks one by the mode, under `data-lane`). */
-export function laneVars(lane: number): CSSProperties {
-  const { light, dark } = JOB_LANES[((lane % JOB_LANES.length) + JOB_LANES.length) % JOB_LANES.length]!;
-  return { '--lane-light': light, '--lane-dark': dark } as CSSProperties;
-}
+export { laneVars };
 
 /** What the overview's rows need from the session view. */
 export interface CompanionOverviewValue {
@@ -31,22 +30,68 @@ export interface CompanionOverviewValue {
   jobs: ReadonlyMap<string, ChatJob>;
   /** Opens a job's thread. */
   open(job: string): void;
+  /** Starts a reply about a job in the overview's message box (its card's Reply). */
+  reply(job: string): void;
   /** The job whose thread is open, or null. */
   openJob: string | null;
   /** What a job does now, for a card without a report yet (its row's last line). */
   nowLine(job: string): string | null;
   now: number;
+  /** To review's buttons: Done, Review later, and the pending step's own action (`useJobReview.ts`). */
+  review?: JobReviewActions;
+}
+
+export interface JobReviewActions {
+  done(job: string): void;
+  later(job: string): void;
+  followUp(job: string, action: FollowUpAction): void;
 }
 
 export const CompanionOverviewContext = createContext<CompanionOverviewValue | null>(null);
 
+/** A job's state dot: the review colour of Settings › Attention while it is to review, else its row status's. */
+export const jobDot = (job: Pick<ChatJob, 'state' | 'status'>): string => (job.state === 'review' ? STATE_FILL.review : CHIP_DOT[job.status ?? 'none']);
+
 /** The job's state: the dot in the state colour and its word. */
 function JobState({ job }: { job: ChatJob }) {
   return (
-    <span className="flex shrink-0 items-center gap-1.5 text-meta text-muted" data-job-state={job.state}>
-      <span aria-hidden className={`size-1.5 rounded-full ${CHIP_DOT[job.status ?? 'none']}`} />
+    <span className={`flex shrink-0 items-center gap-1.5 text-meta ${job.state === 'review' ? STATE_TEXT.review : 'text-muted'}`} data-job-state={job.state} data-job-follow-up={job.followUp || undefined}>
+      <span aria-hidden className={`size-1.5 rounded-full ${jobDot(job)}`} />
       {jobStatusWord(job)}
     </span>
+  );
+}
+
+/**
+ * Under a job to review (its card, its thread's header): the step still pending ("Not pushed") with the app's action
+ * for it, Review later once read, and Done, which moves it to Done today at once.
+ */
+export function JobReviewBar({ job, actions, className = '' }: { job: ChatJob; actions: JobReviewActions; className?: string }) {
+  if (job.state !== 'review') return null;
+  const read = job.status !== 'unread';
+  return (
+    <div className={`flex min-w-0 flex-wrap items-center gap-1.5 ${className}`} data-job-review={job.id}>
+      {job.pending && (
+        <>
+          <span className={`min-w-0 truncate text-meta font-semibold ${STATE_TEXT.review}`} data-job-pending={job.pending.kind}>
+            {job.pending.label}
+          </span>
+          <Button size="sm" onClick={() => actions.followUp(job.id, job.pending!.action)} data-job-pending-action={job.pending.action}>
+            {job.pending.actionLabel}
+          </Button>
+        </>
+      )}
+      <span className="ml-auto flex shrink-0 items-center gap-1">
+        {read && (
+          <Button variant="quiet" size="sm" icon={<Undo2 size={13} aria-hidden />} onClick={() => actions.later(job.id)} data-tooltip="Back to To review, unread" data-job-review-later>
+            Review later
+          </Button>
+        )}
+        <Button variant="quiet" size="sm" icon={<Check size={13} aria-hidden />} onClick={() => actions.done(job.id)} data-tooltip="Move it to Done today" data-job-done>
+          Done
+        </Button>
+      </span>
+    </div>
   );
 }
 
@@ -73,45 +118,79 @@ export function JobCard({ row }: { row: JobCardRow }) {
     const timer = setTimeout(() => setGlow(false), 2_000);
     return () => clearTimeout(timer);
   }, [row.lastAt]);
+  if (row.queued !== undefined) return <QueuedCard title={row.queued} />;
   if (!overview || !job) return null;
   const line = row.latest ?? overview.nowLine(row.job) ?? 'Started';
   const open = overview.openJob === row.job;
   return (
-    <button
-      type="button"
-      onClick={() => overview.open(row.job)}
+    // One frame for the card: the tint, the card's button, its Reply (on hover or focus, over the top edge) and, for a
+    // job to review, its buttons under it (a button can't hold buttons).
+    <div
       style={laneVars(job.lane)}
-      aria-current={open || undefined}
-      className={`relative my-0.5 flex w-full min-w-0 flex-col gap-0.5 rounded-xl py-2.5 pr-3 pl-4 text-left ${open ? 'bg-selected' : 'bg-text/6 hover:bg-text/10'} ${glow ? 'job-glow' : ''}`}
       data-lane={job.lane}
-      data-companion-job-card={row.job}
-      data-job-card-count={row.count}
-      data-job-card-new={row.fresh || undefined}
-      data-job-card-glow={glow ? (reduced ? 'still' : 'on') : undefined}
+      className={`group/job relative my-0.5 flex min-w-0 flex-col rounded-xl ${open ? 'bg-selected' : 'bg-text/6 hover:bg-text/10'}`}
+      data-job-card-frame={row.job}
+      data-companion-job-wrap={row.job}
+      data-job-card-state={job.state}
     >
       <Stripe />
-      <span className="flex min-w-0 items-center gap-2">
-        <ProjectIcon project={project} root={job.root} size={16} />
-        <span className="min-w-0 flex-1 truncate text-body font-semibold text-text" data-job-card-title>
-          {job.title}
-        </span>
-        <JobState job={job} />
-      </span>
-      <span className="truncate text-ui text-muted" data-job-card-line>
-        {line}
-      </span>
-      <span className="flex min-w-0 items-center gap-1.5 text-meta text-muted">
-        <span className="truncate">
-          {row.count} {row.count === 1 ? 'message' : 'messages'}
-          {row.lastAt !== null && ` · last ${shortAge(row.lastAt, overview.now)}`} · <span className="text-link">Open thread</span>
-        </span>
-        {row.fresh && (
-          <span className="ml-auto shrink-0 rounded bg-warn/15 px-1.5 text-meta font-semibold text-warn" data-job-card-new-tag>
-            NEW
+      <button
+        type="button"
+        onClick={() => overview.open(row.job)}
+        onKeyDown={jobReplyKey(overview.reply, row.job)}
+        aria-current={open || undefined}
+        aria-keyshortcuts={jobReplyKeys()}
+        className={`relative flex w-full min-w-0 flex-col gap-0.5 rounded-xl py-2.5 pr-3 pl-4 text-left ${glow ? 'job-glow' : ''}`}
+        data-lane={job.lane}
+        data-companion-job-card={row.job}
+        data-job-card-count={row.count}
+        data-job-card-new={row.fresh || undefined}
+        data-job-card-glow={glow ? (reduced ? 'still' : 'on') : undefined}
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          <ProjectIcon project={project} root={job.root} size={16} />
+          <span className="min-w-0 flex-1 truncate text-body font-semibold text-text" data-job-card-title>
+            {job.title}
           </span>
-        )}
+          <JobState job={job} />
+        </span>
+        <span className="truncate text-ui text-muted" data-job-card-line>
+          {line}
+        </span>
+        <span className="flex min-w-0 items-center gap-1.5 text-meta text-muted">
+          <span className="truncate">
+            {row.count} {row.count === 1 ? 'message' : 'messages'}
+            {row.lastAt !== null && ` · last ${shortAge(row.lastAt, overview.now)}`} · <span className="text-link">Open thread</span>
+          </span>
+          {row.fresh && (
+            <span className="ml-auto shrink-0 rounded bg-warn/15 px-1.5 text-meta font-semibold text-warn" data-job-card-new-tag>
+              NEW
+            </span>
+          )}
+        </span>
+      </button>
+      <JobReplyButton job={row.job} title={job.title} onReply={overview.reply} />
+      {overview.review && <JobReviewBar job={job} actions={overview.review} className="-mt-1 pr-2 pb-2 pl-4" />}
+    </div>
+  );
+}
+
+/**
+ * A start that waits in the queue (the focus limit or a usage limit): a quiet card where it was asked for, with no lane and no thread
+ * yet. Once a slot frees and it starts, the job's own card takes its place.
+ */
+function QueuedCard({ title }: { title: string }) {
+  return (
+    <div className="my-0.5 flex w-full min-w-0 flex-col gap-0.5 rounded-xl bg-text/6 py-2.5 pr-3 pl-4" data-companion-job-queued={title}>
+      <span className="flex min-w-0 items-center gap-2">
+        <span className="min-w-0 flex-1 truncate text-body font-semibold text-text">{title}</span>
+        <span className="flex shrink-0 items-center gap-1.5 text-meta text-muted" data-job-state="queued">
+          <span aria-hidden className="size-1.5 rounded-full bg-faint" />
+          Queued
+        </span>
       </span>
-    </button>
+      <span className="truncate text-ui text-muted">It waits in the queue and starts by itself.</span>
+    </div>
   );
 }
 
@@ -122,10 +201,13 @@ export function JobEcho({ row }: { row: JobEchoRow }) {
   const project = useProjects((s) => (job ? s.projects.get(job.root) : undefined));
   if (!overview || !job) return null;
   return (
+    <div className="group/job relative" data-job-echo-frame={row.job}>
     <button
       type="button"
       onClick={() => overview.open(row.job)}
+      onKeyDown={jobReplyKey(overview.reply, row.job)}
       style={laneVars(job.lane)}
+      aria-keyshortcuts={jobReplyKeys()}
       className="relative flex w-full min-w-0 items-center gap-2 rounded-xl bg-text/6 py-1.5 pr-3 pl-4 text-left text-ui hover:bg-text/10"
       data-lane={job.lane}
       data-companion-job-echo={row.job}
@@ -133,12 +215,25 @@ export function JobEcho({ row }: { row: JobEchoRow }) {
       <Stripe />
       <ProjectIcon project={project} root={job.root} size={14} />
       <span className="min-w-0 flex-1 truncate text-muted">
-        <span className="font-semibold text-text">{job.title}</span> is {jobStatusWord(job).toLowerCase()}
+        <span className="font-semibold text-text">{job.title}</span>
+        {/* A finished job says To review (or Follow-up) as the card does; the others what it is doing. */}
+        {job.state === 'review' ? (
+          <>
+            {' · '}
+            <span className={STATE_TEXT.review} data-job-echo-state="review">
+              {jobStatusWord(job)}
+            </span>
+          </>
+        ) : (
+          ` is ${jobStatusWord(job).toLowerCase()}`
+        )}
         {row.line && ` · ${row.line}`}
       </span>
       <span className="shrink-0 text-meta text-muted tabular-nums">{shortAge(row.at, overview.now)}</span>
       <span className="shrink-0 text-meta text-link">Open thread</span>
     </button>
+    <JobReplyButton job={row.job} title={job.title} onReply={overview.reply} />
+    </div>
   );
 }
 
@@ -150,7 +245,8 @@ export function JobEcho({ row }: { row: JobEchoRow }) {
 export function SinceYouLooked({ jobs, onOpen }: { jobs: readonly ChatJob[]; onOpen(job: string): void }) {
   if (!jobs.length) return null;
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-wrap items-center gap-1.5 px-6 pb-1.5" role="group" aria-label="Since you looked" data-since-you-looked>
+    // In the composer's column (TranscriptView), as the job filter row: its edges are the message box's and the notes'.
+    <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-1.5" role="group" aria-label="Since you looked" data-since-you-looked>
       <span className="text-meta text-muted">Since you looked</span>
       {jobs.map((job) => (
         <button
@@ -165,17 +261,22 @@ export function SinceYouLooked({ jobs, onOpen }: { jobs: readonly ChatJob[]; onO
         >
           <span aria-hidden className="lane-fill size-2 shrink-0 rounded-[2px]" />
           <span className="min-w-0 truncate text-text">{job.title}</span>
-          <span className={`shrink-0 text-meta ${job.state === 'needs-you' ? 'text-warn' : job.state === 'running' ? 'text-accent-ink' : 'text-muted'}`}>{jobStatusWord(job)}</span>
+          <span className={`shrink-0 text-meta ${job.state === 'needs-you' ? 'text-warn' : job.state === 'review' ? STATE_TEXT.review : job.state === 'running' ? 'text-accent-ink' : 'text-muted'}`}>{jobStatusWord(job)}</span>
         </button>
       ))}
     </div>
   );
 }
 
-/** A thread's header: the lane bar, the project's icon, the title, a line with its state and count, ↗ and ×. */
+/**
+ * A thread's header: the lane bar, the project's icon, the title, a line with its state and count, ↗ and ×. A job to
+ * review has its pending step, Review later and Done under it.
+ */
 function ThreadHeader({ job, count, onOpenSession, onClose, back }: { job: ChatJob; count: number; onOpenSession(): void; onClose(): void; back: boolean }) {
   const project = useProjects((s) => s.projects.get(job.root));
+  const review = useContext(CompanionOverviewContext)?.review;
   return (
+    <div className="shrink-0" data-companion-thread-head>
     <header className="relative flex shrink-0 items-start gap-2 py-2.5 pr-2 pl-4" style={laneVars(job.lane)} data-lane={job.lane} data-companion-thread-header>
       <span aria-hidden className="lane-fill absolute top-2.5 bottom-2.5 left-1.5 w-[3px] rounded-full" data-lane-bar />
       {back && <Button variant="quiet" size="sm" iconOnly icon={<ArrowLeft size={14} aria-hidden />} aria-label="Back to the overview" onClick={onClose} data-companion-thread-back />}
@@ -193,6 +294,8 @@ function ThreadHeader({ job, count, onOpenSession, onClose, back }: { job: ChatJ
       <Button variant="quiet" size="sm" iconOnly icon={<ArrowUpRight size={14} aria-hidden />} aria-label="Open the session" data-tooltip="Open the session" onClick={onOpenSession} data-companion-thread-open />
       {!back && <Button variant="quiet" size="sm" iconOnly icon={<X size={14} aria-hidden />} aria-label="Close the thread" kbd="escape" onClick={onClose} data-companion-thread-close />}
     </header>
+    {review && <JobReviewBar job={job} actions={review} className="pr-2 pb-2 pl-4" />}
+    </div>
   );
 }
 

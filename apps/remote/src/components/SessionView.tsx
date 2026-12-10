@@ -16,7 +16,7 @@ import type { Client } from './Connected.tsx';
 import { ItemView, type ReplyChat } from './MessageView.tsx';
 import { PhoneJobRow, PhoneJobsSheet } from './CompanionJobFilter.tsx';
 import { PhoneQuote, PhoneRelayRow, PhoneReplyStrip, SwipeToReply } from './CompanionReplyParts.tsx';
-import { phoneAnswerQuotes, phoneItemFacts, phoneJobs, phoneJobStarts, phoneJobTags, phoneOverview, phoneReplySend, phoneReplyTarget, phoneSeenAfter, phoneBaselineSeen, phoneThreadMessage, phoneSinceYouLooked, type PhoneReplyDraft } from '../lib/companionReplies.ts';
+import { phoneAnswerQuotes, phoneItemFacts, phoneJobs, phoneJobReplyDraft, phoneJobStarts, phoneJobTags, phoneOverview, phoneReplySend, phoneReplyTarget, phoneSeenAfter, phoneBaselineSeen, phoneThreadMessage, phoneSinceYouLooked, type PhoneReplyDraft } from '../lib/companionReplies.ts';
 import { PhoneAlsoPost, PhoneJobCard, PhoneJobEcho, PhoneSinceYouLooked, PhoneThreadHeader } from './CompanionOverview.tsx';
 import { replyExcerpt } from '@seshboard/protocol/remote-client';
 import { ReadSheet } from './ReadSheet.tsx';
@@ -311,11 +311,13 @@ export function SessionView({
   const chat = useMemo(() => {
     if (!ownCompanion || !takesAsks) return null;
     const items = transcriptItems(messages);
-    const tags = phoneJobTags(items, ownCompanion.started, results);
+    const tags = phoneJobTags(items, ownCompanion.started, results, ownCompanion.startedSessions ?? []);
     const titles = new Map(sessions.sessions.map((s) => [s.id, s.title]));
     // Each job's lane, as the computer gave it (the same as there).
     const lanes = new Map((ownCompanion.startedSessions ?? []).flatMap((s) => (typeof s.lane === 'number' ? [[s.id, s.lane] as const] : [])));
-    const jobs = phoneJobs(ownCompanion.started, sessions.sessions, lanes);
+    // When each started, so the chips keep their order while the jobs work (`compareJobStart`).
+    const startedAt = new Map((ownCompanion.startedSessions ?? []).map((s) => [s.id, s.startedAt] as const));
+    const jobs = phoneJobs(ownCompanion.started, sessions.sessions, lanes, startedAt);
     const starts = phoneJobStarts(items, tags);
     // When each job's newest message came, for "Since you looked" and what counts as seen.
     const times = new Map(messages.map((m) => [m.uuid, m.timestamp]));
@@ -426,6 +428,12 @@ export function SessionView({
           counts: chat.counts,
           timeOf: chat.timeOf,
           onReply: (key) => startReply(key),
+          onJobReply: session?.readOnly
+            ? null
+            : (job) => {
+                setReplyDraft(phoneJobReplyDraft({ sessionId: job, title: chat.titles.get(job) ?? 'A session' }, chat.jobs.find((j) => j.id === job)?.lane ?? 0));
+                setReplyFocus((n) => n + 1);
+              },
         }
       : null;
   const fail = (e: Error) => !lostConnection(e) && setError(e.message);
@@ -1046,7 +1054,7 @@ function Transcript({
                     const job = jobById.get(entry.job);
                     if (!job || !chat) return null;
                     return entry.kind === 'job-card' ? (
-                      <PhoneJobCard key={entry.key} job={job} count={entry.count} line={entry.latest} lastAt={entry.lastAt} fresh={entry.fresh} onOpen={() => chat.onFilter(entry.job)} />
+                      <PhoneJobCard key={entry.key} job={job} count={entry.count} line={entry.latest} lastAt={entry.lastAt} fresh={entry.fresh} onOpen={() => chat.onFilter(entry.job)} onReply={chat.onJobReply ? () => chat.onJobReply!(entry.job) : undefined} />
                     ) : (
                       <PhoneJobEcho key={entry.key} job={job} line={entry.line} at={entry.at} onOpen={() => chat.onFilter(entry.job)} />
                     );

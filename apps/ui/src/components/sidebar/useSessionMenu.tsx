@@ -134,7 +134,7 @@ export function useSessionMenu(order: readonly string[], onDeleted?: () => void)
   /** The companion that started a session here: from its summary, or the companion's own list before that says so. */
   const starterOf = (data: SessionRowData): string | null => (data.remote ? null : (data.summary?.startedByCompanion ?? startedBy(useCompanions.getState().companions, data.id)?.id ?? null));
 
-  /** In place of Mark as read or unread on a session a companion started: Open Nova. */
+  /** Beside Mark as read or unread on a session a companion started: Open Nova. */
   const companionEntry = (companionId: string): MenuEntry => {
     const name = useCompanions.getState().companions.find((c) => c.id === companionId)?.name ?? 'companion';
     return { label: `Open ${name}`, onSelect: () => void openCompanion(companionId), data: { 'data-open-companion': companionId } };
@@ -281,10 +281,9 @@ export function useSessionMenu(order: readonly string[], onDeleted?: () => void)
           data: { 'data-session-remind': true },
         },
         { label: data.summary?.note ? 'Edit note…' : 'Note…', hint: formatKeys(keysFor('sidebar.note')), onSelect: () => openNoteEditor(data.id), disabled: !data.summary || isRunRowId(data.id), data: { 'data-session-note': true } },
-        // A session a companion started is never unread: the companion follows it, so its entry opens the companion.
-        ...(starterOf(data)
-          ? [companionEntry(starterOf(data)!)]
-          : data.summary
+        // A session a companion started reads like any other (To review), and its menu opens the companion too.
+        ...(starterOf(data) ? [companionEntry(starterOf(data)!)] : []),
+        ...(data.summary
           ? [data.unread
               ? ({ label: 'Mark as read', onSelect: () => markRead(data), data: { 'data-mark-read': true } } satisfies MenuEntry)
               : ({ label: 'Mark as unread', onSelect: () => markUnread(data), data: { 'data-mark-unread': true } } satisfies MenuEntry)]

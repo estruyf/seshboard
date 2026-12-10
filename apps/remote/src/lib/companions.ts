@@ -79,11 +79,13 @@ export interface PanelRow {
   openKey: string | null;
 }
 
-/** A companion's panel on the phone (#424, board 8): Needs you, Running and Done today, as on the computer. */
+/** A companion's panel on the phone (#424, board 8): Needs you, To review, Running and Done today, as on the computer. */
 export interface CompanionPanelView {
   /** Its own chat, when a question or an approval waits there. */
   ownAsks: boolean;
   needs: PanelRow[];
+  /** Finished and not read yet. */
+  toReview: PanelRow[];
   running: PanelRow[];
   doneToday: PanelRow[];
   /** The bar's line: "1 working · 2 waiting for you". */
@@ -143,14 +145,15 @@ export function companionPanelView(
     };
   };
   const needs = sections.needs.map(row);
+  const toReview = sections.toReview.map(row);
   const running = sections.running.map(row);
   const doneToday = sections.doneToday.map(row);
   const ownAsks = sections.own.length > 0;
   const waiting = needs.filter((r) => r.state === 'waiting').length + (ownAsks ? 1 : 0);
-  const review = needs.filter((r) => r.state === 'review').length;
+  const review = toReview.length;
   const failed = needs.filter((r) => r.state === 'failed').length;
   const parts = [running.length ? `${running.length} working` : null, waiting ? `${waiting} waiting for you` : null, review ? `${review} to review` : null, failed ? `${failed} failed` : null].filter(Boolean);
-  return { ownAsks, needs, running, doneToday, line: parts.length ? parts.join(' · ') : started.length ? 'Nothing running' : 'No sessions yet' };
+  return { ownAsks, needs, toReview, running, doneToday, line: parts.length ? parts.join(' · ') : started.length ? 'Nothing running' : 'No sessions yet' };
 }
 
 /** "on mystic", or "on mystic, offline": where a session it started on another computer runs. */

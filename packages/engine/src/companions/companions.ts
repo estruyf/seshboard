@@ -191,7 +191,7 @@ export interface CompanionsDeps {
     relayTarget?(sessionId: string, session: string): Promise<{ id: string; title: string; computer: string | null } | { error: string }>;
     wait(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult>;
   };
-  /** A session it started was stored: its summary goes out again, no longer unread (`startedByCompanion`). */
+  /** A session it started was stored: its summary goes out again, with its companion (`startedByCompanion`). */
   adopted?(sessionId: string): void;
   /** The message limits of Settings › Remote (#419), which messages to a companion count against too. */
   messageLimits?(): { perHour: number; withoutYou: number };
@@ -866,7 +866,7 @@ export class Companions {
     if (hold) {
       const itemId = this.deps.queue(draft);
       this.items.set(itemId, { companionId: companion.id, projectRoot: project.root, title: args.title, reportBack: args.reportBack === true });
-      return { text: `The user allowed it. "${args.title}" waits in the queue: ${hold.detail} Seshboard starts it by itself in ${project.name}. Do not start it again.` };
+      return { text: `The user allowed it. "${args.title}" waits in the queue: ${hold.detail} Seshboard starts it by itself in ${project.name}. Do not start it again. Tell the user it waits in the queue, and why.` };
     }
     let started: string;
     try {

@@ -2,6 +2,7 @@ import { attentionModeNeedsNotifications, withAttentionMode, withSoundColumn, ty
 import { RENDER_COUNTS } from '../lib/renderCounts.ts';
 import { nextWaiting } from './attention.ts';
 import { useHosts } from './hostsStore.ts';
+import { useLooseEnds } from './looseEndsStore.ts';
 import { usePreferences } from './preferencesStore.ts';
 import { currentOrder, useHud } from './sessionNav.ts';
 import { useSessions } from './sessionsStore.ts';
@@ -77,8 +78,9 @@ if (RENDER_COUNTS && typeof window !== 'undefined') {
   });
   // Summaries of stand-in sessions: the engine indexes only real transcripts, so a stand-in a companion started, or its
   // chat, gets one here, copied from a listed session, as the engine would send it (`startedByCompanion`, `unread`).
-  // `ask` puts a question in one, as its agent would.
+  // `ask` puts a question in one, as its agent would; `leftBehind` what git would find it left (uncommitted changes).
   let summaries: string[] = [];
+  let ends: string[] = [];
   let asked: string[] = [];
   let waitingHosts: string[] = [];
   smoke.summaries = {
@@ -100,8 +102,19 @@ if (RENDER_COUNTS && typeof window !== 'undefined') {
       useHosts.getState().addPermission(request(sessionId, 'AskUserQuestion', 1, { questions: [{ question, header: 'Question', multiSelect: false, options: [{ label: 'Yes', description: '' }, { label: 'No', description: '' }] }] }));
       asked.push(`smoke-attention-${sessionId}`);
     },
+    leftBehind: (sessionId: string, files: number) => {
+      const byOwner = Object.fromEntries(useLooseEnds.getState().byOwner);
+      useLooseEnds.getState().reset({ ...byOwner, [sessionId]: [{ kind: 'uncommitted', files }] });
+      ends.push(sessionId);
+    },
     clear: () => {
       for (const id of asked) useHosts.getState().removePermission(id);
+      if (ends.length) {
+        const byOwner = Object.fromEntries(useLooseEnds.getState().byOwner);
+        for (const id of ends) delete byOwner[id];
+        useLooseEnds.getState().reset(byOwner);
+        ends = [];
+      }
       if (waitingHosts.length) {
         const gone = waitingHosts;
         useHosts.setState((state) => {

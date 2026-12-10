@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseCompanionReply, writeCompanionReply, type RemoteMessage } from '@seshboard/protocol/remote-client';
 import type { TranscriptItem } from './steps.ts';
-import { phoneAnswerQuotes, phoneBaselineSeen, phoneSeenAfter, phoneThreadMessage, phoneItemFacts, phoneJobs, phoneOverview, phoneSinceYouLooked, phoneJobStarts, phoneJobTags, phoneReplySend, phoneReplyTarget, swipeReplies, type PhoneReplyDraft } from './companionReplies.ts';
+import { phoneAnswerQuotes, phoneBaselineSeen, phoneSeenAfter, phoneThreadMessage, phoneItemFacts, phoneJobs, phoneOverview, phoneSinceYouLooked, phoneJobStarts, phoneJobTags, phoneJobReplyDraft, isPhoneJobReply, phoneReplySend, phoneReplyTarget, swipeReplies, type PhoneReplyDraft } from './companionReplies.ts';
 
 const message = (key: string, text: string): TranscriptItem => ({ kind: 'message', key, message: { uuid: key, role: 'user', timestamp: null, parentToolUseId: null, blocks: [{ type: 'text', text }] } as RemoteMessage });
 const text = (key: string, value = 'Noted.'): TranscriptItem => ({ kind: 'text', key, text: value });
@@ -19,11 +19,24 @@ describe('phoneJobTags', () => {
     expect(phoneJobStarts(items, tags)).toEqual(new Map([['job-a', 'p1']]));
   });
 
-  it('tags a reply with the job it quotes, and leaves a turn about two jobs untagged', () => {
+  it('tags a reply with the job it quotes, and leaves the text of a turn about two jobs untagged', () => {
     const reply = writeCompanionReply({ to: { key: 'u1', who: 'companion', job: { sessionId: 'job-b', title: 'Docs' }, excerpt: 'Done' }, text: 'More?' });
     expect(Object.fromEntries(phoneJobTags([message('m1', reply), text('a1')], started, new Map()))).toEqual({ m1: 'job-b', a1: 'job-b' });
     const mixed = [update('u1'), run('r2', 'mcp__seshboard__message_session', { session_id: 'job-b' }), text('a1')];
-    expect(Object.fromEntries(phoneJobTags(mixed, started, new Map()))).toEqual({ u1: 'job-a' });
+    expect(Object.fromEntries(phoneJobTags(mixed, started, new Map()))).toEqual({ u1: 'job-a', r2: 'job-b' });
+  });
+
+  it('puts a run that messages the job with the job, and the reply after it', () => {
+    const items = [update('u1'), run('r2', 'mcp__seshboard__message_session', { session: 'job-a' }), text('a1')];
+    expect(Object.fromEntries(phoneJobTags(items, started, new Map()))).toEqual({ u1: 'job-a', r2: 'job-a', a1: 'job-a' });
+  });
+
+  it('ties a start that waited in the queue to the session started for it later', () => {
+    const items = [message('p1', 'Make it fold'), run('r1', 'mcp__seshboard__start_session', { title: 'Fold' }), text('a1')];
+    const queued = new Map([['t-r1', { text: 'The user allowed it. "Fold" waits in the queue: You\'re at your focus limit (3 of 3). It starts when a slot frees.', isError: false }]]);
+    const tags = phoneJobTags(items, [...started, 'job-q'], queued, [{ id: 'job-q', title: 'Fold', startedAt: 5 }]);
+    expect(Object.fromEntries(tags)).toEqual({ r1: 'job-q' });
+    expect(phoneJobStarts(items, tags)).toEqual(new Map([['job-q', 'p1']]));
   });
 });
 
@@ -70,12 +83,18 @@ describe('phoneJobs', () => {
     const jobs = phoneJobs(['old', 'unread', 'working', 'background', 'needs', 'gone'], sessions);
     expect(jobs.map((j) => [j.id, j.state])).toEqual([
       ['old', 'done'],
-      ['unread', 'needs-you'],
+      ['unread', 'review'],
       ['working', 'running'],
       ['background', 'running'],
       ['needs', 'needs-you'],
     ]);
-    expect(jobs[2]).toEqual({ id: 'working', title: 'Working', project: 'web', status: 'working', state: 'running', at: 3, lane: 0 });
+    // An older computer says no start: the list's place (newest last) stands for it.
+    expect(jobs[2]).toEqual({ id: 'working', title: 'Working', project: 'web', status: 'working', state: 'running', at: 3, startedAt: 2, lane: 0 });
+  });
+
+  it('dates each job by its start when the computer says it, so its chip keeps its place', () => {
+    const sessions = [{ id: 'a', title: 'A', projectName: 'p', status: 'working', updatedAt: 99 }];
+    expect(phoneJobs(['a'], sessions, new Map(), new Map([['a', 42]]))[0]?.startedAt).toBe(42);
   });
 });
 
@@ -111,8 +130,24 @@ describe('the phone’s overview', () => {
     const job = { sessionId: 'job-a', title: 'A' };
     const items = [message('p1', 'Do both'), run2('r1', 'job-a'), update('u1'), text('a3', 'Done.'), message('u2', writeCompanionReply({ to: { key: null, who: 'you', job, excerpt: '' }, text: 'Ship it', overview: true }))];
     const rows = overview(items);
-    expect(shape(rows)).toEqual(['p1', 'card:job-a', 'u2', 'echo:job-a']);
+    // The echo is for the update (yours is no news), so it sits at the update's time, before your message.
+    expect(shape(rows)).toEqual(['p1', 'card:job-a', 'echo:job-a', 'u2']);
     expect(rows.filter((r) => r.kind === 'job-echo')).toHaveLength(1);
+  });
+
+  it('shows your reply from a job’s card once, with its job, counts it on the card, and gives it no echo', () => {
+    const job = { sessionId: 'job-a', title: 'A' };
+    const draft = phoneJobReplyDraft(job, 3);
+    expect(isPhoneJobReply(draft)).toBe(true);
+    const out = phoneReplySend(draft, 'Ship it');
+    expect(out.kind).toBe('companion');
+    const prompt = (out as { prompt: string }).prompt;
+    expect(parseCompanionReply(prompt)).toEqual({ to: { key: null, who: 'you', job, excerpt: '' }, text: 'Ship it', overview: true });
+    const items = [message('p1', 'Do both'), run2('r1', 'job-a'), message('u2', prompt)];
+    const rows = overview(items);
+    expect(shape(rows)).toEqual(['p1', 'card:job-a', 'u2']);
+    expect(rows[1]).toMatchObject({ count: 1, lastAt: 40 });
+    expect(phoneReplySend(draft, '/compact')).toEqual({ kind: 'companion', prompt: '/compact' });
   });
 
   it('lists what changed since you looked: needs you first, then the newest', () => {
