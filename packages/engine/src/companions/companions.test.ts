@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileS
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { COMPANION_GREETING, isSessionUpdate, parseAgentMessage, toolsFor, type CatchUp, type LaterDraft, type SessionStartAsk, type WorkerStatus } from '@seshboard/protocol';
+import { COMPANION_GREETING, isSessionUpdate, parseAgentMessage, queuedStartTitle, toolsFor, type CatchUp, type LaterDraft, type SessionStartAsk, type WorkerStatus } from '@seshboard/protocol';
 import { openCacheDatabase } from '../db/database.ts';
 import { OrchestratorBridge } from '../orchestrator/orchestratorBridge.ts';
 import { CompanionStore } from './companionStore.ts';
@@ -253,6 +253,24 @@ describe('Companions: tools', () => {
     expect(queued).toHaveLength(1);
     expect(companions.itemStarted('item-1', 'late-1')).toBe('A');
     expect(companions.infos()[0]!.started).toMatchObject([{ sessionId: 'late-1', projectRoot: APP.root }]);
+  });
+
+  it('records a queued start when it starts, with its own start time and lane, after a job started meanwhile', async () => {
+    const { companions, hold } = setup();
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    hold({ reason: 'focus', detail: 'The focus limit is reached.' });
+    const queued = await companions.run(id, 'own-1', 'start_session', { title: 'Fold the section', prompt: 'B' });
+    // The chat ties the call to the session by this title (`queuedStartTitle`).
+    expect(queuedStartTitle(queued.text)).toBe('Fold the section');
+    expect(queued.text).toContain('Tell the user it waits in the queue');
+    hold(null);
+    await companions.run(id, 'own-1', 'start_session', { title: 'Meanwhile', prompt: 'C' });
+    companions.itemStarted('item-1', 'late-1');
+    const [meanwhile, late] = companions.infos()[0]!.started;
+    expect(late).toMatchObject({ sessionId: 'late-1', title: 'Fold the section' });
+    // Running keeps the order jobs started in: the queued one comes after the job that started while it waited.
+    expect(late!.startedAt).toBeGreaterThan(meanwhile!.startedAt);
+    expect(late!.lane).not.toBe(meanwhile!.lane);
   });
 
   it('finds and reads sessions in its projects only', async () => {

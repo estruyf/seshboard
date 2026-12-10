@@ -19,11 +19,24 @@ describe('phoneJobTags', () => {
     expect(phoneJobStarts(items, tags)).toEqual(new Map([['job-a', 'p1']]));
   });
 
-  it('tags a reply with the job it quotes, and leaves a turn about two jobs untagged', () => {
+  it('tags a reply with the job it quotes, and leaves the text of a turn about two jobs untagged', () => {
     const reply = writeCompanionReply({ to: { key: 'u1', who: 'companion', job: { sessionId: 'job-b', title: 'Docs' }, excerpt: 'Done' }, text: 'More?' });
     expect(Object.fromEntries(phoneJobTags([message('m1', reply), text('a1')], started, new Map()))).toEqual({ m1: 'job-b', a1: 'job-b' });
     const mixed = [update('u1'), run('r2', 'mcp__seshboard__message_session', { session_id: 'job-b' }), text('a1')];
-    expect(Object.fromEntries(phoneJobTags(mixed, started, new Map()))).toEqual({ u1: 'job-a' });
+    expect(Object.fromEntries(phoneJobTags(mixed, started, new Map()))).toEqual({ u1: 'job-a', r2: 'job-b' });
+  });
+
+  it('puts a run that messages the job with the job, and the reply after it', () => {
+    const items = [update('u1'), run('r2', 'mcp__seshboard__message_session', { session: 'job-a' }), text('a1')];
+    expect(Object.fromEntries(phoneJobTags(items, started, new Map()))).toEqual({ u1: 'job-a', r2: 'job-a', a1: 'job-a' });
+  });
+
+  it('ties a start that waited in the queue to the session started for it later', () => {
+    const items = [message('p1', 'Make it fold'), run('r1', 'mcp__seshboard__start_session', { title: 'Fold' }), text('a1')];
+    const queued = new Map([['t-r1', { text: 'The user allowed it. "Fold" waits in the queue: You\'re at your focus limit (3 of 3). It starts when a slot frees.', isError: false }]]);
+    const tags = phoneJobTags(items, [...started, 'job-q'], queued, [{ id: 'job-q', title: 'Fold', startedAt: 5 }]);
+    expect(Object.fromEntries(tags)).toEqual({ r1: 'job-q' });
+    expect(phoneJobStarts(items, tags)).toEqual(new Map([['job-q', 'p1']]));
   });
 });
 

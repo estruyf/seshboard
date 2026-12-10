@@ -43,6 +43,7 @@ import { useUpdate } from './useUpdate.ts';
 import { useAskSync } from './askStore.ts';
 import { currentSupport, loadPrefs, offered, turnOn } from '../lib/push.ts';
 import { Button, Message, RoundButton } from './ui.tsx';
+import { anyMoment } from '../lib/pushSupport.ts';
 
 /**
  * `list` and `home` are the roots of a wide screen, both the view next to the sidebar. A phone has one: the first
@@ -333,7 +334,7 @@ export function Connected({
         { label: 'Pair another computer…', onSelect: onAdd },
         { label: 'Forget this computer…', danger: true, onSelect: () => void forget(current) },
       ];
-  const notifyState: NotifyState = currentSupport() !== 'ready' ? 'unavailable' : pushPrefs.on && (pushPrefs.needsYou || pushPrefs.finished) ? 'on' : 'off';
+  const notifyState: NotifyState = currentSupport() !== 'ready' ? 'unavailable' : pushPrefs.on && anyMoment(pushPrefs) ? 'on' : 'off';
   /** ⋯ › Notifications: on or off at once (on asks the browser first), or why it can't change here. */
   const toggleNotifications = () => {
     const note = pushNote(currentSupport(), push.targets.length > 0);

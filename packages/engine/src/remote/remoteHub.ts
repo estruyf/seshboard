@@ -93,6 +93,7 @@ import {
   type NamedCompanion,
   type CompanionAsk,
   type CompanionRelay,
+  type GitLooseEnd,
 } from '@seshboard/protocol';
 import type { AppStateStore } from '../db/appState.ts';
 import type { SessionSources } from '../companion/companionSessions.ts';
@@ -307,6 +308,8 @@ export interface RemoteHubOptions {
   repoOf?(root: string): Promise<string | null>;
   /** The provider a profile of another provider is (GitHub Copilot), with its own modes; null for Claude Code's. */
   providerOfProfile?(profileId: string): RemoteProfile['provider'] | null;
+  /** What sessions left behind in git and on GitHub, by owner: the loose-ends marker on a phone's rows. */
+  looseEnds?(): ReadonlyMap<string, readonly GitLooseEnd[]>;
   /** Providers whose sessions are read-only here (Codex), with the command that continues one in its own CLI. */
   readOnlyProviders?(): ReadonlyMap<string, string>;
   /** Whether a provider profile can start a session now, and its models. */
@@ -1090,7 +1093,8 @@ export class RemoteHub {
     const started = this.options.startedChildren?.();
     const companions = this.options.companions?.list();
     const links = this.options.links?.();
-    return remoteSessions(this.options.sources(), { archiveAfterDays: this.options.archiveAfterDays(), scope: this.options.scope(), projectNames, profiles: this.options.profiles().profiles, starters, ...(runs ? { runs } : {}), ...(triggers ? { triggers } : {}), ...(orchestrators ? { orchestrators } : {}), ...(companions ? { companions } : {}), ...(this.options.companions?.remoteStarted ? { remoteStarted: (key: string) => this.options.companions!.remoteStarted!(key) } : {}), ...(started ? { started } : {}), ...(links ? { links } : {}), ...(this.options.readOnlyProviders ? { readOnlyProviders: this.options.readOnlyProviders() } : {}) });
+    const looseEnds = this.options.looseEnds?.();
+    return remoteSessions(this.options.sources(), { archiveAfterDays: this.options.archiveAfterDays(), scope: this.options.scope(), projectNames, profiles: this.options.profiles().profiles, starters, ...(runs ? { runs } : {}), ...(triggers ? { triggers } : {}), ...(orchestrators ? { orchestrators } : {}), ...(companions ? { companions } : {}), ...(this.options.companions?.remoteStarted ? { remoteStarted: (key: string) => this.options.companions!.remoteStarted!(key) } : {}), ...(started ? { started } : {}), ...(links ? { links } : {}), ...(looseEnds ? { looseEnds } : {}), ...(this.options.readOnlyProviders ? { readOnlyProviders: this.options.readOnlyProviders() } : {}) });
   }
 
   /** The sessions in Done, which a phone may list and reopen (nothing else). */

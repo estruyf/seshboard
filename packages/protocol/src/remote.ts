@@ -16,6 +16,7 @@ import { MAX_WORKER_TITLE } from './orchestrator.ts';
 import { MAX_COMPANION_NAME } from './companions.ts';
 import { NOTE_FILE_MAX } from './companionNotes.ts';
 import { MAX_SUGGESTION } from './companionLook.ts';
+import { SESSION_NOTE_MAX } from './sessionNote.ts';
 import { MAX_PROMPT_LENGTH } from './promptConstants.ts';
 import { MAX_SIDE_QUESTION_LENGTH } from './sideQuestionConstants.ts';
 import { AskEvent, AskThreadList } from './sideQuestions.ts';
@@ -160,6 +161,14 @@ export const RemoteSession = z.object({
    * side. Left out when it has none.
    */
   agentLinks: z.array(RemoteAgentLink).max(20).optional(),
+  /** Your note on it ("push after review"), as the sidebar shows it: one line, at most `SESSION_NOTE_MAX`. Left out when it has none, and by a Seshboard from before phones showed it. */
+  note: z.string().max(SESSION_NOTE_MAX).optional().catch(undefined),
+  /**
+   * What it left behind in git or on GitHub (the sidebar's loose-ends marker), one line each ("3 files not committed").
+   * Left out when nothing is left, and by a Seshboard from before phones showed it. A queued prompt or an unsent
+   * message are the computer's own, so they are not here.
+   */
+  looseEnds: z.array(z.string().max(200)).max(10).optional().catch(undefined),
 });
 export type RemoteSession = z.infer<typeof RemoteSession>;
 

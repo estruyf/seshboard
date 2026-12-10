@@ -190,6 +190,11 @@ export const SessionHostInfo = z.object({
   cacheTtl: z.enum(['5m', '1h']).nullable().optional(),
   error: z.string().nullable(),
   /**
+   * The turn it runs now came from a companion (#424): a message_session to a session it started, never a new piece of
+   * work, so the focus limit doesn't count it while it works. Missing: you or Claude Code started it.
+   */
+  companionTurn: z.boolean().optional(),
+  /**
    * After a failure (`state: 'error'`): how many messages you sent that Claude Code never got, because it failed before
    * it started. `session.retry` sends them again. Missing: none.
    */
