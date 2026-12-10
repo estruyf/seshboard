@@ -24,8 +24,9 @@ function readGitFile(dotGit: string, dir: string): string | null {
   try {
     const match = /^gitdir:\s*(.+)$/m.exec(readRepoFile(dotGit, 64 * 1024));
     if (!match) return null;
-    const target = match[1]!.trim();
-    return isAbsolute(target) ? target : resolve(dir, target);
+    // resolve() also turns the forward slashes git writes on Windows (`gitdir: C:/repo/.git/worktrees/w1`) into
+    // backslashes, so the `\.git\worktrees\` marker below finds the main checkout.
+    return resolve(dir, match[1]!.trim());
   } catch {
     return null;
   }

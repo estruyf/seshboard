@@ -2268,7 +2268,7 @@ describe('a session whose folder was removed', () => {
     return { pid: 999_997_000 + cwds.length, onData: () => ({ dispose() {} }), onExit: () => ({ dispose() {} }), write() {}, resize() {}, kill() {} };
   };
   const indexed = (client: RpcClient<Contract>) => until(async () => (await client.call('sessions.list', {})).sessions.some((s) => s.id === SESSION_ID));
-  const notices = async (client: RpcClient<Contract>) => (await client.call('transcript.get', { sessionId: SESSION_ID })).messages.filter((m) => m.role === 'system').map((m) => JSON.stringify(m));
+  const notices = async (client: RpcClient<Contract>) => (await client.call('transcript.get', { sessionId: SESSION_ID })).messages.filter((m) => m.role === 'system').map((m) => m.blocks.map((b) => (b.type === 'text' ? b.text : '')).join('\n'));
 
   it('runs the run button in the main checkout, says so in the session, and never makes the folder again', async () => {
     const { repo, worktree, source, remove } = await worktreeSession();

@@ -17826,7 +17826,11 @@ async function runComposerFitStep(win: BrowserWindow): Promise<string> {
     await js(`document.querySelectorAll('[data-current-session]').forEach((p) => (p.style.maxWidth = '')); document.querySelector('[data-smoke-shield]')?.remove()`);
     host('closed');
     await js(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
-    rmSync(folder, { recursive: true, force: true });
+    try {
+      rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    } catch {
+      // A temp folder left behind is harmless: on Windows the stand-in's folder can still be held open (EPERM).
+    }
   }
 }
 
