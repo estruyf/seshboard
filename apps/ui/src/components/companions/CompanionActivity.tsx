@@ -15,6 +15,7 @@ import { useProjects } from '../../state/projectsStore.ts';
 import { useRows } from '../../state/rowsStore.ts';
 import { rowStatus, type RowStatus } from '../../state/sidebarRows.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
+import { openCompanionQuestion } from '../../state/companionViewActions.ts';
 import { formatTokens } from '../usage/usageModel.ts';
 import { OrchestratorIcon } from '../orchestrator/OrchestratorOverview.tsx';
 
@@ -101,7 +102,7 @@ function ActivityCard({ companion, suggestions, compact }: { companion: NamedCom
           <ul role="list" className="mt-0.5 flex flex-col">
             {activity.questions.map((q) => (
               <li key={q.sessionId}>
-                <button type="button" onClick={() => open_(q.sessionId)} disabled={q.own} className="flex w-full min-w-0 items-center gap-2.5 rounded-lg px-1.5 py-1 text-left enabled:hover:bg-border/45" data-companion-activity-question={q.sessionId}>
+                <button type="button" onClick={() => void openCompanionQuestion(companion.id, q.sessionId)} disabled={q.own} className="flex w-full min-w-0 items-center gap-2.5 rounded-lg px-1.5 py-1 text-left enabled:hover:bg-border/45" data-companion-activity-question={q.sessionId}>
                   <CompanionAvatar companion={companion} state="question" size={24} labelled={false} />
                   <span className="min-w-0 truncate text-ui text-text">{q.own ? `${companion.name} asks you, below` : (titleOf.get(q.sessionId) ?? companion.started.find((s) => s.sessionId === q.sessionId)?.title ?? 'A session')}</span>
                 </button>

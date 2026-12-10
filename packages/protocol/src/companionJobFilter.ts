@@ -6,6 +6,8 @@
  * use it.
  */
 
+import { compareInGroup } from './companionJobOrder.ts';
+
 /**
  * Where a job stands: waiting for you (a question, an approval, an error), finished and to review (not read yet, or read
  * with work still pending: a follow-up), working, or done.
@@ -23,6 +25,10 @@ export interface JobFilterItem {
   at: number;
   /** Read, but with work still pending (changes not committed or pushed, a next step): To review says Follow-up. */
   followUp?: boolean;
+  /** When the companion started it: Working's order (`compareInGroup`), so a chip stays put while its job works. */
+  startedAt: number;
+  /** When it entered its state (`enteredGroup`): the order of Needs you, To review and Done. `at` when not given. */
+  since?: number;
 }
 
 /** The most lines the chips take before the rest fold into "+N". */
@@ -30,12 +36,16 @@ export const JOB_FILTER_LINES = 2;
 
 const LIVE_ORDER: Record<JobFilterState, number> = { 'needs-you': 0, review: 1, running: 2, done: 3 };
 
-/** Newest first, live ones before done ones (waiting for you, to review, then working). */
-const byStateThenAge = (a: JobFilterItem, b: JobFilterItem) => LIVE_ORDER[a.state] - LIVE_ORDER[b.state] || b.at - a.at;
+/**
+ * Live ones before done ones, in the panel's group order (waiting for you, to review, then working), then each group's
+ * own order (`compareInGroup`): never by the last activity, so the chips and the "+N" keep the same jobs while they work.
+ */
+const byStateThenOrder = (a: JobFilterItem, b: JobFilterItem) =>
+  LIVE_ORDER[a.state] - LIVE_ORDER[b.state] || compareInGroup(a.state, { id: a.id, startedAt: a.startedAt, since: a.since ?? a.at }, { id: b.id, startedAt: b.startedAt, since: b.since ?? b.at });
 
-/** The live jobs, as the row shows them: waiting for you first, then to review, then working, newest first in each. */
+/** The live jobs, as the row shows them: waiting for you first, then to review, then working, each in the panel's order. */
 export function liveFilterJobs<J extends JobFilterItem>(jobs: readonly J[]): J[] {
-  return jobs.filter((j) => j.state !== 'done').sort(byStateThenAge);
+  return jobs.filter((j) => j.state !== 'done').sort(byStateThenOrder);
 }
 
 /**
@@ -105,9 +115,9 @@ export function jobMatches(job: Pick<JobFilterItem, 'title' | 'project'>, query:
   return words.every((w) => text.includes(w));
 }
 
-/** Jobs ▾'s list: Live (waiting for you, to review, then working) and Done, newest first in each, only those matching `query`. */
+/** Jobs ▾'s list: Live (waiting for you, to review, then working) and Done, each in the panel's order, only those matching `query`. */
 export function jobListSections<J extends JobFilterItem>(jobs: readonly J[], query: string): JobListSection<J>[] {
-  const found = jobs.filter((j) => jobMatches(j, query)).sort(byStateThenAge);
+  const found = jobs.filter((j) => jobMatches(j, query)).sort(byStateThenOrder);
   const live = found.filter((j) => j.state !== 'done');
   const done = found.filter((j) => j.state === 'done');
   return [

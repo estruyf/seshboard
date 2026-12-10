@@ -1,4 +1,5 @@
 import { AVATAR_STATE_WORDS, type AvatarState } from './companionFaces.ts';
+import { enteredGroup, inGroupOrder, type GroupEntries, type JobGroup } from './companionJobOrder.ts';
 
 /*
  * The panel of a companion's view (#424, board 8): its header lines, and its world in sections (what needs you, what
@@ -38,8 +39,10 @@ export interface PanelSession {
   title: string;
   projectRoot: string;
   status: PanelStatus | undefined;
-  /** When something last happened in it (its row's), or when it was started. */
+  /** When something last happened in it (its row's), or when it was started; with `entries`, when it entered its group. */
   at: number;
+  /** When the companion started it: the sections' order (`compareJobStart`). */
+  startedAt: number;
   /** The paired computer it runs on (`remote:<computer>:<id>`), or null for one on this computer. */
   computerId: string | null;
 }
@@ -51,12 +54,12 @@ export interface CompanionPanelSections {
   needs: PanelSession[];
   /**
    * Sessions it started that finished and wait for a look: not read yet, read while you look at it (it stays until you
-   * leave it), or read with work still pending (a follow-up). Longest waiting first.
+   * leave it), or read with work still pending (a follow-up).
    */
   toReview: PanelSession[];
-  /** Sessions it started that run now, newest first. */
+  /** Sessions it started that run now. */
   running: PanelSession[];
-  /** Sessions it started that finished today and that you have read, newest first. */
+  /** Sessions it started that finished today and that you have read. Each section in its own order (`compareInGroup`). */
   doneToday: PanelSession[];
 }
 
@@ -104,7 +107,9 @@ export function startOfDay(now: number): number {
 /**
  * The companion's world in the panel's sections. `statusOf` gives each session's state as its row does; `updatedAtOf`
  * when something last happened in it (null when it isn't listed yet). `reviewOf` keeps a finished one in To review
- * though it is read (held while open, or a follow-up); without it, only an unread one is.
+ * though it is read (held while open, or a follow-up); without it, only an unread one is. `entries` pins when each job
+ * entered its group (`enteredGroup`), so Needs you, To review and Done today keep their order while the jobs change; keep
+ * it between calls.
  */
 export function companionPanel(
   companion: { sessionId: string | null; started: readonly StartedLike[] },
@@ -113,6 +118,7 @@ export function companionPanel(
   requests: Iterable<RequestLike>,
   now: number,
   reviewOf?: (sessionId: string) => boolean,
+  entries?: GroupEntries,
 ): CompanionPanelSections {
   const own: OwnRequest[] = [];
   const asking = new Set<string>();
@@ -129,18 +135,21 @@ export function companionPanel(
   for (const s of companion.started) {
     // An open card asks whatever its row says yet.
     const status = asking.has(s.sessionId) ? 'needs-you' : statusOf(s.sessionId);
-    const entry: PanelSession = { sessionId: s.sessionId, title: s.title, projectRoot: s.projectRoot, status, at: updatedAtOf(s.sessionId) ?? s.startedAt, computerId: startedComputerOf(s.sessionId) };
+    const entry: PanelSession = { sessionId: s.sessionId, title: s.title, projectRoot: s.projectRoot, status, at: updatedAtOf(s.sessionId) ?? s.startedAt, startedAt: s.startedAt, computerId: startedComputerOf(s.sessionId) };
     if (status === 'needs-you' || status === 'error') needs.push(entry);
     else if (status === 'running' || status === 'background') running.push(entry);
     else if (status === 'unread' || reviewOf?.(s.sessionId)) toReview.push(entry);
     else if (entry.at >= day) doneToday.push(entry);
   }
-  // What waits longest first; the rest newest first.
-  needs.sort((a, b) => a.at - b.at);
-  toReview.sort((a, b) => a.at - b.at);
-  running.sort((a, b) => b.at - a.at);
-  doneToday.sort((a, b) => b.at - a.at);
-  return { own, needs, toReview, running, doneToday };
+  // Each group in its own order (`companionJobOrder.ts`): never by the last activity, so a row stays put while its job
+  // works. Needs you and To review: longest waiting first, from when it entered the group (pinned in `entries`).
+  const order = (group: JobGroup, list: PanelSession[]) =>
+    inGroupOrder(
+      group,
+      list.map((s) => (entries ? { ...s, at: enteredGroup(entries, s.sessionId, group, s.at) } : s)),
+      (s) => ({ id: s.sessionId, startedAt: s.startedAt, since: s.at }),
+    );
+  return { own, needs: order('needs-you', needs), toReview: order('review', toReview), running: order('running', running), doneToday: order('done', doneToday) };
 }
 
 /** "Working · 2 running", "Has a question", "Paused": the header's first line. */

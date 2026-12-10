@@ -19659,7 +19659,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
           },
         };
       },
-      host: (sessionId, cwd, state) => engine.send({ type: 'smokeQueueHost', sessionId, cwd, state }),
+      host: (sessionId, cwd, state, question) => engine.send({ type: 'smokeQueueHost', sessionId, cwd, state, ...(question ? { question } : {}) }),
       endTurn: async (sessionId, reply) => void (await engine.send({ type: 'smokePipelineTurn', sessionId, outcome: 'clean', reply })),
       live: (sessionId, messages) => engine.send({ type: 'smokeLive', sessionId, messages }),
       note: (text) => console.log(`[smoke] ${text}`),

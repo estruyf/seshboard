@@ -6147,6 +6147,11 @@
       "page": "sessions/orchestrator"
     },
     {
+      "id": "feature:companion-job-questions",
+      "name": "Answer a job's question from its companion: a question, permission or plan from a session a companion started shows as a card at the foot of the job's thread (the session's own answers, field and keys), folding to one line once answered; the job's card in the overview says what it asks with Answer, or Allow and Not now for a simple permission; Needs you in the panel, Waiting for you in the Activity, a Since you looked chip and the companion's \"needs you\" line in the sidebar open the thread at the question; a job on another computer is answered there, or says why not with Open the session",
+      "page": "sessions/orchestrator"
+    },
+    {
       "id": "feature:companions-fold",
       "name": "The Companions section folds like the sidebar's other sections (chevron, ← →, ⌥-click folds them all) and stays folded after a restart; folded, its heading counts the companions and marks those that need you, are working or have a new reply, remote ones included",
       "page": "sessions/orchestrator"

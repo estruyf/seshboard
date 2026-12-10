@@ -23,8 +23,9 @@ import { SectionHeader } from '../ui/SectionHeader.tsx';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
 import { laneVars } from './CompanionOverview.tsx';
 import { useCompanionThread } from '../../state/companionThreadStore.ts';
+import { jobGroupEntries } from '../../state/jobGroupEntries.ts';
 import { useCompanionSeen } from '../../state/companionSeenStore.ts';
-import { openJobThread } from '../../state/companionViewActions.ts';
+import { openJobAtQuestion, openJobThread } from '../../state/companionViewActions.ts';
 import { useAvatarState, useCompanionMoment, useStatusOf } from './useCompanionFace.ts';
 import { useJobReviews } from '../../state/useJobReview.ts';
 import { STATE_TEXT } from '../attention/AttentionLook.tsx';
@@ -111,7 +112,7 @@ function Panel({ companion }: { companion: NamedCompanion }) {
   // A finished job waits in To review until read; read while open, or with work pending (a follow-up), it stays there.
   const reviews = useJobReviews(companion, statusOf);
   const sections = useMemo(
-    () => companionPanel(companion, statusOf, (sid) => rowOf.get(sid)?.updatedAt ?? null, permissions.values(), now, (sid) => !!reviews.get(sid)?.review),
+    () => companionPanel(companion, statusOf, (sid) => rowOf.get(sid)?.updatedAt ?? null, permissions.values(), now, (sid) => !!reviews.get(sid)?.review, jobGroupEntries),
     [companion, statusOf, rowOf, permissions, now, reviews],
   );
   const order = useMemo(() => [...sections.needs, ...sections.toReview, ...sections.running, ...sections.doneToday].map((s) => s.sessionId), [sections]);
@@ -148,7 +149,8 @@ function Panel({ companion }: { companion: NamedCompanion }) {
             now={now}
             tabbable
             waitingFor={s.status === 'needs-you' ? (waitingTool.get(s.sessionId) === 'AskUserQuestion' ? 'Question' : 'Approval') : null}
-            onClick={(_event: MouseEvent, row: SessionRowData) => (companion.sessionId ? openJobThread(companion.sessionId, row.id) : openInCompanionView(row.id))}
+            // A job that needs you opens its thread at the question; the others at their thread.
+            onClick={(_event: MouseEvent, row: SessionRowData) => (companion.sessionId ? (section === 'needs-you' ? openJobAtQuestion : openJobThread)(companion.sessionId, row.id) : openInCompanionView(row.id))}
             onTogglePick={() => {}}
             onMenu={menus.openSessionMenu}
             onMiddleClick={menus.middleClick}

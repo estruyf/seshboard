@@ -1,4 +1,4 @@
-import { parseAgentMessage, parseCompanionReply, parseSessionUpdate, writeCompanionReply, type CompanionRelay, type CompanionReply, type ReplyJob, type ReplyTarget } from '@seshboard/protocol/client';
+import { enteredGroup, parseAgentMessage, parseCompanionReply, parseSessionUpdate, writeCompanionReply, type GroupEntries, type CompanionRelay, type CompanionReply, type ReplyJob, type ReplyTarget } from '@seshboard/protocol/client';
 import type { CompanionRelayItem, DisplayItem, RenderItem } from '../transcript/displayItems.ts';
 import type { JobFilterItem, JobFilterState } from '@seshboard/protocol/client';
 import type { RowStatus } from '../../state/sidebarRows.ts';
@@ -153,7 +153,8 @@ export const jobStateOf = (status: RowStatus | undefined, review: JobReview = nu
 
 /**
  * Every job the companion started, for the filter. `at` is when something last happened in it; `nameOf` names its
- * project; `reviewOf` its To review state (`useJobReviews`).
+ * project; `reviewOf` its To review state (`useJobReviews`); `entries` pins when each entered its state (shared with
+ * the panel, `jobGroupEntries`).
  */
 export function chatJobs(
   started: ReadonlyArray<{ sessionId: string; title: string; projectRoot: string; startedAt: number; lane?: number }>,
@@ -161,12 +162,16 @@ export function chatJobs(
   atOf: (sessionId: string) => number | null,
   nameOf: (root: string) => string,
   reviewOf: (sessionId: string) => { review: JobReview; followUp: FollowUp | null } | undefined = () => undefined,
+  entries?: GroupEntries,
 ): ChatJob[] {
   return started.map((s) => {
     const status = statusOf(s.sessionId);
     const review = reviewOf(s.sessionId);
     const state = jobStateOf(status, review?.review ?? null);
-    return { id: s.sessionId, title: s.title, project: nameOf(s.projectRoot), root: s.projectRoot, status, state, at: atOf(s.sessionId) ?? s.startedAt, lane: s.lane ?? 0, followUp: review?.review === 'follow-up', pending: review?.followUp ?? null };
+    const at = atOf(s.sessionId) ?? s.startedAt;
+    // When it entered its state, pinned (`enteredGroup`): the chips keep the panel's order while the jobs change.
+    const since = entries ? enteredGroup(entries, s.sessionId, state, at) : undefined;
+    return { id: s.sessionId, title: s.title, project: nameOf(s.projectRoot), root: s.projectRoot, status, state, at, startedAt: s.startedAt, ...(since !== undefined ? { since } : {}), lane: s.lane ?? 0, followUp: review?.review === 'follow-up', pending: review?.followUp ?? null };
   });
 }
 
