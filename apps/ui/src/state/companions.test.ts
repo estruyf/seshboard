@@ -33,8 +33,8 @@ describe('companions in the UI', () => {
       { id: 'c1', name: 'Nova', sessionId: 'own-1' },
       { id: 'c2', name: 'Atlas', sessionId: 'own-2' },
     ];
-    expect(companionOptions(companions, 'n', 's-1')).toEqual([{ id: 'c1', name: 'Nova' }]);
-    expect(companionOptions(companions, '', 'own-1')).toEqual([{ id: 'c2', name: 'Atlas' }]);
+    expect(companionOptions(companions, 'n', 's-1')).toEqual([{ key: 'here:c1', id: 'c1', name: 'Nova', mention: '@Nova', computer: null, look: null, offline: false, unavailable: null, twin: false }]);
+    expect(companionOptions(companions, '', 'own-1').map((o) => o.name)).toEqual(['Atlas']);
     expect(companionAddressIn('@nova check the build', companions, 's-1')).toMatchObject({ companion: { id: 'c1' }, text: 'check the build' });
     expect(companionAddressIn('@Nova, look:\nthe log', companions, 's-1')?.text).toBe('look:\nthe log');
     expect(companionAddressIn('@Nova', companions, 's-1')).toBeNull();
@@ -43,13 +43,59 @@ describe('companions in the UI', () => {
     expect(companionAddressIn('@Nova hi', companions, 'own-1')).toBeNull();
   });
 
+  describe('companions on other computers in the @ list', () => {
+    const look = (name: string) => ({ name, appearance: 'face' as const, body: 'blob' as const, color: 'violet' as const });
+    const remote = (name: string, computerName: string, extra: { offline?: boolean; rowId?: string | null } = {}) => ({ key: `${computerName}:${name}`, id: `r-${name}`, name, computerId: computerName, computerName, offline: extra.offline ?? false, rowId: extra.rowId === undefined ? `row-${name}` : extra.rowId, look: look(name) });
+    const local = [{ id: 'c1', name: 'Nova', sessionId: 'own-1' }];
+    const innie = remote('Innie', 'involv-elio');
+    const otherNova = remote('Nova', 'involv-elio');
+    const sleepy = remote('Juno', 'winbox', { offline: true });
+    const noChat = remote('Vega', 'involv-elio', { rowId: null });
+
+    it('lists them after this computer’s, each with its computer and its own mention', () => {
+      const options = companionOptions(local, '', 's-1', [innie, sleepy, noChat]);
+      expect(options.map((o) => o.mention)).toEqual(['@Nova', '@Innie@involv-elio', '@Juno@winbox', '@Vega@involv-elio']);
+      expect(options[1]).toMatchObject({ computer: { id: 'involv-elio', name: 'involv-elio' }, offline: false, unavailable: null, look: look('Innie') });
+    });
+
+    it('shows an offline computer’s companion, and one without a chat, as not to be picked, saying why', () => {
+      const [juno, vega] = companionOptions(local, '', 's-1', [sleepy, noChat]).slice(1);
+      expect(juno).toMatchObject({ offline: true, unavailable: 'winbox is offline. Send it when it’s back.' });
+      expect(vega).toMatchObject({ offline: false, unavailable: 'No chat yet. Open it on involv-elio first.' });
+    });
+
+    it('marks twins, even when only one matches what was typed so far', () => {
+      const both = companionOptions(local, 'no', 's-1', [otherNova]);
+      expect(both.map((o) => [o.mention, o.twin])).toEqual([
+        ['@Nova', true],
+        ['@Nova@involv-elio', true],
+      ]);
+      expect(companionOptions(local, '', 's-1', [innie]).every((o) => !o.twin)).toBe(true);
+    });
+
+    it('finds them by their computer’s name too', () => {
+      expect(companionOptions(local, 'invol', 's-1', [innie, sleepy]).map((o) => o.name)).toEqual(['Innie']);
+    });
+
+    it('reads a message to one, and keeps @Nova for the one here', () => {
+      expect(companionAddressIn('@Nova@involv-elio check the build', local, 's-1', [otherNova])).toMatchObject({ companion: { key: 'involv-elio:Nova', computer: { name: 'involv-elio' } }, text: 'check the build' });
+      expect(companionAddressIn('@Nova check the build', local, 's-1', [otherNova])?.companion.key).toBe('here:c1');
+      expect(companionAddressIn('@innie go', local, 's-1', [innie])?.companion.mention).toBe('@Innie@involv-elio');
+      // An offline one is still read, so sending can say why it can't go.
+      expect(companionAddressIn('@Juno@winbox go', local, 's-1', [sleepy])?.companion).toMatchObject({ offline: true, unavailable: expect.stringContaining('offline') });
+      // In Nova's own chat, @Nova is not an address, not even for another computer's Nova.
+      expect(companionAddressIn('@Nova hi', local, 'own-1', [otherNova])).toBeNull();
+      expect(companionAddressIn('@Nova@involv-elio hi', local, 'own-1', [otherNova])?.companion.computer?.name).toBe('involv-elio');
+    });
+  });
+
   it('makes its Activity: what it started and how each does, and the questions waiting', () => {
     const nova = {
       sessionId: 'own',
       started: [
-        { sessionId: 'w1', title: 'Fix', projectRoot: '/a', startedAt: 1, kind: 'worker' as const },
-        { sessionId: 'w2', title: 'Docs', projectRoot: '/a', startedAt: 3, kind: 'worker' as const },
-        { sessionId: 'o1', title: 'Big job', projectRoot: '/b', startedAt: 2, kind: 'orchestrator' as const },
+        { sessionId: 'w1', title: 'Fix', projectRoot: '/a', startedAt: 1, kind: 'worker' as const, lane: 0 },
+        { sessionId: 'w2', title: 'Docs', projectRoot: '/a', startedAt: 3, kind: 'worker' as const, lane: 0 },
+        { sessionId: 'o1', title: 'Big job', projectRoot: '/b', startedAt: 2, kind: 'orchestrator' as const, lane: 0 },
       ],
     };
     const status = new Map([['w1', 'running'], ['w2', 'needs-you'], ['o1', 'error']] as const);
@@ -67,7 +113,7 @@ describe('companions in the UI', () => {
     expect(companionNameError('@nova', [])).toContain('no @');
     expect(companionProjectsLine(null, (r) => r)).toBe('All projects');
     expect(companionProjectsLine(['/a/x', '/a/y'], (r) => r.split('/').pop()!)).toBe('x, y');
-    const nova = { id: 'c1', name: 'Nova', started: [{ sessionId: 's1', title: 'Fix', projectRoot: '/a/x', startedAt: 1, kind: 'worker' as const }] };
+    const nova = { id: 'c1', name: 'Nova', started: [{ sessionId: 's1', title: 'Fix', projectRoot: '/a/x', startedAt: 1, kind: 'worker' as const, lane: 0 }] };
     expect(startedBy([nova], 's1')?.name).toBe('Nova');
     expect(startedBy([nova], 's2')).toBeNull();
   });

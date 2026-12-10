@@ -52,7 +52,7 @@ import { openActivity } from '../../state/activityStore.ts';
 import { openToSchedule } from '../../state/schedulesStore.ts';
 import { useSidebar } from '../../state/sidebarStore.ts';
 import { openTerminal, restartTerminal, useTerminals } from '../../state/terminalsStore.ts';
-import { ownerSession } from '../terminal/appTerminal.ts';
+import { APP_TERMINAL, ownerSession } from '../terminal/appTerminal.ts';
 import { useThemes } from '../../state/themeStore.ts';
 import { useWhy } from '../../state/whyStore.ts';
 import { useComposerTargets } from '../../state/composerTargets.ts';
@@ -264,7 +264,9 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
     linkSession: () => usePaletteBus.getState().showDialog({ kind: 'link-session', sessionId }),
     checkTranscript: () => usePaletteBus.getState().showDialog({ kind: 'transcript-diagnosis', sessionId, title: session?.title ?? null }),
     toggleTerminal: () => owner && toggleTerminalPanel(owner),
-    newTerminalTab: () => owner && call('open a terminal', (c) => openTerminal(c, owner, ctx.terminal.cwd, 'shell')),
+    // A session's terminal with no folder yet (a companion's chat that asks for a project): the panel opens and asks.
+    newTerminalTab: () =>
+      owner && (ctx.terminal.cwd === null && owner !== APP_TERMINAL ? useTerminals.getState().togglePanel(owner, true) : call('open a terminal', (c) => openTerminal(c, owner, ctx.terminal.cwd, 'shell'))),
     toggleChanges: () => {
       const id = useSessions.getState().selectedId;
       if (id) toggleChangesPanel(id, isAskOpen(id) || isAgentsOpen(id) || isCommandsOpen(id));

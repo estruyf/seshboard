@@ -1,4 +1,4 @@
-import { CalendarClock, Clock, FolderCog, Globe, House, LayoutDashboard, MessageSquare, Monitor, Plus, Settings, Target, Zap, ZapOff } from 'lucide-react';
+import { CalendarClock, Clock, FolderCog, Globe, House, LayoutDashboard, ListFilter, MessageSquare, Monitor, Plus, Settings, Target, Zap, ZapOff } from 'lucide-react';
 import type { NavRailItem, NavRailSlot } from '@seshboard/protocol/bridge';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { ariaKeysFor, formatKeys, keysFor, matches, type ShortcutId } from '../../lib/shortcuts.ts';
@@ -30,6 +30,8 @@ import { Menu, type MenuEntry } from '../Menu.tsx';
 import { useQueueDrag } from '../queue/useQueueDrag.ts';
 import { ConnectedDevices, useRemoteFooterShown } from '../remote/ConnectedDevices.tsx';
 import { ComputersStrip } from '../computers/ComputersStrip.tsx';
+import { computerFilterSummary } from '../computers/computerFilter.ts';
+import { useComputerFilter } from '../../state/useComputerFilter.ts';
 import { Popover } from '../ui/Popover.tsx';
 import { FOCUS_RAIL_TEXT } from '../focus/FocusCounter.tsx';
 import { Badged } from '../ui/Badged.tsx';
@@ -148,6 +150,9 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
   const remoteStatus = useRemote((s) => s.status);
   const remoteOn = remoteFooter(remoteStatus, true) !== 'hidden' && remoteFooter(remoteStatus, true) !== 'problem';
   const remoteFooterShown = useRemoteFooterShown();
+  // The sidebar hides a computer's sessions: a mark on the item, so it shows with the popover closed.
+  const computerFilter = useComputerFilter().state;
+  const filterLine = computerFilter.active ? computerFilterSummary(computerFilter) : null;
   const computerCount = useComputers((s) => s.status?.computers.length ?? 0);
   // Your canvases (#384): the Canvases item shows once one of them is on.
   const { canvases: myCanvases } = useMyCanvases();
@@ -277,9 +282,9 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
     browser: { label: 'Browser', shortcut: 'browser.view', current: behind === 'browser', data: { 'data-nav': 'browser' }, onClick: () => select('browser') },
     projects: { label: 'Projects', current: behind === 'projects' || behind === 'project', data: { 'data-open-projects': true }, onClick: () => select('projects') },
     computers: {
-      label: remoteOn ? 'Computers, Remote on' : 'Computers',
-      tip: remoteOn ? 'Computers · Remote on' : 'Computers',
-      data: { 'data-nav': 'computers', 'data-nav-computers': true },
+      label: [remoteOn ? 'Computers, Remote on' : 'Computers', filterLine].filter(Boolean).join(', '),
+      tip: [remoteOn ? 'Computers · Remote on' : 'Computers', filterLine].filter(Boolean).join(' · '),
+      data: { 'data-nav': 'computers', 'data-nav-computers': true, 'data-nav-computers-filtered': computerFilter.active },
       onClick: () => (computers.open ? computers.close() : computers.show(document.querySelector<HTMLElement>('[data-nav-rail] [data-nav-computers]')!, false)),
     },
     running: {
@@ -382,6 +387,12 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
         {look.badge ? <Badged icon={ICONS[id as NavRailItem]} count={look.badge.count} tone={look.badge.tone} ring="chrome" minimal={minimal} data={look.badge.data} /> : (look.icon ?? (id === 'settings' ? <Settings size={17} aria-hidden /> : ICONS[id]))}
         {/* Remote on: a green dot (Minimal mode's dots are in the text colour). */}
         {id === 'computers' && remoteOn && <span aria-hidden className={`pointer-events-none absolute top-1.5 right-1.5 rounded-full ring-2 ring-chrome ${minimal ? 'size-1.5 bg-text' : 'size-2 bg-ok'}`} data-nav-remote-on />}
+        {/* The list is filtered: the View button's filter glyph on a chip in the rail's colour, at the opposite corner. */}
+        {id === 'computers' && computerFilter.active && (
+          <span aria-hidden className="pointer-events-none absolute right-1 bottom-1 flex size-3 items-center justify-center rounded-full bg-chrome text-text" data-nav-computers-filter>
+            <ListFilter size={9} strokeWidth={2.5} />
+          </span>
+        )}
       </button>
     );
   };

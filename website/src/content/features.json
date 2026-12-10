@@ -2207,6 +2207,11 @@
       "page": "new-session/form"
     },
     {
+      "id": "feature:quick-start-companions",
+      "name": "Quick start: Companions after Actions, with each one's face, reach and state, a paired computer's marked \"on <computer>\" and dimmed while offline; needs you first, then working, then the most recently used; typing finds them by name; picking one opens its view, or its chat on the other computer",
+      "page": "new-session/form"
+    },
+    {
       "id": "feature:quick-start-finder",
       "name": "Quick start: pressed over Finder (macOS), Actions starts with Open Finder folder, which opens New session in the folder Finder shows (a single selected folder wins), as seshboard . does in a terminal",
       "page": "new-session/form"
@@ -2328,7 +2333,7 @@
     },
     {
       "id": "feature:computers-filter",
-      "name": "Computers strip and Show sessions from: filter the sidebar by computer",
+      "name": "Computers list in the rail's Computers menu and Show sessions from: filter the sidebar by computer, Mine or All per computer, Show all",
       "page": "other-computers"
     },
     {
@@ -3344,6 +3349,11 @@
     {
       "id": "feature:deep-link-new-session",
       "name": "seshboard://new-session",
+      "page": "links"
+    },
+    {
+      "id": "feature:deep-link-companion",
+      "name": "seshboard://companion: open a companion by name or id, here or on a paired computer (computer=), with a message in its box (message=, never sent)",
       "page": "links"
     },
     {
@@ -4528,7 +4538,7 @@
     },
     {
       "id": "feature:mark-read-after",
-      "name": "Mark as read after a few seconds of looking at a session (Settings › Sessions)",
+      "name": "Mark as read after a few seconds of looking at a session, with its row kept in place until you leave it (Settings › Sessions)",
       "page": "settings/sessions"
     },
     {
@@ -6123,7 +6133,7 @@
     },
     {
       "id": "feature:companion-view",
-      "name": "A companion's view: click a companion pinned to the rail (or Open in its menu) for its own space: its face, state and reach in the panel with Chat with it, Needs you, Running and Done today, its chat in the main area with its Activity folded to one line, its questions as cards in the chat with Allow and Not now that fold to one line once answered, and its sessions opened inside the view with a breadcrumb back; the rail keeps its counts, a chip in the title bar lists what waits outside the view, notifications from outside its world are held (everything but questions by default, everything, or nothing) and sum up in one notification when you leave with Esc, Leave or Sessions on the rail",
+      "name": "A companion's view: click a companion pinned to the rail (or Open in its menu) for its own space: its face, state and reach at the top of the panel (a click opens its chat), Needs you, Running and Done today, its chat in the main area with its Activity folded to one line and the rail of tools beside it (Terminal and Files open in one of its projects, asking which first when it reaches several, with a switcher in their header; Files also offers its Notes; its projects' canvases are there too, each running on its own project for you and the companion), its questions as cards in the chat with Allow and Not now that fold to one line once answered, and its sessions opened inside the view with a breadcrumb back; the rail keeps its counts, a chip in the title bar lists what waits outside the view, notifications from outside its world are held (everything but questions by default, everything, or nothing) and sum up in one notification when you leave with Esc, Leave or Sessions on the rail; its overview shows each job as one card where it started, in its own lane colour, that updates in place with NEW, a one-line echo at the bottom and a Since you looked chip when it reports back, while the job's reports and your replies about it live in its thread, which opens beside the overview (or in its place in a narrow window, and full screen on the phone) from a card, an echo, a chip, a panel row or the job filter, with Reply about the job, Also post in the overview (on the phone too), Esc and back and forward; what you have seen is the same in every window and on the phone; inside the view a finished job makes no sound",
       "page": "sessions/orchestrator"
     },
     {
@@ -6139,6 +6149,11 @@
     {
       "id": "feature:companion-address",
       "name": "@Nova at the start of a message in any session sends it to that companion, with the session linked for it to read; the @ list offers your companions",
+      "page": "sessions/orchestrator"
+    },
+    {
+      "id": "feature:companion-address-remote",
+      "name": "@Innie@involv-elio in a session sends your message to a companion on another paired computer, in its chat there, with the session's brief; the @ list shows other computers' companions after yours, with their face and \"on involv-elio\", an offline computer's dimmed; two of the same name insert different mentions; your question shows under \"To Innie on involv-elio\" with Open Innie's chat, and its answer comes back under it; a setting that blocks it says which, on which computer",
       "page": "sessions/orchestrator"
     },
     {
@@ -6158,7 +6173,7 @@
     },
     {
       "id": "feature:companion-replies",
-      "name": "Reply to one message in a companion's chat: Reply on a message or a session update (or ⌥↑ ⌥↓ to highlight one, then R; swipe right on the phone) puts a strip with its quote and job on the message box; your reply carries the quote, which jumps back to the message and flashes it, and the companion's answer quotes you with the same job; on a session update To the session sends your words straight to that session instead, with a row in the chat and no companion turn; a job filter under its Activity card filters the chat to one job without scrolling sideways: All and chips for live jobs (waiting for you, then working) on at most two lines, +N for the rest, Jobs ▾ (⌥⌘J) to find any job by title or project, and a done job picked there as a chip with ×; on your phone too",
+      "name": "Reply to one message in a companion's chat: Reply on a message or a session update (or ⌥↑ ⌥↓ to highlight one, then R; swipe right on the phone) puts a strip with its quote and job on the message box; your reply carries the quote, which jumps back to the message and flashes it, and the companion's answer quotes you with the same job; on a session update To the session sends your words straight to that session instead, with a row in the chat and no companion turn; a job filter just above the message box filters the chat to one job without scrolling sideways: All and chips for live jobs (waiting for you, then working) on at most two lines, +N for the rest, Jobs ▾ (⌥⌘J) to find any job by title or project, and a done job picked there as a chip with ×; on your phone too",
       "page": "sessions/orchestrator"
     },
     {
@@ -6352,6 +6367,16 @@
       "page": "sessions/rail"
     },
     {
+      "id": "feature:canvas-compose-companion",
+      "name": "Your canvases work with companions: Configure in a canvas's header picks its projects and companions (settings.json); their chats join the picker of the message box beside it, and the canvas hands them work (host.companions, host.compose with target companion), never sent",
+      "page": "sessions/rail"
+    },
+    {
+      "id": "feature:canvas-promote",
+      "name": "Promote to my canvases: a project's canvas, from its ⋯ menu or its right-click menu on the rail, copied to your canvases with a settings.json that keeps it on that project",
+      "page": "sessions/rail"
+    },
+    {
       "id": "feature:canvas-open-url",
       "name": "A canvas opens a web page in Seshboard's browser (host.openUrl): the Browser panel of the session beside it, or the Browser view when it is open on the activity bar",
       "page": "sessions/rail"
@@ -6513,7 +6538,7 @@
     },
     {
       "id": "feature:companion-reach",
-      "name": "A companion's Reach in New companion and Settings › Companions: Its projects (the default) or Anywhere on this computer, with a warning; Anywhere lets its file tools and shell use any folder within its rules, its sessions and automation any Seshboard project, and shows as Anywhere in its header",
+      "name": "A companion's Reach in New companion and Settings › Companions: Its projects (the default), Its projects and these folders (a list you add to with a folder picker, or from Always allow on its card), or Anywhere on this computer, with a warning; Anywhere lets its file tools and shell use any folder within its rules, its sessions and automation any Seshboard project, and shows as Anywhere in its header",
       "page": "settings"
     }
   ]

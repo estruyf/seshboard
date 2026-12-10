@@ -16,6 +16,8 @@ export const MAX_COMPANION_NAME = 24;
 export const MAX_COMPANION_INSTRUCTIONS = 16_000;
 /** The most a companion's persona (who it is, in a few lines) may hold. */
 export const MAX_COMPANION_PERSONA = 2_000;
+/** The most folders a companion reaches besides its projects (its reach `folders`). */
+export const MAX_COMPANION_FOLDERS = 50;
 /** Names New companion suggests, in order: the first one not taken. */
 export const COMPANION_NAME_SUGGESTIONS = ['Nova', 'Atlas', 'Juno', 'Orion', 'Iris', 'Vega', 'Lyra', 'Milo', 'Rhea', 'Sol'] as const;
 /** The folder in Seshboard's home folder (`seshboardHome()`) that holds one folder per companion. */
@@ -25,10 +27,12 @@ export const COMPANION_NOTES_FILE = 'notes.md';
 
 /**
  * How far a companion's own session reaches: `projects` (the default) keeps its file tools and shell in its projects
- * and its own folder, and its Seshboard tools in its projects; `anywhere` lets its file tools and shell use any folder
- * on this computer (its rules still decide), and its Seshboard tools any Seshboard project, never a folder that is none.
+ * and its own folder, and its Seshboard tools in its projects; `folders` adds the folders you chose (`folders` on the
+ * companion) to what its file tools and shell reach, never to what its Seshboard tools take; `anywhere` lets its file
+ * tools and shell use any folder on this computer (its rules still decide), and its Seshboard tools any Seshboard
+ * project, never a folder that is none.
  */
-export const COMPANION_REACHES = ['projects', 'anywhere'] as const;
+export const COMPANION_REACHES = ['projects', 'folders', 'anywhere'] as const;
 export type CompanionReach = (typeof COMPANION_REACHES)[number];
 export const isCompanionReach = (value: unknown): value is CompanionReach => (COMPANION_REACHES as readonly unknown[]).includes(value);
 
@@ -40,6 +44,8 @@ export interface CompanionStarted {
   startedAt: number;
   /** A session it started, or an orchestrator it started. */
   kind: 'worker' | 'orchestrator';
+  /** Its lane colour (`JOB_LANES`): given when it started, the same after a restart and on the phone. */
+  lane: number;
 }
 
 /** A companion, as the windows show it. */
@@ -48,8 +54,10 @@ export interface NamedCompanion {
   name: string;
   /** The projects it reaches, by folder; null for all of them. */
   projects: string[] | null;
-  /** Its projects only (the default), or anywhere on this computer (`CompanionReach`). */
+  /** Its projects only (the default), its projects and `folders`, or anywhere on this computer (`CompanionReach`). */
   reach: CompanionReach;
+  /** The folders it reaches besides its projects when its reach is `folders` (kept, unused, under the other reaches). */
+  folders: string[];
   /** The profile its own session runs with; null for the default. */
   profileId: string | null;
   model: string | null;
@@ -96,8 +104,10 @@ export interface NamedCompanion {
 export interface CompanionDraft {
   name: string;
   projects: string[] | null;
-  /** Its projects only or anywhere on this computer; left out: as it is (Its projects for a new one). */
+  /** Its projects only, its projects and `folders`, or anywhere on this computer; left out: as it is (Its projects for a new one). */
   reach?: CompanionReach;
+  /** The folders its reach `folders` adds; left out: as they are (none for a new one). */
+  folders?: string[];
   profileId: string | null;
   model: string | null;
   effort: string | null;
@@ -153,24 +163,45 @@ export const RELAY_HELP = 'To pass on what the user decided (such as an approval
 export const companionTarget = (name: string): string => `companion:${name}`;
 
 /**
- * A message that starts with a companion's name (`@Nova check the build`): that companion and the rest of the text;
- * null when it names none, or nothing follows the name. Names match without regard to case.
+ * A computer's name as a mention writes it after a companion's (`@Nova@involv-elio`): its spaces, commas, colons and
+ * `@` become `-`, so the mention stays one word.
  */
-export function parseCompanionAddress<C extends { name: string }>(text: string, companions: readonly C[]): { companion: C; text: string } | null {
-  const match = /^@([^\s,:]+)(?:[\s,:]+)([\s\S]*)$/.exec(text.trimStart());
+export const computerSlug = (name: string): string => name.trim().replace(/[\s,:@]+/g, '-');
+
+/** How a companion is addressed in a session's box: `@Nova` here, `@Nova@involv-elio` on another computer. */
+export const companionMention = (name: string, computer?: string | null): string => (computer ? `@${name}@${computerSlug(computer)}` : `@${name}`);
+
+/**
+ * A message that starts with a companion's name (`@Nova check the build`): that companion and the rest of the text;
+ * null when it names none, or nothing follows the name. Names match without regard to case. A companion on another
+ * computer has `computer` (its name) and is named `@Nova@involv-elio` (`companionMention`). A plain `@Nova` is the one
+ * here; with none here, it is the one other computer's companion of that name, never a guess between two.
+ */
+export function parseCompanionAddress<C extends { name: string; computer?: string | null }>(text: string, companions: readonly C[]): { companion: C; text: string } | null {
+  const match = /^@([^\s,:@]+)(?:@([^\s,:]+))?(?:[\s,:]+)([\s\S]*)$/.exec(text.trimStart());
   if (!match) return null;
-  const companion = companions.find((c) => c.name.toLowerCase() === match[1]!.toLowerCase());
-  const rest = match[2]!.trim();
+  const name = match[1]!.toLowerCase();
+  const where = match[2]?.toLowerCase() ?? null;
+  const named = companions.filter((c) => c.name.toLowerCase() === name);
+  const elsewhere = named.filter((c) => c.computer);
+  const companion = where ? elsewhere.find((c) => computerSlug(c.computer!).toLowerCase() === where) : (named.find((c) => !c.computer) ?? (elsewhere.length === 1 ? elsewhere[0] : undefined));
+  const rest = match[3]!.trim();
   return companion && rest ? { companion, text: rest } : null;
 }
 
 /**
  * What a companion gets when you address it from a session (`@Nova …`): your words, then a note for it on where they
  * came from, then that session as a link it reads. The note is for the companion only: `parseBriefs` takes it off
- * the message you see, where the Linked row already says it.
+ * the message you see, where the Linked row already says it. To a companion on another computer, `elsewhere` names
+ * this computer, and whether that computer's agents may read sessions here (`read_session` with `computer`).
  */
-export function companionMessageFrom(text: string, session: { title: string } | null): string {
-  return session ? `${text.trim()}\n\n(Sent from the session "${session.title.replace(/\s+/g, ' ').trim()}". Its brief is below. To read more of it, use read_session.)` : text.trim();
+export function companionMessageFrom(text: string, session: { title: string; sessionId?: string } | null, elsewhere?: { computer: string; readable: boolean }): string {
+  if (!session) return text.trim();
+  const title = session.title.replace(/\s+/g, ' ').trim();
+  if (!elsewhere) return `${text.trim()}\n\n(Sent from the session "${title}". Its brief is below. To read more of it, use read_session.)`;
+  const computer = elsewhere.computer.replace(/\s+/g, ' ').trim();
+  const more = elsewhere.readable && session.sessionId ? `To read more of it, use read_session with session "${session.sessionId}" and computer "${computer}".` : `Seshboard on ${computer} doesn’t let agents on your computer read its sessions, so the brief is all you have of it.`;
+  return `${text.trim()}\n\n(Sent from the session "${title}" on ${computer}. Its brief is below. ${more})`;
 }
 
 /** The first message a new companion gets, so its session exists and it says hello. */
@@ -181,8 +212,10 @@ export interface CompanionSystemInput {
   name: string;
   projects: ReadonlyArray<{ name: string; root: string }>;
   allProjects: boolean;
-  /** Its projects only (the default), or anywhere on this computer. */
+  /** Its projects only (the default), its projects and `folders`, or anywhere on this computer. */
   reach?: CompanionReach;
+  /** The folders it reaches besides its projects (read only when `reach` is `folders`). */
+  folders?: readonly string[];
   instructions: string;
   notes: string;
   notesPath: string;
@@ -199,17 +232,22 @@ export function companionRoleText(c: Omit<CompanionSystemInput, 'notes'>): strin
   const reach = c.projects.length ? c.projects.map((p) => `- ${p.name} (${p.root})`).join('\n') : '- none yet: the user adds projects in Seshboard';
   const names = c.projects.map((p) => p.name).join(', ');
   const anywhere = c.reach === 'anywhere';
+  // Chosen folders count only under their reach: kept across a switch to another, but not reached then.
+  const folders = c.reach === 'folders' ? (c.folders ?? []) : [];
   const lines = [
     `You are ${c.name}, a companion in Seshboard. You stay across many jobs and work across the user's projects. You coordinate work; you do not do it yourself.`,
     `${anywhere ? 'Your projects' : 'Projects you reach'}${c.allProjects ? ' (all the user added)' : ''}:\n${reach}`,
+    ...(folders.length
+      ? [`Folders you also reach (the user chose them; they are no Seshboard projects):\n${folders.map((f) => `- ${f}`).join('\n')}\n- Your file tools and shell may use these folders as they use your projects, within your rules. Your Seshboard tools (start_session, start_orchestrator, find_sessions, read_session and the automation tools) never take them: for a session in one, the user adds it to Seshboard first.`]
+      : []),
     // Anywhere: the user lifted the folder limit, so the text says what is still a limit (its rules, Seshboard projects
     // for its tools). Picked projects are otherwise a limit, not a hint: the user chose them so it stays out of the
     // others, also when it only reads.
     anywhere
       ? '- The user set your reach to Anywhere on this computer: you may read and change files in any folder and run commands anywhere, within your rules (your shell commands follow your Run shell commands rule, and each may still ask on a card). Your Seshboard tools (start_session, start_orchestrator, find_sessions, read_session and the automation tools) take any project in Seshboard, not only yours: list_projects names them all. They never take a folder that is not a Seshboard project: if work needs one, the user adds it to Seshboard first. Your projects above are the ones you look after first.'
       : c.allProjects
-      ? '- Work only in these projects. Do not offer work in folders or repositories that are not in this list.'
-      : `- Work only in ${c.projects.length === 1 ? 'this project' : 'these projects'}${names ? ` (${names})` : ''}: the user picked ${c.projects.length === 1 ? 'it' : 'them'} for you. Do not read, list, search or run commands in other folders or repositories, not even read-only ones such as git or gh, and do not offer work outside ${c.projects.length === 1 ? 'it' : 'them'}. If a question needs another project, say it is outside your projects: the user adds it in Settings › Companions.`,
+      ? `- Work only in these projects${folders.length ? ' and the folders above' : ''}. Do not offer work in folders or repositories that are not in ${folders.length ? 'these lists' : 'this list'}.${folders.length ? ' When a tool reaches another folder, its card can offer the user to always allow that folder.' : ''}`
+      : `- Work only in ${c.projects.length === 1 ? 'this project' : 'these projects'}${names ? ` (${names})` : ''}${folders.length ? ' and the folders above' : ''}: the user picked ${c.projects.length === 1 && !folders.length ? 'it' : 'them'} for you. Do not read, list, search or run commands in other folders or repositories, not even read-only ones such as git or gh, and do not offer work outside ${c.projects.length === 1 && !folders.length ? 'it' : 'them'}. If a question needs another project, say it is outside your projects: the user adds it in Settings › Companions.`,
     anywhere
       ? '- Your own folder is not a project. For work in a project, start a session with the start_session tool, in the right project: the user allows each start on a card. Read files anywhere to plan or to answer; change files or run commands that change something yourself only when the user asks you to.'
       : '- Your own folder is not a project. Read files in a project to plan or to answer, but do not edit files or run commands that change anything: start a session for that, with the start_session tool, in the right project. The user allows each start on a card.',
@@ -660,6 +698,11 @@ export interface CompanionAsk {
   error: string | null;
   /** When it was answered, failed or stopped. */
   doneAt: number | null;
+  /**
+   * The companion is on another computer (`@Nova@involv-elio`): that computer, by its id and name. `companionId` is then
+   * the companion's id there. Left out (or null) for one here.
+   */
+  computer?: { id: string; name: string } | null;
 }
 
 /**

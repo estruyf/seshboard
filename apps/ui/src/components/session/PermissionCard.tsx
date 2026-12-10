@@ -15,6 +15,8 @@ import { Notice } from '../ui/Notice.tsx';
 import { CheckMark } from '../ui/Checkbox.tsx';
 import { RadioGroup } from '../ui/Radio.tsx';
 import { toolSummary } from '../transcript/toolSummary.ts';
+import { tildify } from '../../lib/format.ts';
+import { useHomeFolder } from '../../state/homeStore.ts';
 import { cardKeyAction, OVERLAY_SELECTOR, waitingLabel, type CardKind, type KeyTarget } from './permissionKeys.ts';
 import { nextOpenQuestion, toggleAnswer } from './questionFlow.ts';
 import { EMPTY_QUESTION_DRAFT, usePermissionDrafts } from '../../state/permissionDraftsStore.ts';
@@ -23,6 +25,9 @@ import { EMPTY_QUESTION_DRAFT, usePermissionDrafts } from '../../state/permissio
 type Respond = (decision: PermissionDecision) => Promise<boolean>;
 
 const DECLINED = 'The user declined this action.';
+
+/** A card's body: one column no wider than the card, so a long word or value wraps instead of widening it past a narrow pane. */
+const CARD_GRID = 'grid grid-cols-[minmax(0,1fr)] gap-2.5';
 
 /**
  * How a card looks where it shows: above the message box (the default), or inline in a companion's chat (#424), where
@@ -174,10 +179,10 @@ function Header({ icon, title, titleId, createdAt, sub, request }: { icon: React
         {icon}
       </span>
       <div className="min-w-0 flex-1">
-        <h2 id={titleId} className="truncate text-body font-semibold">
+        <h2 id={titleId} className="text-body font-semibold [overflow-wrap:anywhere]">
           {title}
         </h2>
-        {sub && <p className="text-meta text-muted">{sub}</p>}
+        {sub && <p className="text-meta text-muted [overflow-wrap:anywhere]">{sub}</p>}
       </div>
       <Waiting since={createdAt} />
       <WhyButton request={request} />
@@ -270,6 +275,7 @@ function ToolPermission({ request, cwd, titleId, cardRef }: CardProps & { cwd: s
   const [feedback, setFeedback] = useFeedbackDraft(request.requestId);
   const allowRef = useFocusIfIdle();
   const inputId = useId();
+  const home = useHomeFolder();
   // Seshboard's own cards say what the call does (a browser click names its element, not its ref).
   const detail = request.detail ?? toolSummary(request.toolName, request.input, cwd).detail;
   const command = request.toolName === 'Bash' ? (request.input as { command?: string }).command : undefined;
@@ -279,7 +285,7 @@ function ToolPermission({ request, cwd, titleId, cardRef }: CardProps & { cwd: s
   // Inline, the card's own context line says what the description and the reason say.
   const inline = useContext(CardLookContext).inline;
   return (
-    <div className="grid gap-2.5">
+    <div className={CARD_GRID}>
       <Header
         request={request}
         icon={command !== undefined ? <SquareTerminal size={15} /> : <ShieldQuestion size={15} />}
@@ -289,7 +295,7 @@ function ToolPermission({ request, cwd, titleId, cardRef }: CardProps & { cwd: s
         sub={request.agentId ? 'From a subagent' : null}
       />
       {command ? (
-        <pre className="max-h-40 overflow-auto rounded-lg border border-border bg-bg px-3 py-2 font-mono text-ui whitespace-pre-wrap select-text">{command}</pre>
+        <pre className="max-h-40 overflow-auto rounded-lg border border-border bg-bg px-3 py-2 font-mono text-ui whitespace-pre-wrap select-text [overflow-wrap:anywhere]">{command}</pre>
       ) : (
         detail && <p className="truncate rounded-lg border border-border bg-bg px-3 py-2 font-mono text-ui text-muted">{detail}</p>
       )}
@@ -299,8 +305,8 @@ function ToolPermission({ request, cwd, titleId, cardRef }: CardProps & { cwd: s
         </Notice>
       )}
       {/* Claude Code often describes a command with the command itself: it shows once, above. */}
-      {!inline && request.description && request.description.trim() !== command?.trim() && <p className="text-ui text-muted">{request.description}</p>}
-      {!(inline && !request.description) && request.decisionReason && <p className="text-meta text-muted">{request.decisionReason}</p>}
+      {!inline && request.description && request.description.trim() !== command?.trim() && <p className="text-ui text-muted [overflow-wrap:anywhere]">{request.description}</p>}
+      {!(inline && !request.description) && request.decisionReason && <p className="text-meta text-muted [overflow-wrap:anywhere]">{request.decisionReason}</p>}
       <button
         type="button"
         onClick={() => setShowInput((v) => !v)}
@@ -311,7 +317,7 @@ function ToolPermission({ request, cwd, titleId, cardRef }: CardProps & { cwd: s
         {showInput ? 'Hide details' : 'Show details'}
       </button>
       {showInput && (
-        <pre id={inputId} className="max-h-56 overflow-auto rounded-lg bg-bg px-3 py-2 font-mono text-meta whitespace-pre-wrap text-muted select-text">
+        <pre id={inputId} className="max-h-56 overflow-auto rounded-lg bg-bg px-3 py-2 font-mono text-meta whitespace-pre-wrap text-muted select-text [overflow-wrap:anywhere]">
           {JSON.stringify(request.input, null, 2)}
         </pre>
       )}
@@ -343,9 +349,21 @@ function ToolPermission({ request, cwd, titleId, cardRef }: CardProps & { cwd: s
             data-permission-always
             data-tooltip={request.alwaysDetail ?? alwaysText(request.alwaysLabel)}
             onClick={() => void respond({ behavior: 'allow', always: true })}
-            className="max-w-80 min-w-0"
+            className="max-w-[min(20rem,100%)] min-w-0"
           >
             <span className="truncate">{alwaysText(request.alwaysLabel)}</span>
+          </Button>
+        )}
+        {request.alwaysFolder && (
+          <Button
+            size="lg"
+            disabled={busy}
+            data-permission-always-folder={request.alwaysFolder}
+            data-tooltip={`Add ${request.alwaysFolder} to its folders, so it reaches it without asking`}
+            onClick={() => void respond({ behavior: 'allow', folder: true })}
+            className="max-w-[min(20rem,100%)] min-w-0"
+          >
+            <span className="truncate">Always allow {tildify(request.alwaysFolder, home)}</span>
           </Button>
         )}
         <DenyButton label="Deny" busy={busy} onClick={deny} />
@@ -399,8 +417,8 @@ export function OptionRow({
         {n <= 9 ? n : '·'}
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block text-body leading-snug">{label}</span>
-        {description && <span className="block text-meta text-muted">{description}</span>}
+        <span className="block text-body leading-snug [overflow-wrap:anywhere]">{label}</span>
+        {description && <span className="block text-meta text-muted [overflow-wrap:anywhere]">{description}</span>}
       </span>
       {multi && <CheckMark checked={checked} className="mt-0.5" />}
     </button>
@@ -473,7 +491,7 @@ function AskUserQuestion({ request, titleId, cardRef }: CardProps) {
 
   return (
     <form
-      className="grid gap-3"
+      className="grid grid-cols-[minmax(0,1fr)] gap-3"
       aria-labelledby={titleId}
       onSubmit={(e) => {
         e.preventDefault();
@@ -504,11 +522,11 @@ function AskUserQuestion({ request, titleId, cardRef }: CardProps) {
           <fieldset
             key={q.question}
             ref={(el) => void (fieldsets.current[qi] = el)}
-            className={`grid gap-1.5 transition-opacity ${several ? `border-l-2 pl-3 ${isCurrent ? 'border-accent-ink' : 'border-border'}` : ''} ${several && answered && !isCurrent ? 'opacity-60 focus-within:opacity-100 hover:opacity-100' : ''}`}
+            className={`grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 transition-opacity ${several ? `border-l-2 pl-3 ${isCurrent ? 'border-accent-ink' : 'border-border'}` : ''} ${several && answered && !isCurrent ? 'opacity-60 focus-within:opacity-100 hover:opacity-100' : ''}`}
             data-question-current={several ? isCurrent : undefined}
             onFocus={() => setStep(qi)}
           >
-            <legend className="mb-1.5 text-body font-medium">
+            <legend className="mb-1.5 max-w-full text-body font-medium [overflow-wrap:anywhere]">
               {several && <span className={`mr-2 text-meta tabular-nums ${isCurrent ? 'font-semibold text-accent-ink' : 'text-muted'}`}>{`${qi + 1} of ${questions.length}`}</span>}
               {q.header && <span className="mr-2 rounded bg-border/70 px-1.5 py-0.5 text-meta text-muted uppercase">{q.header}</span>}
               {q.question}
@@ -578,9 +596,9 @@ function ApprovalPermission({ request, card, titleId, cardRef }: CardProps & { c
   const deny = () => void respond({ behavior: 'deny', message: feedback.trim() || DECLINED });
   useCardShortcuts(cardRef, 'tool', 0, busy || editing, { allow, deny });
   return (
-    <div className="grid gap-2.5" data-approval-card={card.kind}>
+    <div className={CARD_GRID} data-approval-card={card.kind}>
       <Header request={request} icon={<ShieldQuestion size={15} />} title={request.title ?? `${agent} wants to use Seshboard`} titleId={titleId} createdAt={request.createdAt} />
-      {!useContext(CardLookContext).inline && request.description && <p className="text-ui text-muted">{request.description}</p>}
+      {!useContext(CardLookContext).inline && request.description && <p className="text-ui text-muted [overflow-wrap:anywhere]">{request.description}</p>}
       <ApprovalBody card={card} ticked={ticked} onTick={(key, on) => setTicked((t) => ({ ...t, [key]: on }))} />
       {editing && <Notice tone="info">Open in the editor. Save there, or close it to deny.</Notice>}
       <div className="flex flex-wrap items-center gap-1.5">
@@ -623,7 +641,7 @@ function PlanApproval({ request, titleId, cardRef }: CardProps) {
   const keepPlanning = () => void respond({ behavior: 'deny', message: feedback.trim() || DECLINED });
   useCardShortcuts(cardRef, 'plan', 0, busy, { allow: () => void approveWithEdits(), deny: keepPlanning });
   return (
-    <div className="grid gap-2.5">
+    <div className={CARD_GRID}>
       <Header request={request} icon={<ClipboardList size={15} />} title={permissionTitle(request, null, agent)} titleId={titleId} createdAt={request.createdAt} sub={request.agentId ? 'From a subagent' : null} />
       <div className="max-h-[45vh] overflow-y-auto rounded-lg border border-border bg-bg px-3 py-2">
         <Markdown text={plan} />
@@ -659,7 +677,7 @@ export function PermissionCard({ request, cwd }: { request: PermissionRequest; c
       aria-labelledby={titleId}
       // A faint pink tint over the card colour, so the card reads as waiting on you in both themes.
       // The margin keeps the 4px ring inside the scrolling list that holds the cards.
-      className={`rounded-xl ${colour ? `border-[1.5px] ${STATE_BORDER[state]}` : 'border border-warn/55'} bg-[color-mix(in_oklab,var(--color-warn)_5%,var(--color-card))] px-4 py-3 ring-4 ring-warn/10`}
+      className={`min-w-0 rounded-xl ${colour ? `border-[1.5px] ${STATE_BORDER[state]}` : 'border border-warn/55'} bg-[color-mix(in_oklab,var(--color-warn)_5%,var(--color-card))] px-4 py-3 ring-4 ring-warn/10`}
       data-permission-request
       data-permission-session={request.sessionId}
       data-attention={state}

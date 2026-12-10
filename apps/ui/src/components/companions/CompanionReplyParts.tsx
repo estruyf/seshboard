@@ -87,13 +87,13 @@ export function ReplyQuote({ to, companion, onJump, className = '' }: { to: Repl
   const style = companion ? companionColorVars(companion.color) : undefined;
   if (!onJump) {
     return (
-      <span className={look} style={style} data-companion-tint data-reply-quote={to.key}>
+      <span className={look} style={style} data-companion-tint data-reply-quote={to.key ?? undefined}>
         {body}
       </span>
     );
   }
   return (
-    <button type="button" onClick={() => onJump(to.key)} className={`${look} hover:bg-text/10`} style={style} aria-label={`Go to ${theirs ? `${name}'s` : 'your'} message: ${to.excerpt}`} data-companion-tint data-reply-quote={to.key}>
+    <button type="button" onClick={() => to.key !== null && onJump(to.key)} className={`${look} hover:bg-text/10`} style={style} aria-label={`Go to ${theirs ? `${name}'s` : 'your'} message: ${to.excerpt}`} data-companion-tint data-reply-quote={to.key ?? undefined}>
       {body}
     </button>
   );
@@ -103,6 +103,8 @@ export function ReplyQuote({ to, companion, onJump, className = '' }: { to: Repl
 export function ReplyQuoteOf({ reply, sessionId }: { reply: CompanionReply; sessionId: string }) {
   const chat = useContext(CompanionChatContext);
   const companion = chat?.companion ?? null;
+  // A message about a job from its thread quotes nothing: only its job's tag (shown where it was also posted).
+  if (reply.to.key === null) return reply.to.job ? <span className="mb-1.5 flex" data-reply-job-tag={reply.to.job.sessionId}><JobLabel title={reply.to.job.title} /></span> : null;
   return <ReplyQuote to={reply.to} companion={companion} onJump={chat && chat.sessionId === sessionId ? chat.jump : undefined} className="mb-2" />;
 }
 
@@ -207,18 +209,6 @@ export function ReplyStrip({ sessionId, companion }: { sessionId: string; compan
       </div>
       <Button variant="quiet" size="sm" iconOnly icon={<X size={13} />} aria-label="Cancel reply" kbd="escape" onMouseDown={(e) => e.preventDefault()} onClick={() => useCompanionReplies.getState().cancel(sessionId)} className="shrink-0 self-start" data-reply-cancel />
     </div>
-  );
-}
-
-/** Above the first item of a filtered chat: which job it shows, and Show all. */
-export function FilterLine({ title, onShowAll }: { title: string; onShowAll(): void }) {
-  return (
-    <p className="mx-auto max-w-3xl px-6 pt-3 text-meta text-muted" data-reply-filter-line>
-      Showing {title} ·{' '}
-      <button type="button" onClick={onShowAll} className="text-link hover:underline" data-reply-show-all>
-        Show all
-      </button>
-    </p>
   );
 }
 

@@ -21,8 +21,17 @@ export interface ReplyChat {
   answers: ReadonlyMap<string, { replyKey: string; reply: CompanionReply }>;
   titles: ReadonlyMap<string, string>;
   relays: readonly RemoteCompanionRelay[];
+  /** The job whose thread is open full screen (board 14), or null for the overview. */
   filter: string | null;
   onFilter: (job: string | null) => void;
+  /** Every job, with its state and lane. */
+  jobs: readonly import('../lib/companionReplies.ts').PhoneJob[];
+  /** What you have seen of each job here. */
+  seen: Readonly<Record<string, number>>;
+  /** Each job's message count. */
+  counts: ReadonlyMap<string, number>;
+  /** When an item came (its message's time). */
+  timeOf: (key: string) => number | null;
   onReply: (key: string) => void;
 }
 

@@ -6,7 +6,8 @@ import { age } from '../lib/groups.ts';
 import { Sheet } from './Sheet.tsx';
 
 /*
- * The job filter over a companion's chat on the phone (#424), as on the computer: All, chips for the live jobs that fit
+ * The job filter over a companion's chat on the phone (#424), as on the computer: just above the message box, in its
+ * column. All, chips for the live jobs that fit
  * in two lines, "+N" for the rest, and Jobs ▾, a sheet with every job and a search. It never scrolls sideways. A job
  * picked there without a chip (a done one) joins the row as a selected chip with ×.
  */
@@ -27,8 +28,11 @@ function ChipFace({ job }: { job: PhoneJob }) {
   );
 }
 
-/** The row: a tablist labelled "Show messages about" (All, the live chips, "+N", a picked chip with ×), then Jobs ▾. */
-export function PhoneJobRow({ jobs, picked, onPick, onJobs }: { jobs: readonly PhoneJob[]; picked: string | null; onPick: (job: string | null) => void; onJobs: () => void }) {
+/**
+ * The row: a tablist labelled "Show messages about" (All, the live chips, "+N", a picked chip with ×), then Jobs ▾.
+ * `wide`: the message box's wide layout, with its gutters and width, so the row keeps the box's edges.
+ */
+export function PhoneJobRow({ jobs, picked, onPick, onJobs, wide = false }: { jobs: readonly PhoneJob[]; picked: string | null; onPick: (job: string | null) => void; onJobs: () => void; wide?: boolean }) {
   const live = useMemo(() => liveFilterJobs(jobs), [jobs]);
   const [fits, setFits] = useState(live.length);
   const rowRef = useRef<HTMLDivElement>(null);
@@ -80,8 +84,8 @@ export function PhoneJobRow({ jobs, picked, onPick, onJobs }: { jobs: readonly P
   };
   const moreLabel = `${row.more} more live ${row.more === 1 ? 'job' : 'jobs'}`;
   return (
-    <div className="border-b border-border bg-sidebar" data-job-filter>
-      <div className="relative mx-auto flex w-full max-w-3xl items-start gap-2 px-3 py-2 sm:px-6">
+    <div className={`pt-2 ${wide ? 'px-3 sm:px-6' : 'px-3'}`} data-job-filter>
+      <div className={`relative flex w-full items-start gap-2 ${wide ? 'mx-auto max-w-3xl' : ''}`} data-job-filter-column>
         <div ref={rowRef} role="tablist" aria-label="Show messages about" className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 overflow-hidden" data-job-chips>
           <button {...tab(null, 0)} className={`${CHIP} shrink-0 ${look(picked === null)}`}>
             All

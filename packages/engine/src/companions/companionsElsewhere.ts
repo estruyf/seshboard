@@ -1,4 +1,4 @@
-import { agentRefusal, REMOTE_FEATURE_AGENT_COMPANIONS, REMOTE_FEATURE_COMPANION_WORK, type RemoteAgentOrigin, type RemoteAgentPolicy } from '@seshboard/protocol';
+import { AGENT_LEVELS, agentRefusal, REMOTE_FEATURE_AGENT_COMPANIONS, REMOTE_FEATURE_AGENT_MESSAGES, REMOTE_FEATURE_COMPANION_WORK, type AgentLevel, type AgentPolicy, type RemoteAgentOrigin, type RemoteAgentPolicy } from '@seshboard/protocol';
 
 /*
  * Companions on paired computers (#424, section 9): a companion lives on one computer, and agents on the others see it
@@ -134,4 +134,66 @@ export class CompanionsSeen {
     }
     return null;
   }
+}
+
+// --- You, addressing a companion there (`@Innie@involv-elio …` in a session's box) -----------------------------------
+
+/** What `userHandOffRefusal` weighs: the computer, both computers' settings as known here, and the companion there. */
+export interface UserHandOff {
+  computer: Pick<PairedComputerLite, 'name' | 'connected' | 'features'>;
+  /** This computer's name, as the other one knows it. */
+  here: string;
+  /** The companion's name, as you wrote it. */
+  name: string;
+  /** Settings › Remote › Let agents work across computers, on this computer. */
+  agentsOn: boolean;
+  /** What agents here may do on that computer (Settings › Remote › Other computers). */
+  outgoing: Pick<AgentPolicy, 'level'>;
+  /**
+   * What that computer said when asked for its companions: why it would not list them (its own sentence), or the
+   * companion of that name (null: none). Left out before it was asked: only this computer's side is checked then.
+   */
+  listed?: { refused: string } | { companion: Pick<CompanionThere, 'name' | 'sessionId' | 'takesWork'> | null };
+}
+
+/** A sentence that computer wrote for an agent ("The user allows it in …"), as one for you ("Allow it in …"). */
+export function forYou(sentence: string): string {
+  return sentence
+    .replace(/The user (allows|turns|picks|updates|opens)\b/g, (_, verb: string) => ({ allows: 'Allow', turns: 'Turn', picks: 'Pick', updates: 'Update', opens: 'Open' })[verb]!)
+    .replace(/\bthe user\b/g, 'you');
+}
+
+/**
+ * Why your message to a companion on another computer can't go now: one sentence that names the setting to turn on,
+ * and on which computer. Null when it may go (that computer checks its own side again when the message arrives).
+ */
+export function userHandOffRefusal(input: UserHandOff): string | null {
+  const { computer, here, name } = input;
+  const there = computer.name;
+  if (!computer.connected) return `${there} is offline, so ${name} can’t get this now. Send it when ${there} is back.`;
+  const features = computer.features ?? [];
+  if (![REMOTE_FEATURE_AGENT_COMPANIONS, REMOTE_FEATURE_AGENT_MESSAGES, REMOTE_FEATURE_COMPANION_WORK].every((f) => features.includes(f))) return `${there} runs an older Seshboard whose companions can’t take messages from this computer. Update Seshboard on ${there} first.`;
+  if (!input.agentsOn) return 'Agents across computers are off on this computer. Turn on Let agents work across computers in Settings › Remote.';
+  if (rank(input.outgoing.level) < rank('message')) return `This computer doesn’t send messages to ${there}. In Settings › Remote › Other computers, set ${there} to Message.`;
+  const listed = input.listed;
+  if (!listed) return null;
+  if ('refused' in listed) return forYou(listed.refused);
+  const { companion } = listed;
+  if (!companion) return `${there} has no companion called ${name} now.`;
+  if (companion.takesWork === null) return `${there} runs an older Seshboard whose companions can’t take messages from this computer. Update Seshboard on ${there} first.`;
+  if (!companion.takesWork) return `${companion.name} on ${there} doesn’t take work from ${here}. On ${there}, in Settings › Remote › Paired devices, set ${here} to Message and turn on Companions here take work from ${here}.`;
+  if (!companion.sessionId) return `${companion.name} on ${there} has no chat yet. Open it on ${there} first.`;
+  return null;
+}
+
+const rank = (level: AgentLevel) => AGENT_LEVELS.indexOf(level);
+
+/**
+ * Whether that computer's agents may read a session here (`read_session` with `computer`), so the note to its
+ * companion says how: its level for this computer (`out`, from its `agents.policy`) and this computer's for it
+ * (`incoming`) both at Read, in the session's project, with agents across computers on here.
+ */
+export function readsHere(out: AgentLevel | null | undefined, incoming: AgentPolicy | null, agentsOnHere: boolean, projectId: string | null): boolean {
+  if (!out || !incoming || !agentsOnHere) return false;
+  return rank(out) >= rank('read') && agentRefusal(incoming, 'read', projectId, true, '') === null;
 }

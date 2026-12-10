@@ -328,6 +328,11 @@ export const PermissionRequest = z.object({
   alwaysDetail: z.string().optional(),
   /** The card also offers "Allow for this session" (the browser tools' cards): kept in memory until the engine restarts. */
   sessionAllow: z.boolean().optional(),
+  /**
+   * A companion's call that reaches outside its projects and folders: the card also offers "Always allow" this folder,
+   * which adds it to the companion's folders (its reach becomes Its projects and these folders) and allows the call.
+   */
+  alwaysFolder: z.string().optional(),
   /** What the call does, in words, for the line under the title (a browser card's "Click “Sign in”"); the input otherwise. */
   detail: z.string().optional(),
   /** Set when a subagent asked. */
@@ -345,6 +350,8 @@ export const PermissionDecision = z.discriminatedUnion('behavior', [
     always: z.boolean().default(false),
     /** "Allow for this session", on a card that offers it (`sessionAllow`). */
     session: z.boolean().optional(),
+    /** "Always allow" the card's folder (`alwaysFolder`), for a companion. */
+    folder: z.boolean().optional(),
     /** Replaces the tool input, e.g. AskUserQuestion answers or an edited command. */
     updatedInput: z.record(z.string(), z.json()).optional(),
   }),

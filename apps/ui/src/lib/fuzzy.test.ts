@@ -31,9 +31,9 @@ describe('fuzzyScore', () => {
     expect(ranked.slice(1, 3).sort()).toEqual(['ai-intranet', 'e2e-intranet']);
   });
 
-  it('ranks several words found whole above the same letters at more word starts', () => {
+  it('finds words typed with a space as that phrase', () => {
     expect(fuzzyScore('new session', 'New session…')!).toBeGreaterThan(fuzzyScore('new session', 'Go to the next waiting session')!);
-    expect(fuzzyMatch('new session', 'New session…')?.indices).toEqual([0, 1, 2, 4, 5, 6, 7, 8, 9, 10]);
+    expect(fuzzyMatch('new session', 'New session…')!.indices).toEqual([0, 1, 2, 4, 5, 6, 7, 8, 9, 10]);
   });
 
   it('highlights the whole run, at a word start when there is one', () => {

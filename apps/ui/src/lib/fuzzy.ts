@@ -23,6 +23,7 @@ export function fuzzyMatch(query: string, text: string): { score: number; indice
     previous = at;
     from = at + 1;
   }
+  // Words typed with spaces are looked for as that phrase too: "new session" finds "New session…" whole.
   const spaced = query.toLowerCase().trim().replace(/\s+/g, ' ');
   const run = [substringMatch(q, t), spaced === q ? null : substringMatch(spaced, t)].reduce((best, next) => (next && (!best || next.score > best.score) ? next : best), null);
   if (run && run.score > score) {

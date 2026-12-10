@@ -80,3 +80,32 @@ describe('CompanionStore: pinned to the rail', () => {
     expect(store().get('b')?.railPin).toBe(1);
   });
 });
+
+describe('CompanionStore: reach and folders', () => {
+  it('keeps the reach of companions stored before folders, with no folders', () => {
+    const { db, store } = open();
+    // Rows as v94 left them: no folders column value of their own, so the migration's default.
+    db.prepare("INSERT INTO companions (id, name, instructions, created_at, reach) VALUES ('p', 'Nova', '', 1, 'projects'), ('a', 'Atlas', '', 2, 'anywhere')").run();
+    expect(store().list().map((c) => [c.id, c.reach, c.folders])).toEqual([
+      ['p', 'projects', []],
+      ['a', 'anywhere', []],
+    ]);
+  });
+
+  it('stores folders with the reach, keeps them across an edit that leaves them out, and sets them alone', () => {
+    const { store } = open();
+    const companions = store();
+    companions.add('a', { ...fields('Nova'), reach: 'folders', folders: ['/srv/tools'] });
+    expect(store().get('a')).toMatchObject({ reach: 'folders', folders: ['/srv/tools'] });
+    companions.update('a', fields('Nova'));
+    expect(store().get('a')).toMatchObject({ reach: 'folders', folders: ['/srv/tools'] });
+    companions.setReach('a', 'folders', ['/srv/tools', '/home/me/notes']);
+    expect(store().get('a')).toMatchObject({ name: 'Nova', reach: 'folders', folders: ['/srv/tools', '/home/me/notes'] });
+  });
+
+  it('reads folders it can’t parse as none', () => {
+    const { db, store } = open();
+    db.prepare("INSERT INTO companions (id, name, instructions, created_at, reach, folders_json) VALUES ('x', 'Nova', '', 1, 'folders', 'not json'), ('y', 'Atlas', '', 2, 'folders', '[\"/ok\", 3]')").run();
+    expect(store().list().map((c) => c.folders)).toEqual([[], ['/ok']]);
+  });
+});

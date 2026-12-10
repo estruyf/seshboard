@@ -1,4 +1,4 @@
-import { avatarState, BODY_LABELS, isSameOrInside, type CompanionAppearance, type CompanionBody, type CompanionColor, type CompanionVoice, parseCompanionAddress, type AvatarState, type NamedCompanion, type ProjectInfo } from '@seshboard/protocol/client';
+import { avatarState, BODY_LABELS, companionMention, computerSlug, isSameOrInside, type CompanionAppearance, type CompanionBody, type CompanionColor, type CompanionVoice, parseCompanionAddress, type AvatarState, type NamedCompanion, type ProjectInfo } from '@seshboard/protocol/client';
 import type { RowStatus } from './sidebarRows.ts';
 
 /*
@@ -68,19 +68,76 @@ export function companionRowState(own: RowStatus | undefined, hasSession: boolea
   return { status, line: parts.length ? parts.join(' · ') : 'Idle', unread, needs };
 }
 
-/**
- * The companions the `@` list offers at the start of a session's message box: those whose name starts with what was
- * typed (any case), never the one whose own session this is.
- */
-export function companionOptions<C extends Pick<NamedCompanion, 'id' | 'name' | 'sessionId'>>(companions: readonly C[], query: string, selfSessionId: string): Array<{ id: string; name: string }> {
-  const q = query.toLowerCase();
-  return companions.filter((c) => c.sessionId !== selfSessionId && c.name.toLowerCase().startsWith(q)).map((c) => ({ id: c.id, name: c.name }));
+/** A companion the `@` list offers: one here, or one on another paired computer (#424). */
+export interface CompanionPick {
+  /** Unique across computers: `here:<id>`, or the remote entry's `computerId:companionId`. */
+  key: string;
+  /** Its id on its own computer. */
+  id: string;
+  name: string;
+  /** What goes in the box: `@Nova` here, `@Nova@involv-elio` on another computer (`companionMention`). */
+  mention: string;
+  /** Its computer when it is on another one. */
+  computer: { id: string; name: string } | null;
+  /** How its face looks; null for one here without the fields (tests). */
+  look: { name: string; appearance: CompanionAppearance; body: CompanionBody; color: CompanionColor } | null;
+  /** Its computer is not connected: shown dimmed, and it can't be picked. */
+  offline: boolean;
+  /** Why it can't be picked now (offline, no chat yet); null when it can. */
+  unavailable: string | null;
+  /** Another companion in the list has the same name: its row names where it is ("on this computer"). */
+  twin: boolean;
 }
 
-/** A message from a session's box that goes to a companion (`@Nova …`): which, and the words; null for any other. */
-export function companionAddressIn<C extends Pick<NamedCompanion, 'id' | 'name' | 'sessionId'>>(text: string, companions: readonly C[], selfSessionId: string): { companion: C; text: string } | null {
-  const found = parseCompanionAddress(text, companions);
-  return found && found.companion.sessionId !== selfSessionId ? found : null;
+/** What the `@` list needs of a companion on another computer (`RemoteCompanionEntry`). */
+export type RemotePickSource = { key: string; id: string; name: string; computerId: string; computerName: string; offline: boolean; rowId: string | null; look: { name: string; appearance: CompanionAppearance; body: CompanionBody; color: CompanionColor } };
+type LocalPickSource = Pick<NamedCompanion, 'id' | 'name' | 'sessionId'> & Partial<Pick<NamedCompanion, 'appearance' | 'body' | 'color'>>;
+
+function localPick(c: LocalPickSource): CompanionPick {
+  const look = c.appearance && c.body && c.color ? { name: c.name, appearance: c.appearance, body: c.body, color: c.color } : null;
+  return { key: `here:${c.id}`, id: c.id, name: c.name, mention: companionMention(c.name), computer: null, look, offline: false, unavailable: null, twin: false };
+}
+
+function remotePick(e: RemotePickSource): CompanionPick {
+  const unavailable = e.offline ? `${e.computerName} is offline. Send it when it’s back.` : e.rowId === null ? `No chat yet. Open it on ${e.computerName} first.` : null;
+  return { key: e.key, id: e.id, name: e.name, mention: companionMention(e.name, e.computerName), computer: { id: e.computerId, name: e.computerName }, look: e.look, offline: e.offline, unavailable, twin: false };
+}
+
+/** Marks the picks that share a name with another, so their rows say where each is. */
+function markTwins(picks: CompanionPick[]): CompanionPick[] {
+  const count = new Map<string, number>();
+  for (const p of picks) count.set(p.name.toLowerCase(), (count.get(p.name.toLowerCase()) ?? 0) + 1);
+  return picks.map((p) => ((count.get(p.name.toLowerCase()) ?? 0) > 1 ? { ...p, twin: true } : p));
+}
+
+/**
+ * The companions the `@` list offers at the start of a session's message box: this computer's whose name starts with
+ * what was typed (any case), never the one whose own session this is, then other computers' (by name, or by their
+ * computer's name). Twins (a Nova here and one on involv-elio) are marked, and each inserts its own mention.
+ */
+export function companionOptions(companions: readonly LocalPickSource[], query: string, selfSessionId: string, remote: readonly RemotePickSource[] = []): CompanionPick[] {
+  const q = query.toLowerCase();
+  const local = companions.filter((c) => c.sessionId !== selfSessionId && c.name.toLowerCase().startsWith(q)).map(localPick);
+  const there = remote.filter((e) => e.name.toLowerCase().startsWith(q) || computerSlug(e.computerName).toLowerCase().startsWith(q)).map(remotePick);
+  // Twins are told apart against every companion, not only the ones that match what was typed so far.
+  const all = markTwins([...companions.filter((c) => c.sessionId !== selfSessionId).map(localPick), ...remote.map(remotePick)]);
+  const twins = new Set(all.filter((p) => p.twin).map((p) => p.key));
+  return [...local, ...there].map((p) => (twins.has(p.key) ? { ...p, twin: true } : p));
+}
+
+/**
+ * A message from a session's box that goes to a companion (`@Nova …` here, `@Nova@involv-elio …` on another computer):
+ * which, and the words; null for any other. Never the companion whose own session this is.
+ */
+export function companionAddressIn(text: string, companions: readonly LocalPickSource[], selfSessionId: string, remote: readonly RemotePickSource[] = []): { companion: CompanionPick; text: string } | null {
+  // Its own companion stays among the names, so `@Nova` in Nova's chat is no address, as before, rather than another Nova's.
+  const own = new Set(companions.filter((c) => c.sessionId === selfSessionId).map((c) => `here:${c.id}`));
+  const picks = [...companions.map(localPick), ...remote.map(remotePick)];
+  const found = parseCompanionAddress(
+    text,
+    picks.map((pick) => ({ name: pick.name, computer: pick.computer?.name ?? null, pick })),
+  );
+  return found && !own.has(found.companion.pick.key) ? { companion: found.companion.pick, text: found.text } : null;
 }
 
 /** How a session a companion started is doing, as its Activity says it. */

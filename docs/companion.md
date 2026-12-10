@@ -41,7 +41,7 @@ A companion starts an orchestrator for a large job: Nova sees five related fixes
 |---|---|
 | Name | Given by you. Setup suggests one from a short built-in list (Nova, Atlas, Juno…). Unique per computer, up to 24 characters, no `@` or spaces. Rename in its menu. |
 | Projects | All, or the ones you pick. One project is a valid setup. Two companions may share a project. |
-| Reach | Its projects (the default), or Anywhere on this computer. See [Reach](#reach). |
+| Reach | Its projects (the default), Its projects and these folders, or Anywhere on this computer. See [Reach](#reach). |
 | Profile | The Claude Code or provider profile it runs with. Work and personal stay apart this way. |
 | Model and effort | Its own defaults. Sessions it starts use each project's defaults. |
 | Notes | A Markdown file in `~/.seshboard/companions/<id>/notes.md`. It reads them at each start and updates them after each task. You read and edit them too. |
@@ -103,19 +103,36 @@ The approval card stays the gate. Rules only lower the number of cards.
 
 Where a companion's own chat may work, set per companion in New companion's Where step and in Settings › Companions (`companions.reach`, `CompanionReach`, one `CompanionReachField` for both). Its rules apply either way, and the cross-computer agent policy (`agentPolicy.ts`) is a separate setting that reach doesn't change.
 
-| | Its projects (the default) | Anywhere on this computer |
-|---|---|---|
-| File tools (Read, Edit, Write, Grep, Glob, LS, notebooks) | Only in its projects and its own folder. Any other path is refused (`OUT_OF_SCOPE_REASON`) | Any folder. The chat's permission mode decides |
-| Shell, Run shell commands on Ask or Block | Asks on a card for each command, or refuses it | The same |
-| Shell, Run shell commands on Allow | The chat's mode decides, but a command that reaches outside its projects still asks (`shellReachesOutside`: absolute, `~` or `..` paths, `cd`, `git -C`, `gh` on another repository or across repositories) | The chat's mode decides, wherever the command reaches |
-| Seshboard tools (`start_session`, `start_orchestrator`, `find_sessions`, `read_session`, the automation tools) | Its projects | Any project in Seshboard, its own first. Never a folder that is no project |
-| Its role text | Work only in its projects | Its reach is Anywhere, within its rules. Its tools take any Seshboard project, never another folder |
+| | Its projects (the default) | Its projects and these folders | Anywhere on this computer |
+|---|---|---|---|
+| File tools (Read, Edit, Write, Grep, Glob, LS, notebooks) | Only in its projects and its own folder. Another path asks on a card that offers its folder, or is refused when there is none to offer (`OUT_OF_SCOPE_REASON`) | The same, with its folders counted like projects | Any folder. The chat's permission mode decides |
+| Shell, Run shell commands on Ask or Block | Asks on a card for each command, or refuses it | The same | The same |
+| Shell, Run shell commands on Allow | The chat's mode decides, but a command that reaches outside its projects still asks (`shellReachesOutside`: absolute, `~` or `..` paths, `cd`, `git -C`, `gh` on another repository or across repositories) | The same, with its folders counted like projects, and `gh` on a folder's GitHub repository counted as its own | The chat's mode decides, wherever the command reaches |
+| Seshboard tools (`start_session`, `start_orchestrator`, `find_sessions`, `read_session`, the automation tools) | Its projects | Its projects. A folder is never a project | Any project in Seshboard, its own first. Never a folder that is no project |
+| Its role text | Work only in its projects | Its projects, then "Folders you also reach", which its tools never take | Its reach is Anywhere, within its rules. Its tools take any Seshboard project, never another folder |
+
+#### Its folders
+
+- **Stored** per companion in `companions.folders_json` (v95), each normalised (`normaliseFolder`: resolved, no trailing separator). They stay when you switch to another reach, but count only under Its projects and these folders. The root of a disk, the home folder and any folder above it are refused (`holdsEverything`): that is Anywhere. At most 50.
+- **Checked like projects:** the scope guard gets them as roots, after `..` is resolved. Symlinks are not followed, as for projects: a link inside a folder that points outside is not caught, for either.
+- **`gh`:** a folder that is a git repository counts for its GitHub remotes (`reposOf`, read from its git config as for projects), so `gh -R owner/name` on it doesn't ask.
+- **Edited** in New companion and in Settings › Companions › Reach: Add folder… (a folder picker), × to remove, paths shown with `~`. In Settings, Reach is its own section, after Background look and above Rules, and applies at once (`companions.setReach`), as they do. Anywhere asks first in a dialog. The General fields (name, projects, look, model, persona, instructions) save together: while one differs, a bar with Discard and Save stays at the bottom of the pane.
+
+#### Always allow a folder (on its card)
+
+When one of its calls asks or is refused because a path reaches outside its projects and folders, its card offers **Always allow** that folder (`PermissionRequest.alwaysFolder`, answered with `folder: true`). The click adds the folder (`Companions.allowFolder`), switches Its projects to Its projects and these folders, and lets the call through. Anywhere already reaches every folder, so it never offers one.
+
+- **Which folder** (`offerFolder`): the path's own folder (the file's folder for a file; the nearest folder that exists for a path that doesn't yet), widened to its git repository's root when it is in one, so one click covers the repository. Never a folder that is too broad (`tooBroadFolder`): a disk's root, a folder right under it (`/etc`, `/tmp`, `/Users`), the home folder or above, a folder in the home folder that holds many unrelated things (`~/Documents`, `~/Developer`, `~/Library`…), a system folder like `/usr/local`, or anything in a hidden folder at the top of the home folder (`~/.ssh`, `~/.aws`, `~/.config/gh`), where logins and keys live. When the repository's root is too broad (a home folder kept in git), the folder itself is offered.
+- **File tools:** a refusal shows no card, so outside its folders a file tool's call now asks instead (Allow once, Always allow the folder, Deny) when there is a folder to offer. With none (a key in `~/.ssh`) it is refused as before.
+- **Shell:** only a command that asks *because* it reaches outside (Run shell commands on Allow) offers it, for its first path outside. With the rule on Ask every command asks anyway, so no folder is offered. `gh` on another repository names no folder.
+- **How the card knows:** the scope hook gets the call's id (`tool_use_id`); the host notes the offered folder by that id (`HostManager.scopeGuardOf`) and puts it on the card Claude Code raises next for the same call.
+- **Its chat** reads the new role text before its next message (`systemOutdated`), so it knows the folder from then on.
 
 - **Why not sessions in any folder:** a session needs a project's settings (mode, model, agent, worktree base, instructions) and the rules per project. A folder that is no project has none of these, and nothing in the sidebar would hold the session. A companion that needs one asks you to add the folder to Seshboard. Its own shell and file tools already reach the folder for one-off work.
 - **`list_projects`** names its own projects, then the other Seshboard projects its tools take. Without `project`, a tool picks its only own project, never one of the others.
 - **Its chat restarts** with the new role text when reach changes (`systemOutdated`), as it does when its projects change.
 - **The background look** keeps its own read-only hook (`lookAllows`): reach doesn't change what a look may do.
-- **Shown** as an Anywhere badge on its card in Settings, ", Anywhere" in its view's header and panel, and in the Rules text. Choosing Anywhere shows a warning before you create or save.
+- **Shown** as an Anywhere badge on its card in Settings, ", Anywhere" (or ", 2 folders") in its view's header and panel, and in the Rules text. Choosing Anywhere shows a warning before you create or save.
 
 ### Passing on your approval (`on_behalf_of_user`)
 
@@ -196,7 +213,7 @@ New tables, user data that must survive a cache rebuild (add them to the list in
 
 | Table | What it holds |
 |---|---|
-| `companions` | id, name, profile, model, effort, instructions, background schedule, home session id, created, reach (`projects` or `anywhere`) |
+| `companions` | id, name, profile, model, effort, instructions, background schedule, home session id, created, reach (`projects`, `folders` or `anywhere`), folders (`folders_json`) |
 | `companion_projects` | companion id, project id (none means all) |
 | `companion_sessions` | companion id, session id, kind (worker, orchestrator, its own session), started at |
 | `companion_rules` | companion id, project id, tool, Ask, Allow or Block |

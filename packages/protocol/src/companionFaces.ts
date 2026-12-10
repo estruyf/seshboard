@@ -237,3 +237,54 @@ export function faceSvgContent(body: CompanionBody, state: AvatarState | 'defaul
 export function faceSvg(body: CompanionBody, state: AvatarState | 'default', size: AvatarSize, paint: FacePaint): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="${size}" height="${size}">${faceSvgContent(body, state, size, paint)}</svg>`;
 }
+
+// --- Job lanes -------------------------------------------------------------------------------------------------------
+
+/**
+ * A job's lane colour (#424, board 14): everything about one job a companion started lines up in it (its card's and
+ * echo's stripe, its panel row's bar, its thread's header, its "Since you looked" chip). Kept clear of the state
+ * colours (pink needs you, yellow working, green background, blue unread, red failed): the lane says which job, the
+ * state's dot says how it is doing. Each has a value for light mode and one for dark mode, 3:1 against the app's
+ * surfaces (checked in the tests).
+ */
+export const JOB_LANES = [
+  { label: 'Violet', light: '#7c4dd6', dark: '#a98bf0' },
+  { label: 'Orange', light: '#b94f10', dark: '#ff9450' },
+  { label: 'Steel', light: '#2e6f8e', dark: '#a0e0f0' },
+  { label: 'Olive', light: '#5e6c0c', dark: '#b2c454' },
+  { label: 'Plum', light: '#94358a', dark: '#dc8ad2' },
+  { label: 'Brown', light: '#7a5230', dark: '#c8a07a' },
+  { label: 'Slate', light: '#4f5b75', dark: '#a3b1cc' },
+  { label: 'Maroon', light: '#7d2e46', dark: '#e0a0b0' },
+] as const;
+
+/** A lane's colour for the mode, by its number (wrapping, so a lane from a longer palette still draws). */
+export const laneColor = (lane: number, dark: boolean): string => JOB_LANES[((lane % JOB_LANES.length) + JOB_LANES.length) % JOB_LANES.length]![dark ? 'dark' : 'light'];
+
+/**
+ * The lane a job gets when it starts: the first one no other live job of the companion uses, in palette order. With
+ * every lane taken, the one fewest live jobs use (the first of those).
+ */
+export function firstFreeLane(liveLanes: readonly number[]): number {
+  const counts = JOB_LANES.map(() => 0);
+  for (const lane of liveLanes) if (lane >= 0 && lane < counts.length) counts[lane]!++;
+  const least = Math.min(...counts);
+  return counts.indexOf(least);
+}
+
+/**
+ * Lanes for jobs that have none yet (records from before lanes), oldest first by the same rule as a start: the first
+ * lane no live job uses, counting the lanes just given. `live` says whether a job runs now. Returns the new lanes by
+ * session id; the jobs that have one keep it.
+ */
+export function assignMissingLanes(jobs: ReadonlyArray<{ sessionId: string; lane: number | null }>, live: (sessionId: string) => boolean): Map<string, number> {
+  const given = new Map<string, number>();
+  const liveLanes = jobs.flatMap((j) => (j.lane !== null && live(j.sessionId) ? [j.lane] : []));
+  for (const job of jobs) {
+    if (job.lane !== null) continue;
+    const lane = firstFreeLane(liveLanes);
+    given.set(job.sessionId, lane);
+    if (live(job.sessionId)) liveLanes.push(lane);
+  }
+  return given;
+}
