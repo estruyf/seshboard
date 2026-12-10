@@ -110,6 +110,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Changed
 
+- **Reminders get their own choice on your phone.** In the phone's Settings › Notifications, Reminders (a session's Remind me later coming back) now has its own Away, Always or Off, next to Needs you and Finished. Until you change it, it stays as Finished is, as before.
 - **Edit… on a schedule saves it.** New session now says "Editing schedule" with the schedule's name and when it runs, and Change timing… changes that. Save, or Enter, keeps the prompt, project, profile, model, effort, mode and worktree on the schedule and starts nothing, then says "Schedule saved". Save and run now, in Save's menu, does both. Cancel or Esc leaves without saving.
 - **A companion's header opens its chat.** In a companion's view, the separate Chat with … row is gone again. Click the companion's face and name at the top of its panel to open its chat. It shows as selected while the chat is open, and from one of its sessions it takes you back. The chat's header no longer repeats the companion's face.
 - **A session you read stays where it is.** When a session is marked read while you look at it, its row keeps its place in Waiting for you or To review. It moves to Open once you leave the session, not while you read it.
