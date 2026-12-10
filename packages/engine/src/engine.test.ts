@@ -762,6 +762,30 @@ describe('engine over a MessagePort', () => {
     expect((await client.call('hosts.list', {})).hosts.find((h) => h.sessionId === sessionId)?.keepAwake).toBeUndefined();
   });
 
+  it('fails a scheduled start whose worktree can\'t be made, instead of recording a session that never runs (#390)', async () => {
+    const created: Array<{ cwd?: string }> = [];
+    // git runs with the login shell's PATH: this machine's here.
+    const { client } = connect({ sdk: fakeSdk(created), path: process.env.PATH ?? '' });
+    const repo = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-schedule-git-')));
+    cleanups.push(() => rmSync(repo, { recursive: true, force: true }));
+    await git(repo, ['init', '-q', '-b', 'main']);
+    await git(repo, ['-c', 'user.name=T', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'first']);
+    const save = async (baseRef: string) =>
+      (await client.call('schedules.save', { schedule: { name: `From ${baseRef}`, draft: { cwd: repo, prompt: 'Check the build', workspace: 'worktree', baseRef }, rule: { kind: 'weekdays', time: '08:00' }, missed: 'run', paused: false } })).schedule;
+
+    // A branch that isn't there: Seshboard makes this worktree, git refuses, and the run says so. No session stays behind.
+    const { run } = await client.call('schedules.runNow', { id: (await save('refs/heads/no-such-branch')).id });
+    expect(run).toMatchObject({ result: 'failed', reason: expect.stringMatching(/^Could not make the worktree/) });
+    expect(created).toEqual([]);
+    expect((await client.call('hosts.list', {})).hosts.filter((h) => h.state !== 'closed')).toEqual([]);
+
+    // A branch that is there: started, in its new worktree.
+    const ok = await client.call('schedules.runNow', { id: (await save('refs/heads/main')).id });
+    expect(ok.run).toMatchObject({ result: 'started' });
+    await until(() => created.length === 1);
+    expect(created[0]!.cwd).toContain(join('.claude', 'worktrees'));
+  });
+
   it('saves, lists, runs now, pauses, deletes and restores schedules, and tells every window', async () => {
     const created: Array<{ cwd?: string; model?: string; permissionMode?: string }> = [];
     const { client, dataDir } = connect({ sdk: fakeSdk(created) });
