@@ -48,7 +48,7 @@ export function FitPickers({ choice, disabled }: { choice: FitChoice; disabled?:
           value={profile.profileId}
           disabled={disabled}
           onChange={(profileId) => choice.setOverride({ profileId, model: undefined })}
-          options={profiles.map((p) => ({ value: p.profileId, label: p.name }))}
+          options={profiles.map((p) => ({ value: p.profileId, label: p.name, ...(p.unavailable ? { disabled: true, hint: p.unavailable } : {}) }))}
           dataAttrs={{ 'data-fit-profile': true }}
         />
       )}
@@ -105,7 +105,7 @@ export function FitButton({ run, noProfile, loadingProfiles = false, onRun, hook
           disabled={noProfile || running}
           aria-busy={running || undefined}
           onClick={onRun}
-          data-tooltip={loadingProfiles ? 'Loading…' : noProfile ? 'Fit with AI needs a Claude Code profile' : 'Costs a little: a short helper reads the project'}
+          data-tooltip={loadingProfiles ? 'Loading…' : noProfile ? 'Fit with AI needs a Claude Code or Copilot profile' : 'Costs a little: a short helper reads the project'}
           data-fit-run
         >
           {running ? 'Fitting…' : run.status === 'done' ? 'Fit again' : 'Fit with AI'}

@@ -5913,7 +5913,7 @@
     },
     {
       "id": "feature:triggers-fit-with-ai",
-      "name": "Fit with AI in Duplicate to… and Sync from…: an optional helper (it costs a little) rewrites a trigger's prompt, branch, workflows, labels and pipeline for another project, on the profile and model you pick (default in Settings: Triggers: Fit with AI), with a diff per field to tick before anything is saved",
+      "name": "Fit with AI in Duplicate to… and Sync from…: an optional helper (it costs a little) rewrites a trigger's prompt, branch, workflows, labels and pipeline for another project, on the Claude Code or GitHub Copilot profile and model you pick (default in Settings: Triggers: Fit with AI), with a diff per field to tick before anything is saved",
       "page": "projects/triggers"
     },
     {

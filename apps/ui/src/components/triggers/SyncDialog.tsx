@@ -152,7 +152,7 @@ function SyncDialog({ copy, original, more }: { copy: Trigger; original: Trigger
             <span className="text-ui font-medium text-text">Fit with AI</span>
             <span className="text-meta text-muted">Optional, and it costs a little. A short helper rewrites the original for {name}. You tick what to take.</span>
           </div>
-          {choice.profiles && choice.profiles.length === 0 && <span className="text-meta text-muted">Fit with AI needs a Claude Code profile.</span>}
+          {choice.profiles && choice.profiles.every((p) => p.unavailable) && <span className="text-meta text-muted">Fit with AI needs a Claude Code or Copilot profile.</span>}
           {choice.failed && <span className="text-meta text-muted">Couldn't read the profiles it can run on.</span>}
           <FitPickers choice={choice} disabled={fit.run.status === 'running'} />
           <FitButton run={fit.run} noProfile={!choice.selection.profile} loadingProfiles={!choice.profiles && !choice.failed} onRun={runFit} hook={root} />

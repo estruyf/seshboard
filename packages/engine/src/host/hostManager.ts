@@ -45,7 +45,7 @@ import { describeSuggestions, RECHECK_MESSAGE, recheckAfterModeChange } from './
 import { readCapabilities } from './capabilities.ts';
 import type { ModsEvents, ModsSurface } from './modsSurface.ts';
 import { buildOptions, SessionHost, systemPromptFor, toModelOption, usableFallback, type HostConfig, type StartQuery, type TurnOutcome } from './sessionHost.ts';
-import { ASK_MAX_TURNS, ASK_TIMEOUT_MS, isReadOnlyTool, readUsage, READ_ONLY_REASON, sumByModel, type AskResult, type AskText, type AskUsage } from './sideQuestions.ts';
+import { ASK_MAX_TURNS, ASK_TIMEOUT_MS, isReadOnlyTool, NO_TOOLS_REASON, readUsage, READ_ONLY_REASON, sumByModel, type AskResult, type AskText, type AskUsage } from './sideQuestions.ts';
 import { createMemorySessionSettings, type SessionSettingsStore } from './sessionSettings.ts';
 import { summarise, type StoredUpNext } from './upNextStore.ts';
 import { limitPrefixes, type LimitStop } from '../usageLimit/usageLimit.ts';
@@ -313,9 +313,6 @@ export interface CreateParams {
 }
 
 const NOT_RUNNING_MESSAGE = 'This session is not running in Seshboard';
-/** What a one-question helper (`answerOnce`) is told if it tries a tool: it has none. */
-const NO_TOOLS_REASON = 'No tools are available here. Answer from the prompt alone.';
-
 const DEFAULT_MODELS: ModelOption[] = [
   { value: 'default', displayName: 'Default', description: 'Your Claude Code default', supportsEffort: true },
   { value: 'opus', displayName: 'Opus', description: 'Most capable', supportsEffort: true },

@@ -482,7 +482,10 @@ export const TriggerFitProposal = z.object({
 });
 export type TriggerFitProposal = z.infer<typeof TriggerFitProposal>;
 
-/** A profile Fit with AI can run on: Claude Code's profiles only, which can answer one question without a session. */
+/**
+ * A profile for Fit with AI's picker: Claude Code's, and another provider's whose driver answers one question with no
+ * tools (Copilot's). Another provider's profile is listed with `unavailable`, saying why it can't run it.
+ */
 export const TriggerFitProfile = z.object({
   profileId: z.string(),
   name: z.string(),
@@ -491,6 +494,8 @@ export const TriggerFitProfile = z.object({
   defaultModel: z.string().nullable(),
   /** Models it offers in the picker. */
   models: z.array(z.string()),
+  /** Why Fit with AI can't run on it (a provider that can't turn its tools off); absent where it can. */
+  unavailable: z.string().optional(),
 });
 export type TriggerFitProfile = z.infer<typeof TriggerFitProfile>;
 
