@@ -74,6 +74,15 @@ export const THREAD_SIDE_BY_SIDE = 1000;
 /** Whether a job's thread opens beside the overview (else it takes its place, with a back arrow). */
 export const threadBeside = (areaWidth: number | null): boolean => areaWidth === null || areaWidth >= THREAD_SIDE_BY_SIDE;
 
+/** How much of the session's body what sits beside the chat and the thread takes (the panels the rail opens). */
+export const threadBesideWidth = (widths: readonly number[]): number => Math.round(widths.reduce((sum, w) => sum + Math.max(0, w), 0));
+
+/**
+ * The room for the chat and a job's thread together: the session's body less what sits beside them. The rail of tools
+ * is outside the body, so its own width never counts twice. Null while the body isn't measured yet.
+ */
+export const threadRoomOf = (bodyWidth: number | null, beside: number): number | null => (bodyWidth === null ? null : Math.max(0, bodyWidth - beside));
+
 // --- The overview ---------------------------------------------------------------------------------------------------
 
 /** A job's card, where it started: it stands for every item about the job, which live in its thread. */

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { writeCompanionReply, writeSessionUpdate } from '@seshboard/protocol/client';
 import type { DisplayItem, RenderItem } from '../transcript/displayItems.ts';
-import { chatLayout, overviewRows, reportLine, threadBeside, toolSummary, type OverviewRow } from './companionChatLayout.ts';
+import { chatLayout, overviewRows, reportLine, threadBeside, threadBesideWidth, threadRoomOf, toolSummary, type OverviewRow } from './companionChatLayout.ts';
 import { threadMessage } from './companionReplyState.ts';
 import { parseCompanionReply } from '@seshboard/protocol/client';
 import { jobStarts, jobTags } from './companionJobs.ts';
@@ -105,6 +105,14 @@ describe('a job’s thread', () => {
     expect(threadBeside(1000)).toBe(true);
     expect(threadBeside(999)).toBe(false);
     expect(threadBeside(null)).toBe(true);
+  });
+
+  it('counts a panel the rail of tools opened, and only what sits beside the chat', () => {
+    // A 1280px window, the sidebar open: a body of about 1060px beside the rail, with and without a 420px panel.
+    expect(threadBeside(threadRoomOf(1060, threadBesideWidth([])))).toBe(true);
+    expect(threadBeside(threadRoomOf(1060, threadBesideWidth([420])))).toBe(false);
+    expect(threadRoomOf(null, 420)).toBeNull();
+    expect(threadRoomOf(300, 420)).toBe(0);
   });
 
   it('sends a message about its job, quoting nothing, so the chat tags it with the job', () => {

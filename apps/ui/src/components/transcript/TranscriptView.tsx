@@ -135,7 +135,7 @@ import { useRows } from '../../state/rowsStore.ts';
 import { jobStarts, jobTags } from '../companions/companionJobs.ts';
 import { answerQuotes, chatJobs, filterByJob, jumpTarget, relayItem, replySend, replyStrip, replyTargetOf, stepHighlight, threadMessage } from '../companions/companionReplyState.ts';
 import { CompanionChatContext, CompanionItemFrame, ReplyStrip, type CompanionChatValue } from '../companions/CompanionReplyParts.tsx';
-import { overviewRows } from '../companions/companionChatLayout.ts';
+import { overviewRows, threadBesideWidth, threadRoomOf } from '../companions/companionChatLayout.ts';
 import { CompanionOverviewContext, SinceYouLooked, ThreadPane, threadBeside, type CompanionOverviewValue } from '../companions/CompanionOverview.tsx';
 import { useCompanionThread } from '../../state/companionThreadStore.ts';
 import { baselineCompanionSeen, markJobsSeen, setAlsoPost, useAlsoPost, useCompanionSeen } from '../../state/companionSeenStore.ts';
@@ -2416,7 +2416,27 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const threadWidth = usePreferences((s) => s.prefs.companionThreadWidth);
   const alsoPost = useAlsoPost(chatCompanion?.id ?? null);
   const openThreadJob = threadJob ? (filterJobsById.get(threadJob) ?? null) : null;
-  const threadRoom = bodyWidth === null ? null : bodyWidth - (right.open.length > 0 && !narrowPanel ? panelWidth : 0);
+  // The room for the chat and the thread together: the session's body (the rail of tools is outside it) less what sits
+  // beside them there, such as a panel the rail opened, measured as laid out.
+  const [besideThread, setBesideThread] = useState(0);
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    if (!body || !chatCompanion) return;
+    const observer = new ResizeObserver(() => measure());
+    const parts = () => [...body.children].flatMap((el) => (getComputedStyle(el).display === 'contents' ? [...el.children] : [el])) as HTMLElement[];
+    function measure() {
+      observer.disconnect();
+      observer.observe(body!);
+      const beside = parts().filter((el) => !el.matches('[data-chat-column], [data-companion-thread]'));
+      for (const el of beside) observer.observe(el);
+      setBesideThread(threadBesideWidth(beside.map((el) => el.getBoundingClientRect().width)));
+    }
+    measure();
+    const children = new MutationObserver(measure);
+    children.observe(body, { childList: true, subtree: false });
+    return () => (observer.disconnect(), children.disconnect());
+  }, [chatCompanion]);
+  const threadRoom = threadRoomOf(bodyWidth, besideThread);
   const threadShown = openThreadJob !== null && !terminalMaximized;
   const threadReplaces = threadShown && !threadBeside(threadRoom);
   const threadRows = useMemo(() => chatLayout(threadItems, jobOfRender, true), [threadItems, jobOfRender]);
@@ -2741,7 +2761,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
       <NarrowSheet.Provider value={narrowPanel ? hidePanels : null}>
         {/* An expanded Changes panel takes the whole view; the conversation stays mounted (scroll position, drafts) but hidden. */}
         {/* So does the browser in Full: its page is drawn over the panel's slot, which then takes the conversation's room. */}
-        <div className={`relative min-w-0 flex-1 flex-col ${narrowPanel || (right.tab === 'changes' && !whyRequest && changesExpanded && !terminalMaximized) || (right.tab === 'web' && !whyRequest && browserPreview && web?.full && !terminalMaximized) || (right.tab === 'files' && !whyRequest && showFiles && filesState.full && !terminalMaximized) || (terminalMaximized && terminalDock === 'right') || sharedFullShows || threadReplaces ? 'hidden' : 'flex'}`}>
+        <div data-chat-column className={`relative min-w-0 flex-1 flex-col ${narrowPanel || (right.tab === 'changes' && !whyRequest && changesExpanded && !terminalMaximized) || (right.tab === 'web' && !whyRequest && browserPreview && web?.full && !terminalMaximized) || (right.tab === 'files' && !whyRequest && showFiles && filesState.full && !terminalMaximized) || (terminalMaximized && terminalDock === 'right') || sharedFullShows || threadReplaces ? 'hidden' : 'flex'}`}>
           {findQuery !== null && !terminalMaximized && (
             <FindBar
               query={findQuery}

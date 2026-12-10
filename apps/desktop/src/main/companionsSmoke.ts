@@ -786,6 +786,23 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     await js(win, `${chat}.querySelector('[data-companion-job-echo="${first}"]').click()`);
     if (!(await waitInPage(win, `!!${thread(first)}?.querySelector('[data-session-update="${first}"]') && !${chat}.querySelector('[data-companion-job-echo="${first}"]') && !${chat}.querySelector('[data-since-chip="${first}"]')`, 5_000))) return `the echo did not open its thread with the report, or stayed (${String(await js(win, `JSON.stringify({ thread: !!${thread(first)}, echo: !!${chat}.querySelector('[data-companion-job-echo="${first}"]') })`))})`;
     await deps.shotBoth('companion-thread');
+    // At 1280px: the thread sits beside the overview only with 1000px for both, counting a panel the rail opened.
+    const room = `(() => { const s = ${chat}; const col = s.querySelector('[data-chat-column]'); const t = s.querySelector('[data-companion-thread]'); const body = col.parentElement; const parts = [...body.children].flatMap((el) => (getComputedStyle(el).display === 'contents' ? [...el.children] : [el])); const beside = parts.filter((el) => el !== col && el !== t).reduce((w, el) => w + el.getBoundingClientRect().width, 0); return { mode: t?.dataset.companionThreadMode ?? null, room: Math.round(body.getBoundingClientRect().width - beside), beside: Math.round(beside), overflow: body.scrollWidth > body.clientWidth + 1, rail: !!s.querySelector('[data-tool-rail]') }; })()`;
+    const [, height] = win.getContentSize() as [number, number];
+    win.setContentSize(1280, height);
+    await settle(win);
+    type Room = { mode: string | null; room: number; beside: number; overflow: boolean; rail: boolean };
+    const fits = (r: Room) => r.mode === (r.room >= 1000 ? 'beside' : 'replace') && !r.overflow && r.rail;
+    let r = (await js(win, room)) as Room;
+    if (!(await waitInPage(win, `(() => { const r = ${room}; return r.mode === (r.room >= 1000 ? 'beside' : 'replace') && !r.overflow; })()`, 3_000)) || !fits((r = (await js(win, room)) as Room))) return `at 1280px with no panel open, the thread is ${String(r.mode)} with ${r.room}px of room (rail: ${String(r.rail)}, overflow: ${String(r.overflow)})`;
+    await js(win, `document.querySelector('[data-tool-rail] [data-rail-tool="ask"]')?.click()`);
+    if (!(await waitInPage(win, `(() => { const r = ${room}; return r.beside > 0 && r.mode === (r.room >= 1000 ? 'beside' : 'replace') && !r.overflow; })()`, 3_000))) {
+      r = (await js(win, room)) as Room;
+      return `at 1280px with the rail's Ask panel open, the thread is ${String(r.mode)} with ${r.room}px of room beside ${r.beside}px (overflow: ${String(r.overflow)})`;
+    }
+    await deps.shotBoth('companion-thread-with-panel');
+    await js(win, `document.querySelector('[data-tool-rail] [data-rail-tool="ask"]')?.click()`);
+    await waitInPage(win, `${room}.beside === 0`, 3_000);
 
     // A message from the thread: about its job, quoting nothing, and only in the thread.
     const toOwn = () => sends().filter((l) => l.sessionId === ownId).length;
@@ -860,6 +877,7 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     if (await js(win, `(() => { const r = ${chat}.querySelector('[data-job-chips]'); return r.scrollWidth > r.clientWidth + 1; })()`)) return 'the job row scrolls sideways';
     const placed = await jobRowPlace(win, deps, chat);
     if (placed) return placed;
+    if (!(await waitInPage(win, `!!${chat}.querySelector('[data-job-picker-open]')`, 3_000))) return `the job row has no Jobs ▾ (${String(await js(win, `${chat}.querySelector('[data-job-filter]')?.outerHTML.slice(0, 300) ?? 'no job row'`))})`;
     await js(win, `${chat}.querySelector('[data-job-picker-open]').click()`);
     if (!(await waitInPage(win, `document.activeElement === document.querySelector('[data-job-picker] [data-job-picker-search]')`, 3_000))) return 'Jobs ▾ did not open with its search focused';
     await setFieldValue(win, '[data-job-picker] [data-job-picker-search]', 'allowed by');
