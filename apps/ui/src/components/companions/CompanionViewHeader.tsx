@@ -18,19 +18,15 @@ import { useAvatarState } from './useCompanionFace.ts';
  */
 
 /**
- * The chat's header in the view: its head, "Chat with Nova", its agent, profile and reach, and its ⋯ menu. No session
- * icon and no session actions: the chat is the companion, not a session you manage.
+ * The chat's header in the view: "Chat with Nova", its agent, profile and reach, and its ⋯ menu. No face (the panel
+ * and the rail show it), no session icon and no session actions: the chat is the companion, not a session you manage.
  */
 export function CompanionChatHeader({ companion }: { companion: NamedCompanion }) {
-  const face = useAvatarState(companion);
   const menu = useCompanionMenu(companion);
   const profile = useProfiles((s) => (companion.profileId ? s.profiles.find((p) => p.id === companion.profileId) : s.profiles.find((p) => p.isDefault))?.name ?? null);
   const several = useProfiles((s) => s.profiles.length > 1);
   return (
     <>
-      <span className="flex shrink-0" data-companion-chat-head>
-        <CompanionAvatar companion={companion} state={face} size={24} labelled={false} />
-      </span>
       <div className="min-w-24 flex-1" data-companion-chat-header={companion.name}>
         <h1 className="truncate text-body leading-snug font-semibold">Chat with {companion.name}</h1>
         <p className="truncate text-meta text-muted" data-companion-chat-line>

@@ -541,9 +541,13 @@ async function companionViewChecks(win: BrowserWindow, deps: CompanionsSmoke, ct
   const { name, ownId, project } = ctx;
   const nav = `document.querySelector('[data-nav-rail]')`;
   const panel = `document.querySelector('[data-companion-panel="${name}"]')`;
-  if (!(await waitInPage(win, `!!${panel}?.querySelector('[data-companion-panel-chat][data-selected]') && !!document.querySelector('[data-current-session="${ownId}"] [data-companion-chat-header="${name}"]')`, 5_000))) return 'a click on its face did not open its view (its panel and its chat header)';
+  if (!(await waitInPage(win, `!!${panel}?.querySelector('[data-companion-panel-open-chat][data-selected]') && !!document.querySelector('[data-current-session="${ownId}"] [data-companion-chat-header="${name}"]')`, 5_000))) return 'a click on its face did not open its view (its panel and its chat header)';
   if (!(await js(win, `!!${nav}.dataset.companionView && !!${panel}.querySelector('[data-companion-panel-group="needs-you"]') && !!${panel}.querySelector('[data-companion-view-leave]')`))) return 'its panel has no Needs you or no Leave';
   if (!(await js(win, `!document.querySelector('[data-current-session="${ownId}"] [data-tool-rail]')`))) return 'its chat kept the tools rail';
+  // The chat's header has no face of its own: the panel and the rail show it.
+  if (!(await js(win, `!document.querySelector('[data-current-session="${ownId}"] [data-session-header] [data-companion-avatar], [data-current-session="${ownId}"] [data-companion-chat-head]')`))) return 'its chat header still shows its face';
+  // No separate Chat row: its header in the panel is the way to its chat.
+  if (!(await js(win, `!${panel}.querySelector('[data-companion-panel-chat]') && ${panel}.querySelector('[data-companion-panel-open-chat]')?.getAttribute('aria-current') === 'page'`))) return 'the panel still has a Chat row, or its header is not the current chat';
   // Its question, inline in its chat: Allow folds it to one line.
   const startsBefore = lines<{ sessionId: string; tool: string }>(deps.logs.tools).slice(ctx.beforeTools).filter((a) => a.sessionId === ownId && a.tool === 'start_orchestrator').length;
   deps.tool(ownId, 'start_orchestrator', { project, goal: 'A second smoke run' });
@@ -555,6 +559,13 @@ async function companionViewChecks(win: BrowserWindow, deps: CompanionsSmoke, ct
   const second = started ? (/as session (\S+)\./.exec(started.result.text)?.[1] ?? '') : '';
   if (second) ctx.ids.push(second);
   await deps.shotBoth('companion-view');
+  // A session it started, opened in the view: the header is no longer current, and a click on it goes back to the chat.
+  const firstRow = `${panel}.querySelector('[data-companion-panel-session] [data-session-id]')`;
+  if (!(await waitInPage(win, `!!${firstRow}`, 3_000))) return 'its panel listed none of the sessions it started';
+  await js(win, `${firstRow}.click()`);
+  if (!(await waitInPage(win, `!document.querySelector('[data-current-session="${ownId}"]') && !${panel}.querySelector('[data-companion-panel-open-chat]')?.hasAttribute('aria-current')`, 5_000))) return 'a session in the panel did not open in the view';
+  await js(win, `${panel}.querySelector('[data-companion-panel-open-chat]').click()`);
+  if (!(await waitInPage(win, `!!document.querySelector('[data-current-session="${ownId}"] [data-companion-chat-header]') && !!${panel}.querySelector('[data-companion-panel-open-chat][data-selected]')`, 5_000))) return 'a click on its header did not go back to its chat';
   // A session outside its world asks (seeded in the window): the chip says so, and its item leaves the view and opens it.
   const otherId = randomUUID();
   if (!(await js(win, `window.__smoke.summaries.seed(${JSON.stringify([{ id: otherId, title: 'Waiting elsewhere', cwd: project, unread: false, startedByCompanion: null }])})`))) return 'no listed session to copy a summary from';
@@ -564,6 +575,21 @@ async function companionViewChecks(win: BrowserWindow, deps: CompanionsSmoke, ct
   if (!(await waitInPage(win, `!!${chip}`, 8_000))) return 'no chip for a session waiting outside the view';
   // The rail keeps its counts in the view: Sessions counts that session on its badge, next to the chip.
   if (!(await waitInPage(win, `Number(${nav}.querySelector('[data-needs-you-pill]')?.dataset.needsYouPill ?? 0) >= 1`, 3_000))) return `the rail hid its Sessions count in the view (${String(await js(win, `${nav}.querySelector('[data-nav-item="sessions"]')?.getAttribute('aria-label')`))})`;
+  // The list closes like the app's other popovers: on Esc and on a click outside, with the focus back on the chip.
+  const list = `document.querySelector('[data-companion-elsewhere-list]')`;
+  await js(win, `${chip}.focus(), ${chip}.click()`);
+  if (!(await waitInPage(win, `!!${list}`, 3_000))) return 'the chip did not open its list';
+  await js(win, `${list}.querySelector('[data-companion-view-hold]')?.focus()`);
+  win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+  win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+  if (!(await waitInPage(win, `!${list} && document.activeElement === ${chip} && !!${nav}.dataset.companionView`, 3_000))) return `Esc did not close the waiting elsewhere list and give the focus back to its chip (open: ${String(await js(win, `!!${list}`))}, in view: ${String(await js(win, `!!${nav}.dataset.companionView`))})`;
+  await js(win, `${chip}.click()`);
+  if (!(await waitInPage(win, `!!${list}`, 3_000))) return 'the chip did not open its list again';
+  const outside = (await js(win, `(() => { const r = document.querySelector('[data-current-session="${ownId}"]')?.getBoundingClientRect(); return r ? { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) } : null; })()`)) as { x: number; y: number } | null;
+  if (!outside) return 'no chat to click outside the list';
+  win.webContents.sendInputEvent({ type: 'mouseDown', x: outside.x, y: outside.y, button: 'left', clickCount: 1 });
+  win.webContents.sendInputEvent({ type: 'mouseUp', x: outside.x, y: outside.y, button: 'left', clickCount: 1 });
+  if (!(await waitInPage(win, `!${list}`, 3_000))) return `a click outside did not close the waiting elsewhere list (open: ${String(await js(win, `!!${list}`))})`;
   await js(win, `${chip}.click()`);
   const item = `document.querySelector('[data-companion-elsewhere-list] [data-companion-elsewhere-item="${otherId}"]')`;
   if (!(await waitInPage(win, `${item}?.dataset.elsewhereState === 'question' && !!document.querySelector('[data-companion-elsewhere-list] [data-companion-view-hold="questions"][aria-checked="true"]')`, 3_000))) return 'the chip did not list the waiting session as a question, with Hold everything but questions';

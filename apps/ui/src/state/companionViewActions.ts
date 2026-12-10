@@ -51,7 +51,7 @@ export async function enterCompanionView(id: string): Promise<void> {
   });
 }
 
-/** Back to a companion's chat from one of its sessions (the back arrow, its crumb, Chat with Nova). */
+/** Back to a companion's chat from one of its sessions (the back arrow, its crumb, its header in the panel). */
 export function showCompanionChat(): void {
   const id = useCompanionView.getState().id;
   const sessionId = useCompanions.getState().companions.find((c) => c.id === id)?.sessionId;

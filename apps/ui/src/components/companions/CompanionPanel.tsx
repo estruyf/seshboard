@@ -76,9 +76,9 @@ export function useCompanionMenu(companion: NamedCompanion): { openBelow(el: HTM
 }
 
 /**
- * The panel of a companion's view (#424, board 8): its face and state, its chat, and its world in sections (Needs you,
- * Running, Done today), with Notes, Settings and Leave at the foot. The sidebar's rows and group headers, so it reads as
- * one of the lists; the companion's colour shows only in its face.
+ * The panel of a companion's view (#424, board 8): its face and state (a click opens its chat), and its world in
+ * sections (Needs you, Running, Done today), with Notes, Settings and Leave at the foot. The sidebar's rows and group
+ * headers, so it reads as one of the lists; the companion's colour shows only in its face.
  */
 export function CompanionPanel() {
   const id = useCompanionView((s) => s.id);
@@ -97,7 +97,6 @@ function Panel({ companion }: { companion: NamedCompanion }) {
   const computers = useComputers((s) => s.status?.computers ?? NO_COMPUTERS);
   const permissions = useHosts((s) => s.permissions);
   const selectedId = useSessions((s) => s.selectedId);
-  const chatAt = useSessions((s) => (companion.sessionId ? (s.sessions.get(companion.sessionId)?.updatedAt ?? null) : null));
   const actions = useCompanionActions(companion);
   const menu = useCompanionMenu(companion);
   const [doneOpen, setDoneOpen] = useState(false);
@@ -108,6 +107,7 @@ function Panel({ companion }: { companion: NamedCompanion }) {
   const menus = useSessionMenu(order);
   const waitingTool = useMemo(() => new Map([...permissions.values()].map((p) => [p.sessionId, p.toolName])), [permissions]);
   const needs = needsCount(sections);
+  const chatShown = !!companion.sessionId && selectedId === companion.sessionId;
 
   const sessionRows = (list: typeof sections.needs, section: string) =>
     list.flatMap((s) => {
@@ -145,35 +145,31 @@ function Panel({ companion }: { companion: NamedCompanion }) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-companion-panel={companion.name}>
-      {/* Its face, name and state, with its menu. */}
-      <div className="flex shrink-0 items-start gap-3 px-4 pt-4 pb-3" data-companion-panel-header>
-        <CompanionAvatar companion={companion} state={face} size={64} loop moments moment={moment} />
-        <div className="min-w-0 flex-1 pt-1">
-          <h2 className="truncate text-title font-semibold text-text">{companion.name}</h2>
-          <p className="truncate text-meta text-muted" data-companion-panel-state>
-            {panelStateLine(face, sections.running.length, companion.paused)}
-          </p>
-          <p className="truncate text-meta text-muted" data-companion-panel-reach>
-            {reachLine(companion.projects, companion.reach, companion.folders)}
-          </p>
-        </div>
-        <Button variant="quiet" iconOnly icon={<MoreHorizontal size={15} aria-hidden />} aria-label={`${companion.name} options`} data-tooltip="More" onClick={(e) => menu.openBelow(e.currentTarget)} data-companion-panel-menu />
-      </div>
-      <nav aria-label={`${companion.name}'s world`} className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
-        {/* Its chat: selected while the main area shows it. */}
+      {/* Its face, name and state: a click opens its chat (selected while the main area shows it). The ⋯ is its own button. */}
+      <div className="relative mx-2 mt-2 mb-1 shrink-0" data-companion-panel-header>
         <button
           type="button"
           onClick={showCompanionChat}
-          aria-current={selectedId === companion.sessionId ? 'page' : undefined}
-          className={`flex w-full min-w-0 items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left ${selectedId === companion.sessionId ? 'bg-selected' : 'hover:bg-border/45'}`}
-          data-companion-panel-chat
-          data-selected={selectedId === companion.sessionId || undefined}
+          aria-current={chatShown ? 'page' : undefined}
+          data-tooltip={`Open the chat with ${companion.name}`}
+          className={`flex w-full min-w-0 items-start gap-3 rounded-xl py-2 pr-10 pl-2 text-left ${chatShown ? 'bg-selected' : 'hover:bg-border/45'}`}
+          data-companion-panel-open-chat
+          data-selected={chatShown || undefined}
         >
-          <CompanionAvatar companion={companion} state={face} size={24} labelled={false} />
-          <span className="min-w-0 flex-1 truncate text-body font-medium text-text">Chat with {companion.name}</span>
-          {chatAt !== null && <span className="shrink-0 text-meta text-faint tabular-nums">{shortAge(chatAt, now)}</span>}
+          <CompanionAvatar companion={companion} state={face} size={64} loop moments moment={moment} labelled={false} />
+          <span className="min-w-0 flex-1 pt-1">
+            <span className="block truncate text-title font-semibold text-text">{companion.name}</span>
+            <span className="block truncate text-meta text-muted" data-companion-panel-state>
+              {panelStateLine(face, sections.running.length, companion.paused)}
+            </span>
+            <span className="block truncate text-meta text-muted" data-companion-panel-reach>
+              {reachLine(companion.projects, companion.reach, companion.folders)}
+            </span>
+          </span>
         </button>
-
+        <Button variant="quiet" iconOnly icon={<MoreHorizontal size={15} aria-hidden />} aria-label={`${companion.name} options`} data-tooltip="More" onClick={(e) => menu.openBelow(e.currentTarget)} className="absolute top-2 right-1.5" data-companion-panel-menu />
+      </div>
+      <nav aria-label={`${companion.name}'s world`} className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
         {/* Needs you shows even when empty: it says so. */}
         {header('Needs you', needs, 'needs-you', 'needs-you')}
         {needs === 0 ? (

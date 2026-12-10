@@ -103,6 +103,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Changed
 
+- **A companion's header opens its chat.** In a companion's view, the separate Chat with … row is gone again. Click the companion's face and name at the top of its panel to open its chat. It shows as selected while the chat is open, and from one of its sessions it takes you back. The chat's header no longer repeats the companion's face.
 - **A session you read stays where it is.** When a session is marked read while you look at it, its row keeps its place in Waiting for you or To review. It moves to Open once you leave the session, not while you read it.
 - **Close a tab from the Browser view's list.** Hover a tab in the sidebar's list and click its × to close it, as in the tab strip, without bringing it to the front first. A pinned tab asks for a second click. The tab's menu is on a right click, in place of the ⋯ button.
 - **Go to a session from the call that started it.** In a chat, a start_session or start_orchestrator call now shows the session it started as a link, such as Started “Browser history” ›. A click opens it, also on another computer. A start that waits in the queue, or that you did not allow, says so.
@@ -118,6 +119,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **Waiting elsewhere closes like other popovers.** In a companion's view, the waiting elsewhere list now gives the focus back to its chip when you close it with Esc or a click outside.
 - **Permission and question cards fit a narrow chat pane.** In the chat beside a canvas, a card was wider than the pane and its right edge was cut off. Titles, details and instructions wrap instead of running off the right edge, and a canvas's own settings show one per row.
 - **Text fields show the text cursor.** The browser's address bar, the command palette and other search fields showed the hand on hover. They now show the text cursor, like any field. The buttons inside them keep the hand.
 - **A dialog keeps the page behind it out of reach.** If an update toast opened Settings while a dialog was open, you could click Settings through the grey behind the dialog.
