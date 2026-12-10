@@ -3131,7 +3131,7 @@ export function createEngine(options: EngineOptions): Engine {
   const startScheduled = async (draft: LaterDraft, title: string): Promise<string> => {
     // The smoke test never sends a prompt to Claude: the run is recorded with a session that doesn't exist.
     if (options.stubQueueStarts) return `smoke-scheduled-${randomUUID()}`;
-    const { sessionId } = await createSession({
+    const { sessionId, ready } = await createSession({
       cwd: draft.cwd,
       prompt: draft.prompt,
       attachments: draft.attachments ?? [],
@@ -3141,6 +3141,14 @@ export function createEngine(options: EngineOptions): Engine {
       profileId: draft.profileId && profiles.has(draft.profileId) ? draft.profileId : null,
       ...draftWorkspace(draft),
     });
+    // A schedule or a trigger records its session as started only once its worktree is there (#390). One that can't be
+    // made fails the start, so the trigger tries again and the run says why, instead of a session that never ran and
+    // that nothing finds after a restart.
+    const failed = await ready;
+    if (failed) {
+      hosts.close(sessionId);
+      throw new Error(failed);
+    }
     pendingTitles.set(sessionId, title);
     applyTitles([sessionId]);
     return sessionId;
@@ -4184,7 +4192,10 @@ export function createEngine(options: EngineOptions): Engine {
       githubOrigins.save(sessionId, origin, { cwd: top, branch });
     }
     underParent(sessionId, params.parentSessionId);
-    return { sessionId };
+    // When the worktree made here is there: null, or git's reason it couldn't be made (it never rejects, so callers that
+    // don't wait leave nothing unhandled). The session opens before it, so New session doesn't wait for git.
+    const ready: Promise<string | null> = prepared ? prepared.then(() => null, (error: Error) => `Could not make the worktree: ${error.message}`) : Promise.resolve(null);
+    return { sessionId, ready };
   };
 
   /** Sessions with an unsent message or a queued prompt (Up next too): the sidebar's lists keep them whatever their age. */
@@ -4370,7 +4381,7 @@ export function createEngine(options: EngineOptions): Engine {
           pendingTitles.set(created.sessionId, title);
           applyTitles([created.sessionId]);
         }
-        return created;
+        return { sessionId: created.sessionId };
       },
       repoOf: (root) => githubRepo(root),
       // The remote branches and what `fresh` starts from go with them, for a new worktree's Branch from.
@@ -5324,7 +5335,8 @@ export function createEngine(options: EngineOptions): Engine {
       const list = hosts.list();
       return { ...list, hosts: [...list.hosts, ...smokeHosts.values()].map(withAwake), permissions: [...list.permissions, ...[...smokePermissions].map(smokePermission)] };
     },
-    'session.create': (params) => createSession(params),
+    // Only the id goes out: `ready` is a promise, which can't cross the port.
+    'session.create': async (params) => ({ sessionId: (await createSession(params)).sessionId }),
     'session.send': (params) => sendAsYou(params),
     'session.queue.remove': ({ sessionId, id }) => ({ message: hosts.dequeue(sessionId, id) }),
     'session.queue.move': ({ sessionId, id, toIndex }) => {
