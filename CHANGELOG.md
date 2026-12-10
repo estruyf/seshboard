@@ -124,6 +124,8 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **A pipeline's Push with nothing to push no longer fails.** When a run's worktree has nothing to commit or push, for example because the agent did the work in another clone, Push now ends as done with "Nothing to push." and the run finishes. It no longer waits for you or keeps a trigger's issue on needs input.
+- **Push works in a repository with a branch-name ruleset.** If the remote's rules refuse a run's `worktree-…` branch, Push renames it to a conventional name, such as `feat/curious-climbing-maple` (the type comes from the first commit, else `chore/`), and pushes again. Repositories that accept the branch push it as before.
 - **Words with a space find their command.** Typing "new session" in the command palette puts New session… first again, above Go to the next waiting session.
 - The offer to attach a pasted issue or pull request link now goes away once you send the message, instead of staying above the empty box.
 - **The message box fits a narrow pane.** In a canvas's chat, a split or a small window, Queue and its ▾ no longer stick out past the message box. As the box gets narrower, Send (as a paper plane), Stop, Queue and the "checked" shield show only their icons (the tooltip names them), then the image, screenshot, context and @ buttons fold into one + menu.

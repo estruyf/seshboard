@@ -101,6 +101,9 @@ export function classifyGhFailure(result: RunResult): PrError {
 /** The remote turned the push down: it has commits this branch doesn't, or a rule (a protected branch, a hook) said no. */
 export const isPushRejection = (output: string) => /\[(remote )?rejected\]|non-fast-forward|fetch first|updates were rejected/i.test(output);
 
+/** Whether the remote refused the push for its rules (GitHub's rulesets: GH013), such as a branch name it doesn't allow. */
+export const isRulesetRefusal = (output: string) => /\bGH013\b|repository rule violations/i.test(output);
+
 /** The host and `owner/name` a remote URL points at: `git@host:o/n.git`, `https://host/o/n`, `ssh://git@host:22/o/n.git`. */
 export function parseRemoteUrl(url: string): { host: string; repo: string } | null {
   const trimmed = url.trim();
