@@ -142,6 +142,11 @@ describe('quickRowOf', () => {
     expect(quickRowOf(data({ summary: { cwd: '/work/a' } as SessionRowData['summary'], remote: { offline: false } as unknown as SessionRowData['remote'] }), false, { hosted: false, runs: [] }).folder).toBeNull();
   });
 
+  it('a session a companion started has no read state: the companion follows it', () => {
+    expect(quickRowOf(data({ summary: { startedByCompanion: 'nova' } as SessionRowData['summary'] }), false, { hosted: false, runs: [] })).toMatchObject({ flags: true, readable: false });
+    expect(quickActionForKey('read', quickRowOf(data({ summary: { startedByCompanion: 'nova' } as SessionRowData['summary'] }), false, { hosted: false, runs: [] }))).toBeNull();
+  });
+
   it('a session still starting has no flags', () => {
     expect(quickRowOf(data({ summary: null }), false, { hosted: true, runs: [] })).toMatchObject({ flags: false, readable: false });
   });

@@ -257,6 +257,15 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     workerId = /as session (\S+),/.exec(answer.text)?.[1] ?? '';
     if (answer.error || !workerId) return `start_session said: ${answer.text}`;
     if (!(await waitInPage(win, `!!document.querySelector('[data-session-list] [data-session-id="${workerId}"]')`, 5_000))) return 'the started session did not show in the list';
+    // Its row shows the companion's head, and its menu opens the companion in place of Mark as unread, which can't
+    // work: a session a companion started is never unread.
+    const workerRow = `document.querySelector('[data-session-list] [data-session-id="${workerId}"]')`;
+    if (!(await waitInPage(win, `!!${workerRow}.querySelector('[data-row-companion]')`, 5_000))) return 'the started session’s row does not show its companion';
+    await js(win, `(() => { const r = ${workerRow}.getBoundingClientRect(); ${workerRow}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: r.left + 40, clientY: r.top + 20 })); })()`);
+    if (!(await waitInPage(win, `!!document.querySelector('[role=menu] [data-open-companion]')`, 3_000))) return 'the started session’s menu has no Open <companion>';
+    if (await js(win, `!!document.querySelector('[role=menu] [data-mark-unread], [role=menu] [data-mark-read]')`)) return 'the started session’s menu still offers Mark as read or unread';
+    await js(win, `document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+    if (!(await waitInPage(win, `!document.querySelector('[role=menu]')`, 2_000))) return 'the session menu did not close on Escape';
     await js(win, `document.querySelector('[data-session-list] [data-session-id="${workerId}"]').click()`);
     const bar = `document.querySelector('[data-current-session="${workerId}"] [data-started-by-companion="${name}"]')`;
     if (!(await waitInPage(win, `!!${bar}`, 5_000))) return 'the started session does not say Started by the companion';
