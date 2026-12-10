@@ -5927,6 +5927,11 @@
       "page": "projects/triggers"
     },
     {
+      "id": "feature:triggers-watch-only",
+      "name": "Watch only: a trigger that checks as usual and lists what it would start (Would start, with a time) without starting anything, changing GitHub or counting towards limits, with Watch only on its card and row and in save_trigger and list_triggers",
+      "page": "projects/triggers"
+    },
+    {
       "id": "feature:triggers-fit-with-ai",
       "name": "Fit with AI in Duplicate to… and Sync from…: an optional helper (it costs a little) rewrites a trigger's prompt, branch, workflows, labels and pipeline for another project, on the Claude Code or GitHub Copilot profile and model you pick (default in Settings: Triggers: Fit with AI), with a diff per field to tick before anything is saved",
       "page": "projects/triggers"

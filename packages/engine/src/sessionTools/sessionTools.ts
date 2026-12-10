@@ -874,6 +874,8 @@ export class SessionTools {
       prompt: t.prompt,
       priority: t.priority,
       afterPause: t.afterPause,
+      // Watch only: it records what it would start (events with status "watched") and starts nothing.
+      watchOnly: t.watchOnly,
       // Its own hours (null: Triggers settings' or any time), and when it checks again if it is outside them now.
       activeHours: t.activeHours,
       // What holds it back now (null: no switch, hours, rate limit or usage guard does).

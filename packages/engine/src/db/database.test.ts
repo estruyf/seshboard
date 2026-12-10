@@ -195,6 +195,20 @@ describe('cache database', () => {
     cache.close();
   });
 
+  it('upgrades a cache at v102 with Watch only off for the triggers from before', () => {
+    const path = join(tempDir(), 'cache.sqlite');
+    const old = new DatabaseSync(path);
+    for (const migration of migrations.slice(0, 102)) old.exec(migration);
+    old.exec('PRAGMA user_version = 102');
+    const columns = (old.prepare('PRAGMA table_info(triggers)').all() as Array<{ name: string }>).map((c) => c.name);
+    old.close();
+    expect(columns).not.toContain('watch_only');
+    const cache = openCacheDatabase(path);
+    const after = cache.db.prepare('PRAGMA table_info(triggers)').all() as Array<{ name: string; dflt_value: string | null }>;
+    expect(after.find((c) => c.name === 'watch_only')?.dflt_value).toBe('0');
+    cache.close();
+  });
+
   it('supports full-text search', () => {
     const cache = openCacheDatabase(join(tempDir(), 'cache.sqlite'));
     cache.db.prepare('INSERT INTO transcript_fts (session_id, uuid, role, at, text) VALUES (?, ?, ?, ?, ?)').run('s1', 'u1', 'user', null, 'Please rewind the worktree changes');

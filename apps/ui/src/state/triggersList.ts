@@ -255,12 +255,14 @@ export interface StatusPart {
  */
 export function statusParts(trigger: Trigger, stats: RowStats, state: SwitchState, now: number): StatusPart[] {
   const waiting: StatusPart[] = [...(stats.waiting ? [{ text: `${stats.waiting} waiting`, link: 'waiting' as const }] : []), ...(stats.waiting && stats.waitReason ? [{ text: stats.waitReason.replace(/^waits: /, '') }] : []), ...(stats.queued ? [{ text: `${stats.queued} in the queue`, link: 'queue' as const }] : []), ...(stats.failed ? [{ text: `${stats.failed} failed to start`, tone: 'warn' as const }] : [])];
+  // Next to the rest, never instead of it: what is busy, waits or failed from before still shows.
+  const watch: StatusPart[] = trigger.watchOnly ? [{ text: 'Watch only' }] : [];
   const why = whyNotRunning(trigger, state);
   const needs = needsYouReason(trigger, now);
-  if (why) return [{ text: why, tone: needs && trigger.paused ? ('warn' as const) : undefined }, ...waiting];
+  if (why) return [{ text: why, tone: needs && trigger.paused ? ('warn' as const) : undefined }, ...watch, ...waiting];
   // Outside its active hours it checks nothing: when it does again says more than when it last did.
   const quiet = needs ? null : quietUntil(trigger, state.hours ?? null, now);
-  return [{ text: needs ?? (quiet !== null ? `Quiet until ${untilClock(quiet, now)}` : checkedLine(trigger.lastCheckedAt, now)), tone: needs ? ('warn' as const) : undefined }, ...(needs ? [] : [{ text: stats.busy > 0 ? `${stats.busy} of ${stats.max} busy` : 'idle' }]), ...waiting];
+  return [{ text: needs ?? (quiet !== null ? `Quiet until ${untilClock(quiet, now)}` : checkedLine(trigger.lastCheckedAt, now)), tone: needs ? ('warn' as const) : undefined }, ...watch, ...(needs ? [] : [{ text: stats.busy > 0 ? `${stats.busy} of ${stats.max} busy` : 'idle' }]), ...waiting];
 }
 
 /** "Last started": "14:02" today, "yesterday", a day, or a dash before it started anything. */

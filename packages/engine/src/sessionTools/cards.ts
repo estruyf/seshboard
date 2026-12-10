@@ -171,6 +171,10 @@ export function triggerCard(
   const afterPauseBefore = before?.afterPause ?? null;
   const afterPause = trigger.afterPause ?? afterPauseBefore ?? 'default';
   if (afterPauseBefore === null ? afterPause !== 'default' : afterPause !== afterPauseBefore) lines.push(line('After a pause', AFTER_PAUSE_WORDS[afterPause]));
+  // Watch only on a new one, or a change of a saved one's. Left out of a change, it stays.
+  const watchBefore = before?.watchOnly ?? false;
+  const watchOnly = trigger.watchOnly ?? watchBefore;
+  if (watchOnly !== watchBefore) lines.push(line('Mode', watchOnly ? 'Watch only: records what it would start, starts nothing' : 'Runs for real: what comes in from now on starts'));
   // A new one's own hours, or a change of a saved one's (back to none too). Left out of a change, they stay.
   const hoursBefore = before?.activeHours ?? null;
   const hours = trigger.activeHours === undefined ? hoursBefore : trigger.activeHours;

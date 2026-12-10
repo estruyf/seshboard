@@ -1482,4 +1482,9 @@ export const migrations: readonly string[] = [
   `
   ALTER TABLE trigger_events ADD COLUMN failed_at INTEGER;
   `,
+  // v103: a trigger's Watch only (#408): a dry run that records what it would start as `watched` events and starts
+  // nothing. Existing triggers run for real. Your choice: kept with the rest of `triggers`.
+  `
+  ALTER TABLE triggers ADD COLUMN watch_only INTEGER NOT NULL DEFAULT 0;
+  `,
 ];

@@ -15218,6 +15218,61 @@ async function runTriggerActiveHoursStep(win: BrowserWindow): Promise<string> {
 }
 
 /**
+ * Watch only (#408): ticked in the editor, a new labelled issue (fake gh) is listed as "would start" on the card and
+ * nothing starts or is written to GitHub; unticked, what it listed stays seen and still nothing starts. Read-only on real
+ * data: the trigger is in the switch step's temp project.
+ */
+async function runTriggerWatchOnlyStep(win: BrowserWindow): Promise<string> {
+  return withSwitchProject(win, async (c) => {
+    const stateFile = process.env.FAKE_GH_TRIGGERS!;
+    const callsFile = `${stateFile}.calls`;
+    const id = await c.trigger('Smoke switch: watch only', false);
+    await c.click('[data-triggers-nav]');
+    const row = `[data-triggers-view] [data-trigger-row="${id}"]`;
+    const editor = '[data-trigger-editor]';
+    const box = `${editor} [data-trigger-watch-only]`;
+    const setWatchOnly = async (on: boolean): Promise<string | null> => {
+      if (!(await c.wait(`!!document.querySelector('${row} [data-trigger-more]')`, 8_000))) return 'the Triggers view did not list the trigger';
+      await c.click(`${row} [data-trigger-more]`);
+      if (!(await c.wait("!!document.querySelector('[role=menu] [data-trigger-menu-edit]')", 2_000))) return "the row's menu has no Edit…";
+      await c.click('[role=menu] [data-trigger-menu-edit]');
+      if (!(await c.wait(`!!document.querySelector('${box}')`, 4_000))) return 'the editor has no Watch only';
+      if ((await c.js(`document.querySelector('${box}').getAttribute('aria-checked') === 'true'`)) !== on) await c.click(box);
+      await c.click(`${editor} [data-trigger-save]`);
+      if (!(await c.wait(`!document.querySelector('${editor}')`, 5_000))) return 'Save did not close the editor';
+      const saved = (await c.client.call('triggers.list', {})).triggers.find((t) => t.id === id);
+      return saved?.watchOnly === on ? null : `the engine has watchOnly ${saved?.watchOnly}, not ${on}`;
+    };
+    const on = await setWatchOnly(true);
+    if (on) return on;
+    if (!(await c.wait(`document.querySelector('${row} [data-trigger-row-status]')?.innerText.includes('Watch only')`, 3_000))) return 'the row does not say Watch only';
+    // The first check marks what is there as seen; then a new labelled issue.
+    await c.client.call('triggers.checkNow', { id });
+    const state = JSON.parse(readFileSync(stateFile, 'utf8')) as { issues: unknown[] };
+    state.issues.push({ number: 7, title: 'Fix login', body: 'The text of issue 7.', labels: ['seshboard'], association: 'OWNER', updatedAt: new Date().toISOString() });
+    writeFileSync(stateFile, JSON.stringify(state, null, 2));
+    writeFileSync(callsFile, '');
+    await c.client.call('triggers.checkNow', { id });
+    const events = (await c.client.call('triggers.list', {})).events.filter((e) => e.triggerId === id);
+    if (JSON.stringify(events.map((e) => [e.key, e.status])) !== JSON.stringify([['#7', 'watched']])) return `the engine has events ${JSON.stringify(events.map((e) => [e.key, e.status]))}`;
+    const writes = readFileSync(callsFile, 'utf8').split('\n').filter((l) => /"edit"|"label","create"/.test(l));
+    if (writes.length) return `watch only wrote to GitHub: ${writes.join(' ')}`;
+    // Its card lists what it would start.
+    await c.click(`${row} [data-trigger-row-toggle]`);
+    const event = `[data-triggers-view] [data-trigger-card="${id}"] [data-trigger-event-status="watched"]`;
+    if (!(await c.wait(`/^#7 Fix login/.test(document.querySelector('${event}')?.innerText ?? '') && document.querySelector('${event}').innerText.includes('would start')`, 5_000))) return 'the card does not list "#7 Fix login" as would start';
+    const said = (await c.text(event)).replace(/\s+/g, ' ');
+    // Switched to normal: what it listed stays seen, so nothing starts.
+    const off = await setWatchOnly(false);
+    if (off) return off;
+    await c.client.call('triggers.checkNow', { id });
+    const after = (await c.client.call('triggers.list', {})).events.filter((e) => e.triggerId === id);
+    if (after.some((e) => e.status !== 'watched')) return `switched to normal, it started what it listed: ${JSON.stringify(after.map((e) => [e.key, e.status]))}`;
+    return `ok: Watch only saved from the editor and the row said so; a new issue was listed as "${said}" with nothing started or written to GitHub; switched to normal, it stayed seen and nothing started`;
+  });
+}
+
+/**
  * Event triggers (#180), in the throwaway profile, against a temp folder and the smoke's fake gh, whose repository is
  * the file FAKE_GH_TRIGGERS names (tests/fixtures/fake-gh-triggers.cjs): nothing reaches GitHub. A prompt in New
  * session goes through Start ▾ › Start when… to an issues trigger on the `seshboard` label with state labels on. Its first
@@ -19879,6 +19934,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('triggers: Undo after a save puts the prompt back, History… lists the versions and Restore this version brings an earlier prompt back, then Undo', () => runTriggerHistoryStep(win), { timeoutMs: 60_000 });
   await step('triggers switches: the editor\'s After a pause, time off or quiet hours saves Skip it and opens Limits for it', () => runTriggerAfterPauseStep(win), { timeoutMs: 60_000 });
   await step('triggers switches: the editor\'s When may it run? saves a trigger\'s own hours and opens for them', () => runTriggerActiveHoursStep(win), { timeoutMs: 60_000 });
+  await step('triggers: Watch only lists a new issue as would start and starts nothing, and switched to normal it stays seen', () => runTriggerWatchOnlyStep(win), { timeoutMs: 60_000 });
   await step('saved prompts: made in Settings, picked with /, filled, queued, moved and shared', () => runSavedPromptsStep(win), { timeoutMs: 60_000 });
   await step('collapsible sections', () => runSectionsStep(win));
   // The new views' pictures, in light and dark, for the pull request.
