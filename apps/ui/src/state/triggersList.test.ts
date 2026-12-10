@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { triggerOrder, type Trigger, type TriggerEvent } from '@seshboard/protocol/client';
 import {
   bulkTargets,
+  outcomeLine,
   cardNews,
   compareProjects,
   DEFAULT_FILTER,
@@ -424,5 +425,16 @@ describe("Upcoming's Triggers card", () => {
 
   it('has nothing to count when all is well', () => {
     expect(cardNews([trigger()], [], { global: SWITCH_ON, projects: [] }, NOW).count).toBe(0);
+  });
+});
+
+describe('outcomeLine', () => {
+  const none = { days: 30, usd: 0, partial: false, merged: 0, done: 0, open: 0, failed: 0 };
+  it('lists the cost and the outcomes that are not 0', () => {
+    expect(outcomeLine({ ...none, usd: 2.4, merged: 2, failed: 1 }, '≈$2.40')).toBe('Last 30 days: ≈$2.40 · 2 merged · 1 failed');
+    expect(outcomeLine({ ...none, done: 1, open: 3 }, null)).toBe('Last 30 days: 1 Done · 3 open');
+  });
+  it('says when nothing started', () => {
+    expect(outcomeLine(none, '≈$0.00')).toBe('Nothing started in the last 30 days');
   });
 });

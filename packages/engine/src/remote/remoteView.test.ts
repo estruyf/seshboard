@@ -123,6 +123,19 @@ describe('remoteSessions with runs', () => {
     expect(list.runs?.map((r) => r.run.id)).toEqual(['run-1']);
   });
 
+  it('sends a session\u2019s note and loose ends, and nothing for one without', () => {
+    const noted = { ...summary('noted', null), note: 'push after review' };
+    const list = remoteSessions(
+      { summaries: [noted, summary('plain', null)], live: [], hosts: [] },
+      { archiveAfterDays: 7, scope: 'switchboard', projectNames: new Map(), looseEnds: new Map([['noted', [{ kind: 'uncommitted', files: 3 }, { kind: 'unpushed', commits: 1 }]]]), now: NOW },
+    );
+    const [first, second] = [list.sessions.find((s) => s.id === 'noted')!, list.sessions.find((s) => s.id === 'plain')!];
+    expect(RemoteSessions.parse(list).sessions.find((s) => s.id === 'noted')).toMatchObject({ note: 'push after review', looseEnds: ['3 files not committed', '1 commit not pushed'] });
+    expect(first.note).toBe('push after review');
+    expect(second).not.toHaveProperty('note');
+    expect(second).not.toHaveProperty('looseEnds');
+  });
+
   it('says who started each session from afar, and its steps, and nobody for one started here', () => {
     const list = remoteSessions(
       { summaries: [summary('parent', null), summary('plan', 'parent'), summary('here', null)], live: [], hosts: [] },

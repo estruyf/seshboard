@@ -1,7 +1,7 @@
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { readFile, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { createConnection } from 'node:net';
@@ -11,7 +11,7 @@ import { APP_ICONS, DEFAULT_PREFERENCES, IMAGE_EXTENSIONS, IpcChannel, MENU_BAR_
 import { isAbsolutePath, isLocalAbsolutePath, isSameOrInside } from '@seshboard/protocol/paths';
 import type { RemoteContract } from '@seshboard/protocol';
 import { mainPortTransport } from '../shared/mainPortTransport.ts';
-import { COMPANIONS_FOLDER, checkCanvasIcon, isCanvasIconName, fillSitePrompt, githubPage, isBuiltInSiteAction, previewKind, siteActionsFor, offUntilFor, copiedFieldsHash, VISUAL_SCHEME, LOCAL_FILE_SCHEME, createRpcClient as createClientRpc, type Contract, type McpAppCsp, type RpcClient, type ScheduleRunEvent, type TriggerSettings } from '@seshboard/protocol/client';
+import { COMPANIONS_FOLDER, checkCanvasIcon, isCanvasIconName, fillSitePrompt, githubPage, isBuiltInSiteAction, previewKind, siteActionsFor, offUntilFor, copiedFieldsHash, TRIGGER_FAILURES_TO_PAUSE, VISUAL_SCHEME, LOCAL_FILE_SCHEME, createRpcClient as createClientRpc, type Contract, type McpAppCsp, type RpcClient, type ScheduleRunEvent, type TriggerSettings } from '@seshboard/protocol/client';
 import { APP_DATA_FOLDERS, BROWSER_HOST_NAME, COMPANION_DIR, COMPANION_INFO_FILE, type BrowserHostMessage, COMPANION_PROTOCOL, createRpcClient, lineTransport, type CompanionContract, type CompanionInfo } from '@seshboard/protocol/companion-client';
 import { BUILT_IN_THEMES } from '../../../ui/src/themes/index.ts';
 import { LOGS_FOLDER, LogFile, teeConsole } from '../shared/logFile.ts';
@@ -76,6 +76,7 @@ import { QuickStartActions } from './quickStartActions.ts';
 import { QuickStartUse, shouldPrewarm } from './quickStartUse.ts';
 import { fitsWhereSaved, placePopout, placeWindow, POPOUT_MIN, POPOUT_SIZE, WindowStateStore } from './windowState.ts';
 import { MOD_KEY_PROPERTY, MOD_MODIFIER, platformModifiers } from './smokeKeys.ts';
+import { emulateFocus, focusWindow, keepInBackground, presentWindow, stealAppFocus } from './windowFront.ts';
 
 const here = import.meta.dirname;
 // Claude's visuals are drawn in a page of their own (`visualFrame.ts`). Standard and secure, like https: so URLs in it
@@ -95,6 +96,8 @@ const screenshotOutDir = process.env.SESHBOARD_SCREENSHOTS_OUT;
 // only has to run on a throwaway profile, like the tours above.
 const driven = process.env.SESHBOARD_DRIVEN === '1';
 const scripted = Boolean(smokeOutDir || screenshotOutDir || driven);
+// A scripted run shows its windows without taking the focus from the app you work in.
+keepInBackground(scripted);
 /**
  * Seshboard's own folder (`seshboardHome()`): `~/.seshboard`, `~/.seshboard-dev` for a development build, one in the
  * throwaway profile for scripted runs. The engine gets it, and the smoke steps put your canvases in it. Read when
@@ -720,9 +723,9 @@ ipcMain.on(IpcChannel.focusWindow, (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (!win || win.isDestroyed()) return;
   if (win.isMinimized()) win.restore();
-  win.show();
-  if (process.platform === 'darwin') app.focus({ steal: true });
-  win.focus();
+  presentWindow(win);
+  stealAppFocus();
+  focusWindow(win);
 });
 
 /** Shows a session: in its pop-out when it has one, otherwise in the main window. */
@@ -898,8 +901,8 @@ const quitGuard = new QuitGuard({
     const win = mainWindow;
     if (win && readyRenderers.has(win.webContents.id)) {
       if (win.isMinimized()) win.restore();
-      win.show();
-      win.focus();
+      presentWindow(win);
+      focusWindow(win);
       win.webContents.send(IpcChannel.quitRequested);
       return;
     }
@@ -935,8 +938,8 @@ const pendingMessages = new RendererQueue();
 
 function bringToFront(win: BrowserWindow): void {
   if (win.isMinimized()) win.restore();
-  win.show();
-  win.focus();
+  presentWindow(win);
+  focusWindow(win);
 }
 
 // --- The menu bar (the notification area on Windows) -----------------------------------------------------------------
@@ -1110,9 +1113,9 @@ function showMenuBarPanel(): BrowserWindow {
   const panel = menuBarPanel && !menuBarPanel.isDestroyed() ? menuBarPanel : createMenuBarPanel();
   menuBarIdle.shown();
   placeMenuBarPanel(panel);
-  panel.show();
-  panel.focus();
-  if (process.platform === 'darwin') app.focus({ steal: true });
+  presentWindow(panel);
+  focusWindow(panel);
+  stealAppFocus();
   if (readyRenderers.has(panel.webContents.id)) panel.webContents.send(IpcChannel.menuBarShown);
   return panel;
 }
@@ -1221,8 +1224,8 @@ const quickStartPress = new QuickStartPress<BrowserWindow, Electron.Rectangle>({
     panel.setIgnoreMouseEvents(false);
     if (process.platform !== 'darwin') {
       panel.setOpacity(0);
-      panel.show();
-      panel.focus();
+      presentWindow(panel);
+      focusWindow(panel);
     }
   },
   reveal: (panel) => {
@@ -1230,7 +1233,7 @@ const quickStartPress = new QuickStartPress<BrowserWindow, Electron.Rectangle>({
       // Never `show()` or `app.focus()`: they activate the app, which brings its main window forward. A panel takes the
       // keys without that.
       panel.showInactive();
-      panel.focus();
+      focusWindow(panel);
     } else panel.setOpacity(1);
   },
   sendShown: (panel, keepDraft) => {
@@ -1795,7 +1798,7 @@ function createWindow(): BrowserWindow {
   win.once('ready-to-show', () => {
     // maximize() shows the window, so it waits for the first paint like show().
     if (placed && saved?.maximized) win.maximize();
-    win.show();
+    presentWindow(win);
     if (scripted) {
       // Windows fits a new window to the screen; set the size again now that it is shown.
       win.setContentSize(1280, 820);
@@ -1952,7 +1955,7 @@ function popOut(sessionId: string, view: unknown = null): void {
     webPreferences: webPreferences(),
   });
   popouts.set(sessionId, win);
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => presentWindow(win));
   // Looking at a pop-out is looking at Seshboard: the main window's taskbar button stops flashing (Notifier).
   if (process.platform !== 'darwin') win.on('focus', () => mainWindow?.flashFrame(false));
   win.on('closed', () => {
@@ -1985,12 +1988,21 @@ function returnView(sessionId: string, create: boolean): void {
   sendToWindow(win, IpcChannel.viewReturned, { sessionId, view });
 }
 
+/**
+ * Whether a window is the one somebody is using. A scripted run never takes the focus (`windowFront.ts`), so there a
+ * window on screen counts as in front, as it would with a person at it.
+ */
+const windowInFront = scripted ? windowIsShown : windowIsActive;
+
 // Every window (main, pop-outs, the menu bar panel, Quick start) hears when it moves to or from the foreground, so its page
 // can pause the animations that never end while nobody looks.
 app.on('browser-window-created', (_event, win) => {
+  // A smoke or screenshot run: the page acts as focused while another app keeps the focus. Not with
+  // Playwright driving (website screenshots), which brings its own debugger.
+  if ((smokeOutDir || screenshotOutDir) && !driven) void emulateFocus(win.webContents).catch((error: unknown) => console.warn(`[smoke] focus emulation: ${error instanceof Error ? error.message : String(error)}`));
   trackWindowActivity(win, (active) => {
     if (!win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(IpcChannel.windowActive, active);
-  });
+  }, windowInFront);
   // And whether it can be seen: a window out of sight gets no streamed text (the views stop watching).
   trackWindowActivity(
     win,
@@ -2008,7 +2020,7 @@ app.on('browser-window-created', (_event, win) => {
 });
 ipcMain.on(IpcChannel.getWindowActive, (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);
-  event.returnValue = win ? windowIsActive(win) : true;
+  event.returnValue = win ? windowInFront(win) : true;
 });
 ipcMain.on(IpcChannel.getWindowShown, (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);
@@ -2093,7 +2105,7 @@ function popOutBrowser(sessionId: string, tabs: unknown = null, url: unknown = n
     webPreferences: webPreferences(),
   });
   browserPopouts.set(sessionId, win);
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => presentWindow(win));
   // Looking at a browser window is looking at Seshboard: the main window's taskbar button stops flashing (Notifier).
   if (process.platform !== 'darwin') win.on('focus', () => mainWindow?.flashFrame(false));
   win.on('closed', () => {
@@ -3431,8 +3443,7 @@ async function runPopoutStep(win: BrowserWindow): Promise<string> {
     pop = popouts.get(id)!;
     const popJs = (code: string) => pop!.webContents.executeJavaScript(code);
     const inPop = (expression: string, timeoutMs = 5_000) => waitInPage(pop!, expression, timeoutMs);
-    pop.webContents.debugger.attach('1.3');
-    await pop.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
+    await emulateFocus(pop.webContents);
     const view = `document.querySelector('[data-current-session="${id}"]')`;
     if (!(await inPop(`${view} && ${view}.querySelector('[data-tool-rail] [data-toggle-terminal]')`, 20_000))) return 'failed: the pop-out shows no rail of tools';
     // Its pane in the main window closes: the session is open in one window.
@@ -14686,6 +14697,38 @@ async function runSchedulesSwitchStep(win: BrowserWindow): Promise<string> {
   });
 }
 
+/**
+ * The Triggers view's gh health line and its one banner. The line says who gh is signed in as. With gh signed out, five
+ * failed checks pause two triggers (the real watcher does it), and the view shows one banner for both, not one each.
+ * The fake gh is put back after (`withSwitchProject` removes the triggers).
+ */
+async function runTriggerGhHealthStep(win: BrowserWindow): Promise<string> {
+  return withSwitchProject(win, async (c) => {
+    const stateFile = process.env.FAKE_GH_TRIGGERS!;
+    const ids = [await c.trigger('Smoke gh health: A', false), await c.trigger('Smoke gh health: B', false)];
+    const view = '[data-triggers-view]';
+    await c.click('[data-triggers-nav]');
+    const line = `${view} [data-triggers-gh-health]`;
+    if (!(await c.wait(`!!document.querySelector('${line}')`, 8_000))) return 'the Triggers view has no gh health line';
+    // The engine keeps the answer for minutes, so the line may already be from before this step: any state is a line.
+    if (await c.has(`${view} [data-triggers-gh-banner]`)) return 'a banner shows with no trigger paused by gh';
+    try {
+      writeFileSync(stateFile, JSON.stringify({ repo: 'smoke-owner/trigger-repo', login: 'smoke-user', labels: ['seshboard'], issues: [], fail: 'signed-out' }, null, 2));
+      for (const id of ids) for (let i = 0; i < TRIGGER_FAILURES_TO_PAUSE; i++) await c.client.call('triggers.checkNow', { id }).catch(() => {});
+      const banner = `${view} [data-triggers-gh-banner="signed-out"]`;
+      if (!(await c.wait(`document.querySelector('${banner}')?.dataset.count === '2'`, 8_000))) return 'two triggers paused by a signed-out gh did not get one banner';
+      if ((await c.js(`document.querySelectorAll('${view} [data-triggers-gh-banner]').length`)) !== 1) return 'there is more than one gh banner';
+      // gh answered fine a moment ago (the engine keeps that answer): the banner must not say gh is back while it is down.
+      const said = await c.text(banner);
+      if (!/gh is signed out/.test(said) || /signed in again|Resume the/.test(said) || (await c.has(`${banner} [data-triggers-gh-banner-resume]`))) return `the banner says gh is back right after it signed out: ${said.replace(/\s+/g, ' ')}`;
+      await shot(win, 'trigger-gh-banner.png');
+      return `ok: the health line shows ("${(await c.text(line)).trim()}"); gh signed out paused two triggers and the view shows one banner for both`;
+    } finally {
+      writeFileSync(stateFile, JSON.stringify({ repo: 'smoke-owner/trigger-repo', login: 'smoke-user', labels: ['seshboard'], issues: [] }, null, 2));
+    }
+  });
+}
+
 /** The editor's Waiting list: the stepper beside "Keep a waiting list" changes the number and keeps that choice. */
 async function runTriggerWaitingListStep(win: BrowserWindow): Promise<string> {
   return withSwitchProject(win, async (c) => {
@@ -15251,13 +15294,15 @@ async function runTriggersStep(win: BrowserWindow): Promise<string> {
   type State = { issues: ReturnType<typeof issue>[] } & Record<string, unknown>;
   const read = () => JSON.parse(readFileSync(stateFile, 'utf8')) as State;
   const write = (state: State) => writeFileSync(stateFile, JSON.stringify(state, null, 2));
-  const starts = () => (existsSync(startsFile) ? readFileSync(startsFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as { title: string; prompt: string }) : []);
+  const starts = () => (existsSync(startsFile) ? readFileSync(startsFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as { sessionId: string; title: string; prompt: string }) : []);
   const calls = () => (existsSync(callsFile) ? readFileSync(callsFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as string[]) : []);
   const card = `document.querySelector('[data-triggers-tab=${JSON.stringify(folder)}] [data-trigger-card]')`;
   // The tab lists rows; a click on a row opens its card, which these steps look at (idempotent, so it can sit in a wait).
   const expandRows = `(() => { for (const b of document.querySelectorAll('[data-triggers-tab=${JSON.stringify(folder)}] [data-trigger-row-toggle][aria-expanded="false"]')) b.click(); return true; })()`;
   const clock = (ms: number) => engine.send({ type: 'smokeScheduleClock', ms });
   const startsBefore = starts().length;
+  /** The stand-in host given to the session it started, closed again at the end. */
+  let triggeredHost: string | null = null;
   write({ repo: 'smoke-owner/trigger-repo', login: 'smoke-user', labels: ['seshboard'], issues: [issue(1, 'Already there before the trigger')] });
   writeFileSync(callsFile, '');
   try {
@@ -15316,6 +15361,12 @@ async function runTriggersStep(win: BrowserWindow): Promise<string> {
     const edit = calls().find((c) => c[0] === 'issue' && c[1] === 'edit' && c[2] === '2');
     if (JSON.stringify(edit?.slice(3)) !== JSON.stringify(['--add-label', 'seshboard: working', '--remove-label', 'seshboard'])) return `the fake gh saw ${JSON.stringify(edit)}`;
     if (!(await waitInPage(win, `${card}?.querySelector('[data-trigger-event]')?.dataset.triggerEventStatus === 'started' && /^Issue 2, Smoke issue two, /.test(${card}.querySelector('[data-trigger-event]').getAttribute('aria-label') ?? '')`, 5_000))) return 'the card did not show the started event';
+    // Cost and outcome: the stand-in start is no session (no host, no transcript), so it counts as deleted and is left out.
+    const outcomeText = (root: string) => js(`${root}?.querySelector('[data-trigger-outcome]')?.innerText ?? ''`) as Promise<string>;
+    if (!(await waitInPage(win, `${card}?.querySelector('[data-trigger-outcome]')?.innerText === 'Nothing started in the last 30 days'`, 5_000))) return `the card's outcome line said "${await outcomeText(card)}" for a start with no session`;
+    // Once it has a host, it is there and still open: the view's card, opened below, counts it.
+    triggeredHost = started.sessionId;
+    engine.send({ type: 'smokeQueueHost', sessionId: started.sessionId, cwd: folder, state: 'idle' });
     await shot(win, 'triggers-tab.png');
 
     // The Triggers view, from the rail: its header with the summary and the global switch, the project's group with its
@@ -15330,6 +15381,10 @@ async function runTriggersStep(win: BrowserWindow): Promise<string> {
     if (!(await js(`${viewRow}.querySelector('[data-trigger-row-starts]')?.innerText.includes('Claude Code')`))) return 'the row does not say what it starts with';
     await js(`${viewRow}.querySelector('[data-trigger-row-toggle]').click()`);
     if (!(await waitInPage(win, `!!${triggersView}.querySelector('[data-trigger-card]')`, 3_000))) return 'a click on the row did not open its card';
+    if (!(await waitInPage(win, `/^Last 30 days: .*1 open$/.test(${triggersView}.querySelector('[data-trigger-card] [data-trigger-outcome]')?.innerText ?? '')`, 5_000))) return `the view's card said "${await outcomeText(`${triggersView}.querySelector('[data-trigger-card]')`)}" for a session that is still open`;
+    // Recent activity under the list: the started event, with its trigger's name.
+    const feedRow = `[...${triggersView}.querySelectorAll('[data-triggers-activity] [data-triggers-activity-row][data-trigger-event-status="started"]')].find((r) => r.innerText.includes('#2 Smoke issue two'))`;
+    if (!(await waitInPage(win, `!!${feedRow} && /^.+: Issue 2, Smoke issue two, /.test(${feedRow}.getAttribute('aria-label') ?? '') && !!${feedRow}.querySelector('[data-triggers-activity-trigger]')?.innerText`, 3_000))) return 'Recent activity did not list the started event with its trigger';
     await shot(win, 'triggers-view.png');
     sendToWindow(win, IpcChannel.mainRequested, { kind: 'project', root: folder, tab: 'triggers' } satisfies MainWindowRequest);
     if (!(await waitInPage(win, `${expandRows} && !!${card}`, 5_000))) return 'the Triggers tab did not come back with the trigger';
@@ -15341,8 +15396,9 @@ async function runTriggersStep(win: BrowserWindow): Promise<string> {
     clock(6 * 60_000);
     await new Promise((resolve) => setTimeout(resolve, 2_000));
     if (starts().length !== startsBefore + 1) return 'a paused trigger started a session';
-    return 'ok: Start when… opened the editor (its summary, five sections with GitHub folded and Limits open in the folder, a radio group of sources, field chips, spinbuttons; With a label hid Assigned to, Change opened GitHub for state labels), the first check started nothing, a new labelled issue started "#2 Smoke issue two" with the filled prompt and switchboard: working in one edit, the Triggers view from the rail listed it as a row in its project\'s group (summary, switches, status, its card on a click), paused it started nothing';
+    return 'ok: Start when… opened the editor (its summary, five sections with GitHub folded and Limits open in the folder, a radio group of sources, field chips, spinbuttons; With a label hid Assigned to, Change opened GitHub for state labels), the first check started nothing, a new labelled issue started "#2 Smoke issue two" with the filled prompt and switchboard: working in one edit, its card left it out while it had no session and counted it as open once it had a host, the Triggers view from the rail listed it as a row in its project\'s group (summary, switches, status, its card on a click) and in Recent activity, paused it started nothing';
   } finally {
+    if (triggeredHost) engine.send({ type: 'smokeQueueHost', sessionId: triggeredHost, cwd: folder, state: 'closed' });
     // The trigger and the project go again, and the fake's repository with them.
     if (await js(`!!${card}`)) {
       await js(`${card}.querySelector('[data-trigger-more]').click()`);
@@ -16421,6 +16477,94 @@ async function runLooseEndsStep(win: BrowserWindow): Promise<string> {
   const label = (await js(`${row}.getAttribute('aria-label') ?? ''`)) as string;
   if (!label.includes('left: ')) return `the row's label doesn't say what is left ("${label}")`;
   return `ok: the marker on the dark mode session says "${tooltip.replace(/\n/g, '; ')}"`;
+}
+
+/**
+ * Merged to Done: a session on a branch whose pull request merged moves to Done by itself, with "Merged #N", and Reopen
+ * takes it out of Done. The session is a transcript written into the demo home, in a throwaway repository whose remote is
+ * the fake gh's smoke-owner/smoke-repo; the fake lists a merged pull request on its branch while the step runs
+ * (FAKE_GH_MERGED), written before the session exists, so the first look at the repository already gets it. The engine
+ * looks again when a window comes to the front, so the step sends it that. Nothing outside the sandbox is touched.
+ */
+async function runMergedDoneStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const mergedFile = process.env.FAKE_GH_MERGED;
+  if (!process.env.SESHBOARD_SMOKE_DEMO || !mergedFile || !process.env.CLAUDE_CONFIG_DIR) return 'ok: skipped, it needs the demo home and the fake gh (Windows has none)';
+  const repo = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-smoke-merged-')));
+  const branch = 'feat/smoke-merged';
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Smoke', '-c', 'user.email=smoke@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: repo, stdio: 'ignore' });
+  // A session an hour old on that branch; the merge is half an hour ago, so it is not active since.
+  const id = randomUUID();
+  const at = Date.now() - 3_600_000;
+  const record = (type: string, extra: Record<string, unknown>, ms: number) => JSON.stringify({ parentUuid: null, isSidechain: false, userType: 'external', cwd: repo, sessionId: id, version: '2.1.0', gitBranch: branch, entrypoint: 'cli', type, uuid: randomUUID(), timestamp: new Date(at + ms).toISOString(), ...extra });
+  const folder = join(process.env.CLAUDE_CONFIG_DIR, 'projects', repo.replace(/[^a-zA-Z0-9]/g, '-'));
+  const file = join(folder, `${id}.jsonl`);
+  const title = 'Smoke merged session';
+  const row = `document.querySelector('[data-session-list] [data-session-id="${id}"]')`;
+  // A look at the repositories needs the window to come to the front; afterwards the engine hears the window's real state.
+  const lookAgain = () => {
+    engine?.sendStanding({ type: 'foreground', foreground: false });
+    engine?.sendStanding({ type: 'foreground', foreground: true });
+    if (!win.isFocused()) engine?.sendStanding({ type: 'foreground', foreground: false });
+  };
+  const menu = async (label: string) => {
+    await js(`(() => { const r = ${row}.getBoundingClientRect(); ${row}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: r.left + 40, clientY: r.top + 20 })); })()`);
+    if (!(await waitInPage(win, `[...document.querySelectorAll('[role=menuitem]')].some((b) => b.innerText.startsWith(${JSON.stringify(label)}))`, 3_000))) return false;
+    await js(`[...document.querySelectorAll('[role=menuitem]')].find((b) => b.innerText.startsWith(${JSON.stringify(label)})).click()`);
+    return true;
+  };
+  // The Archived section is opened to find the Done row, and put back as it was.
+  let openedArchived = false;
+  try {
+    git('init', '-q', '-b', 'main');
+    writeFileSync(join(repo, 'README.md'), '# Merged\n');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'Initial commit');
+    git('switch', '-q', '-c', branch);
+    git('remote', 'add', 'origin', `https://github.com/${SMOKE_GITHUB_REPO}.git`);
+    writeFileSync(mergedFile, JSON.stringify({ branch, number: 261, mergedAt: Date.now() - 1_800_000 }));
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(file, [record('user', { message: { role: 'user', content: title } }, 0), record('assistant', { message: { id: 'msg_smokemerged', type: 'message', role: 'assistant', model: 'claude-sonnet-5-5', content: [{ type: 'text', text: 'Done.' }], stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } } }, 4_000), JSON.stringify({ type: 'ai-title', sessionId: id, aiTitle: title })].join('\n') + '\n');
+    utimesSync(file, new Date(at + 4_000), new Date(at + 4_000));
+    await js("document.querySelector('[data-session-list]').scrollTop = 0");
+    // The row shows once the engine has the session (it may already be in Done, then it is not rendered: go on).
+    await waitInPage(win, `!!${row}`, 10_000);
+    lookAgain();
+    // Done rows render under the Archived header, as they scroll into view: keep scrolling until this one appears.
+    let moved = false;
+    for (let i = 0; i < 40 && !moved; i++) {
+      await js("document.querySelector('[data-archived-toggle]') || (document.querySelector('[data-session-list]').scrollTop += 400)");
+      if ((await js("document.querySelector('[data-archived-toggle]')?.dataset.open")) === 'false') {
+        await js("document.querySelector('[data-archived-toggle]').click()");
+        openedArchived = true;
+      }
+      await js(`${row}?.scrollIntoView({ block: 'center' })`);
+      moved = (await js(`${row}?.querySelector('[data-row-done]')?.dataset.rowDone === 'merged'`)) as boolean;
+      if (!moved) await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    if (!moved) return `the merged session did not move to Done: ${String(await js(`${row}?.getAttribute('aria-label') ?? 'no row'`))}`;
+    const text = (await js(`${row}.querySelector('[data-row-done]').innerText`)) as string;
+    if (!text.includes('Merged #261')) return `the Done row says ${JSON.stringify(text)}, not Merged #261`;
+    // Reopen takes it out of Done; after another look it is still out (not a proof of the engine's guard: that is mergedDone.test.ts).
+    if (!(await menu('Reopen'))) return 'the Done row has no Reopen';
+    if (!(await waitInPage(win, `(document.querySelector('[data-session-list]').scrollTop = 0, !!${row} && !${row}.querySelector('[data-row-done]'))`, 5_000))) return 'Reopen left the session in Done';
+    lookAgain();
+    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    await js("document.querySelector('[data-session-list]').scrollTop = 0");
+    if (await js(`!${row} || !!${row}.querySelector('[data-row-done]')`)) return 'the reopened session was back in Done after another look';
+    return 'ok: a session whose pull request merged (fake gh) moved to Done with "Merged #261", Reopen took it out of Done, and it was still out after another look';
+  } finally {
+    rmSync(mergedFile, { force: true });
+    rmSync(file, { force: true });
+    rmSync(repo, { recursive: true, force: true });
+    // Its row goes with the file, so later steps find the demo's rows as before.
+    await waitInPage(win, `!document.querySelector('[data-session-id="${id}"]')`, 8_000);
+    if (openedArchived && (await js("document.querySelector('[data-archived-toggle]')?.dataset.open")) === 'true') await js("document.querySelector('[data-archived-toggle]').click()");
+    if (smokeSessionId) {
+      await js(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
+      await waitInPage(win, `!!document.querySelector('[data-current-session="${smokeSessionId}"]')`, 5_000);
+    }
+  }
 }
 
 /**
@@ -19534,8 +19678,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   // The page must act as the focused window (toasts count down only then, focus moves as with a person at the
   // keyboard), but macOS won't let an app take focus while another is in front or the screen is locked. Chromium's
   // focus emulation makes the page behave as focused whatever the system does, and leaves your focus alone.
-  win.webContents.debugger.attach('1.3');
-  await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
+  await emulateFocus(win.webContents);
   console.log(`[smoke] page focused: ${await win.webContents.executeJavaScript('document.hasFocus()')} (window focused: ${win.isFocused()})`);
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const step = smokeRun.step.bind(smokeRun);
@@ -19714,7 +19857,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
           },
         };
       },
-      host: (sessionId, cwd, state) => engine.send({ type: 'smokeQueueHost', sessionId, cwd, state }),
+      host: (sessionId, cwd, state, question) => engine.send({ type: 'smokeQueueHost', sessionId, cwd, state, ...(question ? { question } : {}) }),
       endTurn: async (sessionId, reply) => void (await engine.send({ type: 'smokePipelineTurn', sessionId, outcome: 'clean', reply })),
       live: (sessionId, messages) => engine.send({ type: 'smokeLive', sessionId, messages }),
       note: (text) => console.log(`[smoke] ${text}`),
@@ -19784,6 +19927,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('triggers: a trigger that starts a pipeline, from Run as and Start when…, starts one run with the issue as its task and the bolt on its run row', () => runTriggerPipelineStep(win), { timeoutMs: 60_000 });
   await step("triggers switches: a project's switch off, a paused trigger asks, Only this trigger then turns the next on with a toast and no dialog", () => runTriggersProjectSwitchStep(win), { timeoutMs: 60_000 });
   await step('triggers switches: the Schedules switch in Upcoming off, a schedule comes due, Turn on lists it and Skip all runs nothing', () => runSchedulesSwitchStep(win), { timeoutMs: 60_000 });
+  await step('triggers: the gh health line, and one banner for two triggers a signed-out gh paused', () => runTriggerGhHealthStep(win), { timeoutMs: 60_000 });
   await step('triggers switches: the editor\'s waiting list stepper changes the number and keeps its choice', () => runTriggerWaitingListStep(win), { timeoutMs: 60_000 });
   await step('triggers: priority: High set in the editor and Low from the ⋯ menu, the view sorted by priority lists High first, grouped and filtered by priority', () => runTriggerPriorityStep(win), { timeoutMs: 60_000 });
   await step('triggers: Duplicate to… marks a label the other project lacks and saves a copy that says "1 copy" on the original, a changed original says "1 is behind" and Sync from… takes the ticked fields', () => runTriggerDuplicateStep(win), { timeoutMs: 60_000 });
@@ -19816,6 +19960,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('catch-up pass: "N open" in the footer, Skip and Done go on to the next session', () => runCatchUpPassStep(win));
   await step("session note: N, shown under the title, found by search, in the header and its panel, cleared", () => runSessionNoteStep(win));
   await step('loose ends: the marker on a session with uncommitted files', () => runLooseEndsStep(win));
+  await step('merged to Done: a merged pull request (fake gh) moves its session to Done with Merged #N, and Reopen takes it out of Done', () => runMergedDoneStep(win), { timeoutMs: 60_000 });
   await step('remind me later: L, gone from the list, Upcoming, Remind now, back under Reminders, cleared on open', () => runRemindStep(win));
   await step('star on GitHub', () => runStarStep(win));
   await step('quick question', () => runQuickQuestionStep(win));

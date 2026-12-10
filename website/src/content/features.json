@@ -3092,6 +3092,11 @@
       "page": "usage"
     },
     {
+      "id": "feature:fit-with-ai-usage",
+      "name": "Fit with AI in Usage",
+      "page": "usage"
+    },
+    {
       "id": "feature:auto-update-checks",
       "name": "Check for updates automatically",
       "page": "settings/updates"
@@ -5802,6 +5807,11 @@
       "page": "projects/triggers"
     },
     {
+      "id": "feature:trigger-cost-outcome",
+      "name": "Cost and outcome per trigger: a trigger's card says what the sessions and pipeline runs it started in the last 30 days cost at API prices, and how many merged a pull request, went to Done, are still open or failed",
+      "page": "projects/triggers"
+    },
+    {
       "id": "feature:trigger-guardrails",
       "name": "Trigger guardrails: never bypass permissions, pause after 5 failed checks, the first check marks what is there as seen",
       "page": "projects/triggers"
@@ -5902,6 +5912,11 @@
       "page": "projects/triggers"
     },
     {
+      "id": "feature:triggers-activity",
+      "name": "Recent activity in the Triggers view: what every trigger started, held back, skipped or failed, and which are paused, newest first, each with its trigger and item; a click opens the session or run it started, else the trigger",
+      "page": "projects/triggers"
+    },
+    {
       "id": "feature:triggers-priority",
       "name": "Trigger priority: High, Normal or Low in the editor's Limits and the row's ⋯ menu (Priority ›), a Priority column and chip, Sort, Group by and a filter for priority in the Triggers view, Settings: Triggers: Projects in order (drag or arrows) and Keep slots for High, and why a waiting event waits when a limit over all triggers holds it",
       "page": "projects/triggers"
@@ -5918,7 +5933,7 @@
     },
     {
       "id": "feature:triggers-fit-with-ai",
-      "name": "Fit with AI in Duplicate to… and Sync from…: an optional helper (it costs a little) rewrites a trigger's prompt, branch, workflows, labels and pipeline for another project, on the profile and model you pick (default in Settings: Triggers: Fit with AI), with a diff per field to tick before anything is saved",
+      "name": "Fit with AI in Duplicate to… and Sync from…: an optional helper (it costs a little) rewrites a trigger's prompt, branch, workflows, labels and pipeline for another project, on the Claude Code or GitHub Copilot profile and model you pick (default in Settings: Triggers: Fit with AI), with a diff per field to tick before anything is saved",
       "page": "projects/triggers"
     },
     {
@@ -6149,6 +6164,11 @@
     {
       "id": "feature:companion-job-reply",
       "name": "Reply about a job from a companion's overview: Reply on a job's card or echo (on hover, or R on the focused card; a tap on the phone) puts \"Reply about <job>\" with its lane square over the message box (× or Esc cancels); what you send goes to the companion tagged with the job, once, and shows in its thread and in the overview with the job's tag, with no echo for your own words",
+      "page": "sessions/orchestrator"
+    },
+    {
+      "id": "feature:companion-job-questions",
+      "name": "Answer a job's question from its companion: a question, permission or plan from a session a companion started shows as a card at the foot of the job's thread (the session's own answers, field and keys), folding to one line once answered; the job's card in the overview says what it asks with Answer, or Allow and Not now for a simple permission; Needs you in the panel, Waiting for you in the Activity, a Since you looked chip and the companion's \"needs you\" line in the sidebar open the thread at the question; a job on another computer is answered there, or says why not with Open the session",
       "page": "sessions/orchestrator"
     },
     {
@@ -6560,6 +6580,11 @@
       "id": "feature:companion-reach",
       "name": "A companion's Reach in New companion and Settings › Companions: Its projects (the default), Its projects and these folders (a list you add to with a folder picker, or from Always allow on its card), or Anywhere on this computer, with a warning; Anywhere lets its file tools and shell use any folder within its rules, its sessions and automation any Seshboard project, and shows as Anywhere in its header",
       "page": "settings"
+    },
+    {
+      "id": "feature:triggers-gh-health",
+      "name": "Triggers: a line under the header says which account gh is signed in as and whether the rate limit is fine (orange when low, red when gh is signed out or the limit is used up), and one banner when a gh problem (signed out, gh missing, rate limited) holds back two or more triggers, with Check again and Resume",
+      "page": "projects/triggers"
     }
   ]
 }

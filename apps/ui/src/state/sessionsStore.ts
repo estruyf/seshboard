@@ -237,6 +237,8 @@ export interface SessionRowData {
   isWorktree: boolean;
   live: LiveSession | null;
   summary: SessionSummary | null;
+  /** A run row's pull request, while its merge keeps it in Done (a session's is in `summary.mergedPr`). */
+  mergedPr?: number | null;
   pinned: boolean;
   archivedAt: number | null;
   /** When the user unarchived it by hand: in the main list until there's activity after it. */

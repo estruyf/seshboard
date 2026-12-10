@@ -34,6 +34,13 @@ describe('followUpOf: what a job still has pending', () => {
     expect(followUpOf({ ...base, catchUp: card('question', 'Answer', 'waiting') })).toBeNull();
   });
 
+  it('drops Not pushed and a stale next step once its pull request merged, but keeps uncommitted changes and a question', () => {
+    expect(followUpOf({ ...base, merged: true, looseEnds: [{ kind: 'unpushed', commits: 2 }] })).toBeNull();
+    expect(followUpOf({ ...base, merged: true, catchUp: card('commit', 'Open a pull request') })).toBeNull();
+    expect(followUpOf({ ...base, merged: true, looseEnds: [{ kind: 'uncommitted', files: 1 }] })?.kind).toBe('uncommitted');
+    expect(followUpOf({ ...base, merged: true, catchUp: card('reply', 'Answer Claude’s question') })?.kind).toBe('question');
+  });
+
   it('lets Done close it on purpose, until something new happens in it', () => {
     const pending = { ...base, looseEnds: [{ kind: 'uncommitted' as const, files: 1 }] };
     expect(followUpOf({ ...pending, doneAt: 100 })).toBeNull();

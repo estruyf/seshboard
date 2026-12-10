@@ -306,6 +306,23 @@ export class ProviderHosts {
     return { answer: result.answer, ...(result.error ? { error: result.error } : {}), usage: result.usage ?? [], ...(result.usage ? {} : { usageUnknown: true }) };
   }
 
+  /** Whether Fit with AI can run on this provider profile: its driver answers one question with no tools (`answerOnce`). */
+  canAnswerOnce(profileId: string): boolean {
+    return !!this.adapterOf(profileId)?.driver?.answerOnce;
+  }
+
+  /**
+   * One question without a session (Fit with AI) on this provider profile, through its own CLI and login, with no tools.
+   * Its throwaway session is ephemeral. Refused for a provider without `answerOnce`: never Claude Code instead.
+   */
+  async answerOnce(params: { profileId: string; model: string | null; system: string; prompt: string; timeoutMs: number }): Promise<AskResult> {
+    const driver = this.adapterOf(params.profileId)?.driver;
+    if (!driver?.answerOnce) throw new RpcError('UNSUPPORTED', 'Fit with AI is not available for this provider');
+    const { profileId: _profileId, ...rest } = params;
+    const result = await driver.answerOnce({ ...rest, onStart: (id) => this.deps.ephemeral?.add(id) });
+    return { answer: result.answer, ...(result.error ? { error: result.error } : {}), usage: result.usage ?? [], ...(result.usage ? {} : { usageUnknown: true }) };
+  }
+
   /** The personal memory for a session of this provider, as a start's config. */
   private memoryFor(adapter: ProviderAdapter): { personalMemory?: { text: string; dir: string } } {
     const memory = this.deps.personalMemory?.(adapter.id) ?? null;

@@ -163,9 +163,11 @@ import { LaterStore } from './later/laterStore.ts';
 import { QueueAutoStarter } from './later/autoStart.ts';
 import { ScheduleStore } from './schedules/scheduleStore.ts';
 import { Scheduler, type RunHold } from './schedules/scheduler.ts';
+import { GhHealthReader } from './triggers/ghHealth.ts';
 import { branchExists, readFitRepo, readRepoInfo } from './triggers/repoInfo.ts';
 import { FIT_SMALL_MODEL, FitError, fitTrigger, readProjectDocs } from './triggers/fitWithAi.ts';
 import { TriggerStore } from './triggers/triggerStore.ts';
+import { triggerOutcome } from './triggers/triggerOutcome.ts';
 import { AutomationSettingsStore } from './triggers/automationSettings.ts';
 import { TriggerWatcher } from './triggers/watcher.ts';
 import { DeletedTriggers, eventsForUndo, eventsFromUndo, lookAgainQueued, lookTargets, offUntilProblem, oncePerItem } from './triggers/engineGlue.ts';
@@ -181,7 +183,7 @@ import { readExport } from './memory/memoryImport.ts';
 import { findSecrets } from './memory/secrets.ts';
 import { PERSONAL_DIR_KEY } from './settings/settingsTransfer.ts';
 import { repoFacts } from './sessions/looseEndsFacts.ts';
-import { mergedMoves } from './sessions/mergedDone.ts';
+import { mergedMoves, runCandidate } from './sessions/mergedDone.ts';
 import { BreakThrough, dueNow } from './sessions/reminders.ts';
 import { isCandidate, type BranchSession, type RepoFacts } from './sessions/looseEnds.ts';
 import { LooseEndsStore, LooseEndsWatcher, type RepoToCheck } from './sessions/looseEndsWatcher.ts';
@@ -331,6 +333,8 @@ export interface EngineOptions {
   vibe?: ProviderOptions['vibe'];
   /** How long `worktrees.list` waits for the facts of the worktrees before it answers without them (tests set 0). Defaults to 1.5 seconds. */
   worktreeFactsWaitMs?: number;
+  /** How long Fit with AI's picker waits for a provider's models (tests shorten it). */
+  fitModelsWaitMs?: number;
   /** Start watching ~/.claude immediately. Defaults to true. */
   watchSessions?: boolean;
   /** Claude Code itself. Defaults to the Agent SDK (tests pass a fake). */
@@ -527,7 +531,7 @@ export interface Engine {
    * a turn, `idle` ends it with `outcome`, `closed` takes it away. `needs-you` holds a made-up permission prompt, which
    * goes when the session moves on, or when Allow or Deny answers it (the menu bar's Allow).
    */
-  smokeQueueHost(host: { sessionId: string; cwd: string; state: 'running' | 'needs-you' | 'idle' | 'closed'; outcome?: 'clean' | 'error' | 'stopped'; compacting?: boolean; apiRetry?: ApiRetry | null; fast?: { blocked: string | null; on?: boolean }; suggestion?: string | null }): void;
+  smokeQueueHost(host: { sessionId: string; cwd: string; state: 'running' | 'needs-you' | 'idle' | 'closed'; outcome?: 'clean' | 'error' | 'stopped'; compacting?: boolean; apiRetry?: ApiRetry | null; fast?: { blocked: string | null; on?: boolean }; suggestion?: string | null; /** With needs-you: it asks this question (AskUserQuestion, Yes or No) instead of a command. */ question?: string }): void;
   /**
    * With `stubQueueStarts` only: made-up waits and check-ins for Activity › Waiting (the smoke test's), or null to take
    * exactly those away again. Real ones are left alone.
@@ -635,6 +639,9 @@ const statSafe = (path: string) => {
     return undefined;
   }
 };
+
+/** How long Fit with AI's picker waits for a provider's model list before it lists the profile without one. */
+const FIT_MODELS_WAIT_MS = 5_000;
 
 export function createEngine(options: EngineOptions): Engine {
   const startedAt = Date.now();
@@ -747,8 +754,8 @@ export function createEngine(options: EngineOptions): Engine {
       const { sessionId, asks } = payload as { sessionId: string; asks: CompanionAsk[] };
       remote?.companionAsksChanged(sessionId, asks);
     }
-    // Pipeline runs are part of a phone's list, and what they say is a push.
-    if (name === 'runs.changed' || name === 'runs.removed') remote?.sessionsChanged();
+    // Pipeline runs (and each session's loose ends) are part of a phone's list; what runs say is a push.
+    if (name === 'runs.changed' || name === 'runs.removed' || name === 'sessions.looseEnds') remote?.sessionsChanged();
     // So are the orchestrators: a start, a queued one and a pull request change the overview there.
     if (name === 'orchestrator.changed' || name === 'companions.changed') remote?.sessionsChanged();
     if (name === 'runs.notice') remote?.runNotice((payload as { notice: PipelineNotice }).notice);
@@ -1430,8 +1437,17 @@ export function createEngine(options: EngineOptions): Engine {
   const awakeForLink = (info: HostInfo) => {
     if (!awake.has(info.sessionId) && info.state !== 'closed' && info.state !== 'error' && !sessionDone(info) && orchestrator.linkedAcross(info.sessionId)) awake.set(info.sessionId, true, info);
   };
-  /** A host as the windows see it: with its Keep awake flag. */
-  const withAwake = (info: HostInfo): HostInfo => (awake.has(info.sessionId) ? { ...info, keepAwake: true } : info);
+  /**
+   * Sessions running a turn a companion sent them (#424: message_session, a relay), not one you or a start began. The
+   * focus limit leaves them out while they work; the mark goes when the turn ends.
+   */
+  const companionTurns = new Set<string>();
+  /** A host as the windows see it: with its Keep awake flag, and whether a companion sent its turn. */
+  const withAwake = (info: HostInfo): HostInfo => {
+    const marked = companionTurns.has(info.sessionId);
+    if (!marked && !awake.has(info.sessionId)) return info;
+    return { ...info, ...(awake.has(info.sessionId) ? { keepAwake: true } : {}), ...(marked ? { companionTurn: true } : {}) };
+  };
   /**
    * What hosts report, the same for Claude Code's (`HostManager`) and other providers' (`ProviderHosts`): the windows,
    * the transcript, catch-up, pipelines, triggers and the queue treat both alike.
@@ -1451,6 +1467,8 @@ export function createEngine(options: EngineOptions): Engine {
       transcripts.running(info.sessionId, info.state === 'running' || info.state === 'starting');
       // A turn that ended, or a session that closed or failed, writes nothing more.
       if (info.state === 'idle' || info.state === 'closed' || info.state === 'error') streamBlocks.delete(info.sessionId);
+      // A companion's turn ends with the turn (`onTurnEnd`), or with the session.
+      if (info.state === 'closed' || info.state === 'error') companionTurns.delete(info.sessionId);
       if (info.state === 'idle') {
         touchGit(info.sessionId);
         transcripts.settled(info.sessionId);
@@ -1497,6 +1515,7 @@ export function createEngine(options: EngineOptions): Engine {
       runner?.answered(sessionId);
     },
     onTurnEnd: (sessionId, outcome) => {
+      companionTurns.delete(sessionId);
       // The agent may have removed its own folder (git worktree remove): the session goes on in one that is there.
       void moveIfGone(sessionId).catch((error: Error) => log('warn', `Moving ${sessionId} out of its removed folder failed: ${error.message}`));
       retitle(sessionId);
@@ -1784,7 +1803,17 @@ export function createEngine(options: EngineOptions): Engine {
     for (const hit of search.search(query, 300, [...byId.keys()])) if (!found.includes(hit.sessionId)) found.push(hit.sessionId);
     return found.slice(0, limit).map((id) => ({ id, title: byId.get(id)!.title, updatedAt: byId.get(id)!.updatedAt }));
   };
+  // Triggers settings' usage guard: the 5-hour window or an unscoped weekly one of the account the trigger starts
+  // with, from its plan usage (read at most every 10 minutes; the helper sends `/usage`, which uses no tokens).
+  // The watcher and list_triggers both ask it, so they can't disagree.
+  const usageAbove = async ({ profileId, cwd }: { profileId: string | null; cwd: string }, percent: number): Promise<string | null> => {
+    const id = profileId && profiles.has(profileId) ? profileId : folderProfile(cwd);
+    const read = await planUsage(id, false, 10 * 60_000);
+    const over = read?.usage?.limits.find((l) => (l.kind === 'session' || (l.kind.startsWith('weekly') && l.scope === null)) && l.percent >= percent);
+    return over ? `its ${over.kind === 'session' ? '5-hour' : 'weekly'} limit is at ${Math.round(over.percent)}%` : null;
+  };
   const sessionTools = new SessionTools({
+    usageAbove,
     session: (id) => {
       const summary = sessions.get(id) ?? null;
       // A session started a moment ago has no summary yet (nor the smoke test's stand-ins): its folder, from its host.
@@ -1957,9 +1986,19 @@ export function createEngine(options: EngineOptions): Engine {
         appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'send', sessionId, text })}\n`);
         return;
       }
-      const sent = await hosts.send({ sessionId, text, attachments, fork: false, mode: 'queue' });
-      sessions.wake(sessionId);
-      return { queued: sent.queued, id: sent.messageUuid };
+      // A companion's message to a session it started is talk, not new work: the focus limit leaves its turn out. Only
+      // when the session is quiet now: one at work keeps counting for its own turn, which the message waits behind.
+      const busy = hosts.list().hosts.some((h) => h.sessionId === sessionId && (h.state === 'running' || h.state === 'starting' || h.state === 'needs-you'));
+      const marks = !busy && !companions.ofSession(sessionId);
+      if (marks) companionTurns.add(sessionId);
+      try {
+        const sent = await hosts.send({ sessionId, text, attachments, fork: false, mode: 'queue' });
+        sessions.wake(sessionId);
+        return { queued: sent.queued, id: sent.messageUuid };
+      } catch (error) {
+        if (marks) companionTurns.delete(sessionId);
+        throw error;
+      }
     },
     asksChanged: (sessionId, asks) => broadcast('companions.asks', { sessionId, asks }),
     relaysChanged: (sessionId, relays) => {
@@ -2800,6 +2839,8 @@ export function createEngine(options: EngineOptions): Engine {
   const smokeHosts = new Map<string, HostInfo>();
   /** The stand-ins holding a made-up permission prompt (`needs-you`). */
   const smokePermissions = new Set<string>();
+  /** The stand-ins that ask a question rather than a command (`smokeQueueHost`'s `question`), by session id. */
+  const smokeQuestions = new Map<string, string>();
   /** Main sends the focus limit (`setQueueFocus`): an item that starts by itself waits for a free slot instead of asking. */
   let queueFocus: { limit: number | null; countExternal: boolean } = { limit: null, countExternal: false };
   /**
@@ -2831,13 +2872,15 @@ export function createEngine(options: EngineOptions): Engine {
   };
   /** How many sessions count toward the focus limit now: the same count as the window's (without other computers'). */
   const focusCount = () => {
-    const hostMap = new Map<string, HostInfo>([...hosts.list().hosts, ...smokeHosts.values()].map((h) => [h.sessionId, h]));
+    const hostMap = new Map<string, HostInfo>([...hosts.list().hosts, ...smokeHosts.values()].map((h) => [h.sessionId, withAwake(h)]));
     const live = new Map(liveList().map((l) => [l.sessionId, l]));
     const summaries = new Map([...hostMap.keys(), ...live.keys()].flatMap((id) => {
       const summary = sessions.get(id);
       return summary ? [[id, summary] as const] : [];
     }));
-    return focusSessions({ hosts: hostMap, live, sessions: summaries, permissions: hosts.list().permissions, countExternal: queueFocus.countExternal }).length;
+    // A companion's own chat is talk with its sessions, never a piece of work of yours (#424).
+    const companionChats = new Set(companions.infos().flatMap((c) => (c.sessionId ? [c.sessionId] : [])));
+    return focusSessions({ hosts: hostMap, live, sessions: summaries, permissions: hosts.list().permissions, countExternal: queueFocus.countExternal, companionChats }).length;
   };
   /**
    * Where a queued or triggered draft starts: a worktree with a made-up name, or the current checkout on its branch. A
@@ -2933,8 +2976,9 @@ export function createEngine(options: EngineOptions): Engine {
    * A stand-in session this app "runs" (`stubQueueStarts` only): the smoke test drives one through a turn, and the
    * screenshots' demo shows a session queued items start after (`DemoUsage.queueHosts`).
    */
-  const standInHost: Engine['smokeQueueHost'] = ({ sessionId, cwd, state, outcome, compacting, apiRetry, fast, suggestion }) => {
+  const standInHost: Engine['smokeQueueHost'] = ({ sessionId, cwd, state, outcome, compacting, apiRetry, fast, suggestion, question }) => {
     if (!options.stubQueueStarts) return;
+    if (state === 'needs-you' && question && !smokePermissions.has(sessionId)) smokeQuestions.set(sessionId, question);
     const before = smokeHosts.get(sessionId);
     const info: HostInfo = {
       ...(before ?? {
@@ -2979,6 +3023,7 @@ export function createEngine(options: EngineOptions): Engine {
       smokePermissions.add(sessionId);
       broadcast('session.permission', smokePermission(sessionId));
     } else if (state !== 'needs-you' && smokePermissions.delete(sessionId)) {
+      smokeQuestions.delete(sessionId);
       broadcast('session.permissionResolved', { requestId, sessionId });
     }
     autoStarter?.onHost(info);
@@ -2988,6 +3033,23 @@ export function createEngine(options: EngineOptions): Engine {
   const smokeOutsideFolder = join(options.seshboardHome ?? join(options.dataDir, 'seshboard-home'), 'smoke-shared');
   const smokePermission = (sessionId: string): PermissionRequest => {
     const companion = companions.ofSession(sessionId) !== null;
+    const question = smokeQuestions.get(sessionId);
+    if (question !== undefined) {
+      return {
+        requestId: `smoke-permission-${sessionId}`,
+        sessionId,
+        toolName: 'AskUserQuestion',
+        toolUseId: null,
+        input: { questions: [{ question, header: 'Question', multiSelect: false, options: [{ label: 'Yes', description: '' }, { label: 'No', description: '' }] }] },
+        title: null,
+        description: null,
+        decisionReason: null,
+        blockedPath: null,
+        alwaysLabel: null,
+        agentId: null,
+        createdAt: Date.now(),
+      };
+    }
     return {
       requestId: `smoke-permission-${sessionId}`,
       sessionId,
@@ -3107,7 +3169,7 @@ export function createEngine(options: EngineOptions): Engine {
   const startScheduled = async (draft: LaterDraft, title: string): Promise<string> => {
     // The smoke test never sends a prompt to Claude: the run is recorded with a session that doesn't exist.
     if (options.stubQueueStarts) return `smoke-scheduled-${randomUUID()}`;
-    const { sessionId } = await createSession({
+    const { sessionId, ready } = await createSession({
       cwd: draft.cwd,
       prompt: draft.prompt,
       attachments: draft.attachments ?? [],
@@ -3117,6 +3179,14 @@ export function createEngine(options: EngineOptions): Engine {
       profileId: draft.profileId && profiles.has(draft.profileId) ? draft.profileId : null,
       ...draftWorkspace(draft),
     });
+    // A schedule or a trigger records its session as started only once its worktree is there (#390). One that can't be
+    // made fails the start, so the trigger tries again and the run says why, instead of a session that never ran and
+    // that nothing finds after a restart.
+    const failed = await ready;
+    if (failed) {
+      hosts.close(sessionId);
+      throw new Error(failed);
+    }
     pendingTitles.set(sessionId, title);
     applyTitles([sessionId]);
     return sessionId;
@@ -3252,14 +3322,7 @@ export function createEngine(options: EngineOptions): Engine {
     queued: (itemId) => !!later.get(itemId),
     queuedAt: (itemId) => later.get(itemId)?.createdAt ?? null,
     hold: scheduleHold,
-    // Triggers settings' usage guard: the 5-hour window or an unscoped weekly one of the account the trigger starts
-    // with, from its plan usage (read at most every 10 minutes; the helper sends `/usage`, which uses no tokens).
-    usageAbove: async ({ profileId, cwd }, percent) => {
-      const id = profileId && profiles.has(profileId) ? profileId : folderProfile(cwd);
-      const read = await planUsage(id, false, 10 * 60_000);
-      const over = read?.usage?.limits.find((l) => (l.kind === 'session' || (l.kind.startsWith('weekly') && l.scope === null)) && l.percent >= percent);
-      return over ? `its ${over.kind === 'session' ? '5-hour' : 'weekly'} limit is at ${Math.round(over.percent)}%` : null;
-    },
+    usageAbove,
     start: async (draft, title) => {
       if (!options.stubQueueStarts) return startScheduled(draft, title);
       const sessionId = `smoke-triggered-${randomUUID()}`;
@@ -3329,6 +3392,8 @@ export function createEngine(options: EngineOptions): Engine {
   };
   /** What the trigger editor shows about a project's repository; each part that gh can't answer is left empty. */
   const triggerRepoInfo = (root: string) => readRepoInfo(ghIn, root);
+  // gh's sign-in and rate limit for the Triggers view's health line: asked at most every few minutes, from the home folder.
+  const ghHealth = new GhHealthReader({ gh: ghIn, cwd: homedir() });
 
   const scheduler = new Scheduler({
     store: schedules,
@@ -4160,7 +4225,10 @@ export function createEngine(options: EngineOptions): Engine {
       githubOrigins.save(sessionId, origin, { cwd: top, branch });
     }
     underParent(sessionId, params.parentSessionId);
-    return { sessionId };
+    // When the worktree made here is there: null, or git's reason it couldn't be made (it never rejects, so callers that
+    // don't wait leave nothing unhandled). The session opens before it, so New session doesn't wait for git.
+    const ready: Promise<string | null> = prepared ? prepared.then(() => null, (error: Error) => `Could not make the worktree: ${error.message}`) : Promise.resolve(null);
+    return { sessionId, ready };
   };
 
   /** Sessions with an unsent message or a queued prompt (Up next too): the sidebar's lists keep them whatever their age. */
@@ -4217,6 +4285,7 @@ export function createEngine(options: EngineOptions): Engine {
       ...(options.remote.runAppUpdate ? { runAppUpdate: options.remote.runAppUpdate } : {}),
       sources: () => ({ summaries: sessions.snapshot().sessions, live: liveList(), ...hosts.list(), kept: keptSessions() }),
       triggerSessions: () => triggers.sessions(),
+      looseEnds: () => looseEnds?.all() ?? new Map(),
       // The phone's triggers and switches (`automation.*`): the engine's own requests, so their rules hold. Turning on sends
       // no `onResume` and no `run`: Triggers settings decide, and each schedule follows its own Missed setting.
       automation: {
@@ -4346,7 +4415,7 @@ export function createEngine(options: EngineOptions): Engine {
           pendingTitles.set(created.sessionId, title);
           applyTitles([created.sessionId]);
         }
-        return created;
+        return { sessionId: created.sessionId };
       },
       repoOf: (root) => githubRepo(root),
       // The remote branches and what `fresh` starts from go with them, for a new worktree's Branch from.
@@ -4629,15 +4698,32 @@ export function createEngine(options: EngineOptions): Engine {
       donePr: summary.donePr ?? null,
       looseEnds: loose.has(summary.id),
     }));
-    const moves = mergedMoves(facts, candidates, looseEndsOwner);
+    // A run row of its own (started from New session) takes the merge of its steps' branch, as a session does.
+    const byId = new Map(candidates.map((c) => [c.id, c]));
+    const runs = (runner?.list() ?? []).filter(({ run }) => !run.parentSessionId).flatMap(({ run, steps }) => {
+      const mine = steps.flatMap((step) => byId.get(step.sessionId ?? '') ?? []);
+      const goesOn = run.status === 'running' || run.status === 'waiting' || run.status === 'paused';
+      return mine.length ? [runCandidate({ ...run, goesOn }, mine, loose.has(run.id), now, retention.archiveAfterDays)] : [];
+    });
+    const moves = mergedMoves(facts, [...candidates, ...runs], looseEndsOwner);
     if (moves.length === 0) return;
-    sessions.markMerged(moves);
+    sessions.markMerged(moves.filter((m) => !isRunId(m.sessionId)));
     for (const { sessionId, pr } of moves) {
+      let title = sessions.get(sessionId)?.title ?? 'Untitled session';
+      if (isRunId(sessionId)) {
+        try {
+          runner?.archive(sessionId, true, pr);
+        } catch (error) {
+          log('warn', `Couldn't move run ${sessionId} to Done: ${error instanceof Error ? error.message : String(error)}`);
+          continue;
+        }
+        title = runner?.state(sessionId)?.run.title ?? title;
+      }
       // As Done by hand: a trigger's issue loses its labels, and the checks stop being followed.
       triggerWatcher?.released(sessionId);
       checksWatcher.release(sessionId);
-      mergedPending.push({ id: sessionId, title: sessions.get(sessionId)?.title ?? 'Untitled session', pr });
-      log('info', `Moved session ${sessionId} to Done: pull request #${pr} merged`);
+      mergedPending.push({ id: sessionId, title, pr });
+      log('info', `Moved ${isRunId(sessionId) ? 'run' : 'session'} ${sessionId} to Done: pull request #${pr} merged`);
     }
     flushMerged();
   };
@@ -4682,34 +4768,55 @@ export function createEngine(options: EngineOptions): Engine {
   });
   // --- Fit with AI (Duplicate to…, Sync from…) ------------------------------------------------------------------------
   /**
-   * The profiles Fit with AI runs on: Claude Code's. Other providers answer only as a fork of one of their sessions
-   * (their driver's `ask`), not one question without a session, so they are left out until they can.
+   * The profiles Fit with AI runs on: Claude Code's, and a provider's whose driver answers one question with no tools
+   * (`ProviderDriver.answerOnce`, Copilot's). The other providers can't turn their tools off, so they get none.
    */
-  const fitUsable = (id: string) => profiles.has(id) && profiles.providerOf(id) === 'claude';
+  const fitUsable = (id: string) => profiles.has(id) && (profiles.providerOf(id) === 'claude' || providerHosts.canAnswerOnce(id));
   /**
    * The profile Fit with AI runs on when the dialog picks none (Triggers settings', else the built-in one), and the
-   * model a profile runs with when the dialog picks no model: the settings' model on the settings' profile, else Haiku.
+   * model a profile runs with when the dialog picks no model: the settings' model on the settings' profile, else Haiku
+   * on Claude Code and the provider's own default on another.
    */
   const fitDefaults = () => {
     const settings = automation.triggerSettings().fitWithAi;
-    const profileId = settings.profileId && fitUsable(settings.profileId) ? settings.profileId : BUILTIN_PROFILE_ID;
-    return { profileId, modelFor: (id: string) => (id === profileId ? (settings.model ?? FIT_SMALL_MODEL) : FIT_SMALL_MODEL) };
+    // The saved model belongs to the saved profile ("Default profile" too): one that can't run Fit any more takes its
+    // model with it, so the built-in profile never runs another provider's model.
+    const savedHolds = settings.profileId === null || fitUsable(settings.profileId);
+    const profileId = settings.profileId && savedHolds ? settings.profileId : BUILTIN_PROFILE_ID;
+    const fallback = (id: string) => (profiles.providerOf(id) === 'claude' ? FIT_SMALL_MODEL : null);
+    return { profileId, modelFor: (id: string) => (id === profileId && savedHolds ? (settings.model ?? fallback(id)) : fallback(id)) };
   };
-  const fitProfiles = () => {
+  const fitProfiles = async () => {
     const defaults = fitDefaults();
     // Claude Code reports one model list for all its profiles; each profile gets its own, with the model it runs on.
     const listed = hosts.listModels().map((m) => m.value);
-    return profiles
-      .snapshot()
-      .profiles.filter((p) => p.provider === 'claude')
+    const all = profiles.snapshot().profiles;
+    const claude = all
+      .filter((p) => p.provider === 'claude')
       .map((p) => {
-        const defaultModel = defaults.modelFor(p.id);
+        const defaultModel = defaults.modelFor(p.id)!;
         return { profileId: p.id, name: p.name, provider: p.provider, defaultModel, models: [...new Set([defaultModel, FIT_SMALL_MODEL, ...listed])] };
       });
+    // Another provider's profile is listed too: with its own models where it can run Fit with AI, else unavailable.
+    const others = await Promise.all(
+      all
+        .filter((p) => p.provider !== 'claude')
+        .map(async (p) => {
+          if (!providerHosts.canAnswerOnce(p.id)) return { profileId: p.id, name: p.name, provider: p.provider, defaultModel: null, models: [], unavailable: `${PROVIDER_NAMES[p.provider]} can't answer with its tools off` };
+          const defaultModel = defaults.modelFor(p.id);
+          // A stuck provider never holds up the picker: past the wait it is listed on its own default model.
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const waited = new Promise<[]>((resolve) => (timer = setTimeout(() => resolve([]), options.fitModelsWaitMs ?? FIT_MODELS_WAIT_MS)));
+          const listedModels = providerProfiles.adapter(p.id)?.driver?.models().catch(() => []) ?? Promise.resolve([]);
+          const models = (await Promise.race([listedModels, waited]).finally(() => clearTimeout(timer))).map((m) => m.value);
+          return { profileId: p.id, name: p.name, provider: p.provider, defaultModel, models: [...new Set([...(defaultModel ? [defaultModel] : []), ...models])] };
+        }),
+    );
+    return [...claude, ...others];
   };
   /** Rewrites a trigger for another project with a short helper; nothing is saved. */
   const fitTriggerFor = async (trigger: TriggerSave, targetRoot: string, profileId: string | null, model: string | null) => {
-    if (profileId && !fitUsable(profileId)) throw new RpcError('INVALID', 'Fit with AI runs on Claude Code profiles. Pick another profile.');
+    if (profileId && !fitUsable(profileId)) throw new RpcError('INVALID', 'Fit with AI isn’t available on that profile. Pick another profile.');
     const defaults = fitDefaults();
     const runOn = profileId ?? defaults.profileId;
     if (!statSafe(targetRoot)?.isDirectory()) throw new RpcError('NOT_FOUND', 'That project’s folder isn’t there.');
@@ -4729,10 +4836,13 @@ export function createEngine(options: EngineOptions): Engine {
     try {
       return await fitTrigger(
         {
-          ask: (params) => hosts.answerOnce(params),
-          // Kept as Ask about this session's are, on the profile's usage scope: the helper leaves no transcript.
+          // Another provider's profile answers through its own CLI and login, never through Claude Code.
+          ask: (params) => (profiles.providerOf(params.profileId) === 'claude' ? hosts.answerOnce(params) : providerHosts.answerOnce(params)),
+          // Kept as Ask about this session's are, on the profile's usage scope (a provider's: its folder): the helper
+          // leaves no transcript.
           record: (usedProfile, usage) => {
-            askStore.recordUsage(scopeOf(profiles.runtime(usedProfile).configDir), null, `fit-${randomUUID()}`, Date.now(), usage);
+            const provider = profiles.providerProfiles().find((p) => p.id === usedProfile);
+            askStore.recordUsage(scopeOf(provider?.home ?? profiles.runtime(usedProfile).configDir), null, `fit-${randomUUID()}`, Date.now(), usage);
             broadcast('usage.tokens', { profileIds: [usedProfile], scan: null });
           },
           stub: options.stubFit,
@@ -5300,7 +5410,8 @@ export function createEngine(options: EngineOptions): Engine {
       const list = hosts.list();
       return { ...list, hosts: [...list.hosts, ...smokeHosts.values()].map(withAwake), permissions: [...list.permissions, ...[...smokePermissions].map(smokePermission)] };
     },
-    'session.create': (params) => createSession(params),
+    // Only the id goes out: `ready` is a promise, which can't cross the port.
+    'session.create': async (params) => ({ sessionId: (await createSession(params)).sessionId }),
     'session.send': (params) => sendAsYou(params),
     'session.queue.remove': ({ sessionId, id }) => ({ message: hosts.dequeue(sessionId, id) }),
     'session.queue.move': ({ sessionId, id, toIndex }) => {
@@ -6082,9 +6193,29 @@ export function createEngine(options: EngineOptions): Engine {
       if (!triggers.event(eventId)) throw new RpcError('NOT_FOUND', 'That event is gone');
       return { event: (await triggerWatcher?.startEvent(eventId)) ?? null };
     },
-    'triggers.fitProfiles': () => ({ profiles: fitProfiles() }),
+    'triggers.fitProfiles': async () => ({ profiles: await fitProfiles() }),
     'triggers.fit': ({ trigger, targetRoot, profileId, model }) => fitTriggerFor(trigger, targetRoot, profileId ?? null, model ?? null),
     'triggers.history': ({ id }) => ({ versions: triggers.history(id) }),
+    'triggers.outcome': ({ id, days }) => {
+      if (!triggers.get(id)) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
+      const since = scheduleNow() - days * 86_400_000;
+      const hostList = [...hosts.list().hosts, ...smokeHosts.values()];
+      const outcome = triggerOutcome(days, triggers.sessionsOf(id, since), triggers.failedSince(id, since), {
+        work: (linked) => {
+          // A pipeline run's id: its steps' sessions, Done with its row, failed when it stopped.
+          const run = runner?.state(linked);
+          if (run) return { sessionIds: run.steps.flatMap((step) => (step.sessionId ? [step.sessionId] : [])), done: run.run.archivedAt !== null, failed: run.run.status === 'stopped' };
+          const host = hostList.find((h) => h.sessionId === linked);
+          const session = sessions.get(linked);
+          // Neither running here nor on disk: deleted (or a run that was).
+          if (!host && !session) return null;
+          return { sessionIds: [linked], done: (session?.archivedAt ?? null) !== null, failed: host?.state === 'error' };
+        },
+        cost: (sessionId) => insights.sessionCost(sessionProfile(sessionId), sessionId),
+        prStates: (sessionId) => linkStore.prsOf(sessionId).map((pr) => pr.state),
+      });
+      return { outcome };
+    },
     'triggers.clearHistory': ({ id }) => {
       if (!triggers.get(id)) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
       triggers.clearHistory(id);
@@ -6105,6 +6236,7 @@ export function createEngine(options: EngineOptions): Engine {
       return saveTrigger({ ...version.trigger, activeHours: version.trigger.activeHours ?? null, id, projectRoot: current.projectRoot, paused: current.paused, priority: current.priority, copiedFrom: current.copiedFrom }, 'restore');
     },
     'triggers.repoInfo': ({ root }) => triggerRepoInfo(root),
+    'triggers.ghHealth': ({ fresh }) => ghHealth.read(fresh),
     // --- Pipelines (#179) -------------------------------------------------------------------------------------------
     'pipelines.list': ({ root }) => ({ pipelines: root ? pipelineStore.forProject(root) : pipelineStore.list() }),
     'pipelines.showBuiltIns': ({ show }) => {

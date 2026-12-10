@@ -299,6 +299,12 @@ describe('the profile and model Fit with AI runs on', () => {
     expect(fitSelection(profiles, { profileId: 'gone', model: 'x' }, {}, 'default').profile).toBe(profiles[0]);
   });
 
+  it('never picks a profile listed as unavailable', () => {
+    const agy = { profileId: 'agy', name: 'Antigravity', provider: 'antigravity', defaultModel: null, models: [], unavailable: "Antigravity can't answer with its tools off" };
+    expect(fitSelection([agy, ...profiles], { profileId: 'agy', model: null }, {}, 'agy').profile).toBe(profiles[0]);
+    expect(fitSelection([agy], none, {}, 'agy').profile).toBeNull();
+  });
+
   it('keeps the saved model while the profile is the default one, and shows the profile\'s own model with nothing saved', () => {
     expect(fitSelection(profiles, { profileId: null, model: 'sonnet' }, {}, 'default')).toMatchObject({ profile: profiles[0], model: 'sonnet', explicit: { profileId: 'default', model: 'sonnet' } });
     expect(fitSelection(profiles, { profileId: 'gone', model: 'x' }, {}, 'default')).toMatchObject({ model: 'haiku' });

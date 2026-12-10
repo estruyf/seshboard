@@ -1465,7 +1465,24 @@ export const migrations: readonly string[] = [
     SELECT DISTINCT session_id, CAST(strftime('%s', 'now') AS INTEGER) * 1000 FROM companion_sessions WHERE kind != 'own'
     ON CONFLICT (id) DO UPDATE SET viewed_at = MAX(COALESCE(session_flags.viewed_at, 0), excluded.viewed_at);
   `,
-  // v100: a trigger's Watch only (#408): a dry run that records what it would start as `watched` events and starts
+  // v100: "Merged #123" on a Done row shows only while the merge's own move to Done still stands. `done_pr` stays the
+  // "merge handled" marker; `merged_at` is the `archived_at` the merge set. Sessions in Done from a merge keep their label.
+  `
+  ALTER TABLE session_flags ADD COLUMN merged_at INTEGER;
+  UPDATE session_flags SET merged_at = archived_at WHERE done_pr IS NOT NULL AND archived_at IS NOT NULL;
+  `,
+  // v101: a run row started from New session goes to Done when its pull request merges, once, like a session
+  // (`session_flags.done_pr` and `merged_at` v100): the merge handled, and the `archived_at` the merge set.
+  `
+  ALTER TABLE pipeline_runs ADD COLUMN done_pr INTEGER;
+  ALTER TABLE pipeline_runs ADD COLUMN merged_at INTEGER;
+  `,
+  // v102: when an event's start failed (`failed_at`), for the failed count of a trigger's cost and outcome over a window
+  // (#408). Null for events from before and for those that never failed. Kept with the rest of `trigger_events`.
+  `
+  ALTER TABLE trigger_events ADD COLUMN failed_at INTEGER;
+  `,
+  // v103: a trigger's Watch only (#408): a dry run that records what it would start as `watched` events and starts
   // nothing. Existing triggers run for real. Your choice: kept with the rest of `triggers`.
   `
   ALTER TABLE triggers ADD COLUMN watch_only INTEGER NOT NULL DEFAULT 0;

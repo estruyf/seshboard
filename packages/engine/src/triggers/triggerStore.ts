@@ -207,9 +207,9 @@ export class TriggerStore {
         ON CONFLICT (trigger_id, key) DO UPDATE SET id = excluded.id, kind = excluded.kind, title = excluded.title, url = excluded.url,
           fields_json = excluded.fields_json, context = excluded.context, status = excluded.status, reason = excluded.reason, session_id = NULL,
           run_id = NULL, item_id = NULL, label = NULL, reassigned_to = NULL, done_at = NULL, created_at = excluded.created_at, started_at = NULL, item_at = excluded.item_at,
-          queued_prompt = NULL, start_tries = 0
+          queued_prompt = NULL, start_tries = 0, failed_at = NULL
         WHERE trigger_events.status NOT IN ('waiting', 'queued')`),
-      setStatus: db.prepare('UPDATE trigger_events SET status = ?, reason = ?, session_id = COALESCE(?, session_id), run_id = COALESCE(?, run_id), item_id = ?, started_at = COALESCE(?, started_at) WHERE id = ?'),
+      setStatus: db.prepare("UPDATE trigger_events SET status = ?, reason = ?, session_id = COALESCE(?, session_id), run_id = COALESCE(?, run_id), item_id = ?, started_at = COALESCE(?, started_at), failed_at = CASE WHEN ? = 'failed' THEN ? ELSE failed_at END WHERE id = ?"),
       setLabel: db.prepare('UPDATE trigger_events SET label = ? WHERE id = ?'),
       setStartTries: db.prepare('UPDATE trigger_events SET start_tries = ? WHERE id = ?'),
       setQueuedPrompt: db.prepare('UPDATE trigger_events SET queued_prompt = ? WHERE id = ?'),
@@ -224,6 +224,9 @@ export class TriggerStore {
       deleteEvent: db.prepare('DELETE FROM trigger_events WHERE id = ?'),
       forgetSessions: db.prepare('DELETE FROM trigger_sessions WHERE trigger_id = ?'),
       sessions: db.prepare('SELECT session_id, trigger_id, event_id, trigger_name, kind, ref, url, at FROM trigger_sessions ORDER BY at, rowid'),
+      sessionsOf: db.prepare('SELECT session_id, trigger_id, event_id, trigger_name, kind, ref, url, at FROM trigger_sessions WHERE trigger_id = ? AND at >= ? ORDER BY at, rowid'),
+      // Events from before `failed_at` fall back to their start, then to when they were found.
+      failedSince: db.prepare("SELECT id FROM trigger_events WHERE trigger_id = ? AND status = 'failed' AND COALESCE(failed_at, started_at, created_at) >= ?"),
       addSession: db.prepare(`INSERT INTO trigger_sessions (session_id, trigger_id, event_id, trigger_name, kind, ref, url, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (session_id) DO NOTHING`),
     };
@@ -386,7 +389,7 @@ export class TriggerStore {
       for (const { event, context, itemAt, queuedPrompt } of events) {
         if (event.triggerId !== parsed.id) continue;
         this.statements.insertEvent.run(event.id, event.triggerId, event.key, event.kind, event.title, event.url, JSON.stringify(event.fields), context, event.status, event.reason, event.createdAt, itemAt ?? null);
-        this.statements.setStatus.run(event.status, event.reason, event.sessionId, event.runId, event.itemId, event.startedAt, event.id);
+        this.statements.setStatus.run(event.status, event.reason, event.sessionId, event.runId, event.itemId, event.startedAt, event.status, null, event.id);
         if (event.label) this.statements.setLabel.run(event.label, event.id);
         if (event.startTries) this.statements.setStartTries.run(event.startTries, event.id);
         if (event.doneAt !== null) this.statements.setDone.run(event.doneAt, event.id);
@@ -600,7 +603,7 @@ export class TriggerStore {
 
   /** Moves an event on: started (with its session or run), queued (with its item), skipped or replaced (with why). */
   setStatus(id: string, status: TriggerEventStatus, extra: { reason?: string | null; sessionId?: string | null; runId?: string | null; itemId?: string | null; startedAt?: number | null } = {}): TriggerEvent | null {
-    this.statements.setStatus.run(status, clipReason(extra.reason ?? null), extra.sessionId ?? null, extra.runId ?? null, extra.itemId ?? null, extra.startedAt ?? null, id);
+    this.statements.setStatus.run(status, clipReason(extra.reason ?? null), extra.sessionId ?? null, extra.runId ?? null, extra.itemId ?? null, extra.startedAt ?? null, status, this.now(), id);
     return this.event(id)?.event ?? null;
   }
 
@@ -647,7 +650,24 @@ export class TriggerStore {
 
   /** The sessions triggers started (also those of deleted triggers: they still came from one). */
   sessions(): TriggerSession[] {
-    return (this.statements.sessions.all() as unknown as Array<{ session_id: string; trigger_id: string; event_id: string; trigger_name: string; kind: string; ref: string; url: string; at: number }>).flatMap((row) => {
+    return this.links(this.statements.sessions.all());
+  }
+
+  /** The sessions and runs one trigger started since `since`, oldest first. */
+  sessionsOf(triggerId: string, since: number): TriggerSession[] {
+    return this.links(this.statements.sessionsOf.all(triggerId, since));
+  }
+
+  /**
+   * The ids of a trigger's events whose start failed since `since` (by when it failed). Only what is still kept: a
+   * trigger keeps its last `TRIGGER_EVENTS_KEPT` events.
+   */
+  failedSince(triggerId: string, since: number): string[] {
+    return (this.statements.failedSince.all(triggerId, since) as Array<{ id: string }>).map((row) => row.id);
+  }
+
+  private links(rows: unknown[]): TriggerSession[] {
+    return (rows as unknown as Array<{ session_id: string; trigger_id: string; event_id: string; trigger_name: string; kind: string; ref: string; url: string; at: number }>).flatMap((row) => {
       const parsed = TriggerSession.safeParse({ sessionId: row.session_id, triggerId: row.trigger_id, eventId: row.event_id, triggerName: row.trigger_name, kind: row.kind, ref: row.ref, url: row.url, at: row.at });
       return parsed.success ? [parsed.data] : [];
     });

@@ -1,4 +1,4 @@
-import { parseAgentMessage, parseCompanionReply, parseSessionUpdate } from '@seshboard/protocol/client';
+import { matchQueuedStarts, parseAgentMessage, parseCompanionReply, parseSessionUpdate, queuedStartTitle } from '@seshboard/protocol/client';
 import type { DisplayItem } from '../transcript/displayItems.ts';
 
 /*
@@ -7,9 +7,11 @@ import type { DisplayItem } from '../transcript/displayItems.ts';
  * tests import it.
  */
 
-/** A session the companion started, as the tags need it. */
+/** A session the companion started, as the tags need it: its title and start time tie a queued start to it. */
 export interface JobSession {
   sessionId: string;
+  title?: string;
+  startedAt?: number;
 }
 
 /** The tool's own name, without the MCP server's prefix (`mcp__seshboard__start_session`). */
@@ -28,6 +30,28 @@ export function startedBy(item: DisplayItem, started: readonly JobSession[]): st
   const known = started.find((s) => text.includes(s.sessionId));
   if (known) return known.sessionId;
   return /\bas session ([^\s,]+?)[.,]?(?:\s|$)/.exec(text)?.[1] ?? null;
+}
+
+/**
+ * The session each start_session call started, by index. A start that waited in the queue names none: it is tied to
+ * the session Seshboard recorded under its title once a slot freed (`matchQueuedStarts`), so it gets its card, lane
+ * and thread like any other.
+ */
+export function startedSessions(items: readonly DisplayItem[], started: readonly JobSession[]): Map<number, string> {
+  const begun = new Map<number, string>();
+  const queued: Array<{ index: number; title: string; at: number | null }> = [];
+  items.forEach((item, index) => {
+    const direct = startedBy(item, started);
+    if (direct) return void begun.set(index, direct);
+    if (item.kind !== 'tool' || toolName(item.name) !== 'start_session' || !item.result || item.result.isError) return;
+    const title = queuedStartTitle(item.result.text);
+    if (title !== null) queued.push({ index, title, at: item.at });
+  });
+  if (!queued.length) return begun;
+  const candidates = started.flatMap((s) => (typeof s.title === 'string' ? [{ sessionId: s.sessionId, title: s.title, startedAt: s.startedAt ?? 0 }] : []));
+  const matched = matchQueuedStarts(queued, candidates, new Set(begun.values()));
+  queued.forEach((call, i) => matched[i] && begun.set(call.index, matched[i]!));
+  return begun;
 }
 
 /** The session another session tool (message_session, read_session, wait_for_session) acted on, when it is a job. */
@@ -53,15 +77,36 @@ function startJob(item: DisplayItem, started: readonly JobSession[]): string | n
 }
 
 /**
+ * The starts that still wait in the queue, by the call's key, with the title they will start with: no session yet. The
+ * overview shows each as a Queued card in place of its call, until it starts and becomes a job like any other.
+ */
+export function queuedStarts(items: readonly DisplayItem[], started: readonly JobSession[]): Map<string, string> {
+  const begun = startedSessions(items, started);
+  const out = new Map<string, string>();
+  items.forEach((item, index) => {
+    if (begun.has(index) || item.kind !== 'tool' || toolName(item.name) !== 'start_session' || !item.result || item.result.isError) return;
+    const title = queuedStartTitle(item.result.text);
+    if (title !== null) out.set(item.key, title);
+  });
+  return out;
+}
+
+/** A queued start's stand-in job in the overview, until it starts: never a session id, never stored as seen. */
+export const QUEUED_JOB = 'queued:';
+export const isQueuedJob = (job: string): boolean => job.startsWith(QUEUED_JOB);
+
+/**
  * Every item's job, by index:
  * - a session update: its session; a reply: the job of what it quotes; a started session's message: that session;
- * - a start_session call: the session it started;
- * - the companion's text in the turn after a session update or a reply about a job: that job, unless the turn also
- *   touches another job (a start, a message to another session);
- * - a turn your plain message started: none.
+ * - a start_session call: the session it started (a queued one: once it started);
+ * - a message_session, read_session or wait_for_session call on a job: that job, so it goes to its thread;
+ * - the companion's text, thinking and tool calls in the turn after a session update or a reply about a job: that job,
+ *   unless the turn also touches another job (a start, a message to another session);
+ * - a turn your plain message started: none, except the calls above.
  */
 export function jobTags(items: readonly DisplayItem[], started: readonly JobSession[]): Array<string | null> {
   const tags: Array<string | null> = items.map(() => null);
+  const begunAt = startedSessions(items, started);
   let i = 0;
   while (i < items.length) {
     // One turn: its first item, up to the next message that starts one.
@@ -74,17 +119,25 @@ export function jobTags(items: readonly DisplayItem[], started: readonly JobSess
     for (let j = i; j < end; j++) {
       const item = items[j]!;
       if (item.kind !== 'tool') continue;
-      const begun = startedBy(item, started);
+      const begun = begunAt.get(j);
       if (begun) {
         tags[j] = begun;
         touched.add(begun);
         continue;
       }
-      const other = touchedBy(item, started);
-      if (other) touched.add(other);
+      const other = item.subagent ? null : touchedBy(item, started);
+      if (other) {
+        tags[j] = other;
+        touched.add(other);
+      }
     }
     if (first && touched.size === 1) {
-      for (let j = i + 1; j < end; j++) if (items[j]!.kind === 'text' && !(items[j] as { subagent: boolean }).subagent) tags[j] = first;
+      for (let j = i + 1; j < end; j++) {
+        const item = items[j]!;
+        if (tags[j] !== null) continue;
+        if ((item.kind === 'text' || item.kind === 'tool') && !item.subagent) tags[j] = first;
+        else if (item.kind === 'thinking') tags[j] = first;
+      }
     }
     i = end;
   }
@@ -106,7 +159,8 @@ export function jobStarts(items: readonly DisplayItem[], tags: ReadonlyArray<str
   items.forEach((item, index) => {
     if (startsTurn(item)) turnStart = item.key;
     const tag = tags[index];
-    if (item.kind === 'tool' && tag && turnStart && !starts.has(tag)) starts.set(tag, turnStart);
+    // Only the call that started it: a later message_session to it is in its thread, not where it began.
+    if (item.kind === 'tool' && toolName(item.name) === 'start_session' && tag && turnStart && !starts.has(tag)) starts.set(tag, turnStart);
   });
   return starts;
 }

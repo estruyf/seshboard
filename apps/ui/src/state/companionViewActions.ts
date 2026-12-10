@@ -77,6 +77,26 @@ export function openJobThread(chatSessionId: string, job: string): void {
   useCompanionThread.getState().setThread(chatSessionId, job);
 }
 
+/**
+ * A job's thread at what it asks you (Needs you, Waiting for you, a Since you looked chip, the job card's Answer): the
+ * chat comes back with the thread open, its question card scrolled into view and focused, never the job's session.
+ */
+export function openJobAtQuestion(chatSessionId: string, job: string): void {
+  asCompanionView(() => useSessions.getState().showAlone(chatSessionId));
+  useCompanionThread.getState().openAtQuestion(chatSessionId, job);
+}
+
+/**
+ * The same from outside the companion's view (its sidebar row's "needs you" line): enters the view first. Falls back to
+ * the job's session when the companion has no chat.
+ */
+export async function openCompanionQuestion(companionId: string, job: string): Promise<void> {
+  await enterCompanionView(companionId);
+  const chat = useCompanions.getState().companions.find((c) => c.id === companionId)?.sessionId;
+  if (chat) openJobAtQuestion(chat, job);
+  else useSessions.getState().select(job);
+}
+
 /** A session is still there (a pane whose session was deleted meanwhile is left out on the way back). */
 const sessionThere = (id: string) => useSessions.getState().sessions.has(id) || useSessions.getState().live.has(id);
 
