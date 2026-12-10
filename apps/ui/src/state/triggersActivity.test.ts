@@ -21,4 +21,12 @@ describe('activityFeed', () => {
     const feed = activityFeed([trigger({})], [event({ id: 'first', createdAt: 5 }), event({ id: 'second', createdAt: 5 }), event({ id: 'orphan', triggerId: 'gone', createdAt: 9 })]);
     expect(feed.map((i) => (i.kind === 'event' ? i.event.id : ''))).toEqual(['second', 'first']);
   });
+
+  it('gives a waiting event its place in its trigger\'s waiting list, oldest first', () => {
+    const feed = activityFeed(
+      [trigger({ id: 'a' }), trigger({ id: 'b' })],
+      [event({ id: 'a1', triggerId: 'a', status: 'waiting', createdAt: 1 }), event({ id: 'b1', triggerId: 'b', status: 'waiting', createdAt: 2 }), event({ id: 'a2', triggerId: 'a', status: 'waiting', createdAt: 3 }), event({ id: 's', triggerId: 'a', createdAt: 4 })],
+    );
+    expect(feed.map((i) => (i.kind === 'event' ? [i.event.id, i.position] : []))).toEqual([['s', undefined], ['a2', 2], ['b1', 1], ['a1', 1]]);
+  });
 });
