@@ -198,6 +198,7 @@ export class RunStore {
    * request merged and moved it (`mergedDone.ts`). A row still in Done from its merge, quiet since, keeps that moment
    * when it is archived again, so "Merged #…" stays. `activityAt`: the newest activity of its step sessions, which
    * lift the row's own (activity after the merge brings the row back, so Done by hand then takes a new moment).
+   * Reopen clears the merge's moment, so Done by hand later never reads "Merged #…", even in the same millisecond.
    */
   setArchived(id: string, archived: boolean, mergedPr?: number, activityAt = 0): PipelineRun | null {
     const row = this.statements.run.get(id) as unknown as RunRow | undefined;
@@ -205,7 +206,7 @@ export class RunStore {
     const now = this.now();
     const stays = archived && mergedPr === undefined && row.archived_at !== null && row.archived_at === row.merged_at && row.archived_at >= Math.max(row.updated_at, activityAt);
     const at = stays ? row.archived_at : now;
-    this.statements.archiveRun.run(archived ? at : null, archived ? null : now, mergedPr ?? row.done_pr, mergedPr !== undefined ? at : row.merged_at, id);
+    this.statements.archiveRun.run(archived ? at : null, archived ? null : now, mergedPr ?? row.done_pr, mergedPr !== undefined ? at : archived ? row.merged_at : null, id);
     return this.get(id);
   }
 

@@ -279,11 +279,13 @@ export class SessionIndex {
    */
   setFlags(sessionId: string, change: { pinned?: boolean; archived?: boolean }): void {
     const current = this.flags.get(sessionId) ?? NO_FLAGS;
-    const now = this.archiveStamp(sessionId, current, Date.now());
+    const now = Date.now();
     const next: Flags = {
       ...current,
       ...(change.pinned !== undefined ? { pinned: change.pinned } : {}),
-      ...(change.archived !== undefined ? { archivedAt: change.archived ? now : null, restoredAt: change.archived ? null : now } : {}),
+      // Reopen ends the merge's move to Done: its moment goes, so Done by hand later never reads "Merged #…" again.
+      ...(change.archived === true ? { archivedAt: this.archiveStamp(sessionId, current, now), restoredAt: null } : {}),
+      ...(change.archived === false ? { archivedAt: null, restoredAt: now, mergedAt: null } : {}),
       // Done takes the reminder away: it is settled.
       ...(change.archived === true ? { remindAt: null, remindedAt: null } : {}),
     };
@@ -307,8 +309,7 @@ export class SessionIndex {
     const at = Date.now();
     for (const id of sessionIds) {
       const current = this.flags.get(id) ?? NO_FLAGS;
-      const now = this.archiveStamp(id, current, at);
-      this.storeFlags(id, { ...current, ...(archived ? { pinned: false, archivedAt: now, restoredAt: null } : { archivedAt: null, restoredAt: now }) });
+      this.storeFlags(id, { ...current, ...(archived ? { pinned: false, archivedAt: this.archiveStamp(id, current, at), restoredAt: null } : { archivedAt: null, restoredAt: at, mergedAt: null }) });
     }
     this.publish(this.known(sessionIds), []);
   }
@@ -334,7 +335,7 @@ export class SessionIndex {
   wake(sessionId: string): void {
     const current = this.flags.get(sessionId);
     if (!current || current.archivedAt === null) return;
-    this.writeFlags(sessionId, { ...current, archivedAt: null });
+    this.writeFlags(sessionId, { ...current, archivedAt: null, mergedAt: null });
   }
 
   /** Remind me later (`at`), or no reminder (null), for several sessions in one change. A new time starts over. */
