@@ -183,7 +183,7 @@ function CompanionRow({ companion, statusOf }: { companion: NamedCompanion; stat
     <li className="group/companion relative">
       <button
         type="button"
-        onClick={() => void openCompanion(companion.id)}
+        onClick={() => void openCompanion(companion.id, true)}
         onContextMenu={openMenu}
         aria-busy={starting || undefined}
         aria-current={selected || undefined}

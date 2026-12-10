@@ -6,6 +6,7 @@ import { companionViewHistory, useCompanionView } from './companionViewStore.ts'
 import { openThreadOf, useCompanionThread } from './companionThreadStore.ts';
 import { ensureCompanionSession, useCompanions } from './companionsStore.ts';
 import { useComputers } from './computersStore.ts';
+import { useDrafts } from './draftsStore.ts';
 import { isRemoteRowId } from './remoteSelection.ts';
 import { useSessions } from './sessionsStore.ts';
 import { useSidebar } from './sidebarStore.ts';
@@ -41,7 +42,7 @@ export function screenNow(): ViewBefore {
  * the panel, opened if it was closed. Another companion's view switches straight to this one; this companion's view
  * goes back to its chat. Its session starts first when it has none.
  */
-export async function enterCompanionView(id: string): Promise<void> {
+export async function enterCompanionView(id: string, { focus = false }: { focus?: boolean } = {}): Promise<void> {
   const sessionId = await ensureCompanionSession(id);
   if (!sessionId || !useCompanions.getState().companions.some((c) => c.id === id)) return;
   asCompanionView(() => {
@@ -50,6 +51,8 @@ export async function enterCompanionView(id: string): Promise<void> {
     useSidebarList.getState().setList('companion');
     useSidebar.getState().setState('open');
   });
+  // `focus` (its face on the rail): the cursor in its chat's box once it shows, unless a dialog or a permission card holds it.
+  if (focus) useDrafts.getState().requestFocus(sessionId, { soft: true });
 }
 
 /** Back to a companion's chat from one of its sessions (the back arrow, its crumb, its header in the panel). */

@@ -8,6 +8,9 @@ import { usePreferences } from '../../state/preferencesStore.ts';
 import { remoteCompanionState, type RailRemoteCompanion } from '../../state/remoteCompanions.ts';
 import { openRow, useShownRowId } from '../../state/useRemoteRows.ts';
 import { toast } from '../../state/toastStore.ts';
+import { useDrafts } from '../../state/draftsStore.ts';
+import { parseRemoteRowId } from '../../state/remoteSelection.ts';
+import { remoteSessionDraftKey } from '../../state/remoteDrafts.ts';
 import { useComputerTint } from '../computers/ComputerChip.tsx';
 import { companionColorVars } from './companionAsk.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
@@ -66,7 +69,7 @@ export function RailCompanion({ companion, face, slot, quiet = false }: { compan
         data-companion-face={face}
         data-selected={selected || undefined}
         data-companion-view-on={inView || undefined}
-        onClick={() => void enterCompanionView(companion.id)}
+        onClick={() => void enterCompanionView(companion.id, { focus: true })}
         onContextMenu={onContextMenu}
         onKeyDown={(event) => menuKey(event, setMenu)}
         className={`relative flex size-9 shrink-0 items-center justify-center rounded-[9px] ${selected ? 'bg-selected' : 'hover:bg-border/50'} ${slot.dragging ? 'shadow-lg ring-1 ring-border' : ''}`}
@@ -122,6 +125,9 @@ export function openRailRemoteCompanion(remote: Pick<RailRemoteCompanion, 'offli
   }
   if (useCompanionView.getState().id !== null) leaveCompanionView({ restore: false });
   openRow(rowId);
+  // Its chat's box takes the cursor once it shows, unless a dialog or a permission card holds it.
+  const ref = parseRemoteRowId(rowId);
+  if (ref) useDrafts.getState().requestFocus(remoteSessionDraftKey(ref.computerId, ref.sessionId), { soft: true });
 }
 
 /**

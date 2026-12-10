@@ -41,12 +41,12 @@ export function useQuickCompanions(): { companions: QuickCompanion[]; faces: Rea
       const lastUsed = Math.max(chat?.viewedAt ?? 0, chat?.updatedAt ?? 0, ...c.started.map((s) => s.startedAt));
       const line = starting.has(c.id) ? { tone: 'working' as const, state: 'Starting…' } : companionStateLine({ own, hasSession: c.sessionId !== null, started: c.started.map((s) => statusOf(s.sessionId)), paused: c.paused });
       faces.set(c.id, { look: c, face: companionAvatarState(c, statusOf, starting.has(c.id)) });
-      return { key: c.id, id: c.id, name: c.name, computerId: null, computerName: null, offline: false, reach: companionReach(c.projects, nameOf), ...line, lastUsed };
+      return { key: c.id, id: c.id, name: c.name, computerId: null, computerName: null, offline: false, reach: companionReach(c.projects, nameOf), ...line, lastUsed, chat: c.sessionId };
     });
     const remote = remoteCompanionEntries(computers, lists, hidden).map((entry): QuickCompanion => {
       faces.set(entry.key, { look: entry.look, face: entry.offline ? 'idle' : remoteCompanionState(entry, mode).face });
       const line = companionStateLine({ own: entry.own, hasSession: entry.rowId !== null, started: entry.started, paused: entry.paused, offline: entry.offline });
-      return { key: entry.key, id: entry.id, name: entry.name, computerId: entry.computerId, computerName: entry.computerName, offline: entry.offline, reach: null, ...line, lastUsed: 0 };
+      return { key: entry.key, id: entry.id, name: entry.name, computerId: entry.computerId, computerName: entry.computerName, offline: entry.offline, reach: null, ...line, lastUsed: 0, chat: entry.rowId };
     });
     return { companions: [...here, ...remote], faces };
   }, [local, starting, statusOf, projects, sessions, computers, lists, hidden, mode]);

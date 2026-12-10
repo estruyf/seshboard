@@ -6,6 +6,12 @@ import {
   backspaceAtStart,
   changedOptions,
   EMPTY_FIELD,
+  companionPlaceholder,
+  companionSend,
+  companionsFor,
+  companionTokenLabel,
+  pickCompanion,
+  sentLine,
   escapeStep,
   firstLine,
   moveActive,
@@ -229,17 +235,17 @@ describe('the sections', () => {
 describe('the token', () => {
   it('takes the place of the query, and the field takes the task', () => {
     const picked = pickProject({ ...EMPTY_FIELD, query: 'sesh' }, '/p/seshboard');
-    expect(picked).toEqual({ project: '/p/seshboard', query: '', task: '' });
+    expect(picked).toEqual({ project: '/p/seshboard', companion: null, query: '', task: '' });
   });
 
   it('goes with ⌫ at the start, keeping the task for when a project is picked again', () => {
-    const field = { project: '/p/seshboard', query: '', task: 'Fix it' };
-    expect(backspaceAtStart(field, { start: 0, end: 0 })).toEqual({ project: null, query: '', task: 'Fix it' });
+    const field = { project: '/p/seshboard', companion: null, query: '', task: 'Fix it' };
+    expect(backspaceAtStart(field, { start: 0, end: 0 })).toEqual({ project: null, companion: null, query: '', task: 'Fix it' });
     expect(pickProject(backspaceAtStart(field, { start: 0, end: 0 })!, '/p/worklog').task).toBe('Fix it');
   });
 
   it('stays when the caret is not at the start, or text is selected', () => {
-    const field = { project: '/p/seshboard', query: '', task: 'Fix it' };
+    const field = { project: '/p/seshboard', companion: null, query: '', task: 'Fix it' };
     expect(backspaceAtStart(field, { start: 3, end: 3 })).toBeNull();
     expect(backspaceAtStart(field, { start: 0, end: 3 })).toBeNull();
     expect(backspaceAtStart(EMPTY_FIELD, { start: 0, end: 0 })).toBeNull();
@@ -307,7 +313,7 @@ describe('after a start', () => {
 });
 
 describe('companions', () => {
-  const companion = (name: string, over: Partial<QuickCompanion> = {}): QuickCompanion => ({ key: name, id: name, name, computerId: null, computerName: null, offline: false, reach: 'Seshboard', tone: 'idle', state: 'Idle', lastUsed: 0, ...over });
+  const companion = (name: string, over: Partial<QuickCompanion> = {}): QuickCompanion => ({ key: name, id: name, name, computerId: null, computerName: null, offline: false, reach: 'Seshboard', tone: 'idle', state: 'Idle', lastUsed: 0, chat: `chat-${name}`, ...over });
   const nova = companion('Nova', { tone: 'working', state: 'Working · 2 running', lastUsed: 5 });
   const innie = companion('Innie', { key: 'm1:Innie', computerId: 'm1', computerName: 'involv-elio', reach: null });
   const away = companion('Away', { key: 'm2:Away', computerId: 'm2', computerName: 'old-mac', reach: null, offline: true, state: 'Offline' });
@@ -364,5 +370,48 @@ describe('companions', () => {
     expect(companionStateLine({ own: 'unread', hasSession: true, started: [], paused: false })).toEqual({ tone: 'idle', state: 'New reply' });
     expect(companionStateLine({ own: undefined, hasSession: false, started: [], paused: false })).toEqual({ tone: 'idle', state: 'Not started' });
     expect(companionStateLine({ own: 'running', hasSession: true, started: [], paused: false, offline: true })).toEqual({ tone: 'idle', state: 'Offline' });
+  });
+
+  it('picks a companion as the token, and ⌫ at the start goes back to the list', () => {
+    const field = pickCompanion({ ...EMPTY_FIELD, query: 'nov', task: 'kept' }, 'Nova');
+    expect(field).toEqual({ project: null, companion: 'Nova', query: '', task: 'kept' });
+    // A project picked after drops the companion, and the other way round.
+    expect(pickCompanion({ ...EMPTY_FIELD, project: '/p' }, 'Nova').project).toBeNull();
+    expect(pickProject(field, '/p').companion).toBeNull();
+    expect(backspaceAtStart(field, { start: 0, end: 0 })).toEqual({ project: null, companion: null, query: '', task: 'kept' });
+    expect(backspaceAtStart(field, { start: 2, end: 2 })).toBeNull();
+    expect(escapeStep({ done: false, list: false, field })).toBe('clear-task');
+    expect(escapeStep({ done: false, list: false, field: { ...field, task: '' } })).toBe('unpick');
+  });
+
+  it('names the companion on the token and in the field', () => {
+    expect(companionPlaceholder('Nova')).toBe('Message Nova…');
+    expect(companionTokenLabel(nova)).toBe('Companion: Nova. Backspace to change.');
+    expect(companionTokenLabel(innie)).toBe('Companion: Innie on involv-elio. Backspace to change.');
+  });
+
+  it('sends, opens, or says why not', () => {
+    expect(companionSend(nova, { text: ' hi ', attachments: 0, open: false })).toEqual({ kind: 'send', text: 'hi', open: false });
+    expect(companionSend(nova, { text: 'hi', attachments: 0, open: true })).toEqual({ kind: 'send', text: 'hi', open: true });
+    // Send and open with nothing typed only opens it; Send does nothing.
+    expect(companionSend(nova, { text: '  ', attachments: 0, open: true })).toEqual({ kind: 'open' });
+    expect(companionSend(nova, { text: '', attachments: 0, open: false })).toEqual({ kind: 'none' });
+    // Pictures alone go to one here.
+    expect(companionSend(nova, { text: '', attachments: 1, open: false })).toEqual({ kind: 'send', text: '', open: false });
+    // Another computer's: text only, once it has a chat there, and only while it is online.
+    expect(companionSend(innie, { text: 'hi', attachments: 0, open: false })).toEqual({ kind: 'send', text: 'hi', open: false });
+    expect(companionSend(innie, { text: 'hi', attachments: 1, open: false })).toMatchObject({ kind: 'blocked', message: expect.stringContaining("Pictures can't go") });
+    expect(companionSend({ ...innie, chat: null }, { text: 'hi', attachments: 0, open: false })).toEqual({ kind: 'blocked', message: 'Innie has no chat on involv-elio yet.' });
+    expect(companionSend(away, { text: 'hi', attachments: 0, open: true })).toEqual({ kind: 'blocked', message: 'old-mac is offline. Message Away once it is back.' });
+  });
+
+  it('offers only the companions here while pictures are attached', () => {
+    expect(companionsFor([nova, innie, away], false).map((c) => c.name)).toEqual(['Nova', 'Innie', 'Away']);
+    expect(companionsFor([nova, innie, away], true).map((c) => c.name)).toEqual(['Nova']);
+  });
+
+  it('confirms what was sent', () => {
+    expect(sentLine('Nova', 'Look at the build\nand more', 0)).toEqual({ title: 'Sent to Nova', detail: '“Look at the build” went to its chat.' });
+    expect(sentLine('Nova', '', 2)).toEqual({ title: 'Sent to Nova', detail: 'The pictures went to its chat.' });
   });
 });

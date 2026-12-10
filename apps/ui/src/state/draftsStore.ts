@@ -21,9 +21,12 @@ interface DraftsState {
   /** The saved drafts have been read (or there were none to read). */
   loaded: boolean;
   /** A message box should take focus with the caret at the end of its text (opened from the Unsent list or ⌘P). */
-  focus: { key: string; nonce: number } | null;
-  /** Text to quote at the end of a message box, which then takes focus (Quote in reply from the conversation); `plain` adds it as it is. */
-  quote: { key: string; text: string; nonce: number; plain?: boolean; heading?: string } | null;
+  focus: { key: string; nonce: number; soft?: boolean } | null;
+  /**
+   * Text to quote at the end of a message box, which then takes focus (Quote in reply from the conversation); `plain` adds it as it is.
+   * `soft` (opening a companion): the text goes in, but the focus stays where a dialog or a permission card holds it (`focusHeld`).
+   */
+  quote: { key: string; text: string; nonce: number; plain?: boolean; heading?: string; soft?: boolean } | null;
   /** Images to add to a message box (an element picked in the browser); the box with that key takes them. */
   images: { key: string; images: ImageAttachment[]; nonce: number } | null;
   /**
@@ -58,9 +61,10 @@ interface DraftsState {
   load(drafts: Record<string, ComposerDraft>, firstPrompts?: Record<string, FirstPrompt<ImageAttachment>>): void;
   /** Drafts that changed in another window, by key (`null`: gone). That window settles them; this one takes them as they are. */
   applyRelayed(change: Record<string, ComposerDraft | null>): void;
-  requestFocus(key: string): void;
+  /** `soft`: only when no dialog, menu or permission card needs the focus (`focusHeld`); the caret still goes to the end. */
+  requestFocus(key: string, options?: { soft?: boolean }): void;
   clearFocus(): void;
-  requestQuote(key: string, text: string, options?: { plain?: boolean; heading?: string }): void;
+  requestQuote(key: string, text: string, options?: { plain?: boolean; heading?: string; soft?: boolean }): void;
   clearQuote(): void;
   requestImages(key: string, images: ImageAttachment[]): void;
   clearImages(): void;
@@ -214,9 +218,9 @@ export const useDrafts = create<DraftsState>()((set, get) => {
         return { drafts };
       });
     },
-    requestFocus: (key) => set({ focus: { key, nonce: ++focusRequests } }),
+    requestFocus: (key, options) => set({ focus: { key, nonce: ++focusRequests, ...(options?.soft ? { soft: true } : {}) } }),
     clearFocus: () => set({ focus: null }),
-    requestQuote: (key, text, options) => set({ quote: { key, text, nonce: ++focusRequests, ...(options?.plain ? { plain: true } : {}), ...(options?.heading ? { heading: options.heading } : {}) } }),
+    requestQuote: (key, text, options) => set({ quote: { key, text, nonce: ++focusRequests, ...(options?.plain ? { plain: true } : {}), ...(options?.heading ? { heading: options.heading } : {}), ...(options?.soft ? { soft: true } : {}) } }),
     clearQuote: () => set({ quote: null }),
     requestImages: (key, images) => set({ images: { key, images, nonce: ++focusRequests } }),
     clearImages: () => set({ images: null }),

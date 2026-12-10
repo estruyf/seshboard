@@ -30,6 +30,7 @@ import { UltrathinkMirror } from './UltrathinkMirror.tsx';
 import { hasMarks, splitMarks } from './messageMarks.ts';
 import { padTag, removeTag, stripTagPads, tagBeforeCaret, tagIndex, type TagLook } from './tags.ts';
 import { useUltrathink } from '../../state/ultrathinkStore.ts';
+import { focusHeld } from '../../lib/focusHeld.ts';
 import { branchOf, linkableSessions } from './sessionLinks.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { companionOptions, type CompanionPick } from '../../state/companions.ts';
@@ -650,11 +651,13 @@ export const Composer = memo(function Composer(props: ComposerProps) {
 
   // Opened from the Unsent list or ⌘P: focus, caret at the end.
   const focusRequest = useDrafts((s) => (draftKey !== undefined && s.focus?.key === draftKey ? s.focus.nonce : null));
-  // A box that can't take focus yet (connecting, its folder not known yet) keeps the request until it can.
+  // A box that can't take focus yet (connecting, its folder not known yet) keeps the request until it can. A soft one
+  // (a companion opened) leaves the focus with a dialog or a permission card that holds it.
   useEffect(() => {
     if (focusRequest === null || props.disabledReason) return;
+    const soft = !!useDrafts.getState().focus?.soft;
     useDrafts.getState().clearFocus();
-    caretToEnd(true);
+    caretToEnd(!(soft && focusHeld()));
   }, [focusRequest, props.disabledReason]);
 
   // Quote in reply (or a prompt put here for you, `plain`): it goes at the end, as if typed (so ⌘Z takes it out), and the caret under it.
@@ -665,7 +668,8 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     const el = ref.current;
     const edit = quoteRequest.plain ? appendText(el?.value ?? text, quoteRequest.text) : appendQuote(el?.value ?? text, quoteRequest.text, quoteRequest.heading);
     if (!edit) return;
-    if (!el || el.disabled) return setText((current) => current + edit.insert);
+    // Soft (a companion opened with a message): the text goes in, but a dialog or a permission card keeps the focus.
+    if (!el || el.disabled || (quoteRequest.soft && focusHeld())) return setText((current) => current + edit.insert);
     history.current!.reset();
     closePalette();
     el.focus();

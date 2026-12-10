@@ -170,6 +170,8 @@ export interface QuickCompanion {
   state: string;
   /** When it was last used (its chat or a session it started), for the order; 0 when unknown. */
   lastUsed: number;
+  /** Its chat: the session here, or its row id on the other computer (`remoteRowId`); null when it has none yet. */
+  chat: string | null;
 }
 
 /** What a companion reaches, short: its one project's name, how many projects, or all of them. */
@@ -218,6 +220,14 @@ export interface QuickSection {
   id: 'actions' | 'companions' | 'needs-you' | 'projects' | 'more' | 'results' | QuickList;
   title: string;
   rows: QuickRow[];
+}
+
+/**
+ * The companions Quick start can offer for what is in the draft: all of them, or with pictures attached only the ones
+ * here, since a companion on another computer takes text alone.
+ */
+export function companionsFor<T extends Pick<QuickCompanion, 'computerId'>>(companions: readonly T[], attached: boolean): T[] {
+  return attached ? companions.filter((c) => c.computerId === null) : [...companions];
 }
 
 /**
@@ -300,19 +310,30 @@ export function moveActive(count: number, current: number, key: string): number 
 export interface QuickField {
   /** The picked project's root (the questions folder for a quick question), or null. */
   project: string | null;
+  /** The picked companion's `QuickCompanion.key`, or null. Never with a project. */
+  companion: string | null;
   query: string;
   task: string;
 }
 
-export const EMPTY_FIELD: QuickField = { project: null, query: '', task: '' };
+export const EMPTY_FIELD: QuickField = { project: null, companion: null, query: '', task: '' };
 
 /** Picking a project: it becomes the token, and the field takes the task. */
-export const pickProject = (field: QuickField, root: string): QuickField => ({ ...field, project: root, query: '' });
+export const pickProject = (field: QuickField, root: string): QuickField => ({ ...field, project: root, companion: null, query: '' });
+
+/** Picking a companion: it becomes the token (by its `QuickCompanion.key`), and the field takes the message. */
+export const pickCompanion = (field: QuickField, key: string): QuickField => ({ ...field, project: null, companion: key, query: '' });
+
+/** A project or a companion is the token: the field takes a task or a message. */
+export const picked = (field: QuickField): boolean => !!field.project || !!field.companion;
+
+/** The token taken away (⌫ at the start, Esc on an empty field): back to the list, with `query` typed in it. */
+export const unpicked = (field: QuickField, query = ''): QuickField => ({ ...field, project: null, companion: null, query });
 
 /** ⌫ with the caret at the start of the task takes the token away and goes back to the list; null otherwise. */
 export function backspaceAtStart(field: QuickField, caret: { start: number; end: number }): QuickField | null {
-  if (!field.project || caret.start !== 0 || caret.end !== 0) return null;
-  return { ...field, project: null, query: '' };
+  if (!picked(field) || caret.start !== 0 || caret.end !== 0) return null;
+  return unpicked(field);
 }
 
 /**
@@ -323,7 +344,7 @@ export type EscapeStep = 'close' | 'clear-task' | 'unpick' | 'leave-list' | 'cle
 
 export function escapeStep(state: { done: boolean; list: boolean; field: QuickField }): EscapeStep {
   if (state.done) return 'close';
-  if (state.field.project) return state.field.task ? 'clear-task' : 'unpick';
+  if (picked(state.field)) return state.field.task ? 'clear-task' : 'unpick';
   if (state.list) return 'leave-list';
   if (state.field.query) return 'clear-query';
   return 'close';
@@ -378,4 +399,35 @@ export function startProblem(input: { folderExists: boolean; projectName: string
   if (!input.signedIn) return { message: `${input.profileName} isn’t signed in to Claude Code.`, fix: 'sign-in' };
   if (input.error) return { message: `Couldn’t start: ${input.error}`, fix: null };
   return null;
+}
+
+/** How the companion token is announced. */
+export const companionTokenLabel = (companion: Pick<QuickCompanion, 'name' | 'computerName'>): string =>
+  `Companion: ${companion.name}${companion.computerName ? ` on ${companion.computerName}` : ''}. Backspace to change.`;
+
+/** What the field says once a companion is picked. */
+export const companionPlaceholder = (name: string): string => `Message ${name}…`;
+
+/**
+ * What Send (`open: false`) or Send and open (`open: true`) does for a companion: send the message (and open its chat
+ * after), only open it (Send and open with nothing typed), nothing (Send with nothing typed), or why it can't (its
+ * computer is offline, it has no chat there yet, pictures for another computer).
+ */
+export type CompanionSend = { kind: 'send'; text: string; open: boolean } | { kind: 'open' } | { kind: 'none' } | { kind: 'blocked'; message: string };
+
+export function companionSend(companion: Pick<QuickCompanion, 'name' | 'computerId' | 'computerName' | 'offline' | 'chat'>, input: { text: string; attachments: number; open: boolean }): CompanionSend {
+  const text = input.text.trim();
+  if (companion.offline) return { kind: 'blocked', message: `${companion.computerName} is offline. Message ${companion.name} once it is back.` };
+  if (!text && !input.attachments) return input.open ? { kind: 'open' } : { kind: 'none' };
+  if (companion.computerId) {
+    if (!companion.chat) return { kind: 'blocked', message: `${companion.name} has no chat on ${companion.computerName} yet.` };
+    if (input.attachments) return { kind: 'blocked', message: `Pictures can't go to a companion on another computer. Send the text alone to ${companion.name}.` };
+  }
+  return { kind: 'send', text, open: input.open };
+}
+
+/** The confirmation after a send: "Sent to Nova", and the line under it. */
+export function sentLine(name: string, text: string, attachments: number): { title: string; detail: string } {
+  const what = text.trim() ? `“${firstLine(text)}”` : attachments === 1 ? 'The picture' : 'The pictures';
+  return { title: `Sent to ${name}`, detail: `${what} went to its chat.` };
 }

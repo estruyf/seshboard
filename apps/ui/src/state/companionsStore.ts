@@ -4,6 +4,7 @@ import { moveRailPin, pinToRail, railPinKeys, railPinned, reconcileRemotePins, r
 import { useEngineConnection } from '../engine/useEngine.ts';
 import { engineConnection } from '../engine/connection.ts';
 import { useComputers } from './computersStore.ts';
+import { useDrafts } from './draftsStore.ts';
 import { usePreferences } from './preferencesStore.ts';
 import { pinComputers } from './remoteCompanions.ts';
 import { useProjects } from './projectsStore.ts';
@@ -130,13 +131,13 @@ export async function ensureCompanionSession(id: string): Promise<string | null>
 
 /**
  * Opens a companion: its session, started again when it has none (it was deleted). `focus` puts the cursor in its
- * message box (Message Nova).
+ * message box (Message Nova, its sidebar row) once the box shows, unless a dialog or a permission card holds it.
  */
 export async function openCompanion(id: string, focus = false): Promise<void> {
   const sessionId = await ensureCompanionSession(id);
   if (!sessionId) return;
   useSessions.getState().select(sessionId);
-  if (focus) requestAnimationFrame(() => document.querySelector<HTMLElement>('textarea[data-composer]')?.focus());
+  if (focus) useDrafts.getState().requestFocus(sessionId, { soft: true });
 }
 
 /** Edit…: Settings › Companions, on this companion. */

@@ -33,7 +33,15 @@ import { Kbd } from '../ui/Kbd.tsx';
 import { WorkingPanel } from '../ui/WorkingPanel.tsx';
 import {
   backspaceAtStart,
+  companionPlaceholder,
+  companionSend,
+  companionsFor,
+  companionTokenLabel,
   escapeStep,
+  pickCompanion,
+  picked as hasToken,
+  sentLine,
+  unpicked,
   changedOptions,
   EMPTY_FIELD,
   firstActive,
@@ -61,6 +69,10 @@ import {
 import { projectProfile, quickSetup, startQuickSession, type QuickSetup } from './quickStartSession.ts';
 import { useQuickProjects } from './useQuickProjects.ts';
 import { useQuickCompanions, type QuickCompanionFace } from './useQuickCompanions.ts';
+import { sendToCompanion } from './quickStartCompanion.ts';
+import { SavedSessionControls, SessionControls } from '../session/StatusBar.tsx';
+import { isActiveHost } from '../../state/hostsStore.ts';
+import { useSessions } from '../../state/sessionsStore.ts';
 import { CompanionAvatar } from '../companions/CompanionAvatar.tsx';
 import { ComputerChip } from '../computers/ComputerChip.tsx';
 
@@ -83,7 +95,14 @@ interface KeyLike {
   preventDefault(): void;
 }
 
-type Done = { kind: 'started' | 'later'; sessionId: string | null; name: string; task: string };
+/** What the confirmation says: a session started, a task added to Later, or a message sent to `companion`. */
+type Done = { kind: 'started' | 'later' | 'sent'; sessionId: string | null; name: string; task: string; companion?: QuickCompanion; attachments?: number };
+
+/** The ⌘K actions a companion takes (a message has no worktree, profile or Later), and what they say for it. */
+const COMPANION_HIDDEN = ['worktree', 'model', 'mode', 'profile', 'later'];
+const COMPANION_LABELS: Record<string, string> = { 'start-open': 'Send and open' };
+/** Its chat's chips, as its box names them: ⌘M and ⌘P open them here too. */
+const SESSION_CHIPS = { model: 'session-model', profile: 'session-profile' };
 
 /** The ⌘K menu's actions, in the order the design lists them. */
 const ACTIONS: { id: string; label: string; shortcut: ShortcutId }[] = [
@@ -134,6 +153,8 @@ export function QuickStartPanel() {
   const [shooting, setShooting] = useState(false);
   /** A list an action opened (Working, To review), in place of the first screen; Esc goes back. */
   const [list, setList] = useState<QuickList | null>(null);
+  /** The companion picked, as it was then: the list's entry wins while it is there (its state, its chat). */
+  const [chosen, setChosen] = useState<QuickCompanion | null>(null);
   /** macOS hasn't given Seshboard Screen Recording: what the panel says about it, with Open Settings. */
   const [noScreenAccess, setNoScreenAccess] = useState<string | null>(null);
   /** What was typed on the first screen when a project or a list took its place: Esc brings it back. */
@@ -164,6 +185,13 @@ export function QuickStartPanel() {
   // The lists.
   const quickProjects = useQuickProjects(field.query);
   const { companions: quickCompanions, faces: companionFaces } = useQuickCompanions();
+  const companion = field.companion ? (quickCompanions.find((c) => c.key === field.companion) ?? chosen) : null;
+  // Another computer's companion takes text alone: no pictures, no screenshot, no paste.
+  const textOnly = !!companion?.computerId;
+  // Its chat's next turn: the chips its box has (model, effort, mode), for one here with a chat.
+  const companionChat = companion && !companion.computerId ? companion.chat : null;
+  const companionHost = useHosts((s) => (companionChat ? s.hosts.get(companionChat) : undefined));
+  const companionProfile = useSessions((s) => (companionChat ? (s.sessions.get(companionChat)?.profileId ?? null) : null));
   const waiting = useMemo(() => menuBarRows({ rows: listed, permissions: permissions.values(), catchUps: new Map(), projectName, now, finishedLimit: Infinity }), [listed, permissions, projectName, now]);
   const working = useMemo(() => waiting.filter((row) => row.section === 'working'), [waiting]);
   const review = useMemo(() => waiting.filter((row) => row.section === 'finished'), [waiting]);
@@ -188,7 +216,7 @@ export function QuickStartPanel() {
     () =>
       list
         ? quickListSection(list, list === 'working' ? working : review, field.query)
-        : quickStartSections({ actions, companions: attached ? [] : quickCompanions, needsYou: waiting, showNeedsYou: prefs.quickStartNeedsYou, projects: quickProjects, filter: field.query, questions: !!questionsDir }),
+        : quickStartSections({ actions, companions: companionsFor(quickCompanions, attached), needsYou: waiting, showNeedsYou: prefs.quickStartNeedsYou, projects: quickProjects, filter: field.query, questions: !!questionsDir }),
     [list, working, review, actions, attached, quickCompanions, waiting, prefs.quickStartNeedsYou, quickProjects, field.query, questionsDir],
   );
   const rows = useMemo(() => sections.flatMap((s) => s.rows), [sections]);
@@ -211,10 +239,11 @@ export function QuickStartPanel() {
     setActionsOpen(false);
     setNoScreenAccess(null);
     setList(null);
+    setChosen(null);
     rootQuery.current = '';
     attach.setAttachments([]);
   };
-  const focusField = () => requestAnimationFrame(() => (field.project ? taskRef.current : inputRef.current)?.focus());
+  const focusField = () => requestAnimationFrame(() => (hasToken(field) ? taskRef.current : inputRef.current)?.focus());
 
   /** The actions' scores, read again at every opening; the order stays put while the panel is open. */
   const loadActionScores = () =>
@@ -246,9 +275,9 @@ export function QuickStartPanel() {
     return off;
   }, []);
   useEffect(() => {
-    if (field.project) taskRef.current?.focus();
+    if (hasToken(field)) taskRef.current?.focus();
     else inputRef.current?.focus();
-  }, [field.project]);
+  }, [field.project, field.companion]);
 
   // The see-through part of the window passes clicks to the app under it; the panel and its menus take them.
   useEffect(() => {
@@ -304,13 +333,24 @@ export function QuickStartPanel() {
     if (companion.offline) return setNotice(`${companion.computerName} is offline. Open ${companion.name} once it is back.`);
     bridge()?.showInMain({ kind: 'companion', id: companion.id, computerId: companion.computerId });
     close();
+    reset();
+  };
+
+  /** Picking a companion: it becomes the token, as a project does, and the field takes the message. Not while offline. */
+  const pickCompanionRow = (companion: QuickCompanion) => {
+    if (companion.offline) return setNotice(`${companion.computerName} is offline. Message ${companion.name} once it is back.`);
+    setNotice(null);
+    setProblem(null);
+    setChosen(companion);
+    rootQuery.current = field.query;
+    setField((f) => pickCompanion(f, companion.key));
   };
 
   const choose = (row: QuickRow | undefined) => {
     if (!row) return;
     if (row.kind === 'action') return runQuickAction(row.action);
     if (row.kind === 'needs-you' || row.kind === 'session') return openSession(row.session.id);
-    if (row.kind === 'companion') return openCompanion(row.companion);
+    if (row.kind === 'companion') return pickCompanionRow(row.companion);
     const root = row.kind === 'project' ? row.project.root : questionsDir;
     if (!root) return;
     if (setup?.root !== root) {
@@ -351,7 +391,10 @@ export function QuickStartPanel() {
     setField((f) => ({ ...f, query: rootQuery.current }));
   };
   /** Esc with a project picked and no task: back to the list that found it. */
-  const unpick = () => setField((f) => ({ ...f, project: null, query: rootQuery.current }));
+  const unpick = () => {
+    setProblem(null);
+    setField((f) => unpicked(f, rootQuery.current));
+  };
 
   /** Esc: one step back. */
   const escape = () => {
@@ -446,6 +489,32 @@ export function QuickStartPanel() {
     }
   };
 
+  /**
+   * Send (`open: false`): the message goes to the companion's chat and the panel confirms it. Send and open: sent, then
+   * the companion opens in the main window; with nothing typed it only opens.
+   */
+  const sendCompanion = async ({ open }: { open: boolean }) => {
+    if (!client || !companion || busy) return;
+    const count = attach.attachments.length;
+    const plan = companionSend(companion, { text: field.task, attachments: count, open });
+    if (plan.kind === 'none') return;
+    if (plan.kind === 'blocked') return setProblem({ message: plan.message, fix: null });
+    if (plan.kind === 'open') return openCompanion(companion);
+    setBusy('start');
+    setProblem(null);
+    try {
+      const outcome = await sendToCompanion(client, companion, { text: plan.text, attachments: attach.attachments, whileWorking: prefs.whileWorking });
+      if (outcome.kind === 'failed') return setProblem({ message: outcome.message, fix: null });
+      if (outcome.kind === 'cancelled') return;
+      if (open) openCompanion(companion);
+      else finish({ kind: 'sent', sessionId: null, name: companion.name, task: plan.text, companion, attachments: count });
+    } finally {
+      setBusy(null);
+    }
+  };
+  /** Open it, after a send: the companion, or the session that started. */
+  const openDone = (next: Done) => (next.companion ? openCompanion(next.companion) : next.sessionId && openSession(next.sessionId));
+
   // The confirmation closes the panel by itself.
   useEffect(() => {
     if (!done) return;
@@ -485,7 +554,7 @@ export function QuickStartPanel() {
   const clickChip = (name: string) => document.querySelector<HTMLElement>(`[data-${name}-select]`)?.click();
   const runAction = (id: string) => {
     setActionsOpen(false);
-    if (id === 'start-open') void start({ open: true });
+    if (id === 'start-open') void (companion ? sendCompanion({ open: true }) : start({ open: true }));
     else if (id === 'worktree') void start({ worktree: true });
     else if (id === 'model') clickChip(CHIP_NAMES.model);
     else if (id === 'mode') clickChip(CHIP_NAMES.mode);
@@ -506,23 +575,38 @@ export function QuickStartPanel() {
       run();
       return true;
     };
-    if (matches(event, 'quickstart.actions')) return handled(() => field.project && !done && setActionsOpen((open) => !open));
+    if (matches(event, 'quickstart.actions')) return handled(() => hasToken(field) && !done && setActionsOpen((open) => !open));
     if (done) {
-      if (matches(event, 'quickstart.open-started') && done.sessionId) return handled(() => openSession(done.sessionId!));
+      if (matches(event, 'quickstart.open-started') && (done.sessionId || done.companion)) return handled(() => openDone(done));
       if (event.key === 'Escape') return handled(escape);
       return false;
     }
     if (event.key === 'Escape') return handled(escape);
     if (list && event.key === 'Backspace' && !field.query) return handled(leaveList);
-    if (canShoot && matches(event, 'quickstart.screenshot')) return handled(() => void shoot());
+    if (canShoot && !textOnly && matches(event, 'quickstart.screenshot')) return handled(() => void shoot());
     if (attached && matches(event, 'quickstart.clear-images')) return handled(clearImages);
-    if (!field.project) {
+    if (!hasToken(field)) {
       if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) && !(event.key === 'Home' || event.key === 'End' ? field.query : '')) return handled(() => setActive(moveActive(rows.length, activeIndex, event.key)));
+      // ⌘↩ on a companion opens it without a message, as Send and open with nothing typed.
+      const row = rows[activeIndex];
+      if (row?.kind === 'companion' && matches(event, 'quickstart.start-open')) return handled(() => openCompanion(row.companion));
       if (event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey) return handled(() => choose(rows[activeIndex]));
       if (matches(event, 'quickstart.pick')) {
         const n = Number(event.key);
         const row = rows.find((r) => r.kind === 'project' && r.number === n);
         if (row) return handled(() => choose(row));
+      }
+      return false;
+    }
+    if (companion) {
+      // A message to a companion: ↩ sends it, ⌘↩ sends it and opens the companion, ⌘M and ⌘P open its chat's chips.
+      if (matches(event, 'quickstart.start-open')) return handled(() => void sendCompanion({ open: true }));
+      if (matches(event, 'quickstart.start')) return handled(() => void sendCompanion({ open: false }));
+      if (matches(event, 'quickstart.model') && companionChat) return handled(() => clickChip(SESSION_CHIPS.model));
+      if (matches(event, 'quickstart.profile') && companionChat) return handled(() => clickChip(SESSION_CHIPS.profile));
+      if (event.key === 'Backspace' && event.target === taskRef.current && taskRef.current) {
+        const next = backspaceAtStart(field, { start: taskRef.current.selectionStart, end: taskRef.current.selectionEnd });
+        if (next) return handled(() => setField(next));
       }
       return false;
     }
@@ -560,7 +644,7 @@ export function QuickStartPanel() {
     if (!box) return;
     box.style.height = 'auto';
     box.style.height = `${box.scrollHeight}px`;
-  }, [field.task, field.project]);
+  }, [field.task, field.project, field.companion]);
 
   const appIcon = usePreferences((s) => s.prefs.appIcon);
   const mark = <img src={tileOf(appIcon)} alt="" width={18} height={18} draggable={false} className="size-4.5 shrink-0" />;
@@ -588,19 +672,50 @@ export function QuickStartPanel() {
           data-quick-start
         >
           {done ? (
-            <div className="flex items-center gap-3.5 px-5 py-5.5" data-quick-start-started={done.sessionId ?? 'later'}>
-              <WorkingPanel size={34} />
-              <span className="grid min-w-0 flex-1 gap-0.5">
-                <b className="truncate text-title font-semibold">{done.kind === 'started' ? `Started in ${done.name}` : `Added to Later in ${done.name}`}</b>
-                <span className="truncate text-ui text-muted">
-                  “{firstLine(done.task)}” {done.kind === 'started' ? 'runs in the background.' : 'waits in the queue.'}
+            <div className="flex items-center gap-3.5 px-5 py-5.5" data-quick-start-started={done.kind === 'sent' ? undefined : (done.sessionId ?? 'later')} data-quick-start-sent={done.kind === 'sent' ? done.name : undefined}>
+              {done.kind === 'sent' && done.companion ? (
+                <span className="flex size-8.5 shrink-0 items-center justify-center">
+                  {companionFaces.get(done.companion.key) && <CompanionAvatar companion={companionFaces.get(done.companion.key)!.look} state={companionFaces.get(done.companion.key)!.face} size={32} labelled={false} />}
                 </span>
+              ) : (
+                <WorkingPanel size={34} />
+              )}
+              <span className="grid min-w-0 flex-1 gap-0.5">
+                <b className="truncate text-title font-semibold">{doneTitle(done)}</b>
+                <span className="truncate text-ui text-muted">{doneDetail(done)}</span>
               </span>
             </div>
           ) : (
             <>
-              <div className={`flex min-h-15 gap-3 border-b border-edge px-4.5 ${field.project ? 'flex-wrap items-start py-3.5' : 'items-center'}`}>
-                {field.project ? (
+              <div className={`flex min-h-15 gap-3 border-b border-edge px-4.5 ${hasToken(field) ? 'flex-wrap items-start py-3.5' : 'items-center'}`}>
+                {companion ? (
+                  <>
+                    <span className="flex h-7.5 shrink-0 items-center gap-1.5 rounded-lg bg-border/60 px-2.5 text-body font-semibold" aria-hidden data-quick-start-token={companion.key} data-quick-start-companion-token={companion.name}>
+                      {companionFaces.get(companion.key) && <CompanionAvatar companion={companionFaces.get(companion.key)!.look} state={companionFaces.get(companion.key)!.face} size={24} labelled={false} />}
+                      {companion.name}
+                      {companion.computerId && (
+                        <ComputerChip name={companion.computerName ?? ''} computerId={companion.computerId} offline={companion.offline} size="row">
+                          on {companion.computerName}
+                        </ComputerChip>
+                      )}
+                    </span>
+                    <span id="quick-start-token" className="sr-only">
+                      {companionTokenLabel(companion)}
+                    </span>
+                    <textarea
+                      ref={taskRef}
+                      value={field.task}
+                      onChange={(event) => setField((f) => ({ ...f, task: event.target.value }))}
+                      onPaste={textOnly ? undefined : attach.onPaste}
+                      rows={1}
+                      placeholder={companionPlaceholder(companion.name)}
+                      aria-label={`Message for ${companion.name}`}
+                      aria-describedby="quick-start-token"
+                      className="max-h-[6lh] min-w-60 flex-1 resize-none bg-transparent py-1 text-title leading-normal outline-none placeholder:text-faint"
+                      data-quick-start-task
+                    />
+                  </>
+                ) : field.project ? (
                   <>
                     <span className="flex h-7.5 shrink-0 items-center gap-1.5 rounded-lg bg-border/60 px-2.5 text-body font-semibold" aria-hidden data-quick-start-token={field.project}>
                       <ProjectIcon project={picked} root={field.project} size={20} />
@@ -647,7 +762,24 @@ export function QuickStartPanel() {
                   </>
                 )}
               </div>
-              {field.project ? (
+              {companion ? (
+                <div className="grid" data-quick-start-companion-body>
+                  {thumbs}
+                  {companionChat && (
+                    // Its chat's chips, as its box has them: they set what its next turn runs with.
+                    <div className="flex min-w-0 items-center gap-1.5 px-3.5 pt-2.5" data-quick-start-companion-options>
+                      <div className="min-w-0 flex-1">{companionHost && isActiveHost(companionHost) ? <SessionControls host={companionHost} /> : <SavedSessionControls sessionId={companionChat} profileId={companionProfile} />}</div>
+                      <span className="shrink-0 pl-2 text-meta text-faint">For {companion.name}’s next turn</span>
+                    </div>
+                  )}
+                  {(problem || notice) && (
+                    <div className="flex items-center gap-2 px-4.5 pt-2.5" role="alert" data-quick-start-problem>
+                      <span className="min-w-0 flex-1 text-ui text-error">{problem?.message ?? notice}</span>
+                    </div>
+                  )}
+                  <p className="px-4.5 pt-2.5 pb-3.5 text-meta text-faint">⌫ at the start goes back to the list.{companionChat ? ' Tab moves to the options.' : ''}</p>
+                </div>
+              ) : field.project ? (
                 <div className="grid">
                   {thumbs}
                   {screenAccess}
@@ -746,11 +878,25 @@ export function QuickStartPanel() {
             {done ? (
               <>
                 <span className="flex-1 text-faint">Closes by itself in 2s</span>
-                {done.sessionId && (
-                  <Button variant="quiet" size="sm" shortcut="quickstart.open-started" onClick={() => openSession(done.sessionId!)} data-quick-start-open-started>
+                {(done.sessionId || done.companion) && (
+                  <Button variant="quiet" size="sm" shortcut="quickstart.open-started" onClick={() => openDone(done)} data-quick-start-open-started>
                     Open it
                   </Button>
                 )}
+              </>
+            ) : companion ? (
+              <>
+                <span className="flex-1 text-faint">Goes to {companion.name}’s chat</span>
+                <Button variant="quiet" size="sm" shortcut="quickstart.start-open" onClick={() => void sendCompanion({ open: true })} disabled={!!busy || companion.offline} data-quick-start-send-open>
+                  {field.task.trim() || attachedCount ? 'Send and open' : 'Open'}
+                </Button>
+                <Button variant="primary" size="sm" shortcut="quickstart.start" onClick={() => void sendCompanion({ open: false })} disabled={!!busy || companion.offline || (!field.task.trim() && !attachedCount)} aria-busy={busy === 'start'} data-quick-start-send>
+                  {busy === 'start' ? 'Sending…' : 'Send'}
+                </Button>
+                {divider}
+                <Button variant="quiet" size="sm" shortcut="quickstart.actions" onClick={() => setActionsOpen((open) => !open)} aria-expanded={actionsOpen} data-quick-start-actions-button>
+                  Actions
+                </Button>
               </>
             ) : field.project ? (
               <>
@@ -772,7 +918,7 @@ export function QuickStartPanel() {
               <>
                 <span className="flex-1" />
                 <Button variant="quiet" size="sm" shortcut="quickstart.start" onClick={() => choose(activeRow)} disabled={!activeRow || (activeRow.kind === 'action' && shooting)} aria-busy={activeRow?.kind === 'action' && shooting}>
-                  {activeRow?.kind === 'action' ? actionVerb(activeRow.action, shooting) : activeRow?.kind === 'needs-you' || activeRow?.kind === 'session' || activeRow?.kind === 'companion' ? 'Open' : 'Pick project'}
+                  {activeRow?.kind === 'action' ? actionVerb(activeRow.action, shooting) : activeRow?.kind === 'needs-you' || activeRow?.kind === 'session' ? 'Open' : activeRow?.kind === 'companion' ? 'Pick companion' : 'Pick project'}
                 </Button>
               </>
             )}
@@ -780,14 +926,23 @@ export function QuickStartPanel() {
         </div>
         {/* There from the start, so the confirmation is announced when it arrives. */}
         <div role="status" aria-live="polite" className="sr-only" data-quick-start-announce>
-          {done ? `${done.kind === 'started' ? `Started in ${done.name}` : `Added to Later in ${done.name}`}. ${firstLine(done.task)}` : ''}
+          {done ? `${doneTitle(done)}. ${firstLine(done.task)}` : ''}
         </div>
-        {actionsOpen && field.project && !done && (
+        {actionsOpen && hasToken(field) && !done && (
           <ActionsMenu
             busy={busy}
-            canSend={canSend}
-            worktree={!!setup?.data.isGitRepo}
-            hidden={[...(startableCount > 1 ? [] : ['profile']), ...(provider ? ['model', 'mode'] : []), ...(canShoot ? [] : ['screenshot']), ...(attached ? [] : ['clear-images'])]}
+            // A companion's Send and open works with nothing typed: it opens it.
+            canSend={companion ? !busy && !companion.offline : canSend}
+            worktree={!companion && !!setup?.data.isGitRepo}
+            labels={companion ? COMPANION_LABELS : undefined}
+            hidden={[
+              ...(companion ? COMPANION_HIDDEN : []),
+              ...(textOnly ? ['paste', 'screenshot'] : []),
+              ...(startableCount > 1 ? [] : ['profile']),
+              ...(provider ? ['model', 'mode'] : []),
+              ...(canShoot ? [] : ['screenshot']),
+              ...(attached ? [] : ['clear-images']),
+            ]}
             onRun={runAction}
             onClose={() => {
               setActionsOpen(false);
@@ -798,6 +953,18 @@ export function QuickStartPanel() {
       </div>
     </div>
   );
+}
+
+/** The confirmation's heading. */
+function doneTitle(done: Done): string {
+  if (done.kind === 'sent') return sentLine(done.name, done.task, done.attachments ?? 0).title;
+  return done.kind === 'started' ? `Started in ${done.name}` : `Added to Later in ${done.name}`;
+}
+
+/** The line under it. */
+function doneDetail(done: Done): string {
+  if (done.kind === 'sent') return sentLine(done.name, done.task, done.attachments ?? 0).detail;
+  return `“${firstLine(done.task)}” ${done.kind === 'started' ? 'runs in the background.' : 'waits in the queue.'}`;
 }
 
 const ACTION_ICONS: Record<QuickAction['id'], LucideIcon> = { finder: FolderOpen, screenshot: Camera, 'clear-images': Trash2, 'open-app': AppWindow, 'last-session': History, working: LoaderCircle, review: Inbox };
@@ -899,12 +1066,12 @@ function Row({ row, index, active, onHover, onPick, questionsDir, faces }: { row
 }
 
 /** ⌘K: a small menu under the bar's right end, with search. ↑ ↓ and ↩ run one; Esc closes it. */
-function ActionsMenu({ busy, canSend, worktree, hidden, onRun, onClose }: { busy: string | null; canSend: boolean; worktree: boolean; hidden: readonly string[]; onRun(id: string): void; onClose(): void }) {
+function ActionsMenu({ busy, canSend, worktree, hidden, labels, onRun, onClose }: { busy: string | null; canSend: boolean; worktree: boolean; hidden: readonly string[]; labels?: Readonly<Record<string, string>>; onRun(id: string): void; onClose(): void }) {
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const needsTask = new Set(['start-open', 'worktree', 'later']);
   // Only what can be done here: no worktree outside a git repository, no profile to pick with one profile.
-  const shown = ACTIONS.filter((a) => (worktree || a.id !== 'worktree') && !hidden.includes(a.id) && (!query.trim() || fuzzyScore(query, a.label) !== null));
+  const shown = ACTIONS.map((a) => (labels?.[a.id] ? { ...a, label: labels[a.id]! } : a)).filter((a) => (worktree || a.id !== 'worktree') && !hidden.includes(a.id) && (!query.trim() || fuzzyScore(query, a.label) !== null));
   const enabled = (id: string) => !busy && (!needsTask.has(id) || canSend);
   const run = (id: string) => enabled(id) && onRun(id);
   return (

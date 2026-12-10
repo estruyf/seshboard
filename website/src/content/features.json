@@ -2208,7 +2208,7 @@
     },
     {
       "id": "feature:quick-start-companions",
-      "name": "Quick start: Companions after Actions, with each one's face, reach and state, a paired computer's marked \"on <computer>\" and dimmed while offline; needs you first, then working, then the most recently used; typing finds them by name; picking one opens its view, or its chat on the other computer",
+      "name": "Quick start: Companions after Actions, with each one's face, reach and state, a paired computer's marked \"on <computer>\" and dimmed while offline; needs you first, then working, then the most recently used; typing finds them by name; picking one makes it the token, as a project, and the field takes a message (\"Message Nova…\", ⌫ at the start goes back), with its chat's model, effort and mode for one here; ↩ Send puts it in its chat in the background and says Sent to Nova, ⌘↩ Send and open sends it and opens the companion, and with nothing typed only opens it; pictures go to one here, text alone to another computer's; an offline computer's can't be picked",
       "page": "new-session/form"
     },
     {
@@ -3353,7 +3353,7 @@
     },
     {
       "id": "feature:deep-link-companion",
-      "name": "seshboard://companion: open a companion by name or id, here or on a paired computer (computer=), with a message in its box (message=, never sent)",
+      "name": "seshboard://companion: open a companion by name or id, here or on a paired computer (computer=), with a message in its box (message=, never sent) and the cursor at its end",
       "page": "links"
     },
     {

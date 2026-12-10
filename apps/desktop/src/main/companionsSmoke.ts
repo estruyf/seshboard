@@ -39,10 +39,11 @@ export interface CompanionsSmoke {
   /** Opens a `seshboard://` link as macOS hands one over (main's `openDeepLink`). */
   openLink(url: string): void;
   /**
-   * Opens Quick start, checks that `name` is under Companions (after Actions), and picks it: 'ok: …' once it did, or
-   * what went wrong.
+   * Opens Quick start, checks that `name` is under Companions (after Actions), picks it as the token and goes back with
+   * ⌫, then picks it again and opens it with ⌘↩ (nothing typed), or with `send` sends that text with ↩: 'ok: …' once it
+   * did, or what went wrong.
    */
-  quickStartCompanion(name: string): Promise<string>;
+  quickStartCompanion(name: string, options?: { send?: string }): Promise<string>;
   /** A Mistral Vibe profile on a throwaway folder (the demo's made-up Vibe), or null where there is none. */
   vibeProfile(): { remove(): void } | null;
 }
@@ -532,14 +533,30 @@ async function companionLinkChecks(win: BrowserWindow, deps: CompanionsSmoke, ct
   const message = 'Hello from a link';
   deps.openLink(`seshboard://companion?name=${name.toLowerCase()}&message=${encodeURIComponent(message)}`);
   if (!(await waitInPage(win, `!!${panel} && ${box}?.value === ${JSON.stringify(message)}`, 8_000))) return `the companion link did not open its view with the message in its box (${String(await js(win, `${box}?.value`))})`;
+  // The cursor in its box, at the end of the message, so you can go on typing.
+  if (!(await waitInPage(win, `document.activeElement === ${box} && ${box}.selectionStart === ${message.length}`, 3_000))) return `the companion link did not put the cursor at the end of its box (focus on ${String(await js(win, 'document.activeElement?.tagName'))})`;
   await setFieldValue(win, `[data-current-session="${ownId}"] textarea[data-composer]`, '');
+  if (!(await leave())) return 'Leave did not close the view a link opened';
+  // Without a message too, from the rail's face and from a link.
+  deps.openLink(`seshboard://companion?name=${name}`);
+  if (!(await waitInPage(win, `!!${panel} && document.activeElement === ${box}`, 8_000))) return 'a companion link without a message did not put the cursor in its box';
   if (!(await leave())) return 'Leave did not close the view a link opened';
   deps.openLink('seshboard://companion?name=NoSuchSmokeCompanion');
   if (!(await waitInPage(win, "document.querySelector('[data-link-error]')?.innerText.includes('NoSuchSmokeCompanion')", 5_000))) return 'a link to an unknown companion showed no error';
   await js(win, "document.querySelector('[data-link-error] button')?.click()");
+  // Send from Quick start: the message reaches its chat as yours (the stand-in logs it), and the main window stays put.
+  const sent = 'Hello from Quick start';
+  const sendsBefore = lines<{ kind: string; sessionId: string }>(deps.logs.starts).filter((l) => l.kind === 'send' && l.sessionId === ownId).length;
+  const sending = await deps.quickStartCompanion(name, { send: sent });
+  if (!sending.startsWith('ok')) return sending;
+  const reached = await until(() => lines<{ kind: string; sessionId: string; text?: string }>(deps.logs.starts).filter((l) => l.kind === 'send' && l.sessionId === ownId).slice(sendsBefore).some((l) => l.text === sent), 5_000);
+  if (!reached) return 'Send in Quick start did not reach the companion’s chat';
+  if (await js(win, `!!${panel}`)) return 'Send in Quick start opened the companion; only Send and open does';
+  // Send and open with nothing typed only opens it, with the cursor in its box.
   const picked = await deps.quickStartCompanion(name);
   if (!picked.startsWith('ok')) return picked;
-  if (!(await waitInPage(win, `!!${panel}`, 8_000))) return 'picking the companion in Quick start did not open its view';
+  if (!(await waitInPage(win, `!!${panel}`, 8_000))) return 'Send and open with nothing typed in Quick start did not open its view';
+  if (!(await waitInPage(win, `document.activeElement === ${box}`, 5_000))) return `opening the companion from Quick start did not put the cursor in its box (focus on ${String(await js(win, 'document.activeElement?.outerHTML.slice(0, 80)'))})`;
   if (!(await leave())) return 'Leave did not close the view Quick start opened';
   return null;
 }

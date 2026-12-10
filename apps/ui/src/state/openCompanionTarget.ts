@@ -67,10 +67,10 @@ export async function openCompanionTarget(target: CompanionTarget, message: stri
     const sessionId = useCompanions.getState().companions.find((c) => c.id === companion.id)?.sessionId ?? null;
     if (companionViewId() !== companion.id || !sessionId) return `${companion.name} could not start.`;
     if (items.length) useDrafts.getState().addContext(sessionId, [...items]);
-    if (message) {
-      // Put there as if typed, after anything unsent, with the caret under it: the box takes it when it shows.
-      useDrafts.getState().requestQuote(sessionId, message, { plain: true });
-    } else if (items.length) useDrafts.getState().requestFocus(sessionId);
+    // The cursor in its chat's main box (the overview's, not a thread's) once it shows, unless a dialog or a
+    // permission card holds the focus. A message goes in as if typed, after anything unsent, with the caret under it.
+    if (message) useDrafts.getState().requestQuote(sessionId, message, { plain: true, soft: true });
+    else useDrafts.getState().requestFocus(sessionId, { soft: true });
     return null;
   }
   const { entry } = target;
@@ -81,5 +81,7 @@ export async function openCompanionTarget(target: CompanionTarget, message: stri
   if (message && ref) saveRemoteDraft(remoteSessionDraftKey(ref.computerId, ref.sessionId), { text: message });
   if (useCompanionView.getState().id !== null) leaveCompanionView({ restore: false });
   openRow(entry.rowId);
+  // Its chat's box takes the cursor, at the end of the text, once it shows (the same soft rule as one here).
+  if (ref) useDrafts.getState().requestFocus(remoteSessionDraftKey(ref.computerId, ref.sessionId), { soft: true });
   return null;
 }

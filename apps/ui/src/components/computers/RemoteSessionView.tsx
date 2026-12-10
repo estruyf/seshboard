@@ -1,3 +1,4 @@
+import { focusHeld } from '../../lib/focusHeld.ts';
 import { RemoteOrchestratorCrumb, RemoteOrchestratorOverview } from '../orchestrator/OrchestratorOverview.tsx';
 import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import { createPortal } from 'react-dom';
@@ -890,11 +891,16 @@ function RemoteComposer({ client, computer, session, working, answering, onSent,
   useEffect(() => saveRemoteDraft(draftKey, { text: draft, ...(fillState ? { fill: fillState } : {}) }), [draftKey, draft, fillState]);
   const name = computer.name;
   // Reply on the catch-up puts the caret here.
+  // A soft request (a companion opened from Quick start or a link) leaves the focus with a dialog or a card that holds it.
   const focusRequest = useDrafts((s) => (s.focus?.key === draftKey ? s.focus.nonce : null));
   useEffect(() => {
     if (focusRequest === null) return;
+    const soft = !!useDrafts.getState().focus?.soft;
     useDrafts.getState().clearFocus();
-    areaRef.current?.focus();
+    const el = areaRef.current;
+    if (!el || (soft && focusHeld())) return;
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
   }, [focusRequest]);
   // Quote from the conversation or reading mode: at the end, as if typed (so ⌘Z takes it out), with the caret under it.
   const quote = useDrafts((s) => (s.quote?.key === draftKey ? s.quote : null));

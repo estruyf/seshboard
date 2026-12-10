@@ -13396,10 +13396,13 @@ async function runQuickStartPanelStep(): Promise<string> {
 }
 
 /**
- * Quick start lists a companion under Companions, after Actions and before the sessions and projects, and a click on
- * its row opens it in the main window (the companions step checks the view). Part of the companions step.
+ * Quick start lists a companion under Companions, after Actions and before the sessions and projects. A click on its
+ * row makes it the token, as a project, with "Message <name>…" in the field and the cursor there; ⌫ at the start goes
+ * back to the list. With `send`, the text goes with ↩ (Send) and the panel says "Sent to <name>"; without, ⌘↩ with
+ * nothing typed (Send and open) opens it in the main window (the companions step checks the view and its box). Part of
+ * the companions step.
  */
-function runQuickStartCompanionCheck(name: string): Promise<string> {
+function runQuickStartCompanionCheck(name: string, options: { send?: string } = {}): Promise<string> {
   return withQuickStart(async (panel, js) => {
     const row = `document.querySelector('[data-quick-start-section="companions"] [data-quick-start-companion="${name}"]')`;
     if (!(await waitInPage(panel, `!!${row}`, 8_000))) return `failed: ${name} is not under Companions (${await js("JSON.stringify([...document.querySelectorAll('[data-quick-start-section]')].map((s) => s.dataset.quickStartSection))")})`;
@@ -13409,8 +13412,27 @@ function runQuickStartCompanionCheck(name: string): Promise<string> {
     const text = (await js(`${row}.innerText`)) as string;
     if (!/Idle|Working|Needs you|New reply|running/.test(text)) return `failed: its row says ${JSON.stringify(text)}`;
     await shot(panel, 'quick-start-companions.png');
-    await js(`${row}.click()`);
-    return `ok: ${name} under Companions after Actions (${order.join(', ')}), picked`;
+    const task = "document.querySelector('[data-quick-start-task]')";
+    const token = `document.querySelector('[data-quick-start-companion-token="${name}"]')`;
+    const pick = async () => {
+      await js(`${row}.click()`);
+      return waitInPage(panel, `!!${token} && document.activeElement === ${task} && ${task}.placeholder === ${JSON.stringify(`Message ${name}…`)}`, 3_000);
+    };
+    if (!(await pick())) return `failed: picking ${name} did not make it the token with "Message ${name}…" and the cursor in the field (${String(await js(`${task}?.placeholder ?? 'no field'`))})`;
+    if (!(await js("!!document.querySelector('[data-quick-start-send]') && !!document.querySelector('[data-quick-start-send-open]')"))) return 'failed: the panel has no Send and Send and open';
+    if (await js("!!document.querySelector('[data-quick-start-where]') || !!document.querySelector('[data-quick-start-options]')")) return 'failed: a project’s options show for a companion';
+    pressKey(panel, 'Backspace');
+    if (!(await waitInPage(panel, `!${token} && !!${row} && document.activeElement?.hasAttribute('data-quick-start-field')`, 3_000))) return 'failed: ⌫ at the start did not go back to the list';
+    if (!(await pick())) return `failed: ${name} did not become the token again`;
+    if (options.send) {
+      panel.webContents.insertText(options.send);
+      await shot(panel, 'quick-start-companion-message.png');
+      pressKey(panel, 'Enter');
+      if (!(await waitInPage(panel, `document.querySelector('[data-quick-start-sent]')?.innerText.includes(${JSON.stringify(`Sent to ${name}`)})`, 8_000))) return `failed: Send did not say "Sent to ${name}" (${String(await js("document.querySelector('[data-quick-start]').innerText"))})`;
+      return `ok: ${name} under Companions after Actions (${order.join(', ')}); picked as the token with "Message ${name}…", ⌫ went back, ↩ sent it and the panel said Sent to ${name}`;
+    }
+    pressKey(panel, 'Enter', ['meta']);
+    return `ok: ${name} under Companions after Actions (${order.join(', ')}); picked as the token with "Message ${name}…", ⌫ went back, ⌘↩ with nothing typed opened it`;
   });
 }
 
@@ -19576,7 +19598,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
       tool: (sessionId, tool, args) => engine.send({ type: 'smokeSessionTool', sessionId, tool, args }),
       logs: { starts: join(app.getPath('userData'), 'smoke-orchestrator.jsonl'), tools: join(app.getPath('userData'), 'smoke-session-tools.jsonl') },
       openLink: (url) => openDeepLink(url),
-      quickStartCompanion: (name) => runQuickStartCompanionCheck(name),
+      quickStartCompanion: (name, options) => runQuickStartCompanionCheck(name, options),
       project: () => {
         const path = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-companion-')));
         execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: path });
