@@ -212,18 +212,6 @@ export function ReplyStrip({ sessionId, companion }: { sessionId: string; compan
   );
 }
 
-/** Above the first item of a filtered chat: which job it shows, and Show all. */
-export function FilterLine({ title, onShowAll }: { title: string; onShowAll(): void }) {
-  return (
-    <p className="mx-auto max-w-3xl px-6 pt-3 text-meta text-muted" data-reply-filter-line>
-      Showing {title} ·{' '}
-      <button type="button" onClick={onShowAll} className="text-link hover:underline" data-reply-show-all>
-        Show all
-      </button>
-    </p>
-  );
-}
-
 /** A reply you sent straight to one of its sessions: "You → Fix login redirect: …", under the quote of the update. */
 export function RelayRow({ relay }: { relay: CompanionRelay }) {
   const chat = useContext(CompanionChatContext);
