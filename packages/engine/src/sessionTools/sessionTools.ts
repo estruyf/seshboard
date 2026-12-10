@@ -21,6 +21,9 @@ import { CANVAS_GUIDE,
   TriggerSave,
   triggerProblem,
   quietUntil,
+  triggerHoldLine,
+  backOnLine,
+  describeHours,
   writeStub,
   writeRunBrief,
   type ApprovalAnswer,
@@ -59,6 +62,8 @@ export interface ToolSession {
 
 export interface SessionToolsDeps {
   session(id: string): ToolSession | null;
+  /** Triggers settings' usage guard, as the watcher asks it: why the account a trigger starts with is above `percent`, or null. */
+  usageAbove(target: { profileId: string | null; cwd: string }, percent: number): Promise<string | null>;
   /** The projects you added, for `project` and the cards. */
   projects(): Array<{ root: string; name: string }>;
   /** One of the engine's own RPCs, as a window calls it: the contract checks the params. */
@@ -828,8 +833,38 @@ export class SessionTools {
     const state = await this.deps.call('triggers.list', {});
     const triggers = state.triggers.filter((t) => t.projectRoot === project.root);
     if (!triggers.length) return { text: `${project.name} has no triggers. save_trigger saves one; repo_info first.` };
-    // Paused, or a switch above it off: it doesn't check when its hours open either.
-    const runs = (t: Trigger) => !t.paused && state.settings.switch.on && (state.projectSwitches.find((p) => p.root === t.projectRoot)?.switch.on ?? true);
+    const now = this.deps.now();
+    const { settings } = state;
+    const projectSwitch = state.projectSwitches.find((p) => p.root === project.root)?.switch ?? null;
+    const held = !settings.switch.on ? 'all' : projectSwitch && !projectSwitch.on ? 'project' : null;
+    // The usage guard, asked as the watcher asks it, for each account (profile and project) the triggers start with, in parallel.
+    const guard = new Map<string, string | null>();
+    const guardKey = (t: Trigger) => `${t.draft.profileId ?? ''}\n${t.projectRoot}`;
+    if (settings.usageGuardPercent !== null) {
+      const percent = settings.usageGuardPercent;
+      const targets = new Map(triggers.map((t) => [guardKey(t), { profileId: t.draft.profileId, cwd: t.projectRoot }]));
+      await Promise.all([...targets].map(async ([key, target]) => guard.set(key, await this.deps.usageAbove(target, percent).catch(() => null))));
+    }
+    // What holds a trigger back now: paused or a switch off first (they hide the rest), then its hours, a GitHub rate
+    // limit, then the usage guard. It can still wait for the day limit, the cap on starts at once or its first check.
+    const why = (t: Trigger) => {
+      const hold = triggerHoldLine(t, held);
+      if (hold) return hold;
+      const at = quietUntil(t, settings.activeHours, now);
+      if (at !== null) return `Outside its active hours: checks again ${quietWords(at, now)}`;
+      if (t.blockedUntil !== null && t.blockedUntil > now) return `GitHub asked it to slow down: checks again ${quietWords(t.blockedUntil, now)}`;
+      const above = guard.get(guardKey(t));
+      return above ? `Usage guard (${settings.usageGuardPercent}%): ${above}, so it starts nothing new` : null;
+    };
+    // Triggers settings' hours only matter to the triggers without their own.
+    const quiet = settings.activeHours && triggers.some((t) => !t.activeHours) ? quietUntil({ activeHours: null }, settings.activeHours, now) : null;
+    const lines = [
+      `All triggers: ${settings.switch.on ? 'on' : `off, ${backOnLine(settings.switch.offUntil, now)}`}.`,
+      `Triggers of ${project.name}: ${!projectSwitch ? 'on' : `off, ${backOnLine(projectSwitch.offUntil, now)}`}.`,
+      ...(settings.activeHours && quiet !== null ? [`Quiet hours: Triggers settings allow ${describeHours(settings.activeHours)}. Closed now, open again ${quietWords(quiet, now)}.`] : []),
+      ...(settings.usageGuardPercent !== null && [...guard.values()].some(Boolean) ? [`Usage guard: above ${settings.usageGuardPercent}%, so triggers start nothing new.`] : []),
+      'Only the user flips these switches. set_paused pauses or resumes one trigger.',
+    ];
     const out = triggers.map((t) => ({
       id: t.id,
       name: t.name,
@@ -841,7 +876,9 @@ export class SessionTools {
       afterPause: t.afterPause,
       // Its own hours (null: Triggers settings' or any time), and when it checks again if it is outside them now.
       activeHours: t.activeHours,
-      quietUntil: runs(t) ? quietWords(quietUntil(t, state.settings.activeHours, this.deps.now()), this.deps.now()) : null,
+      // What holds it back now (null: no switch, hours, rate limit or usage guard does).
+      why: why(t),
+      quietUntil: !t.paused && !held ? quietWords(quietUntil(t, settings.activeHours, now), now) : null,
       // A copy (Duplicate to…): the trigger it came from, so an agent leaves the link alone.
       copiedFrom: t.copiedFrom ? { triggerId: t.copiedFrom.triggerId, at: t.copiedFrom.at } : null,
       paused: t.paused,
@@ -852,7 +889,7 @@ export class SessionTools {
         .slice(-5)
         .map((e) => ({ title: e.title, status: e.status, reason: e.reason, url: e.url })),
     }));
-    return { text: json(out) };
+    return { text: `${lines.join('\n')}\n\n${json(out)}` };
   }
 
   private async listSchedules(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult> {

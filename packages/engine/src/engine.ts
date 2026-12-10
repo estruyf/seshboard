@@ -1796,7 +1796,17 @@ export function createEngine(options: EngineOptions): Engine {
     for (const hit of search.search(query, 300, [...byId.keys()])) if (!found.includes(hit.sessionId)) found.push(hit.sessionId);
     return found.slice(0, limit).map((id) => ({ id, title: byId.get(id)!.title, updatedAt: byId.get(id)!.updatedAt }));
   };
+  // Triggers settings' usage guard: the 5-hour window or an unscoped weekly one of the account the trigger starts
+  // with, from its plan usage (read at most every 10 minutes; the helper sends `/usage`, which uses no tokens).
+  // The watcher and list_triggers both ask it, so they can't disagree.
+  const usageAbove = async ({ profileId, cwd }: { profileId: string | null; cwd: string }, percent: number): Promise<string | null> => {
+    const id = profileId && profiles.has(profileId) ? profileId : folderProfile(cwd);
+    const read = await planUsage(id, false, 10 * 60_000);
+    const over = read?.usage?.limits.find((l) => (l.kind === 'session' || (l.kind.startsWith('weekly') && l.scope === null)) && l.percent >= percent);
+    return over ? `its ${over.kind === 'session' ? '5-hour' : 'weekly'} limit is at ${Math.round(over.percent)}%` : null;
+  };
   const sessionTools = new SessionTools({
+    usageAbove,
     session: (id) => {
       const summary = sessions.get(id) ?? null;
       // A session started a moment ago has no summary yet (nor the smoke test's stand-ins): its folder, from its host.
@@ -3305,14 +3315,7 @@ export function createEngine(options: EngineOptions): Engine {
     queued: (itemId) => !!later.get(itemId),
     queuedAt: (itemId) => later.get(itemId)?.createdAt ?? null,
     hold: scheduleHold,
-    // Triggers settings' usage guard: the 5-hour window or an unscoped weekly one of the account the trigger starts
-    // with, from its plan usage (read at most every 10 minutes; the helper sends `/usage`, which uses no tokens).
-    usageAbove: async ({ profileId, cwd }, percent) => {
-      const id = profileId && profiles.has(profileId) ? profileId : folderProfile(cwd);
-      const read = await planUsage(id, false, 10 * 60_000);
-      const over = read?.usage?.limits.find((l) => (l.kind === 'session' || (l.kind.startsWith('weekly') && l.scope === null)) && l.percent >= percent);
-      return over ? `its ${over.kind === 'session' ? '5-hour' : 'weekly'} limit is at ${Math.round(over.percent)}%` : null;
-    },
+    usageAbove,
     start: async (draft, title) => {
       if (!options.stubQueueStarts) return startScheduled(draft, title);
       const sessionId = `smoke-triggered-${randomUUID()}`;
