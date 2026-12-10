@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applySeen, baselineSeen, markSeen, SEEN_DWELL_MS, seenNow, sinceYouLooked } from './companionSeen.ts';
+import { applySeen, baselineSeen, markSeen, SEEN_DWELL_MS, seenNow, sinceYouLooked, trackHalf } from './companionSeen.ts';
 
 describe('what you have seen of a companion’s jobs', () => {
   it('marks a job seen up to a time, never back', () => {
@@ -41,5 +41,29 @@ describe('what you have seen of a companion’s jobs', () => {
       { id: 'quiet', state: 'running' as const, lastAt: null },
     ];
     expect(sinceYouLooked(jobs, { seen: 20 }).map((j) => j.id)).toEqual(['asks', 'new', 'old']);
+  });
+});
+
+describe('a card in view (Nova, 10 December)', () => {
+  it('starts its wait when a new message lands on it, never from an earlier look', () => {
+    // In view since 0, with nothing new: the wait runs from 0.
+    let half = trackHalf(undefined, true, 100, 0);
+    half = trackHalf(half, true, 100, 10_000);
+    expect(half).toEqual({ since: 0, at: 100 });
+    // A report lands at 10s: a new wait, so it isn't seen at once.
+    half = trackHalf(half, true, 200, 10_000);
+    expect(half).toEqual({ since: 10_000, at: 200 });
+    expect(seenNow({ openThread: null, cards: [{ job: 'a', ratio: 1, halfSince: half!.since }], focused: true, now: 10_500 })).toEqual([]);
+    expect(seenNow({ openThread: null, cards: [{ job: 'a', ratio: 1, halfSince: half!.since }], focused: true, now: 10_000 + SEEN_DWELL_MS })).toEqual(['a']);
+    expect(trackHalf(half, false, 200, 11_000)).toBeUndefined();
+  });
+
+  it('keeps the chip for the companion’s reply when the card was seen up to its report', () => {
+    // The card shows the report (at 100); the companion's reply about it came at 105.
+    const seen = applySeen({}, ['a'], new Map([['a', 100]]));
+    const jobs = [{ id: 'a', state: 'done' as const, lastAt: 105 }];
+    expect(sinceYouLooked(jobs, seen).map((j) => j.id)).toEqual(['a']);
+    // Its thread open: seen up to the reply.
+    expect(sinceYouLooked(jobs, applySeen(seen, ['a'], new Map([['a', 105]])))).toEqual([]);
   });
 });

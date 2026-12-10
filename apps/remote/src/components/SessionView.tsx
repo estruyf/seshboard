@@ -311,7 +311,7 @@ export function SessionView({
   const chat = useMemo(() => {
     if (!ownCompanion || !takesAsks) return null;
     const items = transcriptItems(messages);
-    const tags = phoneJobTags(items, ownCompanion.started, results);
+    const tags = phoneJobTags(items, ownCompanion.started, results, ownCompanion.startedSessions ?? []);
     const titles = new Map(sessions.sessions.map((s) => [s.id, s.title]));
     // Each job's lane, as the computer gave it (the same as there).
     const lanes = new Map((ownCompanion.startedSessions ?? []).flatMap((s) => (typeof s.lane === 'number' ? [[s.id, s.lane] as const] : [])));

@@ -133,7 +133,7 @@ import { useCompanionAnswers } from '../../state/companionAnswersStore.ts';
 import { inlineQuestions, showsInline } from '../../state/companionQuestions.ts';
 import { useCompanionRelays, useCompanionReplies } from '../../state/companionReplyStore.ts';
 import { useRows } from '../../state/rowsStore.ts';
-import { jobStarts, jobTags } from '../companions/companionJobs.ts';
+import { jobStarts, jobTags, queuedStarts, QUEUED_JOB } from '../companions/companionJobs.ts';
 import { jobGroupEntries } from '../../state/jobGroupEntries.ts';
 import { answerQuotes, chatJobs, filterByJob, isJobReply, jobReplyDraft, jumpTarget, relayItem, replySend, replyStrip, replyTargetOf, stepHighlight, threadMessage } from '../companions/companionReplyState.ts';
 import { CompanionChatContext, CompanionItemFrame, ReplyStrip, type CompanionChatValue } from '../companions/CompanionReplyParts.tsx';
@@ -141,7 +141,7 @@ import { overviewRows, threadBesideWidth, threadRoomOf } from '../companions/com
 import { CompanionOverviewContext, SinceYouLooked, ThreadPane, threadBeside, type CompanionOverviewValue } from '../companions/CompanionOverview.tsx';
 import { useCompanionThread } from '../../state/companionThreadStore.ts';
 import { baselineCompanionSeen, markJobsSeen, setAlsoPost, useAlsoPost, useCompanionSeen } from '../../state/companionSeenStore.ts';
-import { seenNow, sinceYouLooked, SEEN_DWELL_MS } from '../../state/companionSeen.ts';
+import { seenNow, sinceYouLooked, trackHalf, SEEN_DWELL_MS, type HalfView } from '../../state/companionSeen.ts';
 import { escapeAction } from '../../state/companionView.ts';
 import { escapeTarget } from '../../state/companionViewActions.ts';
 import { CompanionAvatar } from '../companions/CompanionAvatar.tsx';
@@ -986,7 +986,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     const byKey = new Map<string, string>();
     items.forEach((item, i) => tags[i] && byKey.set(item.key, tags[i]!));
     const titles = new Map(started.map((s) => [s.sessionId, s.title]));
-    return { byKey, starts: jobStarts(items, tags), titles, answers: answerQuotes(items) };
+    return { byKey, starts: jobStarts(items, tags), titles, answers: answerQuotes(items), queued: queuedStarts(items, started) };
   }, [items, started]);
   const jobOfRender = useCallback(
     (item: RenderItem): string | null => {
@@ -1012,18 +1012,29 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const overview = useMemo(() => {
     if (!jobs) return null;
     // A run of steps that started several jobs (its start_session calls folded together) is about all of them.
+    // A start that waits in the queue stands as a Queued card in place of its call, until it starts.
+    const queued = new Map<string, string>();
+    const queuedOf = (item: RenderItem): string | null => {
+      const key = item.kind === 'tool' ? item.key : item.kind === 'activity' ? item.items.find((i) => jobs.queued.has(i.key))?.key : undefined;
+      const title = key ? jobs.queued.get(key) : undefined;
+      if (!key || title === undefined) return null;
+      queued.set(`${QUEUED_JOB}${key}`, title);
+      return `${QUEUED_JOB}${key}`;
+    };
     const tags = allRenderItems.map((item): string | string[] | null => {
       if (item.kind === 'activity') {
         const found = [...new Set(item.items.flatMap((i) => (jobs.byKey.has(i.key) ? [jobs.byKey.get(i.key)!] : [])))];
         if (found.length > 1) return found;
       }
-      return jobOfRender(item);
+      return jobOfRender(item) ?? queuedOf(item);
     });
-    const rows = overviewRows(allRenderItems, tags, jobs.starts, seen, overviewNow);
+    const rows = overviewRows(allRenderItems, tags, jobs.starts, seen, overviewNow, queued);
     const lastAt = new Map<string, number | null>();
+    const cardAt = new Map<string, number | null>();
     const counts = new Map<string, number>();
-    for (const row of rows) if (row.kind === 'job-card') (lastAt.set(row.job, row.lastAt), counts.set(row.job, row.count));
-    return { rows, tags, lastAt, counts };
+    // A queued card is no job yet: nothing to mark seen or count.
+    for (const row of rows) if (row.kind === 'job-card' && !row.queued) (lastAt.set(row.job, row.lastAt), cardAt.set(row.job, row.cardAt), counts.set(row.job, row.count));
+    return { rows, tags, lastAt, cardAt, counts };
   }, [jobs, allRenderItems, jobOfRender, seen, overviewNow]);
   const renderItems = useMemo<RenderItem[]>(
     () => (overview ? overview.rows.map((row): RenderItem => (row.kind === 'item' ? row.item : { kind: 'companion-job', key: row.key, at: row.kind === 'job-echo' ? row.at : row.lastAt, row })) : allRenderItems),
@@ -1548,8 +1559,10 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   useEffect(() => {
     if (chatCompanion && overview && status === 'ready') baselineCompanionSeen(chatCompanion.id, overview.lastAt);
   }, [chatCompanion, overview, status]);
-  // Seen: the open thread at once; a card at least half in view for its glow while the window is focused.
-  const cardSince = useRef(new Map<string, number>());
+  // Seen: the open thread at once, up to its newest message; a card at least half in view for its glow while the
+  // window is focused, up to what the card shows (`cardAt`). The companion's own words about a job show only in its
+  // echo and its thread, so they keep the echo and the chip until you open the thread.
+  const cardSince = useRef(new Map<string, HalfView>());
   useEffect(() => {
     if (!chatCompanion || !overview) return;
     const check = () => {
@@ -1561,14 +1574,17 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         const r = el.getBoundingClientRect();
         const visible = box ? Math.max(0, Math.min(r.bottom, box.bottom) - Math.max(r.top, box.top)) : 0;
         const ratio = r.height > 0 ? visible / r.height : 0;
-        if (ratio >= 0.5 && !cardSince.current.has(job)) cardSince.current.set(job, now);
-        if (ratio < 0.5) cardSince.current.delete(job);
-        return { job, ratio, halfSince: cardSince.current.get(job) ?? null };
+        // A new message on a card in view starts its wait again: what came in never counts as seen at once.
+        const half = trackHalf(cardSince.current.get(job), ratio >= 0.5, overview.cardAt.get(job) ?? null, now);
+        if (half) cardSince.current.set(job, half);
+        else cardSince.current.delete(job);
+        return { job, ratio, halfSince: half?.since ?? null };
       });
-      // Only what came in before you looked counts: a card that glows anew starts its own wait.
-      const fresh = cards.filter((c) => c.ratio >= 0.5 && (overview.lastAt.get(c.job) ?? 0) > (seen[c.job] ?? 0));
+      const fresh = cards.filter((c) => c.ratio >= 0.5 && (overview.cardAt.get(c.job) ?? 0) > (seen[c.job] ?? 0));
       const jobsSeen = seenNow({ openThread: threadJob, cards: fresh, focused: document.hasFocus() && active, now });
-      markJobsSeen(chatCompanion.id, jobsSeen, overview.lastAt);
+      const byCard = jobsSeen.filter((job) => job !== threadJob);
+      if (threadJob && jobsSeen.includes(threadJob)) markJobsSeen(chatCompanion.id, [threadJob], overview.lastAt);
+      markJobsSeen(chatCompanion.id, byCard, overview.cardAt);
     };
     check();
     const timer = setInterval(check, SEEN_DWELL_MS / 4);
