@@ -134,8 +134,11 @@ export const TRIGGER_RUN_LIMIT = 20;
 export const TRIGGER_RUNS_REMEMBERED = 100;
 /** The fields of `gh issue list --json` a check reads. */
 export const ISSUE_FIELDS = 'number,title,url,labels,assignees,author,body,createdAt,updatedAt';
-/** The fields of `gh pr list --json` a reviews check reads. */
-export const PR_FIELDS = 'number,title,url,labels,author,body,createdAt,updatedAt,headRefName,baseRefName,headRefOid,isCrossRepository,headRepositoryOwner';
+/**
+ * The fields of `gh pr list --json` a reviews check reads. `latestReviews` and `reviewRequests` tell a pull request
+ * that asks again after the reviewer's last review, also when no check saw it leave the answer in between.
+ */
+export const PR_FIELDS = 'number,title,url,labels,author,body,createdAt,updatedAt,headRefName,baseRefName,headRefOid,isCrossRepository,headRepositoryOwner,latestReviews,reviewRequests';
 /** The fields of `gh run list --json` a check reads. */
 export const RUN_FIELDS = 'databaseId,number,workflowName,headSha,headBranch,url,createdAt,displayTitle,event';
 /** Who counts as a collaborator: GitHub's `authorAssociation` for the repository's owners, members and collaborators. */
@@ -187,6 +190,12 @@ export interface PrItem {
   isCrossRepository?: boolean;
   /** The owner of the repository its branch is in (a fork's owner). */
   headRepositoryOwner?: { login: string } | null;
+  /**
+   * The trigger's reviewer and this pull request, from the same answer: when their last review was submitted (ms, null
+   * when they never reviewed it), and whether it asks them by name now. Undefined when the reviewer's login isn't known
+   * (a label alone, a team, gh's account not read).
+   */
+  reviewer?: { reviewedAt: number | null; requested: boolean };
 }
 
 export type SourceItem = CiRunItem | IssueItem | PrItem;
@@ -279,7 +288,45 @@ export function eventKey(source: Pick<TriggerSource, 'kind'>, item: SourceItem):
  * Seshboard took its state label off; while it stays in the answer it isn't new (with an assignee alone, taking the
  * label off would otherwise start it again), even when a read from before still shows the label.
  */
-export type SeenState = Record<string, 'match' | 'held' | 'released'>;
+export type SeenMark = 'match' | 'held' | 'released';
+
+/**
+ * A key's mark. A pull request to review also keeps when the reviewer's last review was at its last start (or when it
+ * was first seen), so a review after that, and a request again, is new even when no check saw it leave the answer.
+ * Stored rows from before are plain marks.
+ */
+export type SeenValue = SeenMark | { mark: SeenMark; reviewedAt: number };
+
+export type SeenState = Record<string, SeenValue>;
+
+/** A seen value's mark, from either shape. */
+export const seenMark = (value: SeenValue | undefined): SeenMark | undefined => (typeof value === 'object' && value ? value.mark : value);
+
+/** Whether a stored value reads as a seen value: a mark, or a mark with the review it was based on. */
+export function isSeenValue(value: unknown): value is SeenValue {
+  const mark = (v: unknown) => v === 'match' || v === 'held' || v === 'released';
+  if (mark(value)) return true;
+  return !!value && typeof value === 'object' && mark((value as { mark?: unknown }).mark) && typeof (value as { reviewedAt?: unknown }).reviewedAt === 'number';
+}
+
+/** A mark with the review it was based on, when there is one. */
+const withReview = (mark: SeenMark, reviewedAt: number | undefined): SeenValue => (reviewedAt === undefined ? mark : { mark, reviewedAt });
+
+/** The review a seen value was based on, or undefined for a plain mark. */
+const reviewedAtOf = (value: SeenValue | undefined) => (typeof value === 'object' && value ? value.reviewedAt : undefined);
+
+/**
+ * Whether a pull request that was seen asks for a review again: the reviewer reviewed it after what its last start
+ * (or first look) was based on, and it asks them by name now. A review takes the request off, so a request with a
+ * newer review means it was asked again, even when no check saw it leave the answer in between. `reviewRequests`
+ * comes from the pull request itself, not the search, so a search that lags behind the review doesn't count. A plain
+ * mark from before has no review to compare with: it isn't asked again (the next answer stores one).
+ */
+export function asksAgain(item: Pick<PrItem, 'reviewer'>, before: SeenValue | undefined): boolean {
+  const base = reviewedAtOf(before);
+  const now = item.reviewer;
+  return base !== undefined && !!now?.requested && now.reviewedAt !== null && now.reviewedAt > base;
+}
 
 /** An event a check found, before it is stored. */
 export interface FoundEvent {
@@ -301,6 +348,8 @@ export interface NewEvents {
   skipped: Array<FoundEvent & { reason: string }>;
   /** What to remember for the next check. */
   seen: SeenState;
+  /** Keys in the answer that aren't new because they matched already, for a debug line ("why didn't it start"). */
+  alreadySeen: string[];
 }
 
 const timeOf = (iso: string | undefined) => {
@@ -427,9 +476,11 @@ export function newEvents(trigger: Pick<Trigger, 'source' | 'stateLabels' | 'ass
   const events: FoundEvent[] = [];
   const skipped: NewEvents['skipped'] = [];
   const next: SeenState = {};
+  const alreadySeen: string[] = [];
   for (const item of items) {
     const event = toEvent(trigger, item, branch);
-    const before = seen[event.key];
+    const stored = seen[event.key];
+    const before = seenMark(stored);
     if (isIssue(item) && trigger.source.kind === 'issues') {
       const held = blockingStateLabel(trigger, item);
       if (held) {
@@ -438,7 +489,10 @@ export function newEvents(trigger: Pick<Trigger, 'source' | 'stateLabels' | 'ass
         continue;
       }
       next[event.key] = 'match';
-      if (before === 'match' || before === 'released') continue;
+      if (before === 'match' || before === 'released') {
+        alreadySeen.push(event.key);
+        continue;
+      }
       if (trigger.source.collaboratorsOnly && !isCollaborator(item.authorAssociation)) {
         skipped.push({ ...event, reason: "opened by someone outside the repository's collaborators" });
         continue;
@@ -451,16 +505,24 @@ export function newEvents(trigger: Pick<Trigger, 'source' | 'stateLabels' | 'ass
       continue;
     }
     if (isPr(item) && trigger.source.kind === 'reviews') {
-      // It is new when it asks for the review and didn't in the last answer. One that a session reviews already (its
-      // working label) is skipped, and counts as seen: it keeps the trigger's label, so it doesn't start again when
-      // that session's label moves on. It starts again when it leaves the answer and asks again.
+      // It is new when it asks for the review and didn't in the last answer, or asks again after the reviewer's last
+      // review (`asksAgain`). One that a session reviews already (its working label) is skipped, and counts as seen: it
+      // keeps the trigger's label, so it doesn't start again when that session's label moves on. What a key is based on
+      // (the reviewer's last review) moves only when it is new: a plain mark from before, or a new key, takes the
+      // review there is now.
       const held = blockingStateLabel(trigger, item);
-      next[event.key] = before === 'released' ? 'released' : 'match';
+      const reviewedNow = item.reviewer?.reviewedAt ?? (item.reviewer ? 0 : undefined);
+      const again = !held && asksAgain(item, stored);
+      const base = again || before === undefined ? reviewedNow : (reviewedAtOf(stored) ?? reviewedNow);
+      next[event.key] = withReview(before === 'released' && !again ? 'released' : 'match', base);
       if (held) {
         if (before === undefined) skipped.push({ ...event, reason: `already has the ${held} label` });
         continue;
       }
-      if (before === 'match' || before === 'released') continue;
+      if ((before === 'match' || before === 'released') && !again) {
+        alreadySeen.push(event.key);
+        continue;
+      }
       if (trigger.source.collaboratorsOnly && !isCollaborator(item.authorAssociation)) {
         skipped.push({ ...event, reason: "opened by someone outside the repository's collaborators" });
         continue;
@@ -471,6 +533,7 @@ export function newEvents(trigger: Pick<Trigger, 'source' | 'stateLabels' | 'ass
     // A run listed twice (a re-run that failed again on the same commit) is one event.
     const twice = next[event.key] === 'match';
     next[event.key] = 'match';
+    if (before === 'match') alreadySeen.push(event.key);
     if (before === 'match' || twice) continue;
     events.push(event);
   }
@@ -481,7 +544,7 @@ export function newEvents(trigger: Pick<Trigger, 'source' | 'stateLabels' | 'ass
     }
   }
   const byTime = (a: FoundEvent, b: FoundEvent) => a.at - b.at || a.key.localeCompare(b.key);
-  return { events: events.sort(byTime), skipped: skipped.sort(byTime), seen: next };
+  return { events: events.sort(byTime), skipped: skipped.sort(byTime), seen: next, alreadySeen };
 }
 
 /**

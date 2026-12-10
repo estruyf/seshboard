@@ -4,13 +4,27 @@ import { bothEnds, json, readFailure, type GhRun, type ListRead, type SourceRead
 /**
  * Reviews for you: the open pull requests that ask the trigger's reviewer for a review, with its label, or both, as
  * `gh pr list` gives them (one GitHub search does the filtering). Like issues, who opened them is read apart
- * (`readAssociations` with `pullRequest`), only for the ones a check might start.
+ * (`readAssociations` with `pullRequest`), only for the ones a check might start. With the reviewer's `login`, each
+ * also says when they last reviewed it and whether it asks them now (`PrItem.reviewer`).
  */
-export function readReviewRequests(gh: GhRun, root: string, source: TriggerSource): Promise<SourceRead<ListRead<PrItem>>> {
-  return bothEnds((order) => readReviewRequestsIn(gh, root, source, order), (pr) => String(pr.number), TRIGGER_ISSUE_LIMIT);
+export function readReviewRequests(gh: GhRun, root: string, source: TriggerSource, login: string | null = null): Promise<SourceRead<ListRead<PrItem>>> {
+  return bothEnds((order) => readReviewRequestsIn(gh, root, source, order, login), (pr) => String(pr.number), TRIGGER_ISSUE_LIMIT);
 }
 
-async function readReviewRequestsIn(gh: GhRun, root: string, source: TriggerSource, order: 'oldest' | 'newest'): Promise<SourceRead<PrItem[]>> {
+/** What a pull request says of `login`: when their last review was submitted, and whether it asks them by name. */
+export function reviewerOf(pr: Record<string, unknown>, login: string): NonNullable<PrItem['reviewer']> {
+  const same = (value: unknown) => typeof value === 'string' && value.toLowerCase() === login.toLowerCase();
+  const list = (value: unknown) => (Array.isArray(value) ? value : []) as Array<Record<string, unknown> | null>;
+  let reviewedAt: number | null = null;
+  for (const review of list(pr.latestReviews)) {
+    if (!review || !same((review.author as { login?: unknown } | null)?.login)) continue;
+    const at = typeof review.submittedAt === 'string' ? Date.parse(review.submittedAt) : NaN;
+    if (Number.isFinite(at) && (reviewedAt === null || at > reviewedAt)) reviewedAt = at;
+  }
+  return { reviewedAt, requested: list(pr.reviewRequests).some((r) => !!r && same(r.login)) };
+}
+
+async function readReviewRequestsIn(gh: GhRun, root: string, source: TriggerSource, order: 'oldest' | 'newest', reviewerLogin: string | null): Promise<SourceRead<PrItem[]>> {
   const result = await gh(reviewQuery({ source }, order), root, 20_000);
   if (result.code !== 0 || result.missing) return readFailure(result);
   const raw = json(result.stdout);
@@ -35,6 +49,7 @@ async function readReviewRequestsIn(gh: GhRun, root: string, source: TriggerSour
         headRefOid: typeof pr.headRefOid === 'string' ? pr.headRefOid : undefined,
         isCrossRepository: pr.isCrossRepository === true,
         headRepositoryOwner: login(pr.headRepositoryOwner),
+        ...(reviewerLogin ? { reviewer: reviewerOf(pr, reviewerLogin) } : {}),
       },
     ];
   });
