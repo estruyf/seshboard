@@ -101,7 +101,7 @@ export function doneReason(row: SessionRowData, now: number, archiveAfterDays: n
   // The same test as the archive rule: marked done after its last activity, or while it was still working.
   if (listing.archivedAt !== null && (listing.archivedAt >= listing.updatedAt || listing.working)) {
     // Moved by its merged pull request (the engine, `mergedDone.ts`): the number says which.
-    const pr = row.summary?.mergedPr;
+    const pr = row.summary?.mergedPr ?? row.mergedPr;
     return pr != null ? { kind: 'merged', pr } : { kind: 'done' };
   }
   return { kind: 'inactive', days: Math.max(archiveAfterDays, Math.floor((now - row.updatedAt) / DAY)) };

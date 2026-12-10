@@ -181,7 +181,7 @@ import { readExport } from './memory/memoryImport.ts';
 import { findSecrets } from './memory/secrets.ts';
 import { PERSONAL_DIR_KEY } from './settings/settingsTransfer.ts';
 import { repoFacts } from './sessions/looseEndsFacts.ts';
-import { mergedMoves } from './sessions/mergedDone.ts';
+import { mergedMoves, runCandidate } from './sessions/mergedDone.ts';
 import { BreakThrough, dueNow } from './sessions/reminders.ts';
 import { isCandidate, type BranchSession, type RepoFacts } from './sessions/looseEnds.ts';
 import { LooseEndsStore, LooseEndsWatcher, type RepoToCheck } from './sessions/looseEndsWatcher.ts';
@@ -4685,15 +4685,32 @@ export function createEngine(options: EngineOptions): Engine {
       donePr: summary.donePr ?? null,
       looseEnds: loose.has(summary.id),
     }));
-    const moves = mergedMoves(facts, candidates, looseEndsOwner);
+    // A run row of its own (started from New session) takes the merge of its steps' branch, as a session does.
+    const byId = new Map(candidates.map((c) => [c.id, c]));
+    const runs = (runner?.list() ?? []).filter(({ run }) => !run.parentSessionId).flatMap(({ run, steps }) => {
+      const mine = steps.flatMap((step) => byId.get(step.sessionId ?? '') ?? []);
+      const goesOn = run.status === 'running' || run.status === 'waiting' || run.status === 'paused';
+      return mine.length ? [runCandidate({ ...run, goesOn }, mine, loose.has(run.id), now, retention.archiveAfterDays)] : [];
+    });
+    const moves = mergedMoves(facts, [...candidates, ...runs], looseEndsOwner);
     if (moves.length === 0) return;
-    sessions.markMerged(moves);
+    sessions.markMerged(moves.filter((m) => !isRunId(m.sessionId)));
     for (const { sessionId, pr } of moves) {
+      let title = sessions.get(sessionId)?.title ?? 'Untitled session';
+      if (isRunId(sessionId)) {
+        try {
+          runner?.archive(sessionId, true, pr);
+        } catch (error) {
+          log('warn', `Couldn't move run ${sessionId} to Done: ${error instanceof Error ? error.message : String(error)}`);
+          continue;
+        }
+        title = runner?.state(sessionId)?.run.title ?? title;
+      }
       // As Done by hand: a trigger's issue loses its labels, and the checks stop being followed.
       triggerWatcher?.released(sessionId);
       checksWatcher.release(sessionId);
-      mergedPending.push({ id: sessionId, title: sessions.get(sessionId)?.title ?? 'Untitled session', pr });
-      log('info', `Moved session ${sessionId} to Done: pull request #${pr} merged`);
+      mergedPending.push({ id: sessionId, title, pr });
+      log('info', `Moved ${isRunId(sessionId) ? 'run' : 'session'} ${sessionId} to Done: pull request #${pr} merged`);
     }
     flushMerged();
   };
