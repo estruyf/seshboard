@@ -284,3 +284,35 @@ export function peekOf(questions: readonly PeekQuestion[], options: { openSessio
   const shown = questions.filter((q) => q.companionId !== open && !options.dismissed.has(q.requestId));
   return shown.length ? { question: shown[0]!, more: shown.length - 1 } : null;
 }
+
+/** One companion as the folded Companions header reads it: its own session's state and those of the sessions it started. */
+export interface CompanionFoldInput {
+  own: RowStatus | undefined;
+  hasSession: boolean;
+  started: ReadonlyArray<RowStatus | undefined>;
+  /** On a computer that is offline: counted, but its last state says nothing now. */
+  offline?: boolean;
+}
+
+/** What the folded Companions header says: how many there are, and how many need you, work or have a new reply. */
+export interface CompanionsFoldSummary {
+  count: number;
+  /** It, or a session it started, waits on you. */
+  needsYou: number;
+  /** It or a session it started is working, and nothing of it waits on you. */
+  working: number;
+  /** Its own chat has a reply you haven't read. */
+  unread: number;
+}
+
+export function companionsFoldSummary(items: readonly CompanionFoldInput[]): CompanionsFoldSummary {
+  const summary: CompanionsFoldSummary = { count: items.length, needsYou: 0, working: 0, unread: 0 };
+  for (const item of items) {
+    if (item.offline) continue;
+    const state = companionRowState(item.own, item.hasSession, item.started.map((status, i) => ({ sessionId: String(i), title: '', status })));
+    if (state.status === 'needs-you') summary.needsYou++;
+    else if (item.hasSession && (item.own === 'running' || item.started.some((s) => s === 'running' || s === 'background'))) summary.working++;
+    if (state.unread) summary.unread++;
+  }
+  return summary;
+}

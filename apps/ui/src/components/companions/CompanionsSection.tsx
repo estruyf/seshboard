@@ -1,12 +1,15 @@
 import { MoreHorizontal, Plus } from 'lucide-react';
-import { useMemo, useState, type MouseEvent } from 'react';
+import { useMemo, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import type { Computer } from '@seshboard/protocol/client';
 import { companionProjectsLine, railPinCount, railPinKeys, railPinned, type NamedCompanion } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
-import { companionAvatarState, companionRowState } from '../../state/companions.ts';
+import { companionAvatarState, companionRowState, companionsFoldSummary, type CompanionsFoldSummary } from '../../state/companions.ts';
+import { useSidebarSections } from '../../state/sidebarSectionsStore.ts';
+import { matches } from '../../lib/shortcuts.ts';
+import { SectionHeader } from '../ui/SectionHeader.tsx';
 import { useComputers } from '../../state/computersStore.ts';
 import { pinOf, remoteCompanionEntries, remoteCompanionState, type RemoteCompanionEntry } from '../../state/remoteCompanions.ts';
-import { usePreferences } from '../../state/preferencesStore.ts';
+import { useMinimal, usePreferences } from '../../state/preferencesStore.ts';
 import { openRow, useShownRowId } from '../../state/useRemoteRows.ts';
 import { ComputerChip } from '../computers/ComputerChip.tsx';
 import { enterCompanionView } from '../../state/companionViewActions.ts';
@@ -26,7 +29,9 @@ import { CompanionAvatar } from './CompanionAvatar.tsx';
 /**
  * Companions at the top of the sidebar (#424): one row per companion, with its projects and how it and the sessions it
  * started are doing. A click opens its session; its menu edits it, opens its notes or deletes it. Shown once there is
- * a companion; New companion is in the palette and the + on the section's heading.
+ * a companion; New companion is in the palette and the + on the section's heading. Its heading folds it like the list's
+ * sections (saved with theirs); folded, the heading counts the companions and marks those that need you, work or have a
+ * new reply.
  */
 export function CompanionsSection() {
   const companions = useCompanions((s) => s.companions);
@@ -37,25 +42,91 @@ export function CompanionsSection() {
   const lists = useComputers((s) => s.lists);
   const hidden = useComputers((s) => s.hidden);
   const remote = useMemo(() => remoteCompanionEntries(computers, lists, hidden), [computers, lists, hidden]);
+  const open = useSidebarSections((s) => s.open.companions);
+  const minimal = useMinimal();
+  // What the folded header says, so a companion that needs you stays in sight.
+  const summary = useMemo(
+    () =>
+      companionsFoldSummary([
+        ...companions.map((c) => ({ own: c.sessionId ? statusOf(c.sessionId) : undefined, hasSession: c.sessionId !== null, started: c.started.map((s) => statusOf(s.sessionId)) })),
+        ...remote.map((entry) => ({ own: entry.own, hasSession: entry.rowId !== null, started: entry.started, offline: entry.offline })),
+      ]),
+    [companions, remote, statusOf],
+  );
   if (!companions.length && !remote.length) return null;
+  const toggle = (all: boolean) => {
+    const sections = useSidebarSections.getState();
+    if (all) sections.toggleAll('companions');
+    else sections.toggle('companions');
+  };
+  // ← → close and open it, as on the list's section headers.
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (!(event.target as HTMLElement).closest('[data-companions-toggle]') || !matches(event.nativeEvent, 'sidebar.section-toggle')) return;
+    event.preventDefault();
+    useSidebarSections.getState().setOpen('companions', event.key === 'ArrowRight');
+  };
   return (
-    <section aria-label="Companions" className="group/companions shrink-0 px-2 pb-1.5" data-sidebar-companions>
-      <div className="flex h-7 items-center pr-1 pl-2">
-        <h3 className="min-w-0 flex-1 truncate text-meta font-semibold tracking-wide text-faint uppercase">Companions</h3>
-        {/* Shown while the pointer is on the section or focus is inside it, as a project row's buttons are. */}
-        <span className="opacity-0 group-hover/companions:opacity-100 group-focus-within/companions:opacity-100">
-          <Button variant="quiet" size="sm" iconOnly icon={<Plus size={14} aria-hidden />} aria-label="New companion…" data-tooltip="New companion…" onClick={() => useCompanions.getState().edit('new')} data-companion-new />
-        </span>
+    <section aria-label="Companions" className="shrink-0 px-2 pb-1.5" data-sidebar-companions data-open={open}>
+      <div className="group/companions-head flex h-7 items-center pr-1 pl-3">
+        <SectionHeader
+          count={minimal ? null : summary.count}
+          toggle={{ expanded: open, leading: true, onToggle: (event) => toggle(event.altKey), data: { 'data-companions-toggle': true, 'data-open': open } }}
+          onKeyDown={onKeyDown}
+          action={
+            <>
+              {!open && <FoldSummary summary={summary} minimal={minimal} />}
+              {/* Shown while the pointer is on the heading or focus is inside it, as a project row's buttons are. A screen
+                  without hover (touch) always shows it. */}
+              <span className={`${open || !hasMarks(summary) ? 'ml-auto' : ''} opacity-0 group-hover/companions-head:opacity-100 group-focus-within/companions-head:opacity-100 [@media(hover:none)]:opacity-100`} data-companion-new-reveal>
+                <Button variant="quiet" size="sm" iconOnly icon={<Plus size={14} aria-hidden />} aria-label="New companion…" data-tooltip="New companion…" onClick={() => useCompanions.getState().edit('new')} data-companion-new />
+              </span>
+            </>
+          }
+          className="h-[22px] min-w-0 flex-1"
+        >
+          Companions
+          {minimal && <span className="font-normal tracking-normal text-faint tabular-nums">{summary.count}</span>}
+        </SectionHeader>
       </div>
-      <ul className="flex flex-col">
-        {companions.map((c) => (
-          <CompanionRow key={c.id} companion={c} statusOf={statusOf} />
-        ))}
-        {remote.map((entry) => (
-          <RemoteCompanionRow key={entry.key} entry={entry} />
-        ))}
-      </ul>
+      {open && (
+        <ul className="flex flex-col">
+          {companions.map((c) => (
+            <CompanionRow key={c.id} companion={c} statusOf={statusOf} />
+          ))}
+          {remote.map((entry) => (
+            <RemoteCompanionRow key={entry.key} entry={entry} />
+          ))}
+        </ul>
+      )}
     </section>
+  );
+}
+
+const hasMarks = (summary: CompanionsFoldSummary) => summary.needsYou + summary.working + summary.unread > 0;
+
+/**
+ * The folded header's marks: a pulsing pink dot for the companions that need you, a yellow one for those working, the
+ * blue unread dot for a new reply. Each is a dot and a number, so it fits a narrow sidebar; the tooltip says the words.
+ */
+function FoldSummary({ summary, minimal }: { summary: CompanionsFoldSummary; minimal: boolean }) {
+  if (!hasMarks(summary)) return null;
+  const marks = [
+    summary.needsYou > 0 && { key: 'needs-you', n: summary.needsYou, words: `${summary.needsYou} ${summary.needsYou === 1 ? 'needs' : 'need'} you`, dot: 'bg-warn', text: 'text-warn', ping: true },
+    summary.working > 0 && { key: 'working', n: summary.working, words: `${summary.working} working`, dot: 'bg-accent-ink', text: 'text-accent-ink', ping: false },
+    summary.unread > 0 && { key: 'unread', n: summary.unread, words: `${summary.unread} new ${summary.unread === 1 ? 'reply' : 'replies'}`, dot: 'bg-unread', text: 'text-unread', ping: false },
+  ].filter((m) => m !== false);
+  return (
+    <span className="ml-auto flex shrink-0 items-center gap-2 font-medium tracking-normal normal-case tabular-nums" role="img" aria-label={marks.map((m) => m.words).join(', ')} data-tooltip={marks.map((m) => m.words).join(' · ')} data-companions-summary>
+      {marks.map((m) => (
+        <span key={m.key} className={`flex items-center gap-1 ${minimal ? 'text-faint' : m.text}`} data-companions-mark={m.key}>
+          <span className="relative flex size-2 shrink-0" aria-hidden>
+            {m.ping && <span className="absolute inline-flex size-full animate-ping rounded-full bg-warn opacity-60 motion-reduce:animate-none" />}
+            <span className={`relative size-2 rounded-full ${m.dot}`} />
+          </span>
+          {m.n}
+        </span>
+      ))}
+    </span>
   );
 }
 

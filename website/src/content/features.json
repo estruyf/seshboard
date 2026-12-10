@@ -6137,6 +6137,11 @@
       "page": "sessions/orchestrator"
     },
     {
+      "id": "feature:companions-fold",
+      "name": "The Companions section folds like the sidebar's other sections (chevron, ← →, ⌥-click folds them all) and stays folded after a restart; folded, its heading counts the companions and marks those that need you, are working or have a new reply, remote ones included",
+      "page": "sessions/orchestrator"
+    },
+    {
       "id": "feature:companions-intro",
       "name": "A card in the sidebar after the update says you can make your own companion; New companion opens the dialog, and it goes for good once dismissed or once you have a companion",
       "page": "sessions/orchestrator"

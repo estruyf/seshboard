@@ -572,6 +572,14 @@ describe('sidebar sections', () => {
     expect(Object.values(toggleAllSections(DEFAULT_SECTIONS, 'open')).every((on) => !on)).toBe(true);
     expect(Object.values(toggleAllSections({ ...DEFAULT_SECTIONS, pinned: false }, 'pinned')).every((on) => on)).toBe(true);
   });
+
+  it('keeps the Companions fold with the other sections, open by default', () => {
+    expect(DEFAULT_SECTIONS.companions).toBe(true);
+    expect(parseSections({ open: { companions: false } })).toEqual({ ...DEFAULT_SECTIONS, companions: false });
+    // Saved before Companions could fold: it stays open.
+    expect(parseSections({ open: { open: false } }).companions).toBe(true);
+    expect(toggleAllSections(DEFAULT_SECTIONS, 'companions').companions).toBe(false);
+  });
 });
 
 describe('waitingLabel', () => {

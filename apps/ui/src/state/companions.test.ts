@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { companionProjectsLine, companionNameError, startedBy, suggestCompanionName } from '@seshboard/protocol/client';
 import type { RowStatus } from './sidebarRows.ts';
-import { companionActivity, filterActivityRows, companionAddressIn, companionAvatarState, companionQuestions, peekOf, lookDraft, sameBodyHint, showsBody, companionEntries, companionOfFolder, companionOptions, companionRowState, isCompanionSession, activityStrip } from './companions.ts';
+import { companionActivity, filterActivityRows, companionAddressIn, companionAvatarState, companionQuestions, peekOf, lookDraft, sameBodyHint, showsBody, companionEntries, companionOfFolder, companionOptions, companionRowState, companionsFoldSummary, isCompanionSession, activityStrip } from './companions.ts';
 
 const started = (...statuses: RowStatus[]) => statuses.map((status, i) => ({ sessionId: `w${i}`, title: `Task ${i}`, status }));
 
@@ -221,5 +221,27 @@ describe('activityStrip', () => {
   });
   it('falls back to its line when it did nothing yet', () => {
     expect(activityStrip({ rows: [], questions: [], line: 'No sessions yet' })).toBe('No sessions yet');
+  });
+});
+
+describe('companionsFoldSummary', () => {
+  const companion = (own: RowStatus | undefined, ...startedStates: RowStatus[]) => ({ own, hasSession: own !== undefined, started: startedStates });
+
+  it('says nothing but the count when no companion needs you, works or has a new reply', () => {
+    expect(companionsFoldSummary([])).toEqual({ count: 0, needsYou: 0, working: 0, unread: 0 });
+    expect(companionsFoldSummary([companion('idle'), companion(undefined)])).toEqual({ count: 2, needsYou: 0, working: 0, unread: 0 });
+  });
+
+  it('counts a companion that needs you, itself or through a session it started, and not as working too', () => {
+    expect(companionsFoldSummary([companion('needs-you'), companion('running', 'needs-you'), companion('idle')])).toEqual({ count: 3, needsYou: 2, working: 0, unread: 0 });
+  });
+
+  it('counts a companion working, itself or through its sessions, and a new reply', () => {
+    expect(companionsFoldSummary([companion('running'), companion('idle', 'background'), companion('unread')])).toEqual({ count: 3, needsYou: 0, working: 2, unread: 1 });
+    expect(companionsFoldSummary([companion('unread', 'running')])).toEqual({ count: 1, needsYou: 0, working: 1, unread: 1 });
+  });
+
+  it('counts a companion on an offline computer, but not its last state', () => {
+    expect(companionsFoldSummary([{ ...companion('needs-you'), offline: true }])).toEqual({ count: 1, needsYou: 0, working: 0, unread: 0 });
   });
 });

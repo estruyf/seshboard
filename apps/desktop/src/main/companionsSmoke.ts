@@ -203,6 +203,23 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     if (!(await waitInPage(win, `${row}?.dataset.companionFace === 'question' && !!${row}.querySelector('[data-avatar-badge]')`, 3_000))) return `its face does not ask with the badge (${String(await js(win, `${row}?.dataset.companionFace`))})`;
     // Around its face, the attention ring; with Reduce motion on (here) it stays, still.
     if (!(await waitInPage(win, `!!${row}?.querySelector('[data-companion-ring="needs-you"]') && !${row}.querySelector('[data-companion-ring-pulse], .companion-ring-spin')`, 3_000))) return `its face has no still needs-you ring with Reduce motion (${String(await js(win, `${row}?.querySelector('[data-companion-indicator]')?.outerHTML.slice(0, 300) ?? 'none'`))})`;
+    // The section folds like the list's: folded, its heading counts the companions and marks the one that needs you,
+    // and the + stays. ← and → on the heading close and open it.
+    const section = `document.querySelector('[data-sidebar-companions]')`;
+    const foldToggle = `${section}.querySelector('[data-companions-toggle]')`;
+    if (!(await js(win, `${foldToggle}?.getAttribute('aria-expanded') === 'true'`))) return 'the Companions heading has no open fold';
+    await js(win, `${foldToggle}.click()`);
+    if (!(await waitInPage(win, `${foldToggle}.getAttribute('aria-expanded') === 'false' && !${row} && !!${section}.querySelector('[data-companions-mark="needs-you"]') && !!${section}.querySelector('[data-companion-new]')`, 3_000)))
+      return `folded, Companions does not hide its rows and mark the one that needs you (${String(await js(win, `${section}.innerText`))})`;
+    // The + hides until the pointer or focus is on the heading.
+    const plusShown = `getComputedStyle(${section}.querySelector('[data-companion-new-reveal]')).opacity === '1'`;
+    await js(win, `document.activeElement?.blur()`);
+    if (!(await waitInPage(win, `!(${plusShown})`, 2_000))) return 'the Companions heading shows its + without hover or focus';
+    await js(win, `${foldToggle}.focus()`);
+    if (!(await waitInPage(win, plusShown, 2_000))) return 'the Companions heading hides its + while it has focus';
+    await deps.shot('companions-folded.png');
+    await js(win, `${foldToggle}.focus(); ${foldToggle}.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))`);
+    if (!(await waitInPage(win, `${foldToggle}.getAttribute('aria-expanded') === 'true' && !!${row} && !${section}.querySelector('[data-companions-summary]')`, 3_000))) return '→ on the Companions heading did not open it';
     const hopsReduced = (await js(win, `window.__companionHops`)) as number;
     await deps.reducedMotion(false);
     if (hopsReduced > 0) return `with reduced motion its face still got an animation class (${String(await js(win, 'window.__companionHop'))})`;

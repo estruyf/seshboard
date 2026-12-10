@@ -6,6 +6,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Added
 
+- **Fold the Companions section.** Click its heading, as with Open or Working, to fold it. Folded, it shows how many companions you have, with a mark for those that need you, are working or have a new reply. It stays folded after a restart.
 - **Your canvases work with companions.** Configure, a new button in the header of one of your canvases, sets the projects it works on and the companions it works with. Each companion you pick shows in the picker of the message box beside the canvas, after its projects: pick one to see its chat there. A canvas can hand work to those companions too. The message lands in the companion's message box, and you press Send.
 - **Promote a project's canvas to your canvases.** Promote to my canvases, in the ⋯ menu of a project's canvas (and its right-click menu on the rail), copies it to your canvases. The copy keeps working on that project. The project keeps its own copy.
 - **Every one of your canvases has a settings.json.** Seshboard writes one with the defaults into any of your canvases that has none, so there is always a file to read and edit.
