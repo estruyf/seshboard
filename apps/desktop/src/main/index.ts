@@ -1,7 +1,7 @@
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { readFile, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { createConnection } from 'node:net';
@@ -16369,6 +16369,90 @@ async function runLooseEndsStep(win: BrowserWindow): Promise<string> {
 }
 
 /**
+ * Merged to Done: a session on a branch whose pull request merged moves to Done by itself, with "Merged #N", and
+ * Reopen takes it out again for good. The session is a transcript written into the demo home, in a throwaway repository
+ * whose remote is the fake gh's smoke-owner/smoke-repo; the fake lists a merged pull request on its branch while the step
+ * runs (FAKE_GH_MERGED). A fresh repository, so the engine has no cached pull request list for it. The engine looks again
+ * when a window comes to the front, so the step sends it that. Nothing outside the sandbox is touched.
+ */
+async function runMergedDoneStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const mergedFile = process.env.FAKE_GH_MERGED;
+  if (!process.env.SESHBOARD_SMOKE_DEMO || !mergedFile || !process.env.CLAUDE_CONFIG_DIR) return 'ok: skipped, it needs the demo home and the fake gh';
+  const repo = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-smoke-merged-')));
+  const branch = 'feat/smoke-merged';
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Smoke', '-c', 'user.email=smoke@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: repo, stdio: 'ignore' });
+  git('init', '-q', '-b', 'main');
+  writeFileSync(join(repo, 'README.md'), '# Merged\n');
+  git('add', '-A');
+  git('commit', '-q', '-m', 'Initial commit');
+  git('switch', '-q', '-c', branch);
+  git('remote', 'add', 'origin', `https://github.com/${SMOKE_GITHUB_REPO}.git`);
+  // A session an hour old on that branch; the merge is half an hour ago, so it is not active since.
+  const id = randomUUID();
+  const at = Date.now() - 3_600_000;
+  const record = (type: string, extra: Record<string, unknown>, ms: number) => JSON.stringify({ parentUuid: null, isSidechain: false, userType: 'external', cwd: repo, sessionId: id, version: '2.1.0', gitBranch: branch, entrypoint: 'cli', type, uuid: randomUUID(), timestamp: new Date(at + ms).toISOString(), ...extra });
+  const folder = join(process.env.CLAUDE_CONFIG_DIR, 'projects', repo.replace(/[^a-zA-Z0-9]/g, '-'));
+  const file = join(folder, `${id}.jsonl`);
+  const title = 'Smoke merged session';
+  const row = `document.querySelector('[data-session-list] [data-session-id="${id}"]')`;
+  const lookAgain = () => {
+    engine?.sendStanding({ type: 'foreground', foreground: false });
+    engine?.sendStanding({ type: 'foreground', foreground: true });
+  };
+  const menu = async (label: string) => {
+    await js(`(() => { const r = ${row}.getBoundingClientRect(); ${row}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: r.left + 40, clientY: r.top + 20 })); })()`);
+    if (!(await waitInPage(win, `[...document.querySelectorAll('[role=menuitem]')].some((b) => b.innerText.startsWith(${JSON.stringify(label)}))`, 3_000))) return false;
+    await js(`[...document.querySelectorAll('[role=menuitem]')].find((b) => b.innerText.startsWith(${JSON.stringify(label)})).click()`);
+    return true;
+  };
+  try {
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(file, [record('user', { message: { role: 'user', content: title } }, 0), record('assistant', { message: { id: 'msg_smokemerged', type: 'message', role: 'assistant', model: 'claude-sonnet-5-5', content: [{ type: 'text', text: 'Done.' }], stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } } }, 4_000), JSON.stringify({ type: 'ai-title', sessionId: id, aiTitle: title })].join('\n') + '\n');
+    utimesSync(file, new Date(at + 4_000), new Date(at + 4_000));
+    await js("document.querySelector('[data-session-list]').scrollTop = 0");
+    if (!(await waitInPage(win, `!!${row}`, 10_000))) return 'the session written into the demo home got no row';
+    // Open, so far: the fake lists no merged pull request yet.
+    if (await js(`!!${row}.querySelector('[data-row-done]')`)) return 'the session was in Done before any pull request merged';
+    writeFileSync(mergedFile, JSON.stringify({ branch, number: 261, mergedAt: Date.now() - 1_800_000 }));
+    lookAgain();
+    // Done rows render under the Archived header, as they scroll into view: keep scrolling until this one appears.
+    const found = async () => {
+      if ((await js("document.querySelector('[data-archived-toggle]')?.dataset.open")) === 'false') await js("document.querySelector('[data-archived-toggle]').click()");
+      await js(`${row}?.scrollIntoView({ block: 'center' })`);
+      return js(`${row}?.querySelector('[data-row-done]')?.dataset.rowDone === 'merged'`);
+    };
+    let moved = false;
+    for (let i = 0; i < 40 && !moved; i++) {
+      await js("document.querySelector('[data-archived-toggle]') || (document.querySelector('[data-session-list]').scrollTop += 400)");
+      moved = (await found()) as boolean;
+      if (!moved) await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    if (!moved) return `the merged session did not move to Done: ${String(await js(`${row}?.getAttribute('aria-label') ?? 'no row'`))}`;
+    const text = (await js(`${row}.querySelector('[data-row-done]').innerText`)) as string;
+    if (!text.includes('Merged #261')) return `the Done row says ${JSON.stringify(text)}, not Merged #261`;
+    // Reopen takes it out of Done, and the same merge never moves it back.
+    if (!(await menu('Reopen'))) return 'the Done row has no Reopen';
+    if (!(await waitInPage(win, `(document.querySelector('[data-session-list]').scrollTop = 0, !!${row} && !${row}.querySelector('[data-row-done]'))`, 5_000))) return 'Reopen left the session in Done';
+    lookAgain();
+    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    await js("document.querySelector('[data-session-list]').scrollTop = 0");
+    if (await js(`!${row} || !!${row}.querySelector('[data-row-done]')`)) return 'the handled merge moved the reopened session to Done again';
+    return 'ok: a session whose pull request merged (fake gh) moved to Done with "Merged #261", Reopen took it out, and the same merge did not move it again';
+  } finally {
+    rmSync(mergedFile, { force: true });
+    rmSync(file, { force: true });
+    rmSync(repo, { recursive: true, force: true });
+    // Its row goes with the file, so later steps find the demo's rows as before.
+    await waitInPage(win, `!document.querySelector('[data-session-id="${id}"]')`, 8_000);
+    if (smokeSessionId) {
+      await js(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
+      await waitInPage(win, `!!document.querySelector('[data-current-session="${smokeSessionId}"]')`, 5_000);
+    }
+  }
+}
+
+/**
  * Remind me later: L on a demo session snoozes it (In 1 hour), so it leaves the list; Upcoming's Reminders lists it,
  * and Remind now brings it back under Reminders with a notification; opening it clears the reminder. The flags live in
  * the throwaway profile.
@@ -19760,6 +19844,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('catch-up pass: "N open" in the footer, Skip and Done go on to the next session', () => runCatchUpPassStep(win));
   await step("session note: N, shown under the title, found by search, in the header and its panel, cleared", () => runSessionNoteStep(win));
   await step('loose ends: the marker on a session with uncommitted files', () => runLooseEndsStep(win));
+  await step('merged to Done: a merged pull request (fake gh) moves its session to Done with Merged #N, Reopen takes it out for good', () => runMergedDoneStep(win), { timeoutMs: 60_000 });
   await step('remind me later: L, gone from the list, Upcoming, Remind now, back under Reminders, cleared on open', () => runRemindStep(win));
   await step('star on GitHub', () => runStarStep(win));
   await step('quick question', () => runQuickQuestionStep(win));
