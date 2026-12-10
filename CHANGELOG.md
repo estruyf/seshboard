@@ -134,6 +134,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **Rows stay put while you touch the phone's list.** A session no longer jumps from To review to Open under your finger when the computer marks it read: while you touch or scroll the list its rows keep their place, and it settles a moment after you let go.
 - **"Merged #123" only shows while the merge keeps the session in Done.** Reopen a session that a merge moved to Done and mark it done again yourself, and its row now says Done, not Merged. It still isn't moved to Done again for the same merge.
 - **A pipeline run started from New session moves to Done when its pull request merges.** Its row says "Merged #123" and goes to Done with its steps, once per merge, under the same rules as a session. Undo on the toast reopens it.
 - **Quickest to unblock names its first group for what it holds.** It was called To review, but it also lists the sessions waiting for you. It now reads Needs you or review.
