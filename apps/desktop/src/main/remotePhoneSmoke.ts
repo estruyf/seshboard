@@ -322,6 +322,7 @@ export async function closeRemotePhone(): Promise<void> {
 
 /** Opens the demo's finished session from Home ("Add rate limits to the webhooks"), on its catch-up. */
 async function openFinished(js: (code: string) => Promise<unknown>, win: BrowserWindow): Promise<string | null> {
+  if (!(await waitInPage(win, "document.querySelector('[data-remote-list] [data-remote-session]')", 10_000))) return 'the list has no sessions';
   // Tap it as a finger does: the list holds its rows while touched (#261), so marking it read can't move it under the tap.
   await js(`(() => {
     const row = [...document.querySelectorAll('[data-remote-list] [data-remote-session]')].find((r) => r.innerText.startsWith('Add rate limits'));
