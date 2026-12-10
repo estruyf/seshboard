@@ -502,7 +502,8 @@ export class TriggerWatcher {
    * one (after a restart), the item stays held rather than start on a guess.
    */
   private heldByTriggers(trigger: Trigger): boolean {
-    if (!this.runs(trigger)) return true;
+    // Watch only holds what it queued before: it starts once the trigger runs for real again.
+    if (!this.runs(trigger) || trigger.watchOnly) return true;
     const settings = this.settings();
     if (!inActiveHours(triggerHours(trigger, settings.activeHours), this.now())) return true;
     if (settings.usageGuardPercent === null || !this.deps.usageAbove) return false;
@@ -718,6 +719,13 @@ export class TriggerWatcher {
       if (!current || !this.runs(current)) continue;
       // What follows uses the trigger as it is now (its priority, its prompt, its account), not the line's copy.
       const live: Place = { ...place, trigger: current };
+      // Watch only: the one place a start would happen. What was just found is recorded as what it would start (and seen,
+      // so turning Watch only off starts only what comes in after); nothing starts, queues, labels or takes a slot, a
+      // start of the day or the usage guard. What waited from before keeps waiting.
+      if (current.watchOnly) {
+        if (live.found) this.record(live, 'watched');
+        continue;
+      }
       const lane = lanes.get(place.trigger.id)!;
       if (lane.own <= 0) {
         lane.rest.push(place);
@@ -781,7 +789,7 @@ export class TriggerWatcher {
     for (const other of [...store.list()].sort(order.triggers)) {
       if (order.rank(other, trigger) >= 0) break;
       if (checked.has(other.id) || (highKeeps && other.priority === 'high')) continue;
-      if (!this.runs(other) || other.seededAt === null || (other.blockedUntil !== null && now < other.blockedUntil)) continue;
+      if (!this.runs(other) || other.watchOnly || other.seededAt === null || (other.blockedUntil !== null && now < other.blockedUntil)) continue;
       if (other.lastCheckedAt !== null && other.lastCheckedAt <= now && now - other.lastCheckedAt < GITHUB_CACHE_MS) continue;
       const lane = lanes.get(other.id);
       if (!lane || lane.own <= 0 || lane.rest.length || store.eventsOf(other.id).some((s) => s.event.status === 'waiting')) continue;
@@ -826,7 +834,7 @@ export class TriggerWatcher {
   }
 
   /** Records an event a check found, as `status`, and marks it as seen. */
-  private record(place: Place, status: 'waiting' | 'skipped' | 'replaced', reason: string | null = null): TriggerEvent {
+  private record(place: Place, status: 'waiting' | 'skipped' | 'replaced' | 'watched', reason: string | null = null): TriggerEvent {
     const { found } = place;
     if (!found) return place.waiting!;
     const event = this.deps.store.addEvent(place.trigger.id, found.found, status, reason, found.createdAt);
@@ -1103,6 +1111,8 @@ export class TriggerWatcher {
     const result = { issues: 0, prs: 0, runs: 0, waiting: 0, ownChoice: 0, complete: true };
     const now = this.now();
     for (const trigger of triggers) {
+      // Watch only starts nothing when it goes on again.
+      if (trigger.watchOnly) continue;
       if (trigger.afterPause !== 'default') {
         result.ownChoice++;
         continue;

@@ -1465,4 +1465,9 @@ export const migrations: readonly string[] = [
     SELECT DISTINCT session_id, CAST(strftime('%s', 'now') AS INTEGER) * 1000 FROM companion_sessions WHERE kind != 'own'
     ON CONFLICT (id) DO UPDATE SET viewed_at = MAX(COALESCE(session_flags.viewed_at, 0), excluded.viewed_at);
   `,
+  // v100: a trigger's Watch only (#408): a dry run that records what it would start as `watched` events and starts
+  // nothing. Existing triggers run for real. Your choice: kept with the rest of `triggers`.
+  `
+  ALTER TABLE triggers ADD COLUMN watch_only INTEGER NOT NULL DEFAULT 0;
+  `,
 ];

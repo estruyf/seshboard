@@ -788,6 +788,17 @@ function TriggerEditor({ request, onClose }: { request: TriggerEditorRequest; on
           </fieldset>
         </Section>
 
+        <Checkbox checked={form.watchOnly} onChange={(watchOnly) => update({ watchOnly })} dataAttrs={{ 'data-trigger-watch-only': true }}>
+          <span className="grid gap-0.5">
+            <span className="text-ui text-text">Watch only</span>
+            <span className="text-meta text-muted">
+              {form.watchOnly
+                ? 'Checks as usual and lists what it would start. Nothing starts and nothing changes on GitHub.'
+                : 'A dry run: lists what it would start, without starting it. Turned off, only what comes in after starts.'}
+            </span>
+          </span>
+        </Checkbox>
+
         {tried && problem && (
           <p className="text-ui text-error" role="alert" data-trigger-problem>
             {problem}

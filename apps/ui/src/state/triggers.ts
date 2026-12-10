@@ -143,6 +143,8 @@ export interface TriggerForm {
   activeHours: ActiveHours | null;
   intervalMinutes: number;
   paused: boolean;
+  /** Watch only: a dry run that records what it would start and starts nothing. */
+  watchOnly: boolean;
 }
 
 /** The editor's After a pause, time off or quiet hours, in its order: the default first, which a new trigger starts on. */
@@ -227,6 +229,7 @@ export function newTriggerForm(
     activeHours: null,
     intervalMinutes: fresh.intervalMinutes,
     paused: false,
+    watchOnly: false,
   };
 }
 
@@ -272,6 +275,7 @@ export function triggerForm(trigger: Trigger): TriggerForm {
     activeHours: trigger.activeHours ?? null,
     intervalMinutes: trigger.intervalMinutes,
     paused: trigger.paused,
+    watchOnly: trigger.watchOnly ?? false,
   };
 }
 
@@ -360,6 +364,7 @@ export function formToSave(form: TriggerForm): TriggerSave {
     assignOnPickUp: issues && form.which === 'label' && form.assignOnPickUp,
     doneWhenFinished: form.doneWhenFinished,
     paused: form.paused,
+    watchOnly: form.watchOnly,
   };
 }
 
@@ -556,8 +561,9 @@ export function triggerCounts(trigger: Pick<Trigger, 'maxAtOnce' | 'draft'>, eve
 }
 
 /** The pill after a trigger's name: "2 of 3 busy", "1 failed to start", "1 waiting", "Paused", or nothing. */
-export function statusPill(trigger: Pick<Trigger, 'paused'>, counts: { busy: number; max: number; waiting: number; failed?: number }): { text: string; tone: 'working' | 'muted' | 'caution' } | null {
+export function statusPill(trigger: Pick<Trigger, 'paused'> & { watchOnly?: boolean }, counts: { busy: number; max: number; waiting: number; failed?: number }): { text: string; tone: 'working' | 'muted' | 'caution' } | null {
   if (trigger.paused) return { text: 'Paused', tone: 'caution' };
+  if (trigger.watchOnly) return { text: 'Watch only', tone: 'muted' };
   if (counts.busy > 0) return { text: `${counts.busy} of ${counts.max} busy`, tone: 'working' };
   if (counts.failed) return { text: `${counts.failed} failed to start`, tone: 'caution' };
   if (counts.waiting > 0) return { text: `${counts.waiting} waiting`, tone: 'muted' };
@@ -591,6 +597,8 @@ export function eventDetail(event: TriggerEvent, now: number, extra: { position?
       return `skipped: ${event.reason ?? 'no reason'}`;
     case 'replaced':
       return `replaced: ${event.reason ?? 'a newer failure took its place'}`;
+    case 'watched':
+      return `would start · ${at}`;
     case 'failed':
       // "couldn't start, tries again at the next check (1 of 3): …" or "couldn't start after 3 tries: …".
       return event.reason ?? "couldn't start";
@@ -621,6 +629,8 @@ export function speakEvent(event: TriggerEvent, state: EventSessionState | null,
             : 'finished'
         : event.status === 'queued'
           ? 'in the queue'
+          : event.status === 'watched'
+            ? 'would start'
           : `${event.status}, ${event.reason ?? ''}`.replace(/, $/, '');
   return `${what}, ${where}`;
 }

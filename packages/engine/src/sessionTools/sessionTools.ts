@@ -839,6 +839,8 @@ export class SessionTools {
       prompt: t.prompt,
       priority: t.priority,
       afterPause: t.afterPause,
+      // Watch only: it records what it would start (events with status "watched") and starts nothing.
+      watchOnly: t.watchOnly,
       // Its own hours (null: Triggers settings' or any time), and when it checks again if it is outside them now.
       activeHours: t.activeHours,
       quietUntil: runs(t) ? quietWords(quietUntil(t, state.settings.activeHours, this.deps.now()), this.deps.now()) : null,

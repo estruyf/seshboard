@@ -260,7 +260,7 @@ export function statusParts(trigger: Trigger, stats: RowStats, state: SwitchStat
   if (why) return [{ text: why, tone: needs && trigger.paused ? ('warn' as const) : undefined }, ...waiting];
   // Outside its active hours it checks nothing: when it does again says more than when it last did.
   const quiet = needs ? null : quietUntil(trigger, state.hours ?? null, now);
-  return [{ text: needs ?? (quiet !== null ? `Quiet until ${untilClock(quiet, now)}` : checkedLine(trigger.lastCheckedAt, now)), tone: needs ? ('warn' as const) : undefined }, ...(needs ? [] : [{ text: stats.busy > 0 ? `${stats.busy} of ${stats.max} busy` : 'idle' }]), ...waiting];
+  return [{ text: needs ?? (quiet !== null ? `Quiet until ${untilClock(quiet, now)}` : checkedLine(trigger.lastCheckedAt, now)), tone: needs ? ('warn' as const) : undefined }, ...(needs ? [] : [{ text: trigger.watchOnly ? 'Watch only' : stats.busy > 0 ? `${stats.busy} of ${stats.max} busy` : 'idle' }]), ...waiting];
 }
 
 /** "Last started": "14:02" today, "yesterday", a day, or a dash before it started anything. */

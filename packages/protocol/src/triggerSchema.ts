@@ -161,6 +161,13 @@ export const Trigger = z.object({
    * followed whatever the turn-on asked. `default`: the turn-on's choice, else Triggers settings' `whenOnAgain`.
    */
   afterPause: TriggerAfterPause.default(TRIGGER_DEFAULTS.afterPause),
+  /**
+   * Watch only: a dry run. It checks and matches as usual, and records each match it would start as a `watched` event
+   * (marked as seen), but starts, queues and labels nothing, and counts towards no limit. Turned off, what it already
+   * recorded stays seen: only what comes in after starts. Not in a version, and not copied by Duplicate to… or Sync
+   * from…, like the switch: a restore never turns a dry run into real starts.
+   */
+  watchOnly: z.boolean().default(false),
   /** Why Seshboard paused it ("gh is signed out"); null when you paused it, or it runs. */
   pausedReason: z.string().max(300).nullable().default(null),
   /** Checks that failed in a row; five pause it. */
@@ -209,18 +216,23 @@ export const TriggerSave = Trigger.omit({
   afterPause: TriggerAfterPause.optional().describe(
     'What happens with what came in while it was off (paused, or its switches off): "start" starts it, oldest first; "skip" marks it as seen; "default" (a new trigger\'s) does what the turn-on or Triggers settings say. Leave out to keep what it has.',
   ),
+  /** Left out: a new trigger runs for real, a changed one keeps its own. */
+  watchOnly: z
+    .boolean()
+    .optional()
+    .describe('Watch only, a dry run: true checks and records each match it would start ("Would start") but starts nothing, writes nothing to GitHub and counts towards no limit. false runs it for real: what it already saw stays seen, only what comes in after starts. A new trigger runs for real. Leave out to keep what it has.'),
 });
 export type TriggerSave = z.input<typeof TriggerSave>;
 
 /**
  * What happened to an event. `waiting`: for a slot under `maxAtOnce`. `started`: a session works on it. `queued`: the
  * focus limit or a usage limit held it, so it went to the queue as an item that starts by itself. `skipped`: not
- * started, with the reason (Start anyway). `replaced`: a newer failure of the same workflow took its place. `failed`: its
+ * started, with the reason (Start anyway). `watched`: a Watch only trigger would have started it, and didn't. `replaced`: a newer failure of the same workflow took its place. `failed`: its
  * session couldn't start (its worktree couldn't be made, the process didn't start), with git's or Claude Code's reason:
  * the trigger's next check tries again, up to `TRIGGER_START_TRIES` times in all (`startTries`), then it stays failed
  * (Start anyway).
  */
-export const TriggerEventStatus = z.enum(['waiting', 'started', 'queued', 'skipped', 'replaced', 'failed']);
+export const TriggerEventStatus = z.enum(['waiting', 'started', 'queued', 'skipped', 'replaced', 'failed', 'watched']);
 export type TriggerEventStatus = z.infer<typeof TriggerEventStatus>;
 
 /** How many times a trigger tries to start an event whose start failed, before it stays failed. */

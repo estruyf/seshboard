@@ -3028,3 +3028,67 @@ describe('switches reach the windows and the queue', () => {
     expect(w.usage.asked).toBe(2);
   });
 });
+
+describe('watch only', () => {
+  const watched = { source: { kind: 'issues' as const, label: 'seshboard' }, stateLabels: { on: true }, assignOnPickUp: true, watchOnly: true };
+
+  it('records what it would start and starts, queues, labels and counts nothing', async () => {
+    const w = world();
+    // Limits that would hold or skip a real start: a watch-only match is recorded past all of them, and asks none.
+    w.automation.saveTriggerSettings({ maxAtOnce: 1, maxStartsPerDay: 1, usageGuardPercent: 50 });
+    const t = w.save(watched);
+    expect(t.watchOnly).toBe(true);
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(7, { title: 'Fix login' }), issue(8)));
+    w.fake.clearCalls();
+    await w.tick();
+    expect(w.started).toEqual([]);
+    expect(w.queued).toEqual([]);
+    expect(w.notices).toEqual([]);
+    expect(w.usage.asked).toBe(0);
+    expect(w.store.events().map((e) => [e.key, e.status, e.title])).toEqual([
+      ['#7', 'watched', 'Fix login'],
+      ['#8', 'watched', 'Issue 8'],
+    ]);
+    // No gh writes: no labels made or changed, no one assigned.
+    expect(w.fake.calls().filter((c) => c.includes('edit') || c[0] === 'label')).toEqual([]);
+    // Recorded once: the next check has them as seen.
+    await w.tick();
+    expect(w.store.events()).toHaveLength(2);
+    expect(w.store.startsSince(START)).toBe(0);
+  });
+
+  it('starts only what comes in after it is switched to normal', async () => {
+    const w = world();
+    const t = w.save(watched);
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(7)));
+    await w.tick();
+    expect(w.store.events().map((e) => e.status)).toEqual(['watched']);
+    const { createdAt: _c, updatedAt: _u, watchOnly: _w, ...rest } = t;
+    // A save without the field keeps it.
+    expect(w.store.save(rest).watchOnly).toBe(true);
+    expect(w.store.save({ ...rest, watchOnly: false }).watchOnly).toBe(false);
+    await w.tick();
+    expect(w.started).toEqual([]);
+    w.fake.write((s) => s.issues!.push(issue(9)));
+    await w.tick();
+    expect(w.started.map((s) => s.title)).toEqual(['#9 Issue 9']);
+    // Not in a version: a restore or an Undo never turns a dry run into real starts.
+    expect(w.store.history(t.id).every((v) => !('watchOnly' in v.trigger))).toBe(true);
+  });
+
+  it('leaves what waited from before alone while it watches', async () => {
+    const w = world();
+    const t = w.save({ source: { kind: 'issues', label: 'seshboard' }, maxAtOnce: 1 });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1), issue(2)));
+    await w.tick();
+    expect(w.store.events().map((e) => e.status).sort()).toEqual(['started', 'waiting']);
+    w.store.save({ ...t, watchOnly: true });
+    w.sessions.set('session-1', null);
+    await w.tick();
+    expect(w.started).toHaveLength(1);
+    expect(w.store.events().map((e) => e.status).sort()).toEqual(['started', 'waiting']);
+  });
+});
