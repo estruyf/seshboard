@@ -279,7 +279,7 @@ export class SessionIndex {
    */
   setFlags(sessionId: string, change: { pinned?: boolean; archived?: boolean }): void {
     const current = this.flags.get(sessionId) ?? NO_FLAGS;
-    const now = Date.now();
+    const now = this.archiveStamp(sessionId, current, Date.now());
     const next: Flags = {
       ...current,
       ...(change.pinned !== undefined ? { pinned: change.pinned } : {}),
@@ -291,13 +291,23 @@ export class SessionIndex {
   }
 
   /**
+   * The time to store when archiving: a session still in Done because of its merge (no activity since) keeps its
+   * moment, so Done again, by a trigger or a pipeline run, does not drop "Merged #…". `now` otherwise.
+   */
+  private archiveStamp(sessionId: string, flags: Flags, now: number): number {
+    const updatedAt = this.entries.get(sessionId)?.summary.updatedAt ?? 0;
+    return flags.archivedAt !== null && flags.archivedAt === flags.mergedAt && flags.archivedAt >= updatedAt ? flags.archivedAt : now;
+  }
+
+  /**
    * Archives or unarchives several sessions at once (a pipeline run's tree, #179), and tells every window in one
    * change. Archiving takes the pin away, so nothing stays up under Pinned.
    */
   setArchivedMany(sessionIds: readonly string[], archived: boolean): void {
-    const now = Date.now();
+    const at = Date.now();
     for (const id of sessionIds) {
       const current = this.flags.get(id) ?? NO_FLAGS;
+      const now = this.archiveStamp(id, current, at);
       this.storeFlags(id, { ...current, ...(archived ? { pinned: false, archivedAt: now, restoredAt: null } : { archivedAt: null, restoredAt: now }) });
     }
     this.publish(this.known(sessionIds), []);

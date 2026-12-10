@@ -237,6 +237,18 @@ describe('SessionIndex', () => {
     expect(setup([], db).index.get(ID_A)).toMatchObject({ donePr: 12, mergedPr: null });
   });
 
+  it('keeps the Merged label when Done is set again on a session the merge already moved there', async () => {
+    const db = openCacheDatabase(join(tempDir(), 'cache.sqlite'));
+    const t = setup([info(ID_A), info(ID_B)], db);
+    await t.index.refresh();
+    t.index.markMerged([{ sessionId: ID_A, pr: 12 }, { sessionId: ID_B, pr: 13 }], Date.now() + 1000);
+    const at = t.index.get(ID_A)!.archivedAt;
+    t.index.setFlags(ID_A, { archived: true });
+    t.index.setArchivedMany([ID_B], true);
+    expect(t.index.get(ID_A)).toMatchObject({ archivedAt: at, mergedPr: 12 });
+    expect(t.index.get(ID_B)).toMatchObject({ mergedPr: 13 });
+  });
+
   it('snoozes sessions, brings them back when due, and takes the reminder away on Done', async () => {
     const db = openCacheDatabase(join(tempDir(), 'cache.sqlite'));
     const t = setup([info(ID_A), info(ID_B)], db);
