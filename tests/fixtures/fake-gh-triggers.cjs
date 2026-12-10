@@ -83,6 +83,11 @@ const findIssue = (n) => (state.issues || []).find((i) => i.number === Number(n)
 const [a, b] = argv;
 if (a === 'repo' && b === 'view') out({ nameWithOwner: repo, defaultBranchRef: { name: state.defaultBranch || 'main' } });
 else if (a === 'api' && b === 'user') out(state.login || 'estruyf');
+// What is left of the limits (`rate`: { remaining, limit, reset in seconds }); plenty when not set.
+else if (a === 'api' && b === 'rate_limit') {
+  const r = { limit: 5000, remaining: 4800, reset: Math.floor(Date.now() / 1000) + 1800, ...(state.rate || {}) };
+  out({ resources: { core: r, graphql: r } });
+}
 else if (a === 'api' && /collaborators/.test(b || '')) out(String(state.collaborators ?? 1));
 // A branch of the repository (Fit with AI checks one): `branches` lists them, the default branch when not set.
 else if (a === 'api' && /\/branches\//.test(b || '')) {
