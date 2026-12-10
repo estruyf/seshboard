@@ -89,6 +89,16 @@ export function escapeLeaves(ctx: EscapeContext): boolean {
 }
 
 /**
+ * What Esc does in a companion's chat with a job's thread open beside it: it closes the thread first (from the thread's
+ * or the chat's empty message box, or from anywhere that isn't a field), then leaves the view as `escapeLeaves` says.
+ */
+export function escapeAction(ctx: EscapeContext & { threadOpen: boolean }): 'close-thread' | 'leave' | null {
+  if (ctx.key !== 'Escape' || ctx.defaultPrevented || ctx.overlayOpen || ctx.findOpen) return null;
+  if (ctx.threadOpen && (ctx.target === 'other' || (ctx.target === 'composer' && ctx.composerEmpty))) return 'close-thread';
+  return escapeLeaves(ctx) ? 'leave' : null;
+}
+
+/**
  * How a session's header shows in a companion's view: its chat (a slim header, no session actions, no tools rail), one
  * of its sessions (a back arrow and a breadcrumb), or as everywhere else (the view is off, or the session isn't its).
  */

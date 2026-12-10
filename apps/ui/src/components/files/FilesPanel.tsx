@@ -27,7 +27,8 @@ const OUTLINE_PX = 760;
 
 interface FilesPanelProps {
   sessionId: string;
-  cwd: string;
+  /** The folder it shows; null in a companion's chat until a project is picked (`place`). */
+  cwd: string | null;
   width: number;
   onWidth(width: number): void;
   /** The session's Changes (git), for the lines Claude changed and Show diff. */
@@ -35,6 +36,8 @@ interface FilesPanelProps {
   changesBase: 'uncommitted' | 'branch';
   /** Goes up when Claude writes a file: open files are read again. */
   writes: ReadonlyMap<string, number>;
+  /** A companion's chat: `switcher` changes the folder in the header, `picker` asks for the first one. */
+  place?: { switcher: ReactNode; picker: ReactNode | null };
 }
 
 /** The project's files, cached per folder for this window so switching sessions or panels shows them at once. */
@@ -44,7 +47,9 @@ const listCache = new Map<string, { files: string[]; truncated: boolean }>();
  * Files on the session's rail: the project's tree and a viewer for any text file, or Search in files. Read-only on
  * purpose: Open in editor is one click away for anything else. Side, Half or Full like the browser.
  */
-export function FilesPanel({ sessionId, cwd, width, onWidth, changes, changesBase, writes }: FilesPanelProps) {
+export function FilesPanel({ sessionId, cwd: folder, width, onWidth, changes, changesBase, writes, place }: FilesPanelProps) {
+  // Without a folder (a companion's chat that asks first) only the header and the picker show.
+  const cwd = folder ?? '';
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const state = useSessionFiles(sessionId);
@@ -61,11 +66,11 @@ export function FilesPanel({ sessionId, cwd, width, onWidth, changes, changesBas
   const filesMenu = useFilesMenu(sessionId, cwd);
 
   // The tree's files: read when the panel opens, again when Claude adds or changes files, and when the window comes back.
-  const [list, setList] = useState<{ files: string[]; truncated: boolean } | null>(listCache.get(cwd) ?? null);
+  const [list, setList] = useState<{ files: string[]; truncated: boolean } | null>((folder && listCache.get(folder)) || null);
   const [listError, setListError] = useState<string | null>(null);
   const touchedCount = touched.changed.size;
   useEffect(() => {
-    if (!client) return;
+    if (!client || !folder) return;
     let cancelled = false;
     const load = () =>
       void client.call('files.list', { cwd }).then(
@@ -234,7 +239,8 @@ export function FilesPanel({ sessionId, cwd, width, onWidth, changes, changesBas
   );
 
   let content: ReactNode;
-  if (state.mode === 'search') content = <FileSearch sessionId={sessionId} cwd={cwd} narrow={narrow} viewer={searchViewer} onContextMenu={filesMenu.open} />;
+  if (!folder) content = place?.picker ?? null;
+  else if (state.mode === 'search') content = <FileSearch sessionId={sessionId} cwd={cwd} narrow={narrow} viewer={searchViewer} onContextMenu={filesMenu.open} />;
   else if (narrow)
     content =
       narrowTree || !front ? (
@@ -322,6 +328,7 @@ export function FilesPanel({ sessionId, cwd, width, onWidth, changes, changesBas
             data-files-tree-toggle=""
           />
         )}
+        {folder && (
         <SegmentedControl
           mode="radio"
           size="sm"
@@ -333,6 +340,8 @@ export function FilesPanel({ sessionId, cwd, width, onWidth, changes, changesBas
             { value: 'search', label: 'Search', kbd: keysFor('files.search'), data: { 'data-files-mode-search': true } },
           ]}
         />
+        )}
+        {place?.switcher}
         <span className="flex-1" />
         <PanelSize full={full} onChange={setFull} />
         <Button variant="quiet" size="sm" iconOnly icon={<X size={14} aria-hidden />} aria-label="Close files" shortcut="files.toggle" onClick={close} data-files-close="" />

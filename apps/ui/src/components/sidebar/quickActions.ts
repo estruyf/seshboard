@@ -68,7 +68,8 @@ export function quickRowOf(data: SessionRowData, archived: boolean, context: { h
     unread: data.unread,
     // Another computer's run row has no flags of its own: Done archives its tree there (`runs.archive`).
     flags: remote ? !remote.offline && !remote.runRow : data.summary !== null,
-    readable: !remote && data.summary !== null,
+    // A session a companion started is never unread (the companion follows it), so it has no read state to toggle.
+    readable: !remote && data.summary !== null && !data.summary.startedByCompanion,
     tree: remote ? !remote.offline && !!remote.treeRunId : tree.length > 0,
     canStop: remote ? !remote.offline : context.hosted || tree.some(runGoesOn),
     folder: remote || isRunRowId(data.id) ? null : (data.summary?.cwd ?? null),

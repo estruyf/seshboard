@@ -3,6 +3,8 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
+  assignMissingLanes,
+  firstFreeLane,
   COMPANION_GREETING,
   COMPANION_NOTES_FILE,
   companionMessageFrom,
@@ -12,7 +14,8 @@ import {
   companionSystemText,
   isSameOrInside,
   isCompanionReach,
-  MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_PERSONA,
+  type CompanionReach,
+  MAX_COMPANION_FOLDERS, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_PERSONA,
   findInNotes,
   indexLine,
   NOTE_FILE_MAX,
@@ -75,10 +78,15 @@ import {
 import { AgentWaits, MESSAGES_PER_HOUR, MESSAGES_WITHOUT_YOU, MessageLimits, type WaitEnd } from '../orchestrator/agentWaits.ts';
 import { parseRemoteKey } from '../orchestrator/remoteStart.ts';
 import type { CompanionStore, StoredCompanion, StoredCompanionAsk } from './companionStore.ts';
-import { companionScopeCheck, type ScopeCheck } from './scopeGuard.ts';
+import { companionScopeCheck, OUT_OF_SCOPE_REASON, outsideFileReason, type ScopeCheck } from './scopeGuard.ts';
+import { systemTempScope, type TempScope } from './tempFolders.ts';
+import { diskFolders, holdsEverything, normaliseFolder, offerFolder, type FolderDisk } from './reachFolders.ts';
 import { companionThereTarget } from './companionsElsewhere.ts';
 
 /** Everything companions need from the engine, so tests run them without Claude Code. */
+/** How long a job without a state yet counts as live for its lane (a start the index hasn't listed). */
+const LANE_FRESH_MS = 10 * 60_000;
+
 export interface CompanionsDeps {
   store: CompanionStore;
   /** The folder that holds one folder per companion (`~/.seshboard/companions`). */
@@ -118,6 +126,8 @@ export interface CompanionsDeps {
   asksChanged?(sessionId: string, asks: CompanionAsk[]): void;
   /** The replies sent from a companion's chat straight to its sessions changed (To the session). */
   relaysChanged?(chatSessionId: string, relays: CompanionRelay[]): void;
+  /** What you have seen of a companion's jobs changed (in a window or on the phone). */
+  seenChanged?(companionId: string, seen: Record<string, number>): void;
   /** A link to a session that the receiving session's agent reads as a brief (`writeStub`). */
   stub(label: string, sessionId: string): string;
   /**
@@ -192,6 +202,12 @@ export interface CompanionsDeps {
    * asks, even with Run shell commands allowed. None when left out.
    */
   reposOf?(root: string): readonly string[];
+  /** The home folder (`os.homedir()` when left out): tests pass their own. */
+  home?: string;
+  /** What `offerFolder` reads on disk (the disk itself when left out). */
+  folderDisk?: FolderDisk;
+  /** The system's temporary folders, always within reach (this computer's when left out). */
+  temp?: TempScope;
   /** Something the windows show changed. */
   changed(): void;
   log(level: 'info' | 'warn' | 'error', message: string): void;
@@ -213,17 +229,25 @@ const waitedText = (title: string, end: WaitEnd, args: Record<string, unknown>) 
 const oneLine = (value: string) => value.replace(/\s+/g, ' ').trim().slice(0, 200);
 
 /** A companion's draft, checked: the reason when something is wrong. */
-export function readCompanionDraft(draft: CompanionDraft, taken: readonly string[]): CompanionDraft | { error: string } {
+export function readCompanionDraft(draft: CompanionDraft, taken: readonly string[], home = homedir(), platform: string = process.platform): CompanionDraft | { error: string } {
   const name = draft.name.trim();
   const nameError = companionNameError(name, taken);
   if (nameError) return { error: nameError };
   if (draft.instructions.length > MAX_COMPANION_INSTRUCTIONS) return { error: `Instructions have at most ${MAX_COMPANION_INSTRUCTIONS} characters.` };
   if ((draft.persona ?? '').length > MAX_COMPANION_PERSONA) return { error: `A persona has at most ${MAX_COMPANION_PERSONA} characters.` };
-  if (draft.reach !== undefined && !isCompanionReach(draft.reach)) return { error: 'Its reach is Its projects or Anywhere on this computer.' };
+  if (draft.reach !== undefined && !isCompanionReach(draft.reach)) return { error: 'Its reach is Its projects, Its projects and these folders, or Anywhere on this computer.' };
   // An empty pick would be stored as no rows, which reads back as All projects: refuse it rather than widen the scope.
   if (draft.projects !== null && draft.projects.length === 0) return { error: 'Pick at least one project, or All projects.' };
   const projects = draft.projects === null ? null : [...new Set(draft.projects)];
-  return { ...draft, name: name.slice(0, MAX_COMPANION_NAME), projects, instructions: draft.instructions.trim(), ...(draft.persona !== undefined ? { persona: draft.persona.trim() } : {}) };
+  let folders: string[] | undefined;
+  if (draft.folders !== undefined) {
+    if (draft.folders.length > MAX_COMPANION_FOLDERS) return { error: `A companion reaches at most ${MAX_COMPANION_FOLDERS} folders.` };
+    folders = [...new Set(draft.folders.map((f) => normaliseFolder(f, platform)))];
+    // A disk's root or the home folder is Anywhere by another name: say so rather than store it as a folder.
+    const broad = folders.find((f) => holdsEverything(f, home, platform));
+    if (broad) return { error: `${broad} is too broad for a folder. Pick one inside it, or choose Anywhere on this computer.` };
+  }
+  return { ...draft, name: name.slice(0, MAX_COMPANION_NAME), projects, instructions: draft.instructions.trim(), ...(draft.persona !== undefined ? { persona: draft.persona.trim() } : {}), ...(folders ? { folders } : {}) };
 }
 
 /** How a turn of a companion's chat on another computer ended, and its last reply then (`Companions.messageThere`). */
@@ -267,13 +291,39 @@ export class Companions {
     return join(this.folderOf(id), COMPANION_NOTES_FILE);
   }
 
+  /**
+   * Whether a job a companion started is live for its lane: it works, waits for you, or has just started and has no
+   * state yet (a start the index hasn't seen). A finished, failed or idle one gives its lane back.
+   */
+  private liveForLane(sessionId: string, startedAt: number): boolean {
+    const status = this.deps.status(sessionId);
+    if (status === null) return this.deps.store.clock() - startedAt < LANE_FRESH_MS;
+    return status === 'working' || status === 'needsYou';
+  }
+
+  /** The lane a new job of the companion gets: the first one its other live jobs don't use. */
+  private laneFor(companionId: string): number {
+    const live = this.deps.store.sessionsOf(companionId).filter((s) => s.kind !== 'own' && s.lane !== null && this.liveForLane(s.sessionId, s.startedAt));
+    return firstFreeLane(live.map((s) => s.lane!));
+  }
+
+  /** Rows from before lanes get theirs when read, by the same rule as a start, and keep it from then on. */
+  private fillLanes(companionId: string): void {
+    const jobs = this.deps.store.sessionsOf(companionId).filter((s) => s.kind !== 'own');
+    if (!jobs.some((s) => s.lane === null)) return;
+    const startedAt = new Map(jobs.map((s) => [s.sessionId, s.startedAt]));
+    this.deps.store.setLanes(assignMissingLanes(jobs, (id) => this.liveForLane(id, startedAt.get(id) ?? 0)));
+  }
+
   /** Every companion, as the windows show it. */
   infos(): NamedCompanion[] {
+    for (const c of this.deps.store.list()) this.fillLanes(c.id);
     return this.deps.store.list().map((c) => ({
       id: c.id,
       name: c.name,
       projects: c.projects,
       reach: c.reach,
+      folders: c.folders,
       profileId: c.profileId,
       model: c.model,
       effort: c.effort,
@@ -285,7 +335,7 @@ export class Companions {
       started: this.deps.store
         .sessionsOf(c.id)
         .filter((s) => s.kind !== 'own')
-        .map((s) => ({ sessionId: s.sessionId, title: s.title, projectRoot: s.projectRoot, startedAt: s.startedAt, kind: s.kind === 'orchestrator' ? ('orchestrator' as const) : ('worker' as const) })),
+        .map((s) => ({ sessionId: s.sessionId, title: s.title, projectRoot: s.projectRoot, startedAt: s.startedAt, kind: s.kind === 'orchestrator' ? ('orchestrator' as const) : ('worker' as const), lane: s.lane ?? 0 })),
       rules: this.deps.store.rulesOf(c.id),
       agent: this.agent(c.profileId).name,
       lookAvailable: this.agent(c.profileId).look,
@@ -477,6 +527,18 @@ export class Companions {
     return this.deps.store.relaysIn(chatSessionId);
   }
 
+  /** What you have seen of a companion's jobs (#424, board 14), the same in every window and on the phone. */
+  seen(id: string): Record<string, number> {
+    if (!this.deps.store.get(id)) throw new Error('That companion was deleted');
+    return this.deps.store.seenOf(id);
+  }
+
+  /** Marks jobs of a companion seen up to a time each; the windows and phones hear when anything changed. */
+  markSeen(id: string, seen: Readonly<Record<string, number>>): void {
+    if (!this.deps.store.get(id)) throw new Error('That companion was deleted');
+    if (this.deps.store.markSeen(id, seen)) this.deps.seenChanged?.(id, this.deps.store.seenOf(id));
+  }
+
   /** The session a reply from the chat may go to: one the companion started, else why not. */
   relayTarget(id: string, sessionId: string): { companion: StoredCompanion; title: string } {
     const companion = this.deps.store.get(id);
@@ -589,7 +651,7 @@ export class Companions {
 
   /** What a companion's session reads after its agent's system prompt: who it is, its projects, your instructions, its notes. */
   systemText(companion: StoredCompanion): string {
-    return companionSystemText({ name: companion.name, projects: this.projectsOf(companion), allProjects: companion.projects === null, reach: companion.reach, instructions: companion.instructions, notes: this.readNotes(companion.id), notesPath: this.notesPath(companion.id), voice: companion.voice, persona: companion.persona });
+    return companionSystemText({ name: companion.name, projects: this.projectsOf(companion), allProjects: companion.projects === null, reach: companion.reach, folders: companion.folders, instructions: companion.instructions, notes: this.readNotes(companion.id), notesPath: this.notesPath(companion.id), voice: companion.voice, persona: companion.persona });
   }
 
   /** The same for a session as it resumes, when it is a companion's own; null for any other. */
@@ -606,29 +668,77 @@ export class Companions {
   systemOutdated(sessionId: string, startedWith: string | null): boolean {
     const companion = this.ofSession(sessionId);
     if (!companion) return false;
-    const role = companionRoleText({ name: companion.name, projects: this.projectsOf(companion), allProjects: companion.projects === null, reach: companion.reach, instructions: companion.instructions, notesPath: this.notesPath(companion.id), voice: companion.voice, persona: companion.persona });
+    const role = companionRoleText({ name: companion.name, projects: this.projectsOf(companion), allProjects: companion.projects === null, reach: companion.reach, folders: companion.folders, instructions: companion.instructions, notesPath: this.notesPath(companion.id), voice: companion.voice, persona: companion.persona });
     return !(startedWith ?? '').startsWith(role);
   }
 
   /**
-   * The scope hook of a companion's own session (`cwd` in its folder): a path outside its projects as they are now is
-   * refused, and its shell commands follow its Run shell commands rule (Ask by default). With its reach set to Anywhere,
-   * only the rule is left: no folder is out of scope. Null for a session that is no companion's.
+   * The scope hook of a companion's own session (`cwd` in its folder): a path outside its projects as they are now (and
+   * its folders, under its reach Its projects and these folders) is refused, and its shell commands follow its Run
+   * shell commands rule (Ask by default). With its reach set to Anywhere, only the rule is left: no folder is out of
+   * scope. Null for a session that is no companion's.
+   *
+   * When a path outside is what refused or asked, the card offers to always allow its folder (`offerFolder`): a file
+   * tool's refusal then becomes a card (Allow once, Always allow the folder, Deny), since a refusal shows none. Without
+   * a folder to offer (a key in `~/.ssh`, the home folder itself) a file tool stays refused, as before.
    */
   scopeCheck(cwd: string, name: string, input: Record<string, unknown>): ScopeCheck {
     const companion = this.ofFolder(cwd);
     if (!companion) return null;
     const projects = this.projectsOf(companion);
+    const folders = companion.reach === 'folders' ? companion.folders : [];
     const shellTool = name === 'Bash' || name === 'PowerShell';
     const { choice, rule } = shellTool ? resolveRule(this.deps.store.rulesOf(companion.id), 'run_commands', null) : { choice: 'ask' as const, rule: null };
-    const repos = shellTool && choice === 'allow' && companion.reach !== 'anywhere' ? [...new Set(projects.flatMap((p) => this.deps.reposOf?.(p.root) ?? []))] : [];
-    const said = companionScopeCheck(name, input, cwd, [this.folderOf(companion.id), ...projects.map((p) => p.root)], process.platform, homedir(), { rule: choice, repos }, companion.reach);
+    // A chosen folder that is a git repository counts for its GitHub remotes too, as a project does: `gh -R` on it doesn't ask.
+    const repos = shellTool && choice === 'allow' && companion.reach !== 'anywhere' ? [...new Set([...projects.map((p) => p.root), ...folders].flatMap((root) => this.deps.reposOf?.(root) ?? []))] : [];
+    const home = this.deps.home ?? homedir();
+    let said = companionScopeCheck(name, input, cwd, [this.folderOf(companion.id), ...projects.map((p) => p.root), ...folders], process.platform, home, { rule: choice, repos }, companion.reach, this.deps.temp ?? systemTempScope());
+    if (said?.outside) {
+      const { outside, ...rest } = said;
+      const folder = offerFolder(outside, home, process.platform, this.deps.folderDisk ?? diskFolders);
+      if (!folder) said = rest;
+      else if (rest.decision === 'deny' && rest.reason === OUT_OF_SCOPE_REASON) said = { decision: 'ask', reason: outsideFileReason(folder), folder };
+      else said = { ...rest, folder };
+    }
     // The rule decided when no card was shown because of it: marked, for Settings.
     if (rule && shellTool && said?.decision !== 'ask') {
       this.deps.store.ruleApplied(rule);
       this.deps.changed();
     }
     return said;
+  }
+
+  /**
+   * Sets its reach and folders alone (Settings › Companions › Reach applies at once), checked as an Edit's are. Its
+   * chat reads the new role text before its next message (`systemOutdated`).
+   */
+  setReach(id: string, reach: CompanionReach, folders: readonly string[]): void {
+    const companion = this.deps.store.get(id);
+    if (!companion) throw new Error('No such companion.');
+    const checked = readCompanionDraft({ ...companion, reach, folders: [...folders] }, this.names(id), this.deps.home ?? homedir());
+    if ('error' in checked) throw new Error(checked.error);
+    this.deps.store.setReach(id, checked.reach ?? reach, checked.folders ?? []);
+    this.deps.changed();
+  }
+
+  /**
+   * "Always allow" a folder on its chat's card (`scopeCheck`'s offer): the folder joins the companion's folders, and
+   * its reach Its projects becomes Its projects and these folders. Anywhere already reaches it, so stays. Its chat reads
+   * the new role text before its next message (`systemOutdated`). False when the session is no companion's chat or the
+   * folder is one it may not add.
+   */
+  allowFolder(sessionId: string, folder: string): boolean {
+    const companion = this.ofSession(sessionId);
+    if (!companion) return false;
+    const home = this.deps.home ?? homedir();
+    const full = normaliseFolder(folder);
+    if (holdsEverything(full, home)) return false;
+    if (companion.reach === 'anywhere') return true;
+    const folders = companion.folders.includes(full) ? companion.folders : [...companion.folders, full].slice(-MAX_COMPANION_FOLDERS);
+    this.deps.store.setReach(companion.id, 'folders', folders);
+    this.deps.log('info', `${companion.name} now reaches ${full} (always allowed on its card)`);
+    this.deps.changed();
+    return true;
   }
 
   // --- Its tools -----------------------------------------------------------------------------------------------------
@@ -818,7 +928,7 @@ export class Companions {
       return fail(`The orchestrator could not start: ${(error as Error).message}`);
     }
     if ('held' in started) return { text: `The orchestrator can’t start now: ${started.held} Tell the user, and try again later.` };
-    this.deps.store.addSession(companion.id, { sessionId: started.sessionId, projectRoot: project.root, title, kind: 'orchestrator' });
+    this.deps.store.addSession(companion.id, { sessionId: started.sessionId, projectRoot: project.root, title, kind: 'orchestrator', lane: this.laneFor(companion.id) });
     this.deps.adopted?.(started.sessionId);
     this.deps.changed();
     return { text: `Started an orchestrator in ${project.name} as session ${started.sessionId}. It starts its own sessions; list_sessions, read_session and message_session follow it.` };
@@ -985,7 +1095,7 @@ export class Companions {
    * another computer has one already, from its start), which then reports back and carries its messages.
    */
   private adopt(companionId: string, sessionId: string, projectRoot: string, title: string, reportBack: boolean, linked = false): void {
-    this.deps.store.addSession(companionId, { sessionId, projectRoot, title });
+    this.deps.store.addSession(companionId, { sessionId, projectRoot, title, lane: this.laneFor(companionId) });
     this.deps.adopted?.(sessionId);
     const chat = this.deps.store.get(companionId)?.sessionId ?? null;
     if (this.deps.links && chat) {

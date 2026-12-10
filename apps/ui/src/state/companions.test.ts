@@ -93,9 +93,9 @@ describe('companions in the UI', () => {
     const nova = {
       sessionId: 'own',
       started: [
-        { sessionId: 'w1', title: 'Fix', projectRoot: '/a', startedAt: 1, kind: 'worker' as const },
-        { sessionId: 'w2', title: 'Docs', projectRoot: '/a', startedAt: 3, kind: 'worker' as const },
-        { sessionId: 'o1', title: 'Big job', projectRoot: '/b', startedAt: 2, kind: 'orchestrator' as const },
+        { sessionId: 'w1', title: 'Fix', projectRoot: '/a', startedAt: 1, kind: 'worker' as const, lane: 0 },
+        { sessionId: 'w2', title: 'Docs', projectRoot: '/a', startedAt: 3, kind: 'worker' as const, lane: 0 },
+        { sessionId: 'o1', title: 'Big job', projectRoot: '/b', startedAt: 2, kind: 'orchestrator' as const, lane: 0 },
       ],
     };
     const status = new Map([['w1', 'running'], ['w2', 'needs-you'], ['o1', 'error']] as const);
@@ -113,7 +113,7 @@ describe('companions in the UI', () => {
     expect(companionNameError('@nova', [])).toContain('no @');
     expect(companionProjectsLine(null, (r) => r)).toBe('All projects');
     expect(companionProjectsLine(['/a/x', '/a/y'], (r) => r.split('/').pop()!)).toBe('x, y');
-    const nova = { id: 'c1', name: 'Nova', started: [{ sessionId: 's1', title: 'Fix', projectRoot: '/a/x', startedAt: 1, kind: 'worker' as const }] };
+    const nova = { id: 'c1', name: 'Nova', started: [{ sessionId: 's1', title: 'Fix', projectRoot: '/a/x', startedAt: 1, kind: 'worker' as const, lane: 0 }] };
     expect(startedBy([nova], 's1')?.name).toBe('Nova');
     expect(startedBy([nova], 's2')).toBeNull();
   });

@@ -82,6 +82,25 @@ seshboard://session/0b9a7c1e-1234-4abc-9def-001122334455
 
 This shows that session, as if you picked it in the sidebar. To get a session's ID, right-click it in the sidebar and choose **Copy session ID**, or run *Copy session id* in the command palette (<Kbd shortcut="palette.commands" />).
 
+## Open a companion
+
+```text
+seshboard://companion?name=Nova
+seshboard://companion?id=6f1c2a8e-5b7d-4e3a-9c10-2d4e6f8a0b1c
+seshboard://companion?name=Innie&computer=involv-elio&message=Ship%20it
+```
+
+This opens the [companion](/sessions/orchestrator/) as a click on its face on the rail does: its own view for one on this computer, or its chat on the other computer for one on a [paired computer](/other-computers/).
+
+| Parameter | What it does |
+|---|---|
+| `name` | The companion's name, ignoring case. If a companion here and one on a paired computer share the name, the one here opens. |
+| `id` | The companion's ID, for a link that keeps working after a rename. A link needs `name` or `id`. |
+| `computer` | A paired computer, by its name (ignoring case): the companion on that computer. |
+| `message` | Text for the companion's message box, URL-encoded. It is never sent: you read it and press Enter. |
+
+If no companion has that name or ID, or its computer is offline, Seshboard comes to the front and says so. Nothing else changes.
+
 ## Open a web page
 
 ```text

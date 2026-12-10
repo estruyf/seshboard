@@ -60,8 +60,10 @@ export function railEntries(available: RailAvailable, hidden: readonly RailTool[
  * in the session (one of yours the agent opened, say), so its panel keeps a button. Your own canvases are on the activity
  * bar, so a closed one has no button here.
  */
-export function railCanvases(canvases: ReadonlyArray<{ id: string; source: 'project' | 'user' }>, open: readonly string[], hidden: readonly string[], project: string | null): string[] {
-  return canvases.filter((c) => open.includes(c.id) || (c.source === 'project' && !hidden.includes(canvasSessionKey(c.id, project)))).map((c) => c.id);
+export function railCanvases(canvases: ReadonlyArray<{ id: string; source: 'project' | 'user' }>, open: readonly string[], hidden: readonly string[], project: string | null | ((id: string) => string | null)): string[] {
+  // A companion's chat shows canvases of several projects: each is hidden for its own.
+  const projectOf = typeof project === 'function' ? project : () => project;
+  return canvases.filter((c) => open.includes(c.id) || (c.source === 'project' && !hidden.includes(canvasSessionKey(c.id, projectOf(c.id))))).map((c) => c.id);
 }
 
 /** A project's canvas shown on the rail again, or left off it. */

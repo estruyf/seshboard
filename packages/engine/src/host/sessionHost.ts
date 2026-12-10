@@ -127,7 +127,7 @@ export interface HostConfig {
    * A PreToolUse check for each call, read when the call comes (a companion's scope, which can change while it runs):
    * `deny` refuses it, `ask` shows its card whatever the settings allow, null lets the usual permissions decide.
    */
-  scopeGuard?: (toolName: string, input: Record<string, unknown>) => { decision: 'deny' | 'ask'; reason: string } | null;
+  scopeGuard?: (toolName: string, input: Record<string, unknown>, toolUseId: string | null) => { decision: 'deny' | 'ask'; reason: string } | null;
   /** Let the agent mark its key sentences (Settings › Conversation): `SKIM_MARKS_PROMPT` goes after Claude Code's prompt. */
   skimMarks?: boolean;
   /** The orchestrator's tools (docs/orchestrator.md): Seshboard's `orchestrator` MCP server, tied to this session. */
@@ -238,9 +238,11 @@ export function buildOptions(config: HostConfig, log: HostEvents['log']): Option
     options.hooks = { PreToolUse: [{ hooks: [guard] }] };
   } else if (config.scopeGuard) {
     const check = config.scopeGuard;
-    const guard: HookCallback = async (hook) => {
-      const tool = hook as { tool_name?: string; tool_input?: unknown };
-      const said = check(tool.tool_name ?? '', (tool.tool_input ?? {}) as Record<string, unknown>);
+    const guard: HookCallback = async (hook, toolUseId) => {
+      const tool = hook as { tool_name?: string; tool_input?: unknown; tool_use_id?: unknown };
+      // The id ties an ask to the card it raises next (canUseTool gets the same one), for the card's extra choice.
+      const id = toolUseId ?? (typeof tool.tool_use_id === 'string' ? tool.tool_use_id : null);
+      const said = check(tool.tool_name ?? '', (tool.tool_input ?? {}) as Record<string, unknown>, id);
       return said ? { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: said.decision, permissionDecisionReason: said.reason } } : {};
     };
     options.hooks = { PreToolUse: [{ hooks: [guard] }] };

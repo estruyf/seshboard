@@ -1,7 +1,7 @@
 import { AppWindow, ArrowLeft, ArrowRight, ChevronDown, ChevronUp, Code, Copy, Ellipsis, ExternalLink, Globe, History, Link, LogOut, Pencil, Pin, Plus, RotateCw, Search, Smartphone, SquareDashedMousePointer, SquarePen, Star, Trash2, UserRound, Volume2, VolumeX, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent, type RefObject, type MouseEvent, type ReactNode } from 'react';
 import { browserNavigation, searchEngineName, copiedAddress, siteActionsFor, type BrowserHistoryEntry, loadErrorText, shortUrl, type SiteAction, webPageUrl, WEB_PREVIEW_PHONE_WIDTH } from '@seshboard/protocol/client';
-import { formatKeys, keysFor, matches } from '../../lib/shortcuts.ts';
+import { ariaKeysFor, formatKeys, keysFor, matches, shortcutGlyphs } from '../../lib/shortcuts.ts';
 import { askClearData, askRename, copyAddress, findInPage, openInSystemBrowser, pickElement, reloadPage, showHistory, toggleDevTools, toggleMute, zoomPage } from '../../state/browserActions.ts';
 import { useBrowserHistoryDialog } from '../../state/browserHistoryDialog.ts';
 import { HistoryDialog } from './HistoryDialog.tsx';
@@ -23,7 +23,7 @@ import { navEntries, type NavEntry } from './navEntries.ts';
 import { tabMenu } from './tabMenu.tsx';
 import { ProfileMark, ProfileSwitch, profileSwitchMenu, useNewTabMenu } from './ProfileMenus.tsx';
 import { useBrowserProfiles } from '../../state/browserProfilesStore.ts';
-import { BROWSER_OWNER, sameGroup, tabName, zoomLabel, type BrowserTab } from './browserTabs.ts';
+import { BROWSER_OWNER, closeTabButton, sameGroup, tabName, zoomLabel, type BrowserTab } from './browserTabs.ts';
 import { NewTabSections } from './NewTabPage.tsx';
 import { openFavoriteInTab } from '../../state/browserViewStore.ts';
 import type { ServerOffer } from './serverOffers.ts';
@@ -541,6 +541,7 @@ function TabStrip({ tabs, activeId, onNewTab }: { tabs: readonly BrowserTab[]; a
         {tabs.map((t) => {
           const selected = t.id === activeId;
           const asking = confirming === t.id;
+          const close = closeTabButton(t, { selected, asking });
           const mark = drag.markFor(t.id);
           return (
             <div key={t.id} className={`group relative flex h-7 max-w-44 min-w-24 shrink-0 items-center rounded-md ${selected ? 'bg-selected text-text' : 'text-muted hover:bg-border/45 hover:text-text'} ${drag.dragging === t.id ? 'opacity-50' : ''}`} {...drag.props(t.id)}>
@@ -569,7 +570,10 @@ function TabStrip({ tabs, activeId, onNewTab }: { tabs: readonly BrowserTab[]; a
               <SoundButton tab={t} className="right-6" />
               <button
                 type="button"
-                aria-label={asking ? `Close ${tabName(t)} (pinned)` : `Close ${tabName(t)}`}
+                aria-label={close.label}
+                data-tooltip={close.tooltip}
+                data-tooltip-kbd={close.shortcut ? shortcutGlyphs(keysFor('browser.close-tab')) : undefined}
+                aria-keyshortcuts={close.shortcut ? ariaKeysFor('browser.close-tab') : undefined}
                 onClick={() => useWebPreview.getState().askClose(t.id)}
                 className={`absolute right-1 flex size-5 items-center justify-center rounded hover:bg-border/60 focus-visible:opacity-100 ${asking ? 'text-error opacity-100' : 'text-muted opacity-0 group-hover:opacity-100 hover:text-text'}`}
                 data-browser-tab-close={t.id}

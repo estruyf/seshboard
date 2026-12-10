@@ -61,7 +61,7 @@ function PendingCard({ request, cwd }: { request: PermissionRequest; cwd: string
       aria-label={`${name}'s question`}
       aria-describedby={titleId}
       tabIndex={-1}
-      className="rounded-xl border border-border bg-card px-4 py-3 outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+      className="min-w-0 rounded-xl border border-border bg-card px-4 py-3 outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
       data-permission-request
       data-permission-session={request.sessionId}
       data-companion-question={request.requestId}
@@ -69,10 +69,10 @@ function PendingCard({ request, cwd }: { request: PermissionRequest; cwd: string
       <div className="mb-2.5 flex items-start gap-2.5">
         {companion && <CompanionAvatar companion={companion} state="question" size={24} labelled={false} />}
         <div className="min-w-0 flex-1">
-          <h3 id={titleId} className="text-body leading-snug font-semibold text-text" data-companion-question-title>
+          <h3 id={titleId} className="text-body leading-snug font-semibold text-text [overflow-wrap:anywhere]" data-companion-question-title>
             {title}
           </h3>
-          {context && <p className="mt-0.5 text-ui text-muted">{context}</p>}
+          {context && <p className="mt-0.5 text-ui text-muted [overflow-wrap:anywhere]">{context}</p>}
         </div>
         <Waiting since={request.createdAt} />
       </div>

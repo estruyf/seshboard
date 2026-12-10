@@ -262,6 +262,9 @@ export interface RemoteHubOptions {
     asks?(sessionId: string): readonly CompanionAsk[];
     /** A companion chat's replies sent straight to its sessions (To the session). */
     relays?(chatSessionId: string): readonly CompanionRelay[];
+    /** What you have seen of a companion's jobs, and marking more of it seen (#424, board 14). */
+    seen?(id: string): Record<string, number>;
+    markSeen?(id: string, seen: Readonly<Record<string, number>>): void;
     /** Sends a reply from a companion's chat straight to one of its sessions, and keeps the chat's row of it. */
     relay?(id: string, sessionId: string, text: string, quote: { key: string; excerpt: string }): Promise<void>;
   };
@@ -813,6 +816,11 @@ export class RemoteHub {
   /** A companion chat's relays changed: the phones watching it hear. */
   companionRelaysChanged(sessionId: string, relays: readonly CompanionRelay[]): void {
     for (const [phone, watch] of this.watches) if (watch.sessionId === sessionId) phone.emit('companion.relays', { sessionId, relays: relays.map(remoteRelay) });
+  }
+
+  /** What you have seen of a companion's jobs changed: every paired phone hears, so its NEW and echoes follow. */
+  companionSeenChanged(id: string, seen: Readonly<Record<string, number>>): void {
+    this.server.each((rpc) => rpc.emit('companion.seen', { id, seen: { ...seen } }));
   }
 
   /** A prompt opened: paired phones that want it get a push. */
@@ -1830,6 +1838,25 @@ export class RemoteHub {
       'companion.relays': ({ sessionId }) => {
         this.checkSession(sessionId);
         return { relays: (this.options.companions?.relays?.(sessionId) ?? []).map(remoteRelay) };
+      },
+      'companion.seen': ({ id }) => {
+        const seen = this.companions().seen;
+        if (!seen) throw new RpcError('NOT_FOUND', 'This computer keeps no seen state for companions');
+        try {
+          return { seen: seen(id) };
+        } catch (error) {
+          throw new RpcError('NOT_FOUND', (error as Error).message);
+        }
+      },
+      'companion.markSeen': ({ id, seen }) => {
+        const mark = this.companions().markSeen;
+        if (!mark) throw new RpcError('NOT_FOUND', 'This computer keeps no seen state for companions');
+        try {
+          mark(id, seen);
+        } catch (error) {
+          throw new RpcError('NOT_FOUND', (error as Error).message);
+        }
+        return {};
       },
       'companion.relay': async ({ id, sessionId, text, quote }) => {
         const relay = this.companions().relay;

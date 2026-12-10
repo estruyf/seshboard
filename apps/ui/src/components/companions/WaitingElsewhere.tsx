@@ -77,6 +77,12 @@ export function WaitingElsewhereChip() {
   useEffect(() => {
     if (!viewId || !items.length) setOpen(null);
   }, [viewId, items.length]);
+  // Esc, a click outside or the window losing focus: the focus goes back to the chip, unless the click put it elsewhere.
+  const close = () => {
+    setOpen(null);
+    const active = document.activeElement;
+    if (!active || active === document.body || active.closest('[data-companion-elsewhere-list]')) ref.current?.focus();
+  };
   if (!viewId || !name || !items.length) return null;
   return (
     <>
@@ -98,7 +104,7 @@ export function WaitingElsewhereChip() {
         {elsewhereLabel(items.length)}
       </button>
       {open && (
-        <Popover x={open.x} y={open.y} width={340} anchor={ref} onClose={() => setOpen(null)} role="dialog" aria-label="Waiting elsewhere" className="overlay rounded-xl p-2" data-companion-elsewhere-list>
+        <Popover x={open.x} y={open.y} width={340} anchor={ref} onClose={close} role="dialog" aria-label="Waiting elsewhere" className="overlay rounded-xl p-2" data-companion-elsewhere-list>
           <h2 className="px-2 pt-1 pb-1.5 text-ui font-semibold text-text">Waiting elsewhere</h2>
           <ul className="flex max-h-80 flex-col overflow-y-auto">
             {items.map((item) => (

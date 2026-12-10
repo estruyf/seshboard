@@ -105,11 +105,17 @@ export type ComposeRoute =
   /** A new session in another project of yours. */
   | { kind: 'project'; folder: string }
   /** A repository that is none of your projects: offer to clone it. */
-  | { kind: 'clone'; repo: string };
+  | { kind: 'clone'; repo: string }
+  /** One of your companions: its chat, with the message in its box. */
+  | { kind: 'companion'; id: string; name: string };
 
-/** Where `host.compose` with this target goes, from a box for `here` (null: no project yet). */
-export function composeRoute(target: { folder: string | null; repo: string | null } | null | undefined, here: string | null): ComposeRoute {
+/**
+ * Where `host.compose` with this target goes, from a box for `here` (null: no project yet). `hereCompanion` is the
+ * companion whose chat the box is (its id), if any: a message for that companion stays in it.
+ */
+export function composeRoute(target: { folder: string | null; repo: string | null; companion?: { id: string; name: string } | null } | null | undefined, here: string | null, hereCompanion: string | null = null): ComposeRoute {
   if (!target) return { kind: 'here' };
+  if (target.companion) return target.companion.id === hereCompanion ? { kind: 'here' } : { kind: 'companion', id: target.companion.id, name: target.companion.name };
   if (target.folder) return target.folder === here ? { kind: 'here' } : { kind: 'project', folder: target.folder };
   return target.repo ? { kind: 'clone', repo: target.repo } : { kind: 'here' };
 }

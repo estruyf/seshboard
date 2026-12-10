@@ -2168,7 +2168,7 @@ ipcMain.on(IpcChannel.forwardKeys, (_event, keys: unknown) => {
   sendToWindow(showWindow(), IpcChannel.keysForwarded, keys);
 });
 // A view a pop-out doesn't have (Settings, Usage, a project, New session, Go to, Search) opens in the main window, which comes to the front.
-const MAIN_REQUESTS = new Set(['settings', 'usage', 'project', 'new-session', 'go-to', 'search', 'navigate', 'upcoming', 'activity', 'browser']);
+const MAIN_REQUESTS = new Set(['settings', 'usage', 'project', 'new-session', 'go-to', 'search', 'navigate', 'upcoming', 'activity', 'browser', 'companion']);
 ipcMain.on(IpcChannel.showInMain, (_event, request: unknown) => {
   if (!request || typeof request !== 'object' || !MAIN_REQUESTS.has((request as { kind?: unknown }).kind as string)) return;
   sendToWindow(showWindow(), IpcChannel.mainRequested, request);
@@ -13396,6 +13396,25 @@ async function runQuickStartPanelStep(): Promise<string> {
 }
 
 /**
+ * Quick start lists a companion under Companions, after Actions and before the sessions and projects, and a click on
+ * its row opens it in the main window (the companions step checks the view). Part of the companions step.
+ */
+function runQuickStartCompanionCheck(name: string): Promise<string> {
+  return withQuickStart(async (panel, js) => {
+    const row = `document.querySelector('[data-quick-start-section="companions"] [data-quick-start-companion="${name}"]')`;
+    if (!(await waitInPage(panel, `!!${row}`, 8_000))) return `failed: ${name} is not under Companions (${await js("JSON.stringify([...document.querySelectorAll('[data-quick-start-section]')].map((s) => s.dataset.quickStartSection))")})`;
+    const order = (await js("[...document.querySelectorAll('[data-quick-start-section]')].map((s) => s.dataset.quickStartSection)")) as string[];
+    const at = (id: string) => order.indexOf(id);
+    if (at('actions') > at('companions') || ['needs-you', 'projects'].some((id) => at(id) >= 0 && at(id) < at('companions'))) return `failed: the sections are in the order ${order.join(', ')}`;
+    const text = (await js(`${row}.innerText`)) as string;
+    if (!/Idle|Working|Needs you|New reply|running/.test(text)) return `failed: its row says ${JSON.stringify(text)}`;
+    await shot(panel, 'quick-start-companions.png');
+    await js(`${row}.click()`);
+    return `ok: ${name} under Companions after Actions (${order.join(', ')}), picked`;
+  });
+}
+
+/**
  * A panel made by the press, as for someone who never used Quick start (the smoke run says it was used yesterday, so the
  * others get a panel made at launch): the window shows once the page says its field is ready, with the focus in it.
  */
@@ -16538,7 +16557,7 @@ async function runPaletteNewSessionStep(win: BrowserWindow): Promise<string> {
   const toPrompt = async (): Promise<string | null> => {
     if (!(await openPalette(win, 'K', ['meta'], 'commands'))) return '⌘K did not open the commands';
     await setFieldValue(win, '[data-palette-input]', 'new session');
-    if (!(await waitInPage(win, "document.querySelector('[data-command-palette] [data-palette-command]')?.dataset.paletteCommand === 'new-session'", 2_000))) return '"new session" did not rank New session… first';
+    if (!(await waitInPage(win, "document.querySelector('[data-command-palette] [data-palette-command]')?.dataset.paletteCommand === 'new-session'", 2_000))) return `"new session" did not rank New session… first (${String(await js("[...document.querySelectorAll('[data-command-palette] [data-palette-command]')].slice(0, 4).map((el) => el.dataset.paletteCommand + ' ' + el.textContent.slice(0, 40)).join(' | ')"))})`;
     pressKey(win, 'Return');
     if (!(await waitInPage(win, `${PALETTE_STEP} === 'projects' && document.querySelector('[data-command-palette] [data-palette-chips]') && document.querySelector('[data-palette-project]')`, 3_000))) return 'New session… did not list the projects';
     project = (await js("document.querySelector('[data-palette-project]').dataset.paletteProject")) as string;
@@ -17696,6 +17715,100 @@ async function runComposerTrayStep(win: BrowserWindow): Promise<string> {
 }
 
 /**
+ * The message box's own row in a narrow pane (a canvas's chat, a split, a pop-out): the pane is held at 560, 400 and
+ * 320px, idle (Send) and working (Stop and Queue), with and without the prompt shield ("checked", put in by hand since
+ * the demo home has no mod). Nothing sticks out of the box or wraps: under 480px of box the words go and their icons
+ * stay (Send becomes a paper plane), under 320px the attach buttons fold into "+". The Queue button's right edge stays inside the box's padding.
+ */
+async function runComposerFitStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  if (!smokeSessionId) return 'no smoke session';
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-fit-')));
+  const standIn = `smoke-fit-${randomUUID()}`;
+  const host = (state: 'running' | 'closed') => engine.send({ type: 'smokeQueueHost', sessionId: standIn, cwd: folder, state });
+  const SHIELD = `<span class="flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-ui whitespace-nowrap bg-ok/12 text-ok" data-smoke-shield><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg><span class="@max-[480px]/box:sr-only">checked</span></span>`;
+  const problems: string[] = [];
+  const seen: string[] = [];
+  const measure = async (id: string, label: string, width: number) => {
+    const pane = `document.querySelector('[data-current-session="${id}"]')`;
+    await js(`${pane}.style.maxWidth = '${width}px'`);
+    await settle(win, 500);
+    const look = (await js(`(() => {
+      const pane = ${pane}, card = pane.querySelector('[data-composer-card]'), footer = card.querySelector('[data-composer-footer]');
+      const inner = card.getBoundingClientRect().right - parseFloat(getComputedStyle(card).paddingRight) + 1;
+      const shown = (el) => !!el && el.checkVisibility() && el.getBoundingClientRect().width > 1;
+      const end = [...card.querySelectorAll('[data-composer-footer-end] button, [data-composer-footer-end] [data-smoke-shield]')].filter(shown);
+      const out = end.filter((el) => el.getBoundingClientRect().right > inner).map((el) => el.getAttribute('aria-label') || el.innerText.trim() || el.tagName);
+      const rect = card.getBoundingClientRect();
+      const queue = card.querySelector('[data-send-menu]') ?? card.querySelector('[data-composer-submit]');
+      return {
+        box: Math.round(pane.querySelector('[data-composer-root]').getBoundingClientRect().width),
+        out, overflow: footer.scrollWidth > footer.clientWidth + 1, tall: footer.getBoundingClientRect().height > 40,
+        queueGap: queue ? Math.round(inner - 1 - queue.getBoundingClientRect().right) : null,
+        sendWord: card.querySelector('[data-composer-submit]').getBoundingClientRect().width > 40,
+        stopWord: shown(card.querySelector('[data-composer-stop]')) ? card.querySelector('[data-composer-stop]').getBoundingClientRect().width > 40 : null,
+        plus: shown(card.querySelector('[data-attach-more]')), attach: shown(card.querySelector('[data-attach]')),
+        shieldWord: card.querySelector('[data-smoke-shield]') ? card.querySelector('[data-smoke-shield]').getBoundingClientRect().width > 40 : null,
+        rect: { x: Math.max(0, Math.floor(rect.left - 12)), y: Math.max(0, Math.floor(rect.top - 12)), width: Math.ceil(rect.width + 24), height: Math.ceil(rect.height + 24) },
+      };
+    })()`)) as { box: number; out: string[]; overflow: boolean; tall: boolean; queueGap: number | null; stopWord: boolean | null; sendWord: boolean; plus: boolean; attach: boolean; shieldWord: boolean | null; rect: Electron.Rectangle };
+    try {
+      writeFileSync(join(smokeOutDir!, `composer-fit-${label}-${width}.png`), (await win.webContents.capturePage(look.rect)).toPNG());
+    } catch {
+      // The picture is a by-product.
+    }
+    const at = `${label} at ${width}px (box ${look.box}px)`;
+    if (look.out.length) problems.push(`${at}: ${look.out.join(', ')} past the box's padding`);
+    if (look.overflow) problems.push(`${at}: the row overflows`);
+    if (look.tall) problems.push(`${at}: the row wraps`);
+    if (look.queueGap !== null && look.queueGap < 0) problems.push(`${at}: the send button is ${-look.queueGap}px past the padding`);
+    if (look.box < 320 && (!look.plus || look.attach)) problems.push(`${at}: the attach buttons did not fold into +`);
+    if (look.box >= 320 && (look.plus || !look.attach)) problems.push(`${at}: the attach buttons folded with room for them`);
+    if (look.box < 480 && look.stopWord) problems.push(`${at}: Stop kept its word`);
+    if (look.box < 480 && look.sendWord) problems.push(`${at}: Send or Queue kept its word`);
+    if (look.box >= 480 && !look.sendWord) problems.push(`${at}: Send or Queue lost its word with room for it`);
+    if (look.box < 480 && look.shieldWord) problems.push(`${at}: the shield kept its word`);
+    if (look.box >= 480 && look.shieldWord === false) problems.push(`${at}: the shield lost its word with room for it`);
+    seen.push(`${label} ${width}: box ${look.box}`);
+  };
+  const run = async (id: string, state: string) => {
+    for (const shield of [false, true]) {
+      if (shield) await js(`(() => { const end = document.querySelector('[data-current-session="${id}"] [data-composer-footer-end]'); const at = [...end.children].find((c) => c.matches('button, span.flex') || c.querySelector('button')); at.insertAdjacentHTML('beforebegin', ${JSON.stringify(SHIELD)}); })()`);
+      for (const width of [560, 400, 320]) await measure(id, `${state}${shield ? '-checked' : ''}`, width);
+      await js(`document.querySelector('[data-current-session="${id}"]').style.maxWidth = ''; document.querySelector('[data-smoke-shield]')?.remove()`);
+    }
+  };
+  try {
+    await js(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-current-session="${smokeSessionId}"] [data-composer-submit]')`, 10_000))) return 'the smoke session has no Send button';
+    await run(smokeSessionId, 'idle');
+    // The "+" holds the attach buttons: its menu lists them, and closes again.
+    const idlePane = `document.querySelector('[data-current-session="${smokeSessionId}"]')`;
+    await js(`${idlePane}.style.maxWidth = '320px'`);
+    if (!(await waitInPage(win, `!!${idlePane}.querySelector('[data-attach-more]')?.checkVisibility()`, 3_000))) problems.push('no + at 320px');
+    else {
+      await js(`${idlePane}.querySelector('[data-attach-more]').click()`);
+      if (!(await waitInPage(win, "!!document.querySelector('[role=\"menu\"] [data-attach-menu-images]') && !!document.querySelector('[role=\"menu\"] [data-attach-menu-mention]')", 3_000))) problems.push('the + opened no menu with Attach images and Mention');
+      await js(`${idlePane}.querySelector('[data-attach-more]').click()`);
+      if (!(await waitInPage(win, "!document.querySelector('[data-attach-menu-images]')", 3_000))) problems.push('the + menu did not close');
+    }
+    await js(`${idlePane}.style.maxWidth = ''`);
+    host('running');
+    if (!(await waitInPage(win, `!!document.querySelector('[data-session-list] [data-session-id="${standIn}"]')`, 5_000))) return 'the stand-in session did not show as working';
+    await js(`document.querySelector('[data-session-list] [data-session-id="${standIn}"]').click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-current-session="${standIn}"] [data-composer-stop]') && !!document.querySelector('[data-current-session="${standIn}"] [data-send-menu]')`, 5_000))) return 'the working stand-in has no Stop and Queue';
+    await run(standIn, 'running');
+    if (problems.length) return problems.join('; ');
+    return `ok: the box's row fits at 560, 400 and 320px, idle and working, with and without the shield, the + menu opens (${seen.join(', ')})`;
+  } finally {
+    await js(`document.querySelectorAll('[data-current-session]').forEach((p) => (p.style.maxWidth = '')); document.querySelector('[data-smoke-shield]')?.remove()`);
+    host('closed');
+    await js(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+/**
  * Ask about this session in the smoke session, answered by the engine's stub (SESHBOARD_STUB_BTW), so no model is
  * called and nothing reaches the session: the transcript and Up next must not change. Questions go through the Ask
  * button, the panel's field and `/btw`, never through Send, so a broken button could never send one as a message.
@@ -18772,6 +18885,13 @@ async function runMyCanvasesStep(win: BrowserWindow): Promise<string> {
     // Trusted in Settings, so it starts at once: no question in the panel.
     if (!(await waitInPage(win, `document.querySelector('${panel}')?.dataset.canvasView === 'page'`, 20_000))) return `failed: your canvas did not show its page (the panel shows ${await js(`document.querySelector('${panel}')?.dataset.canvasView`)})`;
     if (!(await waitInPage(win, `!!document.querySelector('${button}')`, 5_000))) return "failed: your canvas open in the session has no button on the rail";
+    // Configure in its header: its settings.json as a form, with its Companions.
+    await js(`document.querySelector('${panel} [data-canvas-configure]')?.click()`);
+    const configure = '[data-canvas-configure-dialog="~smoke-mine"]';
+    if (!(await waitInPage(win, `!!document.querySelector('${configure} [data-canvas-settings-editor]') && !!document.querySelector('${configure} [data-canvas-companions]')`, 5_000))) return 'failed: Configure in its header did not open its settings with Companions';
+    await shot(win, 'canvas-configure.png');
+    await js(`[...document.querySelectorAll('${configure} button')].find((b) => b.innerText.trim() === 'Cancel')?.click()`);
+    if (!(await waitInPage(win, `!document.querySelector('${configure}')`, 3_000))) return 'failed: Cancel did not close Configure';
     await js(`document.querySelector('${button}').click()`);
     if (!(await waitInPage(win, `!document.querySelector('${button}')`, 5_000))) return 'failed: your canvas kept its button on the rail after it closed';
     // Turned off, it leaves the rail.
@@ -18789,9 +18909,13 @@ async function runMyCanvasesStep(win: BrowserWindow): Promise<string> {
     const copyButton = '[data-current-session] [data-rail-tool="canvas:smoke-copy"]';
     if (!(await waitInPage(win, `!!document.querySelector('${copyButton}')`, 5_000))) return "failed: the project's canvas has no button on the rail";
     await js(`(() => { const b = document.querySelector('${copyButton}'); const r = b.getBoundingClientRect(); b.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: r.left + 4, clientY: r.top + 4 })); })()`);
-    if (!(await waitInPage(win, "!!document.querySelector('[data-canvas-copy-mine=\"smoke-copy\"]')", 3_000))) return "failed: the project's canvas has no Copy to my canvases in its menu";
+    if (!(await waitInPage(win, "!!document.querySelector('[data-canvas-copy-mine=\"smoke-copy\"]')", 3_000))) return "failed: the project's canvas has no Promote to my canvases in its menu";
     await js("document.querySelector('[data-canvas-copy-mine=\"smoke-copy\"]').click()");
-    if (!(await until(() => existsSync(join(mine, 'smoke-copy', 'canvas.mjs')), 5_000))) return 'failed: Copy to my canvases did not copy it to your canvases folder';
+    if (!(await until(() => existsSync(join(mine, 'smoke-copy', 'canvas.mjs')), 5_000))) return 'failed: Promote to my canvases did not copy it to your canvases folder';
+    // Its settings.json keeps it on the project it came from.
+    const root = (await js("document.querySelector('[data-current-session]')?.dataset.projectRoot ?? ''")) as string;
+    const promoted = existsSync(join(mine, 'smoke-copy', 'settings.json')) ? (JSON.parse(readFileSync(join(mine, 'smoke-copy', 'settings.json'), 'utf8')) as { projects?: Array<{ folder: string }> }) : null;
+    if (promoted?.projects?.[0]?.folder !== root) return `failed: the promoted canvas's settings.json does not name ${root} (${JSON.stringify(promoted)})`;
     // The rail's menu hides the project's canvas from the rail, and shows it again.
     const railMenuCanvas = async () => {
       await js(`(() => { const b = document.querySelector('${copyButton}') ?? document.querySelector('[data-current-session] [data-rail-tool]'); const r = b.getBoundingClientRect(); b.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: r.left + 4, clientY: r.top + 4 })); })()`);
@@ -19395,6 +19519,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('Ask about this session, nothing added to the conversation', () => runAskStep(win));
   await step('controls', () => runControlsStep(win));
   await step('message box and its tray: the chips under the box, no footer, folds narrow, a model from the tray, Stop and Queue in the box, Esc twice to stop, suggested reply', () => runComposerTrayStep(win));
+  await step('message box fits a narrow pane: Stop, Queue and the shield keep their icons, the attach buttons fold into +, nothing sticks out', () => runComposerFitStep(win));
   // The title bar, the nav rail and the panel beside it (navRailSmoke.ts).
   const navRail: NavRailSmoke = {
     shot: (name) => shot(win, name),
@@ -19450,6 +19575,8 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
       paletteCommand: (title, id) => runPaletteCommand(win, title, id),
       tool: (sessionId, tool, args) => engine.send({ type: 'smokeSessionTool', sessionId, tool, args }),
       logs: { starts: join(app.getPath('userData'), 'smoke-orchestrator.jsonl'), tools: join(app.getPath('userData'), 'smoke-session-tools.jsonl') },
+      openLink: (url) => openDeepLink(url),
+      quickStartCompanion: (name) => runQuickStartCompanionCheck(name),
       project: () => {
         const path = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-companion-')));
         execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: path });
@@ -19497,6 +19624,8 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
         await waitInPage(win, `!!document.querySelector('[data-current-session="${smokeSessionId}"]')`, 5_000);
       },
     }),
+    // Its overview and threads (#424, board 14) add three jobs, a report and a thread's replies to it.
+    { timeoutMs: 60_000 },
   );
   await step('pipelines: the editor keeps a step\'s Starts choice on one row', () => runPipelineEditorStep(win));
   await step('queue: start by itself after a clean finish, not after an error', () => runQueueAutoStartStep(win));
