@@ -30,6 +30,7 @@ import {
   type StepActionResult,
 } from '@seshboard/protocol';
 import type { RunStore } from './runStore.ts';
+import type { PushOutcome } from './push.ts';
 
 /** How a step's sub-session runs. */
 export interface StepSettings {
@@ -89,8 +90,13 @@ export interface RunnerDeps {
   pushPreview(run: PipelineRun): Promise<PushPreview>;
   /** What the run's checkout looks like now (branch, last commit, changed files), so a kept preview that no longer matches is written again. */
   checkoutStamp?(run: PipelineRun): Promise<string>;
-  /** Commits (with `message`), pushes and opens the pull request; the pull request, or null when gh opened none. */
-  push(run: PipelineRun, request: { message: string; title: string; body: string; draft: boolean }): Promise<{ number: number; url: string } | null>;
+  /**
+   * Commits (with `message`), pushes and opens the pull request: nothing when there was nothing to commit or push, else
+   * the pull request (null when gh opened none) and the branch's new name when the remote's rules made Push rename it.
+   */
+  push(run: PipelineRun, request: { message: string; title: string; body: string; draft: boolean }): Promise<PushOutcome>;
+  /** Whether Push would have nothing to commit or push, so it ends at once instead of waiting for you. */
+  nothingToPush?(run: PipelineRun): Promise<boolean>;
   changed(state: PipelineRunState): void;
   notify(notice: PipelineNotice): void;
   log(level: 'info' | 'warn', message: string): void;
@@ -104,6 +110,13 @@ export const PLAN_APPROVED_MESSAGE = 'The user approved this plan. Don’t start
 /** How long a session that settled after its background tasks gets to take the turn they usually start. */
 const SETTLE_MS = 5_000;
 const PAUSED_REASON = 'Paused: Seshboard was closed. The run goes on at the next start.';
+
+/** What Push's row says when it is done. */
+export function pushReason(outcome: PushOutcome): string {
+  if (outcome.kind === 'nothing') return 'Nothing to push.';
+  const pushed = outcome.pr ? `Pull request #${outcome.pr.number} opened.` : 'Pushed.';
+  return outcome.renamed ? `The remote's rules refused ${outcome.renamed.from}, so it was pushed as ${outcome.renamed.to}. ${pushed}` : pushed;
+}
 /** What Claude hears instead of an answer to a question, in a run that goes on without you. */
 export const UNATTENDED_ANSWER = 'No one is watching this run, so nobody can answer. Make the most reasonable choice yourself, say in your reply what you assumed, and go on.';
 
@@ -489,6 +502,12 @@ export class PipelineRunner {
           await this.startStep(run, next.index, 1);
           break;
         }
+        // Nothing to commit or push leaves you nothing to decide: Push ends as done, and the run finishes.
+        if (next.wait === 'push' && (await this.deps.nothingToPush?.(run).catch(() => false))) {
+          this.deps.runs.update(run.id, { step: next.index, round: 1, sentBackTo: null, status: 'running', waitingFor: null, reason: null });
+          await this.doPush(runId, null);
+          break;
+        }
         this.deps.runs.update(run.id, { step: next.index, round: 1, sentBackTo: null, status: 'waiting', waitingFor: next.wait, reason: next.reason });
         this.deps.notify({ kind: 'needsYou', runId, sessionId: run.parentSessionId, title: run.title, body: next.reason });
         this.emit(run.id);
@@ -760,9 +779,9 @@ export class PipelineRunner {
     try {
       const text = commitMessage?.trim() || (await this.pushPreview(runId)).message;
       const { title, body } = this.pullRequestText(runId);
-      const pr = await this.deps.push(this.deps.runs.get(runId)!, { message: text, title, body, draft: step.draft });
-      this.deps.runs.updateStep(runId, run.step, round, { status: 'done', outcome: 'clean', reason: pr ? `Pull request #${pr.number} opened.` : 'Pushed.', endedAt: this.now() });
-      if (pr) this.deps.runs.update(runId, { pr });
+      const pushed = await this.deps.push(this.deps.runs.get(runId)!, { message: text, title, body, draft: step.draft });
+      this.deps.runs.updateStep(runId, run.step, round, { status: 'done', outcome: 'clean', reason: pushReason(pushed), endedAt: this.now() });
+      if (pushed.kind === 'pushed' && pushed.pr) this.deps.runs.update(runId, { pr: pushed.pr });
       this.previews.delete(runId);
       await this.apply(runId, enterStep(run.pipeline.steps, run.step + 1, run.pipeline.autoPush));
     } catch (error) {

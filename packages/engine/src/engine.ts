@@ -133,7 +133,7 @@ import { readWorkflowRuns } from './claude/workflowFiles.ts';
 import { createProjectResolver } from './claude/projectResolver.ts';
 import { sdkSessionSource, type SessionSource } from './claude/sessionSource.ts';
 import { TranscriptCache } from './claude/transcriptCache.ts';
-import { findCheckout, githubPage, githubRepo, githubRepos } from './git/remotes.ts';
+import { currentGithubName, findCheckout, githubPage, githubRepo, githubRepos } from './git/remotes.ts';
 import { ChecksWatcher, readCheckLogs, readChecks } from './git/prChecks.ts';
 import { createPullRequest, defaultGh, draftRefusal, firstUsefulLine, ghStatus, parseRemoteUrl, PrFailure, prOf, readPrDraft, runGh } from './git/pullRequest.ts';
 import { githubStarStatus, StarFailure, starSeshboard } from './git/githubStar.ts';
@@ -285,7 +285,7 @@ import { PipelineStore } from './pipelines/pipelineStore.ts';
 import { isRunId, RunStore } from './pipelines/runStore.ts';
 import { PipelineRunner, type StepHold } from './pipelines/runner.ts';
 import { findNamed, runActionsFirst, runCommand } from './pipelines/actionsFirst.ts';
-import { checkoutStamp, commitAndOpen, previewPush } from './pipelines/push.ts';
+import { checkoutStamp, commitAndOpen, nothingToPush, previewPush } from './pipelines/push.ts';
 import pkg from '../package.json' with { type: 'json' };
 import { createSync, SYNC_AFTER_EVENTS, SYNC_AFTER_REQUESTS } from './sync/syncWiring.ts';
 import type { SyncSecretBridge } from './sync/secretVault.ts';
@@ -1762,6 +1762,8 @@ export function createEngine(options: EngineOptions): Engine {
     agentTitle: (id) => companions.ofSession(id)?.name ?? null,
     agentCompanion: (id) => companions.ofSession(id) !== null,
     localProject: async (root) => ({ name: listProjects().find((p) => p.root === root)?.name ?? root.split(/[\\/]/).filter(Boolean).pop() ?? root, repos: await githubRepos(root) }),
+    // A checkout made before its repository was renamed on GitHub still finds it on another computer.
+    currentRepoName: (repo) => currentGithubName(repo),
   });
   let orchestratorBase: McpStdioServer | null = null;
   /** Terminals a tool waits on (run_action): told when the run ends, with its output. */
@@ -3545,11 +3547,15 @@ export function createEngine(options: EngineOptions): Engine {
     },
     push: async (run, request) => {
       // The smoke test never commits or pushes.
-      if (options.stubQueueStarts) return null;
+      if (options.stubQueueStarts) return { kind: 'pushed', pr: null, renamed: null };
       await assertCheckoutIdle(run.cwd);
-      const pr = await commitAndOpen(run.cwd, request, { env: (await shell.ready).env, gh: defaultGh(), projectBase: projectPrBase(listProjects().find((p) => p.root === run.projectRoot)?.defaults ?? {}) });
-      void pullRequestsFor(run.projectRoot, true);
-      return pr;
+      const outcome = await commitAndOpen(run.cwd, request, { env: (await shell.ready).env, gh: defaultGh(), projectBase: projectPrBase(listProjects().find((p) => p.root === run.projectRoot)?.defaults ?? {}) });
+      if (outcome.kind === 'pushed') void pullRequestsFor(run.projectRoot, true);
+      return outcome;
+    },
+    nothingToPush: async (run) => {
+      if (options.stubQueueStarts) return false;
+      return nothingToPush(run.cwd, { projectBase: projectPrBase(listProjects().find((p) => p.root === run.projectRoot)?.defaults ?? {}) });
     },
     changed: (state) => {
       broadcast('runs.changed', { state });
