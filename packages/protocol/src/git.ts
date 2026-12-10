@@ -151,7 +151,7 @@ export const PrCheck = z.object({
 });
 export type PrCheck = z.infer<typeof PrCheck>;
 
-/** All checks together: one failed, one still runs, all passed (or skipped), or the pull request has none. */
+/** All checks together: one failed, one still runs, all passed (some may be skipped or cancelled), or the pull request has none or only skipped or cancelled ones. */
 export const ChecksSummary = z.enum(['pass', 'fail', 'pending', 'none']);
 export type ChecksSummary = z.infer<typeof ChecksSummary>;
 
@@ -179,6 +179,7 @@ export const ChecksFinished = z.object({
   pr: z.object({ number: z.number(), url: z.string() }),
   outcome: z.enum(['pass', 'fail']),
   failed: z.number(),
+  /** Checks that passed or failed: cancelled and skipped ones aren't counted. */
   total: z.number(),
 });
 export type ChecksFinished = z.infer<typeof ChecksFinished>;

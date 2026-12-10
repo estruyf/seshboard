@@ -876,13 +876,13 @@ export class PipelineRunner {
 
   /**
    * Archives (or unarchives) a run's tree in one go: the parent session or the run row, and every sub-session under it.
-   * A run that goes on is never archived: stop it first.
+   * A run that goes on is never archived: stop it first. `mergedPr`: its pull request merged and moved it.
    */
-  archive(runId: string, archived: boolean): PipelineRunState[] {
+  archive(runId: string, archived: boolean, mergedPr?: number): PipelineRunState[] {
     const tree = this.tree(runId);
     if (archived && tree.runs.some(goesOn)) throw new Error('The run is still going. Stop it first.');
     this.deps.archiveSessions([...(tree.parentSessionId ? [tree.parentSessionId] : []), ...tree.children], archived);
-    if (!tree.parentSessionId) this.deps.runs.setArchived(runId, archived);
+    if (!tree.parentSessionId) this.deps.runs.setArchived(runId, archived, mergedPr, Math.max(0, ...tree.children.map((id) => this.deps.session(id)?.updatedAt ?? 0)));
     for (const run of tree.runs) this.emit(run.id);
     return tree.runs.map((run) => this.state(run.id)!);
   }

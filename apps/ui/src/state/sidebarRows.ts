@@ -101,7 +101,7 @@ export function doneReason(row: SessionRowData, now: number, archiveAfterDays: n
   // The same test as the archive rule: marked done after its last activity, or while it was still working.
   if (listing.archivedAt !== null && (listing.archivedAt >= listing.updatedAt || listing.working)) {
     // Moved by its merged pull request (the engine, `mergedDone.ts`): the number says which.
-    const pr = row.summary?.donePr;
+    const pr = row.summary?.mergedPr ?? row.mergedPr;
     return pr != null ? { kind: 'merged', pr } : { kind: 'done' };
   }
   return { kind: 'inactive', days: Math.max(archiveAfterDays, Math.floor((now - row.updatedAt) / DAY)) };
@@ -185,6 +185,9 @@ export const GROUP_LABEL: Record<SessionGroup, string> = {
   'still-working': 'Still working',
   snoozed: 'Snoozed',
 };
+
+/** A section's header. Quickest to unblock lists sessions waiting for you under the same group as finished ones, so it says both. */
+export const groupLabel = (group: SessionGroup, sort: SidebarSort = 'recent'): string => (sort === 'quickest' && group === 'review' ? 'Needs you or review' : GROUP_LABEL[group]);
 
 const GROUP_ORDER: readonly SessionGroup[] = ['needs-you', 'working', 'pinned', 'reminders', 'review', 'open'];
 

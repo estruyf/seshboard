@@ -79,6 +79,7 @@ export * from './remoteConstants.ts';
 export * from './agentPolicy.ts';
 export * from './agentMessage.ts';
 export * from './companionReply.ts';
+export * from './companionQueuedStart.ts';
 export * from './companionPanel.ts';
 export * from './companionJobFilter.ts';
 export * from './companionJobOrder.ts';

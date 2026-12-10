@@ -53,6 +53,7 @@ export function useJobReviews(companion: Pick<NamedCompanion, 'id' | 'started'> 
         catchUp: cards.get(s.sessionId) ?? null,
         doneAt: doneAtOf(seen, s.sessionId),
         updatedAt: sessions.get(s.sessionId)?.updatedAt ?? s.startedAt,
+        merged: sessions.get(s.sessionId)?.mergedPr != null,
       });
       out.set(s.sessionId, { review: jobReviewOf(status, held.has(s.sessionId), followUp), followUp });
     }
