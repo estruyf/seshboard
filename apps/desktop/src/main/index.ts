@@ -14707,6 +14707,9 @@ async function runTriggerGhHealthStep(win: BrowserWindow): Promise<string> {
       const banner = `${view} [data-triggers-gh-banner="signed-out"]`;
       if (!(await c.wait(`document.querySelector('${banner}')?.dataset.count === '2'`, 8_000))) return 'two triggers paused by a signed-out gh did not get one banner';
       if ((await c.js(`document.querySelectorAll('${view} [data-triggers-gh-banner]').length`)) !== 1) return 'there is more than one gh banner';
+      // gh answered fine a moment ago (the engine keeps that answer): the banner must not say gh is back while it is down.
+      const said = await c.text(banner);
+      if (!/gh is signed out/.test(said) || /signed in again|Resume the/.test(said) || (await c.has(`${banner} [data-triggers-gh-banner-resume]`))) return `the banner says gh is back right after it signed out: ${said.replace(/\s+/g, ' ')}`;
       await shot(win, 'trigger-gh-banner.png');
       return `ok: the health line shows ("${(await c.text(line)).trim()}"); gh signed out paused two triggers and the view shows one banner for both`;
     } finally {

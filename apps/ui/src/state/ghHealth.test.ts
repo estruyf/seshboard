@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Trigger, TriggerGhHealth } from '@seshboard/protocol/client';
-import { ghBanner, healthLine } from './ghHealth.ts';
+import { ghBanner, ghPausedKey, healthLine } from './ghHealth.ts';
 
 const NOW = new Date(2026, 5, 1, 13, 0).getTime();
 const at = (h: number, m: number) => new Date(2026, 5, 1, h, m).getTime();
@@ -33,6 +33,16 @@ describe('ghBanner', () => {
   });
   it('says to resume once gh is signed in again', () => {
     expect(ghBanner([signedOut('a'), signedOut('b')], health(), NOW)?.body).toBe('gh is signed in again. Resume the 2 triggers it paused.');
+  });
+  it('does not call an answer older than the last failed check "signed in again"', () => {
+    const checked = (id: string) => trigger({ id, paused: true, pausedReason: 'gh is signed out', lastCheckedAt: NOW + 1_000 });
+    const stale = ghBanner([checked('a'), checked('b')], health({ at: NOW }), NOW + 2_000);
+    expect(stale?.body).toContain('Run gh auth login');
+    expect(stale?.fixed).toBe(false);
+    expect(ghBanner([checked('a'), checked('b')], health({ at: NOW + 5_000 }), NOW + 6_000)?.body).toContain('signed in again');
+  });
+  it('keys the set of triggers gh paused', () => {
+    expect(ghPausedKey([trigger({ id: 'b', paused: true, pausedReason: 'gh is signed out' }), trigger({ id: 'a', paused: true, pausedReason: 'gh is signed out' }), trigger({ id: 'c' })], NOW)).toBe('a,b');
   });
   it('counts triggers waiting out a rate limit, and names when they look again', () => {
     const waiting = (id: string, h: number) => trigger({ id, blockedUntil: at(h, 0) });

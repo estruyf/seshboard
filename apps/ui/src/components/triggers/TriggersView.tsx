@@ -53,7 +53,7 @@ export function TriggersView() {
   const view = useTriggersView();
   const ctx = useTriggersListContext(now);
   const { busy } = useTriggerSessions();
-  const gh = useGhHealth();
+  const gh = useGhHealth(triggers);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [menu, setMenu] = useState<{ kind: 'new' | 'change'; x: number; y: number } | null>(null);

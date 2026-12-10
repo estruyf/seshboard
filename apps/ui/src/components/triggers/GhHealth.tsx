@@ -1,8 +1,8 @@
-import { TriangleAlert } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { Loader2, TriangleAlert } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Trigger, TriggerGhHealth } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
-import { ghBanner, GH_HEALTH_POLL_MS, healthLine } from '../../state/ghHealth.ts';
+import { ghBanner, ghPausedKey, GH_HEALTH_POLL_MS, healthLine } from '../../state/ghHealth.ts';
 import { resumeTriggers } from '../../state/triggersActions.ts';
 import { Button } from '../ui/Button.tsx';
 import { Notice } from '../ui/Notice.tsx';
@@ -11,16 +11,23 @@ import { Notice } from '../ui/Notice.tsx';
  * gh's health when the view opens and every few minutes while it is open (the engine keeps an answer for three, so this
  * never loops on gh). `again` asks past that; the engine still waits 15 seconds between asks.
  */
-export function useGhHealth(): { health: TriggerGhHealth | null; again(): void } {
+export function useGhHealth(triggers: readonly Trigger[]): { health: TriggerGhHealth | null; again(): Promise<void> } {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const [health, setHealth] = useState<TriggerGhHealth | null>(null);
-  const ask = useCallback((fresh: boolean) => void client?.call('triggers.ghHealth', fresh ? { fresh } : {}).then(setHealth, () => {}), [client]);
+  const ask = useCallback((fresh: boolean): Promise<void> => (client ? client.call('triggers.ghHealth', fresh ? { fresh } : {}).then(setHealth, () => {}) : Promise.resolve()), [client]);
   useEffect(() => {
-    ask(false);
-    const timer = setInterval(() => ask(false), GH_HEALTH_POLL_MS);
+    void ask(false);
+    const timer = setInterval(() => void ask(false), GH_HEALTH_POLL_MS);
     return () => clearInterval(timer);
   }, [ask]);
+  // A watcher that pauses triggers for gh just saw it fail: an answer from before says nothing about now.
+  const paused = ghPausedKey(triggers, Date.now());
+  const seen = useRef(paused);
+  useEffect(() => {
+    if (paused && paused !== seen.current) void ask(true);
+    seen.current = paused;
+  }, [paused, ask]);
   return { health, again: () => ask(true) };
 }
 
@@ -38,10 +45,10 @@ export function GhHealthLine({ health, now }: { health: TriggerGhHealth | null; 
 }
 
 /** One banner when a gh problem holds back two or more triggers: what happened, how many, what fixes it. */
-export function GhProblemBanner({ triggers, health, now, again }: { triggers: readonly Trigger[]; health: TriggerGhHealth | null; now: number; again(): void }) {
+export function GhProblemBanner({ triggers, health, now, again }: { triggers: readonly Trigger[]; health: TriggerGhHealth | null; now: number; again(): Promise<void> }) {
+  const [checking, setChecking] = useState(false);
   const banner = ghBanner(triggers, health, now);
   if (!banner) return null;
-  const fixed = banner.problem !== 'rate-limited' && health?.state === 'ok';
   return (
     <div className="shrink-0 px-6 pt-4 @max-[860px]:px-4">
       <Notice
@@ -50,11 +57,22 @@ export function GhProblemBanner({ triggers, health, now, again }: { triggers: re
         actions={
           <>
             {banner.problem !== 'rate-limited' && (
-              <Button size="md" onClick={again} data-triggers-gh-banner-again>
-                Check again
+              <Button
+                size="md"
+                icon={checking ? <Loader2 size={13} className="animate-spin motion-reduce:animate-none" aria-hidden /> : undefined}
+                aria-busy={checking || undefined}
+                aria-disabled={checking || undefined}
+                onClick={() => {
+                  if (checking) return;
+                  setChecking(true);
+                  void again().finally(() => setChecking(false));
+                }}
+                data-triggers-gh-banner-again
+              >
+                {checking ? 'Checking…' : 'Check again'}
               </Button>
             )}
-            {fixed && (
+            {banner.fixed && (
               <Button variant="primary" size="md" onClick={() => void resumeTriggers(banner.triggers, { announce: true })} data-triggers-gh-banner-resume>
                 Resume {banner.triggers.length}
               </Button>

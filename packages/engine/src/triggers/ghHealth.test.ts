@@ -33,9 +33,12 @@ describe('gh health', () => {
     expect(await readGhHealth(gh, root, 7)).toEqual({ state: 'ok', login: 'mara-k', rateLimit: { limit: 5000, remaining: 120, resetsAt: 1_900_000_000_000 }, message: null, at: 7 });
   });
 
-  it('says signed out and rate limited apart', async () => {
+  it('says signed out, offline and rate limited apart', async () => {
     const out = repo({ fail: 'signed-out' });
     expect(await readGhHealth(out.gh, out.root, 1)).toMatchObject({ state: 'signed-out', login: null, rateLimit: null });
+    // Real gh offline output ("error connecting to api.github.com") is offline, not a failure about anything.
+    const off = repo({ fail: 'offline' });
+    expect(await readGhHealth(off.gh, off.root, 1)).toMatchObject({ state: 'offline' });
     // The limit is hit on the first call: gh still counts as signed in, and the limit call says what is left.
     const limited = repo({ fail: 'rate-limit' });
     expect(await readGhHealth(limited.gh, limited.root, 1)).toMatchObject({ state: 'ok', login: null, rateLimit: null });

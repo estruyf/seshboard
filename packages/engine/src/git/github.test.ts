@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { git } from './gitChanges.ts';
-import { canPush, GITHUB_CACHE_MS, GithubService, parseGithubRef, unresolvedComments } from './github.ts';
+import { canPush, failureOf, GITHUB_CACHE_MS, GithubService, parseGithubRef, unresolvedComments } from './github.ts';
 import type { GhCommand } from './pullRequest.ts';
 
 /**
@@ -66,6 +66,13 @@ describe('parseGithubRef', () => {
     expect(parseGithubRef('#0')).toBeNull();
     expect(parseGithubRef('support mods')).toBeNull();
     expect(parseGithubRef('https://example.com/o/r/issues/1')).toBeNull();
+  });
+});
+
+describe('failureOf', () => {
+  it("reads gh's real offline output as offline", () => {
+    const result = { code: 1, stdout: '', stderr: 'error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com', missing: false };
+    expect(failureOf(result).reason).toBe('offline');
   });
 });
 
