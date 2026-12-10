@@ -46,6 +46,10 @@ export interface CompanionStarted {
   kind: 'worker' | 'orchestrator';
   /** Its lane colour (`JOB_LANES`): given when it started, the same after a restart and on the phone. */
   lane: number;
+  /** Its pull request, as its session's (board 16): the chip on its job card. Missing or null: none. */
+  pr?: { number: number; url: string; state: 'open' | 'merged' | 'closed' } | null;
+  /** The message of yours it started from (board 16): its uuid in the chat and its first line. Missing or null: none known. */
+  startedFrom?: { key: string; excerpt: string } | null;
 }
 
 /** A companion, as the windows show it. */

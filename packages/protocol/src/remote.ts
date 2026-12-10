@@ -9,7 +9,7 @@ import { AGENT_LEVELS, AGENT_MODE_CAPS } from './agentPolicy.ts';
 import { AGENT_MESSAGE_APPROVALS } from './agentMessage.ts';
 import { ChangedFile } from './git.ts';
 import { ClonePlan, CloneProgress } from './clone.ts';
-import { ApiRetry, AutoTierSchema, BackgroundTask, Effort, ImageAttachment, ModelOption, PermissionDecision, PermissionMode, QueuedMessage, SendMode, SlashCommand, StreamDelta, WorktreeBaseSchema } from './host.ts';
+import { ApiRetry, AutoTierSchema, BackgroundTask, Effort, ImageAttachment, LiveStepSchema, ModelOption, PermissionDecision, PermissionMode, QueuedMessage, SendMode, SlashCommand, StreamDelta, WorktreeBaseSchema } from './host.ts';
 import { Pipeline, PipelineRun, PipelineRunStep, PushPreview } from './pipelineSchema.ts';
 import { ProfileColor } from './profiles.ts';
 import { MAX_WORKER_TITLE } from './orchestrator.ts';
@@ -144,6 +144,11 @@ export const RemoteSession = z.object({
    */
   suggestion: z.string().optional(),
   /**
+   * The call it is in now, while it runs (`liveStepOf`): what its live line says (`liveLine`), on a companion's job card.
+   * Left out between calls, and by a Seshboard from before phones knew it.
+   */
+  step: LiveStepSchema.optional().catch(undefined),
+  /**
    * The session or run row it sits under: a pipeline step's sub-session under the session the run started from, or
    * under its run (a run row's id, `RemoteRun.id`). Null on its own; left out by a Seshboard from before phones knew runs.
    */
@@ -270,6 +275,10 @@ export const RemoteCompanion = z.object({
         startedAt: z.number(),
         /** Its lane colour (`JOB_LANES`), the one the computer gave it; a computer from before lanes sends none. */
         lane: z.number().int().min(0).max(63).optional(),
+        /** Its pull request (board 16), for the chip on its card. Left out when it has none, and by an older computer. */
+        pr: z.object({ number: z.number().int(), url: z.string().max(2000), state: z.enum(['open', 'merged', 'closed']) }).optional().catch(undefined),
+        /** The message of yours it started from (board 16): its uuid in the chat and its first line. Left out when none is known. */
+        startedFrom: z.object({ key: z.string().max(200), excerpt: z.string().max(300) }).optional().catch(undefined),
         computer: z
           .object({
             name: z.string().max(200),

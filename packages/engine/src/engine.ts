@@ -2121,6 +2121,8 @@ export function createEngine(options: EngineOptions): Engine {
     adopted: (sessionId) => sessions.republish(sessionId),
     log,
   });
+  // A job's card shows its pull request (#424, board 16): a new one, or a new state, sends the companions again.
+  linkStore.onPrChanged = (sessionId) => companions.prChanged(sessionId);
   /** The companions other computers listed last (#424), so a message still finds one's chat while its computer is away. */
   const companionsSeen = new CompanionsSeen();
   const askCompanionsThere = async (picked: readonly PairedComputerLite[], origin: RemoteAgentOrigin) => {
@@ -4360,6 +4362,7 @@ export function createEngine(options: EngineOptions): Engine {
         companions.prompted(sessionId);
         const sent = await hosts.send({ sessionId, text, attachments: images, fork: false, mode });
         if (sent.sessionId === sessionId) sessions.wake(sessionId);
+        companions.noteTurnStart(sessionId, sent.messageUuid, text);
         return { messageUuid: sent.messageUuid, queued: sent.queued };
       },
       dequeue: (sessionId, id) => void hosts.dequeue(sessionId, id),
@@ -5014,8 +5017,10 @@ export function createEngine(options: EngineOptions): Engine {
     const params = request.fork ? request : { ...request, text: companions.withRelayNote(request.sessionId, request.text) };
     // The smoke test's stand-ins have no agent: what one would get goes to its log, never to Claude Code.
     if (options.stubQueueStarts && smokeHosts.has(params.sessionId)) {
-      appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'send', sessionId: params.sessionId, text: params.text, from: 'you' })}\n`);
-      return { sessionId: params.sessionId, messageUuid: randomUUID(), queued: false };
+      appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'send', sessionId: params.sessionId, text: params.text, from: 'you', attachments: params.attachments.length })}\n`);
+      const messageUuid = randomUUID();
+      companions.noteTurnStart(params.sessionId, messageUuid, request.text);
+      return { sessionId: params.sessionId, messageUuid, queued: false };
     }
     // Another provider's session that can run here goes to its driver (`RoutedHostManager`); one that can't is refused.
     if (!providerHosts.handles(params.sessionId)) assertClaudeSession(params.sessionId, 'Sending');
@@ -5026,21 +5031,23 @@ export function createEngine(options: EngineOptions): Engine {
     companions.prompted(params.sessionId);
     const sent = await hosts.send(params);
     if (sent.sessionId === params.sessionId) sessions.wake(params.sessionId);
+    // In a companion's chat: a job it starts in this turn started from your message (board 16).
+    if (!params.fork) companions.noteTurnStart(params.sessionId, sent.messageUuid, request.text);
     return sent;
   };
   /**
    * To the session (#424, board 10): a reply from a companion's chat goes to one of the sessions it started as your
    * prompt there (queued while it works), then the chat's row of it. The companion gets no prompt.
    */
-  const relayToSession = async ({ id, sessionId, text, quote }: { id: string; sessionId: string; text: string; quote?: { key: string; excerpt: string } | undefined }) => {
+  const relayToSession = async ({ id, sessionId, text, quote, attachments = [] }: { id: string; sessionId: string; text: string; quote?: { key: string; excerpt: string } | undefined; attachments?: Parameters<Handlers<Contract>['session.send']>[0]['attachments'] }) => {
     try {
       companions.relayTarget(id, sessionId);
     } catch (error) {
       throw new RpcError('INVALID', (error as Error).message);
     }
     // The smoke test's sessions are stand-ins: what they would get goes to its log instead.
-    if (options.stubQueueStarts) appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'send', sessionId, text, from: 'relay' })}\n`);
-    else await sendAsYou({ sessionId, text, attachments: [], fork: false, mode: 'queue' });
+    if (options.stubQueueStarts) appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'send', sessionId, text, from: 'relay', attachments: attachments.length })}\n`);
+    else await sendAsYou({ sessionId, text, attachments, fork: false, mode: 'queue' });
     return companions.recordRelay(id, sessionId, text, quote);
   };
   const handlers: Handlers<Contract> = {

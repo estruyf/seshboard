@@ -1,16 +1,15 @@
 import { createContext, useContext, type ReactNode } from 'react';
-import { ArrowUpRight, Check, Copy, CornerUpLeft, MessageSquareReply, X } from 'lucide-react';
+import { Check, Copy, CornerUpLeft, X } from 'lucide-react';
 import { replyExcerpt, type CompanionRelay, type CompanionReply, type NamedCompanion, type ReplyTarget } from '@seshboard/protocol/client';
 import { useCompanionReplies } from '../../state/companionReplyStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { Button } from '../ui/Button.tsx';
-import { SegmentedControl } from '../ui/SegmentedControl.tsx';
 import { useFlash } from '../ui/useFlash.ts';
 import type { RenderItem } from '../transcript/displayItems.ts';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
 import { companionColorVars } from './companionAsk.ts';
 import { JobReplyChip } from './JobReply.tsx';
-import { isJobReply, replyStrip, type ReplyRoute } from './companionReplyState.ts';
+import { isJobReply, replyStrip } from './companionReplyState.ts';
 
 /*
  * The pieces of replies in a companion's chat (#424, board 10): the quote on a reply, the job chip, the hover toolbar,
@@ -30,7 +29,7 @@ export interface CompanionChatValue {
   /** For the companion's answer to one of your replies: that reply. */
   answerOf(key: string): { replyKey: string; reply: CompanionReply } | null;
   /** Starts a reply to the item with this key (its first item's, for a group). */
-  reply(key: string, route?: ReplyRoute): void;
+  reply(key: string): void;
   /** Scrolls to an item and flashes it. */
   jump(key: string): void;
   /** The item the keys highlight. */
@@ -127,18 +126,12 @@ function CopyButton({ text }: { text: string }) {
   );
 }
 
-/** Reply (R), and on a session update Reply in session and Open session, then Copy: at the item's top right. */
-function ReplyToolbar({ itemKey, update, text }: { itemKey: string; update: string | null; text: string }) {
+/** Reply (R), then Copy: at the item's top right. */
+function ReplyToolbar({ itemKey, text }: { itemKey: string; text: string }) {
   const chat = useContext(CompanionChatContext)!;
   return (
     <div role="toolbar" aria-label="Actions for this message" className={`absolute -top-3 right-2 z-10 flex items-center gap-0.5 rounded-md border border-border bg-card px-0.5 shadow-sm ${REVEAL}`} data-reply-toolbar>
       <Button variant="quiet" size="sm" iconOnly icon={<CornerUpLeft size={13} />} aria-label="Reply" shortcut="companion.reply" onClick={() => chat.reply(itemKey)} data-reply-button />
-      {update && (
-        <>
-          <Button variant="quiet" size="sm" iconOnly icon={<MessageSquareReply size={13} />} aria-label="Reply in session" onClick={() => chat.reply(itemKey, 'session')} data-reply-in-session />
-          <Button variant="quiet" size="sm" iconOnly icon={<ArrowUpRight size={13} />} aria-label="Open session" onClick={() => useSessions.getState().select(update)} data-reply-open-session={update} />
-        </>
-      )}
       {text && <CopyButton text={text} />}
     </div>
   );
@@ -156,7 +149,7 @@ export function ReplyAction({ itemKey }: { itemKey: string }) {
  * messages have Reply on their own toolbar), the highlight the keys move, and on its answer to one of your replies its
  * name, the job and a quote of your reply.
  */
-export function CompanionItemFrame({ item, replyable, toolbar, update, text, children }: { item: RenderItem; replyable: boolean; toolbar: boolean; update: string | null; text: string; children: ReactNode }) {
+export function CompanionItemFrame({ item, replyable, toolbar, text, children }: { item: RenderItem; replyable: boolean; toolbar: boolean; text: string; children: ReactNode }) {
   const chat = useContext(CompanionChatContext)!;
   const answer = item.kind === 'text' ? chat.answerOf(item.key) : null;
   const job = chat.jobOf(item.key);
@@ -173,7 +166,7 @@ export function CompanionItemFrame({ item, replyable, toolbar, update, text, chi
           <ReplyQuote to={{ key: answer.replyKey, who: 'you', job: null, excerpt: replyExcerpt(answer.reply.text) }} companion={chat.companion} onJump={chat.jump} />
         </div>
       )}
-      {replyable && toolbar && <ReplyToolbar itemKey={item.key} update={update} text={text} />}
+      {replyable && toolbar && <ReplyToolbar itemKey={item.key} text={text} />}
       {children}
     </div>
   );
@@ -195,20 +188,6 @@ export function ReplyStrip({ sessionId, companion }: { sessionId: string; compan
           {draft.to.job && <JobLabel title={draft.to.job.title} />}
         </p>
         {draft.to.excerpt && <p className="truncate text-meta text-muted" data-reply-strip-excerpt>{draft.to.excerpt}</p>}
-        {draft.update && draft.to.job && (
-          <SegmentedControl<ReplyRoute>
-            mode="radio"
-            size="sm"
-            label="Send the reply"
-            className="mt-1.5"
-            value={draft.route}
-            onChange={(route) => useCompanionReplies.getState().setRoute(sessionId, route)}
-            segments={[
-              { value: 'companion', label: `To ${companion.name}`, data: { 'data-reply-route-option': 'companion' } },
-              { value: 'session', label: 'To the session', tooltip: `Straight to ${draft.to.job.title}, as your message there`, data: { 'data-reply-route-option': 'session' } },
-            ]}
-          />
-        )}
       </div>
       <Button variant="quiet" size="sm" iconOnly icon={<X size={13} />} aria-label="Cancel reply" kbd="escape" onMouseDown={(e) => e.preventDefault()} onClick={() => useCompanionReplies.getState().cancel(sessionId)} className="shrink-0 self-start" data-reply-cancel />
     </div>

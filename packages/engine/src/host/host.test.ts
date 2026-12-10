@@ -2174,6 +2174,22 @@ describe('HostManager', () => {
     t.manager.closeAll();
   });
 
+  it('keeps the call of its own it is in on its info, for the live line, until its result comes', async () => {
+    const t = setup();
+    const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'hello' });
+    await until(() => lastState(t.infos, id) === 'idle');
+    const out = t.queries[0]!.out;
+    out.push({ type: 'assistant', uuid: 'a-edit', parent_tool_use_id: null, session_id: id, message: { model: 'fake', content: [{ type: 'tool_use', id: 'tu-1', name: 'Edit', input: { file_path: '/w/sso/redirect.ts', old_string: 'a', new_string: 'b' } }] } });
+    await until(() => t.infos.at(-1)?.step?.tool === 'Edit');
+    expect(t.infos.at(-1)!.step).toEqual({ tool: 'Edit', file: '/w/sso/redirect.ts' });
+    // A subagent's call is not its own.
+    out.push({ type: 'assistant', uuid: 'a-sub', parent_tool_use_id: 'tu-x', session_id: id, message: { model: 'fake', content: [{ type: 'tool_use', id: 'tu-2', name: 'Read', input: { file_path: '/w/a.ts' } }] } });
+    out.push({ type: 'user', uuid: 'u-1', parent_tool_use_id: null, session_id: id, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu-1', content: 'ok' }] } });
+    await until(() => !t.infos.at(-1)?.step);
+    expect(t.infos.some((info) => info.step?.tool === 'Read')).toBe(false);
+    t.manager.closeAll();
+  });
+
   it('shows a session as compacting from Claude Code\'s status until the compact ends', async () => {
     const t = setup();
     const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'hello' });

@@ -1,5 +1,5 @@
 import { ChevronLeft, CornerUpLeft } from 'lucide-react';
-import { jobStatusWord, laneColor } from '@seshboard/protocol/remote-client';
+import { jobPrLabel, jobStatusWord, laneColor } from '@seshboard/protocol/remote-client';
 import { PHONE_CHIP_DOT, type PhoneJob } from '../lib/companionReplies.ts';
 import { age } from '../lib/groups.ts';
 import { useDark } from './CompanionParts.tsx';
@@ -13,11 +13,14 @@ import { useDark } from './CompanionParts.tsx';
 const dot = (job: PhoneJob) => PHONE_CHIP_DOT[job.status] ?? 'bg-faint';
 
 /** A job's card: the lane stripe, its title and project, its state, one line, and "n messages · last 2m · Open thread". */
+/** The PR chip's colours by its state: an open pull request is a link, a merged one done, a closed one quiet. */
+const PR_CHIP = { open: 'border-link/40 text-link', merged: 'border-ok/40 text-ok', closed: 'border-border text-muted' } as const;
+
 export function PhoneJobCard({ job, count, line, lastAt, fresh, onOpen, onReply }: { job: PhoneJob; count: number; line: string | null; lastAt: number | null; fresh: boolean; onOpen: () => void; onReply?: () => void }) {
   const dark = useDark();
   return (
     <div className="relative" data-job-card-frame={job.id}>
-    <button type="button" onClick={onOpen} className="relative flex w-full min-w-0 flex-col gap-0.5 rounded-xl bg-text/6 py-2.5 pr-3 pl-4 text-left active:bg-selected" data-companion-job-card={job.id} data-lane={job.lane} data-job-card-new={fresh || undefined}>
+    <button type="button" onClick={onOpen} className={`relative flex w-full min-w-0 flex-col gap-0.5 rounded-xl bg-text/6 pt-2.5 pr-3 pl-4 text-left active:bg-selected ${job.pr ? 'pb-10' : 'pb-2.5'}`} data-companion-job-card={job.id} data-lane={job.lane} data-job-card-new={fresh || undefined}>
       <span aria-hidden className="absolute inset-y-0 left-0 w-1 rounded-l-xl" style={{ background: laneColor(job.lane, dark) }} data-lane-stripe />
       <span className="flex min-w-0 items-center gap-2">
         <span className="min-w-0 flex-1 truncate text-body font-semibold text-text">{job.title}</span>
@@ -35,6 +38,12 @@ export function PhoneJobCard({ job, count, line, lastAt, fresh, onOpen, onReply 
         {fresh && <span className="ml-auto shrink-0 rounded bg-warn/15 px-1.5 font-semibold text-warn">NEW</span>}
       </span>
     </button>
+    {/* Its session's pull request: opens it (board 16). */}
+    {job.pr && (
+      <a href={job.pr.url} target="_blank" rel="noreferrer" className={`absolute bottom-1.5 left-4 inline-flex min-h-7 items-center rounded-full border px-2.5 text-meta ${PR_CHIP[job.pr.state]}`} data-job-card-pr={job.pr.state} data-job-pr={job.pr.number}>
+        {jobPrLabel(job.pr)}
+      </a>
+    )}
     {/* Reply about this job in the overview's message box: a tap, since a phone has no hover. */}
     {onReply && (
       <button type="button" onClick={onReply} aria-label={`Reply about ${job.title}`} className="absolute right-1.5 bottom-1 flex min-h-8 items-center gap-1 rounded-md px-2 text-meta text-muted active:bg-selected" data-job-reply={job.id}>

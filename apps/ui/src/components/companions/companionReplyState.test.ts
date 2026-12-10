@@ -3,7 +3,7 @@ import { parseCompanionReply, writeCompanionReply, writeSessionUpdate, type Comp
 import type { DisplayItem, RenderItem } from '../transcript/displayItems.ts';
 import { promptParts } from '../transcript/promptParts.ts';
 import type { RowStatus } from '../../state/sidebarRows.ts';
-import { answerQuotes, chatJobs, filterByJob, jumpTarget, relayItem, replySend, replyStrip, replyTargetOf, stepHighlight, type ReplyDraft } from './companionReplyState.ts';
+import { answerQuotes, chatJobs, PR_TONE, threadDraft, filterByJob, jumpTarget, relayItem, replySend, replyStrip, replyTargetOf, stepHighlight, type ReplyDraft } from './companionReplyState.ts';
 
 const job = { sessionId: 'job-a', title: 'Fix login redirect' };
 const user = (key: string, text: string): DisplayItem => ({ kind: 'user', key, at: null, text, images: [], subagent: false });
@@ -12,12 +12,12 @@ const update = (key: string) => user(key, writeSessionUpdate({ sessionId: job.se
 const reply = (key: string, to = job.sessionId) => user(key, writeCompanionReply({ to: { key: 'u1', who: 'companion', job: { sessionId: to, title: 'T' }, excerpt: 'Done' }, text: 'And the expired token?' }));
 
 describe('replyTargetOf', () => {
-  it('quotes a session update as the companion’s, with its job, and says it may go to that session', () => {
-    expect(replyTargetOf(update('u1'), null)).toEqual({ to: { key: 'u1', who: 'companion', job, excerpt: 'Fix login redirect finished its turn. Opened PR #212 Added 2 tests' }, update: true });
+  it('offers no reply on a session update: you answer the session in its job’s thread (board 16)', () => {
+    expect(replyTargetOf(update('u1'), null)).toBeNull();
   });
 
   it('quotes the companion’s text and your message, and your reply by its words only', () => {
-    expect(replyTargetOf(text('a1:0', 'Started it.'), job)).toEqual({ to: { key: 'a1:0', who: 'companion', job, excerpt: 'Started it.' }, update: false });
+    expect(replyTargetOf(text('a1:0', 'Started it.'), job)).toEqual({ to: { key: 'a1:0', who: 'companion', job, excerpt: 'Started it.' } });
     expect(replyTargetOf(user('p1', 'Fix the login'), null)?.to).toEqual({ key: 'p1', who: 'you', job: null, excerpt: 'Fix the login' });
     expect(replyTargetOf(reply('r1'), null)?.to.excerpt).toBe('And the expired token?');
   });
@@ -30,7 +30,7 @@ describe('replyTargetOf', () => {
 });
 
 describe('the strip and what it sends', () => {
-  const draft: ReplyDraft = { to: { key: 'u1', who: 'companion', job, excerpt: 'Finished.' }, update: true, route: 'companion' };
+  const draft: ReplyDraft = { to: { key: 'u1', who: 'companion', job, excerpt: 'Finished.' }, route: 'companion' };
 
   it('names whose message and the job, and says what the box is for', () => {
     expect(replyStrip(draft, 'Nova')).toEqual({ who: 'Replying to Nova', placeholder: 'Reply about Fix login redirect' });
@@ -44,10 +44,14 @@ describe('the strip and what it sends', () => {
     expect(parsed).toEqual({ to: draft.to, text: 'Can it also cover the expired-token case?' });
   });
 
-  it('sends To the session as your words only, to that session', () => {
-    expect(replySend({ ...draft, route: 'session' }, '  Cover it too.  ')).toEqual({ kind: 'session', sessionId: 'job-a', text: 'Cover it too.', quote: { key: 'u1', excerpt: 'Finished.' } });
-    // Only a session update can go to the session.
-    expect(replySend({ ...draft, update: false, route: 'session' }, 'x').kind).toBe('companion');
+  it('sends a reply in the overview to the companion: only a job’s thread sends to the session (board 16)', () => {
+    expect(replySend({ ...draft, route: 'session' }, 'x').kind).toBe('companion');
+    expect(replySend(threadDraft(job, 'session'), '  Cover it too.  ')).toEqual({ kind: 'session', sessionId: 'job-a', text: 'Cover it too.', quote: null });
+  });
+
+  it('still draws the rows of replies sent to a session before (history)', () => {
+    const old: CompanionRelay = { id: 'r1', companionId: 'c', chatSessionId: 'chat', sessionId: 'job-a', title: 'Fix', text: 'Cover it too.', quoteKey: 'u1', excerpt: 'Finished.', at: 5 };
+    expect(relayItem(old)).toEqual({ kind: 'companion-relay', key: 'companion-relay:r1', at: 5, relay: old });
   });
 });
 
@@ -153,3 +157,26 @@ describe('relayItem', () => {
     expect(relayItem(relay)).toEqual({ kind: 'companion-relay', key: 'companion-relay:r1', at: 5, relay });
   });
 });
+
+describe('a job’s pull request on its card (board 16)', () => {
+  const started = (pr?: { number: number; url: string; state: 'open' | 'merged' | 'closed' } | null) => [{ sessionId: 'job-a', title: 'Fix', projectRoot: '/r', startedAt: 1, lane: 0, ...(pr !== undefined ? { pr } : {}) }];
+  const jobOf = (pr?: { number: number; url: string; state: 'open' | 'merged' | 'closed' } | null) => chatJobs(started(pr), () => 'idle', () => null, () => 'acme')[0]!;
+
+  it('has none, or the session’s, in its state’s tone', () => {
+    expect(jobOf().pr).toBeNull();
+    expect(jobOf(null).pr).toBeNull();
+    const open = jobOf({ number: 212, url: 'https://github.com/o/r/pull/212', state: 'open' });
+    expect(open.pr).toMatchObject({ number: 212, state: 'open' });
+    expect(PR_TONE[open.pr!.state]).toBe('link');
+    expect(PR_TONE[jobOf({ number: 212, url: 'u', state: 'merged' }).pr!.state]).toBe('ok');
+    expect(PR_TONE[jobOf({ number: 212, url: 'u', state: 'closed' }).pr!.state]).toBe('muted');
+  });
+
+  it('shows one that appears while the card is shown: the next list of the companion carries it', () => {
+    const before = jobOf(null);
+    const after = jobOf({ number: 3, url: 'https://github.com/o/r/pull/3', state: 'open' });
+    expect(before.pr).toBeNull();
+    expect(after).toMatchObject({ id: before.id, pr: { number: 3 } });
+  });
+});
+

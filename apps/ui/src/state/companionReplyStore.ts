@@ -2,7 +2,7 @@ import { useEffect, useMemo } from 'react';
 import { create } from 'zustand';
 import type { CompanionRelay } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../engine/useEngine.ts';
-import type { ReplyDraft, ReplyRoute } from '../components/companions/companionReplyState.ts';
+import type { ReplyDraft } from '../components/companions/companionReplyState.ts';
 
 // Replies in a companion's chat (#424, board 10): the reply being written in each chat, the message ⌥↑ and ⌥↓
 // highlight, a quote's jump, and the
@@ -18,7 +18,6 @@ interface CompanionReplyState {
   /** By chat: its replies sent straight to a session, oldest first. */
   relays: ReadonlyMap<string, readonly CompanionRelay[]>;
   start(sessionId: string, draft: ReplyDraft): void;
-  setRoute(sessionId: string, route: ReplyRoute): void;
   cancel(sessionId: string): void;
   setHighlight(sessionId: string, key: string | null): void;
   jumpTo(sessionId: string, key: string): void;
@@ -40,11 +39,6 @@ export const useCompanionReplies = create<CompanionReplyState>()((set) => ({
   jump: null,
   relays: new Map(),
   start: (sessionId, draft) => set((s) => ({ drafts: new Map(s.drafts).set(sessionId, draft), highlights: without(s.highlights, sessionId) })),
-  setRoute: (sessionId, route) =>
-    set((s) => {
-      const draft = s.drafts.get(sessionId);
-      return draft ? { drafts: new Map(s.drafts).set(sessionId, { ...draft, route }) } : {};
-    }),
   cancel: (sessionId) => set((s) => (s.drafts.has(sessionId) ? { drafts: without(s.drafts, sessionId) } : {})),
   setHighlight: (sessionId, key) => set((s) => ({ highlights: key ? new Map(s.highlights).set(sessionId, key) : without(s.highlights, sessionId) })),
   jumpTo: (sessionId, key) => set({ jump: { sessionId, key, nonce: ++jumps } }),

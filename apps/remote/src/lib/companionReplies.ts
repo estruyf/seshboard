@@ -1,5 +1,5 @@
 import { matchQueuedStarts, parseAgentMessage, parseCompanionReply, queuedStartTitle, parseSessionUpdate, writeCompanionReply, type CompanionReply, type RemoteMessage, type ReplyTarget } from '@seshboard/protocol/remote-client';
-import type { JobFilterItem, JobFilterState } from '@seshboard/protocol/remote-client';
+import { liveLine, type JobFilterItem, type JobFilterState, type JobPr, type LiveStep } from '@seshboard/protocol/remote-client';
 import type { TranscriptItem } from './steps.ts';
 
 /*
@@ -113,42 +113,39 @@ export function phoneJobStarts(items: readonly TranscriptItem[], tags: ReadonlyM
   return starts;
 }
 
-const UPDATE_WORDS = { finished: 'finished its turn', failed: 'failed', waiting: 'waits for you' } as const;
-
-/** What replying to an item quotes, or null for one you can't reply to (a run of steps, a note, thinking). */
-export function phoneReplyTarget(item: TranscriptItem, job: { sessionId: string; title: string } | null): { to: ReplyTarget; update: boolean } | null {
-  if (item.kind === 'text') return { to: { key: item.key, who: 'companion', job, excerpt: item.text }, update: false };
+/**
+ * What replying to an item quotes, or null for one you can't reply to (a run of steps, a note, thinking, a session
+ * update: you answer the session in its own chat, board 16).
+ */
+export function phoneReplyTarget(item: TranscriptItem, job: { sessionId: string; title: string } | null): { to: ReplyTarget } | null {
+  if (item.kind === 'text') return { to: { key: item.key, who: 'companion', job, excerpt: item.text } };
   if (item.kind !== 'message') return null;
   const text = textOf(item.message);
-  const update = parseSessionUpdate(text);
-  if (update) return { to: { key: item.key, who: 'companion', job: job ?? { sessionId: update.sessionId, title: update.title }, excerpt: `${update.title} ${UPDATE_WORDS[update.end]}. ${update.lines.join(' ')}` }, update: true };
+  if (parseSessionUpdate(text)) return null;
   const from = parseAgentMessage(text);
-  if (from) return { to: { key: item.key, who: 'companion', job, excerpt: from.text }, update: false };
+  if (from) return { to: { key: item.key, who: 'companion', job, excerpt: from.text } };
   const reply = parseCompanionReply(text);
-  return { to: { key: item.key, who: 'you', job, excerpt: reply ? reply.text : text }, update: false };
+  return { to: { key: item.key, who: 'you', job, excerpt: reply ? reply.text : text } };
 }
 
-/** A reply being written on the phone. */
+/** A reply being written on the phone: always to the companion (a job's own chat talks to the session, board 16). */
 export interface PhoneReplyDraft {
   to: ReplyTarget;
-  update: boolean;
-  route: 'companion' | 'session';
   /** A reply about a whole job from its card: the job's lane, for the strip's square. */
   lane?: number;
 }
 
 /** A reply about a whole job, from its card's Reply in the overview: quotes nothing, tagged with the job, posted in the overview too. */
 export function phoneJobReplyDraft(job: { sessionId: string; title: string }, lane: number): PhoneReplyDraft {
-  return { to: { key: null, who: 'you', job, excerpt: '' }, update: false, route: 'companion', lane };
+  return { to: { key: null, who: 'you', job, excerpt: '' }, lane };
 }
 
 /** A draft about a whole job (its card's Reply), not a reply to one message. */
 export const isPhoneJobReply = (draft: PhoneReplyDraft): boolean => draft.to.key === null && draft.to.job !== null;
 
-/** What sending it does: a prompt to the companion with its quote, or your words straight to the session. */
-export function phoneReplySend(draft: PhoneReplyDraft, text: string): { kind: 'companion'; prompt: string } | { kind: 'session'; sessionId: string; text: string; quote: { key: string; excerpt: string } } {
+/** What sending it does: a prompt to the companion, with its quote. */
+export function phoneReplySend(draft: PhoneReplyDraft, text: string): { kind: 'companion'; prompt: string } {
   if (isPhoneJobReply(draft)) return { kind: 'companion', prompt: phoneThreadMessage(text, draft.to.job!, true) };
-  if (draft.route === 'session' && draft.update && draft.to.job && draft.to.key !== null) return { kind: 'session', sessionId: draft.to.job.sessionId, text: text.trim(), quote: { key: draft.to.key, excerpt: draft.to.excerpt } };
   return { kind: 'companion', prompt: writeCompanionReply({ to: draft.to, text }) };
 }
 
@@ -173,6 +170,10 @@ export interface PhoneJob extends JobFilterItem {
   status: string;
   /** Its lane colour (`JOB_LANES`), the one the computer gave it. */
   lane: number;
+  /** Its session's pull request, for the chip on its card (board 16); null when it has none. */
+  pr: JobPr | null;
+  /** The call it is in now, while it works: what its card's line says (`liveLine`). */
+  step?: LiveStep;
 }
 
 /** Where a job stands for the filter: waiting for you (a question, an error, an answer unread), working, or done. */
@@ -182,11 +183,11 @@ export const phoneJobState = (status: string): JobFilterState => (status === 'ne
  * Every job the companion started that the phone's list has (it names them), for the filter. `startedAt` is when each
  * started (`startedSessions`); an older computer doesn't say, and its jobs keep the list's order (newest last).
  */
-export function phoneJobs(started: readonly string[], sessions: ReadonlyArray<{ id: string; title: string; projectName: string; status: string; updatedAt: number }>, lanes: ReadonlyMap<string, number> = new Map(), startedAt: ReadonlyMap<string, number> = new Map()): PhoneJob[] {
+export function phoneJobs(started: readonly string[], sessions: ReadonlyArray<{ id: string; title: string; projectName: string; status: string; updatedAt: number; step?: LiveStep | undefined }>, lanes: ReadonlyMap<string, number> = new Map(), startedAt: ReadonlyMap<string, number> = new Map(), prs: ReadonlyMap<string, JobPr> = new Map()): PhoneJob[] {
   const byId = new Map(sessions.map((s) => [s.id, s]));
   return started.flatMap((id, index) => {
     const s = byId.get(id);
-    return s ? [{ id: s.id, title: s.title, project: s.projectName, status: s.status, state: phoneJobState(s.status), at: s.updatedAt, startedAt: startedAt.get(id) ?? index, lane: lanes.get(id) ?? 0 }] : [];
+    return s ? [{ id: s.id, title: s.title, project: s.projectName, status: s.status, state: phoneJobState(s.status), at: s.updatedAt, startedAt: startedAt.get(id) ?? index, lane: lanes.get(id) ?? 0, pr: prs.get(id) ?? null, ...(s.step ? { step: s.step } : {}) }] : [];
   });
 }
 
@@ -360,3 +361,28 @@ export function phoneThreadMessage(text: string, job: { sessionId: string; title
   if (text.trimStart().startsWith('/')) return text;
   return writeCompanionReply({ to: { key: null, who: 'you', job, excerpt: '' }, text, ...(overview ? { overview: true } : {}) });
 }
+
+/** A job card's line on the phone (board 16): while it works, what it does now (`liveLine`, as on the computer), else its latest report. */
+export function phoneCardLine(job: Pick<PhoneJob, 'status' | 'step'>, latest: string | null): string | null {
+  return job.status === 'working' ? liveLine({ step: job.step ?? null }) : latest;
+}
+
+/** The most of a starting message "Started by Nova from your message" shows, before "…". */
+export const STARTED_EXCERPT_MAX = 80;
+
+/**
+ * Over a job's own chat (board 16): "Started by Nova from your message: “…”" (cut with "…"), or "Started by Nova"
+ * when the computer knows no message (an older job, or one a report started).
+ */
+export function phoneStartedLine(name: string, from: { excerpt: string } | null | undefined): string {
+  const line = from?.excerpt.trim() ?? '';
+  if (!line) return `Started by ${name}`;
+  const cut = line.length > STARTED_EXCERPT_MAX ? `${line.slice(0, STARTED_EXCERPT_MAX - 1).trimEnd()}…` : line;
+  return `Started by ${name} from your message: “${cut}”`;
+}
+
+/** The phone's key of the message with this uuid (its items are keyed `<uuid>` or `<uuid>:<n>`), or null when not loaded. */
+export function phoneKeyOf(items: ReadonlyArray<{ key: string }>, uuid: string): string | null {
+  return items.find((i) => i.key === uuid || i.key.startsWith(`${uuid}:`))?.key ?? null;
+}
+

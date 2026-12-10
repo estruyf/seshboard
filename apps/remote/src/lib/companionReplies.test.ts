@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseCompanionReply, writeCompanionReply, type RemoteMessage } from '@seshboard/protocol/remote-client';
 import type { TranscriptItem } from './steps.ts';
-import { phoneJobsMentioned, phoneThreadSend, phoneAnswerQuotes, phoneBaselineSeen, phoneSeenAfter, phoneThreadMessage, phoneItemFacts, phoneJobs, phoneOverview, phoneSinceYouLooked, phoneJobStarts, phoneJobTags, phoneJobReplyDraft, isPhoneJobReply, phoneReplySend, phoneReplyTarget, swipeReplies, type PhoneReplyDraft } from './companionReplies.ts';
+import { phoneKeyOf, phoneStartedLine, phoneCardLine, phoneJobsMentioned, phoneThreadSend, phoneAnswerQuotes, phoneBaselineSeen, phoneSeenAfter, phoneThreadMessage, phoneItemFacts, phoneJobs, phoneOverview, phoneSinceYouLooked, phoneJobStarts, phoneJobTags, phoneJobReplyDraft, isPhoneJobReply, phoneReplySend, phoneReplyTarget, swipeReplies, type PhoneReplyDraft } from './companionReplies.ts';
 
 const message = (key: string, text: string): TranscriptItem => ({ kind: 'message', key, message: { uuid: key, role: 'user', timestamp: null, parentToolUseId: null, blocks: [{ type: 'text', text }] } as RemoteMessage });
 const text = (key: string, value = 'Noted.'): TranscriptItem => ({ kind: 'text', key, text: value });
@@ -41,13 +41,15 @@ describe('phoneJobTags', () => {
 });
 
 describe('replying on the phone', () => {
-  it('quotes an update, with its job, and may send straight to that session', () => {
-    const target = phoneReplyTarget(update('u1'), null)!;
-    expect(target).toEqual({ to: { key: 'u1', who: 'companion', job: { sessionId: 'job-a', title: 'Fix login redirect' }, excerpt: 'Fix login redirect finished its turn. Opened PR #212' }, update: true });
-    const draft: PhoneReplyDraft = { ...target, route: 'companion' };
+  it('offers no reply on an update: the job’s own chat answers the session (board 16)', () => {
+    expect(phoneReplyTarget(update('u1'), null)).toBeNull();
+  });
+
+  it('sends a reply to the companion, with its quote', () => {
+    const target = phoneReplyTarget(text('a1', 'It is done.'), { sessionId: 'job-a', title: 'Fix login redirect' })!;
+    const draft: PhoneReplyDraft = { ...target };
     const sent = phoneReplySend(draft, 'Cover the expired token too');
-    expect(sent.kind === 'companion' && parseCompanionReply(sent.prompt)).toEqual({ to: target.to, text: 'Cover the expired token too' });
-    expect(phoneReplySend({ ...draft, route: 'session' }, ' Go ')).toEqual({ kind: 'session', sessionId: 'job-a', text: 'Go', quote: { key: 'u1', excerpt: target.to.excerpt } });
+    expect(parseCompanionReply(sent.prompt)).toEqual({ to: target.to, text: 'Cover the expired token too' });
   });
 
   it('quotes your reply by its words, and can’t reply to a run of steps', () => {
@@ -89,7 +91,7 @@ describe('phoneJobs', () => {
       ['needs', 'needs-you'],
     ]);
     // An older computer says no start: the list's place (newest last) stands for it.
-    expect(jobs[2]).toEqual({ id: 'working', title: 'Working', project: 'web', status: 'working', state: 'running', at: 3, startedAt: 2, lane: 0 });
+    expect(jobs[2]).toEqual({ id: 'working', title: 'Working', project: 'web', status: 'working', state: 'running', at: 3, startedAt: 2, lane: 0, pr: null });
   });
 
   it('dates each job by its start when the computer says it, so its chip keeps its place', () => {
@@ -230,3 +232,41 @@ describe('a job’s thread on the phone (board 16)', () => {
     expect(parseCompanionReply((asked as { prompt: string }).prompt)).toEqual({ to: { key: null, who: 'you', job, excerpt: '' }, text: 'Is this right?' });
   });
 });
+
+describe('a job card on the phone (board 16)', () => {
+  const sessions = [{ id: 'job-a', title: 'Fix', projectName: 'acme', status: 'working', updatedAt: 5, step: { tool: 'Edit', file: '/r/sso/redirect.ts' } }];
+
+  it('says what it does now while it works, in the computer’s words, else its latest report', () => {
+    const [job] = phoneJobs(['job-a'], sessions);
+    expect(phoneCardLine(job!, 'Fixed it')).toBe('Editing sso/redirect.ts');
+    expect(phoneCardLine({ status: 'unread' }, 'Fixed it')).toBe('Fixed it');
+    expect(phoneCardLine({ status: 'working' }, null)).toBe('Working');
+  });
+
+  it('carries its pull request for the chip, or none', () => {
+    expect(phoneJobs(['job-a'], sessions)[0]!.pr).toBeNull();
+    const pr = { number: 212, url: 'https://github.com/o/r/pull/212', state: 'merged' as const };
+    expect(phoneJobs(['job-a'], sessions, new Map(), new Map(), new Map([['job-a', pr]]))[0]!.pr).toEqual(pr);
+  });
+});
+
+describe('Started by on the phone (board 16)', () => {
+  it('says the message of yours the job started from, cut with an ellipsis', () => {
+    expect(phoneStartedLine('Nova', { excerpt: 'Fix the login redirect, write the docs' })).toBe('Started by Nova from your message: “Fix the login redirect, write the docs”');
+    expect(phoneStartedLine('Nova', { excerpt: 'x'.repeat(120) })).toBe(`Started by Nova from your message: “${'x'.repeat(79)}…”`);
+  });
+
+  it('says only who started an older job, or one a report started', () => {
+    expect(phoneStartedLine('Nova', null)).toBe('Started by Nova');
+    expect(phoneStartedLine('Nova', undefined)).toBe('Started by Nova');
+    expect(phoneStartedLine('Nova', { excerpt: '  ' })).toBe('Started by Nova');
+  });
+
+  it('finds that message among the chat’s items by its uuid', () => {
+    const items = [{ key: 'u-1' }, { key: 'u-2:0' }, { key: 'u-2:1' }];
+    expect(phoneKeyOf(items, 'u-2')).toBe('u-2:0');
+    expect(phoneKeyOf(items, 'u-1')).toBe('u-1');
+    expect(phoneKeyOf(items, 'u-9')).toBeNull();
+  });
+});
+

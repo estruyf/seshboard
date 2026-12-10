@@ -1487,4 +1487,11 @@ export const migrations: readonly string[] = [
   `
   ALTER TABLE triggers ADD COLUMN watch_only INTEGER NOT NULL DEFAULT 0;
   `,
+  // v104: where a companion's job started (#424, board 16): the message in its chat that began the turn it was started
+  // in (its uuid), and that message's first line, for "Started by Nova from your message" on the phone. Null for jobs
+  // from before, and for a job a session's report or the companion's own look started. Kept with `companion_sessions`.
+  `
+  ALTER TABLE companion_sessions ADD COLUMN started_from_key TEXT;
+  ALTER TABLE companion_sessions ADD COLUMN started_from_excerpt TEXT;
+  `,
 ];

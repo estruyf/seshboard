@@ -1,3 +1,4 @@
+import { phoneStartedLine } from '../lib/companionReplies.ts';
 import { useEffect, useState, type ReactNode } from 'react';
 import { ArrowUp, Bot, ChevronDown, ChevronRight, ChevronUp, Clock, ImageIcon, Lightbulb, Play } from 'lucide-react';
 import { SwipeRow } from './SwipeRow.tsx';
@@ -136,21 +137,25 @@ export function CompanionsStrip({ companions, prompts, variant, labelOf, selecte
   );
 }
 
-/** Over a session a companion started: "Started by Nova", which opens the companion's chat. */
-export function StartedByCompanion({ name, onOpen }: { name: string; onOpen: (() => void) | null }) {
+/**
+ * Over a session a companion started: "Started by Nova", with the message of yours it started from when the computer
+ * knows it (board 16). A tap opens the companion's chat, at that message.
+ */
+export function StartedByCompanion({ name, from = null, onOpen }: { name: string; from?: { excerpt: string } | null; onOpen: (() => void) | null }) {
+  const line = phoneStartedLine(name, from);
   return (
     <div className="border-b border-border bg-sidebar px-3 py-1.5 sm:px-6" data-remote-started-by-companion={name}>
       <div className="mx-auto flex w-full max-w-3xl items-center gap-2 text-meta text-muted">
         {onOpen ? (
-          <Button variant="quiet" size="md" onClick={onOpen} className="-ml-1 min-w-0 gap-2 px-2!" aria-label={`Started by ${name}. Open its chat`}>
+          <Button variant="quiet" size="md" onClick={onOpen} className="-ml-1 min-w-0 gap-2 px-2!" aria-label={`${line}. Open its chat`} data-remote-started-from={from ? 'message' : undefined}>
             <ArrowUp className="size-4 shrink-0" aria-hidden />
             <Bot className="size-4 shrink-0 text-accent-ink" aria-hidden />
-            <span className="min-w-0 truncate">Started by {name}</span>
+            <span className="min-w-0 truncate">{line}</span>
           </Button>
         ) : (
           <span className="flex items-center gap-2 px-1">
             <Bot className="size-4 shrink-0 text-accent-ink" aria-hidden />
-            Started by {name}
+            <span className="min-w-0 truncate">{line}</span>
           </span>
         )}
       </div>

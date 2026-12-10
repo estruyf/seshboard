@@ -37,6 +37,7 @@ import {
   type AgentMessageApproval,
   writeSessionUpdate,
   writeRelayNote,
+  parseCompanionReply,
   type CatchUp,
   capMode,
   type CompanionDraft,
@@ -341,7 +342,7 @@ export class Companions {
       started: this.deps.store
         .sessionsOf(c.id)
         .filter((s) => s.kind !== 'own')
-        .map((s) => ({ sessionId: s.sessionId, title: s.title, projectRoot: s.projectRoot, startedAt: s.startedAt, kind: s.kind === 'orchestrator' ? ('orchestrator' as const) : ('worker' as const), lane: s.lane ?? 0 })),
+        .map((s) => ({ sessionId: s.sessionId, title: s.title, projectRoot: s.projectRoot, startedAt: s.startedAt, kind: s.kind === 'orchestrator' ? ('orchestrator' as const) : ('worker' as const), lane: s.lane ?? 0, pr: this.deps.pr(s.sessionId), startedFrom: s.startedFrom })),
       rules: this.deps.store.rulesOf(c.id),
       agent: this.agent(c.profileId).name,
       lookAvailable: this.agent(c.profileId).look,
@@ -482,6 +483,8 @@ export class Companions {
     try {
       if (companion.sessionId) {
         const receipt = await this.deps.send(companion.sessionId, this.withRelayNote(companion.sessionId, body), attachments);
+        // Your words from a phone's chat begin its turn; a question from a session (`@Nova …`) is not where a job starts.
+        this.noteTurnStart(companion.sessionId, from ? null : (receipt?.id ?? null), text);
         if (askId && receipt?.queued && this.deps.store.getAsk(askId)?.state === 'working') this.setAsk(askId, { state: 'waiting', queueId: receipt.id });
         return { sessionId: companion.sessionId, askId };
       }
@@ -952,7 +955,7 @@ export class Companions {
       return fail(`The orchestrator could not start: ${(error as Error).message}`);
     }
     if ('held' in started) return { text: `The orchestrator can’t start now: ${started.held} Tell the user, and try again later.` };
-    this.deps.store.addSession(companion.id, { sessionId: started.sessionId, projectRoot: project.root, title, kind: 'orchestrator', lane: this.laneFor(companion.id) });
+    this.deps.store.addSession(companion.id, { sessionId: started.sessionId, projectRoot: project.root, title, kind: 'orchestrator', lane: this.laneFor(companion.id), startedFrom: this.startedFrom(companion.id) });
     this.deps.adopted?.(started.sessionId);
     this.deps.changed();
     return { text: `Started an orchestrator in ${project.name} as session ${started.sessionId}. It starts its own sessions; list_sessions, read_session and message_session follow it.` };
@@ -1119,7 +1122,7 @@ export class Companions {
    * another computer has one already, from its start), which then reports back and carries its messages.
    */
   private adopt(companionId: string, sessionId: string, projectRoot: string, title: string, reportBack: boolean, linked = false): void {
-    this.deps.store.addSession(companionId, { sessionId, projectRoot, title, lane: this.laneFor(companionId) });
+    this.deps.store.addSession(companionId, { sessionId, projectRoot, title, lane: this.laneFor(companionId), startedFrom: this.startedFrom(companionId) });
     this.deps.adopted?.(sessionId);
     const chat = this.deps.store.get(companionId)?.sessionId ?? null;
     if (this.deps.links && chat) {
@@ -1499,6 +1502,7 @@ export class Companions {
     const ended = wait ? this.waits.wait(fromSessionId, target, waitMs(args)) : null;
     try {
       await this.deps.send(target, this.withRelayNote(target, message));
+      this.noteTurnStart(target, null, '');
     } catch (error) {
       this.waits.ended(fromSessionId, 'stopped', null);
       return fail(`Could not message ${companion.name}: ${(error as Error).message}`);
@@ -1522,6 +1526,33 @@ export class Companions {
 
   // --- What happens around it ----------------------------------------------------------------------------------------
 
+  /** By a companion's chat: the message that began its turn now (yours: its uuid and first line), or null for another's. */
+  private readonly turnStarts = new Map<string, { key: string; excerpt: string } | null>();
+
+  /**
+   * A message went to a companion's chat (board 16): yours (`key`, its uuid, and your words), or another's (a session's
+   * report, a session's message: `key` null). A job its turn starts says it started from it ("Started by Nova from your
+   * message: …"). Nothing for any other session.
+   */
+  noteTurnStart(chatSessionId: string, key: string | null, text: string): void {
+    if (!this.ofSession(chatSessionId)) return;
+    if (!key) return void this.turnStarts.set(chatSessionId, null);
+    const words = (parseCompanionReply(text)?.text ?? text).replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '');
+    const line = words.split('\n').map((l) => l.trim()).find(Boolean) ?? '';
+    this.turnStarts.set(chatSessionId, line ? { key, excerpt: line.slice(0, 300) } : null);
+  }
+
+  /** Where a job the companion starts now started from: the message of yours that began its turn, or null. */
+  private startedFrom(companionId: string): { key: string; excerpt: string } | null {
+    const chat = this.deps.store.get(companionId)?.sessionId;
+    return chat ? (this.turnStarts.get(chat) ?? null) : null;
+  }
+
+  /** A session's pull request was saved or changed: a job's card shows it, so the companions are sent again (board 16). */
+  prChanged(sessionId: string): void {
+    if (this.deps.store.starterOf(sessionId)) this.deps.changed();
+  }
+
   /** You prompted a session: the messages it sends count from zero again (`MessageLimits`). */
   prompted(sessionId: string): void {
     this.limits.prompted(sessionId);
@@ -1539,6 +1570,7 @@ export class Companions {
     if (!companion?.sessionId || ended === 'stopped' || !this.reporting.has(sessionId) || heard.has(companion.sessionId)) return;
     const pr = this.deps.pr(sessionId);
     const update = writeSessionUpdate({ sessionId, title: starter.title, end, did: card?.did ?? [], need: end === 'waiting' ? (card?.need.text || card?.need.title || null) : null, pr: pr ? `#${pr.number} ${pr.state}, ${pr.url}` : null });
+    this.noteTurnStart(companion.sessionId, null, '');
     void this.deps.send(companion.sessionId, this.withRelayNote(companion.sessionId, update)).catch((error: Error) => this.deps.log('warn', `Companion ${companion.name}: the update about ${sessionId} did not go: ${error.message}`));
   }
 

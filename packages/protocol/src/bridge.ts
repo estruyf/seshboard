@@ -978,7 +978,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   providerOffersDismissed: [],
   companionRulesHintDismissed: [],
   companionThreadAskCompanion: [],
-  companionThreadWidth: 420,
+  companionThreadWidth: 520,
   sidebarSort: "recent",
   sidebarGroup: "state",
   sidebarShowDone: true,

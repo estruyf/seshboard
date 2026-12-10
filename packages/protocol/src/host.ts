@@ -153,6 +153,15 @@ export const ApiRetry = z.object({
 });
 export type ApiRetry = z.infer<typeof ApiRetry>;
 
+/** The call a session is in now (`liveStepOf`): what its live line says (`liveLine`, #424 board 16). */
+export const LiveStepSchema = z.object({
+  tool: z.string().max(200),
+  file: z.string().max(1000).optional(),
+  command: z.string().max(400).optional(),
+  query: z.string().max(400).optional(),
+  agent: z.string().max(200).optional(),
+});
+
 export const SessionHostInfo = z.object({
   sessionId: z.string(),
   /** The session's working directory (the worktree path for worktree sessions, once known). */
@@ -221,6 +230,11 @@ export const SessionHostInfo = z.object({
    * (`MAX_FINISHED_WORKFLOWS`). Missing: none.
    */
   workflows: z.array(WorkflowRun).optional(),
+  /**
+   * The call of its own it is in now, while it runs (`liveStepOf`): what a companion's job card and thread say it does
+   * (`liveLine`). Missing: between calls, or a session Seshboard doesn't run.
+   */
+  step: LiveStepSchema.optional(),
   /** Claude Code is compacting the conversation (a `/compact` or an automatic one). Missing: it isn't. */
   compacting: z.boolean().optional(),
   /**

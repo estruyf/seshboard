@@ -974,6 +974,35 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     at = Math.max(at, Date.now());
     deps.live(first, [record('user', 'Keep the test small.')]);
     if (!(await waitInPage(win, `!!${thread(first)}?.querySelector('[data-job-thread-from-thread]')`, 5_000))) return 'the prompt sent from the thread does not say "You, from this thread"';
+    // A pasted picture goes with your words to the session (board 16).
+    const pastePicture = `(() => { const b = atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='); const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); const dt = new DataTransfer(); dt.items.add(new File([u], 'dot.png', { type: 'image/png' })); const box = document.querySelector('${threadBox}'); box.focus(); box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); })()`;
+    await js(win, pastePicture);
+    if (!(await waitInPage(win, `!!${thread(first)}?.querySelector('[data-companion-thread-composer] [data-attachment-thumb]')`, 3_000))) return 'a picture pasted in the thread’s box shows no preview';
+    const relaysBeforePicture = relaysTo(first).length;
+    await setFieldValue(win, threadBox, 'Like this one.');
+    await js(win, `${chat}.querySelector('[data-companion-thread] [data-composer-submit]').click()`);
+    if (!(await until(() => relaysTo(first).length > relaysBeforePicture, 5_000))) return 'the picture and its words did not reach the session';
+    if ((relaysTo(first).at(-1) as Sent & { attachments?: number }).attachments !== 1) return `the session got ${String((relaysTo(first).at(-1) as Sent & { attachments?: number }).attachments)} pictures, not the one pasted`;
+    // ⌘⇧↩ sends to the other target once: to the companion, about the job, while the switch stays on The session.
+    const ownBeforeOther = toOwn();
+    const relaysBeforeOther = relaysTo(first).length;
+    await setFieldValue(win, threadBox, 'Quick question about this job.');
+    const mod = process.platform === 'darwin' ? 'metaKey' : 'ctrlKey';
+    await js(win, `document.querySelector('${threadBox}').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', ${mod}: true, shiftKey: true, bubbles: true, cancelable: true }))`);
+    if (!(await until(() => toOwn() > ownBeforeOther, 5_000))) return '⌘⇧↩ in the thread did not send to the companion';
+    const other = sends().filter((l) => l.sessionId === ownId).at(-1)!.text ?? '';
+    if (!other.split('\n')[0]!.endsWith(`<!-- reply-to job=${first} -->`) || !other.includes('\n\nQuick question about this job.')) return `⌘⇧↩ did not send a message about the job (${JSON.stringify(other.slice(0, 200))})`;
+    if (relaysTo(first).length !== relaysBeforeOther) return '⌘⇧↩ also sent to the session';
+    // The companion's next message says what you told the session since its last turn.
+    if (!other.includes('<system-reminder>') || !other.includes('Keep the test small.') || !other.includes('Like this one.')) return `the companion’s next message does not say what you told the session (${JSON.stringify(other.slice(-300))})`;
+    if (!(await waitInPage(win, `${target('session')}?.getAttribute('aria-checked') === 'true' && document.querySelector('${threadBox}')?.value === ''`, 3_000))) return 'after ⌘⇧↩ the switch no longer says The session';
+    // Reply on the session's final message: quoted in the box, to the session.
+    at = Math.max(at, Date.now());
+    deps.live(first, [record('assistant', [{ type: 'text', text: 'Kept it small: one test for the redirect.' }])]);
+    if (!(await waitInPage(win, `!!${thread(first)}?.querySelector('[data-job-thread-reply]')`, 5_000))) return 'the session’s final message in the thread has no Reply';
+    await js(win, `${thread(first)}.querySelector('[data-job-thread-reply]').click()`);
+    if (!(await waitInPage(win, `(document.querySelector('${threadBox}')?.value ?? '').startsWith('> Kept it small: one test for the redirect.') && ${target('session')}?.getAttribute('aria-checked') === 'true'`, 3_000))) return `Reply on the session’s final message did not quote it in the box, to the session (${String(await js(win, `JSON.stringify(document.querySelector('${threadBox}')?.value ?? null)`))})`;
+    await setFieldValue(win, threadBox, '');
     // The thread's box is the chat's composer: what you typed stays as the job's draft when the thread closes.
     if (await js(win, `!!${thread(first)}.querySelector('[data-composer-chips], [data-model-chip]')`)) return 'the thread’s message box shows the session’s option chips';
     await setFieldValue(win, threadBox, 'A draft about the redirect');
@@ -993,7 +1022,6 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     if (!(await until(() => toOwn() > ownBeforeAsk, 5_000))) return 'Ask instead did not reach the companion';
     const asked = sends().filter((l) => l.sessionId === ownId).at(-1)!.text ?? '';
     if (!asked.startsWith('About the job "Fix the smoke redirect"') || !asked.split('\n')[0]!.endsWith(`<!-- reply-to job=${first} -->`) || !asked.includes('\n\nIs this the right fix?')) return `Ask instead is not about its job (${JSON.stringify(asked.slice(0, 200))})`;
-    if (!asked.includes('<system-reminder>') || !asked.includes('Keep the test small.')) return `the companion’s next message does not say what you told the session (${JSON.stringify(asked.slice(-300))})`;
     if (relaysTo(first).length !== relaysBeforeAsk) return 'Ask instead also sent to the session';
     // Back to the session, as it was.
     await js(win, `${target('session')}.click()`);
@@ -1098,7 +1126,7 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     if (!order.startsWith('ok')) return order;
     await js(win, `${panel}.querySelector('[data-companion-view-leave]').click()`);
     await waitInPage(win, `!${panel}`, 3_000);
-    return `ok: three job cards stacked under the message that started them, in three lanes, with no updates in the overview; a new report updated its card in place with NEW, put an echo at the bottom and a Since you looked chip; the echo opened its thread on the session’s own messages with "Started by ${name} from your message" and went; the thread’s box sent to the session by default ("You, from this thread"), with no turn for ${name}, and Ask ${name} instead sent to ${name} about the job with a note of what you told the session; Reply on a job card (by hover and by R) wrote about the job in the overview's box, Esc cancelled it, and the message went once, tagged with the job, to the overview with its About chip; ${name}'s message naming two jobs stayed in the overview with two About chips, one of which opened its thread; Jobs ▾ opened a job's thread; the finished job moved to Done today in its panel with its lane bar; a finished, unread job showed under To review and as To review on its card, stayed there while its thread was open, came back with Review later, and moved to Done today once its thread closed; a job with uncommitted changes showed Follow-up with Commit…, its Reply did not cover its buttons at 900px, and Done moved it to Done today; ${order.slice(4)}`;
+    return `ok: three job cards stacked under the message that started them, in three lanes, with no updates in the overview; a new report updated its card in place with NEW, put an echo at the bottom and a Since you looked chip; the echo opened its thread on the session’s own messages with "Started by ${name} from your message" and went; the thread’s box sent to the session by default ("You, from this thread"), with no turn for ${name}, a pasted picture went with it, ⌘⇧↩ sent once to ${name} about the job (with a note of what you told the session) while the switch stayed on The session, Reply on the session’s final message quoted it in the box, and Ask ${name} instead sent to ${name} about the job; Reply on a job card (by hover and by R) wrote about the job in the overview's box, Esc cancelled it, and the message went once, tagged with the job, to the overview with its About chip; ${name}'s message naming two jobs stayed in the overview with two About chips, one of which opened its thread; Jobs ▾ opened a job's thread; the finished job moved to Done today in its panel with its lane bar; a finished, unread job showed under To review and as To review on its card, stayed there while its thread was open, came back with Review later, and moved to Done today once its thread closed; a job with uncommitted changes showed Follow-up with Commit…, its Reply did not cover its buttons at 900px, and Done moved it to Done today; ${order.slice(4)}`;
   } finally {
     await js(win, `document.querySelector('[data-current-session="${ownId}"] [data-reply-cancel]')?.click()`).catch(() => {});
     await js(win, `document.querySelector('[data-current-session="${ownId}"] [data-companion-thread] [data-companion-thread-close], [data-current-session="${ownId}"] [data-companion-thread] [data-companion-thread-back]')?.click()`).catch(() => {});

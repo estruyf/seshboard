@@ -12,13 +12,16 @@ import { keysFor } from '../../lib/shortcuts.ts';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
 import { companionColorVars } from './companionAsk.ts';
 import { SmallHead } from './CompanionReplyParts.tsx';
-import { jobCardLine, jobCardWord, liveLine, startedLine, type StartedFrom } from './jobThread.ts';
-import { useStreamingKind } from '../../state/streamingStore.ts';
-import { useStreamWatch } from '../../state/streamWatch.ts';
+import { jobCardLine, jobCardWord, startedLine, type StartedFrom } from './jobThread.ts';
+import { liveLine } from '@seshboard/protocol/client';
+import { useHosts } from '../../state/hostsStore.ts';
 import { PanelResizeEdge, sidePanelClass } from '../transcript/PanelSize.tsx';
 import type { JobCardRow, JobEchoRow } from './companionChatLayout.ts';
 export { threadBeside, THREAD_SIDE_BY_SIDE } from './companionChatLayout.ts';
-import { CHIP_DOT, type ChatJob } from './companionReplyState.ts';
+import { CHIP_DOT, PR_TONE, type ChatJob } from './companionReplyState.ts';
+import { Pill } from '../ui/Pill.tsx';
+import { openWebLink } from '../../state/browserActions.ts';
+import { jobPrLabel } from '@seshboard/protocol/client';
 import type { FollowUpAction } from '../../state/jobReview.ts';
 import { answersOnCard, jobAskLine } from './jobAsk.ts';
 import { useAnswerJobAsk, useJobAsk } from './JobQuestionCard.tsx';
@@ -79,15 +82,13 @@ function JobState({ job }: { job: ChatJob }) {
 }
 
 /**
- * A job's line on its card and echo (board 16), from its session: what it does now while it runs (watching its stream,
- * as the session view's working line does), else its own end-of-turn summary.
+ * A job's line on its card and echo (board 16), from its session: what it does now while it runs (`liveLine`, the words
+ * of its thread's "now" row), else its own end-of-turn summary.
  */
 function useJobLine(job: ChatJob | undefined, overview: CompanionOverviewValue | null): string {
-  const running = job?.state === 'running';
-  useStreamWatch(running && job ? job.id : null);
-  const block = useStreamingKind(job?.id ?? '');
+  const step = useHosts((s) => (job ? s.hosts.get(job.id)?.step : undefined));
   if (!job || !overview) return '';
-  return jobCardLine({ state: job.state, status: job.status, live: running ? liveLine(block) : null, card: overview.cardOf(job.id), fallback: overview.nowLine(job.id) });
+  return jobCardLine({ state: job.state, status: job.status, live: job.state === 'running' ? liveLine({ step }) : null, card: overview.cardOf(job.id), fallback: overview.nowLine(job.id) });
 }
 
 /**
@@ -195,6 +196,7 @@ export function JobCard({ row }: { row: JobCardRow }) {
           <span className="truncate">
             {row.count} {row.count === 1 ? 'message' : 'messages'}
             {row.lastAt !== null && ` · last ${shortAge(row.lastAt, overview.now)}`} · <span className="text-link">{inReview ? 'Open thread to review' : 'Open thread'}</span>
+            {job.state === 'running' && <span data-job-card-live> · live</span>}
           </span>
           {row.fresh && (
             <span className="ml-auto shrink-0 rounded bg-warn/15 px-1.5 text-meta font-semibold text-warn" data-job-card-new-tag>
@@ -204,12 +206,25 @@ export function JobCard({ row }: { row: JobCardRow }) {
         </span>
       </button>
       <JobReplyButton job={row.job} title={job.title} onReply={overview.reply} />
+      {/* Its session's pull request, under its line: opens it, as the session's header does. */}
+      {job.pr && <JobPrChip job={row.job} pr={job.pr} />}
       {/* A job that asks you shows its answer, never To review's buttons as well. */}
       {ask ? (
         <JobCardAnswer job={row.job} ask={ask} onAnswer={() => overview.openAtQuestion(row.job)} />
       ) : (
         overview.review && <JobReviewBar job={job} actions={overview.review} className="-mt-1 pr-2 pb-2 pl-4" />
       )}
+    </div>
+  );
+}
+
+/** The chip of a job's pull request on its card (board 16): "PR #212 · open", in its state's tone. */
+function JobPrChip({ job, pr }: { job: string; pr: NonNullable<ChatJob['pr']> }) {
+  return (
+    <div className="-mt-1.5 flex min-w-0 pr-2 pb-2 pl-4" data-job-card-pr={pr.state}>
+      <Pill tone={PR_TONE[pr.state]} onClick={() => openWebLink(pr.url, job)} data-tooltip="Open on GitHub" data-job-pr={pr.number}>
+        {jobPrLabel(pr)}
+      </Pill>
     </div>
   );
 }
@@ -420,7 +435,7 @@ function ThreadHeader({ job, onOpenSession, onClose, back }: { job: ChatJob; onO
  */
 function StartedByLine({ companion, from, onSee }: { companion: NamedCompanion; from: StartedFrom | null; onSee(key: string): void }) {
   return (
-    <div className="mx-3 mb-1 flex min-w-0 shrink-0 items-center gap-1.5 rounded-lg bg-text/6 py-1 pr-1 pl-2 text-meta" style={companionColorVars(companion.color)} data-companion-tint data-job-thread-started={from?.key ?? ''}>
+    <div className="mx-3 mb-1 flex min-w-0 shrink-0 items-center gap-1.5 rounded-lg bg-[color-mix(in_srgb,var(--companion)_12%,transparent)] py-1 pr-1 pl-2 text-meta" style={companionColorVars(companion.color)} data-companion-tint data-job-thread-started={from?.key ?? ''}>
       <span className="relative size-4 shrink-0" aria-hidden>
         <CompanionAvatar companion={companion} state="default" size={16} labelled={false} />
       </span>

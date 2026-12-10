@@ -83,6 +83,8 @@ export interface StoredCompanionSession {
   kind: CompanionSessionKind;
   /** Its lane colour (`JOB_LANES`), given when it started; null for a row from before lanes until it is read. */
   lane: number | null;
+  /** The message of yours in the chat that began the turn it was started in (board 16): its uuid and first line. Null: none known. */
+  startedFrom: { key: string; excerpt: string } | null;
 }
 
 /**
@@ -112,7 +114,7 @@ export class CompanionStore {
       clearRailPins: db.prepare('UPDATE companions SET rail_pin = NULL WHERE rail_pin IS NOT NULL'),
       setRailPin: db.prepare('UPDATE companions SET rail_pin = ? WHERE id = ?'),
       projects: db.prepare('SELECT companion_id AS companionId, project_root AS projectRoot FROM companion_projects ORDER BY rowid'),
-      sessions: db.prepare('SELECT companion_id AS companionId, session_id AS sessionId, project_root AS projectRoot, title, kind, started_at AS startedAt, lane FROM companion_sessions ORDER BY started_at, rowid'),
+      sessions: db.prepare('SELECT companion_id AS companionId, session_id AS sessionId, project_root AS projectRoot, title, kind, started_at AS startedAt, lane, started_from_key AS startedFromKey, started_from_excerpt AS startedFromExcerpt FROM companion_sessions ORDER BY started_at, rowid'),
       rules: db.prepare("SELECT companion_id AS companionId, project_root AS projectRoot, tool, choice, last_applied_at AS lastAppliedAt FROM companion_rules ORDER BY rowid"),
       setRule: db.prepare('INSERT INTO companion_rules (companion_id, project_root, tool, choice) VALUES (?, ?, ?, ?) ON CONFLICT (companion_id, project_root, tool) DO UPDATE SET choice = excluded.choice'),
       removeRule: db.prepare('DELETE FROM companion_rules WHERE companion_id = ? AND project_root = ? AND tool = ?'),
@@ -147,7 +149,7 @@ export class CompanionStore {
       addRelay: db.prepare('INSERT INTO companion_relays (id, companion_id, chat_session_id, session_id, title, text, quote_key, excerpt, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
       clearProjects: db.prepare('DELETE FROM companion_projects WHERE companion_id = ?'),
       addProject: db.prepare('INSERT OR IGNORE INTO companion_projects (companion_id, project_root) VALUES (?, ?)'),
-      addSession: db.prepare('INSERT OR IGNORE INTO companion_sessions (companion_id, session_id, project_root, title, kind, started_at, lane) VALUES (?, ?, ?, ?, ?, ?, ?)'),
+      addSession: db.prepare('INSERT OR IGNORE INTO companion_sessions (companion_id, session_id, project_root, title, kind, started_at, lane, started_from_key, started_from_excerpt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
       seen: db.prepare('SELECT job_id AS job, seen_at AS at FROM companion_seen WHERE companion_id = ?'),
       markSeen: db.prepare('INSERT INTO companion_seen (companion_id, job_id, seen_at) VALUES (?, ?, ?) ON CONFLICT (companion_id, job_id) DO UPDATE SET seen_at = MAX(seen_at, excluded.seen_at)'),
       removeSeen: db.prepare('DELETE FROM companion_seen WHERE companion_id = ?'),
@@ -189,7 +191,9 @@ export class CompanionStore {
     const rules = (this.statements.rules.all() as unknown as Array<Omit<CompanionRule, 'projectRoot' | 'tool' | 'choice'> & { projectRoot: string; tool: string; choice: string }>)
       .filter((r) => isRuleTool(r.tool) && (r.choice === 'ask' || r.choice === 'allow' || r.choice === 'block'))
       .map((r) => ({ ...r, projectRoot: r.projectRoot === '' ? null : r.projectRoot, tool: r.tool as RuleTool, choice: r.choice as RuleChoice }));
-    this.cache = { companions, sessions: (this.statements.sessions.all() as unknown as StoredCompanionSession[]).map((s) => ({ ...s })), rules };
+    type SessionRow = Omit<StoredCompanionSession, 'startedFrom'> & { startedFromKey: string | null; startedFromExcerpt: string | null };
+    const sessions = (this.statements.sessions.all() as unknown as SessionRow[]).map(({ startedFromKey, startedFromExcerpt, ...s }) => ({ ...s, startedFrom: startedFromKey ? { key: startedFromKey, excerpt: startedFromExcerpt ?? '' } : null }));
+    this.cache = { companions, sessions, rules };
     return this.cache;
   }
 
@@ -347,8 +351,8 @@ export class CompanionStore {
     return this.read().sessions.find((s) => s.sessionId === sessionId && s.kind === 'own')?.companionId ?? null;
   }
 
-  addSession(companionId: string, session: { sessionId: string; projectRoot: string; title: string; kind?: CompanionSessionKind; lane?: number | null }): void {
-    this.statements.addSession.run(companionId, session.sessionId, session.projectRoot, session.title, session.kind ?? 'worker', this.now(), session.lane ?? null);
+  addSession(companionId: string, session: { sessionId: string; projectRoot: string; title: string; kind?: CompanionSessionKind; lane?: number | null; startedFrom?: { key: string; excerpt: string } | null }): void {
+    this.statements.addSession.run(companionId, session.sessionId, session.projectRoot, session.title, session.kind ?? 'worker', this.now(), session.lane ?? null, session.startedFrom?.key ?? null, session.startedFrom?.excerpt ?? null);
     this.cache = null;
   }
 

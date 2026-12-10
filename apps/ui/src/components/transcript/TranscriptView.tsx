@@ -140,7 +140,7 @@ import { CompanionChatContext, CompanionItemFrame, ReplyStrip, type CompanionCha
 import { overviewRows, threadBesideWidth, threadRoomOf } from '../companions/companionChatLayout.ts';
 import { AboutChips, CompanionOverviewContext, SinceYouLooked, ThreadPane, threadBeside, type CompanionOverviewValue, type ThreadTarget } from '../companions/CompanionOverview.tsx';
 import { JobSessionThread } from '../companions/JobSessionThread.tsx';
-import { startedFrom } from '../companions/jobThread.ts';
+import { sessionReply, startedFrom, threadCall } from '../companions/jobThread.ts';
 import { useCompanionThread } from '../../state/companionThreadStore.ts';
 import { baselineCompanionSeen, markJobsSeen, setThreadTarget, useThreadTarget, useCompanionSeen } from '../../state/companionSeenStore.ts';
 import { seenNow, sinceYouLooked, trackHalf, SEEN_DWELL_MS, type HalfView } from '../../state/companionSeen.ts';
@@ -1453,16 +1453,15 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   }, [jumpRequest, renderItems, allRenderItems, status, chatCompanion]);
   // What each message you can reply to needs: its job, whether it is a session update, and its text for Copy.
   const replyable = useMemo(() => {
-    const map = new Map<string, { update: string | null; text: string; toolbar: boolean }>();
+    const map = new Map<string, { text: string; toolbar: boolean }>();
     if (!jobs) return map;
     // Every item, so the ones in a job's thread can be replied to there too.
     for (const item of allRenderItems) {
       if (!replyTargetOf(item, null)) continue;
-      const update = item.kind === 'user' ? parseSessionUpdate(item.text) : null;
-      const message = item.kind === 'user' && !update ? parseAgentMessage(item.text) : null;
+      const message = item.kind === 'user' ? parseAgentMessage(item.text) : null;
       // Your own messages have Reply on their card's toolbar; the rest get the frame's.
-      const text = item.kind === 'text' ? item.text : update ? [update.title, ...update.lines].join('\n') : (message?.text ?? '');
-      map.set(item.key, { update: update?.sessionId ?? null, text, toolbar: item.kind !== 'user' || !!update || !!message });
+      const text = item.kind === 'text' ? item.text : (message?.text ?? '');
+      map.set(item.key, { text, toolbar: item.kind !== 'user' || !!message });
     }
     return map;
   }, [allRenderItems, jobs]);
@@ -1475,13 +1474,13 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     follow(false);
     virtualizer.scrollToIndex(index, { align: 'auto' });
   }, [replyHighlight]);
-  const startReply = useStableCallback((key: string, route: 'companion' | 'session' = 'companion') => {
+  const startReply = useStableCallback((key: string) => {
     if (!jobs) return;
     const item = items.find((i) => i.key === key) ?? allRenderItems.find((i) => i.key === key);
     const job = jobs.byKey.get(key) ?? null;
     const target = item ? replyTargetOf(item, job ? { sessionId: job, title: jobs.titles.get(job) ?? 'A session' } : null) : null;
     if (!target) return;
-    useCompanionReplies.getState().start(sessionId, { ...target, route: target.update && target.to.job ? route : 'companion' });
+    useCompanionReplies.getState().start(sessionId, { ...target, route: 'companion' });
     useDrafts.getState().requestFocus(sessionId);
   });
   const chatValue = useMemo<CompanionChatValue | null>(
@@ -2492,17 +2491,14 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   // as a relay, without a turn), or to the companion about this job. ⌘⇧↩ sends to the other one, once.
   const sendThreadTo = async (target: ThreadTarget, text: string, attachments: ImageAttachment[]): Promise<void | false> => {
     if (!threadJob || !chatCompanion || !client) return false;
-    const out = replySend(threadDraft({ sessionId: threadJob, title: filterJobsById.get(threadJob)?.title ?? 'A session' }, target), text);
+    const call = threadCall(chatCompanion.id, replySend(threadDraft({ sessionId: threadJob, title: filterJobsById.get(threadJob)?.title ?? 'A session' }, target), text), attachments);
     try {
-      if (out.kind === 'session') {
-        if (attachments.length) {
-          setActionError(`Pictures can't go to the session from its thread. Send them in the session, or to ${chatCompanion.name}.`);
-          return false;
-        }
-        await client.call('companions.relay', { id: chatCompanion.id, sessionId: out.sessionId, text: out.text });
+      // Pictures go with your words either way: to the session as your prompt's, or to the companion's chat.
+      if (call.kind === 'relay') {
+        await client.call('companions.relay', call.params);
         return;
       }
-      return await send(out.prompt, attachments, false, false, undefined, true);
+      return await send(call.prompt, call.attachments, false, false, undefined, true);
     } catch (error) {
       setActionError((error as Error).message);
       return false;
@@ -2510,6 +2506,13 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   };
   const sendThread = useStableCallback((text: string, attachments: ImageAttachment[]) => sendThreadTo(threadTarget, text, attachments));
   const sendThreadOther = useStableCallback((text: string, attachments: ImageAttachment[]) => sendThreadTo(threadTarget === 'session' ? 'companion' : 'session', text, attachments));
+  // Reply on the session's final message: the box sends to the session, with a quote of it (board 16).
+  const replyToSession = useStableCallback((message: string) => {
+    if (!threadJob || !chatCompanion) return;
+    const { target, quote } = sessionReply(message);
+    setThreadTarget(chatCompanion.id, target);
+    useDrafts.getState().requestQuote(`${sessionId}:thread:${threadJob}`, quote);
+  });
   const threadFrom = useMemo(() => (threadJob && jobs ? startedFrom(allRenderItems, jobs.starts, threadJob) : null), [threadJob, jobs, allRenderItems]);
   // See: the thread closes and the overview scrolls to the message the job started from, with a flash.
   const seeStart = useStableCallback((key: string) => {
@@ -2565,7 +2568,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         onSee={seeStart}
         onClose={() => openThread(null)}
       >
-        <JobSessionThread key={openThreadJob.id} job={openThreadJob.id} status={openThreadJob.status} relays={relays} />
+        <JobSessionThread key={openThreadJob.id} job={openThreadJob.id} status={openThreadJob.status} relays={relays} onReply={replyToSession} />
         <JobAnsweredLines job={openThreadJob.id} pending={jobAskId(threadAsk)} />
       </ThreadPane>
     </CompanionOverviewContext.Provider>
@@ -2913,7 +2916,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                     >
                       {autoPick && row.index === firstAnswer && <AutoPickLine sessionId={sessionId} pick={autoPick} />}
                       {chatValue ? (
-                        <CompanionItemFrame item={renderItems[row.index]!} replyable={replyable.has(row.key as string)} toolbar={replyable.get(row.key as string)?.toolbar ?? false} update={replyable.get(row.key as string)?.update ?? null} text={replyable.get(row.key as string)?.text ?? ''}>
+                        <CompanionItemFrame item={renderItems[row.index]!} replyable={replyable.has(row.key as string)} toolbar={replyable.get(row.key as string)?.toolbar ?? false} text={replyable.get(row.key as string)?.text ?? ''}>
                           <TranscriptItem
                             item={renderItems[row.index]!}
                             cwd={cwd}

@@ -59,14 +59,14 @@ export function PhoneQuote({ to, companion, onJump, className = '' }: { to: Repl
 }
 
 /** The strip over the message box while you reply: who and which job, the excerpt, where it goes, and ×. */
-export function PhoneReplyStrip({ draft, companion, onRoute, onCancel }: { draft: PhoneReplyDraft; companion: BoxCompanion; onRoute: ((route: PhoneReplyDraft['route']) => void) | null; onCancel: () => void }) {
+export function PhoneReplyStrip({ draft, companion, onCancel }: { draft: PhoneReplyDraft; companion: BoxCompanion; onCancel: () => void }) {
   const color = useBarColor(companion);
   const dark = useDark();
   const who = draft.to.who === 'you' ? 'Replying to you' : `Replying to ${companion.name}`;
   // About a whole job, from its card: "↩ Reply about" with the job's lane square and title.
   if (isPhoneJobReply(draft)) {
     return (
-      <div className="mb-1 flex min-w-0 items-center gap-1.5 rounded-lg bg-text/6 py-1 pr-1 pl-2 text-meta" data-reply-strip="job" data-reply-strip-job={draft.to.job!.sessionId} data-reply-route={draft.route}>
+      <div className="mb-1 flex min-w-0 items-center gap-1.5 rounded-lg bg-text/6 py-1 pr-1 pl-2 text-meta" data-reply-strip="job" data-reply-strip-job={draft.to.job!.sessionId}>
         <CornerUpLeft className="size-3 shrink-0 text-muted" aria-hidden />
         <span className="shrink-0 text-muted">Reply about</span>
         <span aria-hidden className="size-2 shrink-0 rounded-[2px]" style={{ background: laneColor(draft.lane ?? 0, dark) }} data-reply-strip-lane />
@@ -80,7 +80,7 @@ export function PhoneReplyStrip({ draft, companion, onRoute, onCancel }: { draft
     );
   }
   return (
-    <div className="mb-1 flex min-w-0 gap-2 rounded-lg bg-text/6 py-1.5 pr-1 pl-1.5" data-reply-strip={draft.to.key} data-reply-route={draft.route}>
+    <div className="mb-1 flex min-w-0 gap-2 rounded-lg bg-text/6 py-1.5 pr-1 pl-1.5" data-reply-strip={draft.to.key}>
       <span aria-hidden className="w-[3px] shrink-0 self-stretch rounded-full" style={{ background: color }} />
       <div className="min-w-0 flex-1">
         <p className="flex min-w-0 items-center gap-1.5 text-meta">
@@ -88,23 +88,6 @@ export function PhoneReplyStrip({ draft, companion, onRoute, onCancel }: { draft
           {draft.to.job && <JobLabel title={draft.to.job.title} />}
         </p>
         {draft.to.excerpt && <p className="truncate text-meta text-muted">{draft.to.excerpt}</p>}
-        {draft.update && draft.to.job && onRoute && (
-          <div role="radiogroup" aria-label="Send the reply" className="mt-1.5 inline-flex rounded-md bg-card p-0.5">
-            {(['companion', 'session'] as const).map((route) => (
-              <button
-                key={route}
-                type="button"
-                role="radio"
-                aria-checked={draft.route === route}
-                onClick={() => onRoute(route)}
-                className={`min-h-8 rounded px-2.5 text-ui pointer-fine:min-h-6 ${draft.route === route ? 'bg-selected font-medium text-text' : 'text-muted'}`}
-                data-reply-route-option={route}
-              >
-                {route === 'companion' ? `To ${companion.name}` : 'To the session'}
-              </button>
-            ))}
-          </div>
-        )}
       </div>
       <button type="button" onClick={onCancel} aria-label="Cancel reply" className="flex size-8 shrink-0 items-center justify-center self-start rounded-md text-muted hover:bg-border/50 hover:text-text" data-reply-cancel>
         <X className="size-4" aria-hidden />

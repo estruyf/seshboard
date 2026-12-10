@@ -1,3 +1,4 @@
+import { writeCompanionReply } from '@seshboard/protocol';
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -938,6 +939,29 @@ describe('Companions: a job’s thread talks to the session (board 16)', () => {
     expect(next.startsWith('What now?\n\n<system-reminder>')).toBe(true);
     expect(next).toContain('Skip the docs.');
     expect(companions.withRelayNote('own-1', 'And then?')).toBe('And then?');
+  });
+});
+
+describe('Companions: where a job started (board 16)', () => {
+  it('keeps the message of yours that began the turn it started in, across a restart', async () => {
+    const { companions, store } = setup();
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    const reply = writeCompanionReply({ to: { key: null, who: 'you', job: null, excerpt: '' }, text: 'Fix the login redirect, write the docs\nand more' });
+    companions.noteTurnStart('own-1', 'msg-1', reply);
+    await companions.run(id, 'own-1', 'start_session', { title: 'Fix', prompt: 'Go.' });
+    expect(companions.infos()[0]!.started[0]!.startedFrom).toEqual({ key: 'msg-1', excerpt: 'Fix the login redirect, write the docs' });
+    const again = new CompanionStore((store as unknown as { db: import('node:sqlite').DatabaseSync }).db);
+    expect(again.sessionsOf(id).find((s) => s.kind !== 'own')?.startedFrom).toEqual({ key: 'msg-1', excerpt: 'Fix the login redirect, write the docs' });
+  });
+
+  it('has none when a session’s report began the turn, and for another session’s messages', async () => {
+    const { companions } = setup();
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    companions.noteTurnStart('own-1', 'msg-1', 'Start it');
+    companions.noteTurnStart('own-1', null, '');
+    companions.noteTurnStart('worker-x', 'msg-2', 'Not a companion');
+    await companions.run(id, 'own-1', 'start_session', { title: 'Fix', prompt: 'Go.' });
+    expect(companions.infos()[0]!.started[0]!.startedFrom).toBeNull();
   });
 });
 

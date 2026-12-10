@@ -1,8 +1,7 @@
-import { jobStatusWord, parseAgentMessage, parseCompanionReply, parseSessionUpdate, toolStepLabel, type CatchUp, type CompanionRelay, type JobFilterState } from '@seshboard/protocol/client';
+import { jobStatusWord, liveLine, liveStepOf, type ImageAttachment, parseAgentMessage, parseCompanionReply, parseSessionUpdate, type CatchUp, type CompanionRelay, type JobFilterState, type LiveStep } from '@seshboard/protocol/client';
 import type { DisplayItem, RenderItem } from '../transcript/displayItems.ts';
-import type { StreamingBlock } from '../../state/streamingStore.ts';
+import type { ReplySend } from './companionReplyState.ts';
 import type { RowStatus } from '../../state/sidebarRows.ts';
-import { usingLabel } from '../transcript/workingLabel.ts';
 
 /*
  * A job's thread is the session itself (#424, board 16): its own transcript in a compact form, the last turn or two
@@ -38,10 +37,11 @@ export interface LiveRow {
 }
 
 /**
- * The live "now" row: what the session does while it works, from the same source as the session's own working line
- * (the call it is in, else what it streams). Null unless it runs: waiting for you shows its card instead.
+ * The live "now" row: what the session does while it works (`liveLine`, the same words as its card), from the call its
+ * host says it is in (`step`), else the call its transcript left open. Null unless it runs: waiting for you shows its
+ * card instead.
  */
-export function liveRow(input: { status: RowStatus | undefined; items: readonly DisplayItem[]; block: StreamingBlock | undefined; cwd: string | null }): LiveRow | null {
+export function liveRow(input: { status: RowStatus | undefined; items: readonly DisplayItem[]; step: LiveStep | null | undefined }): LiveRow | null {
   if (input.status !== 'running') return null;
   let since: number | null = null;
   let open: Extract<DisplayItem, { kind: 'tool' }> | null = null;
@@ -53,7 +53,7 @@ export function liveRow(input: { status: RowStatus | undefined; items: readonly 
       break;
     }
   }
-  const text = open ? `${toolStepLabel(open.name, open.input, input.cwd).present}…` : liveLine(input.block);
+  const text = `${liveLine({ step: input.step ?? (open ? liveStepOf(open.name, open.input) : null) })}…`;
   return { text, since };
 }
 
@@ -113,14 +113,9 @@ export function withThreadTarget(askCompanion: readonly string[], companionId: s
 /** A job's state in words on its card, its thread's header, its echo and its chip: a finished job you haven't read is In review. */
 export function jobCardWord(job: { state: JobFilterState; followUp?: boolean; status?: string | null }): string {
   if (job.state === 'review' && !(job.followUp && job.status !== 'unread')) return 'In review';
+  // Board 16: a job at work says Running, as its panel group does (In background says more, so it stays).
+  if (job.state === 'running' && job.status !== 'background') return 'Running';
   return jobStatusWord({ state: job.state, followUp: job.followUp ?? false, status: job.status ?? null });
-}
-
-/** What a session's working line says now, from what it streams (the session view's own working line, `workingLabel`). */
-export function liveLine(block: StreamingBlock | undefined): string {
-  if (block?.kind === 'tool') return `${usingLabel(block.text)}…`;
-  if (block?.kind === 'thinking') return 'Thinking…';
-  return 'Working…';
 }
 
 /** The tests of the turn, as the card adds them: "2 tests failing", "Tests pass", or nothing. */
@@ -133,12 +128,12 @@ function testsLine(card: Pick<CatchUp, 'signals'> | null): string | null {
 
 /**
  * A job card's line (board 16), from the session itself and never from the companion's write-up: while it runs, its
- * live line; once its turn ends, the first line of its own end-of-turn summary (`CatchUp.did`), or what it needs when it
+ * live line (`liveLine`); once its turn ends, the first line of its own end-of-turn summary (`CatchUp.did`), or what it needs when it
  * waits for you, with its tests. `fallback` (its note, or what it was asked) when it has no summary yet.
  */
 export function jobCardLine(input: { state: JobFilterState; status: RowStatus | undefined; live: string | null; card: Pick<CatchUp, 'state' | 'did' | 'need' | 'signals'> | null; fallback: string | null }): string {
   const { card } = input;
-  if (input.state === 'running') return input.live ?? 'Working…';
+  if (input.state === 'running') return input.live ?? 'Working';
   const did = card?.did.map((l) => l.trim()).find(Boolean) ?? null;
   if (input.status === 'error' || card?.state === 'error') return did ? `Failed · ${did}` : 'It stopped with an error';
   if (input.state === 'needs-you' || card?.state === 'waiting') {
@@ -156,4 +151,35 @@ export function jobCardLine(input: { state: JobFilterState; status: RowStatus | 
  */
 export function threadReadSummary<S extends { unread: boolean; updatedAt: number }>(view: { loaded: boolean; atEnd: boolean; summary: S | null }): { unread: boolean; updatedAt: number } | null {
   return view.loaded && view.atEnd && view.summary ? { unread: view.summary.unread, updatedAt: view.summary.updatedAt } : null;
+}
+
+/**
+ * What sending from a job's thread calls (board 16): `companions.relay` with your words and pictures to the session (your
+ * prompt there, kept for the companion), or the companion's own chat with the prompt about the job and the pictures.
+ */
+export function threadCall(companionId: string, out: ReplySend, attachments: readonly ImageAttachment[]): { kind: 'relay'; params: { id: string; sessionId: string; text: string; attachments: ImageAttachment[] } } | { kind: 'companion'; prompt: string; attachments: ImageAttachment[] } {
+  if (out.kind === 'session') return { kind: 'relay', params: { id: companionId, sessionId: out.sessionId, text: out.text, attachments: [...attachments] } };
+  return { kind: 'companion', prompt: out.prompt, attachments: [...attachments] };
+}
+
+/** The longest quote Reply puts in the thread's box, before "…". */
+export const REPLY_QUOTE_MAX = 200;
+
+/**
+ * Reply on the session's final message in its thread (board 16): the box sends to the session, with that message's
+ * first line quoted at its end (the composer's Quote in reply). This is how you answer a summary now.
+ */
+export function sessionReply(message: string): { target: 'session'; quote: string } {
+  const line = message.split('\n').map((l) => l.trim()).find(Boolean) ?? '';
+  return { target: 'session', quote: line.length > REPLY_QUOTE_MAX ? `${line.slice(0, REPLY_QUOTE_MAX - 1).trimEnd()}…` : line };
+}
+
+/** The key of the session's final message in the thread (the last of its agent's own text), or null. */
+export function finalMessageKey(items: readonly RenderItem[]): string | null {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i]!;
+    if (item.kind === 'text' && !item.subagent) return item.key;
+    if (startsTurn(item)) return null;
+  }
+  return null;
 }

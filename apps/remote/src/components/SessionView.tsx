@@ -16,7 +16,7 @@ import type { Client } from './Connected.tsx';
 import { ItemView, type ReplyChat } from './MessageView.tsx';
 import { PhoneJobRow, PhoneJobsSheet } from './CompanionJobFilter.tsx';
 import { PhoneQuote, PhoneRelayRow, PhoneReplyStrip, SwipeToReply } from './CompanionReplyParts.tsx';
-import { phoneAnswerQuotes, phoneItemFacts, phoneJobs, phoneJobReplyDraft, phoneJobsMentioned, phoneJobStarts, phoneJobTags, phoneOverview, phoneReplySend, phoneReplyTarget, phoneSeenAfter, phoneBaselineSeen, phoneThreadMessage, phoneThreadSend, phoneSinceYouLooked, type PhoneReplyDraft, type PhoneThreadTarget } from '../lib/companionReplies.ts';
+import { phoneAnswerQuotes, phoneItemFacts, phoneJobs, phoneJobReplyDraft, phoneJobsMentioned, phoneCardLine, phoneKeyOf, phoneJobStarts, phoneJobTags, phoneOverview, phoneReplySend, phoneReplyTarget, phoneSeenAfter, phoneBaselineSeen, phoneThreadMessage, phoneThreadSend, phoneSinceYouLooked, type PhoneReplyDraft, type PhoneThreadTarget } from '../lib/companionReplies.ts';
 import { PhoneAboutChips, PhoneJobCard, PhoneJobEcho, PhoneSendTo, PhoneSinceYouLooked, PhoneThreadHeader } from './CompanionOverview.tsx';
 import { replyExcerpt } from '@seshboard/protocol/remote-client';
 import { ReadSheet } from './ReadSheet.tsx';
@@ -58,6 +58,8 @@ import { TriggerOrigin } from './TriggerOrigin.tsx';
 const PAGE = 50;
 /** The job each companion's chat shows, by its list key: kept while the app runs, not across a restart. */
 const JOB_FILTERS = new Map<string, string>();
+/** By a companion's chat: the message to go to once it opens (a job's "Started by" line, board 16), by its uuid. */
+const START_JUMPS = new Map<string, string>();
 
 /** What goes in the message box: Ask Claude to fix… replaces what is there, Quote in message adds to it. */
 type Fill = { text: string; id: number; quote?: boolean };
@@ -317,7 +319,9 @@ export function SessionView({
     const lanes = new Map((ownCompanion.startedSessions ?? []).flatMap((s) => (typeof s.lane === 'number' ? [[s.id, s.lane] as const] : [])));
     // When each started, so the chips keep their order while the jobs work (`compareJobStart`).
     const startedAt = new Map((ownCompanion.startedSessions ?? []).map((s) => [s.id, s.startedAt] as const));
-    const jobs = phoneJobs(ownCompanion.started, sessions.sessions, lanes, startedAt);
+    // Each job's pull request, for the chip on its card (board 16).
+    const prs = new Map((ownCompanion.startedSessions ?? []).flatMap((s) => (s.pr ? [[s.id, s.pr] as const] : [])));
+    const jobs = phoneJobs(ownCompanion.started, sessions.sessions, lanes, startedAt, prs);
     const starts = phoneJobStarts(items, tags);
     // When each job's newest message came, for "Since you looked" and what counts as seen.
     const times = new Map(messages.map((m) => [m.uuid, m.timestamp]));
@@ -411,15 +415,23 @@ export function SessionView({
     }
   };
   const jobThread = Boolean(starter) && !session?.readOnly;
+  // The message this job started from, for its "Started by" line (board 16); null for an older job.
+  const startedFrom = starter ? ((starter.startedSessions ?? []).find((s) => s.id === sessionId)?.startedFrom ?? null) : null;
+  // Opened from a job's "Started by" line: the message to go to, once.
+  const [startJump] = useState(() => {
+    const key = START_JUMPS.get(sessionId) ?? null;
+    START_JUMPS.delete(sessionId);
+    return key;
+  });
   const [replyFocus, setReplyFocus] = useState(0);
   /** Starts a reply to an item (a swipe, or Reply under it): the strip over the box, and the box takes focus. */
-  const startReply = (key: string, route: PhoneReplyDraft['route'] = 'companion') => {
+  const startReply = (key: string) => {
     if (!chat) return;
     const item = chat.items.find((i) => i.key === key);
     const job = chat.tags.get(key) ?? null;
     const target = item ? phoneReplyTarget(item, job ? { sessionId: job, title: chat.titles.get(job) ?? 'A session' } : null) : null;
     if (!target) return;
-    setReplyDraft({ ...target, route: target.update && target.to.job ? route : 'companion' });
+    setReplyDraft(target);
     setReplyFocus((n) => n + 1);
   };
   const replyChat: ReplyChat | null =
@@ -667,7 +679,21 @@ export function SessionView({
           {session?.agentLinks?.length && onOpenSession ? <AgentLinksBar links={session.agentLinks} canOpen={(id) => listed.has(id)} onOpen={onOpenSession} /> : null}
           {ownCompanion && activity && <CompanionActivityBar line={ownCompanion.suggestions?.length ? `${activity.line} · ${ownCompanion.suggestions.length} ${ownCompanion.suggestions.length === 1 ? 'suggestion' : 'suggestions'}` : activity.line} waiting={activity.ownAsks || activity.needs.some((r) => r.state === 'waiting')} onOpen={() => setCompanionSheet('activity')} />}
           {suggestionCards && companionSheet !== 'activity' && <div className="border-b border-border bg-sidebar px-3 py-2 sm:px-6"><div className="mx-auto w-full max-w-3xl">{suggestionCards}</div></div>}
-          {starter && <StartedByCompanion name={starter.name} onOpen={starter.sessionId && onOpenSession ? () => onOpenSession(starter.sessionId!) : null} />}
+          {starter && (
+            <StartedByCompanion
+              name={starter.name}
+              from={startedFrom}
+              onOpen={
+                starter.sessionId && onOpenSession
+                  ? () => {
+                      // Its chat opens at the message the job started from.
+                      if (startedFrom) START_JUMPS.set(starter.sessionId!, startedFrom.key);
+                      onOpenSession(starter.sessionId!);
+                    }
+                  : null
+              }
+            />
+          )}
           <Transcript
             messages={messages}
             chat={replyChat}
@@ -684,6 +710,7 @@ export function SessionView({
             asks={companionAsks}
             companions={companionList}
             onOpenSession={onOpenSession ?? null}
+            startJump={startJump}
             header={card && <CatchUpCard card={card} prompt={asked} now={now} wide={wide} committed={committed === card.turnId} onChanges={() => (panelFits ? showPanel(true) : setSheet('changes'))} onCommit={() => (panelFits ? showPanel(true) : setSheet('commit'))} canCommit={Boolean(client) && files > 0} />}
           />
           {error && (
@@ -757,7 +784,7 @@ export function SessionView({
               focus={replyFocus}
               top={
                 replyDraft && ownCompanion ? (
-                  <PhoneReplyStrip draft={replyDraft} companion={ownCompanion} onRoute={features.includes(REMOTE_FEATURE_COMPANION_RELAY) ? (route) => setReplyDraft({ ...replyDraft, route }) : null} onCancel={() => setReplyDraft(null)} />
+                  <PhoneReplyStrip draft={replyDraft} companion={ownCompanion} onCancel={() => setReplyDraft(null)} />
                 ) : null
               }
               onCancelTop={replyDraft ? () => setReplyDraft(null) : undefined}
@@ -785,13 +812,9 @@ export function SessionView({
                     return;
                   }
                 }
-                // A reply in a companion's chat: to the companion with its quote, or straight to the session.
+                // A reply in a companion's chat: to the companion, with its quote.
                 if (replyDraft && ownCompanion) {
-                  const out = phoneReplySend(replyDraft, text);
-                  if (out.kind === 'session') {
-                    if (images.length || files.length) throw new Error("Attachments can't go straight to a session from here.");
-                    await client!.call('companion.relay', { id: ownCompanion.id, sessionId: out.sessionId, text: out.text, quote: out.quote });
-                  } else await send(out.prompt, images, files, mode);
+                  await send(phoneReplySend(replyDraft, text).prompt, images, files, mode);
                   setReplyDraft(null);
                   return;
                 }
@@ -900,8 +923,11 @@ function Transcript({
   asks,
   companions,
   onOpenSession,
+  startJump = null,
   chat = null,
 }: {
+  /** The message (its uuid) to go to once it is loaded: a job's "Started by" line opened this chat (board 16). */
+  startJump?: string | null;
   /** A companion's own chat: its jobs, quotes, filter and replies (#424, board 10). */
   chat?: ReplyChat | null;
   messages: RemoteMessage[];
@@ -989,6 +1015,15 @@ function Transcript({
     jumping.current = key;
     tryJump();
   };
+  // Opened from a job's "Started by" line: to the message it started from, once it is loaded.
+  const startJumped = useRef(false);
+  useEffect(() => {
+    if (!startJump || startJumped.current || !items.length) return;
+    const key = phoneKeyOf(items, startJump);
+    if (!key) return;
+    startJumped.current = true;
+    jump(key);
+  }, [startJump, items]);
   const lastKey = items.at(-1)?.key;
   const companionOf = (sessionId: string) => companions.find((c) => c.sessionId === sessionId) ?? null;
   const openChat = (c: ListedCompanion | null) => (c?.sessionId && onOpenSession ? () => onOpenSession(c.sessionId!) : null);
@@ -1087,7 +1122,7 @@ function Transcript({
                     const job = jobById.get(entry.job);
                     if (!job || !chat) return null;
                     return entry.kind === 'job-card' ? (
-                      <PhoneJobCard key={entry.key} job={job} count={entry.count} line={entry.latest} lastAt={entry.lastAt} fresh={entry.fresh} onOpen={() => chat.onFilter(entry.job)} onReply={chat.onJobReply ? () => chat.onJobReply!(entry.job) : undefined} />
+                      <PhoneJobCard key={entry.key} job={job} count={entry.count} line={phoneCardLine(job, entry.latest)} lastAt={entry.lastAt} fresh={entry.fresh} onOpen={() => chat.onFilter(entry.job)} onReply={chat.onJobReply ? () => chat.onJobReply!(entry.job) : undefined} />
                     ) : (
                       <PhoneJobEcho key={entry.key} job={job} line={entry.line} at={entry.at} onOpen={() => chat.onFilter(entry.job)} />
                     );

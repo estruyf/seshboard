@@ -1,6 +1,6 @@
 import { enteredGroup, parseAgentMessage, parseCompanionReply, parseSessionUpdate, writeCompanionReply, type GroupEntries, type CompanionRelay, type CompanionReply, type ReplyJob, type ReplyTarget } from '@seshboard/protocol/client';
 import type { CompanionRelayItem, DisplayItem, RenderItem } from '../transcript/displayItems.ts';
-import type { JobFilterItem, JobFilterState } from '@seshboard/protocol/client';
+import type { JobFilterItem, JobFilterState, JobPr } from '@seshboard/protocol/client';
 import type { RowStatus } from '../../state/sidebarRows.ts';
 import type { FollowUp, JobReview } from '../../state/jobReview.ts';
 
@@ -9,14 +9,12 @@ import type { FollowUp, JobReview } from '../../state/jobReview.ts';
  * the jobs the filter lists, and where a quote jumps to. Pure, so tests import it.
  */
 
-/** Where a reply goes: to the companion (with its quote), or straight to the session a session update is about. */
+/** Where a message goes: to the companion (with its quote), or straight to a job's session (from its thread, board 16). */
 export type ReplyRoute = 'companion' | 'session';
 
 /** A reply being written: what it quotes, and where it goes. */
 export interface ReplyDraft {
   to: ReplyTarget;
-  /** It quotes a session update, so it may go straight to that session. */
-  update: boolean;
   route: ReplyRoute;
   /** A reply about a job from the overview (its card's Reply): the job's lane colour, for the chip's square. */
   lane?: number;
@@ -26,7 +24,7 @@ export interface ReplyDraft {
 
 /** A message from a job's thread (board 16): it quotes nothing, and goes where the thread's switch says. */
 export function threadDraft(job: ReplyJob, route: ReplyRoute): ReplyDraft {
-  return { to: { key: null, who: 'you', job, excerpt: '' }, update: false, route, thread: true };
+  return { to: { key: null, who: 'you', job, excerpt: '' }, route, thread: true };
 }
 
 /**
@@ -34,7 +32,7 @@ export function threadDraft(job: ReplyJob, route: ReplyRoute): ReplyDraft {
  * companion tagged with the job (as from its thread), and shows in the overview too.
  */
 export function jobReplyDraft(job: ReplyJob, lane: number): ReplyDraft {
-  return { to: { key: null, who: 'you', job, excerpt: '' }, update: false, route: 'companion', lane };
+  return { to: { key: null, who: 'you', job, excerpt: '' }, route: 'companion', lane };
 }
 
 /** A draft about a whole job (from its card), not a reply to one message. */
@@ -43,24 +41,18 @@ export const isJobReply = (draft: ReplyDraft): boolean => draft.to.key === null 
 /** A relay as the chat shows it (`withTimed` merges it in by time). */
 export const relayItem = (relay: CompanionRelay): CompanionRelayItem => ({ kind: 'companion-relay', key: `companion-relay:${relay.id}`, at: relay.at, relay });
 
-const UPDATE_WORDS = { finished: 'finished its turn', failed: 'failed', waiting: 'waits for you' } as const;
-
 /**
- * What replying to an item quotes, or null for an item you can't reply to (a tool run, a note, a subagent's text).
- * `job` is the item's job (`jobTags`), with its title.
+ * What replying to an item quotes, or null for an item you can't reply to (a tool run, a note, a subagent's text, a
+ * session update: a job's thread shows its session, and you answer the session there, board 16). `job` is the item's
+ * job (`jobTags`), with its title.
  */
-export function replyTargetOf(item: RenderItem, job: ReplyJob | null): { to: ReplyTarget; update: boolean } | null {
-  if (item.kind === 'text') return item.subagent ? null : { to: { key: item.key, who: 'companion', job, excerpt: item.text }, update: false };
-  if (item.kind !== 'user' || item.subagent || item.peer) return null;
-  const update = parseSessionUpdate(item.text);
-  if (update) {
-    const excerpt = `${update.title} ${UPDATE_WORDS[update.end]}. ${update.lines.join(' ')}`;
-    return { to: { key: item.key, who: 'companion', job: job ?? { sessionId: update.sessionId, title: update.title }, excerpt }, update: true };
-  }
+export function replyTargetOf(item: RenderItem, job: ReplyJob | null): { to: ReplyTarget } | null {
+  if (item.kind === 'text') return item.subagent ? null : { to: { key: item.key, who: 'companion', job, excerpt: item.text } };
+  if (item.kind !== 'user' || item.subagent || item.peer || parseSessionUpdate(item.text)) return null;
   const message = parseAgentMessage(item.text);
-  if (message) return { to: { key: item.key, who: 'companion', job, excerpt: message.text }, update: false };
+  if (message) return { to: { key: item.key, who: 'companion', job, excerpt: message.text } };
   const reply = parseCompanionReply(item.text);
-  return { to: { key: item.key, who: 'you', job, excerpt: reply ? reply.text : item.text }, update: false };
+  return { to: { key: item.key, who: 'you', job, excerpt: reply ? reply.text : item.text } };
 }
 
 /** A reply as the strip says it: "Replying to Nova" or "Replying to you", and the message box's placeholder. */
@@ -70,7 +62,7 @@ export function replyStrip(draft: ReplyDraft, companionName: string): { who: str
   return { who, placeholder: draft.to.job ? `Reply about ${draft.to.job.title}` : null };
 }
 
-/** What sending a reply does: a prompt to the companion with its quote, or your words straight to the session. */
+/** What sending does: a prompt to the companion (with its quote), or your words straight to a job's session (its thread). */
 export type ReplySend = { kind: 'companion'; prompt: string } | { kind: 'session'; sessionId: string; text: string; quote: { key: string; excerpt: string } | null };
 
 export function replySend(draft: ReplyDraft, text: string): ReplySend {
@@ -79,7 +71,6 @@ export function replySend(draft: ReplyDraft, text: string): ReplySend {
   if (draft.thread && draft.to.job) return draft.route === 'session' ? { kind: 'session', sessionId: draft.to.job.sessionId, text: text.trim(), quote: null } : { kind: 'companion', prompt: threadMessage(text, draft.to.job) };
   // About a whole job, from the overview: job-tagged like a thread message, and posted in the overview too.
   if (isJobReply(draft)) return { kind: 'companion', prompt: threadMessage(text, draft.to.job!, true) };
-  if (draft.route === 'session' && draft.update && draft.to.job && draft.to.key !== null) return { kind: 'session', sessionId: draft.to.job.sessionId, text: text.trim(), quote: { key: draft.to.key, excerpt: draft.to.excerpt } };
   return { kind: 'companion', prompt: writeCompanionReply({ to: draft.to, text }) };
 }
 
@@ -152,6 +143,8 @@ export interface ChatJob extends JobFilterItem {
   lane: number;
   /** What it still has pending once read (`followUpOf`): the card says it, with a button for it. */
   pending: FollowUp | null;
+  /** Its session's pull request (board 16): the chip on its card. */
+  pr: JobPr | null;
 }
 
 /**
@@ -167,7 +160,7 @@ export const jobStateOf = (status: RowStatus | undefined, review: JobReview = nu
  * the panel, `jobGroupEntries`).
  */
 export function chatJobs(
-  started: ReadonlyArray<{ sessionId: string; title: string; projectRoot: string; startedAt: number; lane?: number }>,
+  started: ReadonlyArray<{ sessionId: string; title: string; projectRoot: string; startedAt: number; lane?: number; pr?: JobPr | null }>,
   statusOf: (sessionId: string) => RowStatus | undefined,
   atOf: (sessionId: string) => number | null,
   nameOf: (root: string) => string,
@@ -181,9 +174,12 @@ export function chatJobs(
     const at = atOf(s.sessionId) ?? s.startedAt;
     // When it entered its state, pinned (`enteredGroup`): the chips keep the panel's order while the jobs change.
     const since = entries ? enteredGroup(entries, s.sessionId, state, at) : undefined;
-    return { id: s.sessionId, title: s.title, project: nameOf(s.projectRoot), root: s.projectRoot, status, state, at, startedAt: s.startedAt, ...(since !== undefined ? { since } : {}), lane: s.lane ?? 0, followUp: review?.review === 'follow-up', pending: review?.followUp ?? null };
+    return { id: s.sessionId, title: s.title, project: nameOf(s.projectRoot), root: s.projectRoot, status, state, at, startedAt: s.startedAt, ...(since !== undefined ? { since } : {}), lane: s.lane ?? 0, followUp: review?.review === 'follow-up', pending: review?.followUp ?? null, pr: s.pr ?? null };
   });
 }
+
+/** The PR chip's tone by its state: an open pull request is a link, a merged one done (green), a closed one quiet. */
+export const PR_TONE = { open: 'link', merged: 'ok', closed: 'muted' } as const satisfies Record<JobPr['state'], string>;
 
 /** A job chip's state dot, in the state colours (AGENTS.md › Status colours). */
 export const CHIP_DOT: Record<NonNullable<RowStatus> | 'none', string> = {

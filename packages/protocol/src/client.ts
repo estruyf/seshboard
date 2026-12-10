@@ -109,3 +109,5 @@ export * from './localFiles.ts';
 export * from './browserProfiles.ts';
 export type * from './sync.ts';
 export { SYNC_GROUPS, SYNC_PASSPHRASE_MIN } from './syncConstants.ts';
+export { liveLine, liveStepOf, shortPath, LIVE_COMMAND_MAX, type LiveStep } from './liveLine.ts';
+export { jobPrLabel, type JobPr } from './jobPr.ts';

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { writeCompanionReply, writeSessionUpdate, type CompanionRelay } from '@seshboard/protocol/client';
 import { groupActivity, type DisplayItem } from '../transcript/displayItems.ts';
-import { compactThread, fromThread, jobCardLine, jobCardWord, liveRow, startedFrom, startedLine, threadReadSummary, threadTargetOf, withThreadTarget } from './jobThread.ts';
+import { compactThread, finalMessageKey, sessionReply, threadCall, fromThread, jobCardLine, jobCardWord, liveRow, startedFrom, startedLine, threadReadSummary, threadTargetOf, withThreadTarget } from './jobThread.ts';
 import type { CatchUp } from '@seshboard/protocol/client';
 import { jobStateOf } from './companionReplyState.ts';
 import { jobReviewOf } from '../../state/jobReview.ts';
@@ -11,6 +11,7 @@ import { aboutJobs, jobStarts, jobTags } from './companionJobs.ts';
 import { overviewRows } from './companionChatLayout.ts';
 import { parseCompanionReply } from '@seshboard/protocol/client';
 import { replySend, threadDraft } from './companionReplyState.ts';
+import { appendQuote } from '../composer/editing.ts';
 
 const user = (key: string, text: string, at: number | null = null): DisplayItem => ({ kind: 'user', key, at, text, images: [], subagent: false });
 const text = (key: string, value = 'Done.'): DisplayItem => ({ kind: 'text', key, at: null, text: value, subagent: false });
@@ -68,21 +69,20 @@ describe('compactThread', () => {
 });
 
 describe('liveRow', () => {
-  it('says the call it is in, in the present', () => {
-    const items = [user('p1', 'Fix it', 1_000), tool('t1', 'Edit', { file_path: '/r/sso/redirect.ts' }, null)];
-    expect(liveRow({ status: 'running', items, block: undefined, cwd: '/r' })).toEqual({ text: 'Editing sso/redirect.ts…', since: 1_000 });
+  it('says the call its host is in, as the card does, with how long the turn runs', () => {
+    const items = [user('p1', 'Fix it', 1_000)];
+    expect(liveRow({ status: 'running', items, step: { tool: 'Edit', file: '/r/sso/redirect.ts' } })).toEqual({ text: 'Editing sso/redirect.ts…', since: 1_000 });
   });
 
-  it('says what it streams between calls', () => {
-    const items = [user('p1', 'Fix it', 1_000)];
-    expect(liveRow({ status: 'running', items, block: { kind: 'thinking', text: '' }, cwd: null })?.text).toBe('Thinking…');
-    expect(liveRow({ status: 'running', items, block: { kind: 'tool', text: 'Grep' }, cwd: null })?.text).toBe('Using Grep…');
-    expect(liveRow({ status: 'running', items, block: undefined, cwd: null })?.text).toBe('Working…');
+  it('falls back on the call the transcript left open, then on Working', () => {
+    const open = [user('p1', 'Fix it', 1_000), tool('t1', 'Read', { file_path: '/r/sso/state.ts' }, null)];
+    expect(liveRow({ status: 'running', items: open, step: null })?.text).toBe('Reading sso/state.ts…');
+    expect(liveRow({ status: 'running', items: [user('p1', 'Fix it', 1_000)], step: undefined })?.text).toBe('Working…');
   });
 
   it('shows nothing unless it runs', () => {
-    expect(liveRow({ status: 'needs-you', items: [], block: undefined, cwd: null })).toBeNull();
-    expect(liveRow({ status: 'unread', items: [], block: undefined, cwd: null })).toBeNull();
+    expect(liveRow({ status: 'needs-you', items: [], step: null })).toBeNull();
+    expect(liveRow({ status: 'unread', items: [], step: null })).toBeNull();
   });
 });
 
@@ -160,7 +160,7 @@ describe('a job card’s line, from its own session (board 16)', () => {
   });
 
   it('running: the session’s live line', () => {
-    expect(jobCardLine({ state: 'running', status: 'running', live: 'Using Edit…', card: card('finished', ['Old turn']), fallback: null })).toBe('Using Edit…');
+    expect(jobCardLine({ state: 'running', status: 'running', live: 'Editing sso/redirect.ts', card: card('finished', ['Old turn']), fallback: null })).toBe('Editing sso/redirect.ts');
   });
 
   it('in review: the first line of its own end-of-turn summary, with its tests', () => {
@@ -232,3 +232,34 @@ describe('seen and read are two things (board 16)', () => {
     expect(jobStateOf('running', jobReviewOf('running', true, null))).toBe('running');
   });
 });
+
+describe('pictures from the thread (board 16)', () => {
+  const job = { sessionId: 'job-a', title: 'Fix' };
+  const picture = { type: 'image' as const, name: 'shot.png', mediaType: 'image/png' as const, data: 'iVBORw0KGgo=' };
+
+  it('go with your words to the session, as your prompt there', () => {
+    const call = threadCall('nova', replySend(threadDraft(job, 'session'), 'Like this'), [picture]);
+    expect(call).toEqual({ kind: 'relay', params: { id: 'nova', sessionId: 'job-a', text: 'Like this', attachments: [picture] } });
+  });
+
+  it('go to the companion with Ask Nova instead', () => {
+    const call = threadCall('nova', replySend(threadDraft(job, 'companion'), 'Is this right?'), [picture]);
+    expect(call.kind).toBe('companion');
+    expect(call).toMatchObject({ attachments: [picture] });
+  });
+});
+
+describe('Reply on the session’s final message (board 16)', () => {
+  it('sends to the session, with that message quoted in the box', () => {
+    expect(sessionReply('Fixed the redirect.\nDetails below.')).toEqual({ target: 'session', quote: 'Fixed the redirect.' });
+    expect(appendQuote('', sessionReply('Fixed the redirect.').quote)?.insert).toBe('> Fixed the redirect.\n\n');
+    expect(sessionReply('x'.repeat(300)).quote).toHaveLength(200);
+  });
+
+  it('is on the agent’s last message of the last turn only', () => {
+    const items = [user('p1', 'Go'), text('a1', 'First'), tool('t1', 'Read', { file_path: '/r/a.ts' }), text('a2', 'Done: fixed it.')];
+    expect(finalMessageKey(items)).toBe('a2');
+    expect(finalMessageKey([...items, user('p2', 'And the docs?')])).toBeNull();
+  });
+});
+

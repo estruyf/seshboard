@@ -1,6 +1,6 @@
 import { randomUUID, type UUID } from 'node:crypto';
 import type { CanUseTool, HookCallback, ModelInfo, Options, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
-import { BROWSER_SERVER, BROWSER_TOOL_NAMES, cacheTtlOf, ORCHESTRATOR_SERVER, ORCHESTRATOR_TOOL_NAMES, SESHBOARD_TOOL_NAMES, SESSIONS_SERVER, SKIM_MARKS_PROMPT, type CacheTtl } from '@seshboard/protocol';
+import { BROWSER_SERVER, BROWSER_TOOL_NAMES, cacheTtlOf, liveStepOf, ORCHESTRATOR_SERVER, ORCHESTRATOR_TOOL_NAMES, SESHBOARD_TOOL_NAMES, SESSIONS_SERVER, SKIM_MARKS_PROMPT, type CacheTtl } from '@seshboard/protocol';
 import type {
   Effort,
   HostState,
@@ -858,7 +858,7 @@ export class SessionHost {
     this.info = {
       ...this.info,
       ...patch,
-      ...(ended ? { backgroundTasks: [], compacting: false } : {}),
+      ...(ended ? { backgroundTasks: [], compacting: false, step: undefined } : {}),
       ...(ended && this.info.workflows ? { workflows: endWorkflows(patch.workflows ?? this.info.workflows, Date.now()) } : {}),
       ...(ended || (turnStarts && !('apiRetry' in patch)) ? { apiRetry: undefined } : {}),
       // A suggestion answers the turn before: a new turn, or the end of the process, leaves nothing to answer.
@@ -1008,14 +1008,33 @@ export class SessionHost {
   }
 
   private trackToolCalls(message: SDKMessage): void {
-    if (message.type === 'result') return this.openToolCalls.clear();
+    if (message.type === 'result') {
+      this.openToolCalls.clear();
+      return this.setStep(null);
+    }
     if (message.type !== 'assistant' && message.type !== 'user') return;
     const content = (message.message as { content?: unknown }).content;
     if (!Array.isArray(content)) return;
-    for (const block of content as Array<{ type?: string; id?: unknown; tool_use_id?: unknown }>) {
-      if (block.type === 'tool_use' && typeof block.id === 'string') this.openToolCalls.add(block.id);
-      else if (block.type === 'tool_result' && typeof block.tool_use_id === 'string') this.openToolCalls.delete(block.tool_use_id);
+    // The call of its own it is in now (not a subagent's), for the live line of a companion's job (#424, board 16).
+    const own = message.parent_tool_use_id === null;
+    for (const block of content as Array<{ type?: string; id?: unknown; tool_use_id?: unknown; name?: unknown; input?: unknown }>) {
+      if (block.type === 'tool_use' && typeof block.id === 'string') {
+        this.openToolCalls.add(block.id);
+        if (own && typeof block.name === 'string') this.setStep({ id: block.id, name: block.name, input: block.input });
+      } else if (block.type === 'tool_result' && typeof block.tool_use_id === 'string') {
+        this.openToolCalls.delete(block.tool_use_id);
+        if (own && block.tool_use_id === this.stepId) this.setStep(null);
+      }
     }
+  }
+
+  /** The call whose step the host info shows (`SessionHostInfo.step`), by its id. */
+  private stepId: string | null = null;
+
+  private setStep(call: { id: string; name: string; input: unknown } | null): void {
+    if (!call && this.stepId === null && !this.info.step) return;
+    this.stepId = call?.id ?? null;
+    this.update({ step: call ? liveStepOf(call.name, call.input) : undefined });
   }
 
   private handleSystem(message: Extract<SDKMessage, { type: 'system' }>): void {

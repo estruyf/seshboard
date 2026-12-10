@@ -168,6 +168,8 @@ const OrchestratorInfoSchema = z.object({
       title: z.string().max(MAX_WORKER_TITLE),
       startedAt: z.number(),
       pr: z.object({ number: z.number().int(), url: z.string(), state: z.enum(['open', 'merged', 'closed']) }).nullable().optional(),
+      /** The message of yours it started from (its uuid in the chat, its first line): "Started by Nova from your message". */
+      startedFrom: z.object({ key: z.string(), excerpt: z.string() }).nullable().optional(),
     }),
   ),
 });
@@ -205,7 +207,18 @@ const NamedCompanionSchema = z.object({
   paused: z.boolean(),
   folder: z.string(),
   createdAt: z.number(),
-  started: z.array(z.object({ sessionId: z.string(), title: z.string(), projectRoot: z.string(), startedAt: z.number(), kind: z.enum(['worker', 'orchestrator']), lane: z.number().int().min(0).default(0) })),
+  started: z.array(
+    z.object({
+      sessionId: z.string(),
+      title: z.string(),
+      projectRoot: z.string(),
+      startedAt: z.number(),
+      kind: z.enum(['worker', 'orchestrator']),
+      lane: z.number().int().min(0).default(0),
+      /** Its pull request, as its session's (the one it opened first, else its branch's): the chip on its job card (board 16). */
+      pr: z.object({ number: z.number().int(), url: z.string(), state: z.enum(['open', 'merged', 'closed']) }).nullable().optional(),
+    }),
+  ),
   rules: z.array(CompanionRuleSchema),
   agent: z.string(),
   lookAvailable: z.boolean(),
@@ -1837,7 +1850,8 @@ export const contract = {
      * your prompt there (queued while it works), and the chat keeps a row of it. The companion gets no prompt.
      */
     // `quote`: the session update it replies to; none from a job's thread (board 16).
-    'companions.relay': { params: z.object({ id: z.string().min(1).max(100), sessionId: SessionId, text: Prompt, quote: z.object({ key: z.string().min(1).max(200), excerpt: z.string().max(2000) }).optional() }), result: z.object({ relay: CompanionRelaySchema }) },
+    // `attachments`: pictures that go with your words to the session (a job's thread, board 16).
+    'companions.relay': { params: z.object({ id: z.string().min(1).max(100), sessionId: SessionId, text: Prompt, quote: z.object({ key: z.string().min(1).max(200), excerpt: z.string().max(2000) }).optional(), attachments: z.array(ImageAttachment).max(20).default([]) }), result: z.object({ relay: CompanionRelaySchema }) },
     /** The replies sent from a companion's chat straight to its sessions, oldest first. */
     'companions.relays': { params: z.object({ sessionId: SessionId }), result: z.object({ relays: z.array(CompanionRelaySchema) }) },
     /** What you have seen of a companion's jobs (#424, board 14): by job, the time of the newest item you saw in it. */
