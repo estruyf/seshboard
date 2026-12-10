@@ -130,6 +130,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **"Merged #123" only shows while the merge keeps the session in Done.** Reopen a session that a merge moved to Done and mark it done again yourself, and its row now says Done, not Merged. It still isn't moved to Done again for the same merge.
 - **Quickest to unblock names its first group for what it holds.** It was called To review, but it also lists the sessions waiting for you. It now reads Needs you or review.
 - **Cancelled checks are no longer failing checks.** A check run cancelled by a newer push, and skipped or neutral ones, no longer give a session the failing checks loose end. A pull request whose checks were all cancelled or skipped shows no check result on the Git button, and no "checks passed" notification.
 - **A trigger or schedule whose worktree can't be made no longer counts as started.** A review trigger could show an event as started while its session never ran (for example when git couldn't make the pull request's worktree), and after a restart nothing tried again. Now the start fails with git's reason, the trigger tries again at its next check, and a schedule's run says why.

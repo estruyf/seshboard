@@ -22,12 +22,14 @@ interface Flags {
   note: string | null;
   /** The pull request whose merge moved it to Done (`mergedDone.ts`); kept after Reopen, so the merge stays handled. */
   donePr: number | null;
+  /** The `archivedAt` the merge set: "Merged #…" shows only while the session is still in Done from that moment. */
+  mergedAt: number | null;
   /** Remind me later: when it comes back, and when that reminder came due (it shows under Reminders then). */
   remindAt: number | null;
   remindedAt: number | null;
 }
 
-const NO_FLAGS: Flags = { pinned: false, archivedAt: null, restoredAt: null, viewedAt: null, hiddenAt: null, note: null, donePr: null, remindAt: null, remindedAt: null };
+const NO_FLAGS: Flags = { pinned: false, archivedAt: null, restoredAt: null, viewedAt: null, hiddenAt: null, note: null, donePr: null, mergedAt: null, remindAt: null, remindedAt: null };
 /** Writes that land right after the user looked are not "new" for them. */
 const UNREAD_SLACK_MS = 2_000;
 /**
@@ -152,13 +154,13 @@ export class SessionIndex {
           jsonl_path = excluded.jsonl_path, jsonl_mtime = excluded.jsonl_mtime,
           entrypoint = excluded.entrypoint, summary_json = excluded.summary_json`),
       remove: db.prepare('DELETE FROM sessions WHERE id = ?'),
-      flagsAll: db.prepare('SELECT id, pinned, archived_at, restored_at, viewed_at, hidden_at, note, done_pr, remind_at, reminded_at FROM session_flags'),
+      flagsAll: db.prepare('SELECT id, pinned, archived_at, restored_at, viewed_at, hidden_at, note, done_pr, merged_at, remind_at, reminded_at FROM session_flags'),
       flagsDelete: db.prepare('DELETE FROM session_flags WHERE id = ?'),
       flagsUpsert: db.prepare(`
-        INSERT INTO session_flags (id, pinned, archived_at, restored_at, viewed_at, hidden_at, note, done_pr, remind_at, reminded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO session_flags (id, pinned, archived_at, restored_at, viewed_at, hidden_at, note, done_pr, merged_at, remind_at, reminded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (id) DO UPDATE SET
           pinned = excluded.pinned, archived_at = excluded.archived_at, restored_at = excluded.restored_at, viewed_at = excluded.viewed_at,
-          hidden_at = excluded.hidden_at, note = excluded.note, done_pr = excluded.done_pr, remind_at = excluded.remind_at, reminded_at = excluded.reminded_at`),
+          hidden_at = excluded.hidden_at, note = excluded.note, done_pr = excluded.done_pr, merged_at = excluded.merged_at, remind_at = excluded.remind_at, reminded_at = excluded.reminded_at`),
     };
     this.loadFlags();
     this.loadCache();
@@ -166,8 +168,8 @@ export class SessionIndex {
 
   private loadFlags(): void {
     this.flags.clear();
-    for (const row of this.statements.flagsAll.all() as Array<{ id: string; pinned: number; archived_at: number | null; restored_at: number | null; viewed_at: number | null; hidden_at: number | null; note: string | null; done_pr: number | null; remind_at: number | null; reminded_at: number | null }>) {
-      this.flags.set(row.id, { pinned: row.pinned === 1, archivedAt: row.archived_at, restoredAt: row.restored_at, viewedAt: row.viewed_at, hiddenAt: row.hidden_at, note: row.note, donePr: row.done_pr, remindAt: row.remind_at, remindedAt: row.reminded_at });
+    for (const row of this.statements.flagsAll.all() as Array<{ id: string; pinned: number; archived_at: number | null; restored_at: number | null; viewed_at: number | null; hidden_at: number | null; note: string | null; done_pr: number | null; merged_at: number | null; remind_at: number | null; reminded_at: number | null }>) {
+      this.flags.set(row.id, { pinned: row.pinned === 1, archivedAt: row.archived_at, restoredAt: row.restored_at, viewedAt: row.viewed_at, hiddenAt: row.hidden_at, note: row.note, donePr: row.done_pr, mergedAt: row.merged_at, remindAt: row.remind_at, remindedAt: row.reminded_at });
     }
   }
 
@@ -222,11 +224,13 @@ export class SessionIndex {
   }
 
   private decorate(raw: RawSummary): SessionSummary {
-    const { hiddenAt: _hidden, ...flags } = this.flags.get(raw.id) ?? NO_FLAGS;
+    const { hiddenAt: _hidden, mergedAt, ...flags } = this.flags.get(raw.id) ?? NO_FLAGS;
     const seen = flags.viewedAt ?? this.options.baseline;
     const inApp = raw.origin === 'app' || (this.options.isContinued?.(raw.id) ?? false);
     const startedByCompanion = this.options.startedByCompanion?.(raw.id) ?? null;
-    return { ...raw, ...flags, unread: raw.updatedAt > seen + UNREAD_SLACK_MS, inApp, parentId: this.options.parentOf?.(raw.id) ?? raw.forkedFrom ?? null, startedBy: this.options.startedBy?.(raw.id) ?? null, startedByAgent: this.options.startedByAgent?.(raw.id) ?? null, startedByCompanion };
+    // donePr stays after Reopen (the merge is handled); the label needs the merge's own move to Done to still stand.
+    const mergedPr = flags.donePr !== null && flags.archivedAt !== null && flags.archivedAt === mergedAt ? flags.donePr : null;
+    return { ...raw, ...flags, mergedPr, unread: raw.updatedAt > seen + UNREAD_SLACK_MS, inApp, parentId: this.options.parentOf?.(raw.id) ?? raw.forkedFrom ?? null, startedBy: this.options.startedBy?.(raw.id) ?? null, startedByAgent: this.options.startedByAgent?.(raw.id) ?? null, startedByCompanion };
   }
 
   /** The transcript file behind a session, when known. */
@@ -275,7 +279,7 @@ export class SessionIndex {
    */
   setFlags(sessionId: string, change: { pinned?: boolean; archived?: boolean }): void {
     const current = this.flags.get(sessionId) ?? NO_FLAGS;
-    const now = Date.now();
+    const now = this.archiveStamp(sessionId, current, Date.now());
     const next: Flags = {
       ...current,
       ...(change.pinned !== undefined ? { pinned: change.pinned } : {}),
@@ -287,13 +291,23 @@ export class SessionIndex {
   }
 
   /**
+   * The time to store when archiving: a session still in Done because of its merge (no activity since) keeps its
+   * moment, so Done again, by a trigger or a pipeline run, does not drop "Merged #…". `now` otherwise.
+   */
+  private archiveStamp(sessionId: string, flags: Flags, now: number): number {
+    const updatedAt = this.entries.get(sessionId)?.summary.updatedAt ?? 0;
+    return flags.archivedAt !== null && flags.archivedAt === flags.mergedAt && flags.archivedAt >= updatedAt ? flags.archivedAt : now;
+  }
+
+  /**
    * Archives or unarchives several sessions at once (a pipeline run's tree, #179), and tells every window in one
    * change. Archiving takes the pin away, so nothing stays up under Pinned.
    */
   setArchivedMany(sessionIds: readonly string[], archived: boolean): void {
-    const now = Date.now();
+    const at = Date.now();
     for (const id of sessionIds) {
       const current = this.flags.get(id) ?? NO_FLAGS;
+      const now = this.archiveStamp(id, current, at);
       this.storeFlags(id, { ...current, ...(archived ? { pinned: false, archivedAt: now, restoredAt: null } : { archivedAt: null, restoredAt: now }) });
     }
     this.publish(this.known(sessionIds), []);
@@ -352,7 +366,7 @@ export class SessionIndex {
   /** Moves sessions whose pull request merged to Done (`mergedDone.ts` decided), in one change. */
   markMerged(moves: readonly { sessionId: string; pr: number }[], now = Date.now()): void {
     if (moves.length === 0) return;
-    for (const { sessionId, pr } of moves) this.storeFlags(sessionId, { ...(this.flags.get(sessionId) ?? NO_FLAGS), archivedAt: now, restoredAt: null, donePr: pr });
+    for (const { sessionId, pr } of moves) this.storeFlags(sessionId, { ...(this.flags.get(sessionId) ?? NO_FLAGS), archivedAt: now, restoredAt: null, donePr: pr, mergedAt: now });
     this.publish(this.known(moves.map((m) => m.sessionId)), []);
   }
 
@@ -379,7 +393,7 @@ export class SessionIndex {
 
   private storeFlags(sessionId: string, flags: Flags): void {
     this.flags.set(sessionId, flags);
-    this.statements.flagsUpsert.run(sessionId, flags.pinned ? 1 : 0, flags.archivedAt, flags.restoredAt, flags.viewedAt, flags.hiddenAt, flags.note, flags.donePr, flags.remindAt, flags.remindedAt);
+    this.statements.flagsUpsert.run(sessionId, flags.pinned ? 1 : 0, flags.archivedAt, flags.restoredAt, flags.viewedAt, flags.hiddenAt, flags.note, flags.donePr, flags.mergedAt, flags.remindAt, flags.remindedAt);
   }
 
   /** Reads one session again now, rather than when the file watcher notices (after a rename). */
