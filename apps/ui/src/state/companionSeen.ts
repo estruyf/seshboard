@@ -2,7 +2,8 @@
  * What you have seen of a companion's jobs (#424, board 14): by job, the time of the newest item you saw in it. NEW on
  * a job's card, its echo at the bottom of the overview and its "Since you looked" chip all come from it. The engine
  * keeps it (`companion_seen`), so it is the same after a restart, in every window and on the phone. Pure, so tests
- * import it; `companionSeenStore.ts` applies it.
+ * import it; `companionSeenStore.ts` applies it. Two kinds of keys are not jobs: `*` marks the first look done, and
+ * `done:<job>` is when you closed a job with Done (`jobReview.ts`).
  */
 
 export type SeenMap = Readonly<Record<string, number>>;
@@ -21,6 +22,22 @@ export interface CardView {
   job: string;
   ratio: number;
   halfSince: number | null;
+}
+
+/** Since when a card has been at least half in view, and the newest message it showed then (`JobCardRow.cardAt`). */
+export interface HalfView {
+  since: number;
+  at: number | null;
+}
+
+/**
+ * A card's half-in-view wait after a look: none while it isn't half in view; a new one when it comes into view or a new
+ * message lands on it while it is, so what came in gets its own `SEEN_DWELL_MS` and never counts as seen at once.
+ */
+export function trackHalf(prev: HalfView | undefined, half: boolean, at: number | null, now: number): HalfView | undefined {
+  if (!half) return undefined;
+  if (!prev || prev.at !== at) return { since: now, at };
+  return prev;
 }
 
 /**
@@ -60,8 +77,8 @@ export function baselineSeen(lastAt: ReadonlyMap<string, number | null>): SeenMa
 /** A job as the "Since you looked" row needs it. */
 export interface LookedJob {
   id: string;
-  /** Waiting for you, working, or done (`jobStateOf`). */
-  state: 'needs-you' | 'running' | 'done';
+  /** Waiting for you, to review, working, or done (`jobStateOf`). */
+  state: 'needs-you' | 'review' | 'running' | 'done';
   /** When its newest message came; null for none yet. */
   lastAt: number | null;
 }

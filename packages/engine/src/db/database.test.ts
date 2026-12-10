@@ -148,6 +148,25 @@ describe('cache database', () => {
     cache.close();
   });
 
+  it('upgrades a cache at v98 with the jobs companions started read, so they don’t all come back to review', () => {
+    const path = join(tempDir(), 'cache.sqlite');
+    const old = new DatabaseSync(path);
+    for (const migration of migrations.slice(0, 98)) old.exec(migration);
+    old.exec('PRAGMA user_version = 98');
+    old.exec("INSERT INTO companion_sessions (companion_id, session_id, project_root, title, kind, started_at) VALUES ('c1', 'job', '/repo', 'Job', 'worker', 1), ('c1', 'chat', '/c1', 'Nova', 'own', 1), ('c1', 'seen', '/repo', 'Seen', 'worker', 1)");
+    old.exec("INSERT INTO session_flags (id, pinned, viewed_at) VALUES ('seen', 1, 99999999999999), ('other', 0, 5)");
+    old.close();
+    const before = Date.now();
+    const cache = openCacheDatabase(path);
+    const rows = cache.db.prepare('SELECT id, pinned, viewed_at FROM session_flags ORDER BY id').all() as Array<{ id: string; pinned: number; viewed_at: number }>;
+    expect(rows.map((r) => r.id)).toEqual(['job', 'other', 'seen']);
+    expect(rows[0]!.viewed_at).toBeGreaterThanOrEqual(Math.floor(before / 1000) * 1000);
+    // A later look and the other flags stay; sessions no companion started are left alone, and so is its own chat.
+    expect(rows[1]).toEqual({ id: 'other', pinned: 0, viewed_at: 5 });
+    expect(rows[2]).toEqual({ id: 'seen', pinned: 1, viewed_at: 99999999999999 });
+    cache.close();
+  });
+
   it('supports full-text search', () => {
     const cache = openCacheDatabase(join(tempDir(), 'cache.sqlite'));
     cache.db.prepare('INSERT INTO transcript_fts (session_id, uuid, role, at, text) VALUES (?, ?, ?, ?, ?)').run('s1', 'u1', 'user', null, 'Please rewind the worktree changes');

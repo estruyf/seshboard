@@ -93,8 +93,8 @@ export interface SessionIndexOptions {
   /** The session on that device whose agent started it (`SessionSummary.startedByAgent`). */
   startedByAgent?: (sessionId: string) => string | null;
   /**
-   * The companion that started it (`SessionSummary.startedByCompanion`). Such a session is never unread: the companion
-   * hears when its turn ends and its reply is what is new for you.
+   * The companion that started it (`SessionSummary.startedByCompanion`). Such a session turns unread when its turn ends
+   * like any other (To review), but sends no notification of its own: the companion reports back.
    */
   startedByCompanion?: (sessionId: string) => string | null;
   /** Safety-net full rescan, in case file events were missed. */
@@ -226,7 +226,7 @@ export class SessionIndex {
     const seen = flags.viewedAt ?? this.options.baseline;
     const inApp = raw.origin === 'app' || (this.options.isContinued?.(raw.id) ?? false);
     const startedByCompanion = this.options.startedByCompanion?.(raw.id) ?? null;
-    return { ...raw, ...flags, unread: startedByCompanion === null && raw.updatedAt > seen + UNREAD_SLACK_MS, inApp, parentId: this.options.parentOf?.(raw.id) ?? raw.forkedFrom ?? null, startedBy: this.options.startedBy?.(raw.id) ?? null, startedByAgent: this.options.startedByAgent?.(raw.id) ?? null, startedByCompanion };
+    return { ...raw, ...flags, unread: raw.updatedAt > seen + UNREAD_SLACK_MS, inApp, parentId: this.options.parentOf?.(raw.id) ?? raw.forkedFrom ?? null, startedBy: this.options.startedBy?.(raw.id) ?? null, startedByAgent: this.options.startedByAgent?.(raw.id) ?? null, startedByCompanion };
   }
 
   /** The transcript file behind a session, when known. */

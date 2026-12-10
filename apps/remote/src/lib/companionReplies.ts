@@ -1,4 +1,4 @@
-import { parseAgentMessage, parseCompanionReply, parseSessionUpdate, writeCompanionReply, type CompanionReply, type RemoteMessage, type ReplyTarget } from '@seshboard/protocol/remote-client';
+import { matchQueuedStarts, parseAgentMessage, parseCompanionReply, queuedStartTitle, parseSessionUpdate, writeCompanionReply, type CompanionReply, type RemoteMessage, type ReplyTarget } from '@seshboard/protocol/remote-client';
 import type { JobFilterItem, JobFilterState } from '@seshboard/protocol/remote-client';
 import type { TranscriptItem } from './steps.ts';
 
@@ -28,13 +28,43 @@ function startJob(message: RemoteMessage, started: readonly string[]): string | 
   return from && !from.computer && started.includes(from.sessionId) ? from.sessionId : null;
 }
 
+/** A session the companion started, as the phone gets it: its title and start time tie a queued start to it. */
+export interface PhoneStartedSession {
+  id: string;
+  title: string;
+  startedAt: number;
+}
+
 /**
  * Each item's job by its key, by the computer's rules (`companionJobs.ts`): a session update, a reply about a job and a
- * started session's message have theirs; a start_session call the session it started; the companion's text in a turn
- * that one of those began, unless the turn touches another job; a turn your plain message began has none.
+ * started session's message have theirs; a start_session call the session it started (a queued one once it started,
+ * by its title in `sessions`); a run of message_session, read_session or wait_for_session calls on one job that job;
+ * the companion's text and runs in a turn that one of those began, unless the turn touches another job; a turn your
+ * plain message began has none.
  */
-export function phoneJobTags(items: readonly TranscriptItem[], started: readonly string[], results: ReadonlyMap<string, { text: string; isError: boolean }>): Map<string, string> {
+export function phoneJobTags(items: readonly TranscriptItem[], started: readonly string[], results: ReadonlyMap<string, { text: string; isError: boolean }>, sessions: readonly PhoneStartedSession[] = []): Map<string, string> {
   const tags = new Map<string, string>();
+  // The session each start_session step started, by its id: named in its result, or a queued one matched by title.
+  const begunBy = new Map<string, string>();
+  const queued: Array<{ id: string; title: string; at: null }> = [];
+  for (const item of items) {
+    if (item.kind !== 'run') continue;
+    for (const step of item.steps) {
+      if (step.type !== 'tool_use' || toolName(step.name) !== 'start_session') continue;
+      const result = results.get(step.id);
+      if (!result || result.isError) continue;
+      const named = started.find((id) => result.text.includes(id)) ?? /\bas session ([^\s,]+?)[.,]?(?:\s|$)/.exec(result.text)?.[1] ?? null;
+      if (named) begunBy.set(step.id, named);
+      else {
+        const title = queuedStartTitle(result.text);
+        if (title !== null) queued.push({ id: step.id, title, at: null });
+      }
+    }
+  }
+  if (queued.length) {
+    const matched = matchQueuedStarts(queued, sessions.map((s) => ({ sessionId: s.id, title: s.title, startedAt: s.startedAt })), new Set(begunBy.values()));
+    queued.forEach((call, i) => matched[i] && begunBy.set(call.id, matched[i]!));
+  }
   let i = 0;
   while (i < items.length) {
     let end = i + 1;
@@ -46,24 +76,24 @@ export function phoneJobTags(items: readonly TranscriptItem[], started: readonly
     for (let j = i; j < end; j++) {
       const item = items[j]!;
       if (item.kind !== 'run') continue;
+      const runJobs = new Set<string>();
       for (const step of item.steps) {
         if (step.type !== 'tool_use') continue;
         const name = toolName(step.name);
-        const result = results.get(step.id);
-        if (name === 'start_session' && result && !result.isError) {
-          const begun = started.find((id) => result.text.includes(id)) ?? /\bas session ([^\s,]+?)[.,]?(?:\s|$)/.exec(result.text)?.[1] ?? null;
-          if (begun) {
-            touched.add(begun);
-            if (!tags.has(item.key)) tags.set(item.key, begun);
-          }
+        const begun = begunBy.get(step.id);
+        if (begun) {
+          touched.add(begun);
+          if (!tags.has(item.key)) tags.set(item.key, begun);
         } else if (SESSION_TOOLS.has(name)) {
           const input = JSON.stringify(step.input ?? '');
           const other = started.find((id) => input.includes(id));
-          if (other) touched.add(other);
+          if (other) (touched.add(other), runJobs.add(other));
         }
       }
+      // A run that only acts on one job goes to its thread.
+      if (!tags.has(item.key) && runJobs.size === 1) tags.set(item.key, [...runJobs][0]!);
     }
-    if (first && touched.size === 1) for (let j = i + 1; j < end; j++) if (items[j]!.kind === 'text') tags.set(items[j]!.key, first);
+    if (first && touched.size === 1) for (let j = i + 1; j < end; j++) if ((items[j]!.kind === 'text' || items[j]!.kind === 'run' || items[j]!.kind === 'thinking') && !tags.has(items[j]!.key)) tags.set(items[j]!.key, first);
     i = end;
   }
   return tags;
@@ -76,7 +106,9 @@ export function phoneJobStarts(items: readonly TranscriptItem[], tags: ReadonlyM
   for (const item of items) {
     if (item.kind === 'message') turn = item.key;
     const tag = tags.get(item.key);
-    if (item.kind === 'run' && tag && turn && !starts.has(tag)) starts.set(tag, turn);
+    // Only the run that started it: a later run that messages it is in its thread, not where it began.
+    const starting = item.kind === 'run' && item.steps.some((step) => step.type === 'tool_use' && toolName(step.name) === 'start_session');
+    if (starting && tag && turn && !starts.has(tag)) starts.set(tag, turn);
   }
   return starts;
 }
@@ -101,10 +133,21 @@ export interface PhoneReplyDraft {
   to: ReplyTarget;
   update: boolean;
   route: 'companion' | 'session';
+  /** A reply about a whole job from its card: the job's lane, for the strip's square. */
+  lane?: number;
 }
+
+/** A reply about a whole job, from its card's Reply in the overview: quotes nothing, tagged with the job, posted in the overview too. */
+export function phoneJobReplyDraft(job: { sessionId: string; title: string }, lane: number): PhoneReplyDraft {
+  return { to: { key: null, who: 'you', job, excerpt: '' }, update: false, route: 'companion', lane };
+}
+
+/** A draft about a whole job (its card's Reply), not a reply to one message. */
+export const isPhoneJobReply = (draft: PhoneReplyDraft): boolean => draft.to.key === null && draft.to.job !== null;
 
 /** What sending it does: a prompt to the companion with its quote, or your words straight to the session. */
 export function phoneReplySend(draft: PhoneReplyDraft, text: string): { kind: 'companion'; prompt: string } | { kind: 'session'; sessionId: string; text: string; quote: { key: string; excerpt: string } } {
+  if (isPhoneJobReply(draft)) return { kind: 'companion', prompt: phoneThreadMessage(text, draft.to.job!, true) };
   if (draft.route === 'session' && draft.update && draft.to.job && draft.to.key !== null) return { kind: 'session', sessionId: draft.to.job.sessionId, text: text.trim(), quote: { key: draft.to.key, excerpt: draft.to.excerpt } };
   return { kind: 'companion', prompt: writeCompanionReply({ to: draft.to, text }) };
 }
@@ -133,14 +176,17 @@ export interface PhoneJob extends JobFilterItem {
 }
 
 /** Where a job stands for the filter: waiting for you (a question, an error, an answer unread), working, or done. */
-export const phoneJobState = (status: string): JobFilterState => (status === 'needs-you' || status === 'unread' || status === 'error' ? 'needs-you' : status === 'working' || status === 'background' ? 'running' : 'done');
+export const phoneJobState = (status: string): JobFilterState => (status === 'needs-you' || status === 'error' ? 'needs-you' : status === 'unread' ? 'review' : status === 'working' || status === 'background' ? 'running' : 'done');
 
-/** Every job the companion started that the phone's list has (it names them), for the filter. */
-export function phoneJobs(started: readonly string[], sessions: ReadonlyArray<{ id: string; title: string; projectName: string; status: string; updatedAt: number }>, lanes: ReadonlyMap<string, number> = new Map()): PhoneJob[] {
+/**
+ * Every job the companion started that the phone's list has (it names them), for the filter. `startedAt` is when each
+ * started (`startedSessions`); an older computer doesn't say, and its jobs keep the list's order (newest last).
+ */
+export function phoneJobs(started: readonly string[], sessions: ReadonlyArray<{ id: string; title: string; projectName: string; status: string; updatedAt: number }>, lanes: ReadonlyMap<string, number> = new Map(), startedAt: ReadonlyMap<string, number> = new Map()): PhoneJob[] {
   const byId = new Map(sessions.map((s) => [s.id, s]));
-  return started.flatMap((id) => {
+  return started.flatMap((id, index) => {
     const s = byId.get(id);
-    return s ? [{ id: s.id, title: s.title, project: s.projectName, status: s.status, state: phoneJobState(s.status), at: s.updatedAt, lane: lanes.get(id) ?? 0 }] : [];
+    return s ? [{ id: s.id, title: s.title, project: s.projectName, status: s.status, state: phoneJobState(s.status), at: s.updatedAt, startedAt: startedAt.get(id) ?? index, lane: lanes.get(id) ?? 0 }] : [];
   });
 }
 
@@ -168,12 +214,13 @@ export type PhoneOverviewRow<R> =
  * job; `starts` each job's starting message, by its key.
  */
 export function phoneOverview<R extends { key: string }>(rows: readonly R[], jobOf: (row: R) => string | null, starts: ReadonlyMap<string, string>, facts: (row: R) => PhoneRowFacts, seen: Readonly<Record<string, number>>): Array<PhoneOverviewRow<R>> {
-  const stats = new Map<string, { count: number; latest: string | null; lastAt: number | null; line: string | null; first: number }>();
+  // `newsAt`, `newsLine`: its newest message other than yours also posted in the overview, for its echo and NEW.
+  const stats = new Map<string, { count: number; latest: string | null; lastAt: number | null; line: string | null; first: number; newsAt: number | null; newsLine: string | null }>();
   const tags = rows.map(jobOf);
   rows.forEach((row, i) => {
     const job = tags[i];
     if (!job) return;
-    const s = stats.get(job) ?? { count: 0, latest: null, lastAt: null, line: null, first: i };
+    const s = stats.get(job) ?? { count: 0, latest: null, lastAt: null, line: null, first: i, newsAt: null, newsLine: null };
     stats.set(job, s);
     const f = facts(row);
     if (!f.message || row.key === starts.get(job)) return;
@@ -183,10 +230,14 @@ export function phoneOverview<R extends { key: string }>(rows: readonly R[], job
       s.lastAt = f.at;
       s.line = f.line;
     }
+    if (f.at !== null && !f.alsoPosted && (s.newsAt === null || f.at >= s.newsAt)) {
+      s.newsAt = f.at;
+      s.newsLine = f.line;
+    }
   });
   const card = (job: string): PhoneOverviewRow<R> => {
     const s = stats.get(job)!;
-    return { kind: 'job-card', key: `job-card:${job}`, job, count: s.count, latest: s.latest, lastAt: s.lastAt, fresh: s.lastAt !== null && s.lastAt > (seen[job] ?? 0) };
+    return { kind: 'job-card', key: `job-card:${job}`, job, count: s.count, latest: s.latest, lastAt: s.lastAt, fresh: s.newsAt !== null && s.newsAt > (seen[job] ?? 0) };
   };
   const index = new Map(rows.map((row, i) => [row.key, i]));
   const under = new Map<string, string[]>();
@@ -206,8 +257,8 @@ export function phoneOverview<R extends { key: string }>(rows: readonly R[], job
     for (const j of under.get(row.key) ?? []) out.push(card(j));
   });
   const echoes = [...stats]
-    .filter(([job, s]) => s.lastAt !== null && s.lastAt > (seen[job] ?? 0))
-    .map(([job, s]): PhoneOverviewRow<R> => ({ kind: 'job-echo', key: `job-echo:${job}`, job, line: s.line, at: s.lastAt! }))
+    .filter(([job, s]) => s.newsAt !== null && s.newsAt > (seen[job] ?? 0))
+    .map(([job, s]): PhoneOverviewRow<R> => ({ kind: 'job-echo', key: `job-echo:${job}`, job, line: s.newsLine, at: s.newsAt! }))
     .sort((a, b) => (a as { at: number }).at - (b as { at: number }).at);
   for (const echo of echoes) {
     const when = (echo as { at: number }).at;

@@ -1,4 +1,4 @@
-import { avatarState, BODY_LABELS, companionMention, computerSlug, isSameOrInside, type CompanionAppearance, type CompanionBody, type CompanionColor, type CompanionVoice, parseCompanionAddress, type AvatarState, type NamedCompanion, type ProjectInfo } from '@seshboard/protocol/client';
+import { avatarState, BODY_LABELS, inJobOrder, companionMention, computerSlug, isSameOrInside, type CompanionAppearance, type CompanionBody, type CompanionColor, type CompanionVoice, parseCompanionAddress, type AvatarState, type NamedCompanion, type ProjectInfo } from '@seshboard/protocol/client';
 import type { RowStatus } from './sidebarRows.ts';
 
 /*
@@ -49,7 +49,7 @@ export interface CompanionRowState {
   line: string;
   /**
    * Its own chat has a reply you haven't read (a summary after a Session update, say). The sessions it started are
-   * never unread themselves (the companion owns their attention), so this is where something new shows.
+   * in To review on their own rows once they finish; this is the companion's own news.
    */
   unread: boolean;
   /** The sessions it started that wait on you (a permission or a question), oldest start first: the row links each. */
@@ -163,8 +163,8 @@ export function companionActivity(
   statusOf: (sessionId: string) => RowStatus | undefined,
   waiting: ReadonlyArray<{ sessionId: string; createdAt: number }>,
 ): { rows: ActivityRow[]; questions: Array<{ sessionId: string; own: boolean }>; line: string } {
-  const rows = [...companion.started]
-    .sort((a, b) => b.startedAt - a.startedAt)
+  // The jobs' order (`compareJobStart`), as the panel and the job bar: a row stays put while its session works.
+  const rows = inJobOrder(companion.started, (s) => ({ id: s.sessionId, startedAt: s.startedAt }))
     .map((s): ActivityRow => {
       const status = statusOf(s.sessionId);
       const state: ActivityState = status === 'running' || status === 'background' ? 'working' : status === 'needs-you' ? 'waiting' : status === 'error' ? 'failed' : 'done';

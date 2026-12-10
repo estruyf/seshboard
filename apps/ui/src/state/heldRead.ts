@@ -17,3 +17,19 @@ export const releaseRead = (sessionId: string) =>
   });
 
 export const isHeldRead = (sessionId: string): boolean => useHeldRead.getState().ids.has(sessionId);
+
+/**
+ * Sessions whose hold goes on into their own session view: a job read in its companion's thread, then opened with ↗.
+ * The thread lets go as it closes; the session view takes the hold up as it opens (`claimHeldRead`).
+ */
+const carried = new Set<string>();
+
+export const carryHeldRead = (sessionId: string) => {
+  if (isHeldRead(sessionId)) carried.add(sessionId);
+};
+
+/** The session view opens: a hold carried to it is held again, until you leave it. */
+export const claimHeldRead = (sessionId: string) => {
+  if (!carried.delete(sessionId)) return;
+  holdRead(sessionId);
+};

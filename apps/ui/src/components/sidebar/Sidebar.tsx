@@ -398,7 +398,7 @@ export const SessionRow = memo(function SessionRow({
   // With a project filter on, every row is in that project: the name would only repeat.
   const filtered = useProjects((s) => s.filter !== null) || inProject;
   const status = rowStatus(data);
-  // The companion that started it, when one did: it follows the session, so the session is never unread.
+  // The companion that started it, when one did: its face on the row, in Waiting for you and To review too.
   // Its summary says so once indexed; the companion's own list does from the start, as "Started by" over the session.
   const starterCompanion = useCompanions((s) => {
     if (remote) return null;
@@ -495,7 +495,7 @@ export const SessionRow = memo(function SessionRow({
     />
   );
   const pin = data.pinned && <Pin size={11} className="shrink-0 text-faint" aria-hidden />;
-  // A companion started it (#424): its head says so, since the companion follows it and it never turns unread here.
+  // A companion started it (#424): its head says so, wherever the row is listed.
   const companionMark = starterCompanion && (
     <span className="flex shrink-0" role="img" aria-label={`Started by ${starterCompanion.name}`} data-row-companion={starterCompanion.id}>
       <CompanionAvatar companion={starterCompanion} state="default" size={16} labelled={false} />
@@ -582,7 +582,7 @@ export const SessionRow = memo(function SessionRow({
     'data-picked': picked || undefined,
     'data-has-draft': draft !== null || undefined,
     'data-attention': att?.state,
-    // A companion owns the attention of a session it started (#424): never unread here.
+    // A session a companion started (#424): it turns unread to review like any other, without a notification of its own.
     'data-companion-started': data.summary?.startedByCompanion ? true : undefined,
     'aria-label': [sessionRowLabel({ attention: att ? { word: ATTENTION_LABEL[att.state], waited: att.ms === null ? null : waitedWords(att.ms) } : null, title: data.title, project: projectName, status, pinned: data.pinned, archived: doneText, note, left: leftLines, reminder: reminderText, picked, beside, ownWindow, draft: draft !== null, agent, pipeline: runShown ? (runRow ? runRowLine(runShown, null) : parentRunLine(runShown, null)) : null, updatedAt: data.updatedAt, now }), scheduled ? 'from a schedule' : null, data.summary && isOtherProviderSession(data.summary) ? `${PROVIDER_NAMES[providerOf(data.summary)]} session` : null, triggered !== null ? `started by ${triggered || 'a trigger'}` : null, starterCompanion ? `started by ${starterCompanion.name}` : null, limitText, ...opened.map((kind) => `${kind} open`)].filter(Boolean).join(', '),
     onClick: (e: MouseEvent) => onClick(e, data),

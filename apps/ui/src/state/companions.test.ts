@@ -21,7 +21,7 @@ describe('companions in the UI', () => {
   });
 
   it('shows a reply you have not read on the companion, not on the session it started', () => {
-    // The started session finished (idle: never unread, the engine keeps it read); the companion replied about it.
+    // The started session finished and was read (idle); the companion replied about it.
     expect(companionRowState('unread', true, started('idle'))).toEqual({ status: 'unread', line: 'New reply', unread: true, needs: [] });
     expect(companionRowState('unread', true, started('running'))).toMatchObject({ line: 'New reply · 1 working', unread: true });
     // A session waiting on you lifts the row to Needs you, and names that session.

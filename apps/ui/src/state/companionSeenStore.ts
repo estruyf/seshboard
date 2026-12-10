@@ -3,7 +3,8 @@ import { create } from 'zustand';
 import { engineConnection } from '../engine/connection.ts';
 import { useEngineConnection } from '../engine/useEngine.ts';
 import { usePreferences } from './preferencesStore.ts';
-import { applySeen, baselineSeen, type SeenMap } from './companionSeen.ts';
+import { applySeen, baselineSeen, markSeen, type SeenMap } from './companionSeen.ts';
+import { doneKey } from './jobReview.ts';
 
 /*
  * What you have seen of each companion's jobs (#424, board 14): the engine keeps it, so every window and the phone
@@ -62,6 +63,16 @@ export function markJobsSeen(companionId: string, jobs: readonly string[], lastA
   if (!jobs.length || !loaded(companionId)) return;
   const seen = useSeenStore.getState().seen[companionId] ?? NONE;
   write(companionId, seen, applySeen(seen, jobs, lastAt));
+}
+
+/**
+ * Done on a job (To review or Follow-up): kept in the seen map as `done:<job>` at `at`, so every window and the phone
+ * agree that its pending work was closed on purpose (`followUpOf`).
+ */
+export function markJobDone(companionId: string, job: string, at: number): void {
+  if (!loaded(companionId)) return;
+  const seen = useSeenStore.getState().seen[companionId] ?? NONE;
+  write(companionId, seen, markSeen(seen, doneKey(job), at));
 }
 
 /** The first look at a companion's overview: what is there is seen, so an old chat doesn't open with every job new. */

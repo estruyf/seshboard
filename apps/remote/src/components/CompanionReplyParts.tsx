@@ -1,7 +1,7 @@
 import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { CornerUpLeft, X } from 'lucide-react';
-import { COMPANION_COLORS, isCompanionColor, type RemoteCompanionRelay, type ReplyTarget } from '@seshboard/protocol/remote-client';
-import { REPLY_SWIPE, swipeReplies, type PhoneReplyDraft } from '../lib/companionReplies.ts';
+import { COMPANION_COLORS, isCompanionColor, laneColor, type RemoteCompanionRelay, type ReplyTarget } from '@seshboard/protocol/remote-client';
+import { isPhoneJobReply, REPLY_SWIPE, swipeReplies, type PhoneReplyDraft } from '../lib/companionReplies.ts';
 import { startsEdgeSwipe } from '../lib/drawer.ts';
 import { useReducedMotion } from '../lib/media.ts';
 import { BoxFace, useDark, type BoxCompanion } from './CompanionParts.tsx';
@@ -61,7 +61,24 @@ export function PhoneQuote({ to, companion, onJump, className = '' }: { to: Repl
 /** The strip over the message box while you reply: who and which job, the excerpt, where it goes, and ×. */
 export function PhoneReplyStrip({ draft, companion, onRoute, onCancel }: { draft: PhoneReplyDraft; companion: BoxCompanion; onRoute: ((route: PhoneReplyDraft['route']) => void) | null; onCancel: () => void }) {
   const color = useBarColor(companion);
+  const dark = useDark();
   const who = draft.to.who === 'you' ? 'Replying to you' : `Replying to ${companion.name}`;
+  // About a whole job, from its card: "↩ Reply about" with the job's lane square and title.
+  if (isPhoneJobReply(draft)) {
+    return (
+      <div className="mb-1 flex min-w-0 items-center gap-1.5 rounded-lg bg-text/6 py-1 pr-1 pl-2 text-meta" data-reply-strip="job" data-reply-strip-job={draft.to.job!.sessionId} data-reply-route={draft.route}>
+        <CornerUpLeft className="size-3 shrink-0 text-muted" aria-hidden />
+        <span className="shrink-0 text-muted">Reply about</span>
+        <span aria-hidden className="size-2 shrink-0 rounded-[2px]" style={{ background: laneColor(draft.lane ?? 0, dark) }} data-reply-strip-lane />
+        <span className="min-w-0 flex-1 truncate font-semibold text-text" data-reply-strip-title>
+          {draft.to.job!.title}
+        </span>
+        <button type="button" onClick={onCancel} aria-label="Cancel reply" className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted hover:bg-border/50 hover:text-text" data-reply-cancel>
+          <X className="size-4" aria-hidden />
+        </button>
+      </div>
+    );
+  }
   return (
     <div className="mb-1 flex min-w-0 gap-2 rounded-lg bg-text/6 py-1.5 pr-1 pl-1.5" data-reply-strip={draft.to.key} data-reply-route={draft.route}>
       <span aria-hidden className="w-[3px] shrink-0 self-stretch rounded-full" style={{ background: color }} />

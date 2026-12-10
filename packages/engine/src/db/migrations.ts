@@ -1458,4 +1458,11 @@ export const migrations: readonly string[] = [
     moved_at   INTEGER NOT NULL
   );
   `,
+  // v99: a job a companion started turns unread when its turn ends again (To review), where before it never did. The
+  // jobs from before count as read now, so they don't all come back to review at once. Kept in `session_flags`.
+  `
+  INSERT INTO session_flags (id, viewed_at)
+    SELECT DISTINCT session_id, CAST(strftime('%s', 'now') AS INTEGER) * 1000 FROM companion_sessions WHERE kind != 'own'
+    ON CONFLICT (id) DO UPDATE SET viewed_at = MAX(COALESCE(session_flags.viewed_at, 0), excluded.viewed_at);
+  `,
 ];
