@@ -918,7 +918,8 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     const option = `document.querySelector('[data-job-picker] [data-job-picker-option="${second}"]')`;
     if (!(await waitInPage(win, `!!${option} && document.querySelectorAll('[data-job-picker] [data-job-picker-option]').length === 1`, 3_000))) return `typing in Jobs ▾ did not find the job alone (${String(await js(win, `document.querySelector('[data-job-picker] [role=listbox]')?.innerText ?? 'no list'`))})`;
     await js(win, `${option}.click()`);
-    if (!(await waitInPage(win, `!document.querySelector('[data-job-picker]') && !!${thread(second)} && !!${chat}.querySelector('[data-transcript] [data-companion-job-card="${first}"]')`, 3_000))) return 'picking a job in Jobs ▾ did not open its thread';
+    // The overview's cards stay beside the thread only when there is room; in a narrow chat the thread takes its place.
+    if (!(await waitInPage(win, `!document.querySelector('[data-job-picker]') && !!${thread(second)} && (${thread(second)}.dataset.companionThreadMode === 'replace' || !!${card(first)})`, 3_000))) return `picking a job in Jobs ▾ did not open its thread (${String(await js(win, `JSON.stringify({ picker: !!document.querySelector('[data-job-picker]'), mode: ${thread(second)}?.dataset.companionThreadMode ?? null, card: !!${card(first)} })`))})`;
     if (!(await closeThread())) return 'the thread Jobs ▾ opened did not close';
 
     // Its panel, in its view: the first job, done, moved to Done today.
