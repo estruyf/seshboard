@@ -22,10 +22,11 @@ export function fuzzyMatch(query: string, text: string): { score: number; indice
     previous = at;
     from = at + 1;
   }
-  const run = substringMatch(q, t);
+  // Words typed with spaces are looked for as that phrase: "new session" finds "New session…" whole.
+  const run = substringMatch(query.toLowerCase().trim().replace(/\s+/g, ' '), t);
   if (run && run.score > score) {
     score = run.score;
-    indices = run.indices;
+    indices = run.indices.filter((i) => t[i] !== ' ');
   }
   // Prefer shorter texts and matches that start early.
   return { score: score - t.length * 0.01 - indices[0]! * 0.05, indices };

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseCompanionReply, writeCompanionReply, type RemoteMessage } from '@seshboard/protocol/remote-client';
 import type { TranscriptItem } from './steps.ts';
-import { phoneAnswerQuotes, phoneJobs, phoneJobStarts, phoneJobTags, phoneReplySend, phoneReplyTarget, swipeReplies, type PhoneReplyDraft } from './companionReplies.ts';
+import { phoneAnswerQuotes, phoneBaselineSeen, phoneSeenAfter, phoneThreadMessage, phoneItemFacts, phoneJobs, phoneOverview, phoneSinceYouLooked, phoneJobStarts, phoneJobTags, phoneReplySend, phoneReplyTarget, swipeReplies, type PhoneReplyDraft } from './companionReplies.ts';
 
 const message = (key: string, text: string): TranscriptItem => ({ kind: 'message', key, message: { uuid: key, role: 'user', timestamp: null, parentToolUseId: null, blocks: [{ type: 'text', text }] } as RemoteMessage });
 const text = (key: string, value = 'Noted.'): TranscriptItem => ({ kind: 'text', key, text: value });
@@ -75,6 +75,81 @@ describe('phoneJobs', () => {
       ['background', 'running'],
       ['needs', 'needs-you'],
     ]);
-    expect(jobs[2]).toEqual({ id: 'working', title: 'Working', project: 'web', status: 'working', state: 'running', at: 3 });
+    expect(jobs[2]).toEqual({ id: 'working', title: 'Working', project: 'web', status: 'working', state: 'running', at: 3, lane: 0 });
+  });
+});
+
+describe('the phone’s overview', () => {
+  const at: Record<string, number> = { p1: 10, r1: 11, r2: 12, a1: 13, p2: 20, a2: 21, u1: 30, a3: 31, u2: 40 };
+  const run2 = (key: string, id: string) => run(key, 'mcp__seshboard__start_session', { title: id }, `t-${key}`);
+  const started3 = ['job-a', 'job-b'];
+  const results2 = new Map([
+    ['t-r1', { text: 'Started "A" in acme as session job-a.', isError: false }],
+    ['t-r2', { text: 'Started "B" in acme as session job-b.', isError: false }],
+  ]);
+  function overview(items: TranscriptItem[], seen: Record<string, number> = {}) {
+    const tags = phoneJobTags(items, started3, results2);
+    const starts = phoneJobStarts(items, tags);
+    return phoneOverview(items, (i) => tags.get(i.key) ?? null, starts, (i) => phoneItemFacts(i, at[i.key] ?? null), seen);
+  }
+  const shape = (rows: ReturnType<typeof overview>) => rows.map((r) => (r.kind === 'row' ? r.row.key : `${r.kind === 'job-card' ? 'card' : 'echo'}:${r.job}`));
+
+  it('stacks the cards of the jobs one message started under it, and keeps what isn’t about one job', () => {
+    const items = [message('p1', 'Do both'), run2('r1', 'job-a'), run2('r2', 'job-b'), text('a1', 'Started two.'), message('p2', 'Unrelated'), text('a2', 'Sure.')];
+    expect(shape(overview(items))).toEqual(['p1', 'card:job-a', 'card:job-b', 'a1', 'p2', 'a2']);
+  });
+
+  it('updates the card in place on a report, with an echo at the bottom until you’ve seen it', () => {
+    const items = [message('p1', 'Do both'), run2('r1', 'job-a'), run2('r2', 'job-b'), text('a1', 'Started two.'), message('p2', 'Unrelated'), update('u1'), text('a3', 'A finished.')];
+    const rows = overview(items);
+    expect(shape(rows)).toEqual(['p1', 'card:job-a', 'card:job-b', 'a1', 'p2', 'echo:job-a']);
+    expect(rows[1]).toMatchObject({ count: 2, latest: 'Opened PR #212', lastAt: 31, fresh: true });
+    expect(shape(overview(items, { 'job-a': 31 }))).toEqual(['p1', 'card:job-a', 'card:job-b', 'a1', 'p2']);
+  });
+
+  it('keeps one echo per job, and a message you also posted from the thread with its job', () => {
+    const job = { sessionId: 'job-a', title: 'A' };
+    const items = [message('p1', 'Do both'), run2('r1', 'job-a'), update('u1'), text('a3', 'Done.'), message('u2', writeCompanionReply({ to: { key: null, who: 'you', job, excerpt: '' }, text: 'Ship it', overview: true }))];
+    const rows = overview(items);
+    expect(shape(rows)).toEqual(['p1', 'card:job-a', 'u2', 'echo:job-a']);
+    expect(rows.filter((r) => r.kind === 'job-echo')).toHaveLength(1);
+  });
+
+  it('lists what changed since you looked: needs you first, then the newest', () => {
+    const jobs = [
+      { id: 'a', state: 'done' as const },
+      { id: 'b', state: 'needs-you' as const },
+      { id: 'c', state: 'running' as const },
+    ];
+    const lastAt = new Map([['a', 10], ['b', 5], ['c', 40]]);
+    expect(phoneSinceYouLooked(jobs, lastAt, { c: 40 }).map((j) => j.id)).toEqual(['b', 'a']);
+  });
+
+  it('gives each job its lane from the computer', () => {
+    expect(phoneJobs(['job-a'], [{ id: 'job-a', title: 'A', projectName: 'acme', status: 'working', updatedAt: 1 }], new Map([['job-a', 3]]))[0]).toMatchObject({ lane: 3 });
+  });
+});
+
+describe('what you have seen, on the phone', () => {
+  it('marks a job seen up to its newest item, never back, and says when nothing changes', () => {
+    expect(phoneSeenAfter({ a: 10 }, 'a', 20)).toEqual({ a: 20 });
+    expect(phoneSeenAfter({ a: 20 }, 'a', 10)).toBeNull();
+    expect(phoneSeenAfter({}, 'a', null)).toBeNull();
+  });
+
+  it('marks everything seen at the first look only, with the look marked done', () => {
+    const lastAt = new Map<string, number | null>([['a', 30], ['b', null]]);
+    expect(phoneBaselineSeen({}, lastAt)).toEqual({ a: 30, b: 0, '*': 0 });
+    expect(phoneBaselineSeen({ '*': 0 }, lastAt)).toBeNull();
+    expect(phoneBaselineSeen({}, new Map())).toEqual({ '*': 0 });
+  });
+});
+
+describe('a message from a job’s thread on the phone', () => {
+  const job = { sessionId: 'job-a', title: 'A' };
+  it('is about its job, and with Also post shows in the overview too, sent once', () => {
+    expect(parseCompanionReply(phoneThreadMessage('Go on', job, false))).toEqual({ to: { key: null, who: 'you', job, excerpt: '' }, text: 'Go on' });
+    expect(parseCompanionReply(phoneThreadMessage('Ship it', job, true))).toEqual({ to: { key: null, who: 'you', job, excerpt: '' }, text: 'Ship it', overview: true });
+    expect(phoneThreadMessage('/compact', job, true)).toBe('/compact');
   });
 });

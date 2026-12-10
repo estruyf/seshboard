@@ -13,7 +13,7 @@ import { triggerAlerts } from './triggerAlerts.ts';
 import { pipelineAlerts, stepSessions } from './pipelineAlerts.ts';
 import { SyncAlerts } from './syncAlerts.ts';
 import type { SoundPlayer } from './sounds.ts';
-import { companionHeldSummary, heldByCompanionView, type CompanionViewOn } from './companionHold.ts';
+import { companionHeldSummary, heldByCompanionView, quietInCompanionView, type CompanionViewOn } from './companionHold.ts';
 import { badgeDescription, badgeDotBitmap } from './taskbarBadge.ts';
 
 /** "09:00": when a missed reminder was for. */
@@ -396,7 +396,8 @@ export class Notifier {
     for (const event of events) {
       if (event.kind === 'finished' && this.steps.has(event.sessionId)) continue;
       // Already looking at it: no need to interrupt, with a notification or a sound.
-      const suppressed = !test && focused && this.options.focusedSession() === event.sessionId;
+      // So is being in a companion's view: its jobs finishing or running again show on their cards, quietly.
+      const suppressed = !test && ((focused && this.options.focusedSession() === event.sessionId) || quietInCompanionView(event, this.companionView, focused));
       // A session's event goes by its state's row in Settings › Attention; the test is a Needs you as Push shows it.
       const state = test ? null : attentionStateOf(event);
       const alert = alertFor(event.kind, suppressed, prefs, Date.now(), state);

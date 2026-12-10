@@ -23,6 +23,16 @@ export function heldByCompanionView(event: Pick<AttentionEvent, 'kind' | 'sessio
   return event.kind !== 'needs-you';
 }
 
+/**
+ * While you are in a companion's view (the window focused), a job of its world that finished, or runs again, makes no
+ * sound and no notification: its card, echo and panel row say so. A job that needs you, or failed, still comes
+ * through, by the attention settings (#424, board 15).
+ */
+export function quietInCompanionView(event: Pick<AttentionEvent, 'kind' | 'sessionId'>, view: CompanionViewOn | null, focused: boolean): boolean {
+  if (!view || !focused || !event.sessionId || !view.sessions.includes(event.sessionId)) return false;
+  return event.kind === 'finished' || event.kind === 'resumed';
+}
+
 /** The one notification on leaving: "3 things came in while you were with Nova"; null when nothing came in. */
 export function companionHeldSummary(name: string, count: number): string | null {
   if (count <= 0) return null;

@@ -74,6 +74,13 @@ describe('composeRoute', () => {
     expect(composeRoute({ folder: null, repo: 'me/other' }, '/blog')).toEqual({ kind: 'clone', repo: 'me/other' });
     expect(composeRoute({ folder: null, repo: null }, '/blog')).toEqual({ kind: 'here' });
   });
+
+  it('sends a message for a companion to its chat, unless the box is its chat already', () => {
+    const nova = { id: 'c1', name: 'Nova' };
+    expect(composeRoute({ folder: null, repo: null, companion: nova }, '/blog')).toEqual({ kind: 'companion', id: 'c1', name: 'Nova' });
+    expect(composeRoute({ folder: null, repo: null, companion: nova }, null, 'c2')).toEqual({ kind: 'companion', id: 'c1', name: 'Nova' });
+    expect(composeRoute({ folder: null, repo: null, companion: nova }, '/notes', 'c1')).toEqual({ kind: 'here' });
+  });
 });
 
 describe('a session that changes a canvas', () => {

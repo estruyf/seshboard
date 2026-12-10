@@ -3,8 +3,8 @@ import { elsewhereLabel, waitingElsewhere, type ElsewhereRow } from './companion
 import type { RowStatus } from './sidebarRows.ts';
 
 const now = 100 * 60_000;
-const nova = { id: 'nova', name: 'Nova', sessionId: 'nova-chat', folder: '/home/.seshboard/companions/nova', started: [{ sessionId: 'docs', title: 'Docs', projectRoot: '/p/docs', startedAt: 1, kind: 'worker' as const }] };
-const juno = { id: 'juno', name: 'Juno', sessionId: 'juno-chat', folder: '/home/.seshboard/companions/juno', started: [{ sessionId: 'build', title: 'Windows build check', projectRoot: '/p/app', startedAt: 2, kind: 'worker' as const }] };
+const nova = { id: 'nova', name: 'Nova', sessionId: 'nova-chat', folder: '/home/.seshboard/companions/nova', started: [{ sessionId: 'docs', title: 'Docs', projectRoot: '/p/docs', startedAt: 1, kind: 'worker' as const, lane: 0 }] };
+const juno = { id: 'juno', name: 'Juno', sessionId: 'juno-chat', folder: '/home/.seshboard/companions/juno', started: [{ sessionId: 'build', title: 'Windows build check', projectRoot: '/p/app', startedAt: 2, kind: 'worker' as const, lane: 0 }] };
 const row = (id: string, patch: Partial<ElsewhereRow> = {}): ElsewhereRow => ({ id, title: id, projectRoot: `/p/${id}`, updatedAt: now - 60_000, archivedAt: null, ...patch });
 const name = (root: string) => root.split('/').pop()!;
 
