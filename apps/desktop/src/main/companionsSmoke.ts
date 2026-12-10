@@ -1,7 +1,7 @@
 import type { BrowserWindow } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { setFieldValue, until, waitInPage } from './pageDriver.ts';
+import { setFieldValue, settle, until, waitInPage } from './pageDriver.ts';
 
 // The smoke step of companions (#424). Everything runs on stand-ins: the companion's own session and the session it
 // starts are the engine's stand-in hosts (`stubQueueStarts`), so no prompt reaches an agent.
@@ -675,6 +675,8 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
       return `the job row is not All, live chips and Jobs ▾ (${String(await js(win, `[...${chat}.querySelectorAll('[data-job-chip]')].map((c) => c.dataset.jobChip + ':' + (c.dataset.jobChipStatus ?? '')).join(', ')`))})`;
     }
     if (await js(win, `(() => { const r = ${chat}.querySelector('[data-job-chips]'); return r.scrollWidth > r.clientWidth + 1; })()`)) return 'the job row scrolls sideways';
+    const placed = await jobRowPlace(win, deps, chat);
+    if (placed) return placed;
     /** Opens Jobs ▾, finds a job by typing, and picks it. */
     const pickFromJobs = async (query: string, id: string): Promise<string | null> => {
       await js(win, `${chat}.querySelector('[data-job-picker-open]').click()`);
@@ -818,6 +820,42 @@ async function runVibeCompanion(win: BrowserWindow, deps: CompanionsSmoke, befor
   } finally {
     await js(win, `document.querySelector('[data-close-settings]')?.click()`).catch(() => {});
     vibe.remove();
+  }
+}
+
+/**
+ * The job row just above the message box, in the column of the Activity card and the box (wide and narrow): its left
+ * and right edges within 1px of both, nothing between it and the box, and no sideways scroll.
+ */
+async function jobRowPlace(win: BrowserWindow, deps: CompanionsSmoke, chat: string): Promise<string | null> {
+  const [width, height] = win.getContentSize() as [number, number];
+  const check = async (label: string): Promise<string | null> => {
+    const r = (await js(
+      win,
+      `(() => { const row = ${chat}.querySelector('[data-job-filter]'); const card = ${chat}.querySelector('[data-companion-activity]'); const box = row?.nextElementSibling; const edges = (el) => { const b = el.getBoundingClientRect(); return [Math.round(b.left * 10) / 10, Math.round(b.right * 10) / 10, b.top, b.bottom]; }; return { row: row && edges(row), card: card && edges(card), box: box && box.querySelector('textarea[data-composer]') ? edges(box) : null, inComposer: !!row?.closest('[data-composer-area]'), sideways: document.documentElement.scrollWidth > document.documentElement.clientWidth || row.querySelector('[data-job-chips]').scrollWidth > row.querySelector('[data-job-chips]').clientWidth + 1 }; })()`,
+    )) as { row: number[] | null; card: number[] | null; box: number[] | null; inComposer: boolean; sideways: boolean };
+    if (!r.row || !r.card) return `${label}: no job row or Activity card`;
+    if (!r.inComposer || !r.box) return `${label}: the job row is not just above the message box`;
+    if (r.row[3]! > r.box[2]! + 0.5) return `${label}: the job row overlaps the message box (${r.row.join(', ')} / ${r.box.join(', ')})`;
+    for (const [what, other] of [['Activity card', r.card], ['message box', r.box]] as const) {
+      if (Math.abs(r.row[0]! - other[0]!) > 1 || Math.abs(r.row[1]! - other[1]!) > 1) return `${label}: the job row (${r.row[0]}–${r.row[1]}) is not in the ${what}'s column (${other[0]}–${other[1]})`;
+    }
+    if (r.sideways) return `${label}: the job row scrolls sideways`;
+    return null;
+  };
+  try {
+    // Both widths are shot before a problem is reported, so the pictures show what went wrong.
+    let problem: string | null = null;
+    for (const [label, w] of [['wide', 1400], ['narrow', 720]] as const) {
+      win.setContentSize(w, height);
+      await settle(win);
+      await deps.shot(`companion-job-row-${label}.png`);
+      problem ??= await check(label);
+    }
+    return problem;
+  } finally {
+    win.setContentSize(width, height);
+    await settle(win);
   }
 }
 

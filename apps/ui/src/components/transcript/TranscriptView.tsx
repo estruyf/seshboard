@@ -2517,7 +2517,6 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
           {/* An orchestrator's sessions, by what needs you first. */}
           {!terminalMaximized && <OrchestratorOverview sessionId={sessionId} />}
           {!terminalMaximized && <CompanionActivity sessionId={sessionId} compact={viewMode === 'chat'} />}
-          {!terminalMaximized && chatValue && <JobFilterRow jobs={filterJobs} picked={jobFilter} onPick={pickJob} active={active} />}
           {!terminalMaximized && <StepTopLines sessionId={sessionId} />}
           <CompanionChatContext.Provider value={chatValue}>
           <MessageActionsContext.Provider value={messageActions}>
@@ -2864,6 +2863,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                 <UpNext queue={upNext} hold={upNextHold} limited={limitHeld} actions={upNextActions} />
                 <StepStopNotice sessionId={sessionId} />
               </div>
+              {/* A companion's job filter, just above the box (under the cards and notes): it picks which job's messages the chat shows. */}
+              {chatValue && <JobFilterRow jobs={filterJobs} picked={jobFilter} onPick={pickJob} active={active} />}
               {otherProvider && readOnly ? (
                 <ReadOnlyNotice provider={otherProvider} sessionId={sessionId} />
               ) : (

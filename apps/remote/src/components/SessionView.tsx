@@ -562,7 +562,6 @@ export function SessionView({
           {ownCompanion && activity && <CompanionActivityBar line={ownCompanion.suggestions?.length ? `${activity.line} · ${ownCompanion.suggestions.length} ${ownCompanion.suggestions.length === 1 ? 'suggestion' : 'suggestions'}` : activity.line} waiting={activity.ownAsks || activity.needs.some((r) => r.state === 'waiting')} onOpen={() => setCompanionSheet('activity')} />}
           {suggestionCards && companionSheet !== 'activity' && <div className="border-b border-border bg-sidebar px-3 py-2 sm:px-6"><div className="mx-auto w-full max-w-3xl">{suggestionCards}</div></div>}
           {starter && <StartedByCompanion name={starter.name} onOpen={starter.sessionId && onOpenSession ? () => onOpenSession(starter.sessionId!) : null} />}
-          {chat && <PhoneJobRow jobs={chat.jobs} picked={jobFilter} onPick={setJobFilter} onJobs={() => setCompanionSheet('jobs')} />}
           <Transcript
             messages={messages}
             chat={replyChat}
@@ -604,6 +603,8 @@ export function SessionView({
           )}
           {tasks.length > 0 && <BackgroundTasks tasks={tasks} onStop={client ? stopTask : null} />}
           <DockedPrompt prompts={prompts} client={client} sessionTitle={session?.title} onGone={onRefresh} hints={wide} typing={typing && !fine} agent={agentName(session?.provider)} />
+          {/* A companion's job filter, just above the message box (under the prompts and Up next), in its column. */}
+          {chat && <PhoneJobRow jobs={chat.jobs} picked={jobFilter} onPick={setJobFilter} onJobs={() => setCompanionSheet('jobs')} wide={wide} />}
           {session?.readOnly ? (
             <ReadOnlyNote provider={(session.provider && PROVIDER_NAMES[session.provider]) || "its provider's"} command={session.readOnly.resumeCommand} />
           ) : (
