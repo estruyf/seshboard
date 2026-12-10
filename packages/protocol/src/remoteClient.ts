@@ -49,3 +49,4 @@ export { PROVIDER_NAMES, PROVIDER_SHORT_NAMES, agentName, midSentence, notWithYe
 export * from './triggerOrigin.ts';
 export * from './skimMarks.ts';
 export * from './sessionFileLinks.ts';
+export { SESSION_NOTE_MAX } from './sessionNote.ts';
