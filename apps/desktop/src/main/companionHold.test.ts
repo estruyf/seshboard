@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { companionHeldSummary, heldByCompanionView, parseCompanionView } from './companionHold.ts';
+import { companionHeldSummary, heldByCompanionView, parseCompanionView, quietInCompanionView } from './companionHold.ts';
 
 const nova = { name: 'Nova', sessions: ['nova-chat', 'docs'] };
 
@@ -43,5 +43,20 @@ describe('the summary on leaving', () => {
     expect(parseCompanionView({ name: 'Nova', sessions: ['a', 3, 'b'] })).toEqual({ name: 'Nova', sessions: ['a', 'b'] });
     expect(parseCompanionView(null)).toBeNull();
     expect(parseCompanionView({ name: '', sessions: [] })).toBeNull();
+  });
+});
+
+describe('quietInCompanionView', () => {
+  it('keeps a job of its world that finished or runs again quiet while you are in the view', () => {
+    expect(quietInCompanionView({ kind: 'finished', sessionId: 'docs' }, nova, true)).toBe(true);
+    expect(quietInCompanionView({ kind: 'resumed', sessionId: 'docs' }, nova, true)).toBe(true);
+  });
+
+  it('lets a job that needs you or failed through, and anything outside the world or the focused view', () => {
+    expect(quietInCompanionView({ kind: 'needs-you', sessionId: 'docs' }, nova, true)).toBe(false);
+    expect(quietInCompanionView({ kind: 'failed', sessionId: 'docs' }, nova, true)).toBe(false);
+    expect(quietInCompanionView({ kind: 'finished', sessionId: 'other' }, nova, true)).toBe(false);
+    expect(quietInCompanionView({ kind: 'finished', sessionId: 'docs' }, nova, false)).toBe(false);
+    expect(quietInCompanionView({ kind: 'finished', sessionId: 'docs' }, null, true)).toBe(false);
   });
 });

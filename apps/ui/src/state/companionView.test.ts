@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { chatLine, companionWorld, entered, escapeLeaves, startedByLine, viewHeaderMode, inCompanionWorld, left, listStaysInView, mainStaysInView, NO_COMPANION_VIEW, type EscapeContext, type ViewBefore } from './companionView.ts';
+import { chatLine, companionWorld, entered, escapeLeaves, startedByLine, viewHeaderMode, inCompanionWorld, left, listStaysInView, mainStaysInView, NO_COMPANION_VIEW, type EscapeContext, type ViewBefore, escapeAction } from './companionView.ts';
 import { emptyHistory, record } from './navHistory.ts';
 import { leaf } from './tiling.ts';
 
-const nova = { sessionId: 'nova-chat', started: [{ sessionId: 'docs', title: 'Docs: new pages', projectRoot: '/p/docs', startedAt: 1, kind: 'worker' as const }] };
+const nova = { sessionId: 'nova-chat', started: [{ sessionId: 'docs', title: 'Docs: new pages', projectRoot: '/p/docs', startedAt: 1, kind: 'worker' as const, lane: 0 }] };
 const before: ViewBefore = { view: 'upcoming', layout: leaf('other'), selectedId: 'other', list: 'upcoming', panel: 'closed' };
 
 describe('entering and leaving', () => {
@@ -113,5 +113,22 @@ describe('the headers in the view', () => {
     expect(chatLine('Claude Code', 'Personal', '3 projects')).toBe('Claude Code · Personal · its notes and 3 projects');
     expect(chatLine('Claude Code', null, 'All projects')).toBe('Claude Code · its notes and all projects');
     expect(chatLine('Claude Code', null, 'No projects')).toBe('Claude Code · its notes');
+  });
+});
+
+describe('Esc with a job’s thread open', () => {
+  const base = { key: 'Escape', defaultPrevented: false, overlayOpen: false, findOpen: false, target: 'other' as const, composerEmpty: true };
+  it('closes the thread first, then leaves the view', () => {
+    expect(escapeAction({ ...base, threadOpen: true })).toBe('close-thread');
+    expect(escapeAction({ ...base, threadOpen: false })).toBe('leave');
+  });
+
+  it('closes it from an empty message box, never from one with text or another field, a menu or the find bar', () => {
+    expect(escapeAction({ ...base, threadOpen: true, target: 'composer', composerEmpty: true })).toBe('close-thread');
+    expect(escapeAction({ ...base, threadOpen: true, target: 'composer', composerEmpty: false })).toBeNull();
+    expect(escapeAction({ ...base, threadOpen: true, target: 'field' })).toBeNull();
+    expect(escapeAction({ ...base, threadOpen: true, overlayOpen: true })).toBeNull();
+    expect(escapeAction({ ...base, threadOpen: true, findOpen: true })).toBeNull();
+    expect(escapeAction({ ...base, threadOpen: true, key: 'Enter' })).toBeNull();
   });
 });

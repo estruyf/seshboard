@@ -1427,7 +1427,28 @@ export const migrations: readonly string[] = [
   ALTER TABLE companion_asks ADD COLUMN computer_id TEXT;
   ALTER TABLE companion_asks ADD COLUMN computer_name TEXT;
   `,
-  // v95: the folder a session moved to (`SessionFolders`): its own was removed (an agent removed its worktree), or its
+  // v95: the folders a companion reaches besides its projects, under its reach 'folders' (Its projects and these
+  // folders), as a JSON array of full paths. Its reach column takes the new value; existing rows keep theirs and get
+  // no folders. Your choice: kept with the rest of `companions`.
+  `
+  ALTER TABLE companions ADD COLUMN folders_json TEXT NOT NULL DEFAULT '[]';
+  `,
+  // v96: each job a companion started gets a lane colour when it starts (#424, board 14): the first one no other live
+  // job of that companion uses. Null for rows from before, which get one when they are read. Kept with the row.
+  `
+  ALTER TABLE companion_sessions ADD COLUMN lane INTEGER;
+  `,
+  // v97: what you have seen of each job a companion started (#424, board 14): the time of the newest item you saw in it,
+  // shared by every window and the phone (NEW, the echoes, "Since you looked"). Your state: kept when rebuilding.
+  `
+  CREATE TABLE companion_seen (
+    companion_id TEXT NOT NULL,
+    job_id       TEXT NOT NULL,
+    seen_at      INTEGER NOT NULL,
+    PRIMARY KEY (companion_id, job_id)
+  );
+  `,
+  // v98: the folder a session moved to (`SessionFolders`): its own was removed (an agent removed its worktree), or its
   // agent moved it with switch_folder. Claude Code records only the folder it started in. Nothing else has it: kept.
   `
   CREATE TABLE session_folders (

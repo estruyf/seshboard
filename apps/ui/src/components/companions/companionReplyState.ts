@@ -52,8 +52,18 @@ export function replyStrip(draft: ReplyDraft, companionName: string): { who: str
 export type ReplySend = { kind: 'companion'; prompt: string } | { kind: 'session'; sessionId: string; text: string; quote: { key: string; excerpt: string } };
 
 export function replySend(draft: ReplyDraft, text: string): ReplySend {
-  if (draft.route === 'session' && draft.update && draft.to.job) return { kind: 'session', sessionId: draft.to.job.sessionId, text: text.trim(), quote: { key: draft.to.key, excerpt: draft.to.excerpt } };
+  if (draft.route === 'session' && draft.update && draft.to.job && draft.to.key !== null) return { kind: 'session', sessionId: draft.to.job.sessionId, text: text.trim(), quote: { key: draft.to.key, excerpt: draft.to.excerpt } };
   return { kind: 'companion', prompt: writeCompanionReply({ to: draft.to, text }) };
+}
+
+/**
+ * What you send from a job's thread (board 14): about that job, quoting nothing, so the companion reads which job and
+ * the chat tags it. With `overview` (Also post in the overview) the overview shows it too; it is sent once either way.
+ * A slash command goes as it is.
+ */
+export function threadMessage(text: string, job: ReplyJob, overview = false): string {
+  if (text.trimStart().startsWith('/')) return text;
+  return writeCompanionReply({ to: { key: null, who: 'you', job, excerpt: '' }, text, ...(overview ? { overview: true } : {}) });
 }
 
 /** A message that starts a turn (yours, or one Seshboard or a session sent). */
@@ -111,6 +121,8 @@ export function stepHighlight(keys: readonly string[], current: string | null, d
 export interface ChatJob extends JobFilterItem {
   root: string;
   status: RowStatus | undefined;
+  /** Its lane colour (`JOB_LANES`). */
+  lane: number;
 }
 
 /** Where a job stands for the filter: waiting for you (a question, an error, an answer unread), working, or done. */
@@ -118,14 +130,14 @@ export const jobStateOf = (status: RowStatus | undefined): JobFilterState => (st
 
 /** Every job the companion started, for the filter. `at` is when something last happened in it; `nameOf` names its project. */
 export function chatJobs(
-  started: ReadonlyArray<{ sessionId: string; title: string; projectRoot: string; startedAt: number }>,
+  started: ReadonlyArray<{ sessionId: string; title: string; projectRoot: string; startedAt: number; lane?: number }>,
   statusOf: (sessionId: string) => RowStatus | undefined,
   atOf: (sessionId: string) => number | null,
   nameOf: (root: string) => string,
 ): ChatJob[] {
   return started.map((s) => {
     const status = statusOf(s.sessionId);
-    return { id: s.sessionId, title: s.title, project: nameOf(s.projectRoot), root: s.projectRoot, status, state: jobStateOf(status), at: atOf(s.sessionId) ?? s.startedAt };
+    return { id: s.sessionId, title: s.title, project: nameOf(s.projectRoot), root: s.projectRoot, status, state: jobStateOf(status), at: atOf(s.sessionId) ?? s.startedAt, lane: s.lane ?? 0 };
   });
 }
 
