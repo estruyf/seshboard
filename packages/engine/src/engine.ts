@@ -333,6 +333,8 @@ export interface EngineOptions {
   vibe?: ProviderOptions['vibe'];
   /** How long `worktrees.list` waits for the facts of the worktrees before it answers without them (tests set 0). Defaults to 1.5 seconds. */
   worktreeFactsWaitMs?: number;
+  /** How long Fit with AI's picker waits for a provider's models (tests shorten it). */
+  fitModelsWaitMs?: number;
   /** Start watching ~/.claude immediately. Defaults to true. */
   watchSessions?: boolean;
   /** Claude Code itself. Defaults to the Agent SDK (tests pass a fake). */
@@ -637,6 +639,9 @@ const statSafe = (path: string) => {
     return undefined;
   }
 };
+
+/** How long Fit with AI's picker waits for a provider's model list before it lists the profile without one. */
+const FIT_MODELS_WAIT_MS = 5_000;
 
 export function createEngine(options: EngineOptions): Engine {
   const startedAt = Date.now();
@@ -4763,34 +4768,55 @@ export function createEngine(options: EngineOptions): Engine {
   });
   // --- Fit with AI (Duplicate to…, Sync from…) ------------------------------------------------------------------------
   /**
-   * The profiles Fit with AI runs on: Claude Code's. Other providers answer only as a fork of one of their sessions
-   * (their driver's `ask`), not one question without a session, so they are left out until they can.
+   * The profiles Fit with AI runs on: Claude Code's, and a provider's whose driver answers one question with no tools
+   * (`ProviderDriver.answerOnce`, Copilot's). The other providers can't turn their tools off, so they get none.
    */
-  const fitUsable = (id: string) => profiles.has(id) && profiles.providerOf(id) === 'claude';
+  const fitUsable = (id: string) => profiles.has(id) && (profiles.providerOf(id) === 'claude' || providerHosts.canAnswerOnce(id));
   /**
    * The profile Fit with AI runs on when the dialog picks none (Triggers settings', else the built-in one), and the
-   * model a profile runs with when the dialog picks no model: the settings' model on the settings' profile, else Haiku.
+   * model a profile runs with when the dialog picks no model: the settings' model on the settings' profile, else Haiku
+   * on Claude Code and the provider's own default on another.
    */
   const fitDefaults = () => {
     const settings = automation.triggerSettings().fitWithAi;
-    const profileId = settings.profileId && fitUsable(settings.profileId) ? settings.profileId : BUILTIN_PROFILE_ID;
-    return { profileId, modelFor: (id: string) => (id === profileId ? (settings.model ?? FIT_SMALL_MODEL) : FIT_SMALL_MODEL) };
+    // The saved model belongs to the saved profile ("Default profile" too): one that can't run Fit any more takes its
+    // model with it, so the built-in profile never runs another provider's model.
+    const savedHolds = settings.profileId === null || fitUsable(settings.profileId);
+    const profileId = settings.profileId && savedHolds ? settings.profileId : BUILTIN_PROFILE_ID;
+    const fallback = (id: string) => (profiles.providerOf(id) === 'claude' ? FIT_SMALL_MODEL : null);
+    return { profileId, modelFor: (id: string) => (id === profileId && savedHolds ? (settings.model ?? fallback(id)) : fallback(id)) };
   };
-  const fitProfiles = () => {
+  const fitProfiles = async () => {
     const defaults = fitDefaults();
     // Claude Code reports one model list for all its profiles; each profile gets its own, with the model it runs on.
     const listed = hosts.listModels().map((m) => m.value);
-    return profiles
-      .snapshot()
-      .profiles.filter((p) => p.provider === 'claude')
+    const all = profiles.snapshot().profiles;
+    const claude = all
+      .filter((p) => p.provider === 'claude')
       .map((p) => {
-        const defaultModel = defaults.modelFor(p.id);
+        const defaultModel = defaults.modelFor(p.id)!;
         return { profileId: p.id, name: p.name, provider: p.provider, defaultModel, models: [...new Set([defaultModel, FIT_SMALL_MODEL, ...listed])] };
       });
+    // Another provider's profile is listed too: with its own models where it can run Fit with AI, else unavailable.
+    const others = await Promise.all(
+      all
+        .filter((p) => p.provider !== 'claude')
+        .map(async (p) => {
+          if (!providerHosts.canAnswerOnce(p.id)) return { profileId: p.id, name: p.name, provider: p.provider, defaultModel: null, models: [], unavailable: `${PROVIDER_NAMES[p.provider]} can't answer with its tools off` };
+          const defaultModel = defaults.modelFor(p.id);
+          // A stuck provider never holds up the picker: past the wait it is listed on its own default model.
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const waited = new Promise<[]>((resolve) => (timer = setTimeout(() => resolve([]), options.fitModelsWaitMs ?? FIT_MODELS_WAIT_MS)));
+          const listedModels = providerProfiles.adapter(p.id)?.driver?.models().catch(() => []) ?? Promise.resolve([]);
+          const models = (await Promise.race([listedModels, waited]).finally(() => clearTimeout(timer))).map((m) => m.value);
+          return { profileId: p.id, name: p.name, provider: p.provider, defaultModel, models: [...new Set([...(defaultModel ? [defaultModel] : []), ...models])] };
+        }),
+    );
+    return [...claude, ...others];
   };
   /** Rewrites a trigger for another project with a short helper; nothing is saved. */
   const fitTriggerFor = async (trigger: TriggerSave, targetRoot: string, profileId: string | null, model: string | null) => {
-    if (profileId && !fitUsable(profileId)) throw new RpcError('INVALID', 'Fit with AI runs on Claude Code profiles. Pick another profile.');
+    if (profileId && !fitUsable(profileId)) throw new RpcError('INVALID', 'Fit with AI isn’t available on that profile. Pick another profile.');
     const defaults = fitDefaults();
     const runOn = profileId ?? defaults.profileId;
     if (!statSafe(targetRoot)?.isDirectory()) throw new RpcError('NOT_FOUND', 'That project’s folder isn’t there.');
@@ -4810,10 +4836,13 @@ export function createEngine(options: EngineOptions): Engine {
     try {
       return await fitTrigger(
         {
-          ask: (params) => hosts.answerOnce(params),
-          // Kept as Ask about this session's are, on the profile's usage scope: the helper leaves no transcript.
+          // Another provider's profile answers through its own CLI and login, never through Claude Code.
+          ask: (params) => (profiles.providerOf(params.profileId) === 'claude' ? hosts.answerOnce(params) : providerHosts.answerOnce(params)),
+          // Kept as Ask about this session's are, on the profile's usage scope (a provider's: its folder): the helper
+          // leaves no transcript.
           record: (usedProfile, usage) => {
-            askStore.recordUsage(scopeOf(profiles.runtime(usedProfile).configDir), null, `fit-${randomUUID()}`, Date.now(), usage);
+            const provider = profiles.providerProfiles().find((p) => p.id === usedProfile);
+            askStore.recordUsage(scopeOf(provider?.home ?? profiles.runtime(usedProfile).configDir), null, `fit-${randomUUID()}`, Date.now(), usage);
             broadcast('usage.tokens', { profileIds: [usedProfile], scan: null });
           },
           stub: options.stubFit,
@@ -6164,7 +6193,7 @@ export function createEngine(options: EngineOptions): Engine {
       if (!triggers.event(eventId)) throw new RpcError('NOT_FOUND', 'That event is gone');
       return { event: (await triggerWatcher?.startEvent(eventId)) ?? null };
     },
-    'triggers.fitProfiles': () => ({ profiles: fitProfiles() }),
+    'triggers.fitProfiles': async () => ({ profiles: await fitProfiles() }),
     'triggers.fit': ({ trigger, targetRoot, profileId, model }) => fitTriggerFor(trigger, targetRoot, profileId ?? null, model ?? null),
     'triggers.history': ({ id }) => ({ versions: triggers.history(id) }),
     'triggers.outcome': ({ id, days }) => {

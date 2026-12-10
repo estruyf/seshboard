@@ -87,7 +87,7 @@ const asDomPort = (port: MessagePort) => port as unknown as DomLikePort;
 const cleanups: Array<() => void> = [];
 afterEach(() => cleanups.splice(0).forEach((fn) => fn()));
 
-function connect(extra: { worktreeFactsWaitMs?: number; trashed?: string[][]; trashScopes?: TrashScope[]; codex?: EngineOptions['codex']; vibe?: EngineOptions['vibe']; noTrash?: boolean; source?: SessionSource | ((dataDir: string) => SessionSource); sdk?: SdkRuntime; path?: string; onKeepAwake?: (on: boolean) => void; copilot?: EngineOptions['copilot']; spawnPty?: EngineOptions['spawnPty'] } = {}) {
+function connect(extra: { worktreeFactsWaitMs?: number; fitModelsWaitMs?: number; trashed?: string[][]; trashScopes?: TrashScope[]; codex?: EngineOptions['codex']; vibe?: EngineOptions['vibe']; noTrash?: boolean; source?: SessionSource | ((dataDir: string) => SessionSource); sdk?: SdkRuntime; path?: string; onKeepAwake?: (on: boolean) => void; copilot?: EngineOptions['copilot']; spawnPty?: EngineOptions['spawnPty'] } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), 'seshboard-engine-'));
   // A real transcript file, so the index knows where the session lives.
   const projectDir = join(dataDir, 'claude', 'projects', '-work-parser');
@@ -102,6 +102,7 @@ function connect(extra: { worktreeFactsWaitMs?: number; trashed?: string[][]; tr
     shellEnv: Promise.resolve({ shell: '/bin/zsh', env: { PATH: extra.path ?? '' }, resolved: false, durationMs: 0 }),
     claudeBinary: '/nonexistent/claude',
     ...(extra.worktreeFactsWaitMs !== undefined ? { worktreeFactsWaitMs: extra.worktreeFactsWaitMs } : {}),
+    ...(extra.fitModelsWaitMs !== undefined ? { fitModelsWaitMs: extra.fitModelsWaitMs } : {}),
     sessionSource: (typeof extra.source === 'function' ? extra.source(dataDir) : extra.source) ?? fakeSource,
     ...(extra.sdk ? { sdk: async () => extra.sdk! } : {}),
     ...(extra.onKeepAwake ? { onKeepAwake: extra.onKeepAwake } : {}),
@@ -1326,13 +1327,99 @@ describe('engine over a MessagePort', () => {
     expect(listed[0]!.models).toContain('sonnet');
     expect(listed[0]!.models).not.toBe(listed[1]!.models);
     await expect(client.call('triggers.fit', { trigger, targetRoot: target, profileId: 'nope' })).rejects.toMatchObject({ code: 'INVALID' });
-    // A profile of another provider isn't offered, and Fit refuses it: the helper runs on Claude Code only.
+    // Copilot's profile is offered, on its own default model; Codex's can't turn its tools off, so it shows as
+    // unavailable and Fit refuses it, never running on Claude Code instead.
     const copilotDir = join(dataDir, 'copilot-home');
     mkdirSync(copilotDir);
     const { id: copilot } = await client.call('profiles.add', { name: 'Copilot', color: 'purple', configDir: copilotDir, provider: 'copilot' });
-    expect((await client.call('triggers.fitProfiles', {})).profiles.map((p) => p.profileId)).not.toContain(copilot);
-    await expect(client.call('triggers.fit', { trigger, targetRoot: target, profileId: copilot })).rejects.toMatchObject({ code: 'INVALID' });
+    const codexDir = join(dataDir, 'codex-home');
+    mkdirSync(codexDir);
+    const { id: codex } = await client.call('profiles.add', { name: 'Codex', color: 'green', configDir: codexDir, provider: 'codex' });
+    const withProviders = (await client.call('triggers.fitProfiles', {})).profiles;
+    expect(withProviders.find((p) => p.profileId === copilot)).toEqual({ profileId: copilot, name: 'Copilot', provider: 'copilot', defaultModel: null, models: [] });
+    expect(withProviders.find((p) => p.profileId === codex)).toEqual({ profileId: codex, name: 'Codex', provider: 'codex', defaultModel: null, models: [], unavailable: expect.stringContaining('Codex') });
+    await expect(client.call('triggers.fit', { trigger, targetRoot: target, profileId: codex })).rejects.toMatchObject({ code: 'INVALID' });
+    const claudeRuns = created.length;
+    // Copilot isn't installed here: Fit fails with Copilot's own message, and Claude Code isn't asked.
+    await expect(client.call('triggers.fit', { trigger, targetRoot: target, profileId: copilot })).rejects.toMatchObject({ code: 'FIT_FAILED' });
+    expect(created).toHaveLength(claudeRuns);
     await expect(client.call('triggers.fit', { trigger, targetRoot: join(dataDir, 'gone') })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+
+  it('fits a trigger on a Copilot profile through Copilot, with no tools, leaving no session, and keeps its tokens under Copilot', async () => {
+    let options: CopilotSessionOptions | undefined;
+    let emit: (event: CopilotEvent) => void = () => {};
+    const calls: string[] = [];
+    const answer = JSON.stringify({ prompt: 'Fix {{event.title}} in api.' });
+    const session = {
+      sessionId: 'fit',
+      on: (handler: (event: CopilotEvent) => void) => ((emit = handler), () => {}),
+      send: async () => {
+        queueMicrotask(() => {
+          emit({ type: 'assistant.message', data: { content: answer } });
+          emit({ type: 'assistant.usage', data: { model: 'gpt-5-mini', inputTokens: 900, cacheReadTokens: 200, outputTokens: 40 } });
+          emit({ type: 'session.idle', data: {} });
+        });
+        return 'm1';
+      },
+      abort: async () => {},
+      disconnect: async () => void calls.push('disconnect'),
+    } as unknown as CopilotSdkSession;
+    const copilotClient = {
+      start: async () => {},
+      stop: async () => {},
+      getAuthStatus: async () => ({ isAuthenticated: true }),
+      listModels: async () => [{ id: 'gpt-5-mini', name: 'GPT-5 mini' }],
+      createSession: async (o: CopilotSessionOptions) => ((options = o), calls.push('create'), session),
+      resumeSession: async () => session,
+      deleteSession: async (id: string) => void calls.push(`delete:${id}`),
+    } as unknown as CopilotSdkClient;
+    const created: Array<{ cwd?: string; model?: string }> = [];
+    const { client, dataDir } = connect({ sdk: fakeSdk(created), copilot: { createClient: async () => copilotClient, binary: async () => ({ path: '/fake/copilot', version: '1.0.105' }) } });
+    const target = join(dataDir, 'api');
+    mkdirSync(target);
+    const copilotHome = join(dataDir, 'copilot');
+    mkdirSync(copilotHome);
+    const { id: profileId } = await client.call('profiles.add', { name: 'Copilot', color: 'purple', configDir: copilotHome, provider: 'copilot' });
+    expect((await client.call('triggers.fitProfiles', {})).profiles.find((p) => p.profileId === profileId)).toEqual({ profileId, name: 'Copilot', provider: 'copilot', defaultModel: null, models: ['gpt-5-mini'] });
+
+    const trigger = { projectRoot: join(dataDir, 'web'), name: 'Issues', source: { kind: 'issues' as const, label: 'seshboard' }, prompt: 'Fix {{event.title}} in web.', paused: false };
+    const fit = await client.call('triggers.fit', { trigger, targetRoot: target, profileId });
+    expect(fit).toMatchObject({ proposal: { prompt: 'Fix {{event.title}} in api.' }, inputTokens: 900, outputTokens: 40 });
+    // Copilot answered, not Claude Code: no tools, no custom instructions, Copilot's default model.
+    expect(created).toEqual([]);
+    expect(options).toMatchObject({ availableTools: [], excludedTools: ['builtin:*', 'mcp:*', 'custom:*'], skipCustomInstructions: true });
+    expect(options!.model).toBeUndefined();
+    // Its throwaway session is gone and never listed.
+    expect(calls).toEqual(['create', 'disconnect', `delete:${options!.sessionId}`]);
+    expect((await client.call('sessions.list', {})).sessions.some((s) => s.id === options!.sessionId)).toBe(false);
+    // Its tokens under the Copilot profile's folder, as a Fit with AI row.
+    const db = new DatabaseSync(join(dataDir, 'cache.sqlite'));
+    expect(db.prepare("SELECT scope, model, input, output, cache_read FROM side_question_usage WHERE id LIKE 'fit-%'").all()).toEqual([{ scope: scopeOf(copilotHome), model: 'gpt-5-mini', input: 700, output: 40, cache_read: 200 }]);
+    db.close();
+    // Triggers settings on Copilot with Copilot's model: once that profile is gone, Fit runs the built-in profile on
+    // Haiku, never on Copilot's model.
+    await client.call('triggers.saveSettings', { settings: { fitWithAi: { profileId, model: 'gpt-5-mini' } } });
+    await client.call('profiles.remove', { id: profileId });
+    await client.call('triggers.fit', { trigger, targetRoot: target });
+    expect(created.map((c) => c.model)).toEqual(['haiku']);
+    expect((await client.call('triggers.fitProfiles', {})).profiles).toEqual([expect.objectContaining({ profileId: 'default', defaultModel: 'haiku' })]);
+  });
+
+  it("lists a Copilot profile that doesn't say its models in time without them, so the picker isn't held up", async () => {
+    const copilotClient = {
+      start: async () => {},
+      stop: async () => {},
+      getAuthStatus: async () => ({ isAuthenticated: true }),
+      listModels: () => new Promise(() => {}),
+    } as unknown as CopilotSdkClient;
+    const { client, dataDir } = connect({ fitModelsWaitMs: 20, copilot: { createClient: async () => copilotClient, binary: async () => ({ path: '/fake/copilot', version: '1.0.105' }) } });
+    const copilotHome = join(dataDir, 'copilot');
+    mkdirSync(copilotHome);
+    const { id: profileId } = await client.call('profiles.add', { name: 'Copilot', color: 'purple', configDir: copilotHome, provider: 'copilot' });
+    const { profiles } = await client.call('triggers.fitProfiles', {});
+    expect(profiles.map((p) => p.profileId)).toEqual(['default', profileId]);
+    expect(profiles[1]).toEqual({ profileId, name: 'Copilot', provider: 'copilot', defaultModel: null, models: [] });
   });
 
   it('renames a session through Claude Code and sends the new title at once', async () => {

@@ -586,7 +586,9 @@ export function fitSelection(
   defaultProfileId: string,
 ): { profile: TriggerFitProfile | null; model: string | null; explicit: { profileId?: string; model?: string | null } } {
   const wanted = override.profileId ?? saved.profileId;
-  const profile = profiles.find((p) => p.profileId === wanted) ?? profiles.find((p) => p.profileId === defaultProfileId) ?? profiles[0] ?? null;
+  // A profile listed as unavailable (a provider that can't turn its tools off) is never picked.
+  const usable = profiles.filter((p) => !p.unavailable);
+  const profile = usable.find((p) => p.profileId === wanted) ?? usable.find((p) => p.profileId === defaultProfileId) ?? usable[0] ?? null;
   // The saved model belongs to the saved profile, "Default profile" (null) included; another profile starts on its own default.
   const sameProfile = override.profileId === undefined && (saved.profileId === null || profile?.profileId === saved.profileId);
   const model = override.model !== undefined ? override.model : sameProfile ? saved.model : null;
