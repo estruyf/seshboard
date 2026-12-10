@@ -355,7 +355,9 @@ export type MainWindowRequest =
   | { kind: "upcoming"; filter: "all" | "queue" | "schedules" | "triggers" | "reminders" | null; scheduleId: string | null }
   | { kind: "triggers" }
   | { kind: "activity"; day: string | null }
-  | { kind: "browser" };
+  | { kind: "browser" }
+  /** A companion, as its rail face opens it (Quick start): its view here, or its chat on `computerId`. */
+  | { kind: "companion"; id: string; computerId: string | null };
 
 /** Appearance: follow macOS, or always light or dark. */
 export type ColorScheme = "system" | "light" | "dark";
@@ -829,6 +831,15 @@ export interface Preferences {
   providerOffersDismissed: string[];
   /** Settings › Companions: companions (their ids) whose "asks you before every start" hint was put away. */
   companionRulesHintDismissed: string[];
+  /**
+   * A companion's overview (#424, board 14): by companion id, the time of the newest item you saw in each of its jobs
+   * (by the job's session id). NEW on a card, its echo and its "Since you looked" chip come from it.
+   */
+  companionSeen: Record<string, Record<string, number>>;
+  /** A job's thread: "Also post in the overview" under its message box, by companion id (off by default). */
+  companionThreadAlsoPost: string[];
+  /** The width of a job's thread beside a companion's overview, in px (resized by dragging its edge). */
+  companionThreadWidth: number;
   /** The sidebar's order (its Recent | Quickest to unblock control). */
   sidebarSort: SidebarSort;
   /** The sidebar's View button: group the sessions by state, by project or by computer. */
@@ -971,6 +982,9 @@ export const DEFAULT_PREFERENCES: Preferences = {
   githubHintSeen: [],
   providerOffersDismissed: [],
   companionRulesHintDismissed: [],
+  companionSeen: {},
+  companionThreadAlsoPost: [],
+  companionThreadWidth: 420,
   sidebarSort: "recent",
   sidebarGroup: "state",
   sidebarShowDone: true,
@@ -1239,6 +1253,11 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
     out.hiddenMods = [...new Set(raw.hiddenMods.filter((m): m is string => typeof m === "string" && m.length > 0 && m.length <= 400))].slice(0, 500);
   if (Array.isArray(raw.providerOffersDismissed))
     out.providerOffersDismissed = [...new Set(raw.providerOffersDismissed.filter((p): p is string => typeof p === "string" && /^[a-z][a-z0-9-]{0,39}$/.test(p)))].slice(0, 20);
+  if (raw.companionSeen !== undefined) out.companionSeen = sanitizeCompanionSeen(raw.companionSeen);
+  if (Array.isArray(raw.companionThreadAlsoPost))
+    out.companionThreadAlsoPost = [...new Set(raw.companionThreadAlsoPost.filter((c): c is string => typeof c === "string" && c.length > 0 && c.length <= 100))].slice(-200);
+  if (typeof raw.companionThreadWidth === "number" && Number.isFinite(raw.companionThreadWidth))
+    out.companionThreadWidth = Math.round(Math.min(1200, Math.max(300, raw.companionThreadWidth)));
   if (Array.isArray(raw.companionRulesHintDismissed))
     out.companionRulesHintDismissed = [...new Set(raw.companionRulesHintDismissed.filter((c): c is string => typeof c === "string" && c.length > 0 && c.length <= 100))].slice(-200);
   if (Array.isArray(raw.githubHintSeen))
@@ -1449,6 +1468,17 @@ export type DeepLink =
       url: string;
       /** Open it in this session's Browser panel; null for the Browser view. */
       sessionId: string | null;
+    }
+  | {
+      action: "companion";
+      /** The companion's id (a stable link); `name` is then only a fallback. */
+      id: string | null;
+      /** Its name, matched ignoring case. A local companion wins over another computer's of the same name. */
+      name: string | null;
+      /** A paired computer, by name (ignoring case) or id: the companion on that computer. */
+      computer: string | null;
+      /** Text for the companion's message box. It is never sent: you press Enter. */
+      message: string | null;
     };
 
 /** The browser's Start session, from the window to main: which site action, on which page. */
@@ -1880,3 +1910,22 @@ export interface ShellCommandResult {
 
 /** `blocked`: notifications are turned off for Seshboard (or for every app) in the system's settings. `unknown` when it can't be told. */
 export type NotificationPermission = "allowed" | "blocked" | "unknown";
+
+/** The most jobs a companion's `companionSeen` keeps (the newest), and the most companions. */
+const SEEN_JOBS = 300;
+const SEEN_COMPANIONS = 50;
+
+/** `companionSeen` as stored: ids to finite times, the newest jobs of each companion only. */
+export function sanitizeCompanionSeen(value: unknown): Record<string, Record<string, number>> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const out: Record<string, Record<string, number>> = {};
+  for (const [companion, jobs] of Object.entries(value as Record<string, unknown>).slice(-SEEN_COMPANIONS)) {
+    if (!companion || companion.length > 100 || !jobs || typeof jobs !== "object" || Array.isArray(jobs)) continue;
+    const kept = Object.entries(jobs as Record<string, unknown>)
+      .filter((e): e is [string, number] => e[0].length > 0 && e[0].length <= 400 && typeof e[1] === "number" && Number.isFinite(e[1]) && e[1] >= 0)
+      .sort((a, b) => a[1] - b[1])
+      .slice(-SEEN_JOBS);
+    out[companion] = Object.fromEntries(kept);
+  }
+  return out;
+}

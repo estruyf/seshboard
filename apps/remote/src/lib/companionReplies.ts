@@ -105,7 +105,7 @@ export interface PhoneReplyDraft {
 
 /** What sending it does: a prompt to the companion with its quote, or your words straight to the session. */
 export function phoneReplySend(draft: PhoneReplyDraft, text: string): { kind: 'companion'; prompt: string } | { kind: 'session'; sessionId: string; text: string; quote: { key: string; excerpt: string } } {
-  if (draft.route === 'session' && draft.update && draft.to.job) return { kind: 'session', sessionId: draft.to.job.sessionId, text: text.trim(), quote: { key: draft.to.key, excerpt: draft.to.excerpt } };
+  if (draft.route === 'session' && draft.update && draft.to.job && draft.to.key !== null) return { kind: 'session', sessionId: draft.to.job.sessionId, text: text.trim(), quote: { key: draft.to.key, excerpt: draft.to.excerpt } };
   return { kind: 'companion', prompt: writeCompanionReply({ to: draft.to, text }) };
 }
 
@@ -128,18 +128,119 @@ export function phoneAnswerQuotes(items: readonly TranscriptItem[]): Map<string,
 /** A job in the filter on the phone: what the shared filter needs, plus the session's status for its dot. */
 export interface PhoneJob extends JobFilterItem {
   status: string;
+  /** Its lane colour (`JOB_LANES`), the one the computer gave it. */
+  lane: number;
 }
 
 /** Where a job stands for the filter: waiting for you (a question, an error, an answer unread), working, or done. */
 export const phoneJobState = (status: string): JobFilterState => (status === 'needs-you' || status === 'unread' || status === 'error' ? 'needs-you' : status === 'working' || status === 'background' ? 'running' : 'done');
 
 /** Every job the companion started that the phone's list has (it names them), for the filter. */
-export function phoneJobs(started: readonly string[], sessions: ReadonlyArray<{ id: string; title: string; projectName: string; status: string; updatedAt: number }>): PhoneJob[] {
+export function phoneJobs(started: readonly string[], sessions: ReadonlyArray<{ id: string; title: string; projectName: string; status: string; updatedAt: number }>, lanes: ReadonlyMap<string, number> = new Map()): PhoneJob[] {
   const byId = new Map(sessions.map((s) => [s.id, s]));
   return started.flatMap((id) => {
     const s = byId.get(id);
-    return s ? [{ id: s.id, title: s.title, project: s.projectName, status: s.status, state: phoneJobState(s.status), at: s.updatedAt }] : [];
+    return s ? [{ id: s.id, title: s.title, project: s.projectName, status: s.status, state: phoneJobState(s.status), at: s.updatedAt, lane: lanes.get(id) ?? 0 }] : [];
   });
+}
+
+// --- The overview (#424, board 14) ----------------------------------------------------------------------------------
+
+/** What the phone's overview reads of a row: when it came, whether it is a message, a report's first line, its first line. */
+export interface PhoneRowFacts {
+  at: number | null;
+  message: boolean;
+  report: string | null;
+  line: string | null;
+  /** A message from a job's thread you also posted in the overview. */
+  alsoPosted: boolean;
+}
+
+/** A job's card or echo in the phone's overview, as on the computer (`overviewRows`). */
+export type PhoneOverviewRow<R> =
+  | { kind: 'row'; row: R; job: string | null }
+  | { kind: 'job-card'; key: string; job: string; count: number; latest: string | null; lastAt: number | null; fresh: boolean }
+  | { kind: 'job-echo'; key: string; job: string; line: string | null; at: number };
+
+/**
+ * The phone's overview, by the computer's rules: the rows about no job, one card per job after the message that started
+ * it, and one echo per job whose newest message you haven't seen (`seen`), at the time it came. `jobOf` gives a row's
+ * job; `starts` each job's starting message, by its key.
+ */
+export function phoneOverview<R extends { key: string }>(rows: readonly R[], jobOf: (row: R) => string | null, starts: ReadonlyMap<string, string>, facts: (row: R) => PhoneRowFacts, seen: Readonly<Record<string, number>>): Array<PhoneOverviewRow<R>> {
+  const stats = new Map<string, { count: number; latest: string | null; lastAt: number | null; line: string | null; first: number }>();
+  const tags = rows.map(jobOf);
+  rows.forEach((row, i) => {
+    const job = tags[i];
+    if (!job) return;
+    const s = stats.get(job) ?? { count: 0, latest: null, lastAt: null, line: null, first: i };
+    stats.set(job, s);
+    const f = facts(row);
+    if (!f.message || row.key === starts.get(job)) return;
+    s.count++;
+    if (f.report) s.latest = f.report;
+    if (f.at !== null && (s.lastAt === null || f.at >= s.lastAt)) {
+      s.lastAt = f.at;
+      s.line = f.line;
+    }
+  });
+  const card = (job: string): PhoneOverviewRow<R> => {
+    const s = stats.get(job)!;
+    return { kind: 'job-card', key: `job-card:${job}`, job, count: s.count, latest: s.latest, lastAt: s.lastAt, fresh: s.lastAt !== null && s.lastAt > (seen[job] ?? 0) };
+  };
+  const index = new Map(rows.map((row, i) => [row.key, i]));
+  const under = new Map<string, string[]>();
+  const at = new Map<number, string[]>();
+  for (const [job, s] of [...stats].sort((a, b) => a[1].first - b[1].first)) {
+    const start = starts.get(job);
+    const i = start !== undefined ? index.get(start) : undefined;
+    if (i !== undefined && !tags[i]) under.set(start!, [...(under.get(start!) ?? []), job]);
+    else at.set(s.first, [...(at.get(s.first) ?? []), job]);
+  }
+  const out: Array<PhoneOverviewRow<R>> = [];
+  rows.forEach((row, i) => {
+    for (const job of at.get(i) ?? []) out.push(card(job));
+    const job = tags[i] ?? null;
+    if (!job) out.push({ kind: 'row', row, job: null });
+    else if (facts(row).alsoPosted) out.push({ kind: 'row', row, job });
+    for (const j of under.get(row.key) ?? []) out.push(card(j));
+  });
+  const echoes = [...stats]
+    .filter(([job, s]) => s.lastAt !== null && s.lastAt > (seen[job] ?? 0))
+    .map(([job, s]): PhoneOverviewRow<R> => ({ kind: 'job-echo', key: `job-echo:${job}`, job, line: s.line, at: s.lastAt! }))
+    .sort((a, b) => (a as { at: number }).at - (b as { at: number }).at);
+  for (const echo of echoes) {
+    const when = (echo as { at: number }).at;
+    let i = out.length;
+    while (i > 0) {
+      const prev = out[i - 1]!;
+      const t = prev.kind === 'row' ? facts(prev.row).at : prev.kind === 'job-echo' ? prev.at : null;
+      if (t === null || t <= when) break;
+      i--;
+    }
+    out.splice(i, 0, echo);
+  }
+  return out;
+}
+
+/** "Since you looked" on the phone: the jobs with something unseen, those that need you first, then the newest. */
+export function phoneSinceYouLooked<J extends { id: string; state: JobFilterState }>(jobs: readonly J[], lastAt: ReadonlyMap<string, number | null>, seen: Readonly<Record<string, number>>): J[] {
+  return jobs
+    .filter((j) => (lastAt.get(j.id) ?? 0) > (seen[j.id] ?? 0))
+    .sort((a, b) => Number(b.state === 'needs-you') - Number(a.state === 'needs-you') || (lastAt.get(b.id) ?? 0) - (lastAt.get(a.id) ?? 0));
+}
+
+/** The facts of a transcript item for the overview: messages are yours, the companion's text, session updates. */
+export function phoneItemFacts(item: TranscriptItem, at: number | null): PhoneRowFacts {
+  const first = (text: string) => text.split('\n').map((l) => l.trim()).find(Boolean) ?? null;
+  if (item.kind === 'text') return { at, message: true, report: null, line: first(item.text), alsoPosted: false };
+  if (item.kind !== 'message') return { at, message: false, report: null, line: null, alsoPosted: false };
+  const text = textOf(item.message);
+  const update = parseSessionUpdate(text);
+  const from = update ? null : parseAgentMessage(text);
+  const reply = parseCompanionReply(text);
+  const report = update ? (first(update.lines.join('\n')) ?? update.title) : from ? first(from.text) : null;
+  return { at, message: true, report, line: report ?? first(reply?.text ?? text), alsoPosted: reply?.overview === true };
 }
 
 /** A chip's state dot, in the state colours. */

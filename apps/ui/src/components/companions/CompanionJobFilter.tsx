@@ -12,7 +12,7 @@ import { Popover } from '../ui/Popover.tsx';
 import { CHIP_DOT, type ChatJob } from './companionReplyState.ts';
 
 /*
- * The job filter over a companion's chat (#424), under its Activity card. It never scrolls sideways: All, chips for the
+ * The job filter over a companion's chat (#424), just above its message box, in the box's column. It never scrolls sideways: All, chips for the
  * live jobs (waiting for you, then working) wrapping onto at most two lines, "+N" for the live jobs that don't fit, and
  * Jobs ▾ (⌥⌘J), a searchable list of every job. A job picked there without a chip (a done one) joins the row as a
  * selected chip with ×. Which chips show is `jobFilterRow` (protocol, shared with the phone).
@@ -116,7 +116,8 @@ export function JobFilterRow({ jobs, picked, onPick, active }: { jobs: readonly 
   };
 
   return (
-    <div className="mx-auto w-full max-w-3xl shrink-0 px-6 pt-1 pb-1.5" data-job-filter>
+    // In the composer's column (TranscriptView), so its edges are the message box's and the Activity card's.
+    <div className="min-w-0 shrink-0" data-job-filter>
       <div className="relative flex min-w-0 items-start gap-2">
         <div ref={rowRef} role="tablist" aria-label="Show messages about" className="flex min-w-0 flex-1 flex-wrap items-center gap-1 overflow-hidden" data-job-chips>
           <button {...tab(null, 0)} className={`${CHIP} shrink-0 ${chipLook(picked === null)}`}>
@@ -205,7 +206,8 @@ export function JobsPopover({ jobs, picked, anchor, onPick, onClose }: { jobs: r
 
   const now = Date.now();
   return (
-    <Popover x={(rect?.right ?? width) - width} y={(rect?.bottom ?? 0) + 4} width={width} anchor={anchor} onClose={onClose} role="dialog" aria-label="Jobs" data-job-picker>
+    // Above its button: the row sits just over the message box, at the bottom of the window.
+    <Popover x={(rect?.right ?? width) - width} y={(rect?.top ?? 0) - 4} above width={width} anchor={anchor} onClose={onClose} role="dialog" aria-label="Jobs" data-job-picker>
       <div className="px-2 pt-1 pb-1.5">
         <label className={`${FIELD} flex h-8 items-center gap-2 px-2.5 text-ui`}>
           <Search size={13} className="shrink-0 text-faint" aria-hidden />

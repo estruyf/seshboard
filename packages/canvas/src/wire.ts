@@ -73,10 +73,21 @@ export interface CanvasCompose {
   text?: string;
   chips?: CanvasChip[];
   /**
-   * The project the message is for, when it is not the one the canvas shows: a GitHub repository (`owner/name`), which
-   * Seshboard finds among your projects (and offers to clone when it is not there), or a project's folder.
+   * Where the message goes, when not to the box beside the canvas: a GitHub repository (`owner/name`), which Seshboard
+   * finds among your projects (and offers to clone when it is not there), a project's folder, or one of your companions
+   * on this computer by its name or id (`host.companions()` lists them): its chat opens with the message in its box.
    */
-  target?: { repo?: string; folder?: string };
+  target?: { repo?: string; folder?: string; companion?: string };
+}
+
+/** One of your companions on this computer, as `host.companions()` answers. */
+export interface CanvasCompanion {
+  id: string;
+  name: string;
+  /** Paused: it starts no sessions until you resume it. A message still reaches its chat. */
+  paused: boolean;
+  /** Its projects' folders; null for all of them (All projects, or its reach Anywhere). */
+  projects: string[] | null;
 }
 
 /** Seshboard to the canvas. Each gets one `result` with the same `id`. */
@@ -105,7 +116,7 @@ export type FromCanvas =
   | { type: 'call'; call: number; method: string; params: unknown };
 
 /** What a canvas can call on Seshboard, each answered once. */
-export const CANVAS_CALLS = ['sessions', 'watchSessions', 'showSession', 'openFile', 'usage', 'tokens', 'activity', 'badge', 'notify', 'startSessions'] as const;
+export const CANVAS_CALLS = ['sessions', 'watchSessions', 'showSession', 'openFile', 'usage', 'tokens', 'activity', 'badge', 'notify', 'startSessions', 'companions'] as const;
 export type CanvasCallMethod = (typeof CANVAS_CALLS)[number];
 
 /** How a session is doing, as Seshboard's sidebar shows it, most urgent first. */
@@ -250,12 +261,13 @@ export function readFromCanvas(raw: unknown): FromCanvas | null {
     const target = compose.target && typeof compose.target === 'object' ? (compose.target as Record<string, unknown>) : null;
     const repo = typeof target?.repo === 'string' && /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(target.repo) ? target.repo : undefined;
     const folder = typeof target?.folder === 'string' && target.folder.length <= 1024 ? target.folder : undefined;
+    const companion = typeof target?.companion === 'string' && target.companion.trim() && target.companion.length <= 200 ? target.companion.trim() : undefined;
     return {
       type: 'compose',
       compose: {
         ...(typeof compose.text === 'string' ? { text: compose.text } : {}),
         ...(Array.isArray(compose.chips) ? { chips: compose.chips.slice(0, 20) as CanvasChip[] } : {}),
-        ...(repo || folder ? { target: { ...(repo ? { repo } : {}), ...(folder ? { folder } : {}) } } : {}),
+        ...(repo || folder || companion ? { target: { ...(repo ? { repo } : {}), ...(folder ? { folder } : {}), ...(companion ? { companion } : {}) } } : {}),
       },
     };
   }

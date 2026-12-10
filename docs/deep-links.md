@@ -1,6 +1,6 @@
 # Links: open Seshboard from a URL
 
-Seshboard registers the `seshboard://` URL scheme. A link opens the app on **New session** with the folder and prompt already filled in, jumps to an existing session, or opens a web page in Seshboard's browser. You can put these links in runbooks, alerts, READMEs, issue templates or Raycast and Alfred scripts, or run `open "seshboard://…"` from a shell. They work like Claude Code's own [`claude-cli://` deep links](https://code.claude.com/docs/en/deep-links).
+Seshboard registers the `seshboard://` URL scheme. A link opens the app on **New session** with the folder and prompt already filled in, jumps to an existing session or companion, or opens a web page in Seshboard's browser. You can put these links in runbooks, alerts, READMEs, issue templates or Raycast and Alfred scripts, or run `open "seshboard://…"` from a shell. They work like Claude Code's own [`claude-cli://` deep links](https://code.claude.com/docs/en/deep-links).
 
 [← Back to the README](../README.md)
 
@@ -75,6 +75,25 @@ seshboard://open?url=http%3A%2F%2Flocalhost%3A5173&session=0b9a7c1e-1234-4abc-9d
 In the Browser view, a tab already on that address comes to the front instead of a second tab (`openFavorite` in `apps/ui/src/state/browserViewStore.ts`). The browser must be on (Settings › General › Allow browser). Main checks that before it hands the link to the window, and refuses the link with a message if it is off.
 
 Browser pickers send links here. [LinkLane](https://github.com/estruyf/LinkLane) lists Seshboard among its browsers when Seshboard is installed, and runs `open -a Seshboard "seshboard://open?url=…"`.
+
+## Open a companion
+
+```text
+seshboard://companion?name=Nova
+seshboard://companion?id=6f1c2a8e-5b7d-4e3a-9c10-2d4e6f8a0b1c
+seshboard://companion?name=Innie&computer=involv-elio&message=Ship%20it
+```
+
+Opens the companion as a click on its face on the rail does: its own view for a companion on this computer, its chat on the other computer for a paired computer's.
+
+| Parameter | What it does |
+|---|---|
+| `name` | The companion's name, ignoring case. When a companion here and one on a paired computer share the name, the one here opens. |
+| `id` | The companion's ID, for a link that keeps working after a rename. A link needs `name` or `id`. With both, `id` wins and `name` is a fallback. |
+| `computer` | A paired computer, by its name (ignoring case) or ID: the companion on that computer. |
+| `message` | Text for the companion's message box, URL-encoded, at most 5,000 characters. It is never sent: you read it and press Enter, as with a `new-session` link. |
+
+An unknown name or ID, an unknown computer, or a computer that is offline brings the window up with a message that says so. Nothing else changes.
 
 ## Bring the window up
 

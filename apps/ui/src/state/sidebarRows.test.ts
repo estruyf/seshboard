@@ -203,6 +203,36 @@ describe('a session read while open', () => {
   });
 });
 
+describe('a session that is not a companion’s, through its turns', () => {
+  const waiting = { sinceOf: (r: SessionRowData) => (r.unread ? r.updatedAt : null), showWaiting: true };
+  const groupOf = (r: SessionRowData) => groupSessions([r], waiting)[0]!.group;
+  const finished = row('mine', { updatedAt: NOW - HOUR, unread: true });
+
+  it('waits for you when its turn ends, stays there while you read it, and goes to Open once you leave', () => {
+    expect(groupOf(finished)).toBe('needs-you');
+    // Opened and read: held in place while it is open.
+    holdRead('mine');
+    try {
+      expect(groupOf({ ...finished, unread: false })).toBe('needs-you');
+    } finally {
+      releaseRead('mine');
+    }
+    expect(groupOf({ ...finished, unread: false })).toBe('open');
+  });
+
+  it('Mark as unread puts it back in Waiting for you, held or not', () => {
+    const read = { ...finished, unread: false };
+    expect(groupOf({ ...read, unread: true })).toBe('needs-you');
+    holdRead('mine');
+    try {
+      expect(groupOf({ ...read, unread: true })).toBe('needs-you');
+    } finally {
+      releaseRead('mine');
+    }
+    expect(groupOf({ ...read, unread: true })).toBe('needs-you');
+  });
+});
+
 describe('groupSessions', () => {
   const rows = [
     row('pinned-yesterday', { updatedAt: NOW - 20 * HOUR, pinned: true }),

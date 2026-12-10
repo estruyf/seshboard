@@ -126,6 +126,8 @@ export interface SessionToolsDeps {
     /** The project a session's panel shows a canvas on, when not the session's own (open_canvas, or its picker). */
     projectFor?(sessionId: string, id: string): string | null;
     useProject?(sessionId: string, id: string, project: string | null): void;
+    /** The canvases a session's panel shows on another project than its own (a project's canvas opened from a companion's chat). */
+    openElsewhere?(sessionId: string): Array<{ id: string; project: string }>;
     action(cwd: string, id: string, name: string, input: unknown): Promise<unknown>;
     log(cwd: string, id: string): Array<{ at: number; level: string; from: string; text: string }>;
   };
@@ -347,7 +349,14 @@ export class SessionTools {
 
   private listCanvases(sessionId: string): OrchestratorToolResult {
     const cwd = this.canvasCwd(sessionId);
-    const canvases = cwd ? this.deps.canvases.list(cwd) : [];
+    const here = cwd ? this.deps.canvases.list(cwd) : [];
+    // And the ones its panel shows on another project, with that project: their actions run there.
+    const named = (folder: string) => this.deps.projects().find((p) => p.root === folder)?.name ?? folder;
+    const elsewhere = (this.deps.canvases.openElsewhere?.(sessionId) ?? []).flatMap(({ id, project }) => {
+      const found = this.deps.canvases.list(project).find((c) => c.id === id);
+      return found && !here.some((c) => c.id === id) ? [{ ...found, project: named(project) }] : [];
+    });
+    const canvases: Array<(typeof here)[number] & { project?: string }> = [...here, ...elsewhere];
     if (canvases.length === 0) return { text: 'This project has no canvases (none in .seshboard/canvases), and the user has none for it. canvas_guide says how to write one.' };
     return {
       text: json(
@@ -356,6 +365,7 @@ export class SessionTools {
           // A project's canvas follows the branch; one of the user's (`~` before its id) lives in their canvases folder.
           kind: c.source === 'user' ? "the user's own" : "the project's",
           name: c.name,
+          ...(c.project ? { project: c.project } : {}),
           ...(c.description ? { description: c.description } : {}),
           trusted: c.trusted,
           state: c.state,

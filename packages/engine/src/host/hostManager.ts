@@ -196,7 +196,12 @@ export interface HostManagerDeps {
    * A session in `cwd` that checks each tool call against a scope (a companion's own, in its folder): the check, read
    * at each call. Undefined for every other session, which gets no hook.
    */
-  scopeGuardFor?: (cwd: string) => ((toolName: string, input: Record<string, unknown>) => { decision: 'deny' | 'ask'; reason: string } | null) | undefined;
+  scopeGuardFor?: (cwd: string) => ((toolName: string, input: Record<string, unknown>) => { decision: 'deny' | 'ask'; reason: string; folder?: string } | null) | undefined;
+  /**
+   * "Always allow" a folder on a companion's card (`PermissionRequest.alwaysFolder`, offered by its scope guard): adds
+   * it to the companion's folders. False when it couldn't, and the call is then allowed this once only.
+   */
+  allowFolder?: (sessionId: string, folder: string) => boolean;
   /** Who asks on a session's own cards when it is not "Claude Code": a companion's own chat asks as the companion ("Nova"). */
   askerFor?: (sessionId: string) => string | null;
   /** The project's own plan mode instructions for a session in `cwd`; null for none. Read when a process starts. */
@@ -311,6 +316,8 @@ const DEFAULT_MODELS: ModelOption[] = [
 export class HostManager {
   private readonly hosts = new Map<string, SessionHost>();
   private readonly pending = new Map<string, Pending>();
+  /** The folder a companion's scope guard offers to always allow, by the id of the call it asked about (`scopeGuardOf`). */
+  private readonly folderOffers = new Map<string, string>();
   private readonly commandsByCwd = new Map<string, SlashCommand[]>();
   private models: ModelOption[] = DEFAULT_MODELS;
   private warm: Warm | undefined;
@@ -802,6 +809,8 @@ export class HostManager {
         updatedInput: decision.updatedInput ?? pending.input,
       };
       if (decision.always && pending.suggestions && !pending.own) result.updatedPermissions = pending.suggestions;
+      // The folder joins the companion's folders before the call goes on, so its next calls there don't ask.
+      if (decision.folder && pending.request.alwaysFolder) this.deps.allowFolder?.(pending.request.sessionId, pending.request.alwaysFolder);
       pending.own?.(browserAnswerOf(decision));
       this.settle(requestId, result);
       // "Always" can switch the mode too (Accept edits for this session), which the other waiting prompts miss.
@@ -1455,7 +1464,7 @@ export class HostManager {
         sessions: warm || orchestrate || config.readOnly ? null : ((await this.deps.sessionsServer?.(() => hostRef?.sessionId ?? null, config.cwd)) ?? null),
         skimMarks: this.skimMarks,
         planModeInstructions: this.deps.planModeInstructionsFor?.(config.cwd) ?? null,
-        ...(this.deps.scopeGuardFor?.(config.cwd) ? { scopeGuard: this.deps.scopeGuardFor(config.cwd) } : {}),
+        ...this.scopeGuardOf(config.cwd),
       },
       {
         info: (info) => this.onInfo(host, info),
@@ -1570,6 +1579,26 @@ export class HostManager {
     }
   }
 
+  /**
+   * The session's scope guard (a companion's chat), which notes the folder its asks offer by the call's id: the card
+   * that call raises next (`prompt`) offers to always allow it.
+   */
+  private scopeGuardOf(cwd: string): { scopeGuard?: NonNullable<HostConfig['scopeGuard']> } {
+    const guard = this.deps.scopeGuardFor?.(cwd);
+    if (!guard) return {};
+    return {
+      scopeGuard: (toolName, input, toolUseId) => {
+        const said = guard(toolName, input);
+        if (said?.decision === 'ask' && said.folder && toolUseId) {
+          // A call whose card never comes (the turn stopped) leaves its entry: keep only the newest few.
+          if (this.folderOffers.size >= 100) this.folderOffers.delete(this.folderOffers.keys().next().value!);
+          this.folderOffers.set(toolUseId, said.folder);
+        }
+        return said ? { decision: said.decision, reason: said.reason } : null;
+      },
+    };
+  }
+
   private prompt(sessionId: string, toolName: string, input: Record<string, unknown>, options: Parameters<CanUseTool>[2], own?: OwnCard): Promise<PermissionResult> {
     // Once per call: Claude's new attempt has a new id, so it can't come back here again.
     const before = this.callsBeforeMode.get(sessionId);
@@ -1581,6 +1610,8 @@ export class HostManager {
       const str = (v: unknown) => (typeof v === 'string' && v ? v : null);
       const clipped = clipJson(input, 20_000);
       const always = own ? null : describeSuggestions(options.suggestions);
+      const folder = own ? undefined : this.folderOffers.get(options.toolUseID);
+      if (folder) this.folderOffers.delete(options.toolUseID);
       const request: PermissionRequest = {
         requestId,
         sessionId,
@@ -1594,6 +1625,7 @@ export class HostManager {
         blockedPath: str(options.blockedPath),
         alwaysLabel: always?.label ?? null,
         ...(always ? { alwaysDetail: always.detail } : {}),
+        ...(folder ? { alwaysFolder: folder } : {}),
         agentId: str(options.agentID),
         createdAt: Date.now(),
         // Seshboard's own card (a browser site, a session to start): its words, and Allow for this session when it has one.

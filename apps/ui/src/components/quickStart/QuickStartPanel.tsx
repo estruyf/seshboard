@@ -51,6 +51,7 @@ import {
   tokenLabel,
   whereLabel,
   type QuickAction,
+  type QuickCompanion,
   type QuickField,
   type QuickList,
   type QuickOptions,
@@ -59,6 +60,9 @@ import {
 } from './quickStartModel.ts';
 import { projectProfile, quickSetup, startQuickSession, type QuickSetup } from './quickStartSession.ts';
 import { useQuickProjects } from './useQuickProjects.ts';
+import { useQuickCompanions, type QuickCompanionFace } from './useQuickCompanions.ts';
+import { CompanionAvatar } from '../companions/CompanionAvatar.tsx';
+import { ComputerChip } from '../computers/ComputerChip.tsx';
 
 const bridge = () => window.seshboard;
 /** How long the confirmation stays before the panel closes by itself. */
@@ -159,6 +163,7 @@ export function QuickStartPanel() {
 
   // The lists.
   const quickProjects = useQuickProjects(field.query);
+  const { companions: quickCompanions, faces: companionFaces } = useQuickCompanions();
   const waiting = useMemo(() => menuBarRows({ rows: listed, permissions: permissions.values(), catchUps: new Map(), projectName, now, finishedLimit: Infinity }), [listed, permissions, projectName, now]);
   const working = useMemo(() => waiting.filter((row) => row.section === 'working'), [waiting]);
   const review = useMemo(() => waiting.filter((row) => row.section === 'finished'), [waiting]);
@@ -183,8 +188,8 @@ export function QuickStartPanel() {
     () =>
       list
         ? quickListSection(list, list === 'working' ? working : review, field.query)
-        : quickStartSections({ actions, needsYou: waiting, showNeedsYou: prefs.quickStartNeedsYou, projects: quickProjects, filter: field.query, questions: !!questionsDir }),
-    [list, working, review, actions, waiting, prefs.quickStartNeedsYou, quickProjects, field.query, questionsDir],
+        : quickStartSections({ actions, companions: attached ? [] : quickCompanions, needsYou: waiting, showNeedsYou: prefs.quickStartNeedsYou, projects: quickProjects, filter: field.query, questions: !!questionsDir }),
+    [list, working, review, actions, attached, quickCompanions, waiting, prefs.quickStartNeedsYou, quickProjects, field.query, questionsDir],
   );
   const rows = useMemo(() => sections.flatMap((s) => s.rows), [sections]);
   const activeIndex = Math.min(active, Math.max(0, rows.length - 1));
@@ -294,10 +299,18 @@ export function QuickStartPanel() {
     close();
   };
 
+  /** A companion, in the main window as its rail face opens it: its view here, or its chat on the other computer. */
+  const openCompanion = (companion: QuickCompanion) => {
+    if (companion.offline) return setNotice(`${companion.computerName} is offline. Open ${companion.name} once it is back.`);
+    bridge()?.showInMain({ kind: 'companion', id: companion.id, computerId: companion.computerId });
+    close();
+  };
+
   const choose = (row: QuickRow | undefined) => {
     if (!row) return;
     if (row.kind === 'action') return runQuickAction(row.action);
     if (row.kind === 'needs-you' || row.kind === 'session') return openSession(row.session.id);
+    if (row.kind === 'companion') return openCompanion(row.companion);
     const root = row.kind === 'project' ? row.project.root : questionsDir;
     if (!root) return;
     if (setup?.root !== root) {
@@ -719,7 +732,7 @@ export function QuickStartPanel() {
                       </div>
                       {section.rows.map((row) => {
                         const index = rows.indexOf(row);
-                        return <Row key={row.id} row={row} index={index} active={index === activeIndex} onHover={() => setActive(index)} onPick={() => choose(row)} questionsDir={questionsDir} />;
+                        return <Row key={row.id} row={row} index={index} active={index === activeIndex} onHover={() => setActive(index)} onPick={() => choose(row)} questionsDir={questionsDir} faces={companionFaces} />;
                       })}
                     </div>
                   ))}
@@ -759,7 +772,7 @@ export function QuickStartPanel() {
               <>
                 <span className="flex-1" />
                 <Button variant="quiet" size="sm" shortcut="quickstart.start" onClick={() => choose(activeRow)} disabled={!activeRow || (activeRow.kind === 'action' && shooting)} aria-busy={activeRow?.kind === 'action' && shooting}>
-                  {activeRow?.kind === 'action' ? actionVerb(activeRow.action, shooting) : activeRow?.kind === 'needs-you' || activeRow?.kind === 'session' ? 'Open' : 'Pick project'}
+                  {activeRow?.kind === 'action' ? actionVerb(activeRow.action, shooting) : activeRow?.kind === 'needs-you' || activeRow?.kind === 'session' || activeRow?.kind === 'companion' ? 'Open' : 'Pick project'}
                 </Button>
               </>
             )}
@@ -798,7 +811,7 @@ function actionVerb(action: QuickAction, shooting: boolean): string {
 }
 
 /** One row of the first screen (an action, a session waiting on you, a project, or Quick question), or of a list. */
-function Row({ row, index, active, onHover, onPick, questionsDir }: { row: QuickRow; index: number; active: boolean; onHover(): void; onPick(): void; questionsDir: string | null }) {
+function Row({ row, index, active, onHover, onPick, questionsDir, faces }: { row: QuickRow; index: number; active: boolean; onHover(): void; onPick(): void; questionsDir: string | null; faces: ReadonlyMap<string, QuickCompanionFace> }) {
   const projects = useProjects((s) => s.projects);
   const base = `mx-2 flex h-10 cursor-default items-center gap-3 rounded-lg px-2.5 text-body ${active ? 'bg-selected' : ''}`;
   const common = { id: `quick-start-row-${index}`, role: 'option', 'aria-selected': active, onMouseMove: onHover, onMouseDown: (e: ReactMouseEvent) => e.preventDefault(), onClick: onPick, className: base };
@@ -816,6 +829,27 @@ function Row({ row, index, active, onHover, onPick, questionsDir }: { row: Quick
           <span className="truncate text-ui text-faint">{row.action.detail}</span>
         </span>
         {shortcut && <Kbd shortcut={shortcut} tone="cap" />}
+      </div>
+    );
+  }
+  if (row.kind === 'companion') {
+    const { companion } = row;
+    const face = faces.get(companion.key);
+    const tone = companion.tone === 'needs-you' ? 'text-warn' : companion.tone === 'working' ? 'text-accent-ink' : 'text-faint';
+    return (
+      <div {...common} className={`${base} ${companion.offline ? 'opacity-60' : ''}`} aria-label={[companion.name, companion.computerName ? `on ${companion.computerName}` : companion.reach, companion.state].filter(Boolean).join(', ')} data-quick-start-companion={companion.name} data-quick-start-companion-remote={companion.computerId ?? undefined} data-quick-start-companion-offline={companion.offline || undefined}>
+        <span className="flex size-6 shrink-0 items-center justify-center">{face && <CompanionAvatar companion={face.look} state={face.face} size={24} labelled={false} loop={!companion.offline} />}</span>
+        <span className="flex min-w-0 flex-1 items-baseline gap-2">
+          <span className="truncate">{companion.name}</span>
+          {companion.computerId ? (
+            <ComputerChip name={companion.computerName ?? ''} computerId={companion.computerId} offline={companion.offline} size="row">
+              on {companion.computerName}
+            </ComputerChip>
+          ) : (
+            <span className="shrink-0 truncate text-ui text-faint">{companion.reach}</span>
+          )}
+        </span>
+        <span className={`shrink-0 truncate text-ui ${tone}`}>{companion.state}</span>
       </div>
     );
   }

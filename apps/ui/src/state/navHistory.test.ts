@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { emptyHistory, HISTORY_LIMIT, PASSING_MS, record, settingsOrigin, step, type NavHistory, type NavPlace } from './navHistory.ts';
+import { leaf } from './tiling.ts';
 
 /** A session place: no pane (Home), one, or two side by side; `active` is the first unless said. */
 const session = (first: string | null, second: string | null = null, active: 'first' | 'second' = 'first'): NavPlace => ({
@@ -115,5 +116,16 @@ describe('settingsOrigin', () => {
   it('is null for a project not reached from Settings', () => {
     expect(settingsOrigin(visit(session('a'), project('/p')), '/p')).toBeNull();
     expect(settingsOrigin(visit(settings('memory'), project('/p')), '/q')).toBeNull();
+  });
+});
+
+describe('back and forward through a companion’s job threads', () => {
+  it('makes each thread opened beside the chat a step of its own, and closing it another', () => {
+    const chat = { view: 'session' as const, layout: leaf('chat'), active: 'chat', companion: 'nova' };
+    let h = record(emptyHistory, chat, 1_000);
+    h = record(h, { ...chat, thread: 'job-a' }, 5_000);
+    h = record(h, { ...chat, thread: 'job-b' }, 9_000);
+    h = record(h, chat, 13_000);
+    expect(h.entries.map((e) => (e.view === 'session' ? (e.thread ?? 'none') : e.view))).toEqual(['none', 'job-a', 'job-b', 'none']);
   });
 });

@@ -255,6 +255,8 @@ export const RemoteCompanion = z.object({
         id: z.string().max(400),
         title: z.string().max(500),
         startedAt: z.number(),
+        /** Its lane colour (`JOB_LANES`), the one the computer gave it; a computer from before lanes sends none. */
+        lane: z.number().int().min(0).max(63).optional(),
         computer: z
           .object({
             name: z.string().max(200),

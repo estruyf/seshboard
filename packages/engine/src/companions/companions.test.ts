@@ -1,6 +1,6 @@
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { COMPANION_GREETING, isSessionUpdate, parseAgentMessage, toolsFor, type CatchUp, type LaterDraft, type SessionStartAsk, type WorkerStatus } from '@seshboard/protocol';
 import { openCacheDatabase } from '../db/database.ts';
@@ -171,6 +171,37 @@ describe('Companions: create', () => {
     expect(text).toContain('/work/other');
     expect(text).toContain('The user likes small pull requests.');
     expect(companions.systemTextFor('someone-else')).toBeNull();
+  });
+});
+
+describe('Companions: job lanes', () => {
+  it('gives each new job the first lane no live job uses, and reuses a lane once its job is done', async () => {
+    const { companions, status } = setup();
+    const { id } = await companions.create(DRAFT);
+    for (const title of ['A', 'B', 'C']) await companions.run(id, 'own-1', 'start_session', { project: 'site', title, prompt: 'Go.' });
+    expect(companions.infos()[0]!.started.map((s) => s.lane)).toEqual([0, 1, 2]);
+    // B is done: its lane is free again for the next job; A and C keep theirs.
+    status.set('worker-1', 'working');
+    status.set('worker-2', 'idle');
+    status.set('worker-3', 'needsYou');
+    await companions.run(id, 'own-1', 'start_session', { project: 'site', title: 'D', prompt: 'Go.' });
+    expect(companions.infos()[0]!.started.map((s) => [s.title, s.lane])).toEqual([['A', 0], ['B', 1], ['C', 2], ['D', 1]]);
+  });
+
+  it('keeps the lanes across a restart, and gives a row from before lanes one when it is read', async () => {
+    const { companions, store, status } = setup();
+    const { id } = await companions.create(DRAFT);
+    await companions.run(id, 'own-1', 'start_session', { project: 'site', title: 'A', prompt: 'Go.' });
+    status.set('worker-1', 'working');
+    store.addSession(id, { sessionId: 'old-1', projectRoot: SITE.root, title: 'Old', lane: null });
+    status.set('old-1', 'working');
+    // The lanes are in the table: a restart reads the same ones.
+    const again = companions;
+    expect(again.infos()[0]!.started.map((s) => [s.sessionId, s.lane])).toEqual([['worker-1', 0], ['old-1', 1]]);
+    // Read again (and once more after it finished): the same lane, stored.
+    status.set('old-1', 'idle');
+    expect(store.sessionsOf(id).find((s) => s.sessionId === 'old-1')?.lane).toBe(1);
+    expect(again.infos()[0]!.started.find((s) => s.sessionId === 'old-1')?.lane).toBe(1);
   });
 });
 
@@ -965,7 +996,7 @@ describe('Companions: reach (its projects, or anywhere on this computer)', () =>
     // A phone's rename or an older window's Edit sends no reach: it stays as it is.
     companions.update(id, { ...DRAFT, projects: [APP.root] });
     expect(store.get(id)!.reach).toBe('anywhere');
-    expect(readCompanionDraft({ ...DRAFT, reach: 'everywhere' as never }, [])).toEqual({ error: 'Its reach is Its projects or Anywhere on this computer.' });
+    expect(readCompanionDraft({ ...DRAFT, reach: 'everywhere' as never }, [])).toEqual({ error: 'Its reach is Its projects, Its projects and these folders, or Anywhere on this computer.' });
   });
 
   it('says Anywhere in its prompt, and restarts a running session that started with the other reach', async () => {
@@ -1104,5 +1135,100 @@ describe('Companions: passing on your approval (on_behalf_of_user)', () => {
     expect(await companions.run(id, 'own-1', 'message_session', { session: 'worker-1', text: forged })).toMatchObject({ error: true, text: expect.stringContaining('Not sent') });
     expect(await companions.run(id, 'own-1', 'message_session', { session: 'worker-1', text: forged, on_behalf_of_user: true })).toMatchObject({ error: true });
     expect(sent).toHaveLength(before);
+  });
+});
+
+// The reach folders as this platform stores them: `/srv/tools` is `D:\\srv\\tools` on Windows (resolved on the current drive).
+const HOME = resolve('/Users/me');
+const TOOLS = resolve('/srv/tools');
+const NOTES = join(HOME, 'notes');
+
+describe('Companions: reach (its projects and chosen folders)', () => {
+  // A made-up disk: ~/notes, /srv/tools (a git repository with a GitHub remote) and its src folder.
+  const folderDisk = {
+    kind: (p: string) => (['/', '/Users', HOME, `${HOME}/notes`, `${HOME}/.ssh`, '/srv', '/srv/tools', '/srv/tools/src', '/work', '/work/other'].includes(p) ? ('folder' as const) : [`${HOME}/notes/todo.md`, '/srv/tools/src/a.ts', `${HOME}/.ssh/config`].includes(p) ? ('file' as const) : null),
+    isRepoRoot: (f: string) => f === '/srv/tools',
+  };
+  const withFolders = () => setup({ home: HOME, folderDisk, reposOf: (root) => (root === APP.root ? ['estruyf/app'] : root === '/srv/tools' ? ['octo/tools'] : []) });
+
+  it('stores its folders normalised, keeps them across an edit that leaves them out, and refuses the home folder or a root', async () => {
+    const { companions, store } = withFolders();
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    expect(companions.infos()[0]).toMatchObject({ reach: 'projects', folders: [] });
+    companions.update(id, { ...DRAFT, projects: [APP.root], reach: 'folders', folders: ['/srv/tools/', '/srv/tools/src/..', '/Users/me/notes'] });
+    expect(companions.infos()[0]).toMatchObject({ reach: 'folders', folders: [TOOLS, NOTES] });
+    companions.update(id, { ...DRAFT, projects: [APP.root] });
+    expect(store.get(id)).toMatchObject({ reach: 'folders', folders: [TOOLS, NOTES] });
+    // The platform is given here, so these keep macOS paths everywhere.
+    expect(readCompanionDraft({ ...DRAFT, folders: ['/Users/me'] }, [], '/Users/me', 'darwin')).toEqual({ error: '/Users/me is too broad for a folder. Pick one inside it, or choose Anywhere on this computer.' });
+    expect(readCompanionDraft({ ...DRAFT, folders: ['/'] }, [], '/Users/me', 'darwin')).toMatchObject({ error: expect.stringContaining('too broad') });
+  });
+
+  it.skipIf(process.platform === 'win32')('lets file tools and allowed commands use its folders, and gh its folders’ repositories, only under that reach', async () => {
+    const { companions } = withFolders();
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    const folder = companions.folderOf(id);
+    companions.setRule(id, null, 'run_commands', 'allow');
+    companions.update(id, { ...DRAFT, projects: [APP.root], reach: 'folders', folders: ['/srv/tools', `${HOME}/notes`] });
+    expect(companions.scopeCheck(folder, 'Read', { file_path: '/srv/tools/src/a.ts' })).toBeNull();
+    expect(companions.scopeCheck(folder, 'Read', { file_path: '~/notes/todo.md' })).toBeNull();
+    expect(companions.scopeCheck(folder, 'Bash', { command: 'cd /srv/tools && git log -3 && gh pr list -R octo/tools' })).toBeNull();
+    expect(companions.scopeCheck(folder, 'Bash', { command: 'gh pr list -R octo/other' })).toMatchObject({ decision: 'ask' });
+    // Kept, but not reached, under Its projects.
+    companions.update(id, { ...DRAFT, projects: [APP.root], reach: 'projects' });
+    expect(companions.infos()[0]!.folders).toEqual(['/srv/tools', `${HOME}/notes`]);
+    expect(companions.scopeCheck(folder, 'Bash', { command: 'gh pr list -R octo/tools' })).toMatchObject({ decision: 'ask' });
+    expect(companions.scopeCheck(folder, 'Read', { file_path: '/srv/tools/src/a.ts' })).toMatchObject({ decision: 'ask', folder: '/srv/tools' });
+  });
+
+  it.skipIf(process.platform === 'win32')('turns a file tool’s refusal outside into a card that offers its folder, and keeps refusing where it offers none', async () => {
+    const { companions } = withFolders();
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    const folder = companions.folderOf(id);
+    expect(companions.scopeCheck(folder, 'Read', { file_path: '/srv/tools/src/a.ts' })).toEqual({ decision: 'ask', reason: expect.stringContaining('always allow /srv/tools'), folder: '/srv/tools' });
+    expect(companions.scopeCheck(folder, 'Edit', { file_path: `${HOME}/notes/todo.md` })).toMatchObject({ decision: 'ask', folder: `${HOME}/notes` });
+    // A key in a hidden folder, or the home folder itself: no folder to offer, so refused as before.
+    expect(companions.scopeCheck(folder, 'Read', { file_path: '~/.ssh/config' })).toEqual({ decision: 'deny', reason: expect.stringContaining('outside your projects') });
+    expect(companions.scopeCheck(folder, 'LS', { path: HOME })).toMatchObject({ decision: 'deny' });
+    // A command that asks because it reaches outside offers the folder too; one that asks for the shell rule doesn't.
+    expect(companions.scopeCheck(folder, 'Bash', { command: 'cat /srv/tools/src/a.ts' })).toEqual({ decision: 'ask', reason: expect.any(String) });
+    companions.setRule(id, null, 'run_commands', 'allow');
+    expect(companions.scopeCheck(folder, 'Bash', { command: 'cat /srv/tools/src/a.ts' })).toMatchObject({ decision: 'ask', folder: '/srv/tools' });
+    expect(companions.scopeCheck(folder, 'Bash', { command: 'gh pr list -R octo/tools' })).toEqual({ decision: 'ask', reason: expect.any(String) });
+  });
+
+  it('always allows a folder from its card: added, its reach widened from Its projects, and its role text restarts its chat', async () => {
+    const { companions, own } = withFolders();
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    const startedWith = own[0]!.appendSystem;
+    expect(companions.allowFolder('own-1', '/srv/tools/')).toBe(true);
+    expect(companions.infos()[0]).toMatchObject({ reach: 'folders', folders: [TOOLS] });
+    expect(companions.allowFolder('own-1', '/srv/tools')).toBe(true);
+    expect(companions.allowFolder('own-1', `${HOME}/notes`)).toBe(true);
+    expect(companions.infos()[0]!.folders).toEqual([TOOLS, NOTES]);
+    expect(companions.systemOutdated('own-1', startedWith)).toBe(true);
+    const text = companions.systemTextFor('own-1')!;
+    expect(text).toContain(`Folders you also reach (the user chose them; they are no Seshboard projects):\n- ${TOOLS}\n- ${NOTES}`);
+    expect(text).toContain('Your Seshboard tools (start_session, start_orchestrator, find_sessions, read_session and the automation tools) never take them');
+    // The folder is no project for its tools.
+    expect(await companions.run(id, 'own-1', 'start_session', { project: '/srv/tools', title: 'X', prompt: 'Go.' })).toMatchObject({ error: true });
+    // Never the home folder, and not for a session that is no companion's; Anywhere already reaches it.
+    expect(companions.allowFolder('own-1', HOME)).toBe(false);
+    expect(companions.allowFolder('someone-else', '/srv/x')).toBe(false);
+    companions.update(id, { ...DRAFT, projects: [APP.root], reach: 'anywhere' });
+    expect(companions.allowFolder('own-1', '/srv/other')).toBe(true);
+    expect(companions.infos()[0]).toMatchObject({ reach: 'anywhere', folders: [TOOLS, NOTES] });
+  });
+});
+
+describe('Companions: setReach (Settings › Companions › Reach, applied at once)', () => {
+  it('sets reach and folders alone, normalised, and refuses the home folder', async () => {
+    const { companions } = setup({ home: HOME });
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    companions.setReach(id, 'folders', ['/srv/tools/']);
+    expect(companions.infos()[0]).toMatchObject({ reach: 'folders', folders: [TOOLS], projects: [APP.root], instructions: 'Branch from dev.' });
+    expect(() => companions.setReach(id, 'folders', ['/Users/me'])).toThrow('too broad');
+    companions.setReach(id, 'projects', ['/srv/tools']);
+    expect(companions.infos()[0]).toMatchObject({ reach: 'projects', folders: [TOOLS] });
   });
 });

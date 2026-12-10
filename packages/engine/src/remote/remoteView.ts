@@ -254,7 +254,7 @@ export function remoteCompanions(
               updatedAt: known?.session?.updatedAt ?? null,
             }
           : undefined;
-        return { id: s.sessionId, title: s.title.slice(0, 500), startedAt: s.startedAt, ...(computer ? { computer } : {}) };
+        return { id: s.sessionId, title: s.title.slice(0, 500), startedAt: s.startedAt, lane: s.lane, ...(computer ? { computer } : {}) };
       }),
       suggestions: c.suggestions.slice(-50).map((s) => ({ id: s.id, text: s.text, project: s.projectRoot ? (projectNames.get(s.projectRoot) ?? lastSegment(s.projectRoot)) : null })),
       appearance: c.appearance,

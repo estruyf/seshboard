@@ -185,6 +185,9 @@ describe('SessionIndex', () => {
     await t.index.refresh();
     expect(t.index.get(ID_A)).toMatchObject({ unread: false, startedByCompanion: 'nova' });
     expect(t.index.get(ID_B)).toMatchObject({ unread: true, startedByCompanion: null });
+    // Mark as unread can't make it unread either, which is why the sidebar offers Open <companion> in its place.
+    t.index.markUnviewed(ID_A);
+    expect(t.index.get(ID_A)).toMatchObject({ unread: false });
   });
 
   it('keeps a note on a session, through Done and a restart, until you clear it', async () => {

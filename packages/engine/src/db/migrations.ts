@@ -1427,4 +1427,15 @@ export const migrations: readonly string[] = [
   ALTER TABLE companion_asks ADD COLUMN computer_id TEXT;
   ALTER TABLE companion_asks ADD COLUMN computer_name TEXT;
   `,
+  // v95: the folders a companion reaches besides its projects, under its reach 'folders' (Its projects and these
+  // folders), as a JSON array of full paths. Its reach column takes the new value; existing rows keep theirs and get
+  // no folders. Your choice: kept with the rest of `companions`.
+  `
+  ALTER TABLE companions ADD COLUMN folders_json TEXT NOT NULL DEFAULT '[]';
+  `,
+  // v96: each job a companion started gets a lane colour when it starts (#424, board 14): the first one no other live
+  // job of that companion uses. Null for rows from before, which get one when they are read. Kept with the row.
+  `
+  ALTER TABLE companion_sessions ADD COLUMN lane INTEGER;
+  `,
 ];

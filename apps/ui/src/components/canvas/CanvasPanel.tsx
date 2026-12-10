@@ -1,7 +1,9 @@
-import { AppWindow, Ellipsis, FolderOpen, RefreshCw, RotateCw, ScrollText, Sparkles, Square, X } from 'lucide-react';
+import { AppWindow, ArrowUpFromLine, Ellipsis, FolderOpen, RefreshCw, RotateCw, ScrollText, Sparkles, Square, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { CanvasListed, CanvasLogLine, ContextItem } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
+import { engineConnection } from '../../engine/connection.ts';
+import { useCompanions } from '../../state/companionsStore.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
 import { useHosts } from '../../state/hostsStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
@@ -19,13 +21,14 @@ import { atLogEnd, canvasStartsItself, canvasView, changeContext, composeHere, l
 import { composeRoute } from './canvasView.ts';
 import { composeElsewhere } from './composeElsewhere.ts';
 import { CanvasStartDialog, type CanvasStartAsk } from './CanvasStartDialog.tsx';
+import { CanvasConfigure } from './CanvasConfigure.tsx';
 
 /** What a canvas asked to put in a message box (`host.compose`). */
 export interface CanvasComposed {
   text: string;
   items: ContextItem[];
-  /** For another project (its folder), or a repository none of your projects is (`repo`). */
-  target: { folder: string | null; repo: string | null } | null;
+  /** For another project (its folder), a repository none of your projects is (`repo`), or one of your companions. */
+  target: { folder: string | null; repo: string | null; companion: { id: string; name: string } | null } | null;
 }
 
 interface CanvasPanelProps {
@@ -201,7 +204,8 @@ export function CanvasPanel({ sessionId, sessionTitle, active, cwd, projectRoot,
         if (onCompose) return onCompose({ text: event.text, items: event.items, target: event.target });
         if (!sessionId) return;
         // For another project: a new session there, as the VS Code companion sends one; a stranger's repository: clone it.
-        const route = composeRoute(event.target, projectRoot ?? null);
+        const hereCompanion = useCompanions.getState().companions.find((c) => c.sessionId === sessionId)?.id ?? null;
+        const route = composeRoute(event.target, projectRoot ?? null, hereCompanion);
         if (route.kind !== 'here') return composeElsewhere(route, { text: event.text, items: event.items });
         if (event.items.length) useDrafts.getState().addContext(sessionId, event.items);
         if (event.text.trim()) useDrafts.getState().requestQuote(sessionId, event.text, { plain: true });
@@ -287,6 +291,8 @@ export function CanvasPanel({ sessionId, sessionTitle, active, cwd, projectRoot,
     ...(view === 'page' ? [{ label: 'Reload the page', icon: <RotateCw size={13} aria-hidden />, onSelect: () => canvasPageElement(pageKey)?.reload(), data: { 'data-canvas-reload': true } } satisfies MenuEntry] : []),
     ...(finder ? [{ label: `Show in ${fileManagerName()}`, icon: <FolderOpen size={13} aria-hidden />, disabled: !client, onSelect: showFolder, data: { 'data-canvas-show-folder': true } } satisfies MenuEntry] : []),
     ...(canvas.trusted ? [{ label: showLog ? 'Hide the log' : 'Show the log', icon: <ScrollText size={13} aria-hidden />, onSelect: () => setShowLog((on) => !on), data: { 'data-canvas-log-toggle': true } } satisfies MenuEntry] : []),
+    // A project's canvas becomes one of yours: a copy in your canvases folder that keeps working on this project.
+    ...(canvas.source === 'project' && cwd ? [{ label: 'Promote to my canvases', icon: <ArrowUpFromLine size={13} aria-hidden />, disabled: !client, onSelect: () => promoteCanvas(cwd, canvas.id, canvas.name), data: { 'data-canvas-promote': canvas.id } } satisfies MenuEntry] : []),
   ];
   if (view === 'page' || view === 'starting') {
     if (moreEntries.length) moreEntries.push('separator');
@@ -316,6 +322,7 @@ export function CanvasPanel({ sessionId, sessionTitle, active, cwd, projectRoot,
         <AppWindow size={14} aria-hidden className="mr-1 shrink-0 text-muted" />
         <h2 className={`min-w-0 flex-1 truncate font-semibold text-text ${asView ? 'text-title' : 'text-ui'}`}>{title}</h2>
         {headerExtra}
+        {canvas.source === 'user' && <CanvasConfigure canvasId={canvas.id} name={canvas.name} />}
         {restarting && (
           <span role="status" aria-label={`Restarting ${canvas.name}…`} data-tooltip="Restarting…" className="flex size-7 shrink-0 items-center justify-center text-muted" data-canvas-restarting>
             <RefreshCw size={14} aria-hidden className="animate-spin" />
@@ -418,5 +425,23 @@ export function CanvasPanel({ sessionId, sessionTitle, active, cwd, projectRoot,
       {logShows && <CanvasLog lines={log} tall={view === 'failed'} />}
       {startAsk && <CanvasStartDialog key={startAsk.askId} ask={startAsk} onAnswer={answerStart} />}
     </aside>
+  );
+}
+
+/**
+ * Promote to my canvases: a copy of a project's canvas in your canvases folder, with a settings.json that keeps it on
+ * this project (Configure in its header adds projects and companions). The project keeps its own.
+ */
+export function promoteCanvas(cwd: string, id: string, name: string): void {
+  const connection = engineConnection.getSnapshot();
+  if (connection.status !== 'connected') return;
+  void connection.client.call('canvases.copyToMine', { cwd, id }).then(
+    ({ id: mine }) =>
+      toast(`${name} is one of your canvases now, as ${mine.slice(1)}`, {
+        body: 'It works on this project. Configure in its header adds projects and companions. It asks for trust before it runs.',
+        actions: [{ label: 'Open Settings › Canvases', onSelect: () => useSessions.getState().openSettings('canvases'), data: { 'data-canvas-promoted-settings': mine } }],
+        data: { 'data-canvas-promoted': mine },
+      }),
+    (e: Error) => toast(`Couldn't promote ${name}: ${e.message}`),
   );
 }

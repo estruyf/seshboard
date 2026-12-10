@@ -1,8 +1,9 @@
 import { useEffect } from 'react';
 import { OVERLAY_SELECTOR } from '../components/session/permissionKeys.ts';
 import { listForView, useSidebarList } from './browserViewStore.ts';
-import { companionWorld, entered, escapeLeaves, left, listStaysInView, mainStaysInView, type ViewBefore } from './companionView.ts';
+import { companionWorld, entered, escapeAction, left, listStaysInView, mainStaysInView, type ViewBefore } from './companionView.ts';
 import { companionViewHistory, useCompanionView } from './companionViewStore.ts';
+import { openThreadOf, useCompanionThread } from './companionThreadStore.ts';
 import { ensureCompanionSession, useCompanions } from './companionsStore.ts';
 import { useComputers } from './computersStore.ts';
 import { isRemoteRowId } from './remoteSelection.ts';
@@ -51,7 +52,7 @@ export async function enterCompanionView(id: string): Promise<void> {
   });
 }
 
-/** Back to a companion's chat from one of its sessions (the back arrow, its crumb, Chat with Nova). */
+/** Back to a companion's chat from one of its sessions (the back arrow, its crumb, its header in the panel). */
 export function showCompanionChat(): void {
   const id = useCompanionView.getState().id;
   const sessionId = useCompanions.getState().companions.find((c) => c.id === id)?.sessionId;
@@ -65,6 +66,12 @@ export function showCompanionChat(): void {
 export function openInCompanionView(sessionId: string): void {
   if (isRemoteRowId(sessionId)) useComputers.setState({ pageId: null, starting: null });
   asCompanionView(() => useSessions.getState().showAlone(sessionId));
+}
+
+/** A job's thread beside the companion's chat (its panel row, board 14): the chat comes back, with the thread open. */
+export function openJobThread(chatSessionId: string, job: string): void {
+  asCompanionView(() => useSessions.getState().showAlone(chatSessionId));
+  useCompanionThread.getState().setThread(chatSessionId, job);
 }
 
 /** A session is still there (a pane whose session was deleted meanwhile is left out on the way back). */
@@ -161,11 +168,11 @@ function reportCompanionView(): () => void {
   };
 }
 
-/** Where Esc was pressed, for `escapeLeaves`. */
-function escapeTarget(): { target: 'composer' | 'field' | 'other'; composerEmpty: boolean } {
+/** Where Esc was pressed, for `escapeLeaves`. A job thread's message box counts as a message box. */
+export function escapeTarget(): { target: 'composer' | 'field' | 'other'; composerEmpty: boolean } {
   const el = document.activeElement as HTMLElement | null;
   if (!el) return { target: 'other', composerEmpty: true };
-  const composer = el.closest<HTMLElement>('[data-composer]');
+  const composer = el.closest<HTMLElement>('[data-composer], [data-companion-thread-composer]');
   if (composer) return { target: 'composer', composerEmpty: !(el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) || el.value.trim() === '' };
   const field = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el.isContentEditable;
   return { target: field ? 'field' : 'other', composerEmpty: true };
@@ -181,16 +188,20 @@ export function useCompanionViewSync(): void {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (useCompanionView.getState().id === null) return;
-      const leaves = escapeLeaves({
+      const chat = useSessions.getState().selectedId;
+      const action = escapeAction({
         key: event.key,
         defaultPrevented: event.defaultPrevented,
         overlayOpen: document.querySelector(`${OVERLAY_SELECTOR}, [data-popover]`) !== null,
         findOpen: document.querySelector('[data-find-bar]') !== null,
+        threadOpen: openThreadOf(chat) !== null,
         ...escapeTarget(),
       });
-      if (!leaves) return;
+      if (!action) return;
       event.preventDefault();
-      leaveCompanionView();
+      // Esc closes the job's thread first, then leaves the view.
+      if (action === 'close-thread') useCompanionThread.getState().setThread(chat!, null);
+      else leaveCompanionView();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);

@@ -67,6 +67,11 @@ describe('the header', () => {
     expect(reachLine(['/a'], 'anywhere')).toBe('1 project, Anywhere');
     expect(reachLine(null, 'anywhere')).toBe('All projects, Anywhere');
     expect(reachLine(['/a'], 'projects')).toBe('1 project');
+    expect(reachLine(['/a'], 'folders', ['/x', '/y'])).toBe('1 project, 2 folders');
+    expect(reachLine(null, 'folders', ['/x'])).toBe('All projects, 1 folder');
+    // Folders kept under another reach are not reached, so not said.
+    expect(reachLine(['/a'], 'projects', ['/x'])).toBe('1 project');
+    expect(reachLine(['/a'], 'folders', [])).toBe('1 project');
   });
 
   it('takes a request to one line', () => {
@@ -99,5 +104,18 @@ describe('sessions on another computer', () => {
     expect(sessionPanelStatus({ status: 'background' }, false)).toBe('background');
     expect(sessionPanelStatus({ status: 'idle' }, false)).toBe('idle');
     expect(sessionPanelStatus({ status: 'other' }, false)).toBeNull();
+  });
+});
+
+describe('a job reporting back (board 15)', () => {
+  it('moves its row to its new group when its state changes: from Running to Done today, or to Needs you', () => {
+    const one = { sessionId: 'chat', started: [started('job')] };
+    const where = (s: PanelStatus) => {
+      const panel = companionPanel(one, () => s, () => today + 10, [], now);
+      return panel.running.length ? 'running' : panel.needs.length ? 'needs' : panel.doneToday.length ? 'done-today' : 'none';
+    };
+    expect(where('running')).toBe('running');
+    expect(where('idle')).toBe('done-today');
+    expect(where('unread')).toBe('needs');
   });
 });
