@@ -503,7 +503,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     } else {
       // A link to an issue or pull request goes in as text; a hint offers to attach it, where gh can read it.
       const link = addContext && githubRoot && client ? pastedGithubLink(pasted) : null;
-      if (link) void githubStatus(client!, githubRoot!).then((status) => status.available && setPasteOffer(link), () => {});
+      if (link) void githubStatus(client!, githubRoot!).then((status) => status.available && ref.current?.value.includes(link.url) && setPasteOffer(link), () => {});
     }
   };
   /** Right-click (or Shift+F10) in the box: Electron has no menu of its own, so Cut, Copy, Paste and Select all are here. */
@@ -532,6 +532,10 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   const githubHintFor = useRef<number | null>(null);
   /** A link to an issue or pull request was pasted: offer to attach it (the link stays text unless you do). */
   const [pasteOffer, setPasteOffer] = useState<ReturnType<typeof pastedGithubLink>>(null);
+  // The offer goes once its link leaves the box: edited out, sent, or the draft swapped for another.
+  useEffect(() => {
+    if (pasteOffer && !text.includes(pasteOffer.url)) setPasteOffer(null);
+  }, [text, pasteOffer]);
   const githubRoot = props.github?.root ?? null;
   const ids = useId();
   // Esc stops Claude, by default only when pressed twice, so a stray one never stops a turn.
@@ -1715,7 +1719,6 @@ export const Composer = memo(function Composer(props: ComposerProps) {
                 return;
               }
               setText(el.value);
-              if (pasteOffer && !el.value.includes(pasteOffer.url)) setPasteOffer(null);
               updatePalette(el.value, el.selectionStart);
               // After the box has grown (or not, at its full height): before the next paint, so nothing jumps.
               requestAnimationFrame(() => revealCaret(el));

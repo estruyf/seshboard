@@ -124,6 +124,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- The offer to attach a pasted issue or pull request link now goes away once you send the message, instead of staying above the empty box.
 - **The message box fits a narrow pane.** In a canvas's chat, a split or a small window, Queue and its ▾ no longer stick out past the message box. As the box gets narrower, Send (as a paper plane), Stop, Queue and the "checked" shield show only their icons (the tooltip names them), then the image, screenshot, context and @ buttons fold into one + menu.
 - **Sessions a companion started say so in the list.** Their row shows the companion's face, and its menu offers Open Nova (the companion's name) in place of Mark as unread, which did nothing on them. The companion follows these sessions and tells you when they finish, so they don't wait for you in Waiting for you.
 - **Waiting elsewhere closes like other popovers.** In a companion's view, the waiting elsewhere list now gives the focus back to its chip when you close it with Esc or a click outside.
