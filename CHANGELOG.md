@@ -6,6 +6,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Added
 
+- **Fit with AI has its own row in Usage.** The tokens of Duplicate to… and Sync from… show as **Fit with AI** in the Tokens tab, with how many questions it asked, instead of under **Side questions**. Rows recorded before this update move to it as well.
 - **Jobs a companion started wait in To review.** A job that finishes is unread and shows as To review: in the companion's panel, on its card, in the job filter, and in Waiting for you and Home with the companion's face. It sends no notification of its own. Once you read it and leave, it moves to Done today. A job with work left (changes not committed or pushed, a next step, a question for you) stays as Follow-up with a button for that step. Review later and Mark as unread put a job back; Done closes it.
 - **Fold the Companions section.** Click its heading, as with Open or Working, to fold it. Folded, it shows how many companions you have, with a mark for those that need you, are working or have a new reply. It stays folded after a restart.
 - **Your canvases work with companions.** Configure, a new button in the header of one of your canvases, sets the projects it works on and the companions it works with. Each companion you pick shows in the picker of the message box beside the canvas, after its projects: pick one to see its chat there. A canvas can hand work to those companions too. The message lands in the companion's message box, and you press Send.

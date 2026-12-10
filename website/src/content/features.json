@@ -3092,6 +3092,11 @@
       "page": "usage"
     },
     {
+      "id": "feature:fit-with-ai-usage",
+      "name": "Fit with AI in Usage",
+      "page": "usage"
+    },
+    {
       "id": "feature:auto-update-checks",
       "name": "Check for updates automatically",
       "page": "settings/updates"
