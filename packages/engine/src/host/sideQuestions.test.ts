@@ -220,6 +220,18 @@ describe('AskStore', () => {
     expect(result.rows).toMatchObject([{ key: 'side-questions', label: 'Side questions', sideQuestions: { asked: 2 }, tokens: { input: 6, output: 80, cacheRead: 18_000, cacheWrite: 240 } }]);
     expect(result.totals.tokens.output).toBe(80);
   });
+
+  it('shows Fit with AI as its own Usage row, apart from the side questions', async () => {
+    const t = setup();
+    const a = t.asker.ask('s1', 'One?');
+    await until(() => !!t.done(a.id));
+    const tokens = { input: 10, output: 20, cacheRead: 0, cacheWrite: 0 };
+    new AskStore(t.cache.db).recordUsage('scope', null, 'fit-abc', 5_000, [{ model: 'claude-haiku-5-5', tokens }, { model: 'claude-sonnet-5-5', tokens }]);
+    const lookup = { session: () => null, projectOf: () => '', projectName: () => '' };
+    const result = breakdown(t.cache.db, { scope: 'scope', period: 'day', from: 0, to: 10_000_000, bucket: 'hour', groupBy: 'session', model: null, timeZone: 'UTC' }, lookup);
+    expect(result.rows.find((r) => r.key === 'fit-with-ai')).toMatchObject({ label: 'Fit with AI', fitWithAi: { calls: 1 }, tokens: { input: 20, output: 40, cacheRead: 0, cacheWrite: 0 } });
+    expect(result.rows.find((r) => r.key === 'side-questions')).toMatchObject({ sideQuestions: { asked: 1 }, tokens: { output: 40 } });
+  });
 });
 
 describe('read-only tools', () => {
