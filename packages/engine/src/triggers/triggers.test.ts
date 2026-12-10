@@ -72,7 +72,7 @@ interface FakePr {
   draft?: boolean;
   updatedAt?: string;
   comments?: Array<{ author: string; body: string }>;
-  reviews?: Array<{ author: string; state: string; body?: string }>;
+  reviews?: Array<{ author: string; state: string; body?: string; at?: string }>;
 }
 interface FakeState {
   repo?: string;
@@ -1041,6 +1041,61 @@ describe('reviews for you', () => {
     expect(labels()).toEqual(['seshboard', 'seshboard: working']);
     // One item, one start of the day, however often it was tried.
     expect(w.store.startsSince(0)).toBe(1);
+  });
+
+  it('starts again when the pull request asks again within one check after your review (#2863)', async () => {
+    const w = world({ prs: [] });
+    const t = w.save({ name: 'Reviews for you', source: { kind: 'reviews' } });
+    await w.watcher.check();
+    w.fake.write((s) => s.prs!.push(pr(88)));
+    await w.tick();
+    expect(w.started).toHaveLength(1);
+    // The session posts the review and its turn ends; no check runs before the author asks again.
+    w.sessions.set('session-1', null);
+    w.fake.write((s) => {
+      s.prs!.find((p) => p.number === 88)!.reviews = [{ author: 'estruyf', state: 'COMMENTED', body: 'Two nits.', at: new Date(w.now() + MINUTE).toISOString() }];
+    });
+    await w.tick();
+    expect(w.started).toHaveLength(2);
+    // Still asked, no newer review: nothing starts again.
+    w.sessions.set('session-2', null);
+    await w.tick();
+    expect(w.started).toHaveLength(2);
+    expect(w.store.seen(t.id)['#88']).toEqual({ mark: 'match', reviewedAt: w.now() - 2 * 5 * MINUTE + MINUTE });
+  });
+
+  it("doesn't start a second review while the first still works or waits for you, and starts it after", async () => {
+    const w = world({ prs: [] });
+    w.save({ name: 'Reviews for you', source: { kind: 'reviews' } });
+    await w.watcher.check();
+    w.fake.write((s) => s.prs!.push(pr(88)));
+    await w.tick();
+    w.sessions.set('session-1', 'waiting');
+    w.fake.write((s) => {
+      s.prs!.find((p) => p.number === 88)!.reviews = [{ author: 'estruyf', state: 'COMMENTED', at: new Date(w.now() + MINUTE).toISOString() }];
+    });
+    await w.tick();
+    await w.tick();
+    expect(w.started).toHaveLength(1);
+    w.sessions.set('session-1', null);
+    await w.tick();
+    expect(w.started).toHaveLength(2);
+  });
+
+  it('reads seen marks stored before, and starts on the next review after it', async () => {
+    const w = world({ prs: [pr(88, { reviews: [{ author: 'estruyf', state: 'APPROVED', at: new Date(START - MINUTE).toISOString() }] })] });
+    const t = w.save({ name: 'Reviews for you', source: { kind: 'reviews' } });
+    await w.watcher.check();
+    w.db.prepare('UPDATE triggers SET seen_json = ? WHERE id = ?').run(JSON.stringify({ '#88': 'match', '#5': 'released' }), t.id);
+    expect(w.store.seen(t.id)).toEqual({ '#88': 'match', '#5': 'released' });
+    await w.tick();
+    expect(w.started).toEqual([]);
+    expect(w.store.seen(t.id)['#88']).toEqual({ mark: 'match', reviewedAt: START - MINUTE });
+    w.fake.write((s) => {
+      s.prs![0]!.reviews!.push({ author: 'estruyf', state: 'COMMENTED', at: new Date(w.now()).toISOString() });
+    });
+    await w.tick();
+    expect(w.started.map((s) => s.title)).toEqual(['Review #88 PR 88']);
   });
 
   it('starts a failed review once when it stops asking and asks again', async () => {

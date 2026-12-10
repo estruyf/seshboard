@@ -139,6 +139,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **A review trigger starts again when you are asked again right after your review.** If the author asked for your review again within a few minutes of it, before the next check, no new session started. The trigger now sees a request that comes after your last review as new. It still waits while the earlier session works or waits for you.
 - **Triggers no longer pause when you are offline.** gh's "error connecting to api.github.com" counted as a failed check about the trigger, so five checks in a row paused it. It now counts as being offline, like other network errors, and checks go on when you are back.
 - **Rows stay put while you touch the phone's list.** A session no longer jumps from To review to Open under your finger when the computer marks it read: while you touch or scroll the list its rows keep their place, and it settles a moment after you let go.
 - **"Merged #123" only shows while the merge keeps the session in Done.** Reopen a session that a merge moved to Done and mark it done again yourself, and its row now says Done, not Merged. It still isn't moved to Done again for the same merge.
