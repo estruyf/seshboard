@@ -15,7 +15,7 @@ export const GROUP_LABEL: Record<SessionGroup, string> = {
   open: 'Open',
 };
 
-const ORDER: readonly SessionGroup[] = ['needs-you', 'working', 'pinned', 'review', 'open'];
+export const ORDER: readonly SessionGroup[] = ['needs-you', 'working', 'pinned', 'review', 'open'];
 
 /** Local midnight of the day `now` falls on, so "finished today" follows the calendar. */
 export function startOfDay(now: number): number {

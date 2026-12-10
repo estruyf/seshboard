@@ -163,9 +163,11 @@ import { LaterStore } from './later/laterStore.ts';
 import { QueueAutoStarter } from './later/autoStart.ts';
 import { ScheduleStore } from './schedules/scheduleStore.ts';
 import { Scheduler, type RunHold } from './schedules/scheduler.ts';
+import { GhHealthReader } from './triggers/ghHealth.ts';
 import { branchExists, readFitRepo, readRepoInfo } from './triggers/repoInfo.ts';
 import { FIT_SMALL_MODEL, FitError, fitTrigger, readProjectDocs } from './triggers/fitWithAi.ts';
 import { TriggerStore } from './triggers/triggerStore.ts';
+import { triggerOutcome } from './triggers/triggerOutcome.ts';
 import { AutomationSettingsStore } from './triggers/automationSettings.ts';
 import { TriggerWatcher } from './triggers/watcher.ts';
 import { DeletedTriggers, eventsForUndo, eventsFromUndo, lookAgainQueued, lookTargets, offUntilProblem, oncePerItem } from './triggers/engineGlue.ts';
@@ -181,7 +183,7 @@ import { readExport } from './memory/memoryImport.ts';
 import { findSecrets } from './memory/secrets.ts';
 import { PERSONAL_DIR_KEY } from './settings/settingsTransfer.ts';
 import { repoFacts } from './sessions/looseEndsFacts.ts';
-import { mergedMoves } from './sessions/mergedDone.ts';
+import { mergedMoves, runCandidate } from './sessions/mergedDone.ts';
 import { BreakThrough, dueNow } from './sessions/reminders.ts';
 import { isCandidate, type BranchSession, type RepoFacts } from './sessions/looseEnds.ts';
 import { LooseEndsStore, LooseEndsWatcher, type RepoToCheck } from './sessions/looseEndsWatcher.ts';
@@ -527,7 +529,7 @@ export interface Engine {
    * a turn, `idle` ends it with `outcome`, `closed` takes it away. `needs-you` holds a made-up permission prompt, which
    * goes when the session moves on, or when Allow or Deny answers it (the menu bar's Allow).
    */
-  smokeQueueHost(host: { sessionId: string; cwd: string; state: 'running' | 'needs-you' | 'idle' | 'closed'; outcome?: 'clean' | 'error' | 'stopped'; compacting?: boolean; apiRetry?: ApiRetry | null; fast?: { blocked: string | null; on?: boolean }; suggestion?: string | null }): void;
+  smokeQueueHost(host: { sessionId: string; cwd: string; state: 'running' | 'needs-you' | 'idle' | 'closed'; outcome?: 'clean' | 'error' | 'stopped'; compacting?: boolean; apiRetry?: ApiRetry | null; fast?: { blocked: string | null; on?: boolean }; suggestion?: string | null; /** With needs-you: it asks this question (AskUserQuestion, Yes or No) instead of a command. */ question?: string }): void;
   /**
    * With `stubQueueStarts` only: made-up waits and check-ins for Activity › Waiting (the smoke test's), or null to take
    * exactly those away again. Real ones are left alone.
@@ -747,8 +749,8 @@ export function createEngine(options: EngineOptions): Engine {
       const { sessionId, asks } = payload as { sessionId: string; asks: CompanionAsk[] };
       remote?.companionAsksChanged(sessionId, asks);
     }
-    // Pipeline runs are part of a phone's list, and what they say is a push.
-    if (name === 'runs.changed' || name === 'runs.removed') remote?.sessionsChanged();
+    // Pipeline runs (and each session's loose ends) are part of a phone's list; what runs say is a push.
+    if (name === 'runs.changed' || name === 'runs.removed' || name === 'sessions.looseEnds') remote?.sessionsChanged();
     // So are the orchestrators: a start, a queued one and a pull request change the overview there.
     if (name === 'orchestrator.changed' || name === 'companions.changed') remote?.sessionsChanged();
     if (name === 'runs.notice') remote?.runNotice((payload as { notice: PipelineNotice }).notice);
@@ -1796,7 +1798,17 @@ export function createEngine(options: EngineOptions): Engine {
     for (const hit of search.search(query, 300, [...byId.keys()])) if (!found.includes(hit.sessionId)) found.push(hit.sessionId);
     return found.slice(0, limit).map((id) => ({ id, title: byId.get(id)!.title, updatedAt: byId.get(id)!.updatedAt }));
   };
+  // Triggers settings' usage guard: the 5-hour window or an unscoped weekly one of the account the trigger starts
+  // with, from its plan usage (read at most every 10 minutes; the helper sends `/usage`, which uses no tokens).
+  // The watcher and list_triggers both ask it, so they can't disagree.
+  const usageAbove = async ({ profileId, cwd }: { profileId: string | null; cwd: string }, percent: number): Promise<string | null> => {
+    const id = profileId && profiles.has(profileId) ? profileId : folderProfile(cwd);
+    const read = await planUsage(id, false, 10 * 60_000);
+    const over = read?.usage?.limits.find((l) => (l.kind === 'session' || (l.kind.startsWith('weekly') && l.scope === null)) && l.percent >= percent);
+    return over ? `its ${over.kind === 'session' ? '5-hour' : 'weekly'} limit is at ${Math.round(over.percent)}%` : null;
+  };
   const sessionTools = new SessionTools({
+    usageAbove,
     session: (id) => {
       const summary = sessions.get(id) ?? null;
       // A session started a moment ago has no summary yet (nor the smoke test's stand-ins): its folder, from its host.
@@ -2822,6 +2834,8 @@ export function createEngine(options: EngineOptions): Engine {
   const smokeHosts = new Map<string, HostInfo>();
   /** The stand-ins holding a made-up permission prompt (`needs-you`). */
   const smokePermissions = new Set<string>();
+  /** The stand-ins that ask a question rather than a command (`smokeQueueHost`'s `question`), by session id. */
+  const smokeQuestions = new Map<string, string>();
   /** Main sends the focus limit (`setQueueFocus`): an item that starts by itself waits for a free slot instead of asking. */
   let queueFocus: { limit: number | null; countExternal: boolean } = { limit: null, countExternal: false };
   /**
@@ -2957,8 +2971,9 @@ export function createEngine(options: EngineOptions): Engine {
    * A stand-in session this app "runs" (`stubQueueStarts` only): the smoke test drives one through a turn, and the
    * screenshots' demo shows a session queued items start after (`DemoUsage.queueHosts`).
    */
-  const standInHost: Engine['smokeQueueHost'] = ({ sessionId, cwd, state, outcome, compacting, apiRetry, fast, suggestion }) => {
+  const standInHost: Engine['smokeQueueHost'] = ({ sessionId, cwd, state, outcome, compacting, apiRetry, fast, suggestion, question }) => {
     if (!options.stubQueueStarts) return;
+    if (state === 'needs-you' && question && !smokePermissions.has(sessionId)) smokeQuestions.set(sessionId, question);
     const before = smokeHosts.get(sessionId);
     const info: HostInfo = {
       ...(before ?? {
@@ -3003,6 +3018,7 @@ export function createEngine(options: EngineOptions): Engine {
       smokePermissions.add(sessionId);
       broadcast('session.permission', smokePermission(sessionId));
     } else if (state !== 'needs-you' && smokePermissions.delete(sessionId)) {
+      smokeQuestions.delete(sessionId);
       broadcast('session.permissionResolved', { requestId, sessionId });
     }
     autoStarter?.onHost(info);
@@ -3012,6 +3028,23 @@ export function createEngine(options: EngineOptions): Engine {
   const smokeOutsideFolder = join(options.seshboardHome ?? join(options.dataDir, 'seshboard-home'), 'smoke-shared');
   const smokePermission = (sessionId: string): PermissionRequest => {
     const companion = companions.ofSession(sessionId) !== null;
+    const question = smokeQuestions.get(sessionId);
+    if (question !== undefined) {
+      return {
+        requestId: `smoke-permission-${sessionId}`,
+        sessionId,
+        toolName: 'AskUserQuestion',
+        toolUseId: null,
+        input: { questions: [{ question, header: 'Question', multiSelect: false, options: [{ label: 'Yes', description: '' }, { label: 'No', description: '' }] }] },
+        title: null,
+        description: null,
+        decisionReason: null,
+        blockedPath: null,
+        alwaysLabel: null,
+        agentId: null,
+        createdAt: Date.now(),
+      };
+    }
     return {
       requestId: `smoke-permission-${sessionId}`,
       sessionId,
@@ -3131,7 +3164,7 @@ export function createEngine(options: EngineOptions): Engine {
   const startScheduled = async (draft: LaterDraft, title: string): Promise<string> => {
     // The smoke test never sends a prompt to Claude: the run is recorded with a session that doesn't exist.
     if (options.stubQueueStarts) return `smoke-scheduled-${randomUUID()}`;
-    const { sessionId } = await createSession({
+    const { sessionId, ready } = await createSession({
       cwd: draft.cwd,
       prompt: draft.prompt,
       attachments: draft.attachments ?? [],
@@ -3141,6 +3174,14 @@ export function createEngine(options: EngineOptions): Engine {
       profileId: draft.profileId && profiles.has(draft.profileId) ? draft.profileId : null,
       ...draftWorkspace(draft),
     });
+    // A schedule or a trigger records its session as started only once its worktree is there (#390). One that can't be
+    // made fails the start, so the trigger tries again and the run says why, instead of a session that never ran and
+    // that nothing finds after a restart.
+    const failed = await ready;
+    if (failed) {
+      hosts.close(sessionId);
+      throw new Error(failed);
+    }
     pendingTitles.set(sessionId, title);
     applyTitles([sessionId]);
     return sessionId;
@@ -3276,14 +3317,7 @@ export function createEngine(options: EngineOptions): Engine {
     queued: (itemId) => !!later.get(itemId),
     queuedAt: (itemId) => later.get(itemId)?.createdAt ?? null,
     hold: scheduleHold,
-    // Triggers settings' usage guard: the 5-hour window or an unscoped weekly one of the account the trigger starts
-    // with, from its plan usage (read at most every 10 minutes; the helper sends `/usage`, which uses no tokens).
-    usageAbove: async ({ profileId, cwd }, percent) => {
-      const id = profileId && profiles.has(profileId) ? profileId : folderProfile(cwd);
-      const read = await planUsage(id, false, 10 * 60_000);
-      const over = read?.usage?.limits.find((l) => (l.kind === 'session' || (l.kind.startsWith('weekly') && l.scope === null)) && l.percent >= percent);
-      return over ? `its ${over.kind === 'session' ? '5-hour' : 'weekly'} limit is at ${Math.round(over.percent)}%` : null;
-    },
+    usageAbove,
     start: async (draft, title) => {
       if (!options.stubQueueStarts) return startScheduled(draft, title);
       const sessionId = `smoke-triggered-${randomUUID()}`;
@@ -3353,6 +3387,8 @@ export function createEngine(options: EngineOptions): Engine {
   };
   /** What the trigger editor shows about a project's repository; each part that gh can't answer is left empty. */
   const triggerRepoInfo = (root: string) => readRepoInfo(ghIn, root);
+  // gh's sign-in and rate limit for the Triggers view's health line: asked at most every few minutes, from the home folder.
+  const ghHealth = new GhHealthReader({ gh: ghIn, cwd: homedir() });
 
   const scheduler = new Scheduler({
     store: schedules,
@@ -4184,7 +4220,10 @@ export function createEngine(options: EngineOptions): Engine {
       githubOrigins.save(sessionId, origin, { cwd: top, branch });
     }
     underParent(sessionId, params.parentSessionId);
-    return { sessionId };
+    // When the worktree made here is there: null, or git's reason it couldn't be made (it never rejects, so callers that
+    // don't wait leave nothing unhandled). The session opens before it, so New session doesn't wait for git.
+    const ready: Promise<string | null> = prepared ? prepared.then(() => null, (error: Error) => `Could not make the worktree: ${error.message}`) : Promise.resolve(null);
+    return { sessionId, ready };
   };
 
   /** Sessions with an unsent message or a queued prompt (Up next too): the sidebar's lists keep them whatever their age. */
@@ -4241,6 +4280,7 @@ export function createEngine(options: EngineOptions): Engine {
       ...(options.remote.runAppUpdate ? { runAppUpdate: options.remote.runAppUpdate } : {}),
       sources: () => ({ summaries: sessions.snapshot().sessions, live: liveList(), ...hosts.list(), kept: keptSessions() }),
       triggerSessions: () => triggers.sessions(),
+      looseEnds: () => looseEnds?.all() ?? new Map(),
       // The phone's triggers and switches (`automation.*`): the engine's own requests, so their rules hold. Turning on sends
       // no `onResume` and no `run`: Triggers settings decide, and each schedule follows its own Missed setting.
       automation: {
@@ -4370,7 +4410,7 @@ export function createEngine(options: EngineOptions): Engine {
           pendingTitles.set(created.sessionId, title);
           applyTitles([created.sessionId]);
         }
-        return created;
+        return { sessionId: created.sessionId };
       },
       repoOf: (root) => githubRepo(root),
       // The remote branches and what `fresh` starts from go with them, for a new worktree's Branch from.
@@ -4653,15 +4693,32 @@ export function createEngine(options: EngineOptions): Engine {
       donePr: summary.donePr ?? null,
       looseEnds: loose.has(summary.id),
     }));
-    const moves = mergedMoves(facts, candidates, looseEndsOwner);
+    // A run row of its own (started from New session) takes the merge of its steps' branch, as a session does.
+    const byId = new Map(candidates.map((c) => [c.id, c]));
+    const runs = (runner?.list() ?? []).filter(({ run }) => !run.parentSessionId).flatMap(({ run, steps }) => {
+      const mine = steps.flatMap((step) => byId.get(step.sessionId ?? '') ?? []);
+      const goesOn = run.status === 'running' || run.status === 'waiting' || run.status === 'paused';
+      return mine.length ? [runCandidate({ ...run, goesOn }, mine, loose.has(run.id), now, retention.archiveAfterDays)] : [];
+    });
+    const moves = mergedMoves(facts, [...candidates, ...runs], looseEndsOwner);
     if (moves.length === 0) return;
-    sessions.markMerged(moves);
+    sessions.markMerged(moves.filter((m) => !isRunId(m.sessionId)));
     for (const { sessionId, pr } of moves) {
+      let title = sessions.get(sessionId)?.title ?? 'Untitled session';
+      if (isRunId(sessionId)) {
+        try {
+          runner?.archive(sessionId, true, pr);
+        } catch (error) {
+          log('warn', `Couldn't move run ${sessionId} to Done: ${error instanceof Error ? error.message : String(error)}`);
+          continue;
+        }
+        title = runner?.state(sessionId)?.run.title ?? title;
+      }
       // As Done by hand: a trigger's issue loses its labels, and the checks stop being followed.
       triggerWatcher?.released(sessionId);
       checksWatcher.release(sessionId);
-      mergedPending.push({ id: sessionId, title: sessions.get(sessionId)?.title ?? 'Untitled session', pr });
-      log('info', `Moved session ${sessionId} to Done: pull request #${pr} merged`);
+      mergedPending.push({ id: sessionId, title, pr });
+      log('info', `Moved ${isRunId(sessionId) ? 'run' : 'session'} ${sessionId} to Done: pull request #${pr} merged`);
     }
     flushMerged();
   };
@@ -5324,7 +5381,8 @@ export function createEngine(options: EngineOptions): Engine {
       const list = hosts.list();
       return { ...list, hosts: [...list.hosts, ...smokeHosts.values()].map(withAwake), permissions: [...list.permissions, ...[...smokePermissions].map(smokePermission)] };
     },
-    'session.create': (params) => createSession(params),
+    // Only the id goes out: `ready` is a promise, which can't cross the port.
+    'session.create': async (params) => ({ sessionId: (await createSession(params)).sessionId }),
     'session.send': (params) => sendAsYou(params),
     'session.queue.remove': ({ sessionId, id }) => ({ message: hosts.dequeue(sessionId, id) }),
     'session.queue.move': ({ sessionId, id, toIndex }) => {
@@ -6109,6 +6167,26 @@ export function createEngine(options: EngineOptions): Engine {
     'triggers.fitProfiles': () => ({ profiles: fitProfiles() }),
     'triggers.fit': ({ trigger, targetRoot, profileId, model }) => fitTriggerFor(trigger, targetRoot, profileId ?? null, model ?? null),
     'triggers.history': ({ id }) => ({ versions: triggers.history(id) }),
+    'triggers.outcome': ({ id, days }) => {
+      if (!triggers.get(id)) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
+      const since = scheduleNow() - days * 86_400_000;
+      const hostList = [...hosts.list().hosts, ...smokeHosts.values()];
+      const outcome = triggerOutcome(days, triggers.sessionsOf(id, since), triggers.failedSince(id, since), {
+        work: (linked) => {
+          // A pipeline run's id: its steps' sessions, Done with its row, failed when it stopped.
+          const run = runner?.state(linked);
+          if (run) return { sessionIds: run.steps.flatMap((step) => (step.sessionId ? [step.sessionId] : [])), done: run.run.archivedAt !== null, failed: run.run.status === 'stopped' };
+          const host = hostList.find((h) => h.sessionId === linked);
+          const session = sessions.get(linked);
+          // Neither running here nor on disk: deleted (or a run that was).
+          if (!host && !session) return null;
+          return { sessionIds: [linked], done: (session?.archivedAt ?? null) !== null, failed: host?.state === 'error' };
+        },
+        cost: (sessionId) => insights.sessionCost(sessionProfile(sessionId), sessionId),
+        prStates: (sessionId) => linkStore.prsOf(sessionId).map((pr) => pr.state),
+      });
+      return { outcome };
+    },
     'triggers.clearHistory': ({ id }) => {
       if (!triggers.get(id)) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
       triggers.clearHistory(id);
@@ -6129,6 +6207,7 @@ export function createEngine(options: EngineOptions): Engine {
       return saveTrigger({ ...version.trigger, activeHours: version.trigger.activeHours ?? null, id, projectRoot: current.projectRoot, paused: current.paused, priority: current.priority, copiedFrom: current.copiedFrom }, 'restore');
     },
     'triggers.repoInfo': ({ root }) => triggerRepoInfo(root),
+    'triggers.ghHealth': ({ fresh }) => ghHealth.read(fresh),
     // --- Pipelines (#179) -------------------------------------------------------------------------------------------
     'pipelines.list': ({ root }) => ({ pipelines: root ? pipelineStore.forProject(root) : pipelineStore.list() }),
     'pipelines.showBuiltIns': ({ show }) => {

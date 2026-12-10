@@ -282,6 +282,29 @@ export const TriggerSession = z.object({
 });
 export type TriggerSession = z.infer<typeof TriggerSession>;
 
+/** How many days `triggers.outcome` looks back when it isn't told. */
+export const TRIGGER_OUTCOME_DAYS = 30;
+
+/**
+ * What a trigger's starts cost and what came of them over the last `days`: its sessions and pipeline runs, each
+ * counted once by where it ended. `usd` is what their tokens would cost at API prices (Usage's estimate), `partial`
+ * when a model without a known price was left out. A start that failed counts under `failed`.
+ */
+export const TriggerOutcome = z.object({
+  days: z.number().int(),
+  usd: z.number().min(0),
+  partial: z.boolean(),
+  /** Its pull request merged. */
+  merged: z.number().int().min(0),
+  /** Moved to Done, without a merged pull request. */
+  done: z.number().int().min(0),
+  /** Still going, waiting for you, or finished but not Done (an open pull request counts here). */
+  open: z.number().int().min(0),
+  /** Its start failed, its session ended in an error, or its run stopped. */
+  failed: z.number().int().min(0),
+});
+export type TriggerOutcome = z.infer<typeof TriggerOutcome>;
+
 /** What the editor shows about the project's repository: who gh is, the default branch, the workflows. */
 export const TriggerRepoInfo = z.object({
   /** `owner/name`; null when the project has no remote on GitHub. */
@@ -306,6 +329,20 @@ export const TriggerRepoInfo = z.object({
   problem: z.string().nullable(),
 });
 export type TriggerRepoInfo = z.infer<typeof TriggerRepoInfo>;
+
+/** How gh is doing for triggers: who it is signed in as and what is left of the rate limit. */
+export const TriggerGhHealth = z.object({
+  /** `ok`: signed in. `signed-out` and `missing` pause triggers; `offline` and `failed` say nothing about the account. */
+  state: z.enum(['ok', 'signed-out', 'missing', 'offline', 'failed']),
+  login: z.string().nullable(),
+  /** The tighter of GitHub's core and GraphQL limits (what triggers use); null when gh couldn't say. */
+  rateLimit: z.object({ limit: z.number(), remaining: z.number(), resetsAt: z.number() }).nullable(),
+  /** gh's own words when `state` isn't `ok`. */
+  message: z.string().nullable(),
+  /** When the engine asked gh (ms); an answer is kept for a few minutes. */
+  at: z.number(),
+});
+export type TriggerGhHealth = z.infer<typeof TriggerGhHealth>;
 
 /** What main's notifier hears: a session started, an issue picked up (it waits for a slot), or a trigger paused. */
 export const TriggerNotice = z.object({

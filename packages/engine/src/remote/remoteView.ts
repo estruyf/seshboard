@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { skimMarks,
+import { looseEndText, type GitLooseEnd, skimMarks,
   parsePeerMessage,
   peerName,
   inheritedDefault,
@@ -64,6 +64,8 @@ export interface ListOptions {
   runs?: readonly PipelineRunState[];
   /** Who started each session or run from afar (`SessionOrigins`), by id: each session says so (`startedBy`). */
   starters?: ReadonlyMap<string, string>;
+  /** What sessions left behind in git and on GitHub, by owner (`LooseEndsWatcher.all`): each session says so (`looseEnds`). */
+  looseEnds?: ReadonlyMap<string, readonly GitLooseEnd[]>;
   /** The sessions and runs triggers started (by session or run id): the bolt and "Started by …" on the phone too. */
   triggers?: readonly TriggerSession[];
   /** Every orchestrator: those among the sessions listed go along, for their overview. */
@@ -161,6 +163,12 @@ export function remoteSessions(sources: SessionSources, options: ListOptions): R
   for (const session of sessions) {
     const resume = session.provider ? options.readOnlyProviders?.get(session.provider) : undefined;
     if (resume) session.readOnly = { resumeCommand: resume.replaceAll('{sessionId}', session.id) };
+  }
+  for (const session of sessions) {
+    const note = flags.get(session.id)?.note;
+    if (note) session.note = note;
+    const ends = options.looseEnds?.get(session.id);
+    if (ends?.length) session.looseEnds = ends.slice(0, 10).map(looseEndText);
   }
   if (options.starters) {
     const starters = options.starters;

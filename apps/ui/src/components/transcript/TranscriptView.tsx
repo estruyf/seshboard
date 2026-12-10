@@ -148,6 +148,8 @@ import { CompanionAvatar } from '../companions/CompanionAvatar.tsx';
 import { chatLayout } from '../companions/companionChatLayout.ts';
 import { OVERLAY_SELECTOR } from '../session/permissionKeys.ts';
 import { useStatusOf } from '../companions/useCompanionFace.ts';
+import { JobAnsweredLines, JobQuestionCard, useJobAsk } from '../companions/JobQuestionCard.tsx';
+import { jobAskId } from '../companions/jobAsk.ts';
 import { JobFilterRow } from '../companions/CompanionJobFilter.tsx';
 import { ToolPlacePicker, ToolPlaceSwitch, useCompanionToolPlace } from '../companions/CompanionToolPlace.tsx';
 import { useReachCanvases } from '../canvas/useReachCanvases.ts';
@@ -1526,6 +1528,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
             jobs: filterJobsById,
             open: (job) => openThread(job),
             reply: replyAboutJob,
+            openAtQuestion: (job) => useCompanionThread.getState().openAtQuestion(sessionId, job),
             openJob: threadJob,
             nowLine: (job) => {
               // No report yet: its note, else what it was asked.
@@ -1541,8 +1544,10 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
             },
           }
         : null,
-    [chatCompanion, filterJobsById, threadJob, rows, overviewNow, replyAboutJob],
+    [chatCompanion, filterJobsById, threadJob, rows, overviewNow, replyAboutJob, sessionId],
   );
+  // A chip of a job that needs you opens its thread at the question.
+  const openSince = useStableCallback((job: string) => (filterJobsById.get(job)?.status === 'needs-you' ? useCompanionThread.getState().openAtQuestion(sessionId, job) : openThread(job)));
   // "Since you looked": the jobs with something you haven't seen, Needs you first, then the newest.
   const sinceJobs = useMemo(() => {
     if (!overview) return [];
@@ -2476,6 +2481,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   }, [chatCompanion]);
   const threadRoom = threadRoomOf(bodyWidth, besideThread);
   const threadShown = openThreadJob !== null && !terminalMaximized;
+  // What the open thread's job asks you: its card at the thread's foot, above the message box.
+  const threadAsk = useJobAsk(threadShown ? threadJob : null, openThreadJob?.status === 'needs-you');
   const threadReplaces = threadShown && !threadBeside(threadRoom);
   const threadRows = useMemo(() => chatLayout(threadItems, jobOfRender, true), [threadItems, jobOfRender]);
   const sendThread = useStableCallback(async (text: string, attachments: ImageAttachment[]): Promise<void | false> => {
@@ -2541,6 +2548,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
             disabledReason={!client ? 'Connecting to the engine…' : !cwd ? 'The folder for this session is unknown' : null}
           />
         }
+        question={threadAsk && <JobQuestionCard chatSessionId={sessionId} job={openThreadJob.id} ask={threadAsk} onOpenSession={() => openJobSession(openThreadJob.id)} />}
         onOpenSession={() => openJobSession(openThreadJob.id)}
         onClose={() => openThread(null)}
       >
@@ -2567,6 +2575,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
             </div>
           );
         })}
+        <JobAnsweredLines job={openThreadJob.id} pending={jobAskId(threadAsk)} />
       </ThreadPane>
     </ReplyImagesContext.Provider>
     </SkimContext.Provider>
@@ -3194,7 +3203,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
               </div>
               {/* A companion's job filter, just above the box (under the cards and notes): it picks which job's messages the chat shows. */}
               {/* What changed in its jobs since you looked: a chip each, a click opens the thread. */}
-              {overviewValue && <SinceYouLooked jobs={sinceJobs} onOpen={openThread} />}
+              {overviewValue && <SinceYouLooked jobs={sinceJobs} onOpen={openSince} />}
               {chatValue && <JobFilterRow jobs={filterJobs} picked={threadJob} onPick={pickJob} active={active} />}
               {otherProvider && readOnly ? (
                 <ReadOnlyNotice provider={otherProvider} sessionId={sessionId} />

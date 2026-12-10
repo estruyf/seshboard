@@ -289,9 +289,9 @@ export async function fetchPullRequests(root: string, env: Record<string, string
 /** A check in `statusCheckRollup`: a check run (`conclusion`) or a commit status (`state`). */
 type RollupItem = { __typename?: string; status?: string; conclusion?: string | null; state?: string };
 
-const FAILED = new Set(['FAILURE', 'ERROR', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE', 'CANCELLED']);
+const FAILED = new Set(['FAILURE', 'ERROR', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE']);
 
-/** How many checks in a rollup failed (a cancelled run counts: the work isn't verified). */
+/** How many checks in a rollup failed. Cancelled (often a newer push replaced the run), skipped, neutral and stale ones are no failure. */
 export const failedInRollup = (rollup: readonly RollupItem[] | null | undefined): number =>
   (rollup ?? []).filter((c) => FAILED.has(String(c.conclusion ?? c.state ?? '').toUpperCase())).length;
 

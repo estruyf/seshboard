@@ -34,13 +34,15 @@ const step = (kind: FollowUpKind, label: string, action: FollowUpAction): Follow
  * What a job still has pending, or null. `looseEnds` is what the engine found the session left behind in git (its
  * worktree's uncommitted files, its branch's commits on no remote and not on the base branch); `catchUp` its latest
  * turn's briefing (its next step, and whether it asked you something back). `doneAt`: you closed it with Done at that
- * time, so nothing from before counts; new activity (`updatedAt` later) brings the guard back.
+ * time, so nothing from before counts; new activity (`updatedAt` later) brings the guard back. `merged`: its pull request
+ * merged and moved it to Done (`mergedPr`), so its commits landed: no Not pushed, and the briefing's next step is stale.
  */
 export function followUpOf(input: {
   looseEnds: readonly GitLooseEnd[];
   catchUp: Pick<CatchUp, 'state' | 'need'> | null;
   doneAt: number | null;
   updatedAt: number;
+  merged?: boolean;
 }): FollowUp | null {
   if (input.doneAt !== null && input.doneAt >= input.updatedAt) return null;
   const need = input.catchUp?.state === 'finished' ? input.catchUp.need : null;
@@ -48,6 +50,8 @@ export function followUpOf(input: {
   if (need?.kind === 'reply') return step('question', `Next: ${lowerFirst(need.title)}`, 'open');
   const uncommitted = input.looseEnds.find((e) => e.kind === 'uncommitted');
   if (uncommitted) return step('uncommitted', 'Uncommitted changes', 'commit');
+  // Merged: what is left in git is uncommitted only (handled above), and the step written before the merge is done.
+  if (input.merged) return null;
   const unpushed = input.looseEnds.find((e) => e.kind === 'unpushed');
   if (unpushed) return step('unpushed', 'Not pushed', 'create-pr');
   if (need?.kind === 'commit') return step('next', `Next: ${lowerFirst(need.title)}`, 'commit');

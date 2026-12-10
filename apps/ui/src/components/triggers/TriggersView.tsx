@@ -17,6 +17,7 @@ import { Button } from '../ui/Button.tsx';
 import { Checkbox } from '../ui/Checkbox.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { ViewHeader } from '../ViewHeader.tsx';
+import { GhHealthLine, GhProblemBanner, useGhHealth } from './GhHealth.tsx';
 import { OffSwitch } from './OffSwitch.tsx';
 import { TriggerCard } from './TriggerCard.tsx';
 import { TriggersActivity } from './TriggersActivity.tsx';
@@ -53,6 +54,7 @@ export function TriggersView() {
   const view = useTriggersView();
   const ctx = useTriggersListContext(now);
   const { busy } = useTriggerSessions();
+  const gh = useGhHealth(triggers);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [menu, setMenu] = useState<{ kind: 'new' | 'change'; x: number; y: number } | null>(null);
@@ -181,6 +183,12 @@ export function TriggersView() {
               </span>
             </span>
           </Notice>
+        </div>
+      )}
+      {triggers.length > 0 && <GhProblemBanner triggers={triggers} health={gh.health} now={now} again={gh.again} />}
+      {triggers.length > 0 && (
+        <div className="shrink-0 pt-3">
+          <GhHealthLine health={gh.health} now={now} />
         </div>
       )}
       {triggers.length > 0 && <TriggersToolbar triggers={triggers} ctx={ctx} />}
