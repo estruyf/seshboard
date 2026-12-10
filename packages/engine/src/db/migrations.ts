@@ -1433,4 +1433,9 @@ export const migrations: readonly string[] = [
   `
   ALTER TABLE companions ADD COLUMN folders_json TEXT NOT NULL DEFAULT '[]';
   `,
+  // v96: each job a companion started gets a lane colour when it starts (#424, board 14): the first one no other live
+  // job of that companion uses. Null for rows from before, which get one when they are read. Kept with the row.
+  `
+  ALTER TABLE companion_sessions ADD COLUMN lane INTEGER;
+  `,
 ];

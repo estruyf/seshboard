@@ -87,13 +87,13 @@ export function ReplyQuote({ to, companion, onJump, className = '' }: { to: Repl
   const style = companion ? companionColorVars(companion.color) : undefined;
   if (!onJump) {
     return (
-      <span className={look} style={style} data-companion-tint data-reply-quote={to.key}>
+      <span className={look} style={style} data-companion-tint data-reply-quote={to.key ?? undefined}>
         {body}
       </span>
     );
   }
   return (
-    <button type="button" onClick={() => onJump(to.key)} className={`${look} hover:bg-text/10`} style={style} aria-label={`Go to ${theirs ? `${name}'s` : 'your'} message: ${to.excerpt}`} data-companion-tint data-reply-quote={to.key}>
+    <button type="button" onClick={() => to.key !== null && onJump(to.key)} className={`${look} hover:bg-text/10`} style={style} aria-label={`Go to ${theirs ? `${name}'s` : 'your'} message: ${to.excerpt}`} data-companion-tint data-reply-quote={to.key ?? undefined}>
       {body}
     </button>
   );
@@ -103,6 +103,8 @@ export function ReplyQuote({ to, companion, onJump, className = '' }: { to: Repl
 export function ReplyQuoteOf({ reply, sessionId }: { reply: CompanionReply; sessionId: string }) {
   const chat = useContext(CompanionChatContext);
   const companion = chat?.companion ?? null;
+  // A message about a job from its thread quotes nothing: only its job's tag (shown where it was also posted).
+  if (reply.to.key === null) return reply.to.job ? <span className="mb-1.5 flex" data-reply-job-tag={reply.to.job.sessionId}><JobLabel title={reply.to.job.title} /></span> : null;
   return <ReplyQuote to={reply.to} companion={companion} onJump={chat && chat.sessionId === sessionId ? chat.jump : undefined} className="mb-2" />;
 }
 

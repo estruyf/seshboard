@@ -106,3 +106,16 @@ describe('sessions on another computer', () => {
     expect(sessionPanelStatus({ status: 'other' }, false)).toBeNull();
   });
 });
+
+describe('a job reporting back (board 15)', () => {
+  it('moves its row to its new group when its state changes: from Running to Done today, or to Needs you', () => {
+    const one = { sessionId: 'chat', started: [started('job')] };
+    const where = (s: PanelStatus) => {
+      const panel = companionPanel(one, () => s, () => today + 10, [], now);
+      return panel.running.length ? 'running' : panel.needs.length ? 'needs' : panel.doneToday.length ? 'done-today' : 'none';
+    };
+    expect(where('running')).toBe('running');
+    expect(where('idle')).toBe('done-today');
+    expect(where('unread')).toBe('needs');
+  });
+});

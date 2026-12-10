@@ -44,6 +44,8 @@ export interface CompanionStarted {
   startedAt: number;
   /** A session it started, or an orchestrator it started. */
   kind: 'worker' | 'orchestrator';
+  /** Its lane colour (`JOB_LANES`): given when it started, the same after a restart and on the phone. */
+  lane: number;
 }
 
 /** A companion, as the windows show it. */

@@ -174,6 +174,37 @@ describe('Companions: create', () => {
   });
 });
 
+describe('Companions: job lanes', () => {
+  it('gives each new job the first lane no live job uses, and reuses a lane once its job is done', async () => {
+    const { companions, status } = setup();
+    const { id } = await companions.create(DRAFT);
+    for (const title of ['A', 'B', 'C']) await companions.run(id, 'own-1', 'start_session', { project: 'site', title, prompt: 'Go.' });
+    expect(companions.infos()[0]!.started.map((s) => s.lane)).toEqual([0, 1, 2]);
+    // B is done: its lane is free again for the next job; A and C keep theirs.
+    status.set('worker-1', 'working');
+    status.set('worker-2', 'idle');
+    status.set('worker-3', 'needsYou');
+    await companions.run(id, 'own-1', 'start_session', { project: 'site', title: 'D', prompt: 'Go.' });
+    expect(companions.infos()[0]!.started.map((s) => [s.title, s.lane])).toEqual([['A', 0], ['B', 1], ['C', 2], ['D', 1]]);
+  });
+
+  it('keeps the lanes across a restart, and gives a row from before lanes one when it is read', async () => {
+    const { companions, store, status } = setup();
+    const { id } = await companions.create(DRAFT);
+    await companions.run(id, 'own-1', 'start_session', { project: 'site', title: 'A', prompt: 'Go.' });
+    status.set('worker-1', 'working');
+    store.addSession(id, { sessionId: 'old-1', projectRoot: SITE.root, title: 'Old', lane: null });
+    status.set('old-1', 'working');
+    // The lanes are in the table: a restart reads the same ones.
+    const again = companions;
+    expect(again.infos()[0]!.started.map((s) => [s.sessionId, s.lane])).toEqual([['worker-1', 0], ['old-1', 1]]);
+    // Read again (and once more after it finished): the same lane, stored.
+    status.set('old-1', 'idle');
+    expect(store.sessionsOf(id).find((s) => s.sessionId === 'old-1')?.lane).toBe(1);
+    expect(again.infos()[0]!.started.find((s) => s.sessionId === 'old-1')?.lane).toBe(1);
+  });
+});
+
 describe('Companions: tools', () => {
   it('starts a session in one of its projects after a card, and remembers it for "Started by"', async () => {
     const { companions, asks, started } = setup();

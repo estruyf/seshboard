@@ -21,6 +21,10 @@ import { useSessionMenu } from '../sidebar/useSessionMenu.tsx';
 import { Button } from '../ui/Button.tsx';
 import { SectionHeader } from '../ui/SectionHeader.tsx';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
+import { laneVars } from './CompanionOverview.tsx';
+import { useCompanionThread } from '../../state/companionThreadStore.ts';
+import { useCompanionSeen } from '../../state/companionSeenStore.ts';
+import { openJobThread } from '../../state/companionViewActions.ts';
 import { useAvatarState, useCompanionMoment, useStatusOf } from './useCompanionFace.ts';
 
 const NO_COMPUTERS: never[] = [];
@@ -108,6 +112,11 @@ function Panel({ companion }: { companion: NamedCompanion }) {
   const waitingTool = useMemo(() => new Map([...permissions.values()].map((p) => [p.sessionId, p.toolName])), [permissions]);
   const needs = needsCount(sections);
   const chatShown = !!companion.sessionId && selectedId === companion.sessionId;
+  // A job's thread open beside the chat: its row is the selected one. NEW: something in it you haven't seen.
+  const openJob = useCompanionThread((s) => (companion.sessionId && chatShown ? (s.open[companion.sessionId] ?? null) : null));
+  const jobLastAt = useCompanionThread((s) => (companion.sessionId ? s.lastAt[companion.sessionId] : undefined));
+  const seen = useCompanionSeen(companion.id);
+  const laneOf = useMemo(() => new Map(companion.started.map((s) => [s.sessionId, s.lane])), [companion.started]);
 
   const sessionRows = (list: typeof sections.needs, section: string) =>
     list.flatMap((s) => {
@@ -115,18 +124,23 @@ function Panel({ companion }: { companion: NamedCompanion }) {
       if (!row) return [];
       // A session not indexed yet has no title of its own: the one the companion gave it.
       const data = row.summary ? row : { ...row, title: s.title };
+      const fresh = (jobLastAt?.[s.sessionId] ?? 0) > (seen[s.sessionId] ?? 0);
+      const lane = laneOf.get(s.sessionId) ?? 0;
       return [
-        <li key={s.sessionId} data-companion-panel-session={s.sessionId} data-companion-panel-section={section}>
+        <li key={s.sessionId} className="relative" style={laneVars(lane)} data-lane={lane} data-companion-panel-session={s.sessionId} data-companion-panel-section={section} data-companion-panel-new={fresh || undefined}>
+          {/* Its lane colour, the same as its card's and its thread's. */}
+          <span aria-hidden className="lane-fill pointer-events-none absolute top-1.5 right-0 bottom-1.5 z-[1] w-[3px] rounded-l" data-lane-bar />
+          {fresh && <span aria-hidden className="pointer-events-none absolute top-1/2 right-2 z-[1] size-1.5 -translate-y-1/2 rounded-full bg-warn" data-companion-panel-new-dot />}
           <SessionRow
             data={data}
-            selected={selectedId === s.sessionId}
+            selected={openJob === s.sessionId || selectedId === s.sessionId}
             archived={false}
             picked={false}
             picking={false}
             now={now}
             tabbable
             waitingFor={s.status === 'needs-you' ? (waitingTool.get(s.sessionId) === 'AskUserQuestion' ? 'Question' : 'Approval') : null}
-            onClick={(_event: MouseEvent, row: SessionRowData) => openInCompanionView(row.id)}
+            onClick={(_event: MouseEvent, row: SessionRowData) => (companion.sessionId ? openJobThread(companion.sessionId, row.id) : openInCompanionView(row.id))}
             onTogglePick={() => {}}
             onMenu={menus.openSessionMenu}
             onMiddleClick={menus.middleClick}

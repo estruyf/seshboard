@@ -205,7 +205,7 @@ const NamedCompanionSchema = z.object({
   paused: z.boolean(),
   folder: z.string(),
   createdAt: z.number(),
-  started: z.array(z.object({ sessionId: z.string(), title: z.string(), projectRoot: z.string(), startedAt: z.number(), kind: z.enum(['worker', 'orchestrator']) })),
+  started: z.array(z.object({ sessionId: z.string(), title: z.string(), projectRoot: z.string(), startedAt: z.number(), kind: z.enum(['worker', 'orchestrator']), lane: z.number().int().min(0).default(0) })),
   rules: z.array(CompanionRuleSchema),
   agent: z.string(),
   lookAvailable: z.boolean(),

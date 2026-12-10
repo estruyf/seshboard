@@ -3,6 +3,8 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
+  assignMissingLanes,
+  firstFreeLane,
   COMPANION_GREETING,
   COMPANION_NOTES_FILE,
   companionMessageFrom,
@@ -82,6 +84,9 @@ import { diskFolders, holdsEverything, normaliseFolder, offerFolder, type Folder
 import { companionThereTarget } from './companionsElsewhere.ts';
 
 /** Everything companions need from the engine, so tests run them without Claude Code. */
+/** How long a job without a state yet counts as live for its lane (a start the index hasn't listed). */
+const LANE_FRESH_MS = 10 * 60_000;
+
 export interface CompanionsDeps {
   store: CompanionStore;
   /** The folder that holds one folder per companion (`~/.seshboard/companions`). */
@@ -284,8 +289,33 @@ export class Companions {
     return join(this.folderOf(id), COMPANION_NOTES_FILE);
   }
 
+  /**
+   * Whether a job a companion started is live for its lane: it works, waits for you, or has just started and has no
+   * state yet (a start the index hasn't seen). A finished, failed or idle one gives its lane back.
+   */
+  private liveForLane(sessionId: string, startedAt: number): boolean {
+    const status = this.deps.status(sessionId);
+    if (status === null) return this.deps.store.clock() - startedAt < LANE_FRESH_MS;
+    return status === 'working' || status === 'needsYou';
+  }
+
+  /** The lane a new job of the companion gets: the first one its other live jobs don't use. */
+  private laneFor(companionId: string): number {
+    const live = this.deps.store.sessionsOf(companionId).filter((s) => s.kind !== 'own' && s.lane !== null && this.liveForLane(s.sessionId, s.startedAt));
+    return firstFreeLane(live.map((s) => s.lane!));
+  }
+
+  /** Rows from before lanes get theirs when read, by the same rule as a start, and keep it from then on. */
+  private fillLanes(companionId: string): void {
+    const jobs = this.deps.store.sessionsOf(companionId).filter((s) => s.kind !== 'own');
+    if (!jobs.some((s) => s.lane === null)) return;
+    const startedAt = new Map(jobs.map((s) => [s.sessionId, s.startedAt]));
+    this.deps.store.setLanes(assignMissingLanes(jobs, (id) => this.liveForLane(id, startedAt.get(id) ?? 0)));
+  }
+
   /** Every companion, as the windows show it. */
   infos(): NamedCompanion[] {
+    for (const c of this.deps.store.list()) this.fillLanes(c.id);
     return this.deps.store.list().map((c) => ({
       id: c.id,
       name: c.name,
@@ -303,7 +333,7 @@ export class Companions {
       started: this.deps.store
         .sessionsOf(c.id)
         .filter((s) => s.kind !== 'own')
-        .map((s) => ({ sessionId: s.sessionId, title: s.title, projectRoot: s.projectRoot, startedAt: s.startedAt, kind: s.kind === 'orchestrator' ? ('orchestrator' as const) : ('worker' as const) })),
+        .map((s) => ({ sessionId: s.sessionId, title: s.title, projectRoot: s.projectRoot, startedAt: s.startedAt, kind: s.kind === 'orchestrator' ? ('orchestrator' as const) : ('worker' as const), lane: s.lane ?? 0 })),
       rules: this.deps.store.rulesOf(c.id),
       agent: this.agent(c.profileId).name,
       lookAvailable: this.agent(c.profileId).look,
@@ -884,7 +914,7 @@ export class Companions {
       return fail(`The orchestrator could not start: ${(error as Error).message}`);
     }
     if ('held' in started) return { text: `The orchestrator can’t start now: ${started.held} Tell the user, and try again later.` };
-    this.deps.store.addSession(companion.id, { sessionId: started.sessionId, projectRoot: project.root, title, kind: 'orchestrator' });
+    this.deps.store.addSession(companion.id, { sessionId: started.sessionId, projectRoot: project.root, title, kind: 'orchestrator', lane: this.laneFor(companion.id) });
     this.deps.adopted?.(started.sessionId);
     this.deps.changed();
     return { text: `Started an orchestrator in ${project.name} as session ${started.sessionId}. It starts its own sessions; list_sessions, read_session and message_session follow it.` };
@@ -1051,7 +1081,7 @@ export class Companions {
    * another computer has one already, from its start), which then reports back and carries its messages.
    */
   private adopt(companionId: string, sessionId: string, projectRoot: string, title: string, reportBack: boolean, linked = false): void {
-    this.deps.store.addSession(companionId, { sessionId, projectRoot, title });
+    this.deps.store.addSession(companionId, { sessionId, projectRoot, title, lane: this.laneFor(companionId) });
     this.deps.adopted?.(sessionId);
     const chat = this.deps.store.get(companionId)?.sessionId ?? null;
     if (this.deps.links && chat) {

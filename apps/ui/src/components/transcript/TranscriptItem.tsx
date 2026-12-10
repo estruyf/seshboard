@@ -13,6 +13,7 @@ import { SessionUpdateNote } from '../orchestrator/OrchestratorOverview.tsx';
 import { AgentMessageNote } from './AgentMessageNote.tsx';
 import { CompanionAskView } from '../companions/CompanionReplies.tsx';
 import { RelayRow, ReplyQuoteOf } from '../companions/CompanionReplyParts.tsx';
+import { JobCard, JobEcho } from '../companions/CompanionOverview.tsx';
 import { LinkedSessions } from './LinkedSessions.tsx';
 import { GithubAttached } from './GithubAttached.tsx';
 import { ActionResults, LinkedRuns } from '../pipelines/RunPromptRows.tsx';
@@ -397,6 +398,8 @@ function BuiltInItem({
   if (item.kind === 'companion-question') return <CompanionQuestionView item={item} cwd={cwd} />;
   // A reply from a companion's chat that went straight to one of its sessions (#424, board 10).
   if (item.kind === 'companion-relay') return <RelayRow relay={item.relay} />;
+  // A job's card or echo in a companion's overview (#424, board 14).
+  if (item.kind === 'companion-job') return item.row.kind === 'job-card' ? <JobCard row={item.row} /> : <JobEcho row={item.row} />;
   if (item.kind === 'activity') return <ActivityGroupView group={item} cwd={cwd} sessionId={sessionId} active={active} activeLabel={activeLabel} live={live} reveal={reveal} />;
   if (item.kind === 'user') return item.peer ? <PeerMessageItem item={item} peer={item.peer} /> : <PromptItem item={item} sessionId={sessionId} />;
   const indent = 'subagent' in item && item.subagent ? 'ml-6 border-l border-border pl-3' : '';

@@ -81,6 +81,8 @@ export interface StoredCompanionSession {
   title: string;
   startedAt: number;
   kind: CompanionSessionKind;
+  /** Its lane colour (`JOB_LANES`), given when it started; null for a row from before lanes until it is read. */
+  lane: number | null;
 }
 
 /**
@@ -110,7 +112,7 @@ export class CompanionStore {
       clearRailPins: db.prepare('UPDATE companions SET rail_pin = NULL WHERE rail_pin IS NOT NULL'),
       setRailPin: db.prepare('UPDATE companions SET rail_pin = ? WHERE id = ?'),
       projects: db.prepare('SELECT companion_id AS companionId, project_root AS projectRoot FROM companion_projects ORDER BY rowid'),
-      sessions: db.prepare('SELECT companion_id AS companionId, session_id AS sessionId, project_root AS projectRoot, title, kind, started_at AS startedAt FROM companion_sessions ORDER BY started_at, rowid'),
+      sessions: db.prepare('SELECT companion_id AS companionId, session_id AS sessionId, project_root AS projectRoot, title, kind, started_at AS startedAt, lane FROM companion_sessions ORDER BY started_at, rowid'),
       rules: db.prepare("SELECT companion_id AS companionId, project_root AS projectRoot, tool, choice, last_applied_at AS lastAppliedAt FROM companion_rules ORDER BY rowid"),
       setRule: db.prepare('INSERT INTO companion_rules (companion_id, project_root, tool, choice) VALUES (?, ?, ?, ?) ON CONFLICT (companion_id, project_root, tool) DO UPDATE SET choice = excluded.choice'),
       removeRule: db.prepare('DELETE FROM companion_rules WHERE companion_id = ? AND project_root = ? AND tool = ?'),
@@ -145,7 +147,8 @@ export class CompanionStore {
       addRelay: db.prepare('INSERT INTO companion_relays (id, companion_id, chat_session_id, session_id, title, text, quote_key, excerpt, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
       clearProjects: db.prepare('DELETE FROM companion_projects WHERE companion_id = ?'),
       addProject: db.prepare('INSERT OR IGNORE INTO companion_projects (companion_id, project_root) VALUES (?, ?)'),
-      addSession: db.prepare('INSERT OR IGNORE INTO companion_sessions (companion_id, session_id, project_root, title, kind, started_at) VALUES (?, ?, ?, ?, ?, ?)'),
+      addSession: db.prepare('INSERT OR IGNORE INTO companion_sessions (companion_id, session_id, project_root, title, kind, started_at, lane) VALUES (?, ?, ?, ?, ?, ?, ?)'),
+      setLane: db.prepare('UPDATE companion_sessions SET lane = ? WHERE session_id = ? AND lane IS NULL'),
       removeSessions: db.prepare('DELETE FROM companion_sessions WHERE companion_id = ?'),
       removeSession: db.prepare('DELETE FROM companion_sessions WHERE session_id = ?'),
     };
@@ -340,8 +343,20 @@ export class CompanionStore {
     return this.read().sessions.find((s) => s.sessionId === sessionId && s.kind === 'own')?.companionId ?? null;
   }
 
-  addSession(companionId: string, session: { sessionId: string; projectRoot: string; title: string; kind?: CompanionSessionKind }): void {
-    this.statements.addSession.run(companionId, session.sessionId, session.projectRoot, session.title, session.kind ?? 'worker', this.now());
+  addSession(companionId: string, session: { sessionId: string; projectRoot: string; title: string; kind?: CompanionSessionKind; lane?: number | null }): void {
+    this.statements.addSession.run(companionId, session.sessionId, session.projectRoot, session.title, session.kind ?? 'worker', this.now(), session.lane ?? null);
+    this.cache = null;
+  }
+
+  /** The store's clock (what `startedAt` is in). */
+  clock(): number {
+    return this.now();
+  }
+
+  /** Lanes for rows from before lanes (`assignMissingLanes`): a row that has one keeps it. */
+  setLanes(lanes: ReadonlyMap<string, number>): void {
+    if (!lanes.size) return;
+    for (const [sessionId, lane] of lanes) this.statements.setLane.run(lane, sessionId);
     this.cache = null;
   }
 

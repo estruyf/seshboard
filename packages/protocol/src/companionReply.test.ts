@@ -61,3 +61,23 @@ describe('companion replies', () => {
     expect(parseCompanionReply('Replying to your message: <!-- reply-to key=k -->\nno quote line')).toBeNull();
   });
 });
+
+describe('a message about a job, from its thread', () => {
+  const to: ReplyTarget = { key: null, who: 'you', job: { sessionId: '8f2c1a', title: 'Fix login redirect' }, excerpt: '' };
+
+  it('says which job, quotes nothing, then your words', () => {
+    expect(writeCompanionReply({ to, text: ' Can it also cover the expired-token case? ' })).toBe('About the job "Fix login redirect" (session 8f2c1a): <!-- reply-to job=8f2c1a -->\n\nCan it also cover the expired-token case?');
+  });
+
+  it('reads back as a reply with that job and no quote, and says when it goes in the overview too', () => {
+    expect(parseCompanionReply(writeCompanionReply({ to, text: 'Go on.\n\nAnd add a test.' }))).toEqual({ to, text: 'Go on.\n\nAnd add a test.' });
+    expect(parseCompanionReply(writeCompanionReply({ to, text: 'Ship it.', overview: true }))).toEqual({ to, text: 'Ship it.', overview: true });
+    const odd: ReplyTarget = { ...to, job: { sessionId: 's-9', title: 'Fix "it" (now)' } };
+    expect(parseCompanionReply(writeCompanionReply({ to: odd, text: 'Done?' }))).toEqual({ to: odd, text: 'Done?' });
+  });
+
+  it('is a plain message without a job, and leaves one that only starts the same way alone', () => {
+    expect(writeCompanionReply({ to: { ...to, job: null }, text: ' Hi ' })).toBe('Hi');
+    expect(parseCompanionReply('About the job "x" we talked about')).toBeNull();
+  });
+});

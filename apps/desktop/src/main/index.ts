@@ -19613,6 +19613,8 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
         await waitInPage(win, `!!document.querySelector('[data-current-session="${smokeSessionId}"]')`, 5_000);
       },
     }),
+    // Its overview and threads (#424, board 14) add three jobs, a report and a thread's replies to it.
+    { timeoutMs: 60_000 },
   );
   await step('pipelines: the editor keeps a step\'s Starts choice on one row', () => runPipelineEditorStep(win));
   await step('queue: start by itself after a clean finish, not after an error', () => runQueueAutoStartStep(win));
