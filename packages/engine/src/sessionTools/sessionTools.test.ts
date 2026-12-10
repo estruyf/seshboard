@@ -21,6 +21,9 @@ const PIPELINE = {
   ],
 };
 
+/** The JSON list after the lines about the switches that list_triggers starts with. */
+const triggerList = (result: { text: string }) => JSON.parse(result.text.slice(result.text.indexOf('\n\n') + 2)) as unknown;
+
 function setup(overrides: Partial<SessionToolsDeps> = {}) {
   const asks: ApprovalAsk[] = [];
   let answer: ApprovalAnswer = { allowed: true, message: null, reply: { options: {} } };
@@ -30,7 +33,7 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
   /** Triggers settings' choice for what came in while triggers were off. */
   const whenOnAgain: { value: 'ask' | 'start' | 'skip' } = { value: 'ask' };
   /** The switches above the triggers: all of them, and each project's. */
-  const switches: { allOn: boolean; projectsOff: string[] } = { allOn: true, projectsOff: [] };
+  const switches: { allOn: boolean; projectsOff: string[]; offUntil: number | null; settings: Record<string, unknown> } = { allOn: true, projectsOff: [], offUntil: null, settings: {} };
   const schedules: Schedule[] = [];
   const notified: string[] = [];
   const runs: string[] = [];
@@ -49,7 +52,7 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
       events: [],
       sessions: [],
       projectSwitches: switches.projectsOff.map((root) => ({ root, switch: { on: false, offSince: 1, offUntil: null } })),
-      settings: TriggerSettings.parse({ whenOnAgain: whenOnAgain.value, switch: { on: switches.allOn, offSince: switches.allOn ? null : 1, offUntil: null } }),
+      settings: TriggerSettings.parse({ whenOnAgain: whenOnAgain.value, ...switches.settings, switch: { on: switches.allOn, offSince: switches.allOn ? null : 1, offUntil: switches.allOn ? null : switches.offUntil } }),
     }),
     'triggers.save': ({ trigger }) => {
       const saved = { ...trigger, id: trigger.id ?? `t${triggers.length}` } as Trigger;
@@ -395,8 +398,8 @@ describe('the other saves', () => {
 
   it('lists each trigger with its priority and its choice after a pause', async () => {
     const { tools, triggers } = setup();
-    triggers.push({ id: 't1', projectRoot: ROOT, name: 'CI', source: { kind: 'ci', branch: null, workflows: [] }, start: { kind: 'session' }, prompt: 'Fix it', paused: false, priority: 'high', afterPause: 'skip', copiedFrom: { triggerId: 'o1', at: 5, fieldsHash: 'abc' } } as unknown as Trigger);
-    const listed = JSON.parse((await tools.run('s1', 'list_triggers', {})).text) as Array<Record<string, unknown>>;
+    triggers.push({ id: 't1', projectRoot: ROOT, name: 'CI', source: { kind: 'ci', branch: null, workflows: [] }, start: { kind: 'session' }, prompt: 'Fix it', draft: {}, paused: false, priority: 'high', afterPause: 'skip', copiedFrom: { triggerId: 'o1', at: 5, fieldsHash: 'abc' } } as unknown as Trigger);
+    const listed = triggerList(await tools.run('s1', 'list_triggers', {})) as Array<Record<string, unknown>>;
     expect(listed[0]).toMatchObject({ id: 't1', priority: 'high', afterPause: 'skip', copiedFrom: { triggerId: 'o1', at: 5 } });
   });
 
@@ -404,16 +407,16 @@ describe('the other saves', () => {
     const { tools, triggers, switches } = setup();
     // The whole of the day after tomorrow: quiet now.
     const hours = { days: [(new Date(Date.UTC(2026, 10, 26, 10, 0)).getDay() + 2) % 7], from: '00:00', to: '00:00' };
-    const base = { projectRoot: ROOT, source: { kind: 'ci', branch: null, workflows: [] }, start: { kind: 'session' }, prompt: 'Fix it', activeHours: hours };
+    const base = { projectRoot: ROOT, source: { kind: 'ci', branch: null, workflows: [] }, start: { kind: 'session' }, prompt: 'Fix it', draft: {}, activeHours: hours };
     triggers.push({ ...base, id: 'on', name: 'On', paused: false } as unknown as Trigger, { ...base, id: 'off', name: 'Paused', paused: true } as unknown as Trigger);
-    const listed = JSON.parse((await tools.run('s1', 'list_triggers', {})).text) as Array<Record<string, unknown>>;
+    const listed = triggerList(await tools.run('s1', 'list_triggers', {})) as Array<Record<string, unknown>>;
     expect(listed.map((t) => [t.id, t.activeHours, typeof t.quietUntil])).toEqual([
       ['on', hours, 'string'],
       ['off', hours, 'object'],
     ]);
     expect(listed[1]!.quietUntil).toBeNull();
     // Its project's switch off, or all triggers off: it doesn't check when its hours open either.
-    const quiet = async () => (JSON.parse((await tools.run('s1', 'list_triggers', {})).text) as Array<Record<string, unknown>>)[0]!.quietUntil;
+    const quiet = async () => (triggerList(await tools.run('s1', 'list_triggers', {})) as Array<Record<string, unknown>>)[0]!.quietUntil;
     switches.projectsOff = [ROOT];
     expect(await quiet()).toBeNull();
     switches.projectsOff = [];
@@ -421,6 +424,42 @@ describe('the other saves', () => {
     expect(await quiet()).toBeNull();
     switches.allOn = true;
     expect(typeof (await quiet())).toBe('string');
+  });
+
+  it('starts with the switches, and says per trigger whether it runs now and why not', async () => {
+    const { tools, triggers, switches, calls } = setup();
+    const base = { projectRoot: ROOT, source: { kind: 'ci', branch: null, workflows: [] }, start: { kind: 'session' }, prompt: 'Fix it', draft: {} };
+    triggers.push({ ...base, id: 'run', name: 'Runs', paused: false } as unknown as Trigger, { ...base, id: 'mine', name: 'Mine', paused: true, pausedReason: null } as unknown as Trigger, { ...base, id: 'sb', name: 'Sb', paused: true, pausedReason: 'gh is signed out.' } as unknown as Trigger);
+    const ask = async () => {
+      const text = (await tools.run('s1', 'list_triggers', {})).text;
+      return { head: text.slice(0, text.indexOf('\n\n')), rows: triggerList({ text }) as Array<{ id: string; runsNow: boolean; why: string | null }> };
+    };
+    let { head, rows } = await ask();
+    expect(head).toBe('All triggers: on.\nTriggers of app: on.\nOnly the user flips these switches. set_paused pauses or resumes one trigger.');
+    expect(rows.map((t) => [t.id, t.runsNow, t.why])).toEqual([['run', true, null], ['mine', false, 'Paused'], ['sb', false, 'Paused by Seshboard: gh is signed out']]);
+    switches.projectsOff = [ROOT];
+    ({ head, rows } = await ask());
+    expect(head).toContain('Triggers of app: off, until you turn them on.');
+    expect(rows[0]!.why).toBe('Off: triggers of this project are off');
+    switches.allOn = false;
+    switches.offUntil = Date.UTC(2026, 10, 26, 10, 0) + 3_600_000;
+    ({ head, rows } = await ask());
+    expect(head).toMatch(/^All triggers: off, back on at \d\d:\d\d\./);
+    expect(rows[0]).toMatchObject({ runsNow: false, why: 'Off: all triggers are off' });
+    // Quiet hours of Triggers settings and the usage guard (the usage mock is at 42%).
+    switches.allOn = true;
+    switches.projectsOff = [];
+    const day = new Date(Date.UTC(2026, 10, 26, 10, 0)).getDay();
+    switches.settings = { activeHours: { days: [(day + 2) % 7], from: '09:00', to: '17:00' }, usageGuardPercent: 40 };
+    ({ head, rows } = await ask());
+    expect(head).toContain('Quiet hours: Triggers settings allow ');
+    expect(head).toContain('Usage guard: above 40%');
+    expect(rows[0]!.why).toMatch(/^Outside its active hours: checks again /);
+    switches.settings = { usageGuardPercent: 40 };
+    ({ rows } = await ask());
+    expect(rows[0]!.why).toBe('Usage guard (40%): its 5-hour limit is at 42%, so it starts nothing new');
+    // Agents never reach the switches: set_paused is per trigger, and no tool calls a switch.
+    expect(calls.some((c) => /switch/i.test(c.method))).toBe(false);
   });
 
   it('shows on the card a change of where a copy came from, and nothing when a save leaves it', async () => {

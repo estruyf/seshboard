@@ -21,6 +21,9 @@ import { CANVAS_GUIDE,
   TriggerSave,
   triggerProblem,
   quietUntil,
+  triggerHoldLine,
+  backOnLine,
+  describeHours,
   writeStub,
   writeRunBrief,
   type ApprovalAnswer,
@@ -828,8 +831,37 @@ export class SessionTools {
     const state = await this.deps.call('triggers.list', {});
     const triggers = state.triggers.filter((t) => t.projectRoot === project.root);
     if (!triggers.length) return { text: `${project.name} has no triggers. save_trigger saves one; repo_info first.` };
-    // Paused, or a switch above it off: it doesn't check when its hours open either.
-    const runs = (t: Trigger) => !t.paused && state.settings.switch.on && (state.projectSwitches.find((p) => p.root === t.projectRoot)?.switch.on ?? true);
+    const now = this.deps.now();
+    const { settings } = state;
+    const projectSwitch = state.projectSwitches.find((p) => p.root === project.root)?.switch ?? null;
+    const held = !settings.switch.on ? 'all' : projectSwitch && !projectSwitch.on ? 'project' : null;
+    const profileOf = (t: Trigger) => t.draft.profileId ?? this.deps.session(sessionId)?.profileId ?? '';
+    // The usage guard asks the plan usage of each account the triggers start with, once.
+    const guard = new Map<string, string | null>();
+    if (settings.usageGuardPercent !== null) {
+      for (const profile of new Set(triggers.map(profileOf))) {
+        const { usage } = await this.deps.call('usage.get', profile ? { profileId: profile } : {}).catch(() => ({ usage: null }));
+        const over = usage?.limits.find((l) => (l.kind === 'session' || (l.kind.startsWith('weekly') && l.scope === null)) && l.percent >= settings.usageGuardPercent!);
+        guard.set(profile, over ? `its ${over.kind === 'session' ? '5-hour' : 'weekly'} limit is at ${Math.round(over.percent)}%` : null);
+      }
+    }
+    // Why a trigger doesn't run now: paused or a switch off first (they hide the rest), then its hours, then the usage guard.
+    const why = (t: Trigger) => {
+      const hold = triggerHoldLine(t, held);
+      if (hold) return hold;
+      const at = quietUntil(t, settings.activeHours, now);
+      if (at !== null) return `Outside its active hours: checks again ${quietWords(at, now)}`;
+      const above = guard.get(profileOf(t));
+      return above ? `Usage guard (${settings.usageGuardPercent}%): ${above}, so it starts nothing new` : null;
+    };
+    const quiet = settings.activeHours ? quietUntil({ activeHours: null }, settings.activeHours, now) : null;
+    const lines = [
+      `All triggers: ${settings.switch.on ? 'on' : `off, ${backOnLine(settings.switch.offUntil, now)}`}.`,
+      `Triggers of ${project.name}: ${!projectSwitch ? 'on' : `off, ${backOnLine(projectSwitch.offUntil, now)}`}.`,
+      ...(settings.activeHours && quiet !== null ? [`Quiet hours: Triggers settings allow ${describeHours(settings.activeHours)}. Closed now, open again ${quietWords(quiet, now)}.`] : []),
+      ...(settings.usageGuardPercent !== null && [...guard.values()].some(Boolean) ? [`Usage guard: above ${settings.usageGuardPercent}%, so triggers start nothing new.`] : []),
+      'Only the user flips these switches. set_paused pauses or resumes one trigger.',
+    ];
     const out = triggers.map((t) => ({
       id: t.id,
       name: t.name,
@@ -841,7 +873,9 @@ export class SessionTools {
       afterPause: t.afterPause,
       // Its own hours (null: Triggers settings' or any time), and when it checks again if it is outside them now.
       activeHours: t.activeHours,
-      quietUntil: runs(t) ? quietWords(quietUntil(t, state.settings.activeHours, this.deps.now()), this.deps.now()) : null,
+      runsNow: why(t) === null,
+      why: why(t),
+      quietUntil: !t.paused && !held ? quietWords(quietUntil(t, settings.activeHours, now), now) : null,
       // A copy (Duplicate to…): the trigger it came from, so an agent leaves the link alone.
       copiedFrom: t.copiedFrom ? { triggerId: t.copiedFrom.triggerId, at: t.copiedFrom.at } : null,
       paused: t.paused,
@@ -852,7 +886,7 @@ export class SessionTools {
         .slice(-5)
         .map((e) => ({ title: e.title, status: e.status, reason: e.reason, url: e.url })),
     }));
-    return { text: json(out) };
+    return { text: `${lines.join('\n')}\n\n${json(out)}` };
   }
 
   private async listSchedules(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult> {
