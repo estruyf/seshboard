@@ -2252,7 +2252,13 @@ describe('a session whose folder was removed', () => {
   /** A repository and a worktree under .claude/worktrees that a session runs in, until its agent removes it. */
   async function worktreeSession() {
     const repo = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-moved-')));
-    cleanups.push(() => rmSync(repo, { recursive: true, force: true }));
+    cleanups.push(() => {
+      try {
+        rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      } catch {
+        // On Windows the engine, closed by a later cleanup, can still hold the folder (EPERM). A temp folder left behind is harmless.
+      }
+    });
     await git(repo, ['init', '-q', '-b', 'main']);
     writeFileSync(join(repo, 'a.txt'), 'a\n');
     await git(repo, ['add', '.']);
