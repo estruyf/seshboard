@@ -129,6 +129,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **Cancelled checks are no longer failing checks.** A check run cancelled by a newer push, and skipped or neutral ones, no longer give a session the failing checks loose end. A pull request whose checks were all cancelled or skipped shows no check result on the Git button, and no "checks passed" notification.
 - **A trigger or schedule whose worktree can't be made no longer counts as started.** A review trigger could show an event as started while its session never ran (for example when git couldn't make the pull request's worktree), and after a restart nothing tried again. Now the start fails with git's reason, the trigger tries again at its next check, and a schedule's run says why.
 - **A companion's jobs stay in place while they work.** In a companion's panel and the job bar above its message box, a row or chip no longer jumps when its job writes something new. Running jobs keep the order they started in, like the sidebar's Working. Needs you and To review list the longest waiting first, and Done today the latest finished first. A job moves only when it changes group, and the same jobs stay folded into "+N".
 - **Talk with a companion doesn't count toward your focus limit.** A companion's chat, and a session working on a message its companion sent, count only when they need you, and writing to a companion never asks about the limit. The limit still holds for every new session a companion starts.
