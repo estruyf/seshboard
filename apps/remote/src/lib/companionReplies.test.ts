@@ -75,7 +75,13 @@ describe('phoneJobs', () => {
       ['background', 'running'],
       ['needs', 'needs-you'],
     ]);
-    expect(jobs[2]).toEqual({ id: 'working', title: 'Working', project: 'web', status: 'working', state: 'running', at: 3, lane: 0 });
+    // An older computer says no start: the list's place (newest last) stands for it.
+    expect(jobs[2]).toEqual({ id: 'working', title: 'Working', project: 'web', status: 'working', state: 'running', at: 3, startedAt: 2, lane: 0 });
+  });
+
+  it('dates each job by its start when the computer says it, so its chip keeps its place', () => {
+    const sessions = [{ id: 'a', title: 'A', projectName: 'p', status: 'working', updatedAt: 99 }];
+    expect(phoneJobs(['a'], sessions, new Map(), new Map([['a', 42]]))[0]?.startedAt).toBe(42);
   });
 });
 

@@ -766,6 +766,40 @@ async function runCompanionAttention(win: BrowserWindow, deps: CompanionsSmoke, 
 }
 
 /**
+ * A companion's running jobs keep their order while they work, like the sidebar's Working: three jobs run, the last row
+ * gets new output (a message in its conversation and a new turn, which moves its last activity), and neither the
+ * panel's Running rows nor the job bar's chips move. Leaves the three idle again.
+ */
+async function runJobOrder(win: BrowserWindow, deps: CompanionsSmoke, ids: { panel: string; chat: string; ownFolder: string; jobs: string[] }): Promise<string> {
+  const { panel, chat, ownFolder, jobs } = ids;
+  const running = `[...(${panel}?.querySelectorAll('[data-companion-panel-section="running"]') ?? [])].map((r) => r.dataset.companionPanelSession)`;
+  const chips = `[...(${chat}?.querySelectorAll('[data-job-chips] > [data-job-chip]:not([data-job-chip="all"])') ?? [])].map((c) => c.dataset.jobChip)`;
+  const want = JSON.stringify(jobs);
+  const both = `JSON.stringify({ running: ${running}, chips: ${chips} })`;
+  try {
+    for (const id of jobs) deps.host(id, ownFolder, 'running');
+    // All three in Running, and as chips (those that fit, before "+N").
+    if (!(await waitInPage(win, `(() => { const r = ${running}; const c = ${chips}; return ${want}.every((id) => r.includes(id)) && c.length > 0; })()`, 5_000))) return `three running jobs did not show in the panel and the job bar (${String(await js(win, both))})`;
+    const before = (await js(win, both)) as string;
+    const { running: rowsBefore, chips: chipsBefore } = JSON.parse(before) as { running: string[]; chips: string[] };
+    // The chips follow the panel: the same jobs in the same order.
+    if (JSON.stringify(chipsBefore) !== JSON.stringify(rowsBefore.filter((id) => chipsBefore.includes(id)))) return `the chips are not in the panel’s order (${before})`;
+    // New output on the last row (the one started first): by its last activity it would jump to the top.
+    const last = rowsBefore.at(-1)!;
+    deps.live(last, [{ type: 'assistant', uuid: randomUUID(), content: [{ type: 'text', text: 'Still on it: two more files.' }], timestamp: new Date().toISOString() }]);
+    deps.host(last, ownFolder, 'running');
+    await settle(win);
+    // Showing that nothing moved: a short wait is the point here.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const after = (await js(win, both)) as string;
+    if (after !== before) return `new output on a running job moved the order (before ${before}, after ${after})`;
+    return `ok: three running jobs kept their order in the panel and the job bar (${rowsBefore.length} rows, ${chipsBefore.length} chips) when the last row got new output`;
+  } finally {
+    for (const id of jobs) deps.host(id, ownFolder, 'idle');
+  }
+}
+
+/**
  * Replies and threads in a companion's chat (#424, boards 10, 14 and 15). Its started sessions end their turns, so
  * session updates go to its stand-in. The stand-in writes no transcript, so the step puts in its conversation what its
  * agent would have (three start_session calls under one message, the updates as they were sent, its answers). The
@@ -1008,9 +1042,11 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     if (!(await waitInPage(win, `${panel}.querySelector('[data-companion-panel-session="${first}"]')?.dataset.companionPanelSection === 'done-today' && !!${panel}.querySelector('[data-companion-panel-session="${first}"] [data-lane-bar]')`, 5_000))) return `the finished job’s panel row is not in Done today with its lane bar (${String(await js(win, `${panel}.querySelector('[data-companion-panel-session="${first}"]')?.dataset.companionPanelSection ?? 'none'`))})`;
     const reviewed = await jobReviewChecks(win, deps, { name, panel, chat, card, thread, closeThread, projectPath: ids.projectPath, toReview: third, followUp: second });
     if (reviewed) return reviewed;
+    const order = await runJobOrder(win, deps, { panel, chat, ownFolder: ids.ownFolder, jobs: [first, second, third] });
+    if (!order.startsWith('ok')) return order;
     await js(win, `${panel}.querySelector('[data-companion-view-leave]').click()`);
     await waitInPage(win, `!${panel}`, 3_000);
-    return `ok: three job cards stacked under the message that started them, in three lanes, with no updates in the overview; a new report updated its card in place with NEW, put an echo at the bottom and a Since you looked chip; the echo opened its thread with the report and went; a message from the thread was about its job and stayed in the thread; Reply in the thread quoted the update (read back with its job), ${name}'s answer quoted it, and the quote flashed the update; To the session sent to the second session only and left a row in its thread; Reply on a job card (by hover and by R) wrote about the job in the overview's box, Esc cancelled it, and the message went once, tagged with the job, to the overview and its thread; Jobs ▾ opened a job's thread; the finished job moved to Done today in its panel with its lane bar; a finished, unread job showed under To review and as To review on its card, stayed there while its thread was open, came back with Review later, and moved to Done today once its thread closed; a job with uncommitted changes showed Follow-up with Commit…, its Reply did not cover its buttons at 900px, and Done moved it to Done today`;
+    return `ok: three job cards stacked under the message that started them, in three lanes, with no updates in the overview; a new report updated its card in place with NEW, put an echo at the bottom and a Since you looked chip; the echo opened its thread with the report and went; a message from the thread was about its job and stayed in the thread; Reply in the thread quoted the update (read back with its job), ${name}'s answer quoted it, and the quote flashed the update; To the session sent to the second session only and left a row in its thread; Reply on a job card (by hover and by R) wrote about the job in the overview's box, Esc cancelled it, and the message went once, tagged with the job, to the overview and its thread; Jobs ▾ opened a job's thread; the finished job moved to Done today in its panel with its lane bar; a finished, unread job showed under To review and as To review on its card, stayed there while its thread was open, came back with Review later, and moved to Done today once its thread closed; a job with uncommitted changes showed Follow-up with Commit…, its Reply did not cover its buttons at 900px, and Done moved it to Done today; ${order.slice(4)}`;
   } finally {
     await js(win, `document.querySelector('[data-current-session="${ownId}"] [data-reply-cancel]')?.click()`).catch(() => {});
     await js(win, `document.querySelector('[data-current-session="${ownId}"] [data-companion-thread] [data-companion-thread-close], [data-current-session="${ownId}"] [data-companion-thread] [data-companion-thread-back]')?.click()`).catch(() => {});

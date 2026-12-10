@@ -134,6 +134,7 @@ import { inlineQuestions, showsInline } from '../../state/companionQuestions.ts'
 import { useCompanionRelays, useCompanionReplies } from '../../state/companionReplyStore.ts';
 import { useRows } from '../../state/rowsStore.ts';
 import { jobStarts, jobTags } from '../companions/companionJobs.ts';
+import { jobGroupEntries } from '../../state/jobGroupEntries.ts';
 import { answerQuotes, chatJobs, filterByJob, isJobReply, jobReplyDraft, jumpTarget, relayItem, replySend, replyStrip, replyTargetOf, stepHighlight, threadMessage } from '../companions/companionReplyState.ts';
 import { CompanionChatContext, CompanionItemFrame, ReplyStrip, type CompanionChatValue } from '../companions/CompanionReplyParts.tsx';
 import { overviewRows, threadBesideWidth, threadRoomOf } from '../companions/companionChatLayout.ts';
@@ -1492,7 +1493,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const filterJobs = useMemo(() => {
     if (!chatCompanion || !jobs) return [];
     const at = new Map(rows.map((r) => [r.id, r.updatedAt]));
-    return chatJobs(chatCompanion.started.filter((s) => s.kind === 'worker' || s.kind === 'orchestrator'), statusOf, (id) => at.get(id) ?? null, (root) => projectsByRoot.get(root)?.name ?? basename(root), (id) => jobReviews.get(id));
+    return chatJobs(chatCompanion.started.filter((s) => s.kind === 'worker' || s.kind === 'orchestrator'), statusOf, (id) => at.get(id) ?? null, (root) => projectsByRoot.get(root)?.name ?? basename(root), (id) => jobReviews.get(id), jobGroupEntries);
   }, [chatCompanion, jobs, statusOf, rows, projectsByRoot, jobReviews]);
   // Opening a job's thread reads it: it stays in To review while the thread shows it, and goes to Done today (or stays
   // as a follow-up) once you leave it for the overview, another job or another session.

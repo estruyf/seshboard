@@ -146,12 +146,15 @@ export interface PhoneJob extends JobFilterItem {
 /** Where a job stands for the filter: waiting for you (a question, an error, an answer unread), working, or done. */
 export const phoneJobState = (status: string): JobFilterState => (status === 'needs-you' || status === 'error' ? 'needs-you' : status === 'unread' ? 'review' : status === 'working' || status === 'background' ? 'running' : 'done');
 
-/** Every job the companion started that the phone's list has (it names them), for the filter. */
-export function phoneJobs(started: readonly string[], sessions: ReadonlyArray<{ id: string; title: string; projectName: string; status: string; updatedAt: number }>, lanes: ReadonlyMap<string, number> = new Map()): PhoneJob[] {
+/**
+ * Every job the companion started that the phone's list has (it names them), for the filter. `startedAt` is when each
+ * started (`startedSessions`); an older computer doesn't say, and its jobs keep the list's order (newest last).
+ */
+export function phoneJobs(started: readonly string[], sessions: ReadonlyArray<{ id: string; title: string; projectName: string; status: string; updatedAt: number }>, lanes: ReadonlyMap<string, number> = new Map(), startedAt: ReadonlyMap<string, number> = new Map()): PhoneJob[] {
   const byId = new Map(sessions.map((s) => [s.id, s]));
-  return started.flatMap((id) => {
+  return started.flatMap((id, index) => {
     const s = byId.get(id);
-    return s ? [{ id: s.id, title: s.title, project: s.projectName, status: s.status, state: phoneJobState(s.status), at: s.updatedAt, lane: lanes.get(id) ?? 0 }] : [];
+    return s ? [{ id: s.id, title: s.title, project: s.projectName, status: s.status, state: phoneJobState(s.status), at: s.updatedAt, startedAt: startedAt.get(id) ?? index, lane: lanes.get(id) ?? 0 }] : [];
   });
 }
 

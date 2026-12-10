@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { fitFilterChips, jobFilterRow, jobListKey, jobListSections, jobMatches, jobStatusWord, liveFilterJobs, type JobFilterItem } from './companionJobFilter.ts';
 
-const job = (id: string, state: JobFilterItem['state'], at: number, title = id, project = 'seshboard'): JobFilterItem => ({ id, title, project, state, at });
+// Started at `at` here; companionJobOrder.test.ts moves the two apart.
+const job = (id: string, state: JobFilterItem['state'], at: number, title = id, project = 'seshboard'): JobFilterItem => ({ id, title, project, state, at, startedAt: at });
 
 const jobs = [
   job('done-old', 'done', 1, 'Sync Ignore only works once'),
@@ -12,7 +13,7 @@ const jobs = [
 ];
 
 describe('liveFilterJobs', () => {
-  it('shows only live jobs, waiting for you first, then working, newest first', () => {
+  it('shows only live jobs, waiting for you first, then working, newest started first', () => {
     expect(liveFilterJobs(jobs).map((j) => j.id)).toEqual(['ask', 'run-new', 'run-old']);
   });
 
