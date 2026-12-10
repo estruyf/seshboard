@@ -15261,6 +15261,8 @@ async function runTriggersStep(win: BrowserWindow): Promise<string> {
     const edit = calls().find((c) => c[0] === 'issue' && c[1] === 'edit' && c[2] === '2');
     if (JSON.stringify(edit?.slice(3)) !== JSON.stringify(['--add-label', 'seshboard: working', '--remove-label', 'seshboard'])) return `the fake gh saw ${JSON.stringify(edit)}`;
     if (!(await waitInPage(win, `${card}?.querySelector('[data-trigger-event]')?.dataset.triggerEventStatus === 'started' && /^Issue 2, Smoke issue two, /.test(${card}.querySelector('[data-trigger-event]').getAttribute('aria-label') ?? '')`, 5_000))) return 'the card did not show the started event';
+    // Cost and outcome: the session it started counts as still open.
+    if (!(await waitInPage(win, `/^Last 30 days: .*1 open$/.test(${card}?.querySelector('[data-trigger-outcome]')?.innerText ?? '')`, 5_000))) return `the card's outcome line said "${await js(`${card}?.querySelector('[data-trigger-outcome]')?.innerText`)}"`;
     await shot(win, 'triggers-tab.png');
 
     // The Triggers view, from the rail: its header with the summary and the global switch, the project's group with its
@@ -15286,7 +15288,7 @@ async function runTriggersStep(win: BrowserWindow): Promise<string> {
     clock(6 * 60_000);
     await new Promise((resolve) => setTimeout(resolve, 2_000));
     if (starts().length !== startsBefore + 1) return 'a paused trigger started a session';
-    return 'ok: Start when… opened the editor (its summary, five sections with GitHub folded and Limits open in the folder, a radio group of sources, field chips, spinbuttons; With a label hid Assigned to, Change opened GitHub for state labels), the first check started nothing, a new labelled issue started "#2 Smoke issue two" with the filled prompt and switchboard: working in one edit, the Triggers view from the rail listed it as a row in its project\'s group (summary, switches, status, its card on a click), paused it started nothing';
+    return 'ok: Start when… opened the editor (its summary, five sections with GitHub folded and Limits open in the folder, a radio group of sources, field chips, spinbuttons; With a label hid Assigned to, Change opened GitHub for state labels), the first check started nothing, a new labelled issue started "#2 Smoke issue two" with the filled prompt and switchboard: working in one edit, its card counted it as open in the last 30 days, the Triggers view from the rail listed it as a row in its project\'s group (summary, switches, status, its card on a click), paused it started nothing';
   } finally {
     // The trigger and the project go again, and the fake's repository with them.
     if (await js(`!!${card}`)) {

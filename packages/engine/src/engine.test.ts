@@ -1121,6 +1121,25 @@ describe('engine over a MessagePort', () => {
     expect(restored).toMatchObject({ name: 'From elsewhere', projectRoot: dataDir, priority: 'low' });
   });
 
+  it('says what a trigger\'s starts of the last 30 days became: a merged pull request, still open, a failed start', async () => {
+    const { client, dataDir } = connect();
+    const draft = { projectRoot: dataDir, name: 'Issues', source: { kind: 'issues' as const, label: 'seshboard' }, prompt: 'Fix {{event.title}}', paused: true };
+    const { trigger } = await client.call('triggers.save', { trigger: draft });
+    const now = Date.now();
+    const db = new DatabaseSync(join(dataDir, 'cache.sqlite'));
+    const link = db.prepare("INSERT INTO trigger_sessions (session_id, trigger_id, event_id, trigger_name, kind, ref, url, at) VALUES (?, ?, 'e', 'Issues', 'issue', '#1', '', ?)");
+    link.run('s-merged', trigger.id, now - 86_400_000);
+    link.run('s-open', trigger.id, now);
+    link.run('s-old', trigger.id, now - 40 * 86_400_000);
+    link.run('s-other', 'another-trigger', now);
+    db.prepare("INSERT INTO session_prs (session_id, repo, number, url, state, base, head, source, seen_at, checked_at) VALUES ('s-merged', 'o/r', 7, '', 'merged', NULL, NULL, 'opened', 1, 1)").run();
+    db.prepare("INSERT INTO trigger_events (id, trigger_id, key, kind, title, url, fields_json, status, created_at) VALUES ('e-failed', ?, '#2', 'issue', 'Two', '', '{}', 'failed', ?)").run(trigger.id, now);
+    db.close();
+    const { outcome } = await client.call('triggers.outcome', { id: trigger.id });
+    expect(outcome).toMatchObject({ days: 30, merged: 1, done: 0, open: 1, failed: 1 });
+    await expect(client.call('triggers.outcome', { id: 'gone' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+
   it('restores a version from before a trigger had its own hours as any time', async () => {
     const { client, dataDir } = connect();
     const draft = { projectRoot: dataDir, name: 'Issues', source: { kind: 'issues' as const, label: 'seshboard' }, prompt: 'Fix {{event.title}}', paused: true };
