@@ -278,7 +278,7 @@ export class ChecksWatcher {
     if (running && !watch.running) watch.since = this.now();
     if (!running && watch.running && allDone(checks.checks) && checks.summary !== 'none' && watch.sessionId && !checks.error) {
       const failed = checks.checks.filter((c) => c.bucket === 'fail').length;
-      this.options.finished({ sessionId: watch.sessionId, path: checks.path, branch: checks.branch, pr: checks.pr, outcome: failed ? 'fail' : 'pass', failed, total: checks.checks.length });
+      this.options.finished({ sessionId: watch.sessionId, path: checks.path, branch: checks.branch, pr: checks.pr, outcome: failed ? 'fail' : 'pass', failed, total: checks.checks.filter((c) => c.bucket === 'pass' || c.bucket === 'fail').length });
     }
     if (checks.error) watch.running = false;
     else if (running) watch.running = true;
