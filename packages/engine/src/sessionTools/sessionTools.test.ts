@@ -78,6 +78,8 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
   /** Folders that are there: the main checkout, the session's worktree and a second one, and another repository. */
   const folders = new Set([ROOT, `${ROOT}/.claude/worktrees/w1`, `${ROOT}/.claude/worktrees/w2`, OTHER]);
   const tools = new SessionTools({
+    // The usage mock is at 42%.
+    usageAbove: async (_target, percent) => (percent <= 42 ? 'its 5-hour limit is at 42%' : null),
     session: (id) => (id === 'elsewhere' ? { projectRoot: OTHER, cwd: OTHER, profileId: null, title: 'Elsewhere' } : { projectRoot: ROOT, cwd: `${ROOT}/.claude/worktrees/w1`, profileId: 'default', title: id === 'old' ? 'Old work' : 'This one' }),
     projects: () => [
       { root: ROOT, name: 'app' },
@@ -432,11 +434,11 @@ describe('the other saves', () => {
     triggers.push({ ...base, id: 'run', name: 'Runs', paused: false } as unknown as Trigger, { ...base, id: 'mine', name: 'Mine', paused: true, pausedReason: null } as unknown as Trigger, { ...base, id: 'sb', name: 'Sb', paused: true, pausedReason: 'gh is signed out.' } as unknown as Trigger);
     const ask = async () => {
       const text = (await tools.run('s1', 'list_triggers', {})).text;
-      return { head: text.slice(0, text.indexOf('\n\n')), rows: triggerList({ text }) as Array<{ id: string; runsNow: boolean; why: string | null }> };
+      return { head: text.slice(0, text.indexOf('\n\n')), rows: triggerList({ text }) as Array<{ id: string; why: string | null }> };
     };
     let { head, rows } = await ask();
     expect(head).toBe('All triggers: on.\nTriggers of app: on.\nOnly the user flips these switches. set_paused pauses or resumes one trigger.');
-    expect(rows.map((t) => [t.id, t.runsNow, t.why])).toEqual([['run', true, null], ['mine', false, 'Paused'], ['sb', false, 'Paused by Seshboard: gh is signed out']]);
+    expect(rows.map((t) => [t.id, t.why])).toEqual([['run', null], ['mine', 'Paused'], ['sb', 'Paused by Seshboard: gh is signed out']]);
     switches.projectsOff = [ROOT];
     ({ head, rows } = await ask());
     expect(head).toContain('Triggers of app: off, until you turn them on.');
@@ -445,7 +447,7 @@ describe('the other saves', () => {
     switches.offUntil = Date.UTC(2026, 10, 26, 10, 0) + 3_600_000;
     ({ head, rows } = await ask());
     expect(head).toMatch(/^All triggers: off, back on at \d\d:\d\d\./);
-    expect(rows[0]).toMatchObject({ runsNow: false, why: 'Off: all triggers are off' });
+    expect(rows[0]!.why).toBe('Off: all triggers are off');
     // Quiet hours of Triggers settings and the usage guard (the usage mock is at 42%).
     switches.allOn = true;
     switches.projectsOff = [];
@@ -455,7 +457,16 @@ describe('the other saves', () => {
     expect(head).toContain('Quiet hours: Triggers settings allow ');
     expect(head).toContain('Usage guard: above 40%');
     expect(rows[0]!.why).toMatch(/^Outside its active hours: checks again /);
+    // Own hours on every trigger: Triggers settings' quiet hours don't matter.
+    for (const t of triggers) t.activeHours = { days: [0, 1, 2, 3, 4, 5, 6], from: '00:00', to: '00:00' };
+    expect((await ask()).head).not.toContain('Quiet hours');
+    for (const t of triggers) t.activeHours = null;
     switches.settings = { usageGuardPercent: 40 };
+    ({ rows } = await ask());
+    // A GitHub rate limit holds it too.
+    triggers[0]!.blockedUntil = Date.UTC(2026, 10, 26, 10, 0) + 600_000;
+    expect((await ask()).rows[0]!.why).toMatch(/^GitHub asked it to slow down: checks again /);
+    triggers[0]!.blockedUntil = null;
     ({ rows } = await ask());
     expect(rows[0]!.why).toBe('Usage guard (40%): its 5-hour limit is at 42%, so it starts nothing new');
     // Agents never reach the switches: set_paused is per trigger, and no tool calls a switch.
