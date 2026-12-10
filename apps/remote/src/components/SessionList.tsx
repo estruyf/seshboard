@@ -10,6 +10,8 @@ import { filterCounts, filterList, matchesSearch, visibleFilter, type ListFilter
 import { SLOP } from '../lib/gesture.ts';
 import { useReducedMotion } from '../lib/media.ts';
 import { age, GROUP_LABEL, groupSessions, shortHeadline, type SessionGroup } from '../lib/groups.ts';
+import { holdGroups } from '../lib/holdOrder.ts';
+import { useTouchHold } from './useTouchHold.ts';
 import { PROFILE_DOT } from '../lib/options.ts';
 import type { SwipeAction } from '../lib/swipe.ts';
 import type { Client } from './Connected.tsx';
@@ -212,6 +214,9 @@ export function SessionList({
   const kidPrompts = mode === 'phone' && !flat ? filterList({ sessions: [...tree.children.values()].flat(), prompts: sessions.prompts }, filter, '').prompts : [];
   const shown = kidPrompts.length ? { ...filtered, prompts: [...filtered.prompts, ...kidPrompts].sort((a, b) => a.createdAt - b.createdAt) } : filtered;
   const leaving = useLeaving(sessions.prompts);
+  const listEl = useRef<HTMLElement>(null);
+  const touch = useTouchHold(listEl);
+  const onScreen = useRef<ReturnType<typeof groupSessions<ListedSession>>>([]);
   const cards = leaving.merge(shown.prompts);
   const promptOf = useMemo(() => {
     const first = new Map<string, ListedPrompt>();
@@ -368,7 +373,11 @@ export function SessionList({
     </header>
   );
 
-  const groups = groupSessions(shown.sessions);
+  // While a finger is on the list the rows keep their groups and places (#261): a row that the computer marks read
+  // doesn't move under a tap. `onScreen` is what was drawn last.
+  const fresh = groupSessions(shown.sessions);
+  const groups = touch.held ? holdGroups(onScreen.current, fresh) : fresh;
+  onScreen.current = groups;
   const recent = recentOf(groups);
   const needsYouRows = groups.find((g) => g.group === 'needs-you')?.sessions.length ?? 0;
   const empty = sessions.sessions.length === 0;
@@ -572,12 +581,12 @@ export function SessionList({
         <PullToRefresh onRefresh={onRefresh} update={update} disabled={offline} onScroll={fab.onScroll} className="min-h-0 flex-1 pb-28" data-remote-list>
           {phoneTop}
           {banner}
-          <nav aria-label="Sessions" aria-busy={offline || undefined} className={`transition-opacity ${offline ? 'opacity-60' : ''}`}>
+          <nav ref={listEl} {...touch.handlers} aria-label="Sessions" aria-busy={offline || undefined} className={`transition-opacity ${offline ? 'opacity-60' : ''}`}>
             {body}
           </nav>
         </PullToRefresh>
       ) : (
-        <nav aria-label="Sessions" aria-busy={offline || undefined} className={`min-h-0 flex-1 overflow-y-auto overscroll-contain pb-3 transition-opacity ${offline ? 'opacity-60' : ''}`} data-remote-list>
+        <nav ref={listEl} {...touch.handlers} aria-label="Sessions" aria-busy={offline || undefined} className={`min-h-0 flex-1 overflow-y-auto overscroll-contain pb-3 transition-opacity ${offline ? 'opacity-60' : ''}`} data-remote-list>
           {body}
         </nav>
       )}
