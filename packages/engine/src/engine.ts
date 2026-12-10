@@ -1430,8 +1430,17 @@ export function createEngine(options: EngineOptions): Engine {
   const awakeForLink = (info: HostInfo) => {
     if (!awake.has(info.sessionId) && info.state !== 'closed' && info.state !== 'error' && !sessionDone(info) && orchestrator.linkedAcross(info.sessionId)) awake.set(info.sessionId, true, info);
   };
-  /** A host as the windows see it: with its Keep awake flag. */
-  const withAwake = (info: HostInfo): HostInfo => (awake.has(info.sessionId) ? { ...info, keepAwake: true } : info);
+  /**
+   * Sessions running a turn a companion sent them (#424: message_session, a relay), not one you or a start began. The
+   * focus limit leaves them out while they work; the mark goes when the turn ends.
+   */
+  const companionTurns = new Set<string>();
+  /** A host as the windows see it: with its Keep awake flag, and whether a companion sent its turn. */
+  const withAwake = (info: HostInfo): HostInfo => {
+    const marked = companionTurns.has(info.sessionId);
+    if (!marked && !awake.has(info.sessionId)) return info;
+    return { ...info, ...(awake.has(info.sessionId) ? { keepAwake: true } : {}), ...(marked ? { companionTurn: true } : {}) };
+  };
   /**
    * What hosts report, the same for Claude Code's (`HostManager`) and other providers' (`ProviderHosts`): the windows,
    * the transcript, catch-up, pipelines, triggers and the queue treat both alike.
@@ -1451,6 +1460,8 @@ export function createEngine(options: EngineOptions): Engine {
       transcripts.running(info.sessionId, info.state === 'running' || info.state === 'starting');
       // A turn that ended, or a session that closed or failed, writes nothing more.
       if (info.state === 'idle' || info.state === 'closed' || info.state === 'error') streamBlocks.delete(info.sessionId);
+      // A companion's turn ends with the turn (`onTurnEnd`), or with the session.
+      if (info.state === 'closed' || info.state === 'error') companionTurns.delete(info.sessionId);
       if (info.state === 'idle') {
         touchGit(info.sessionId);
         transcripts.settled(info.sessionId);
@@ -1497,6 +1508,7 @@ export function createEngine(options: EngineOptions): Engine {
       runner?.answered(sessionId);
     },
     onTurnEnd: (sessionId, outcome) => {
+      companionTurns.delete(sessionId);
       // The agent may have removed its own folder (git worktree remove): the session goes on in one that is there.
       void moveIfGone(sessionId).catch((error: Error) => log('warn', `Moving ${sessionId} out of its removed folder failed: ${error.message}`));
       retitle(sessionId);
@@ -1957,9 +1969,19 @@ export function createEngine(options: EngineOptions): Engine {
         appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'send', sessionId, text })}\n`);
         return;
       }
-      const sent = await hosts.send({ sessionId, text, attachments, fork: false, mode: 'queue' });
-      sessions.wake(sessionId);
-      return { queued: sent.queued, id: sent.messageUuid };
+      // A companion's message to a session it started is talk, not new work: the focus limit leaves its turn out. Only
+      // when the session is quiet now: one at work keeps counting for its own turn, which the message waits behind.
+      const busy = hosts.list().hosts.some((h) => h.sessionId === sessionId && (h.state === 'running' || h.state === 'starting' || h.state === 'needs-you'));
+      const marks = !busy && !companions.ofSession(sessionId);
+      if (marks) companionTurns.add(sessionId);
+      try {
+        const sent = await hosts.send({ sessionId, text, attachments, fork: false, mode: 'queue' });
+        sessions.wake(sessionId);
+        return { queued: sent.queued, id: sent.messageUuid };
+      } catch (error) {
+        if (marks) companionTurns.delete(sessionId);
+        throw error;
+      }
     },
     asksChanged: (sessionId, asks) => broadcast('companions.asks', { sessionId, asks }),
     relaysChanged: (sessionId, relays) => {
@@ -2831,13 +2853,15 @@ export function createEngine(options: EngineOptions): Engine {
   };
   /** How many sessions count toward the focus limit now: the same count as the window's (without other computers'). */
   const focusCount = () => {
-    const hostMap = new Map<string, HostInfo>([...hosts.list().hosts, ...smokeHosts.values()].map((h) => [h.sessionId, h]));
+    const hostMap = new Map<string, HostInfo>([...hosts.list().hosts, ...smokeHosts.values()].map((h) => [h.sessionId, withAwake(h)]));
     const live = new Map(liveList().map((l) => [l.sessionId, l]));
     const summaries = new Map([...hostMap.keys(), ...live.keys()].flatMap((id) => {
       const summary = sessions.get(id);
       return summary ? [[id, summary] as const] : [];
     }));
-    return focusSessions({ hosts: hostMap, live, sessions: summaries, permissions: hosts.list().permissions, countExternal: queueFocus.countExternal }).length;
+    // A companion's own chat is talk with its sessions, never a piece of work of yours (#424).
+    const companionChats = new Set(companions.infos().flatMap((c) => (c.sessionId ? [c.sessionId] : [])));
+    return focusSessions({ hosts: hostMap, live, sessions: summaries, permissions: hosts.list().permissions, countExternal: queueFocus.countExternal, companionChats }).length;
   };
   /**
    * Where a queued or triggered draft starts: a worktree with a made-up name, or the current checkout on its branch. A
@@ -3107,7 +3131,7 @@ export function createEngine(options: EngineOptions): Engine {
   const startScheduled = async (draft: LaterDraft, title: string): Promise<string> => {
     // The smoke test never sends a prompt to Claude: the run is recorded with a session that doesn't exist.
     if (options.stubQueueStarts) return `smoke-scheduled-${randomUUID()}`;
-    const { sessionId } = await createSession({
+    const { sessionId, ready } = await createSession({
       cwd: draft.cwd,
       prompt: draft.prompt,
       attachments: draft.attachments ?? [],
@@ -3117,6 +3141,14 @@ export function createEngine(options: EngineOptions): Engine {
       profileId: draft.profileId && profiles.has(draft.profileId) ? draft.profileId : null,
       ...draftWorkspace(draft),
     });
+    // A schedule or a trigger records its session as started only once its worktree is there (#390). One that can't be
+    // made fails the start, so the trigger tries again and the run says why, instead of a session that never ran and
+    // that nothing finds after a restart.
+    const failed = await ready;
+    if (failed) {
+      hosts.close(sessionId);
+      throw new Error(failed);
+    }
     pendingTitles.set(sessionId, title);
     applyTitles([sessionId]);
     return sessionId;
@@ -4160,7 +4192,10 @@ export function createEngine(options: EngineOptions): Engine {
       githubOrigins.save(sessionId, origin, { cwd: top, branch });
     }
     underParent(sessionId, params.parentSessionId);
-    return { sessionId };
+    // When the worktree made here is there: null, or git's reason it couldn't be made (it never rejects, so callers that
+    // don't wait leave nothing unhandled). The session opens before it, so New session doesn't wait for git.
+    const ready: Promise<string | null> = prepared ? prepared.then(() => null, (error: Error) => `Could not make the worktree: ${error.message}`) : Promise.resolve(null);
+    return { sessionId, ready };
   };
 
   /** Sessions with an unsent message or a queued prompt (Up next too): the sidebar's lists keep them whatever their age. */
@@ -4346,7 +4381,7 @@ export function createEngine(options: EngineOptions): Engine {
           pendingTitles.set(created.sessionId, title);
           applyTitles([created.sessionId]);
         }
-        return created;
+        return { sessionId: created.sessionId };
       },
       repoOf: (root) => githubRepo(root),
       // The remote branches and what `fresh` starts from go with them, for a new worktree's Branch from.
@@ -5300,7 +5335,8 @@ export function createEngine(options: EngineOptions): Engine {
       const list = hosts.list();
       return { ...list, hosts: [...list.hosts, ...smokeHosts.values()].map(withAwake), permissions: [...list.permissions, ...[...smokePermissions].map(smokePermission)] };
     },
-    'session.create': (params) => createSession(params),
+    // Only the id goes out: `ready` is a promise, which can't cross the port.
+    'session.create': async (params) => ({ sessionId: (await createSession(params)).sessionId }),
     'session.send': (params) => sendAsYou(params),
     'session.queue.remove': ({ sessionId, id }) => ({ message: hosts.dequeue(sessionId, id) }),
     'session.queue.move': ({ sessionId, id, toIndex }) => {
