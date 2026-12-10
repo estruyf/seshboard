@@ -4253,7 +4253,12 @@
     },
     {
       "id": "feature:schedule-start-menu",
-      "name": "Schedule… in New session's Start menu, and Save schedule after Edit…",
+      "name": "Schedule… in New session's Start menu",
+      "page": "new-session/schedules"
+    },
+    {
+      "id": "feature:schedule-edit",
+      "name": "Edit… on a schedule: New session in edit mode (Editing schedule with its timing, Change timing…, Save, Save and run now, Cancel or Esc), nothing starts on Save",
       "page": "new-session/schedules"
     },
     {

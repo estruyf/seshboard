@@ -74,7 +74,7 @@ describe('the Start button', () => {
   it('never runs a pipeline for a question, while a schedule is open, or where none can run', () => {
     const runAs = { id: 'p', name: 'Plan' };
     expect(startButtonState({ ...ready, canPipeline: true, runAs, question: true })).toMatchObject({ main: 'start', label: 'Ask' });
-    expect(startButtonState({ ...ready, canSchedule: true, canPipeline: true, runAs, editingSchedule: true })).toMatchObject({ main: 'start', label: 'Start' });
+    expect(startButtonState({ ...ready, canSchedule: true, canPipeline: true, runAs, editingSchedule: true })).toMatchObject({ main: 'save-schedule', label: 'Save' });
     expect(startButtonState({ ...ready, canPipeline: false, runAs })).toMatchObject({ main: 'start' });
     for (const state of [startButtonState({ ...ready, canPipeline: true, runAs, question: true }), startButtonState({ ...ready, canSchedule: true, canPipeline: true, runAs, editingSchedule: true })]) {
       expect(state.items.some((i) => i.action === 'pipeline' || i.action === 'start-one')).toBe(false);
@@ -86,7 +86,7 @@ describe('the Start button', () => {
     expect(startButtonState({ ...ready, canWorktree: false }).items.map((i) => i.action)).toEqual(['start', 'queue']);
   });
 
-  it('offers Schedule… after Add to queue in New session, and Save schedule while a schedule is open', () => {
+  it('offers Schedule… after Add to queue in New session', () => {
     const state = startButtonState({ ...ready, canSchedule: true });
     expect(state.items.map((i) => [i.action, i.label])).toEqual([
       ['start', 'Start session'],
@@ -94,7 +94,6 @@ describe('the Start button', () => {
       ['schedule', 'Schedule…'],
       ['start-worktree', 'Start in a new worktree'],
     ]);
-    expect(startButtonState({ ...ready, canSchedule: true, editingSchedule: true }).items[2]).toMatchObject({ action: 'schedule', label: 'Save schedule', disabled: false });
     expect(startButtonState({ ...ready, canSchedule: true, hasText: false, hasMessage: false }).items[2]!.disabled).toBe(true);
     expect(startButtonState({ ...ready, canSchedule: true, question: true, canWorktree: false }).items.map((i) => i.action)).toEqual(['start', 'queue']);
   });
@@ -111,6 +110,22 @@ describe('the Start button', () => {
     expect(startButtonState({ ...ready, canSchedule: true, canTrigger: true, hasText: false, hasMessage: false }).items[3]).toMatchObject({ action: 'trigger', disabled: true });
     expect(startButtonState({ ...ready, canTrigger: true, question: true }).items.some((i) => i.action === 'trigger')).toBe(false);
     expect(startButtonState({ ...ready, canSchedule: true, canTrigger: true, editingSchedule: true }).items.some((i) => i.action === 'trigger')).toBe(false);
+  });
+
+  it('saves an open schedule rather than starting: Save on Enter, Save and run now in the menu, no start', () => {
+    for (const input of [
+      { ...ready, canSchedule: true, canTrigger: true, editingSchedule: true },
+      // Nothing that starts leads either: not the focus limit, a pipeline, an orchestrator or Schedule a session.
+      { ...ready, canSchedule: true, editingSchedule: true, atFocusLimit: 'nudge' as const, canPipeline: true, runAs: { id: 'p', name: 'Plan' }, orchestrator: true, scheduleFirst: true, queueFirst: true },
+    ]) {
+      const state = startButtonState(input);
+      expect(state).toMatchObject({ main: 'save-schedule', shortcut: 'new-session.start', label: 'Save', disabled: false, menuDisabled: false, reason: null });
+      expect(state.items.map((i) => [i.action, i.label, i.disabled])).toEqual([['save-run', 'Save and run now', false]]);
+    }
+    expect(startButtonState({ ...ready, editingSchedule: true, sending: true })).toMatchObject({ label: 'Saving…', disabled: true });
+    expect(startButtonState({ ...ready, editingSchedule: true, hasText: false, hasMessage: false })).toMatchObject({ disabled: true, menuDisabled: true, reason: 'Type a message first' });
+    // Starting is blocked (the focus limit in Strict mode, a branch taken): saving isn't.
+    expect(startButtonState({ ...ready, editingSchedule: true, startBlocked: 'At the limit', branchBlocked: 'Taken' })).toMatchObject({ disabled: false });
   });
 
   it('asks for a quick question', () => {

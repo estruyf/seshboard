@@ -14029,6 +14029,50 @@ async function runSchedulesStep(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, `${rowOf}?.querySelector('[data-schedule-last]')?.innerText.startsWith('Last: ')`, 3_000))) return 'the row did not show Last';
     await shot(win, 'schedules-card.png');
 
+    // Edit…: New session in edit mode. Esc leaves without saving; Save keeps a new mode on the schedule and starts nothing.
+    const view = '[data-new-session-view]';
+    const editing = `document.querySelector('${view} [data-schedule-editing]')`;
+    const saveButton = `document.querySelector('${view} [data-start-main="save-schedule"]')`;
+    const mode = () => js(`document.querySelector('${view} [data-mode-select]')?.dataset.value ?? null`) as Promise<string | null>;
+    const openEdit = async () =>
+      (await menu('[data-schedule-menu-edit]')) && (await waitInPage(win, `!!${editing} && ${prompt}?.value === ${JSON.stringify(text)} && !!${saveButton} && !!document.querySelector('${view} [data-mode-select]')?.dataset.value`, 5_000));
+    const pressEscapeInBox = async () => {
+      await js(`${prompt}.focus()`);
+      win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+      win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+    };
+    if (!(await openEdit())) return 'Edit… did not open New session editing the schedule, with its prompt and Save';
+    await settle(win);
+    const when = (await js(`document.querySelector('${view} [data-schedule-edit-when]')?.innerText ?? ''`)) as string;
+    if (!when.startsWith(`Every day at ${time}`)) return `the editing line says "${when}", not when it runs`;
+    if ((await js(`${saveButton}.innerText.trim()`)) !== 'Save') return 'the main button is not Save';
+    await js(`document.querySelector('${view} [data-start-menu]').click()`);
+    if (!(await waitInPage(win, "!!document.querySelector('[role=menu] [data-schedule-edit-save-run]')", 2_000))) return 'Save ▾ has no Save and run now';
+    if (await js("!!document.querySelector('[role=menu] :is([data-start-session], [data-queue-add], [data-start-worktree], [data-schedule-add], [data-trigger-add])')")) return 'Save ▾ still offers a way to start or queue';
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+    if (!(await waitInPage(win, "!document.querySelector('[role=menu]')", 2_000))) return 'Escape did not close the Save menu';
+    const before = await mode();
+    const target = before === 'acceptEdits' ? 'plan' : 'acceptEdits';
+    if (!(await chooseChoice(win, 'mode', target, view))) return `could not pick the ${target} mode while editing`;
+    await pressEscapeInBox();
+    if (!(await waitInPage(win, `!${editing}`, 3_000))) return 'Esc did not leave the schedule';
+    await goHome();
+    if (!(await openEdit())) return 'Edit… did not open again after Esc';
+    if ((await mode()) !== before) return `Esc saved the mode: it is ${await mode()}, not ${before}`;
+    if (!(await chooseChoice(win, 'mode', target, view))) return `could not pick the ${target} mode while editing`;
+    await js(`${saveButton}.click()`);
+    if (!(await waitInPage(win, `!${editing} && [...document.querySelectorAll('[data-schedule-saved-toast]')].some((t) => t.innerText.includes('Schedule saved'))`, 3_000))) return 'Save did not close the editor and say Schedule saved';
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    if (started() !== 1) return 'Save started a run';
+    await goHome();
+    if (!(await openEdit())) return 'Edit… did not open after Save';
+    if ((await mode()) !== target) return `the saved schedule has the ${await mode()} mode, not ${target}`;
+    // Nothing changed: Save only closes.
+    await js(`${saveButton}.click()`);
+    if (!(await waitInPage(win, `!${editing}`, 3_000))) return 'Save without changes did not close the editor';
+    await goHome();
+    if (!(await waitInPage(win, `!!${rowOf}`, 3_000))) return 'the schedule left the card after editing';
+
     // Paused: a day later, nothing starts.
     if (!(await menu('[data-schedule-menu-pause="pause"]'))) return 'the row menu has no Pause';
     if (!(await waitInPage(win, `${rowOf}?.dataset.schedulePaused === 'true' && ${rowOf}.innerText.includes('Paused')`, 3_000))) return 'Pause did not dim the row and say Paused';
@@ -14041,7 +14085,7 @@ async function runSchedulesStep(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, `!${rowOf} && !!document.querySelector('[data-schedule-deleted-toast] [data-toast-undo]')`, 3_000))) return 'Delete did not remove the row with an Undo';
     await js("document.querySelector('[data-schedule-deleted-toast] [data-toast-undo]').click()");
     if (!(await waitInPage(win, `${rowOf}?.dataset.schedulePaused === 'true'`, 3_000))) return 'Undo did not put the schedule back as it was';
-    return `ok: Schedule… opened the dialog (name from the first line, "Every day at ${time}", three next runs), the card listed it, the moved clock ran it once as "${run.title}" and the row showed Last; paused, nothing ran a day later; Delete and Undo put it back`;
+    return `ok: Schedule… opened the dialog (name from the first line, "Every day at ${time}", three next runs), the card listed it, the moved clock ran it once as "${run.title}" and the row showed Last; Edit… opened in edit mode (Save, Save and run now, no start), Esc kept the mode, Save kept ${target} without a run; paused, nothing ran a day later; Delete and Undo put it back`;
   } finally {
     // Deleted for good (whatever the step got to), and New session left empty.
     await goHome();

@@ -2,7 +2,7 @@ import type { ProviderFeature } from '@seshboard/protocol/client';
 import { matches, type ShortcutId } from '../../lib/shortcuts.ts';
 
 /** What New session's Start button (and the palette's prompt step) can do with the prompt. */
-export type StartAction = 'start' | 'start-one' | 'start-anyway' | 'queue' | 'schedule' | 'trigger' | 'pipeline' | 'start-worktree';
+export type StartAction = 'start' | 'start-one' | 'start-anyway' | 'queue' | 'schedule' | 'trigger' | 'pipeline' | 'start-worktree' | 'save-schedule' | 'save-run';
 
 export interface StartButtonInput {
   /** Why nothing can go anywhere: connecting, no folder yet. */
@@ -38,7 +38,10 @@ export interface StartButtonInput {
   scheduleFirst?: boolean;
   /** Offer Schedule… (New session; the palette's prompt step has no dialog for it). */
   canSchedule?: boolean;
-  /** A schedule is open (Edit…): Schedule… becomes Save schedule. */
+  /**
+   * A schedule is open (Edit…): the main part is Save, which keeps the changes on the schedule and starts nothing. The
+   * ▾ has only Save and run now; no way to start a session shows.
+   */
   editingSchedule?: boolean;
   /** Offer Start when… (New session, with a project): the prompt and its choices in a new trigger. */
   canTrigger?: boolean;
@@ -99,19 +102,33 @@ export function startButtonState(input: StartButtonInput): StartButtonState {
   const lacks = (feature: ProviderFeature) => !!input.provider && !input.provider.supports.includes(feature);
   /** An item another provider can't do yet: off, saying so. */
   const unless = (feature: ProviderFeature, disabled: boolean) => (lacks(feature) ? { disabled: true, reason: input.provider!.reason } : { disabled });
+  // Editing a schedule saves it: nothing starts unless Save and run now is picked.
+  if (input.editingSchedule) {
+    const canSave = !blocked && !sending && hasText;
+    return {
+      main: 'save-schedule',
+      shortcut: 'new-session.start',
+      label: sending ? 'Saving…' : 'Save',
+      sending,
+      disabled: !canSave,
+      menuDisabled: !canSave,
+      reason: sending ? null : (blocked ?? (!hasText ? 'Type a message first' : null)),
+      items: [{ action: 'save-run', label: 'Save and run now', disabled: !canSave }],
+    };
+  }
   const items: StartMenuItem[] = [
     { action: 'start', label: input.question ? 'Ask' : 'Start session', shortcut: 'new-session.start', disabled: !canStartHere },
     { action: 'queue', label: 'Add to queue', shortcut: 'new-session.queue', ...unless('later', !canQueue) },
   ];
   // A schedule keeps the prompt with its choices, like a queued item, and runs it at set times (#173).
-  if (input.canSchedule && !input.question) items.push({ action: 'schedule', label: input.editingSchedule ? 'Save schedule' : 'Schedule…', ...unless('schedule', !canQueue) });
+  if (input.canSchedule && !input.question) items.push({ action: 'schedule', label: 'Schedule…', ...unless('schedule', !canQueue) });
   // A trigger starts it when there is work: a CI failure, an issue for you (#180).
-  if (input.canTrigger && !input.question && !input.editingSchedule) items.push({ action: 'trigger', label: 'Start when…', ...unless('trigger', !canQueue) });
+  if (input.canTrigger && !input.question) items.push({ action: 'trigger', label: 'Start when…', ...unless('trigger', !canQueue) });
   if (input.canWorktree && !input.worktree && !input.question) items.push({ action: 'start-worktree', label: 'Start in a new worktree', ...unless('worktree', !canStart) });
   // A pipeline runs with the prompt as its task, in a worktree of its own: the branch and the focus limit don't stop it
   // (#179). Start when… makes a trigger that starts it (#185); a queued item or a schedule is one session.
   // An orchestrator starts now, as one session: it is never queued, scheduled or started by a trigger.
-  if (input.orchestrator && !input.question && !input.editingSchedule) {
+  if (input.orchestrator && !input.question) {
     return {
       main: 'start',
       shortcut: 'new-session.start',
@@ -123,7 +140,7 @@ export function startButtonState(input: StartButtonInput): StartButtonState {
       items: [{ ...items[0]!, label: 'Start orchestrator' }],
     };
   }
-  const runAs = input.canPipeline && !input.question && !input.editingSchedule && !lacks('pipeline') ? (input.runAs ?? null) : null;
+  const runAs = input.canPipeline && !input.question && !lacks('pipeline') ? (input.runAs ?? null) : null;
   if (runAs) {
     const one: StartMenuItem = { action: 'start-one', label: 'Start one session', disabled: !canStartHere };
     const rest = items.slice(1);

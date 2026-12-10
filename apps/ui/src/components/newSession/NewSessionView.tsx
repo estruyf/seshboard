@@ -1,8 +1,8 @@
 import { ViewHeader } from '../ViewHeader.tsx';
 import { openSidePanelOnStart } from '../../state/sidePanelOnStart.ts';
-import { ChevronDown, Clock, CornerDownRight, Folder, FolderGit2, GitBranch, Info, Link2, ListEnd, MessageCircleQuestion, Play, ShieldCheck, TriangleAlert, X } from 'lucide-react';
+import { CalendarClock, ChevronDown, Clock, CornerDownRight, Folder, FolderGit2, GitBranch, Info, Link2, ListEnd, MessageCircleQuestion, Play, ShieldCheck, TriangleAlert, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AUTO_MODEL, notWithYet, PROVIDER_NAMES, remoteOnlyBranches, PROVIDER_SHORT_NAMES, projectOf, type OptionalProvider, type SessionProvider, type ContextItem, type Effort, type GithubIssueDetail, type ProviderFeature, type GithubPrDetail, type ImageAttachment, type LaterDraft, type LaterItem, type PermissionMode, type ProjectInspection, type Schedule, type QueueWaitFor, type SlashCommand, type WorktreeStatus } from '@seshboard/protocol/client';
+import { AUTO_MODEL, describe as describeRule, notWithYet, PROVIDER_NAMES, remoteOnlyBranches, PROVIDER_SHORT_NAMES, projectOf, type OptionalProvider, type SessionProvider, type ContextItem, type Effort, type GithubIssueDetail, type ProviderFeature, type GithubPrDetail, type ImageAttachment, type LaterDraft, type LaterItem, type PermissionMode, type ProjectInspection, type Schedule, type QueueWaitFor, type SlashCommand, type WorktreeStatus } from '@seshboard/protocol/client';
 import { useProvider, useProviderReadiness, useProviders } from '../../state/providersStore.ts';
 import { ProviderUsage } from '../providers/ProviderUsage.tsx';
 import { hasPlanUsage } from '../providers/quotaText.ts';
@@ -28,7 +28,9 @@ import { useHomeFolder } from '../../state/homeStore.ts';
 import { useHosts } from '../../state/hostsStore.ts';
 import { useKeptSessions } from '../../state/keptSessions.ts';
 import { addToQueue, removeFromQueue, setAutoStart, setWaitFor, updateQueued, useLater } from '../../state/laterStore.ts';
-import { useSchedules } from '../../state/schedulesStore.ts';
+import { useSchedules, saveEditedSchedule } from '../../state/schedulesStore.ts';
+import { scheduleChanged, scheduleEdit, timingOf, type ScheduleTiming } from '../../state/scheduleEdit.ts';
+import { goInHistory, useCanGoInHistory } from '../../state/navHistoryStore.ts';
 import { ScheduleDialog } from '../schedules/ScheduleDialog.tsx';
 import { openTriggerEditor } from '../../state/triggersStore.ts';
 import { startRun, usePipelines } from '../../state/pipelinesStore.ts';
@@ -259,6 +261,10 @@ function LocalNewSession() {
    * kept until Save schedule; Start ▾ offers it instead of Schedule….
    */
   const [fromSchedule, setFromSchedule] = useState<Schedule | null>(null);
+  /** The open schedule's name and timing, as Change timing… left them; Save keeps them with the prompt. */
+  const [scheduleTiming, setScheduleTiming] = useState<ScheduleTiming | null>(null);
+  /** Change timing… is open. */
+  const [timingOpen, setTimingOpen] = useState(false);
   /** The schedule dialog is open, with the draft it will run. */
   const [scheduling, setScheduling] = useState<LaterDraft | null>(null);
   const scheduleRequest = useSchedules((s) => s.request);
@@ -657,6 +663,8 @@ function LocalNewSession() {
     setPreset({ text: draft.typed ?? draft.prompt, attachments: draft.attachments, context: draft.context, seq: ++presets.current });
     setDraftPrompt(draft.typed ?? draft.prompt);
     setFromSchedule(schedule);
+    setScheduleTiming(timingOf(schedule));
+    setTimingOpen(false);
     setQueueWait(null);
     setQueueAuto(null);
     setStartAfterId(null);
@@ -1007,7 +1015,7 @@ function LocalNewSession() {
     if (paletteRequest.kind === 'toggle-worktree' && canWorktree) update({ workspace: useWorktree ? 'current' : 'worktree' });
     else if (paletteRequest.kind === 'save-defaults' && unsaved) void saveAsProjectDefault();
     else if (paletteRequest.kind === 'add-to-queue' && canQueue) void parkInQueue(promptWithContext(draftPrompt, draftContext, cwd), draftAttachments, { typed: draftPrompt, context: draftContext }).catch(() => {});
-    else if (paletteRequest.kind === 'schedule' && canQueue && !question) openSchedule();
+    else if (paletteRequest.kind === 'schedule' && canQueue && !question) (fromSchedule ? setTimingOpen(true) : openSchedule());
     else if (paletteRequest.kind === 'catch-up' && canCatchUp) setCatchUpRequest((n) => n + 1);
     else if (paletteRequest.kind === 'add-project') setAddingProject(true);
   }, [paletteRequest]);
@@ -1137,6 +1145,28 @@ function LocalNewSession() {
       useDrafts.getState().removeDraft(newDraftKey(cwd));
       clearPrompt();
     }
+  };
+  const canGoBack = useCanGoInHistory(-1);
+  /** Leaves an open schedule: back to where Edit… was picked (Home, a project), else New session's own prompt. */
+  const closeSchedule = () => {
+    leaveQueued();
+    setTimingOpen(false);
+    if (canGoBack) goInHistory(-1);
+  };
+  /**
+   * Save (and Save and run now) on an open schedule: the box's prompt and choices with the timing, kept on the schedule.
+   * Nothing starts unless `runNow`. Unchanged, Save only closes. A failure is thrown, so the box keeps it and says why.
+   */
+  const saveOpenSchedule = async (runNow: boolean): Promise<void | false> => {
+    if (!fromSchedule || !scheduleTiming) return false;
+    const draft = laterDraft(promptWithContext(draftPrompt, draftContext, cwd), draftAttachments, { typed: draftPrompt, context: draftContext });
+    if (!draft || !draft.prompt.trim()) return false;
+    if (runNow || scheduleChanged(fromSchedule, draft, scheduleTiming)) {
+      await saveEditedSchedule(scheduleEdit(fromSchedule, draft, scheduleTiming), { runNow });
+    }
+    // Save and run now opens the run's session itself.
+    if (runNow) leaveQueued();
+    else closeSchedule();
   };
   /** The focus note's, the gate's and the palette's Add to queue: queue it and empty the box. */
   const parkInQueue = async (text: string, attachments: ImageAttachment[], parts?: SentParts) => {
@@ -1555,7 +1585,7 @@ function LocalNewSession() {
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-drop-zone>
-      <ViewHeader title="New session">
+      <ViewHeader title={fromSchedule ? 'Edit schedule' : 'New session'}>
         {cwd && !question && inspection?.path === cwd && inspection.exists && (
           <div className="no-drag ml-auto flex shrink-0 items-center gap-2">
             {/* Your copy may be behind the remote: catch up before Claude starts from it. */}
@@ -1614,7 +1644,37 @@ function LocalNewSession() {
             </div>
 
             {/* At the focus limit: one line. What is going is in the context, and Start adds to the queue. */}
-            <FocusLine focus={focus} now={now} queues={queuesAtLimit} expandable={layoutMode === 'stack'} />
+            {!fromSchedule && <FocusLine focus={focus} now={now} queues={queuesAtLimit} expandable={layoutMode === 'stack'} />}
+
+            {/* Edit… on a schedule: what is open, and when it runs. Save keeps both; nothing starts. */}
+            {fromSchedule && scheduleTiming && (
+              <Notice
+                tone="accent"
+                icon={<CalendarClock size={14} aria-hidden />}
+                className="shrink-0"
+                actions={
+                  <>
+                    <Button size="sm" onClick={() => setTimingOpen(true)} data-schedule-edit-timing>
+                      Change timing…
+                    </Button>
+                    <Button size="sm" variant="quiet" kbd="Esc" onClick={closeSchedule} data-schedule-edit-cancel>
+                      Cancel
+                    </Button>
+                  </>
+                }
+                data-schedule-editing={fromSchedule.id}
+              >
+                <span className="grid min-w-0 gap-px">
+                  <span className="truncate">
+                    Editing schedule · <span className="font-semibold">{scheduleTiming.name}</span>
+                  </span>
+                  <span className="truncate text-meta text-muted" data-schedule-edit-when>
+                    {describeRule(scheduleTiming.rule)}
+                    {fromSchedule.paused ? ' · Paused' : ''}
+                  </span>
+                </span>
+              </Notice>
+            )}
 
           {restored && (
             <DraftBanner
@@ -1968,6 +2028,8 @@ function LocalNewSession() {
               onCycleMode={() => update({ permissionMode: nextMode(d.permissionMode) })}
               disabledReason={!client ? 'Connecting to the engine…' : providerBlocked ? providerBlocked : cloning ? (canClone(cloneJob.plan) || cloneJob.stage === 'running' ? null : (cloneJob.problem ?? (cloneJob.plan ? planLine(cloneJob.plan, null).text : 'Paste a GitHub repository first'))) : !cwd ? 'Choose a folder first' : inspection && !inspection.exists ? (inspection.isFile ? 'That is a file, not a folder' : 'That folder no longer exists') : null}
               onSubmit={(text, attachments, requested, parts) => {
+                // Editing a schedule, Enter saves it: nothing starts.
+                if (fromSchedule) return saveOpenSchedule(false);
                 // Scheduling, Enter opens the dialog rather than starting a session; the text stays in the box.
                 if (scheduleFirst && !question && !fromLater && !runAs && !asOrchestrator) {
                   openSchedule();
@@ -1981,7 +2043,15 @@ function LocalNewSession() {
                 return create(text, attachments, parts, { skipGate: requested === true });
               }}
               // The queue starts Claude Code sessions: not with another provider yet.
-              secondary={runWith && !runWithInfo?.supports.includes('later') ? undefined : { shortcut: 'new-session.queue', onSubmit: (text, attachments, parts) => queuePrompt(text, attachments, parts) }}
+              onEscape={
+                fromSchedule
+                  ? () => {
+                      closeSchedule();
+                      return true;
+                    }
+                  : undefined
+              }
+              secondary={fromSchedule || (runWith && !runWithInfo?.supports.includes('later')) ? undefined : { shortcut: 'new-session.queue', onSubmit: (text, attachments, parts) => queuePrompt(text, attachments, parts) }}
               submitControl={(box) => (
                 <>
                   {!question && !fromSchedule && !fromLater && (
@@ -2019,7 +2089,11 @@ function LocalNewSession() {
                       provider: runWith ? { reason: notWithYet(runWith), supports: runWithInfo?.supports ?? [] } : null,
                     })}
                     onAction={(action) =>
-                      action === 'queue'
+                      action === 'save-schedule'
+                        ? box.submit()
+                        : action === 'save-run'
+                          ? box.submitWith(() => saveOpenSchedule(true))
+                          : action === 'queue'
                         ? box.submitSecondary()
                         : action === 'schedule'
                           ? openSchedule()
@@ -2074,7 +2148,18 @@ function LocalNewSession() {
           </NewSessionContext>
         </div>
       </div>
-      {scheduling && <ScheduleDialog draft={scheduling} schedule={fromSchedule} onClose={() => setScheduling(null)} onSaved={onScheduled} />}
+      {scheduling && <ScheduleDialog draft={scheduling} schedule={null} onClose={() => setScheduling(null)} onSaved={onScheduled} />}
+      {timingOpen && fromSchedule && scheduleTiming && cwd && (
+        <ScheduleDialog
+          draft={laterDraft(promptWithContext(draftPrompt, draftContext, cwd), draftAttachments, { typed: draftPrompt, context: draftContext }) ?? fromSchedule.draft}
+          schedule={{ ...fromSchedule, ...scheduleTiming }}
+          onClose={() => setTimingOpen(false)}
+          onApply={(timing) => {
+            setScheduleTiming(timing);
+            setTimingOpen(false);
+          }}
+        />
+      )}
     </div>
   );
 }
