@@ -369,7 +369,7 @@ On Windows and Linux, ⌘ is Ctrl, ⌥ is Alt and ⇧ is Shift, and the app show
 | ⇧⇥ | Previous blank (in a saved prompt; Backspace in an empty blank takes it out of the prompt) |
 | ↑ or ↓ | Bring back an earlier message (at the start of your text; Esc goes back to what you were typing) |
 | ⌥↑ or ⌥↓ | Highlight a message to reply to (in a companion's chat, with the message box empty; Esc takes the highlight off) |
-| R | Reply to the highlighted message (in a companion's chat, with a message highlighted and the message box empty; The reply quotes it. Esc or × cancels the reply) |
+| R | Reply to the highlighted message (in a companion's chat, with a message highlighted and the message box empty, or a job's card focused; The reply quotes it. Esc or × cancels the reply) |
 | ⌘⌥J | Find a job to filter the chat by (in a companion's chat; Opens Jobs ▾ with its search. ⌘J is the terminal) |
 
 **Permissions and questions**

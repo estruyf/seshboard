@@ -90,6 +90,18 @@ describe('home', () => {
     }
   });
 
+  it('lists a finished job a companion started in To review, held while open, as any session', () => {
+    const job = { ...row('job', 50, 'idle'), unread: true, summary: { startedByCompanion: 'nova' } as SessionRowData['summary'] };
+    expect(reviewSessions([job], { now: 100, archiveAfterDays: 30 }).shown.map((r) => r.id)).toEqual(['job']);
+    holdRead('job');
+    try {
+      expect(reviewSessions([{ ...job, unread: false }], { now: 100, archiveAfterDays: 30 }).shown.map((r) => r.id)).toEqual(['job']);
+    } finally {
+      releaseRead('job');
+    }
+    expect(reviewSessions([{ ...job, unread: false }], { now: 100, archiveAfterDays: 30 }).total).toBe(0);
+  });
+
   it('reads a project name at the start of the start box, and the rest as the prompt', () => {
     const projects = [
       { root: '/a', name: 'Switchboard' },

@@ -389,7 +389,7 @@ export function exportSettings(stores: SettingsStores, options: ExportOptions): 
       owned: ids('SELECT id FROM owned_sessions ORDER BY id'),
       continued: ids('SELECT id FROM continued_sessions ORDER BY id'),
       notes: stores.db.prepare('SELECT id, note FROM session_flags WHERE note IS NOT NULL ORDER BY id').all() as Array<{ id: string; note: string }>,
-      donePrs: stores.db.prepare('SELECT id, done_pr AS pr FROM session_flags WHERE done_pr IS NOT NULL ORDER BY id').all() as Array<{ id: string; pr: number }>,
+      donePrs: stores.db.prepare('SELECT id, done_pr AS pr, merged_at AS mergedAt FROM session_flags WHERE done_pr IS NOT NULL ORDER BY id').all() as Array<{ id: string; pr: number; mergedAt: number | null }>,
       reminders: stores.db.prepare('SELECT id, remind_at AS at, reminded_at AS remindedAt FROM session_flags WHERE remind_at IS NOT NULL ORDER BY id').all() as Array<{ id: string; at: number; remindedAt: number | null }>,
     };
   }
@@ -1340,6 +1340,9 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
       writes.push(() => {
         const statement = stores.db.prepare('INSERT INTO session_flags (id, done_pr) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET done_pr = COALESCE(session_flags.done_pr, excluded.done_pr)');
         for (const { id, pr } of newDone) statement.run(id, pr);
+        // The label too, where the session is archived at the very time the merge moved it (the archived list above ran first).
+        const label = stores.db.prepare('UPDATE session_flags SET merged_at = ? WHERE id = ? AND archived_at = ? AND done_pr = ? AND merged_at IS NULL');
+        for (const { id, pr, mergedAt } of newDone) if (mergedAt != null) label.run(mergedAt, id, mergedAt, pr);
       });
     }
     // Reminders: added where a session has none; yours wins.

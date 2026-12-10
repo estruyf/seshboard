@@ -142,9 +142,9 @@ describe('quickRowOf', () => {
     expect(quickRowOf(data({ summary: { cwd: '/work/a' } as SessionRowData['summary'], remote: { offline: false } as unknown as SessionRowData['remote'] }), false, { hosted: false, runs: [] }).folder).toBeNull();
   });
 
-  it('a session a companion started has no read state: the companion follows it', () => {
-    expect(quickRowOf(data({ summary: { startedByCompanion: 'nova' } as SessionRowData['summary'] }), false, { hosted: false, runs: [] })).toMatchObject({ flags: true, readable: false });
-    expect(quickActionForKey('read', quickRowOf(data({ summary: { startedByCompanion: 'nova' } as SessionRowData['summary'] }), false, { hosted: false, runs: [] }))).toBeNull();
+  it('a session a companion started reads and turns unread as any other (To review)', () => {
+    expect(quickRowOf(data({ summary: { startedByCompanion: 'nova' } as SessionRowData['summary'] }), false, { hosted: false, runs: [] })).toMatchObject({ flags: true, readable: true });
+    expect(quickActionForKey('read', quickRowOf(data({ summary: { startedByCompanion: 'nova' } as SessionRowData['summary'] }), false, { hosted: false, runs: [] }))).not.toBeNull();
   });
 
   it('a session still starting has no flags', () => {

@@ -1,6 +1,6 @@
 import { AppWindow, Archive, Check, Clock, Ellipsis, GitBranch, Globe, SquareTerminal, Bell, CircleDashed, Inbox, ListEnd, NotebookPen, ListTree, PencilLine, Pin, PinOff, Repeat, RotateCcw, Search, Settings, Trash2, TriangleAlert, UserRound, Zap } from 'lucide-react';
 import { CanvasList } from '../canvas/CanvasList.tsx';
-import type { SidebarStyle } from '@seshboard/protocol/bridge';
+import type { SidebarSort, SidebarStyle } from '@seshboard/protocol/bridge';
 import { isOtherProviderSession, startedBy as companionStarter, PROVIDER_NAMES, providerOf, runOfParent as protocolRunOfParent, type CatchUp, type RunView } from '@seshboard/protocol/client';
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { basename, shortAge } from '../../lib/format.ts';
@@ -48,7 +48,7 @@ import { rowLimitLabel, stoppedBy } from '../../lib/usageLimit.ts';
 import { useSidebar } from '../../state/sidebarStore.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
 import { openSessionManager } from '../../state/sessionManagerStore.ts';
-import { archivedPlacement, archivedRevealTop, buildListRows, buildSessionList, GROUP_LABEL, doneReason, doneReasonLabel, headerSummary, inScope, isActive, rowStatus, sessionsByHeader, triageOrder, waitingLabel, type HeaderKey, type RowStatus, type SidebarListRow } from '../../state/sidebarRows.ts';
+import { archivedPlacement, archivedRevealTop, buildListRows, buildSessionList, groupLabel, doneReason, doneReasonLabel, headerSummary, inScope, isActive, rowStatus, sessionsByHeader, triageOrder, waitingLabel, type HeaderKey, type RowStatus, type SidebarListRow } from '../../state/sidebarRows.ts';
 import { NO_PICKS, pickGroup, rangePick, stepPick, togglePick, visiblePicks, type Picks } from '../../state/sessionPicks.ts';
 import type { MenuEntry } from '../Menu.tsx';
 import { PROFILE_DOT } from '../profiles/ProfileBadge.tsx';
@@ -163,12 +163,12 @@ const pickButton = 'min-w-0 px-1.5!';
  * Needs you can close: the chevron sits in the gutter, pointing down while open, a closed header
  * says what matters inside ("2 unread"), ⌥-click opens or closes them all, and ← → close and open the focused one.
  */
-function GroupHeader({ row, selectAll, onToggle }: { row: Extract<SidebarListRow, { kind: 'group' | 'queue-header' }>; selectAll: ReactNode; onToggle(section: SectionKey, all: boolean): void }) {
+function GroupHeader({ row, sort, selectAll, onToggle }: { row: Extract<SidebarListRow, { kind: 'group' | 'queue-header' }>; sort: SidebarSort; selectAll: ReactNode; onToggle(section: SectionKey, all: boolean): void }) {
   const section = sectionOfHeader(row);
   const status = row.kind === 'group' && (row.group === 'needs-you' || row.group === 'working') ? row.group : row.kind === 'group' && row.group === 'still-working' ? 'working' : null;
   const summary = headerSummary(row);
   const queue = row.kind === 'queue-header';
-  const label = queue ? 'Queue' : GROUP_LABEL[row.group];
+  const label = queue ? 'Queue' : groupLabel(row.group, sort);
   // Minimal mode: no colours and no count badges in the headers; the count is plain text after the name.
   const minimal = useMinimal();
   return (
@@ -398,7 +398,7 @@ export const SessionRow = memo(function SessionRow({
   // With a project filter on, every row is in that project: the name would only repeat.
   const filtered = useProjects((s) => s.filter !== null) || inProject;
   const status = rowStatus(data);
-  // The companion that started it, when one did: it follows the session, so the session is never unread.
+  // The companion that started it, when one did: its face on the row, in Waiting for you and To review too.
   // Its summary says so once indexed; the companion's own list does from the start, as "Started by" over the session.
   const starterCompanion = useCompanions((s) => {
     if (remote) return null;
@@ -495,7 +495,7 @@ export const SessionRow = memo(function SessionRow({
     />
   );
   const pin = data.pinned && <Pin size={11} className="shrink-0 text-faint" aria-hidden />;
-  // A companion started it (#424): its head says so, since the companion follows it and it never turns unread here.
+  // A companion started it (#424): its head says so, wherever the row is listed.
   const companionMark = starterCompanion && (
     <span className="flex shrink-0" role="img" aria-label={`Started by ${starterCompanion.name}`} data-row-companion={starterCompanion.id}>
       <CompanionAvatar companion={starterCompanion} state="default" size={16} labelled={false} />
@@ -582,7 +582,7 @@ export const SessionRow = memo(function SessionRow({
     'data-picked': picked || undefined,
     'data-has-draft': draft !== null || undefined,
     'data-attention': att?.state,
-    // A companion owns the attention of a session it started (#424): never unread here.
+    // A session a companion started (#424): it turns unread to review like any other, without a notification of its own.
     'data-companion-started': data.summary?.startedByCompanion ? true : undefined,
     'aria-label': [sessionRowLabel({ attention: att ? { word: ATTENTION_LABEL[att.state], waited: att.ms === null ? null : waitedWords(att.ms) } : null, title: data.title, project: projectName, status, pinned: data.pinned, archived: doneText, note, left: leftLines, reminder: reminderText, picked, beside, ownWindow, draft: draft !== null, agent, pipeline: runShown ? (runRow ? runRowLine(runShown, null) : parentRunLine(runShown, null)) : null, updatedAt: data.updatedAt, now }), scheduled ? 'from a schedule' : null, data.summary && isOtherProviderSession(data.summary) ? `${PROVIDER_NAMES[providerOf(data.summary)]} session` : null, triggered !== null ? `started by ${triggered || 'a trigger'}` : null, starterCompanion ? `started by ${starterCompanion.name}` : null, limitText, ...opened.map((kind) => `${kind} open`)].filter(Boolean).join(', '),
     onClick: (e: MouseEvent) => onClick(e, data),
@@ -1683,7 +1683,7 @@ export function Sidebar() {
                       Queued
                     </p>
                   ) : row.kind === 'group' || row.kind === 'queue-header' ? (
-                    <GroupHeader row={row} selectAll={row.kind === 'group' ? selectAll(row.group) : null} onToggle={toggleSection} />
+                    <GroupHeader row={row} sort={sort} selectAll={row.kind === 'group' ? selectAll(row.group) : null} onToggle={toggleSection} />
                   ) : row.kind === 'hidden' ? (
                     <p className="flex h-full items-start justify-end px-3 text-meta text-faint" data-section-hidden={row.group}>
                       +{row.count} hidden

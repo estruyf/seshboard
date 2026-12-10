@@ -233,6 +233,19 @@ describe('Attention: a session a companion started', () => {
     expect(a.onHost(host('error', { error: 'boom' })).map((e) => e.kind)).toEqual(['failed']);
   });
 
+  it('turns unread to review, without a notification, a Dock badge or a nudge of its own', () => {
+    const a = new Attention();
+    a.setSummary(summary('nova'));
+    a.onHost(host('running'));
+    expect(a.onHost(host('idle'))).toEqual([]);
+    a.setSummary({ ...summary('nova'), unread: true, updatedAt: 5 });
+    expect(a.attentions().has('s1')).toBe(false);
+    expect(a.badgeFor({ byState: { question: { badge: true }, permission: { badge: true }, review: { badge: true }, error: { badge: true } } } as never)).toBe(0);
+    // The same finished turn of a session you started counts.
+    a.setSummary({ ...summary(null), unread: true, updatedAt: 5 });
+    expect(a.attentions().get('s1')?.state).toBe('review');
+  });
+
   it('notifies as before for a session you started', () => {
     const a = new Attention();
     a.setSummary(summary(null));

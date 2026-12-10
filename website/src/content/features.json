@@ -3092,6 +3092,11 @@
       "page": "usage"
     },
     {
+      "id": "feature:fit-with-ai-usage",
+      "name": "Fit with AI in Usage",
+      "page": "usage"
+    },
+    {
       "id": "feature:auto-update-checks",
       "name": "Check for updates automatically",
       "page": "settings/updates"
@@ -6138,7 +6143,17 @@
     },
     {
       "id": "feature:companion-view",
-      "name": "A companion's view: click a companion pinned to the rail (or Open in its menu) for its own space: its face, state and reach at the top of the panel (a click opens its chat), Needs you, Running and Done today, its chat in the main area with its Activity folded to one line and the rail of tools beside it (Terminal and Files open in one of its projects, asking which first when it reaches several, with a switcher in their header; Files also offers its Notes; its projects' canvases are there too, each running on its own project for you and the companion), its questions as cards in the chat with Allow and Not now that fold to one line once answered, and its sessions opened inside the view with a breadcrumb back; the rail keeps its counts, a chip in the title bar lists what waits outside the view, notifications from outside its world are held (everything but questions by default, everything, or nothing) and sum up in one notification when you leave with Esc, Leave or Sessions on the rail; its overview shows each job as one card where it started, in its own lane colour, that updates in place with NEW, a one-line echo at the bottom and a Since you looked chip when it reports back, while the job's reports and your replies about it live in its thread, which opens beside the overview (or in its place in a narrow window, and full screen on the phone) from a card, an echo, a chip, a panel row or the job filter, with Reply about the job, Also post in the overview (on the phone too), Esc and back and forward; what you have seen is the same in every window and on the phone; inside the view a finished job makes no sound",
+      "name": "A companion's view: click a companion pinned to the rail (or Open in its menu) for its own space: its face, state and reach at the top of the panel (a click opens its chat), Needs you, To review, Running and Done today, its chat in the main area with its Activity folded to one line and the rail of tools beside it (Terminal and Files open in one of its projects, asking which first when it reaches several, with a switcher in their header; Files also offers its Notes; its projects' canvases are there too, each running on its own project for you and the companion), its questions as cards in the chat with Allow and Not now that fold to one line once answered, and its sessions opened inside the view with a breadcrumb back; the rail keeps its counts, a chip in the title bar lists what waits outside the view, notifications from outside its world are held (everything but questions by default, everything, or nothing) and sum up in one notification when you leave with Esc, Leave or Sessions on the rail; its overview shows each job as one card where it started, in its own lane colour, that updates in place with NEW, a one-line echo at the bottom and a Since you looked chip when it reports back, while the job's reports and your replies about it live in its thread, which opens beside the overview (or in its place in a narrow window, and full screen on the phone) from a card, an echo, a chip, a panel row or the job filter, with Reply about the job, Also post in the overview (on the phone too), Esc and back and forward; what you have seen is the same in every window and on the phone; a job that finishes is To review (unread, on its card, in the job filter, in Waiting for you and Home's To review with its companion's face, with no notification of its own), stays there while its thread or session is open, and goes to Done today once you leave it, unless work is still pending: then it shows Follow-up with the step (Uncommitted changes, Not pushed, Next: commit the changes, a question back) and Commit… or Create PR…; Review later and Mark as unread put it back, Done closes it; inside the view a finished job makes no sound",
+      "page": "sessions/orchestrator"
+    },
+    {
+      "id": "feature:companion-job-reply",
+      "name": "Reply about a job from a companion's overview: Reply on a job's card or echo (on hover, or R on the focused card; a tap on the phone) puts \"Reply about <job>\" with its lane square over the message box (× or Esc cancels); what you send goes to the companion tagged with the job, once, and shows in its thread and in the overview with the job's tag, with no echo for your own words",
+      "page": "sessions/orchestrator"
+    },
+    {
+      "id": "feature:companion-job-questions",
+      "name": "Answer a job's question from its companion: a question, permission or plan from a session a companion started shows as a card at the foot of the job's thread (the session's own answers, field and keys), folding to one line once answered; the job's card in the overview says what it asks with Answer, or Allow and Not now for a simple permission; Needs you in the panel, Waiting for you in the Activity, a Since you looked chip and the companion's \"needs you\" line in the sidebar open the thread at the question; a job on another computer is answered there, or says why not with Open the session",
       "page": "sessions/orchestrator"
     },
     {

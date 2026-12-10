@@ -175,19 +175,21 @@ describe('SessionIndex', () => {
     expect(again.index.get(ID_B)!.archivedAt).toBeGreaterThan(0);
   });
 
-  it('never marks a session a companion started unread: the companion owns its attention', async () => {
+  it('marks a finished session a companion started unread (To review), and Mark as unread works on it', async () => {
     const db = openCacheDatabase(join(tempDir(), 'cache.sqlite'));
     const t = setup([info(ID_A, { lastModified: 9_000 }), info(ID_B, { lastModified: 9_000 })], db, undefined, companionStarterOf(db.db));
     const store = new CompanionStore(db.db);
     store.addSession('nova', { sessionId: ID_A, projectRoot: '/work/app', title: 'Widen settings pages' });
-    // Its own chat is the companion's: that one turns unread as any session does.
     store.addSession('nova', { sessionId: ID_B, projectRoot: '/companions/nova', title: 'Nova', kind: 'own' });
     await t.index.refresh();
-    expect(t.index.get(ID_A)).toMatchObject({ unread: false, startedByCompanion: 'nova' });
+    // Its finished turn waits for a review like any session's; its summary names the companion that started it.
+    expect(t.index.get(ID_A)).toMatchObject({ unread: true, startedByCompanion: 'nova' });
     expect(t.index.get(ID_B)).toMatchObject({ unread: true, startedByCompanion: null });
-    // Mark as unread can't make it unread either, which is why the sidebar offers Open <companion> in its place.
-    t.index.markUnviewed(ID_A);
+    t.index.markViewed(ID_A);
     expect(t.index.get(ID_A)).toMatchObject({ unread: false });
+    // Review later (Mark as unread) puts it back.
+    t.index.markUnviewed(ID_A);
+    expect(t.index.get(ID_A)).toMatchObject({ unread: true });
   });
 
   it('keeps a note on a session, through Done and a restart, until you clear it', async () => {
@@ -214,12 +216,37 @@ describe('SessionIndex', () => {
     const before = t.changes.length;
     t.index.markMerged([{ sessionId: ID_A, pr: 12 }, { sessionId: ID_B, pr: 13 }]);
     expect(t.changes).toHaveLength(before + 1);
-    expect(t.index.get(ID_A)).toMatchObject({ donePr: 12, restoredAt: null });
+    expect(t.index.get(ID_A)).toMatchObject({ donePr: 12, mergedPr: 12, restoredAt: null });
     expect(t.index.get(ID_A)!.archivedAt).toBeGreaterThan(0);
     t.index.setFlags(ID_A, { archived: false });
-    expect(t.index.get(ID_A)).toMatchObject({ donePr: 12, archivedAt: null });
+    expect(t.index.get(ID_A)).toMatchObject({ donePr: 12, mergedPr: null, archivedAt: null });
     t.index.stop();
-    expect(setup([], db).index.get(ID_B)).toMatchObject({ donePr: 13 });
+    expect(setup([], db).index.get(ID_B)).toMatchObject({ donePr: 13, mergedPr: 13 });
+  });
+
+  it('drops the Merged label after a reopen and when it is marked done by hand, but keeps the merge handled', async () => {
+    const db = openCacheDatabase(join(tempDir(), 'cache.sqlite'));
+    const t = setup([info(ID_A)], db);
+    await t.index.refresh();
+    t.index.markMerged([{ sessionId: ID_A, pr: 12 }], 1000);
+    t.index.setFlags(ID_A, { archived: false });
+    t.index.setFlags(ID_A, { archived: true });
+    expect(t.index.get(ID_A)).toMatchObject({ donePr: 12, mergedPr: null });
+    expect(t.index.get(ID_A)!.archivedAt).toBeGreaterThan(1000);
+    t.index.stop();
+    expect(setup([], db).index.get(ID_A)).toMatchObject({ donePr: 12, mergedPr: null });
+  });
+
+  it('keeps the Merged label when Done is set again on a session the merge already moved there', async () => {
+    const db = openCacheDatabase(join(tempDir(), 'cache.sqlite'));
+    const t = setup([info(ID_A), info(ID_B)], db);
+    await t.index.refresh();
+    t.index.markMerged([{ sessionId: ID_A, pr: 12 }, { sessionId: ID_B, pr: 13 }], Date.now() + 1000);
+    const at = t.index.get(ID_A)!.archivedAt;
+    t.index.setFlags(ID_A, { archived: true });
+    t.index.setArchivedMany([ID_B], true);
+    expect(t.index.get(ID_A)).toMatchObject({ archivedAt: at, mergedPr: 12 });
+    expect(t.index.get(ID_B)).toMatchObject({ mergedPr: 13 });
   });
 
   it('snoozes sessions, brings them back when due, and takes the reminder away on Done', async () => {
