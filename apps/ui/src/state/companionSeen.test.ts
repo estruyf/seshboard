@@ -42,6 +42,15 @@ describe('what you have seen of a companion’s jobs', () => {
     ];
     expect(sinceYouLooked(jobs, { seen: 20 }).map((j) => j.id)).toEqual(['asks', 'new', 'old']);
   });
+
+  it('lists a job in review right after the ones that need you', () => {
+    const jobs = [
+      { id: 'newest', state: 'running' as const, lastAt: 50 },
+      { id: 'review', state: 'review' as const, lastAt: 30 },
+      { id: 'asks', state: 'needs-you' as const, lastAt: 25 },
+    ];
+    expect(sinceYouLooked(jobs, {}).map((j) => j.id)).toEqual(['asks', 'review', 'newest']);
+  });
 });
 
 describe('a card in view (Nova, 10 December)', () => {

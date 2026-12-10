@@ -1,4 +1,4 @@
-import { Check, ChevronLeft, CornerUpLeft } from 'lucide-react';
+import { ChevronLeft, CornerUpLeft } from 'lucide-react';
 import { jobStatusWord, laneColor } from '@seshboard/protocol/remote-client';
 import { PHONE_CHIP_DOT, type PhoneJob } from '../lib/companionReplies.ts';
 import { age } from '../lib/groups.ts';
@@ -98,14 +98,42 @@ export function PhoneSinceYouLooked({ jobs, onOpen }: { jobs: readonly PhoneJob[
   );
 }
 
-/** Under the box in a job's thread: "Also post in the overview", a checkbox the whole row toggles. */
-export function PhoneAlsoPost({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
+/**
+ * Above the box in a job's own chat (board 16): where it sends, the session or its companion, as a segmented control.
+ */
+export function PhoneSendTo({ name, value, onChange }: { name: string; value: 'session' | 'companion'; onChange: (value: 'session' | 'companion') => void }) {
   return (
-    <button type="button" role="checkbox" aria-checked={on} onClick={() => onChange(!on)} className="flex min-h-10 items-center gap-2 px-4 pb-1 text-meta text-muted pointer-fine:min-h-8" data-companion-thread-also-post={on ? 'on' : 'off'}>
-      <span aria-hidden className={`flex size-4 shrink-0 items-center justify-center rounded border ${on ? 'border-accent-ink bg-accent text-on-accent' : 'border-border'}`}>
-        {on && <Check className="size-3" />}
-      </span>
-      Also post in the overview
-    </button>
+    <div role="radiogroup" aria-label="Send to" className="mx-4 mb-1.5 inline-flex self-start rounded-lg bg-text/6 p-0.5" data-job-thread-send-to={value}>
+      {(['session', 'companion'] as const).map((target) => (
+        <button
+          key={target}
+          type="button"
+          role="radio"
+          aria-checked={value === target}
+          onClick={() => onChange(target)}
+          className={`min-h-9 rounded-md px-3 text-ui pointer-fine:min-h-7 ${value === target ? 'bg-card font-medium text-text shadow-sm' : 'text-muted'}`}
+          data-job-thread-target={target}
+        >
+          {target === 'session' ? 'The session' : `Ask ${name} instead`}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Under a companion's message about jobs (board 16): "About" and a chip per job, its lane square and title, opening its chat. */
+export function PhoneAboutChips({ jobs, onOpen }: { jobs: readonly PhoneJob[]; onOpen: (job: string) => void }) {
+  const dark = useDark();
+  if (!jobs.length) return null;
+  return (
+    <div className="-mt-2 flex flex-wrap items-center gap-1.5" role="group" aria-label="About" data-about-chips={jobs.length}>
+      <span className="text-meta text-muted">About</span>
+      {jobs.map((job) => (
+        <button key={job.id} type="button" onClick={() => onOpen(job.id)} className="flex min-h-8 max-w-[14rem] min-w-0 items-center gap-1.5 rounded-full bg-text/6 px-3 text-ui active:bg-selected" data-about-chip={job.id}>
+          <span aria-hidden className="size-2 shrink-0 rounded-[2px]" style={{ background: laneColor(job.lane, dark) }} />
+          <span className="min-w-0 truncate text-text">{job.title}</span>
+        </button>
+      ))}
+    </div>
   );
 }

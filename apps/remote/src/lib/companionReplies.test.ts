@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseCompanionReply, writeCompanionReply, type RemoteMessage } from '@seshboard/protocol/remote-client';
 import type { TranscriptItem } from './steps.ts';
-import { phoneAnswerQuotes, phoneBaselineSeen, phoneSeenAfter, phoneThreadMessage, phoneItemFacts, phoneJobs, phoneOverview, phoneSinceYouLooked, phoneJobStarts, phoneJobTags, phoneJobReplyDraft, isPhoneJobReply, phoneReplySend, phoneReplyTarget, swipeReplies, type PhoneReplyDraft } from './companionReplies.ts';
+import { phoneJobsMentioned, phoneThreadSend, phoneAnswerQuotes, phoneBaselineSeen, phoneSeenAfter, phoneThreadMessage, phoneItemFacts, phoneJobs, phoneOverview, phoneSinceYouLooked, phoneJobStarts, phoneJobTags, phoneJobReplyDraft, isPhoneJobReply, phoneReplySend, phoneReplyTarget, swipeReplies, type PhoneReplyDraft } from './companionReplies.ts';
 
 const message = (key: string, text: string): TranscriptItem => ({ kind: 'message', key, message: { uuid: key, role: 'user', timestamp: null, parentToolUseId: null, blocks: [{ type: 'text', text }] } as RemoteMessage });
 const text = (key: string, value = 'Noted.'): TranscriptItem => ({ kind: 'text', key, text: value });
@@ -121,17 +121,19 @@ describe('the phone’s overview', () => {
   it('updates the card in place on a report, with an echo at the bottom until you’ve seen it', () => {
     const items = [message('p1', 'Do both'), run2('r1', 'job-a'), run2('r2', 'job-b'), text('a1', 'Started two.'), message('p2', 'Unrelated'), update('u1'), text('a3', 'A finished.')];
     const rows = overview(items);
-    expect(shape(rows)).toEqual(['p1', 'card:job-a', 'card:job-b', 'a1', 'p2', 'echo:job-a']);
+    // The report leaves for the card and its echo; the companion's words about it stay in the overview (board 16).
+    expect(shape(rows)).toEqual(['p1', 'card:job-a', 'card:job-b', 'a1', 'p2', 'echo:job-a', 'a3']);
     expect(rows[1]).toMatchObject({ count: 2, latest: 'Opened PR #212', lastAt: 31, fresh: true });
-    expect(shape(overview(items, { 'job-a': 31 }))).toEqual(['p1', 'card:job-a', 'card:job-b', 'a1', 'p2']);
+    expect(rows.at(-1)).toMatchObject({ kind: 'row', about: ['job-a'] });
+    expect(shape(overview(items, { 'job-a': 30 }))).toEqual(['p1', 'card:job-a', 'card:job-b', 'a1', 'p2', 'a3']);
   });
 
-  it('keeps one echo per job, and a message you also posted from the thread with its job', () => {
+  it('keeps one echo per job, and your message about it in the overview with its job', () => {
     const job = { sessionId: 'job-a', title: 'A' };
     const items = [message('p1', 'Do both'), run2('r1', 'job-a'), update('u1'), text('a3', 'Done.'), message('u2', writeCompanionReply({ to: { key: null, who: 'you', job, excerpt: '' }, text: 'Ship it', overview: true }))];
     const rows = overview(items);
     // The echo is for the update (yours is no news), so it sits at the update's time, before your message.
-    expect(shape(rows)).toEqual(['p1', 'card:job-a', 'echo:job-a', 'u2']);
+    expect(shape(rows)).toEqual(['p1', 'card:job-a', 'echo:job-a', 'a3', 'u2']);
     expect(rows.filter((r) => r.kind === 'job-echo')).toHaveLength(1);
   });
 
@@ -160,6 +162,25 @@ describe('the phone’s overview', () => {
     expect(phoneSinceYouLooked(jobs, lastAt, { c: 40 }).map((j) => j.id)).toEqual(['b', 'a']);
   });
 
+  it('lists a job in review right after the ones that need you', () => {
+    const jobs = [
+      { id: 'a', state: 'running' as const },
+      { id: 'b', state: 'review' as const },
+      { id: 'c', state: 'needs-you' as const },
+    ];
+    const lastAt = new Map([['a', 50], ['b', 20], ['c', 10]]);
+    expect(phoneSinceYouLooked(jobs, lastAt, {}).map((j) => j.id)).toEqual(['c', 'b', 'a']);
+  });
+
+  it('gives a companion message about two jobs an About chip for each, and leaves the session’s reports out', () => {
+    const jobs = [{ id: 'job-a', title: 'Fix login redirect' }, { id: 'job-b', title: 'Docs for SSO' }];
+    const items = [message('p1', 'Do both'), run2('r1', 'job-a'), run2('r2', 'job-b'), update('u1'), text('a3', 'Fix login redirect is done; Docs for SSO still runs.')];
+    const tags = phoneJobTags(items, started3, results2);
+    const rows = phoneOverview(items, (i) => tags.get(i.key) ?? null, phoneJobStarts(items, tags), (i) => phoneItemFacts(i, at[i.key] ?? null), {}, (row, job) => [...new Set([...(job ? [job] : []), ...(row.kind === 'text' ? phoneJobsMentioned(row.text, jobs) : [])])]);
+    expect(rows.find((r) => r.kind === 'row' && r.row.key === 'a3')).toMatchObject({ about: ['job-a', 'job-b'] });
+    expect(rows.some((r) => r.kind === 'row' && r.row.key === 'u1')).toBe(false);
+  });
+
   it('gives each job its lane from the computer', () => {
     expect(phoneJobs(['job-a'], [{ id: 'job-a', title: 'A', projectName: 'acme', status: 'working', updatedAt: 1 }], new Map([['job-a', 3]]))[0]).toMatchObject({ lane: 3 });
   });
@@ -186,5 +207,26 @@ describe('a message from a job’s thread on the phone', () => {
     expect(parseCompanionReply(phoneThreadMessage('Go on', job, false))).toEqual({ to: { key: null, who: 'you', job, excerpt: '' }, text: 'Go on' });
     expect(parseCompanionReply(phoneThreadMessage('Ship it', job, true))).toEqual({ to: { key: null, who: 'you', job, excerpt: '' }, text: 'Ship it', overview: true });
     expect(phoneThreadMessage('/compact', job, true)).toBe('/compact');
+  });
+});
+
+describe('a job’s thread on the phone (board 16)', () => {
+  const jobs = [{ id: 'job-a', title: 'Fix login redirect' }, { id: 'job-b', title: 'Docs for SSO' }, { id: 'job-c', title: 'Fix' }];
+
+  it('finds the jobs a message names, by id or title, never by a short common word', () => {
+    expect(phoneJobsMentioned('Docs for SSO is done, and fix login redirect too.', jobs)).toEqual(['job-a', 'job-b']);
+    expect(phoneJobsMentioned('See job-b.', jobs)).toEqual(['job-b']);
+    expect(phoneJobsMentioned('I will fix it.', jobs)).toEqual([]);
+  });
+
+  it('sends to the session as a relay by default, and to the companion about the job instead', () => {
+    const job = { sessionId: 'job-a', title: 'Fix login redirect' };
+    expect(phoneThreadSend('session', ' Use the cookie ', job, true, false)).toEqual({ kind: 'relay', text: 'Use the cookie' });
+    // An older computer, or a picture: as your plain prompt in the session.
+    expect(phoneThreadSend('session', 'Use the cookie', job, false, false)).toEqual({ kind: 'session', text: 'Use the cookie' });
+    expect(phoneThreadSend('session', 'Look', job, true, true)).toEqual({ kind: 'session', text: 'Look' });
+    const asked = phoneThreadSend('companion', 'Is this right?', job, true, false);
+    expect(asked.kind).toBe('companion');
+    expect(parseCompanionReply((asked as { prompt: string }).prompt)).toEqual({ to: { key: null, who: 'you', job, excerpt: '' }, text: 'Is this right?' });
   });
 });

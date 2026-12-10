@@ -36,6 +36,7 @@ import {
   RELAY_STARTED_ONLY,
   type AgentMessageApproval,
   writeSessionUpdate,
+  writeRelayNote,
   type CatchUp,
   capMode,
   type CompanionDraft,
@@ -273,6 +274,11 @@ export class Companions {
   /** `<session>\n<companion>`: sessions you allowed to message a companion, until a restart. */
   private readonly allowedSenders = new Set<string>();
 
+  /** By companion: the newest relay its prompts already carried (`withRelayNote`), by its id. */
+  private readonly relaysNoted = new Map<string, string>();
+  /** Relays from before this engine started are not news to the companion's next prompt. */
+  private readonly since = Date.now();
+
   constructor(private readonly deps: CompanionsDeps) {
     // An ask to a companion on another computer waits for its answer in memory: after a restart none comes back here.
     for (const ask of deps.store.openAsksThere()) {
@@ -475,7 +481,7 @@ export class Companions {
     }
     try {
       if (companion.sessionId) {
-        const receipt = await this.deps.send(companion.sessionId, body, attachments);
+        const receipt = await this.deps.send(companion.sessionId, this.withRelayNote(companion.sessionId, body), attachments);
         if (askId && receipt?.queued && this.deps.store.getAsk(askId)?.state === 'working') this.setAsk(askId, { state: 'waiting', queueId: receipt.id });
         return { sessionId: companion.sessionId, askId };
       }
@@ -522,6 +528,23 @@ export class Companions {
 
   // --- To the session: a reply from the chat that goes to one of its sessions ------------------------------------------
 
+  /**
+   * The note of what you told its sessions from their threads since its last prompt (board 16), at the end of `text`,
+   * or `text` as it is. A relay starts no turn: the companion reads it with whatever comes next (your message, a session
+   * update, a session's message). Read up to when it was last added, in memory: after a restart, from then on.
+   */
+  withRelayNote(chatSessionId: string, text: string): string {
+    const companion = this.ofSession(chatSessionId);
+    if (!companion) return text;
+    const all = this.relays(chatSessionId);
+    const noted = this.relaysNoted.get(companion.id);
+    const after = noted === undefined ? -1 : all.findIndex((r) => r.id === noted);
+    const fresh = after >= 0 ? all.slice(after + 1) : all.filter((r) => r.at >= this.since);
+    if (!fresh.length) return text;
+    this.relaysNoted.set(companion.id, fresh.at(-1)!.id);
+    return `${text}\n\n${writeRelayNote(fresh)}`;
+  }
+
   /** The replies sent from a companion's chat straight to its sessions, oldest first. */
   relays(chatSessionId: string): CompanionRelay[] {
     return this.deps.store.relaysIn(chatSessionId);
@@ -553,9 +576,10 @@ export class Companions {
    * Keeps the row of a reply that went from the chat straight to one of its sessions, as your prompt there (the caller
    * sent it). The companion gets no prompt: it hears how that turn went from its usual session update.
    */
-  recordRelay(id: string, sessionId: string, text: string, quote: { key: string; excerpt: string }): CompanionRelay {
+  recordRelay(id: string, sessionId: string, text: string, quote?: { key: string; excerpt: string }): CompanionRelay {
     const { companion, title } = this.relayTarget(id, sessionId);
-    const relay: CompanionRelay = { id: randomUUID(), companionId: companion.id, chatSessionId: companion.sessionId!, sessionId, title, text: text.trim(), quoteKey: quote.key, excerpt: replyExcerpt(quote.excerpt), at: Date.now() };
+    // From a job's thread there is no quote (board 16): its key and excerpt stay empty.
+    const relay: CompanionRelay = { id: randomUUID(), companionId: companion.id, chatSessionId: companion.sessionId!, sessionId, title, text: text.trim(), quoteKey: quote?.key ?? '', excerpt: quote ? replyExcerpt(quote.excerpt) : '', at: Date.now() };
     this.deps.store.addRelay(relay);
     this.deps.relaysChanged?.(relay.chatSessionId, this.relays(relay.chatSessionId));
     return relay;
@@ -1474,7 +1498,7 @@ export class Companions {
     if (wait && this.waits.deadlock(fromSessionId, target)) return fail(`${companion.name} is waiting for your reply. Finish your turn to answer it.`);
     const ended = wait ? this.waits.wait(fromSessionId, target, waitMs(args)) : null;
     try {
-      await this.deps.send(target, message);
+      await this.deps.send(target, this.withRelayNote(target, message));
     } catch (error) {
       this.waits.ended(fromSessionId, 'stopped', null);
       return fail(`Could not message ${companion.name}: ${(error as Error).message}`);
@@ -1515,7 +1539,7 @@ export class Companions {
     if (!companion?.sessionId || ended === 'stopped' || !this.reporting.has(sessionId) || heard.has(companion.sessionId)) return;
     const pr = this.deps.pr(sessionId);
     const update = writeSessionUpdate({ sessionId, title: starter.title, end, did: card?.did ?? [], need: end === 'waiting' ? (card?.need.text || card?.need.title || null) : null, pr: pr ? `#${pr.number} ${pr.state}, ${pr.url}` : null });
-    void this.deps.send(companion.sessionId, update).catch((error: Error) => this.deps.log('warn', `Companion ${companion.name}: the update about ${sessionId} did not go: ${error.message}`));
+    void this.deps.send(companion.sessionId, this.withRelayNote(companion.sessionId, update)).catch((error: Error) => this.deps.log('warn', `Companion ${companion.name}: the update about ${sessionId} did not go: ${error.message}`));
   }
 
   /** A session was deleted: a companion's own one leaves it (the next message starts a new one), a started one its list. */

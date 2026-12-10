@@ -3,7 +3,7 @@ import type { NamedCompanion } from '@seshboard/protocol/client';
 import { engineConnection } from '../engine/connection.ts';
 import { useCatchUp } from './catchUpStore.ts';
 import { markJobDone, useCompanionSeen } from './companionSeenStore.ts';
-import { carryHeldRead, holdRead, releaseRead, useHeldRead } from './heldRead.ts';
+import { carryHeldRead, releaseRead, useHeldRead } from './heldRead.ts';
 import { doneAtOf, followUpOf, jobReviewOf, type FollowUp, type FollowUpAction, type JobReview } from './jobReview.ts';
 import { keepUnread, releaseUnread } from './keptUnread.ts';
 import { useLooseEnds } from './looseEndsStore.ts';
@@ -67,16 +67,11 @@ const client = () => {
 };
 
 /**
- * Opening a job's thread reads it: unread, it is marked read and held in To review until you leave the thread.
- * Returns the release, for when the thread closes or shows another job.
+ * A job's thread is open (board 16). Nothing here reads it: the thread reads the session through the session view's own
+ * rule (`useMarkRead`, once you reach its end), and holds it in To review while it shows it. Returns the release, for
+ * when the thread closes or shows another job: then a job read there moves to Done today (or stays as a follow-up).
  */
-export function readJob(job: string): () => void {
-  const summary = useSessions.getState().sessions.get(job);
-  if (summary?.unread) {
-    useSessions.getState().patchSummary(job, { unread: false, viewedAt: Date.now() });
-    void client()?.call('sessions.markViewed', { sessionId: job }).catch(() => {});
-    holdRead(job);
-  }
+export function holdJobWhileOpen(job: string): () => void {
   return () => {
     releaseRead(job);
     releaseUnread(job);

@@ -5009,7 +5009,9 @@ export function createEngine(options: EngineOptions): Engine {
   };
 
   /** Your message to a session (the message box, and To the session from a companion's chat). */
-  const sendAsYou = async (params: Parameters<Handlers<Contract>['session.send']>[0]) => {
+  const sendAsYou = async (request: Parameters<Handlers<Contract>['session.send']>[0]) => {
+    // In a companion's chat: what you told its sessions from their threads since its last turn goes with it (board 16).
+    const params = request.fork ? request : { ...request, text: companions.withRelayNote(request.sessionId, request.text) };
     // The smoke test's stand-ins have no agent: what one would get goes to its log, never to Claude Code.
     if (options.stubQueueStarts && smokeHosts.has(params.sessionId)) {
       appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'send', sessionId: params.sessionId, text: params.text, from: 'you' })}\n`);
@@ -5030,7 +5032,7 @@ export function createEngine(options: EngineOptions): Engine {
    * To the session (#424, board 10): a reply from a companion's chat goes to one of the sessions it started as your
    * prompt there (queued while it works), then the chat's row of it. The companion gets no prompt.
    */
-  const relayToSession = async ({ id, sessionId, text, quote }: { id: string; sessionId: string; text: string; quote: { key: string; excerpt: string } }) => {
+  const relayToSession = async ({ id, sessionId, text, quote }: { id: string; sessionId: string; text: string; quote?: { key: string; excerpt: string } | undefined }) => {
     try {
       companions.relayTarget(id, sessionId);
     } catch (error) {

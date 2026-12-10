@@ -1,18 +1,24 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, ArrowUpRight, Check, Undo2, X } from 'lucide-react';
-import { jobStatusWord } from '@seshboard/protocol/client';
+import { ArrowLeft, Check, Maximize2, Undo2, X } from 'lucide-react';
+import { type CatchUp, type NamedCompanion } from '@seshboard/protocol/client';
 import { JobReplyButton, jobReplyKey, jobReplyKeys, laneVars } from './JobReply.tsx';
 import { shortAge } from '../../lib/format.ts';
 import { useReducedMotion } from '../../lib/useMedia.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import { ProjectIcon } from '../ProjectIcon.tsx';
 import { Button } from '../ui/Button.tsx';
-import { Checkbox } from '../ui/Checkbox.tsx';
+import { SegmentedControl } from '../ui/SegmentedControl.tsx';
+import { keysFor } from '../../lib/shortcuts.ts';
+import { CompanionAvatar } from './CompanionAvatar.tsx';
+import { companionColorVars } from './companionAsk.ts';
+import { SmallHead } from './CompanionReplyParts.tsx';
+import { jobCardLine, jobCardWord, liveLine, startedLine, type StartedFrom } from './jobThread.ts';
+import { useStreamingKind } from '../../state/streamingStore.ts';
+import { useStreamWatch } from '../../state/streamWatch.ts';
 import { PanelResizeEdge, sidePanelClass } from '../transcript/PanelSize.tsx';
 import type { JobCardRow, JobEchoRow } from './companionChatLayout.ts';
 export { threadBeside, THREAD_SIDE_BY_SIDE } from './companionChatLayout.ts';
 import { CHIP_DOT, type ChatJob } from './companionReplyState.ts';
-import { STATE_FILL, STATE_TEXT } from '../attention/AttentionLook.tsx';
 import type { FollowUpAction } from '../../state/jobReview.ts';
 import { answersOnCard, jobAskLine } from './jobAsk.ts';
 import { useAnswerJobAsk, useJobAsk } from './JobQuestionCard.tsx';
@@ -38,8 +44,10 @@ export interface CompanionOverviewValue {
   openAtQuestion(job: string): void;
   /** The job whose thread is open, or null. */
   openJob: string | null;
-  /** What a job does now, for a card without a report yet (its row's last line). */
+  /** What a job was asked, or its note: its card's line before its session has a summary. */
   nowLine(job: string): string | null;
+  /** A job's session's own end-of-turn summary (its catch-up card), or null: its card's line once a turn ends. */
+  cardOf(job: string): CatchUp | null;
   now: number;
   /** To review's buttons: Done, Review later, and the pending step's own action (`useJobReview.ts`). */
   review?: JobReviewActions;
@@ -53,17 +61,33 @@ export interface JobReviewActions {
 
 export const CompanionOverviewContext = createContext<CompanionOverviewValue | null>(null);
 
-/** A job's state dot: the review colour of Settings › Attention while it is to review, else its row status's. */
-export const jobDot = (job: Pick<ChatJob, 'state' | 'status'>): string => (job.state === 'review' ? STATE_FILL.review : CHIP_DOT[job.status ?? 'none']);
+/** The review state's dot and words, as the sessions view draws a finished session you haven't read (To review). */
+export const REVIEW_DOT = 'bg-unread';
+export const REVIEW_TEXT = 'text-unread';
 
-/** The job's state: the dot in the state colour and its word. */
+/** A job's state dot: the sessions view's review colour while it is in review, else its row status's. */
+export const jobDot = (job: Pick<ChatJob, 'state' | 'status'>): string => (job.state === 'review' ? REVIEW_DOT : CHIP_DOT[job.status ?? 'none']);
+
+/** The job's state: the dot in the state colour and its word (In review, Working, Needs you…). */
 function JobState({ job }: { job: ChatJob }) {
   return (
-    <span className={`flex shrink-0 items-center gap-1.5 text-meta ${job.state === 'review' ? STATE_TEXT.review : 'text-muted'}`} data-job-state={job.state} data-job-follow-up={job.followUp || undefined}>
+    <span className={`flex shrink-0 items-center gap-1.5 text-meta ${job.state === 'review' ? REVIEW_TEXT : 'text-muted'}`} data-job-state={job.state} data-job-follow-up={job.followUp || undefined}>
       <span aria-hidden className={`size-1.5 rounded-full ${jobDot(job)}`} />
-      {jobStatusWord(job)}
+      {jobCardWord(job)}
     </span>
   );
+}
+
+/**
+ * A job's line on its card and echo (board 16), from its session: what it does now while it runs (watching its stream,
+ * as the session view's working line does), else its own end-of-turn summary.
+ */
+function useJobLine(job: ChatJob | undefined, overview: CompanionOverviewValue | null): string {
+  const running = job?.state === 'running';
+  useStreamWatch(running && job ? job.id : null);
+  const block = useStreamingKind(job?.id ?? '');
+  if (!job || !overview) return '';
+  return jobCardLine({ state: job.state, status: job.status, live: running ? liveLine(block) : null, card: overview.cardOf(job.id), fallback: overview.nowLine(job.id) });
 }
 
 /**
@@ -77,7 +101,7 @@ export function JobReviewBar({ job, actions, className = '' }: { job: ChatJob; a
     <div className={`flex min-w-0 flex-wrap items-center gap-1.5 ${className}`} data-job-review={job.id}>
       {job.pending && (
         <>
-          <span className={`min-w-0 truncate text-meta font-semibold ${STATE_TEXT.review}`} data-job-pending={job.pending.kind}>
+          <span className={`min-w-0 truncate text-meta font-semibold ${REVIEW_TEXT}`} data-job-pending={job.pending.kind}>
             {job.pending.label}
           </span>
           <Button size="sm" onClick={() => actions.followUp(job.id, job.pending!.action)} data-job-pending-action={job.pending.action}>
@@ -124,9 +148,12 @@ export function JobCard({ row }: { row: JobCardRow }) {
   }, [row.lastAt]);
   // What its session asks you: its title on the line, and Answer (or Allow and Not now) at the card's foot.
   const ask = useJobAsk(job ? row.job : null, job?.status === 'needs-you');
+  const sessionLine = useJobLine(job, overview);
   if (row.queued !== undefined) return <QueuedCard title={row.queued} />;
   if (!overview || !job) return null;
-  const line = ask ? jobAskLine(ask) : (row.latest ?? overview.nowLine(row.job) ?? 'Started');
+  // Its session's own line, never the companion's write-up: a later message from the companion doesn't change it.
+  const line = ask ? jobAskLine(ask) : sessionLine;
+  const inReview = job.state === 'review' && job.status === 'unread';
   const open = overview.openJob === row.job;
   return (
     // One frame for the card: the tint, the card's button, its Reply (on hover or focus, over the top edge) and, at its
@@ -167,7 +194,7 @@ export function JobCard({ row }: { row: JobCardRow }) {
         <span className="flex min-w-0 items-center gap-1.5 text-meta text-muted">
           <span className="truncate">
             {row.count} {row.count === 1 ? 'message' : 'messages'}
-            {row.lastAt !== null && ` · last ${shortAge(row.lastAt, overview.now)}`} · <span className="text-link">Open thread</span>
+            {row.lastAt !== null && ` · last ${shortAge(row.lastAt, overview.now)}`} · <span className="text-link">{inReview ? 'Open thread to review' : 'Open thread'}</span>
           </span>
           {row.fresh && (
             <span className="ml-auto shrink-0 rounded bg-warn/15 px-1.5 text-meta font-semibold text-warn" data-job-card-new-tag>
@@ -244,6 +271,7 @@ export function JobEcho({ row }: { row: JobEchoRow }) {
   const overview = useContext(CompanionOverviewContext);
   const job = overview?.jobs.get(row.job);
   const project = useProjects((s) => (job ? s.projects.get(job.root) : undefined));
+  const line = useJobLine(job, overview);
   if (!overview || !job) return null;
   return (
     <div className="group/job relative" data-job-echo-frame={row.job}>
@@ -261,23 +289,62 @@ export function JobEcho({ row }: { row: JobEchoRow }) {
       <ProjectIcon project={project} root={job.root} size={14} />
       <span className="min-w-0 flex-1 truncate text-muted">
         <span className="font-semibold text-text">{job.title}</span>
-        {/* A finished job says To review (or Follow-up) as the card does; the others what it is doing. */}
+        {/* A finished job is ready for review (or a Follow-up); the others say what they are doing. */}
         {job.state === 'review' ? (
-          <>
-            {' · '}
-            <span className={STATE_TEXT.review} data-job-echo-state="review">
-              {jobStatusWord(job)}
+          job.followUp && job.status !== 'unread' ? (
+            <>
+              {' · '}
+              <span className={REVIEW_TEXT} data-job-echo-state="review">
+                {jobCardWord(job)}
+              </span>
+            </>
+          ) : (
+            <span className={REVIEW_TEXT} data-job-echo-state="review">
+              {' is ready for review'}
             </span>
-          </>
+          )
         ) : (
-          ` is ${jobStatusWord(job).toLowerCase()}`
+          ` is ${jobCardWord(job).toLowerCase()}`
         )}
-        {row.line && ` · ${row.line}`}
+        {line && ` · ${line}`}
       </span>
       <span className="shrink-0 text-meta text-muted tabular-nums">{shortAge(row.at, overview.now)}</span>
       <span className="shrink-0 text-meta text-link">Open thread</span>
     </button>
     <JobReplyButton job={row.job} title={job.title} onReply={overview.reply} />
+    </div>
+  );
+}
+
+/**
+ * Under a companion's message about jobs (board 16): "About" and a small chip per job it is about, its lane square and
+ * title. A click opens that job's thread.
+ */
+export function AboutChips({ jobs }: { jobs: readonly string[] }) {
+  const overview = useContext(CompanionOverviewContext);
+  const known = jobs.flatMap((id) => {
+    const job = overview?.jobs.get(id);
+    return job ? [job] : [];
+  });
+  if (!overview || !known.length) return null;
+  return (
+    <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1.5" role="group" aria-label="About" data-about-chips={known.length}>
+      <span className="text-meta text-muted">About</span>
+      {known.map((job) => (
+        <button
+          key={job.id}
+          type="button"
+          onClick={() => overview.open(job.id)}
+          style={laneVars(job.lane)}
+          data-lane={job.lane}
+          className="flex h-6 max-w-[14rem] min-w-0 items-center gap-1.5 rounded-md bg-text/6 px-2 text-ui hover:bg-text/10"
+          data-tooltip={`Open the thread: ${job.title}`}
+          data-about-chip={job.id}
+        >
+          <span aria-hidden className="lane-fill size-2 shrink-0 rounded-[2px]" />
+          <span className="min-w-0 truncate text-text">{job.title}</span>
+        </button>
+      ))}
     </div>
   );
 }
@@ -301,12 +368,12 @@ export function SinceYouLooked({ jobs, onOpen }: { jobs: readonly ChatJob[]; onO
           style={laneVars(job.lane)}
           data-lane={job.lane}
           className="flex h-6 max-w-[14rem] min-w-0 items-center gap-1.5 rounded-md bg-text/6 px-2 text-ui hover:bg-text/10"
-          data-tooltip={`${job.title} · ${jobStatusWord(job)}`}
+          data-tooltip={`${job.title} · ${jobCardWord(job)}`}
           data-since-chip={job.id}
         >
           <span aria-hidden className="lane-fill size-2 shrink-0 rounded-[2px]" />
           <span className="min-w-0 truncate text-text">{job.title}</span>
-          <span className={`shrink-0 text-meta ${job.state === 'needs-you' ? 'text-warn' : job.state === 'review' ? STATE_TEXT.review : job.state === 'running' ? 'text-accent-ink' : 'text-muted'}`}>{jobStatusWord(job)}</span>
+          <span className={`shrink-0 text-meta ${job.state === 'needs-you' ? 'text-warn' : job.state === 'review' ? REVIEW_TEXT : job.state === 'running' ? 'text-accent-ink' : 'text-muted'}`}>{jobCardWord(job)}</span>
         </button>
       ))}
     </div>
@@ -314,10 +381,11 @@ export function SinceYouLooked({ jobs, onOpen }: { jobs: readonly ChatJob[]; onO
 }
 
 /**
- * A thread's header: the lane bar, the project's icon, the title, a line with its state and count, ↗ and ×. A job to
- * review has its pending step, Review later and Done under it.
+ * A thread's header (board 16): the lane bar, the project's icon, the title, a line with its state and project, ⤢ Open
+ * full (the whole session inside the companion's view) and ×. A job to review has its pending step, Review later and
+ * Done under it.
  */
-function ThreadHeader({ job, count, onOpenSession, onClose, back }: { job: ChatJob; count: number; onOpenSession(): void; onClose(): void; back: boolean }) {
+function ThreadHeader({ job, onOpenSession, onClose, back }: { job: ChatJob; onOpenSession(): void; onClose(): void; back: boolean }) {
   const project = useProjects((s) => s.projects.get(job.root));
   const review = useContext(CompanionOverviewContext)?.review;
   return (
@@ -333,10 +401,12 @@ function ThreadHeader({ job, count, onOpenSession, onClose, back }: { job: ChatJ
           {job.title}
         </h2>
         <span className="flex min-w-0 items-center gap-1.5 truncate text-meta text-muted">
-          <JobState job={job} />· {job.project} · {count} {count === 1 ? 'message' : 'messages'}
+          <JobState job={job} />· {job.project}
         </span>
       </span>
-      <Button variant="quiet" size="sm" iconOnly icon={<ArrowUpRight size={14} aria-hidden />} aria-label="Open the session" data-tooltip="Open the session" onClick={onOpenSession} data-companion-thread-open />
+      <Button variant="quiet" size="sm" icon={<Maximize2 size={13} aria-hidden />} data-tooltip="Open the whole session here" onClick={onOpenSession} data-companion-thread-open>
+        Open full
+      </Button>
       {!back && <Button variant="quiet" size="sm" iconOnly icon={<X size={14} aria-hidden />} aria-label="Close the thread" kbd="escape" onClick={onClose} data-companion-thread-close />}
     </header>
     {review && <JobReviewBar job={job} actions={review} className="pr-2 pb-2 pl-4" />}
@@ -344,45 +414,88 @@ function ThreadHeader({ job, count, onOpenSession, onClose, back }: { job: ChatJ
   );
 }
 
-/** Under the thread's message box: "Also post in the overview". */
-function AlsoPost({ on, onChange }: { on: boolean; onChange(on: boolean): void }) {
+/**
+ * The pinned line under the header, in the companion's tint: its head, "Started by Nova from your message: “…”", and
+ * See, which closes the thread and scrolls the overview to that message.
+ */
+function StartedByLine({ companion, from, onSee }: { companion: NamedCompanion; from: StartedFrom | null; onSee(key: string): void }) {
   return (
-    <Checkbox checked={on} onChange={onChange} className="mt-1.5 px-1 text-meta text-muted" dataAttrs={{ 'data-companion-thread-also-post': on ? 'on' : 'off' }}>
-      Also post in the overview
-    </Checkbox>
+    <div className="mx-3 mb-1 flex min-w-0 shrink-0 items-center gap-1.5 rounded-lg bg-text/6 py-1 pr-1 pl-2 text-meta" style={companionColorVars(companion.color)} data-companion-tint data-job-thread-started={from?.key ?? ''}>
+      <span className="relative size-4 shrink-0" aria-hidden>
+        <CompanionAvatar companion={companion} state="default" size={16} labelled={false} />
+      </span>
+      <span className="min-w-0 flex-1 truncate text-muted">
+        <span className="text-text">{startedLine(companion.name, from)}</span>
+        {from?.yours && from.excerpt && ` “${from.excerpt}”`}
+      </span>
+      {from && (
+        <Button variant="quiet" size="sm" onClick={() => onSee(from.key)} data-tooltip="Show it in the overview" data-job-thread-see>
+          See
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** Where the thread's message box sends: the session (by default), or the companion, about this job. */
+export type ThreadTarget = 'session' | 'companion';
+
+/** The switch above the thread's message box: "The session" or "Ask Nova instead", remembered per companion. */
+function SendToSwitch({ companion, value, onChange }: { companion: NamedCompanion; value: ThreadTarget; onChange(value: ThreadTarget): void }) {
+  return (
+    <SegmentedControl<ThreadTarget>
+      mode="radio"
+      size="sm"
+      label="Send to"
+      className="mb-1.5"
+      value={value}
+      onChange={onChange}
+      data-job-thread-send-to={value}
+      segments={[
+        { value: 'session', label: 'The session', data: { 'data-job-thread-target': 'session' } },
+        { value: 'companion', label: `Ask ${companion.name} instead`, icon: <SmallHead companion={companion} />, kbd: keysFor('companion.thread-send-other'), data: { 'data-job-thread-target': 'companion' } },
+      ]}
+    />
   );
 }
 
 /**
- * A job's thread (board 14): beside the overview, about 420px wide and resizable, or in place of it in a narrow main
- * area (`back`). The header, the job's items in order (`children`), and its message box (`composer`).
+ * A job's thread (board 16): beside the overview, about 420px wide and resizable, or in place of it in a narrow main
+ * area (`back`). The header, the pinned line where it started, the session itself (`children`, `JobSessionThread`),
+ * and its message box (`composer`) with the switch of where it sends.
  */
 export function ThreadPane({
   job,
-  count,
+  companion,
+  from,
   width,
   onWidth,
   back,
-  alsoPost,
-  onAlsoPost,
+  target,
+  onTarget,
   composer,
   question,
   onOpenSession,
+  onSee,
   onClose,
   children,
 }: {
   job: ChatJob;
-  count: number;
+  companion: NamedCompanion;
+  /** The message it started from (`startedFrom`). */
+  from: StartedFrom | null;
   width: number;
   onWidth(width: number): void;
   back: boolean;
-  alsoPost: boolean;
-  onAlsoPost(on: boolean): void;
+  target: ThreadTarget;
+  onTarget(target: ThreadTarget): void;
   /** Its message box: the chat's own composer, about this job, without the session's option chips. */
   composer: ReactNode;
   /** What the job's session asks you (`JobQuestionCard`), above the message box; null when nothing. */
   question?: ReactNode;
   onOpenSession(): void;
+  /** See: closes the thread and scrolls the overview to the message with this key. */
+  onSee(key: string): void;
   onClose(): void;
   children: ReactNode;
 }) {
@@ -395,10 +508,9 @@ export function ThreadPane({
       data-companion-thread-mode={back ? 'replace' : 'beside'}
     >
       {!back && <PanelResizeEdge width={width} onWidth={onWidth} label="Resize the thread" />}
-      <ThreadHeader job={job} count={count} onOpenSession={onOpenSession} onClose={onClose} back={back} />
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-2" data-companion-thread-body>
-        {children}
-      </div>
+      <ThreadHeader job={job} onOpenSession={onOpenSession} onClose={onClose} back={back} />
+      <StartedByLine companion={companion} from={from} onSee={onSee} />
+      <div className="flex min-h-0 flex-1 flex-col">{children}</div>
       {question && (
         // The foot of the thread, always in sight: a long plan scrolls in its own box.
         <div className="-mb-1 max-h-[55%] shrink-0 overflow-y-auto px-3 pt-2 pb-1" data-companion-thread-question>
@@ -406,8 +518,11 @@ export function ThreadPane({
         </div>
       )}
       <div className="shrink-0 px-3 pt-1 pb-3" data-companion-thread-composer>
+        <SendToSwitch companion={companion} value={target} onChange={onTarget} />
         {composer}
-        <AlsoPost on={alsoPost} onChange={onAlsoPost} />
+        <p className="mt-1.5 px-1 text-meta text-muted" data-job-thread-sees>
+          {companion.name} sees what you send here
+        </p>
       </div>
     </aside>
   );

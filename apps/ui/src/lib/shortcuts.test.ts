@@ -285,6 +285,7 @@ describe('the shortcut registry', () => {
       'composer.history': [SESSION, at({ view: 'new-session' })],
       'companion.reply-pick': [SESSION, at({ view: 'new-session' })],
       'companion.reply': [SESSION, at({ view: 'new-session' })],
+      'companion.thread-send-other': [SESSION, at({ view: 'new-session' })],
       'companion.find-job': [SESSION, at({ view: 'new-session' })],
       'composer.add-context': [at({ view: 'new-session' }), HOME],
       'composer.screenshot': [at({ view: 'new-session' }), HOME],
@@ -342,6 +343,7 @@ const INTENDED_OVERLAPS: Record<string, string> = {
   'cmd+k': 'In the terminal ⌘K clears it, as in Terminal; the palette is ⌘⇧P there.',
   'shift+tab': 'In the text of the message box ⇧⇥ switches the permission mode; on the blanks of a saved prompt (above that text) it goes to the previous blank.',
   tab: 'In an empty message box after a turn ⇥ takes the suggested reply; on the blanks of a saved prompt (where no reply is offered) it goes to the next blank.',
+  'cmd+shift+enter': 'In a job\'s thread ⌘⇧↩ sends to the other target once (the session or the companion); in a session\'s own message box, while Claude works, it sends now.',
   'alt+enter': 'In the # list ⌥↩ starts a new session from the highlighted issue or pull request; with the list closed, while Claude works, it queues or steers the other way.',
 };
 

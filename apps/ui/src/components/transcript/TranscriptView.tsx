@@ -1,6 +1,6 @@
 import { releaseUnread } from '../../state/keptUnread.ts';
 import { claimHeldRead, holdRead, releaseRead } from '../../state/heldRead.ts';
-import { finishJob, openJobSession, readJob, reviewJobLater, runFollowUp, useJobReviews } from '../../state/useJobReview.ts';
+import { finishJob, holdJobWhileOpen, openJobSession, reviewJobLater, runFollowUp, useJobReviews } from '../../state/useJobReview.ts';
 import { NextWaitingLine, SessionAttentionChip } from '../attention/SessionAttention.tsx';
 import { openSidePanelOnStart } from '../../state/sidePanelOnStart.ts';
 import { minimalAlert } from '../composer/minimalComposer.ts';
@@ -133,19 +133,19 @@ import { useCompanionAnswers } from '../../state/companionAnswersStore.ts';
 import { inlineQuestions, showsInline } from '../../state/companionQuestions.ts';
 import { useCompanionRelays, useCompanionReplies } from '../../state/companionReplyStore.ts';
 import { useRows } from '../../state/rowsStore.ts';
-import { jobStarts, jobTags, queuedStarts, QUEUED_JOB } from '../companions/companionJobs.ts';
+import { aboutJobs, jobStarts, jobTags, queuedStarts, QUEUED_JOB } from '../companions/companionJobs.ts';
 import { jobGroupEntries } from '../../state/jobGroupEntries.ts';
-import { answerQuotes, chatJobs, filterByJob, isJobReply, jobReplyDraft, jumpTarget, relayItem, replySend, replyStrip, replyTargetOf, stepHighlight, threadMessage } from '../companions/companionReplyState.ts';
+import { answerQuotes, chatJobs, jobReplyDraft, jumpTarget, relayItem, replySend, replyStrip, replyTargetOf, stepHighlight, threadDraft } from '../companions/companionReplyState.ts';
 import { CompanionChatContext, CompanionItemFrame, ReplyStrip, type CompanionChatValue } from '../companions/CompanionReplyParts.tsx';
 import { overviewRows, threadBesideWidth, threadRoomOf } from '../companions/companionChatLayout.ts';
-import { CompanionOverviewContext, SinceYouLooked, ThreadPane, threadBeside, type CompanionOverviewValue } from '../companions/CompanionOverview.tsx';
+import { AboutChips, CompanionOverviewContext, SinceYouLooked, ThreadPane, threadBeside, type CompanionOverviewValue, type ThreadTarget } from '../companions/CompanionOverview.tsx';
+import { JobSessionThread } from '../companions/JobSessionThread.tsx';
+import { startedFrom } from '../companions/jobThread.ts';
 import { useCompanionThread } from '../../state/companionThreadStore.ts';
-import { baselineCompanionSeen, markJobsSeen, setAlsoPost, useAlsoPost, useCompanionSeen } from '../../state/companionSeenStore.ts';
+import { baselineCompanionSeen, markJobsSeen, setThreadTarget, useThreadTarget, useCompanionSeen } from '../../state/companionSeenStore.ts';
 import { seenNow, sinceYouLooked, trackHalf, SEEN_DWELL_MS, type HalfView } from '../../state/companionSeen.ts';
 import { escapeAction } from '../../state/companionView.ts';
 import { escapeTarget } from '../../state/companionViewActions.ts';
-import { CompanionAvatar } from '../companions/CompanionAvatar.tsx';
-import { chatLayout } from '../companions/companionChatLayout.ts';
 import { OVERLAY_SELECTOR } from '../session/permissionKeys.ts';
 import { useStatusOf } from '../companions/useCompanionFace.ts';
 import { JobAnsweredLines, JobQuestionCard, useJobAsk } from '../companions/JobQuestionCard.tsx';
@@ -486,6 +486,9 @@ const NO_MESSAGES: ReadonlySet<string> = new Set();
 
 /** No workflows: one array, so the panel's props stay the same between renders. */
 const EMPTY_WORKFLOWS: WorkflowRun[] = [];
+/** No catch-up cards: a view that isn't a companion's chat subscribes to nothing that changes. */
+const NO_CARDS: ReadonlyMap<string, import('@seshboard/protocol/client').CatchUp> = new Map();
+
 export function TranscriptView({ sessionId, tiled = false, active = true, leading = true, embedded = false }: { sessionId: string; tiled?: boolean; active?: boolean; leading?: boolean; /** Beside a canvas (#384): no close of its own, the canvas view owns the layout. */ embedded?: boolean }) {
   if (RENDER_COUNTS) countRender('TranscriptView');
   const connection = useEngineConnection();
@@ -988,7 +991,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     const byKey = new Map<string, string>();
     items.forEach((item, i) => tags[i] && byKey.set(item.key, tags[i]!));
     const titles = new Map(started.map((s) => [s.sessionId, s.title]));
-    return { byKey, starts: jobStarts(items, tags), titles, answers: answerQuotes(items), queued: queuedStarts(items, started) };
+    return { byKey, starts: jobStarts(items, tags), titles, answers: answerQuotes(items), queued: queuedStarts(items, started), about: aboutJobs(items, tags, started) };
   }, [items, started]);
   const jobOfRender = useCallback(
     (item: RenderItem): string | null => {
@@ -1030,13 +1033,15 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
       }
       return jobOfRender(item) ?? queuedOf(item);
     });
-    const rows = overviewRows(allRenderItems, tags, jobs.starts, seen, overviewNow, queued);
+    const rows = overviewRows(allRenderItems, tags, jobs.starts, seen, overviewNow, queued, jobs.about);
+    // The About chips under the messages that stay here, by key.
+    const about = new Map(rows.flatMap((row) => (row.kind === 'item' && row.about.length ? [[row.item.key, row.about] as const] : [])));
     const lastAt = new Map<string, number | null>();
     const cardAt = new Map<string, number | null>();
     const counts = new Map<string, number>();
     // A queued card is no job yet: nothing to mark seen or count.
     for (const row of rows) if (row.kind === 'job-card' && !row.queued) (lastAt.set(row.job, row.lastAt), cardAt.set(row.job, row.cardAt), counts.set(row.job, row.count));
-    return { rows, tags, lastAt, cardAt, counts };
+    return { rows, tags, lastAt, cardAt, counts, about };
   }, [jobs, allRenderItems, jobOfRender, seen, overviewNow]);
   const renderItems = useMemo<RenderItem[]>(
     () => (overview ? overview.rows.map((row): RenderItem => (row.kind === 'item' ? row.item : { kind: 'companion-job', key: row.key, at: row.kind === 'job-echo' ? row.at : row.lastAt, row })) : allRenderItems),
@@ -1044,7 +1049,6 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   );
   // The open thread's items: the message that started the job, then everything about it, in order.
   const openThread = useStableCallback((job: string | null) => useCompanionThread.getState().setThread(sessionId, job));
-  const threadItems = useMemo<RenderItem[]>(() => (threadJob && jobs ? filterByJob(allRenderItems, jobOfRender, threadJob, jobs.starts.get(threadJob) ?? null) : []), [threadJob, jobs, allRenderItems, jobOfRender]);
   /** The first answer after your first message: Auto's line goes above it (-1 before Claude answers). */
   const firstAnswer = useMemo(() => {
     if (!autoPick) return -1;
@@ -1478,9 +1482,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     const target = item ? replyTargetOf(item, job ? { sessionId: job, title: jobs.titles.get(job) ?? 'A session' } : null) : null;
     if (!target) return;
     useCompanionReplies.getState().start(sessionId, { ...target, route: target.update && target.to.job ? route : 'companion' });
-    // A reply about the job whose thread is open is written in the thread's box.
-    const open = useCompanionThread.getState().open[sessionId];
-    useDrafts.getState().requestFocus(open && target.to.job?.sessionId === open ? `${sessionId}:thread:${open}` : sessionId);
+    useDrafts.getState().requestFocus(sessionId);
   });
   const chatValue = useMemo<CompanionChatValue | null>(
     () =>
@@ -1508,9 +1510,10 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     const at = new Map(rows.map((r) => [r.id, r.updatedAt]));
     return chatJobs(chatCompanion.started.filter((s) => s.kind === 'worker' || s.kind === 'orchestrator'), statusOf, (id) => at.get(id) ?? null, (root) => projectsByRoot.get(root)?.name ?? basename(root), (id) => jobReviews.get(id), jobGroupEntries);
   }, [chatCompanion, jobs, statusOf, rows, projectsByRoot, jobReviews]);
-  // Opening a job's thread reads it: it stays in To review while the thread shows it, and goes to Done today (or stays
-  // as a follow-up) once you leave it for the overview, another job or another session.
-  useEffect(() => (threadJob ? readJob(threadJob) : undefined), [threadJob]);
+  // A job's thread shows its session (board 16): reaching its end reads it there (`JobSessionThread`, the session view's
+  // own rule). Read, it stays in To review while the thread shows it, and goes to Done today (or stays as a follow-up)
+  // once you leave it for the overview, another job or another session.
+  useEffect(() => (threadJob ? holdJobWhileOpen(threadJob) : undefined), [threadJob]);
   // Picking a job (its card, echo, chip, panel row, the job filter) opens its thread; null closes it.
   const pickJob = useStableCallback((job: string | null) => openThread(job));
   const filterJobsById = useMemo(() => new Map(filterJobs.map((j) => [j.id, j])), [filterJobs]);
@@ -1521,6 +1524,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     useCompanionReplies.getState().start(sessionId, jobReplyDraft({ sessionId: job, title: known?.title ?? jobs?.titles.get(job) ?? 'A session' }, known?.lane ?? 0));
     useDrafts.getState().requestFocus(sessionId);
   });
+  // Each job's card says its session's own summary (board 16): its catch-up card, never the companion's write-up.
+  const catchUpCards = useCatchUp((s) => (chatCompanion ? s.cards : NO_CARDS));
   const overviewValue = useMemo<CompanionOverviewValue | null>(
     () =>
       chatCompanion
@@ -1536,6 +1541,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
               const text = summary?.note ?? summary?.firstPrompt ?? null;
               return text ? (text.split('\n').find((l) => l.trim())?.trim() ?? null) : null;
             },
+            cardOf: (job) => catchUpCards.get(job) ?? null,
             now: overviewNow,
             review: {
               done: (job) => finishJob(chatCompanion.id, job),
@@ -1544,7 +1550,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
             },
           }
         : null,
-    [chatCompanion, filterJobsById, threadJob, rows, overviewNow, replyAboutJob, sessionId],
+    [chatCompanion, filterJobsById, threadJob, rows, overviewNow, replyAboutJob, sessionId, catchUpCards],
   );
   // A chip of a job that needs you opens its thread at the question.
   const openSince = useStableCallback((job: string) => (filterJobsById.get(job)?.status === 'needs-you' ? useCompanionThread.getState().openAtQuestion(sessionId, job) : openThread(job)));
@@ -1611,10 +1617,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     }
     return false;
   });
-  // A reply about the job whose thread is open is written in the thread's box, so its strip shows there.
-  // A reply about a whole job (its card's Reply) stays in the overview's box, even with that job's thread open.
-  const replyInThread = !!replyDraft && !isJobReply(replyDraft) && !!threadJob && replyDraft.to.job?.sessionId === threadJob;
-  const boxTop = useMemo(() => (chatCompanion && replyDraft && !replyInThread ? <ReplyStrip sessionId={sessionId} companion={chatCompanion} /> : undefined), [chatCompanion, replyDraft, sessionId, replyInThread]);
+  // A reply is written in the overview's box: a job's thread is the session itself (board 16), and its box talks to it.
+  const boxTop = useMemo(() => (chatCompanion && replyDraft ? <ReplyStrip sessionId={sessionId} companion={chatCompanion} /> : undefined), [chatCompanion, replyDraft, sessionId]);
 
   // Find in the conversation (⌘F). Matches come from the messages' text, so rows that aren't
   // mounted count too; the highlights are drawn on the rows that are.
@@ -1895,7 +1899,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
           setActionError(`Pictures can't go straight to a session from here. Send them to ${chatCompanion.name}, or in the session.`);
           return false;
         }
-        await client.call('companions.relay', { id: chatCompanion.id, sessionId: out.sessionId, text: out.text, quote: out.quote });
+        await client.call('companions.relay', { id: chatCompanion.id, sessionId: out.sessionId, text: out.text, ...(out.quote ? { quote: out.quote } : {}) });
         useCompanionReplies.getState().cancel(sessionId);
         return;
       }
@@ -2455,9 +2459,9 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const closeChangesHere = useStableCallback(() => closeChanges(sessionId));
   const changesShared = right.tabs || halfPanel;
   const changesSharedWidth = useMemo(() => (changesShared ? { width: panelWidth, setWidth: setRightWidth } : undefined), [changesShared, panelWidth, setRightWidth]);
-  // A job's thread (#424, board 14): beside the overview when the main area has room for both, else in its place.
+  // A job's thread (#424, boards 14 and 16): beside the overview when the main area has room for both, else in its place.
   const threadWidth = usePreferences((s) => s.prefs.companionThreadWidth);
-  const alsoPost = useAlsoPost(chatCompanion?.id ?? null);
+  const threadTarget = useThreadTarget(chatCompanion?.id ?? null);
   const openThreadJob = threadJob ? (filterJobsById.get(threadJob) ?? null) : null;
   // The room for the chat and the thread together: the session's body (the rail of tools is outside it) less what sits
   // beside them there, such as a panel the rail opened, measured as laid out.
@@ -2484,17 +2488,33 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   // What the open thread's job asks you: its card at the thread's foot, above the message box.
   const threadAsk = useJobAsk(threadShown ? threadJob : null, openThreadJob?.status === 'needs-you');
   const threadReplaces = threadShown && !threadBeside(threadRoom);
-  const threadRows = useMemo(() => chatLayout(threadItems, jobOfRender, true), [threadItems, jobOfRender]);
-  const sendThread = useStableCallback(async (text: string, attachments: ImageAttachment[]): Promise<void | false> => {
-    if (!threadJob || !chatCompanion) return false;
-    const job = { sessionId: threadJob, title: filterJobsById.get(threadJob)?.title ?? 'A session' };
+  // The thread's message box (board 16): to the session as your prompt (queued while it works; the companion hears of it
+  // as a relay, without a turn), or to the companion about this job. ⌘⇧↩ sends to the other one, once.
+  const sendThreadTo = async (target: ThreadTarget, text: string, attachments: ImageAttachment[]): Promise<void | false> => {
+    if (!threadJob || !chatCompanion || !client) return false;
+    const out = replySend(threadDraft({ sessionId: threadJob, title: filterJobsById.get(threadJob)?.title ?? 'A session' }, target), text);
     try {
-      // Replying to one exact message of the thread keeps its quote; anything else is about the job, quoting nothing.
-      return replyInThread ? await send(text, attachments) : await send(threadMessage(text, job, alsoPost), attachments, false, false, undefined, true);
+      if (out.kind === 'session') {
+        if (attachments.length) {
+          setActionError(`Pictures can't go to the session from its thread. Send them in the session, or to ${chatCompanion.name}.`);
+          return false;
+        }
+        await client.call('companions.relay', { id: chatCompanion.id, sessionId: out.sessionId, text: out.text });
+        return;
+      }
+      return await send(out.prompt, attachments, false, false, undefined, true);
     } catch (error) {
       setActionError((error as Error).message);
       return false;
     }
+  };
+  const sendThread = useStableCallback((text: string, attachments: ImageAttachment[]) => sendThreadTo(threadTarget, text, attachments));
+  const sendThreadOther = useStableCallback((text: string, attachments: ImageAttachment[]) => sendThreadTo(threadTarget === 'session' ? 'companion' : 'session', text, attachments));
+  const threadFrom = useMemo(() => (threadJob && jobs ? startedFrom(allRenderItems, jobs.starts, threadJob) : null), [threadJob, jobs, allRenderItems]);
+  // See: the thread closes and the overview scrolls to the message the job started from, with a flash.
+  const seeStart = useStableCallback((key: string) => {
+    openThread(null);
+    requestAnimationFrame(() => useCompanionReplies.getState().jumpTo(sessionId, key));
   });
   // Outside the companion's view (there, its own Esc handler does it), Esc closes the thread before anything else.
   useEffect(() => {
@@ -2511,23 +2531,15 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   }, [threadShown, active, openThread]);
   const threadPane = threadShown && chatCompanion && openThreadJob && (
     <CompanionOverviewContext.Provider value={overviewValue}>
-    <CompanionChatContext.Provider value={chatValue}>
-    <MessageActionsContext.Provider value={messageActions}>
-    <PromptExpansionContext.Provider value={promptExpansion}>
-    <MessageMenuContext.Provider value={remember.openMenu}>
-    <FileLinksProvider cwd={cwd}>
-    <PreviewOpenerContext.Provider value={openPreviewHere}>
-    <TurnMetaContext.Provider value={turnMeta}>
-    <SkimContext.Provider value={skim}>
-    <ReplyImagesContext.Provider value={replyImages}>
       <ThreadPane
         job={openThreadJob}
-        count={overview?.counts.get(openThreadJob.id) ?? 0}
+        companion={chatCompanion}
+        from={threadFrom}
         width={threadWidth}
         onWidth={(width) => usePreferences.getState().update({ companionThreadWidth: Math.round(width) })}
         back={threadReplaces}
-        alsoPost={alsoPost}
-        onAlsoPost={(on) => setAlsoPost(chatCompanion.id, on)}
+        target={threadTarget}
+        onTarget={(target) => setThreadTarget(chatCompanion.id, target)}
         composer={
           // The chat's own composer, about this job: its draft is kept per job, and it has no model, effort or mode
           // chips (they set the whole chat's options, in the chat's box).
@@ -2540,52 +2552,22 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
             github={boxGithub}
             history={promptHistory}
             running={running}
-            top={replyInThread ? <ReplyStrip sessionId={sessionId} companion={chatCompanion} /> : undefined}
-            placeholder={`Reply about ${openThreadJob.title}`}
+            placeholder={threadTarget === 'session' ? 'Message the session' : `Ask ${chatCompanion.name} about this job`}
             agent={chatCompanion.name}
             onEscape={escapeBox}
             onSubmit={sendThread}
+            secondary={{ shortcut: 'companion.thread-send-other', onSubmit: sendThreadOther }}
             disabledReason={!client ? 'Connecting to the engine…' : !cwd ? 'The folder for this session is unknown' : null}
           />
         }
         question={threadAsk && <JobQuestionCard chatSessionId={sessionId} job={openThreadJob.id} ask={threadAsk} onOpenSession={() => openJobSession(openThreadJob.id)} />}
         onOpenSession={() => openJobSession(openThreadJob.id)}
+        onSee={seeStart}
         onClose={() => openThread(null)}
       >
-        {threadItems.map((item, index) => {
-          const row = threadRows[index]!;
-          const reply = replyable.get(item.key);
-          return (
-            <div key={item.key} className={`pt-3 ${row.side === 'you' ? 'pl-8' : ''} ${item.key === flashKey ? 'reply-flash' : ''}`} data-thread-item={item.key} data-thread-side={row.side}>
-              {/* The companion's answer to a reply has its name in its own frame already. */}
-              {row.head && !(item.kind === 'text' && jobs?.answers.has(item.key)) && (
-                <p className="mb-1 flex items-center gap-1.5 text-meta font-semibold text-text" data-thread-head>
-                  {/* Its 22px head: the 24px face, drawn a little smaller. */}
-                  <span className="relative size-[22px] shrink-0" aria-hidden>
-                    <span className="absolute top-0 left-0 origin-top-left scale-[0.9167]">
-                      <CompanionAvatar companion={chatCompanion} state="default" size={24} labelled={false} />
-                    </span>
-                  </span>
-                  {chatCompanion.name}
-                </p>
-              )}
-              <CompanionItemFrame item={item} replyable={!!reply} toolbar={reply?.toolbar ?? false} update={reply?.update ?? null} text={reply?.text ?? ''}>
-                <TranscriptItem item={item} cwd={cwd} sessionId={sessionId} />
-              </CompanionItemFrame>
-            </div>
-          );
-        })}
+        <JobSessionThread key={openThreadJob.id} job={openThreadJob.id} status={openThreadJob.status} relays={relays} />
         <JobAnsweredLines job={openThreadJob.id} pending={jobAskId(threadAsk)} />
       </ThreadPane>
-    </ReplyImagesContext.Provider>
-    </SkimContext.Provider>
-    </TurnMetaContext.Provider>
-    </PreviewOpenerContext.Provider>
-    </FileLinksProvider>
-    </MessageMenuContext.Provider>
-    </PromptExpansionContext.Provider>
-    </MessageActionsContext.Provider>
-    </CompanionChatContext.Provider>
     </CompanionOverviewContext.Provider>
   );
   return (
@@ -2941,6 +2923,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                             live={renderItems[row.index]!.key === activeGroupKey ? liveTurnInfo : null}
                             reveal={renderItems[row.index]!.key === findKey}
                           />
+                          {overview?.about.has(row.key as string) && <AboutChips jobs={overview.about.get(row.key as string)!} />}
                         </CompanionItemFrame>
                       ) : (
                         <TranscriptItem

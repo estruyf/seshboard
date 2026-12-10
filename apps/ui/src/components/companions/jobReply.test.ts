@@ -87,7 +87,7 @@ describe('the job reply draft', () => {
     expect(tags[2]).toBe('job-a');
     // Not seen yet: still no echo for your own message.
     const rows = overviewRows(items, tags, jobStarts(items, tags), {}, 30);
-    const shape = (r: OverviewRow) => (r.kind === 'item' ? `item:${r.item.key}${r.job ? `@${r.job}` : ''}` : `${r.kind}:${r.job}`);
+    const shape = (r: OverviewRow) => (r.kind === 'item' ? `item:${r.item.key}${r.about.length ? `@${r.about.join(',')}` : ''}` : `${r.kind}:${r.job}`);
     expect(rows.map(shape)).toEqual(['item:p1', 'job-card:job-a', 'item:r1@job-a']);
     expect(rows.find((r) => r.kind === 'job-card')).toMatchObject({ count: 1, lastAt: 20 });
   });

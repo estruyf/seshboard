@@ -280,16 +280,20 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     if (!(await waitInPage(win, `${options}.length === 1 && ${options}[0].innerText.includes('Move the login form')`, 3_000))) return `typing in Jobs ▾ did not find the job alone (${await js(`document.querySelector('[data-remote-sheet="companion-jobs"] [role=listbox]')?.innerText ?? 'no list'`)})`;
     await shot?.(win, 'phone-companion-jobs.png');
     await js(`${options}[0].click()`);
-    if (!(await waitInPage(win, `!document.querySelector('[data-remote-sheet="companion-jobs"]') && document.querySelector('[data-remote-session-view] [data-job-chips] [aria-selected="true"]')?.innerText.includes('Move the login form')`, 5_000))) return 'picking a job in Jobs ▾ did not filter to it';
-    // Its thread, full screen: back to the overview, the box about the job, and Also post in the overview under it.
-    const alsoPost = `document.querySelector('[data-remote-session-view] [data-companion-thread-also-post]')`;
-    if (!(await waitInPage(win, `!!document.querySelector('[data-remote-session-view] [data-companion-thread] [data-companion-thread-back]') && ${alsoPost}?.dataset.companionThreadAlsoPost === 'off' && (document.querySelector('[data-remote-session-view] textarea[data-remote-message]')?.placeholder ?? '').startsWith('Reply about')`, 3_000))) return 'the job’s thread on the phone has no back button, Reply about box or Also post';
-    await js(`${alsoPost}.click()`);
-    if (!(await waitInPage(win, `${alsoPost}?.dataset.companionThreadAlsoPost === 'on' && ${alsoPost}.getAttribute('aria-checked') === 'true'`, 3_000))) return 'Also post did not turn on';
-    await js(`${alsoPost}.click()`);
+    // Its thread is the job's own chat, full screen (board 16): Started by Nova over it, and its box sends to the session
+    // or, with the switch, to Nova.
+    const box = `document.querySelector('[data-remote-session-view] textarea[data-remote-message]')`;
+    const target = (which: string) => `document.querySelector('[data-remote-session-view] [data-job-thread-target="${which}"]')`;
+    if (!(await waitInPage(win, `!document.querySelector('[data-remote-sheet="companion-jobs"]') && !!document.querySelector('[data-remote-started-by-companion="Nova"]') && ${target('session')}?.getAttribute('aria-checked') === 'true' && ['Message the session', 'Add to Up next'].includes(${box}?.placeholder) && (document.querySelector('[data-remote-session-view] [data-job-thread-sees]')?.innerText ?? '') === 'Nova sees what you send here'`, 5_000)))
+      return `picking a job in Jobs ▾ did not open its own chat with Started by Nova and the switch on The session (${await js(`JSON.stringify({ title: document.querySelector('[data-remote-session-view] h1')?.innerText ?? null, placeholder: ${box}?.placeholder ?? null, switch: !!${target('session')} })`)})`;
+    await js(`${target('companion')}.click()`);
+    if (!(await waitInPage(win, `${target('companion')}?.getAttribute('aria-checked') === 'true' && ${box}?.placeholder === 'Ask Nova about this job'`, 3_000))) return 'Ask Nova instead did not switch the box to Nova';
     await shot?.(win, 'phone-companion-thread.png');
-    await js(`document.querySelector('[data-remote-session-view] [data-job-chip="all"]').click()`);
-    if (!(await waitInPage(win, `document.querySelector('[data-remote-session-view] [data-job-chip="all"]')?.getAttribute('aria-selected') === 'true'`, 3_000))) return 'All did not bring everything back';
+    await js(`${target('session')}.click()`);
+    if (!(await waitInPage(win, `['Message the session', 'Add to Up next'].includes(${box}?.placeholder)`, 3_000))) return 'the switch did not go back to The session';
+    // Started by Nova leads back to its chat.
+    await js(`document.querySelector('[data-remote-started-by-companion="Nova"] button').click()`);
+    if (!(await waitInPage(win, "document.querySelector('[data-remote-session-view] h1')?.innerText === 'Nova'", 5_000))) return 'Started by Nova did not lead back from the job’s chat';
     await js("document.querySelector('[data-remote-session-more]').click()");
     if (!(await waitInPage(win, "['companion-rename', 'companion-pause', 'companion-notes'].every((h) => document.querySelector(`[data-remote-menu-item=\"${h}\"]`))", 3_000))) return 'Nova’s ⋯ has no Rename, Pause and Notes';
     await js(`document.querySelector('[data-remote-menu-item="companion-notes"]').click()`);
@@ -309,7 +313,7 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     await js("history.replaceState({ kind: 'settings' }, ''); location.reload()");
     if (!(await waitInPage(win, `Boolean(document.querySelector('[data-remote-settings-switch="companion:Nova"]')) && Boolean(document.querySelector('[data-remote-settings-switch="companion:Atlas"]'))`, 15_000))) return 'Settings has no notifications switch per companion';
     await js("document.querySelector('[data-remote-settings-back]')?.click()");
-    return 'ok: Settings had a notifications switch per companion; the strip had Nova first with a badge for its question and suggestion and Atlas, Not now put its suggestion card away, its chat stayed out of the list, the card named Nova, its Activity bar and sheet listed what it started with its tokens, its job row had chips for its live jobs and Jobs ▾ found one by typing and filtered to it, its ⋯ had Rename, Pause and Notes, Notes showed its index and opened a file from it, and Started by Nova led back';
+    return 'ok: Settings had a notifications switch per companion; the strip had Nova first with a badge for its question and suggestion and Atlas, Not now put its suggestion card away, its chat stayed out of the list, the card named Nova, its Activity bar and sheet listed what it started with its tokens, its job row had chips for its live jobs and Jobs ▾ found one by typing and opened its own chat, with Started by Nova and The session or Ask Nova instead over its box, its ⋯ had Rename, Pause and Notes, Notes showed its index and opened a file from it, and Started by Nova led back';
   });
 }
 

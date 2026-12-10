@@ -1084,7 +1084,8 @@ export const remoteContract = {
     'companion.asks': { params: z.object({ sessionId: z.string().min(1).max(200) }), result: z.object({ asks: z.array(RemoteCompanionAsk).max(500) }) },
     'companion.notes': { params: z.object({ id: z.string().min(1).max(100), path: z.string().max(300).optional() }), result: z.object({ text: z.string().max(NOTE_FILE_MAX) }) },
     /** A reply from a companion's chat straight to one of its sessions, as your message there; the chat keeps a row of it. */
-    'companion.relay': { params: z.object({ id: z.string().min(1).max(100), sessionId: z.string().min(1).max(200), text: z.string().trim().min(1).max(MAX_PROMPT_LENGTH), quote: z.object({ key: z.string().min(1).max(200), excerpt: z.string().max(2000) }) }), result: z.object({}) },
+    // `quote`: the update it replies to; none from a job's thread (`REMOTE_FEATURE_THREAD_RELAY`).
+    'companion.relay': { params: z.object({ id: z.string().min(1).max(100), sessionId: z.string().min(1).max(200), text: z.string().trim().min(1).max(MAX_PROMPT_LENGTH), quote: z.object({ key: z.string().min(1).max(200), excerpt: z.string().max(2000) }).optional() }), result: z.object({}) },
     /** A companion chat's replies sent straight to its sessions, oldest first. */
     'companion.relays': { params: z.object({ sessionId: z.string().min(1).max(200) }), result: z.object({ relays: z.array(RemoteCompanionRelay).max(500) }) },
     /** What you have seen of a companion's jobs, the same as in the computer's windows. With `REMOTE_FEATURE_COMPANION_SEEN`. */

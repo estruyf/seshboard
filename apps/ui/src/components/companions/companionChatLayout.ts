@@ -1,4 +1,4 @@
-import { parseAgentMessage, parseCompanionReply, parseSessionUpdate } from '@seshboard/protocol/client';
+import { parseAgentMessage, parseSessionUpdate } from '@seshboard/protocol/client';
 import type { RenderItem } from '../transcript/displayItems.ts';
 
 /*
@@ -92,8 +92,6 @@ export interface JobCardRow {
   job: string;
   /** Its messages: reports, your replies about it, the companion's answers about it, relays. */
   count: number;
-  /** The latest report's first line, or null when none came yet (the card says what it does now). */
-  latest: string | null;
   /** When its newest message came, or null for none yet. */
   lastAt: number | null;
   /**
@@ -107,23 +105,21 @@ export interface JobCardRow {
   queued?: string;
 }
 
-/** One line at the bottom (board 15): something new in a job whose card you haven't seen since. */
+/** One line at the bottom (board 15): a new report from a job whose card you haven't seen since. Its line is the session's own. */
 export interface JobEchoRow {
   kind: 'job-echo';
   key: string;
   job: string;
-  /** The newest message's first line. */
-  line: string | null;
   at: number;
   /** How long ago, in ms, at `now`. */
   age: number;
 }
 
-/** An item that stays in the overview; `job` is set for one also posted from a job's thread (its small tag). */
+/** An item that stays in the overview, with an About chip for each job it is about (`aboutJobs`), opening its thread. */
 export interface OverviewItemRow {
   kind: 'item';
   item: RenderItem;
-  job: string | null;
+  about: readonly string[];
 }
 
 export type OverviewRow = OverviewItemRow | JobCardRow | JobEchoRow;
@@ -146,72 +142,70 @@ export function reportLine(item: RenderItem): string | null {
   return message ? firstLine(message.text) : null;
 }
 
-/** A message's first line, for an echo: a report's, yours, the companion's or a relay's. */
-function messageLine(item: RenderItem): string | null {
-  const report = reportLine(item);
-  if (report) return report;
-  if (item.kind === 'user') return firstLine(parseCompanionReply(item.text)?.text ?? item.text);
-  if (item.kind === 'text') return firstLine(item.text);
-  if (item.kind === 'companion-relay') return firstLine(item.relay.text);
-  return null;
+/**
+ * A message about a job that stays in the overview (board 16): the companion's own words and yours (a reply, Ask Nova
+ * instead). The thread shows the session itself, so only its reports leave, for the card and the echo, with the tool
+ * runs and thinking the cards stand for.
+ */
+export function staysInOverview(item: RenderItem): boolean {
+  if (item.kind === 'text') return !item.subagent;
+  if (item.kind === 'command') return true;
+  return item.kind === 'user' && !item.subagent && !item.peer && reportLine(item) === null;
 }
 
-/** A message from a job's thread that you chose to also post in the overview. */
-const alsoPosted = (item: RenderItem): boolean => item.kind === 'user' && !item.subagent && parseCompanionReply(item.text)?.overview === true;
-
 /**
- * The overview's rows (board 14): the items about no job, each job as one card right after the message that started
- * it (several cards stack under one message, in the order they started), and one echo per job whose newest message you
- * haven't seen (`seen`: the time of the newest item you saw, by job), at the time it came. A job's items leave the
- * overview for its thread, except a message you also posted here (it keeps a small job tag).
+ * The overview's rows (boards 14 and 16): the items about no job, each job as one card right after the message that
+ * started it (several cards stack under one message, in the order they started), and one echo per job whose newest
+ * report you haven't seen (`seen`: the time of the newest item you saw, by job), at the time it came. The companion's
+ * words and yours stay here (`staysInOverview`), with an About chip for each job they are about (`about`, by key); a
+ * job's reports, tool runs and thinking leave, for its card and echo (its thread shows the session itself).
  *
  * `tags` is each item's job, by index (`jobOf` for render items), or the jobs of a run of steps that started several
  * (its start_session calls, folded into one run): such a run leaves the overview, as their cards stand for it.
  * `starts` is each job's starting message, by its key.
  */
-export function overviewRows(items: readonly RenderItem[], tags: ReadonlyArray<string | readonly string[] | null>, starts: ReadonlyMap<string, string>, seen: Readonly<Record<string, number>>, now: number, queued: ReadonlyMap<string, string> = new Map()): OverviewRow[] {
+export function overviewRows(
+  items: readonly RenderItem[],
+  tags: ReadonlyArray<string | readonly string[] | null>,
+  starts: ReadonlyMap<string, string>,
+  seen: Readonly<Record<string, number>>,
+  now: number,
+  queued: ReadonlyMap<string, string> = new Map(),
+  about: ReadonlyMap<string, readonly string[]> = new Map(),
+): OverviewRow[] {
   interface Stats {
     count: number;
-    latest: string | null;
     lastAt: number | null;
     cardAt: number | null;
-    line: string | null;
     first: number;
-    /** Its newest message other than yours also posted in the overview (you see that there): what its echo and NEW go by. */
+    /** Its newest report (the session's own news, which only the card and echo show): what its echo and NEW go by. */
     newsAt: number | null;
-    newsLine: string | null;
   }
+  const blank = (first: number): Stats => ({ count: 0, lastAt: null, cardAt: null, first, newsAt: null });
   const stats = new Map<string, Stats>();
   items.forEach((item, i) => {
     const tag = tags[i];
     if (Array.isArray(tag)) {
-      for (const job of tag) if (!stats.has(job)) stats.set(job, { count: 0, latest: null, lastAt: null, cardAt: null, line: null, first: i, newsAt: null, newsLine: null });
+      for (const job of tag) if (!stats.has(job)) stats.set(job, blank(i));
       return;
     }
     const job = tag as string | null;
     if (!job) return;
-    const s = stats.get(job) ?? { count: 0, latest: null, lastAt: null, cardAt: null, line: null, first: i, newsAt: null, newsLine: null };
+    const s = stats.get(job) ?? blank(i);
     stats.set(job, s);
     // The message that started it in the same turn (a reply that starts it, say) isn't news about it.
     if (!isMessage(item) || item.key === starts.get(job)) return;
     s.count++;
-    const report = reportLine(item);
-    if (report) s.latest = report;
     const at = itemAt(item);
-    if (at !== null && (s.lastAt === null || at >= s.lastAt)) {
-      s.lastAt = at;
-      s.line = messageLine(item);
-    }
-    if (at !== null && !alsoPosted(item) && (s.newsAt === null || at >= s.newsAt)) {
-      s.newsAt = at;
-      s.newsLine = messageLine(item);
-    }
+    if (at !== null && (s.lastAt === null || at >= s.lastAt)) s.lastAt = at;
+    // What shows in the overview anyway (the companion's words, yours) is no news for its echo.
+    if (at !== null && reportLine(item) !== null && (s.newsAt === null || at >= s.newsAt)) s.newsAt = at;
     if (at !== null && item.kind !== 'text' && (s.cardAt === null || at > s.cardAt)) s.cardAt = at;
   });
 
   const card = (job: string): JobCardRow => {
     const s = stats.get(job)!;
-    return { kind: 'job-card', key: `job-card:${job}`, job, count: s.count, latest: s.latest, lastAt: s.lastAt, cardAt: s.cardAt, fresh: s.newsAt !== null && s.newsAt > (seen[job] ?? 0), ...(queued.has(job) ? { queued: queued.get(job)! } : {}) };
+    return { kind: 'job-card', key: `job-card:${job}`, job, count: s.count, lastAt: s.lastAt, cardAt: s.cardAt, fresh: s.newsAt !== null && s.newsAt > (seen[job] ?? 0), ...(queued.has(job) ? { queued: queued.get(job)! } : {}) };
   };
 
   // Each job's card goes after its starting message when the overview keeps it; else where its first item was.
@@ -231,15 +225,15 @@ export function overviewRows(items: readonly RenderItem[], tags: ReadonlyArray<s
     const tag = tags[i] ?? null;
     if (Array.isArray(tag)) return;
     const job = tag as string | null;
-    if (!job) rows.push({ kind: 'item', item, job: null });
-    else if (alsoPosted(item)) rows.push({ kind: 'item', item, job });
+    if (!job) rows.push({ kind: 'item', item, about: about.get(item.key) ?? [] });
+    else if (staysInOverview(item)) rows.push({ kind: 'item', item, about: about.get(item.key) ?? [job] });
     for (const j of under.get(item.key) ?? []) rows.push(card(j));
   });
 
   // Echoes, newest last, each at the time its message came: after the last item that is not newer.
   const echoes = [...stats]
     .filter(([job, s]) => s.newsAt !== null && s.newsAt > (seen[job] ?? 0))
-    .map(([job, s]): JobEchoRow => ({ kind: 'job-echo', key: `job-echo:${job}`, job, line: s.newsLine, at: s.newsAt!, age: Math.max(0, now - s.newsAt!) }))
+    .map(([job, s]): JobEchoRow => ({ kind: 'job-echo', key: `job-echo:${job}`, job, at: s.newsAt!, age: Math.max(0, now - s.newsAt!) }))
     .sort((a, b) => a.at - b.at);
   for (const echo of echoes) {
     let at = rows.length;

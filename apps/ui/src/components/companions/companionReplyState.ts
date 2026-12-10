@@ -20,6 +20,13 @@ export interface ReplyDraft {
   route: ReplyRoute;
   /** A reply about a job from the overview (its card's Reply): the job's lane colour, for the chip's square. */
   lane?: number;
+  /** Written in a job's thread (board 16): to the session as your prompt (`route: 'session'`), or to the companion about the job. */
+  thread?: true;
+}
+
+/** A message from a job's thread (board 16): it quotes nothing, and goes where the thread's switch says. */
+export function threadDraft(job: ReplyJob, route: ReplyRoute): ReplyDraft {
+  return { to: { key: null, who: 'you', job, excerpt: '' }, update: false, route, thread: true };
 }
 
 /**
@@ -64,9 +71,12 @@ export function replyStrip(draft: ReplyDraft, companionName: string): { who: str
 }
 
 /** What sending a reply does: a prompt to the companion with its quote, or your words straight to the session. */
-export type ReplySend = { kind: 'companion'; prompt: string } | { kind: 'session'; sessionId: string; text: string; quote: { key: string; excerpt: string } };
+export type ReplySend = { kind: 'companion'; prompt: string } | { kind: 'session'; sessionId: string; text: string; quote: { key: string; excerpt: string } | null };
 
 export function replySend(draft: ReplyDraft, text: string): ReplySend {
+  // From a job's thread: to the session as your prompt (the companion hears of it as a relay, without a turn), or to the
+  // companion tagged with the job. Neither posts in the overview.
+  if (draft.thread && draft.to.job) return draft.route === 'session' ? { kind: 'session', sessionId: draft.to.job.sessionId, text: text.trim(), quote: null } : { kind: 'companion', prompt: threadMessage(text, draft.to.job) };
   // About a whole job, from the overview: job-tagged like a thread message, and posted in the overview too.
   if (isJobReply(draft)) return { kind: 'companion', prompt: threadMessage(text, draft.to.job!, true) };
   if (draft.route === 'session' && draft.update && draft.to.job && draft.to.key !== null) return { kind: 'session', sessionId: draft.to.job.sessionId, text: text.trim(), quote: { key: draft.to.key, excerpt: draft.to.excerpt } };
@@ -74,9 +84,9 @@ export function replySend(draft: ReplyDraft, text: string): ReplySend {
 }
 
 /**
- * What you send from a job's thread (board 14): about that job, quoting nothing, so the companion reads which job and
- * the chat tags it. With `overview` (Also post in the overview) the overview shows it too; it is sent once either way.
- * A slash command goes as it is.
+ * A message to the companion about one job (its thread's "Ask Nova instead", or its card's Reply): about that job,
+ * quoting nothing, so the companion reads which job and the chat tags it. `overview`: written in the overview's own box
+ * (a card's Reply). A slash command goes as it is.
  */
 export function threadMessage(text: string, job: ReplyJob, overview = false): string {
   if (text.trimStart().startsWith('/')) return text;

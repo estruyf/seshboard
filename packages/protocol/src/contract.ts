@@ -1836,7 +1836,8 @@ export const contract = {
      * To the session (#424 board 10): a reply from a companion's chat goes straight to one of the sessions it started, as
      * your prompt there (queued while it works), and the chat keeps a row of it. The companion gets no prompt.
      */
-    'companions.relay': { params: z.object({ id: z.string().min(1).max(100), sessionId: SessionId, text: Prompt, quote: z.object({ key: z.string().min(1).max(200), excerpt: z.string().max(2000) }) }), result: z.object({ relay: CompanionRelaySchema }) },
+    // `quote`: the session update it replies to; none from a job's thread (board 16).
+    'companions.relay': { params: z.object({ id: z.string().min(1).max(100), sessionId: SessionId, text: Prompt, quote: z.object({ key: z.string().min(1).max(200), excerpt: z.string().max(2000) }).optional() }), result: z.object({ relay: CompanionRelaySchema }) },
     /** The replies sent from a companion's chat straight to its sessions, oldest first. */
     'companions.relays': { params: z.object({ sessionId: SessionId }), result: z.object({ relays: z.array(CompanionRelaySchema) }) },
     /** What you have seen of a companion's jobs (#424, board 14): by job, the time of the newest item you saw in it. */

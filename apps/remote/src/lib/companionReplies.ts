@@ -200,21 +200,25 @@ export interface PhoneRowFacts {
   line: string | null;
   /** A message from a job's thread you also posted in the overview. */
   alsoPosted: boolean;
+  /** A reply you sent straight to a session (its text is in that session): it leaves the overview with its job's reports. */
+  relay?: boolean;
 }
 
 /** A job's card or echo in the phone's overview, as on the computer (`overviewRows`). */
 export type PhoneOverviewRow<R> =
-  | { kind: 'row'; row: R; job: string | null }
+  /** `about`: the jobs it is about, for its About chips (board 16). */
+  | { kind: 'row'; row: R; job: string | null; about: readonly string[] }
   | { kind: 'job-card'; key: string; job: string; count: number; latest: string | null; lastAt: number | null; fresh: boolean }
   | { kind: 'job-echo'; key: string; job: string; line: string | null; at: number };
 
 /**
- * The phone's overview, by the computer's rules: the rows about no job, one card per job after the message that started
- * it, and one echo per job whose newest message you haven't seen (`seen`), at the time it came. `jobOf` gives a row's
- * job; `starts` each job's starting message, by its key.
+ * The phone's overview, by the computer's rules (boards 14 and 16): the rows about no job, one card per job after the
+ * message that started it, and one echo per job whose newest report you haven't seen (`seen`), at the time it came. The
+ * companion's words and yours stay, with an About chip per job they are about (`aboutOf`); a job's reports and relays
+ * leave, for its card and echo. `jobOf` gives a row's job; `starts` each job's starting message, by its key.
  */
-export function phoneOverview<R extends { key: string }>(rows: readonly R[], jobOf: (row: R) => string | null, starts: ReadonlyMap<string, string>, facts: (row: R) => PhoneRowFacts, seen: Readonly<Record<string, number>>): Array<PhoneOverviewRow<R>> {
-  // `newsAt`, `newsLine`: its newest message other than yours also posted in the overview, for its echo and NEW.
+export function phoneOverview<R extends { key: string }>(rows: readonly R[], jobOf: (row: R) => string | null, starts: ReadonlyMap<string, string>, facts: (row: R) => PhoneRowFacts, seen: Readonly<Record<string, number>>, aboutOf: (row: R, job: string | null) => readonly string[] = (_row, job) => (job ? [job] : [])): Array<PhoneOverviewRow<R>> {
+  // `newsAt`, `newsLine`: its newest report (the session's own news, which only its card and echo show).
   const stats = new Map<string, { count: number; latest: string | null; lastAt: number | null; line: string | null; first: number; newsAt: number | null; newsLine: string | null }>();
   const tags = rows.map(jobOf);
   rows.forEach((row, i) => {
@@ -230,7 +234,7 @@ export function phoneOverview<R extends { key: string }>(rows: readonly R[], job
       s.lastAt = f.at;
       s.line = f.line;
     }
-    if (f.at !== null && !f.alsoPosted && (s.newsAt === null || f.at >= s.newsAt)) {
+    if (f.at !== null && f.report !== null && (s.newsAt === null || f.at >= s.newsAt)) {
       s.newsAt = f.at;
       s.newsLine = f.line;
     }
@@ -252,8 +256,9 @@ export function phoneOverview<R extends { key: string }>(rows: readonly R[], job
   rows.forEach((row, i) => {
     for (const job of at.get(i) ?? []) out.push(card(job));
     const job = tags[i] ?? null;
-    if (!job) out.push({ kind: 'row', row, job: null });
-    else if (facts(row).alsoPosted) out.push({ kind: 'row', row, job });
+    const f = facts(row);
+    if (!job) out.push({ kind: 'row', row, job: null, about: aboutOf(row, null) });
+    else if (f.message && f.report === null && !f.relay) out.push({ kind: 'row', row, job, about: aboutOf(row, job) });
     for (const j of under.get(row.key) ?? []) out.push(card(j));
   });
   const echoes = [...stats]
@@ -274,11 +279,41 @@ export function phoneOverview<R extends { key: string }>(rows: readonly R[], job
   return out;
 }
 
-/** "Since you looked" on the phone: the jobs with something unseen, those that need you first, then the newest. */
+/** "Since you looked" on the phone: the jobs with something unseen, those that need you first, then in review, then the newest. */
 export function phoneSinceYouLooked<J extends { id: string; state: JobFilterState }>(jobs: readonly J[], lastAt: ReadonlyMap<string, number | null>, seen: Readonly<Record<string, number>>): J[] {
   return jobs
     .filter((j) => (lastAt.get(j.id) ?? 0) > (seen[j.id] ?? 0))
-    .sort((a, b) => Number(b.state === 'needs-you') - Number(a.state === 'needs-you') || (lastAt.get(b.id) ?? 0) - (lastAt.get(a.id) ?? 0));
+    .sort((a, b) => Number(b.state === 'needs-you') - Number(a.state === 'needs-you') || Number(b.state === 'review') - Number(a.state === 'review') || (lastAt.get(b.id) ?? 0) - (lastAt.get(a.id) ?? 0));
+}
+
+/** A title short enough to be a common word ("Fix") is no sign of its job in the text. */
+const MIN_TITLE = 4;
+
+/**
+ * The jobs a companion's message names (board 16), by their ids or titles, in the order of `jobs`: a message about
+ * several stays in the overview with an About chip for each. As the computer's `jobsMentioned` reads text.
+ */
+export function phoneJobsMentioned(text: string, jobs: ReadonlyArray<{ id: string; title: string }>): string[] {
+  return jobs.flatMap((job) => {
+    if (text.includes(job.id)) return [job.id];
+    const title = job.title.trim();
+    if (title.length < MIN_TITLE) return [];
+    const escaped = title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'iu').test(text) ? [job.id] : [];
+  });
+}
+
+/** Where a job's thread sends on the phone (board 16): the session, or the companion ("Ask Nova instead"). */
+export type PhoneThreadTarget = 'session' | 'companion';
+
+/**
+ * What sending from a job's own chat does, by the switch: to the session as a relay (the companion reads it with its next
+ * turn) when the computer takes one and nothing is attached, else as your plain prompt there; or to the companion's chat,
+ * about this job.
+ */
+export function phoneThreadSend(target: PhoneThreadTarget, text: string, job: { sessionId: string; title: string }, canRelay: boolean, attached: boolean): { kind: 'relay'; text: string } | { kind: 'session'; text: string } | { kind: 'companion'; prompt: string } {
+  if (target === 'companion') return { kind: 'companion', prompt: phoneThreadMessage(text, job, false) };
+  return canRelay && !attached ? { kind: 'relay', text: text.trim() } : { kind: 'session', text };
 }
 
 /** The facts of a transcript item for the overview: messages are yours, the companion's text, session updates. */

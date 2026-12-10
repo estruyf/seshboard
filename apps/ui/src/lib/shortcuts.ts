@@ -1550,6 +1550,16 @@ export const SHORTCUTS = [
     where: "composer",
   },
   {
+    id: "companion.thread-send-other",
+    keys: ["mod+shift+enter"],
+    action: "Send to the other target once",
+    section: "composer",
+    context: "In a job's thread in a companion's chat",
+    note: "To the companion when the switch says The session, and the other way round. The switch stays as it is",
+    when: inSession,
+    where: "composer",
+  },
+  {
     id: "companion.find-job",
     keys: ["mod+alt+j"],
     action: "Find a job to filter the chat by",

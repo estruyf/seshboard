@@ -906,6 +906,41 @@ describe('Companions: To the session, from the chat', () => {
   });
 });
 
+describe('Companions: a job’s thread talks to the session (board 16)', () => {
+  it('gives the companion no prompt when you send, and its next turn reads what you said', async () => {
+    const { companions, sent } = setup();
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    await companions.run(id, 'own-1', 'start_session', { title: 'Fix', prompt: 'Go.' });
+    const before = sent.length;
+    // From the thread: no quote, and nothing goes to the companion.
+    const relay = companions.recordRelay(id, 'worker-1', 'Use the cookie, not the query string.');
+    expect(relay).toMatchObject({ sessionId: 'worker-1', quoteKey: '', excerpt: '' });
+    expect(sent.slice(before).filter((m) => m.sessionId === 'own-1')).toEqual([]);
+    // Its next prompt (here the session's update) carries a note of it, once.
+    companions.turnEnded('worker-1', 'clean', card('finished', ['Fixed the redirect']));
+    const update = sent.filter((m) => m.sessionId === 'own-1').at(-1)!;
+    expect(isSessionUpdate(update.text)).toBe(true);
+    expect(update.text).toContain('<system-reminder>');
+    expect(update.text).toContain('To "Fix" (worker-1): Use the cookie, not the query string.');
+    companions.turnEnded('worker-1', 'clean', card('finished', ['Ran the tests']));
+    expect(sent.filter((m) => m.sessionId === 'own-1').at(-1)!.text).not.toContain('Use the cookie');
+  });
+
+  it('adds the note to your own next message in its chat, and to nothing else', async () => {
+    const { companions } = setup();
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    await companions.run(id, 'own-1', 'start_session', { title: 'Fix', prompt: 'Go.' });
+    expect(companions.withRelayNote('own-1', 'What now?')).toBe('What now?');
+    companions.recordRelay(id, 'worker-1', 'Skip the docs.');
+    // Another session's prompt gets nothing.
+    expect(companions.withRelayNote('worker-1', 'Go on.')).toBe('Go on.');
+    const next = companions.withRelayNote('own-1', 'What now?');
+    expect(next.startsWith('What now?\n\n<system-reminder>')).toBe(true);
+    expect(next).toContain('Skip the docs.');
+    expect(companions.withRelayNote('own-1', 'And then?')).toBe('And then?');
+  });
+});
+
 describe('Companions: scope (only the projects you picked, as they are now)', () => {
   it('writes only the picked projects into its prompt, and says to stay in them', async () => {
     const { companions, own } = setup();

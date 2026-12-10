@@ -267,7 +267,7 @@ export interface RemoteHubOptions {
     seen?(id: string): Record<string, number>;
     markSeen?(id: string, seen: Readonly<Record<string, number>>): void;
     /** Sends a reply from a companion's chat straight to one of its sessions, and keeps the chat's row of it. */
-    relay?(id: string, sessionId: string, text: string, quote: { key: string; excerpt: string }): Promise<void>;
+    relay?(id: string, sessionId: string, text: string, quote?: { key: string; excerpt: string }): Promise<void>;
   };
   archiveAfterDays(): number;
   /** The sidebar's scope, so the phone lists what the sidebar lists. */

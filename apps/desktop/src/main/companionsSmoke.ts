@@ -823,10 +823,12 @@ async function answerFromThread(win: BrowserWindow, deps: CompanionsSmoke, ids: 
   await js(win, `${thread}.querySelector('[data-companion-thread-close], [data-companion-thread-back]')?.click()`);
   const card = `${chat}?.querySelector('[data-companion-job-card="${workerId}"]')`;
   const wrap = `${chat}?.querySelector('[data-job-card-wrap="${workerId}"]')`;
-  if (!(await waitInPage(win, `!${thread} && ${card}?.querySelector('[data-job-card-line]')?.innerText === 'Asks: Widen the dialogs too?' && !!${wrap}?.querySelector('[data-job-card-answer-open]')`, 5_000)))
+  if (!(await waitInPage(win, atTop(chat, `!${thread} && ${card}?.querySelector('[data-job-card-line]')?.innerText === 'Asks: Widen the dialogs too?' && !!${wrap}?.querySelector('[data-job-card-answer-open]')`), 5_000)))
     return `the job card does not say what it asks with Answer (${JSON.stringify(await js(win, `${card}?.querySelector('[data-job-card-line]')?.innerText ?? 'no card'`))})`;
   // A job that asks you shows its answer, never To review's buttons as well.
   if (await js(win, `!!${wrap}.querySelector('[data-job-review]')`)) return 'the job card shows To review’s buttons beside its Answer';
+  // The chat holds the companion's words now (board 16): the card can be above what the list renders.
+  await waitInPage(win, atTop(chat, `!!${wrap}`), 3_000);
   await js(win, `${card}.scrollIntoView({ block: 'center' })`);
   await deps.shotBoth('companion-job-card-asks');
   // In a narrow card (a 300px frame, with Reply shown over its top edge), nothing runs past its edge.
@@ -854,11 +856,12 @@ async function answerFromThread(win: BrowserWindow, deps: CompanionsSmoke, ids: 
  * session updates go to its stand-in. The stand-in writes no transcript, so the step puts in its conversation what its
  * agent would have (three start_session calls under one message, the updates as they were sent, its answers). The
  * overview shows the three jobs as cards with their own lanes and none of their updates. A new report updates its card in
- * place with NEW, drops an echo at the bottom and a chip in "Since you looked"; the echo opens its thread, with the
- * report, and goes. A message from the thread is about its job and stays out of the overview. Reply on an update in the
- * thread quotes it and the companion's answer quotes the reply; To the session sends to that session only. Reply on a
- * job's card writes about that job in the overview's box and sends it once, to the overview and the thread. Jobs ▾ opens
- * a job's thread, and its panel row moves to Done today.
+ * place with NEW, drops an echo at the bottom and a chip in "Since you looked"; the echo opens its thread, which shows
+ * the session itself and where it started, and goes (board 16). The thread's box sends to the session by default (the
+ * companion gets no turn, and reads it with its next message); Ask instead sends to the companion about the job. Reply on
+ * a job's card writes about that job in the overview's box and sends it once, to the overview with an About chip. A
+ * message naming two jobs stays in the overview with two About chips. Jobs ▾ opens a job's thread, and its panel row
+ * moves to Done today.
  */
 async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, ids: { name: string; row: string; ownId: string; ownFolder: string; projectPath: string; first: string; second: string; third: string }): Promise<string> {
   const { name, row, ownId, first, second, third } = ids;
@@ -886,6 +889,8 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
   const second1 = record('user', updateFor(second));
   records.push(second1, record('assistant', [{ type: 'text', text: 'The second one finished too.' }]));
   deps.live(ownId, records);
+  // The first job's own conversation, as its agent would have written it: its thread shows the session itself (board 16).
+  deps.live(first, [record('user', 'Fix the smoke redirect.'), record('assistant', [{ type: 'text', text: 'I fixed the redirect in sso/redirect.ts.' }])]);
   const chat = `document.querySelector('[data-current-session="${ownId}"]')`;
   const card = (id: string) => `${chat}?.querySelector('[data-transcript] [data-companion-job-card="${id}"]')`;
   const thread = (id: string) => `${chat}?.querySelector('[data-companion-thread="${id}"]')`;
@@ -906,8 +911,12 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     const lanes = (await js(win, `[${JSON.stringify(first)}, ${JSON.stringify(second)}, ${JSON.stringify(third)}].map((id) => ${chat}.querySelector('[data-transcript] [data-companion-job-card="' + id + '"]').dataset.lane)`)) as string[];
     if (new Set(lanes).size !== 3) return `the three job cards do not have three lanes (${lanes.join(', ')})`;
     if (await js(win, `!!${chat}.querySelector('[data-transcript] [data-session-update]')`)) return 'a job’s session update shows in the overview';
-    if (!(await js(win, `(() => { const items = [...${chat}.querySelectorAll('[data-transcript] [data-transcript-item]')]; const start = items.findIndex((i) => i.querySelector('[data-message-key="${opening.uuid}"]')); return start >= 0 && [1, 2, 3].every((n) => !!items[start + n]?.querySelector('[data-companion-job-card]')); })()`))) return 'the three cards do not stack under the message that started them';
+    // The overview keeps the companion's words now (board 16), so the start can be above what the list renders.
+    await scrollChat(win, chat, 'top');
+    if (!(await waitInPage(win, `(() => { const items = [...${chat}.querySelectorAll('[data-transcript] [data-transcript-item]')]; const start = items.findIndex((i) => i.querySelector('[data-message-key="${opening.uuid}"]')); return start >= 0 && [1, 2, 3].every((n) => !!items[start + n]?.querySelector('[data-companion-job-card]')); })()`, 3_000))) return `the three cards do not stack under the message that started them (${String(await js(win, `[...${chat}.querySelectorAll('[data-transcript] [data-transcript-item]')].map((i) => i.dataset.itemKind + (i.querySelector('[data-companion-job-card]') ? ':card' : '') + (i.querySelector('[data-message-key="${opening.uuid}"]') ? ':opening' : '') + ':' + i.innerText.slice(0, 30).replace(/\\s+/g, ' ')).join(' | ')`))})`;
     await deps.shotBoth('companion-overview');
+    // Back to the end, where the list follows what comes in.
+    await scrollChat(win, chat, 'end');
 
     // A report lands for the first job: its card updates in place (count, NEW), an echo at the bottom, a chip in Since
     // you looked.
@@ -922,9 +931,13 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     const sincePlaced = await sinceRowPlace(win, deps, chat);
     if (sincePlaced) return sincePlaced;
     await deps.shotBoth('companion-report-back');
-    // The echo opens its thread, with the report, and goes.
+    // The echo opens its thread, which is the session itself (board 16): its own messages, with its agent's head, and
+    // the line where it started. The echo and the chip go.
     await js(win, `${chat}.querySelector('[data-companion-job-echo="${first}"]').click()`);
-    if (!(await waitInPage(win, `!!${thread(first)}?.querySelector('[data-session-update="${first}"]') && !${chat}.querySelector('[data-companion-job-echo="${first}"]') && !${chat}.querySelector('[data-since-chip="${first}"]')`, 5_000))) return `the echo did not open its thread with the report, or stayed (${String(await js(win, `JSON.stringify({ thread: !!${thread(first)}, echo: !!${chat}.querySelector('[data-companion-job-echo="${first}"]') })`))})`;
+    const sessionShown = `!!${thread(first)}?.querySelector('[data-job-thread-session="${first}"] [data-job-thread-agent]') && ${thread(first)}.querySelector('[data-job-thread-session="${first}"]').innerText.includes('I fixed the redirect in sso/redirect.ts.') && !${thread(first)}.querySelector('[data-session-update]')`;
+    if (!(await waitInPage(win, `${sessionShown} && !${chat}.querySelector('[data-companion-job-echo="${first}"]') && !${chat}.querySelector('[data-since-chip="${first}"]')`, 5_000))) return `the echo did not open its thread on the session’s own messages, or stayed (${String(await js(win, `JSON.stringify({ thread: !!${thread(first)}, body: ${thread(first)}?.querySelector('[data-job-thread-session]')?.innerText.slice(0, 200) ?? null, echo: !!${chat}.querySelector('[data-companion-job-echo="${first}"]') })`))})`;
+    const startedLine = `${thread(first)}?.querySelector('[data-job-thread-started="${opening.uuid}"]')`;
+    if (!(await waitInPage(win, `(${startedLine}?.innerText ?? '').includes('Started by ${name} from your message:') && (${startedLine}?.innerText ?? '').includes('Fix the smoke redirect, start') && !!${startedLine}?.querySelector('[data-job-thread-see]')`, 3_000))) return `the thread has no "Started by ${name} from your message" line with See (${String(await js(win, `${thread(first)}?.querySelector('[data-job-thread-started]')?.outerHTML.slice(0, 300) ?? 'none'`))})`;
     await deps.shotBoth('companion-thread');
     // At 1280px: the thread sits beside the overview only with 1000px for both, counting a panel the rail opened.
     const room = `(() => { const s = ${chat}; const col = s.querySelector('[data-chat-column]'); const t = s.querySelector('[data-companion-thread]'); const body = col.parentElement; const parts = [...body.children].flatMap((el) => (getComputedStyle(el).display === 'contents' ? [...el.children] : [el])); const beside = parts.filter((el) => el !== col && el !== t).reduce((w, el) => w + el.getBoundingClientRect().width, 0); return { mode: t?.dataset.companionThreadMode ?? null, room: Math.round(body.getBoundingClientRect().width - beside), beside: Math.round(beside), overflow: body.scrollWidth > body.clientWidth + 1, rail: !!s.querySelector('[data-tool-rail]') }; })()`;
@@ -944,18 +957,23 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     await js(win, `document.querySelector('[data-tool-rail] [data-rail-tool="ask"]')?.click()`);
     await waitInPage(win, `${room}.beside === 0`, 3_000);
 
-    // A message from the thread: about its job, quoting nothing, and only in the thread.
+    // The thread's box sends to the session by default: your words go to it as your prompt, and the companion gets no
+    // turn for them.
     const toOwn = () => sends().filter((l) => l.sessionId === ownId).length;
+    const relaysTo = (id: string) => sends().filter((l) => l.sessionId === id && l.from === 'relay');
+    const target = (which: 'session' | 'companion') => `${thread(first)}?.querySelector('[data-job-thread-target="${which}"]')`;
+    if (!(await waitInPage(win, `${target('session')}?.getAttribute('aria-checked') === 'true' && document.querySelector('${threadBox}')?.placeholder === 'Message the session' && (${thread(first)}?.querySelector('[data-job-thread-sees]')?.innerText ?? '') === '${name} sees what you send here' && !${thread(first)}?.querySelector('[data-companion-thread-also-post]')`, 3_000))) return `the thread’s box does not send to the session by default (${String(await js(win, `JSON.stringify({ placeholder: document.querySelector('${threadBox}')?.placeholder ?? null, checked: ${target('session')}?.getAttribute('aria-checked') ?? null })`))})`;
     const ownBeforeThread = toOwn();
+    const relaysBefore = relaysTo(first).length;
     await setFieldValue(win, threadBox, 'Keep the test small.');
     await js(win, `${chat}.querySelector('[data-companion-thread] [data-composer-submit]').click()`);
-    if (!(await until(() => toOwn() > ownBeforeThread, 5_000))) return 'the thread’s message did not reach the companion';
-    const threadPrompt = sends().filter((l) => l.sessionId === ownId).at(-1)!.text ?? '';
-    if (!threadPrompt.startsWith('About the job "Fix the smoke redirect"') || !threadPrompt.split('\n')[0]!.endsWith(`<!-- reply-to job=${first} -->`) || !threadPrompt.endsWith('\n\nKeep the test small.')) return `the thread’s message is not about its job (${JSON.stringify(threadPrompt.slice(0, 200))})`;
-    const threadMessage = record('user', threadPrompt);
+    if (!(await until(() => relaysTo(first).length > relaysBefore, 5_000))) return 'the thread’s message did not reach the session';
+    if (relaysTo(first).at(-1)!.text !== 'Keep the test small.') return `the session got ${JSON.stringify(relaysTo(first).at(-1)!.text)}, not your words`;
+    if (toOwn() !== ownBeforeThread) return 'a message to the session also gave the companion a turn';
+    // In the session, as your prompt there, with "You, from this thread".
     at = Math.max(at, Date.now());
-    deps.live(ownId, [threadMessage]);
-    if (!(await waitInPage(win, `!!${thread(first)}?.querySelector('[data-message-key="${threadMessage.uuid}"]') && !${chat}.querySelector('[data-transcript] [data-message-key="${threadMessage.uuid}"]')`, 5_000))) return 'the thread’s message is not in the thread only';
+    deps.live(first, [record('user', 'Keep the test small.')]);
+    if (!(await waitInPage(win, `!!${thread(first)}?.querySelector('[data-job-thread-from-thread]')`, 5_000))) return 'the prompt sent from the thread does not say "You, from this thread"';
     // The thread's box is the chat's composer: what you typed stays as the job's draft when the thread closes.
     if (await js(win, `!!${thread(first)}.querySelector('[data-composer-chips], [data-model-chip]')`)) return 'the thread’s message box shows the session’s option chips';
     await setFieldValue(win, threadBox, 'A draft about the redirect');
@@ -965,55 +983,22 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     if (!(await waitInPage(win, `document.querySelector('${threadBox}')?.value === 'A draft about the redirect'`, 3_000))) return `the thread’s draft was not kept (${String(await js(win, `document.querySelector('${threadBox}')?.value ?? 'no box'`))})`;
     await setFieldValue(win, threadBox, '');
 
-    // Reply on the first update, in its thread: the strip there names the companion and the job.
-    await js(win, `${thread(first)}.querySelector('[data-reply-target="${first1.uuid}"] [data-reply-button]').click()`);
-    if (!(await waitInPage(win, `${chat}.querySelector('[data-companion-thread-composer] [data-reply-strip="${first1.uuid}"]')?.innerText.includes('Replying to ${name}') && document.querySelector('${threadBox}')?.placeholder === 'Reply about Fix the smoke redirect' && document.activeElement === document.querySelector('${threadBox}')`, 3_000))) return `Reply in the thread did not show the strip over its box (${String(await js(win, `document.querySelector('${threadBox}')?.placeholder`))})`;
-    await deps.shotBoth('companion-reply-strip');
-    // Esc cancels it; Reply again for the rest.
-    await js(win, `document.querySelector('${box}').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
-    if (!(await waitInPage(win, `!${chat}.querySelector('[data-reply-strip]')`, 2_000))) return 'Esc did not cancel the reply';
-    await js(win, `${thread(first)}.querySelector('[data-reply-target="${first1.uuid}"] [data-reply-button]').click()`);
-    if (!(await waitInPage(win, `!!${chat}.querySelector('[data-reply-strip="${first1.uuid}"]')`, 2_000))) return 'Reply did not come back after Esc';
-    const ownBefore = toOwn();
-    await setFieldValue(win, threadBox, 'Can it also cover the expired-token case?');
+    // Ask ${name} instead: to the companion, about this job, and with what you told the session since its last turn.
+    await js(win, `${target('companion')}.click()`);
+    if (!(await waitInPage(win, `${target('companion')}?.getAttribute('aria-checked') === 'true' && document.querySelector('${threadBox}')?.placeholder === 'Ask ${name} about this job'`, 3_000))) return 'Ask instead did not switch the thread’s box to the companion';
+    const ownBeforeAsk = toOwn();
+    const relaysBeforeAsk = relaysTo(first).length;
+    await setFieldValue(win, threadBox, 'Is this the right fix?');
     await js(win, `${chat}.querySelector('[data-companion-thread] [data-composer-submit]').click()`);
-    if (!(await until(() => toOwn() > ownBefore, 5_000))) return 'the reply did not reach the companion';
-    const prompt = sends().filter((l) => l.sessionId === ownId).at(-1)!.text ?? '';
-    // Main reads the prompt's comment itself: `parseCompanionReply` is in the protocol's client, which main doesn't load.
-    const [head = '', quote = ''] = prompt.split('\n');
-    if (!head.startsWith('Replying to your update on "Fix the smoke redirect"') || !head.endsWith(`<!-- reply-to key=${first1.uuid} job=${first} -->`) || !quote.startsWith('> ') || !prompt.endsWith('\n\nCan it also cover the expired-token case?')) return `the sent prompt is not a reply to the first update with its job (${JSON.stringify(prompt.slice(0, 200))})`;
-    if (!(await waitInPage(win, `!${chat}.querySelector('[data-reply-strip]')`, 2_000))) return 'the strip stayed after sending';
-
-    // In the thread (as Claude Code writes your prompt), with the companion's answer after it.
-    at = Math.max(at, Date.now());
-    const reply = record('user', prompt);
-    deps.live(ownId, [reply, record('assistant', [{ type: 'text', text: 'Yes, I asked it to add that case.' }])]);
-    const bubble = `${chat}.querySelector('[data-companion-reply-to="${first1.uuid}"]')`;
-    if (!(await waitInPage(win, `!!${bubble}?.querySelector('[data-reply-quote="${first1.uuid}"]') && !!${chat}.querySelector('[data-reply-answer="${reply.uuid}"]')`, 8_000))) return 'your reply shows no quote, or the companion’s answer does not quote it';
-    if (await js(win, `${bubble}.innerText.includes('Replying to') || ${bubble}.innerText.includes('reply-to')`)) return 'your reply shows its raw head';
-    if (!(await js(win, `${bubble}.querySelector('[data-reply-quote]').innerText.includes('Fix the smoke redirect')`))) return 'the quote has no job chip';
-    await deps.shotBoth('companion-reply');
-    await js(win, `${bubble}.querySelector('[data-reply-quote]').click()`);
-    if (!(await waitInPage(win, `!!document.querySelector('.reply-flash [data-session-update="${first}"]')`, 3_000))) return 'a click on the quote did not flash the update';
-
-    // To the session on the second update, in its thread (its card opens it): the text goes to that session only, and
-    // the thread keeps a row of it.
-    // In a narrow main area the thread is in the overview's place: back to the overview for the second job's card.
-    if (!(await closeThread())) return 'the first thread did not close';
-    if (!(await waitInPage(win, `!!${card(second)}`, 3_000))) return 'the overview did not come back with the second job’s card';
-    await js(win, `${card(second)}.click()`);
-    if (!(await waitInPage(win, `!!${thread(second)}?.querySelector('[data-session-update="${second}"]')`, 3_000))) return 'the second job’s card did not open its thread';
-    await js(win, `${thread(second)}.querySelector('[data-reply-target="${second1.uuid}"] [data-reply-in-session]').click()`);
-    if (!(await waitInPage(win, `${chat}.querySelector('[data-reply-strip="${second1.uuid}"]')?.dataset.replyRoute === 'session' && ${chat}.querySelector('[data-reply-route-option="session"]')?.getAttribute('aria-checked') === 'true'`, 3_000))) return 'Reply in session did not open the strip with To the session';
-    const ownBeforeRelay = toOwn();
-    const relaysBefore = sends().filter((l) => l.sessionId === second && l.from === 'relay').length;
-    await setFieldValue(win, threadBox, 'Add a changelog line too.');
-    await js(win, `${chat}.querySelector('[data-companion-thread] [data-composer-submit]').click()`);
-    if (!(await until(() => sends().filter((l) => l.sessionId === second && l.from === 'relay').length > relaysBefore, 5_000))) return 'To the session did not send to the second session';
-    const relayed = sends().filter((l) => l.sessionId === second && l.from === 'relay').at(-1)!;
-    if (relayed.text !== 'Add a changelog line too.') return `the session got ${JSON.stringify(relayed.text)}, not your words`;
-    if (!(await waitInPage(win, `${thread(second)}?.querySelector('[data-companion-relay="${second}"]')?.innerText.includes('Add a changelog line too.')`, 5_000))) return 'the thread shows no row of the reply sent to the session';
-    if (toOwn() !== ownBeforeRelay) return 'To the session also sent the companion a prompt';
+    if (!(await until(() => toOwn() > ownBeforeAsk, 5_000))) return 'Ask instead did not reach the companion';
+    const asked = sends().filter((l) => l.sessionId === ownId).at(-1)!.text ?? '';
+    if (!asked.startsWith('About the job "Fix the smoke redirect"') || !asked.split('\n')[0]!.endsWith(`<!-- reply-to job=${first} -->`) || !asked.includes('\n\nIs this the right fix?')) return `Ask instead is not about its job (${JSON.stringify(asked.slice(0, 200))})`;
+    if (!asked.includes('<system-reminder>') || !asked.includes('Keep the test small.')) return `the companion’s next message does not say what you told the session (${JSON.stringify(asked.slice(-300))})`;
+    if (relaysTo(first).length !== relaysBeforeAsk) return 'Ask instead also sent to the session';
+    // Back to the session, as it was.
+    await js(win, `${target('session')}.click()`);
+    if (!(await waitInPage(win, `document.querySelector('${threadBox}')?.placeholder === 'Message the session'`, 3_000))) return 'the switch did not go back to the session';
+    await deps.shotBoth('companion-thread-session');
     if (!(await closeThread())) return '× did not close the thread';
 
     // Reply on a job's card, in the overview: hover shows it, R on the focused card does it too, Esc cancels. The reply
@@ -1061,9 +1046,24 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     at = Math.max(at, Date.now());
     deps.live(ownId, [jobReply]);
     if (!(await waitInPage(win, `!!${chat}.querySelector('[data-transcript] [data-message-key="${jobReply.uuid}"]')?.closest('[data-transcript-item]')?.querySelector('[data-reply-job-tag="${third}"]') && Number(${card(third)}?.dataset.jobCardCount) === ${jobCount + 1} && !${chat}.querySelector('[data-companion-job-echo="${third}"]')`, 5_000))) return `the reply about the job is not in the overview with its tag, on its card's count, without an echo (${String(await js(win, `JSON.stringify({ inOverview: !!${chat}.querySelector('[data-transcript] [data-message-key="${jobReply.uuid}"]'), count: ${card(third)}?.dataset.jobCardCount, before: ${jobCount}, echo: !!${chat}.querySelector('[data-companion-job-echo="${third}"]') })`))})`;
-    await js(win, `${card(third)}.click()`);
-    if (!(await waitInPage(win, `!!${thread(third)}?.querySelector('[data-message-key="${jobReply.uuid}"]')`, 3_000))) return 'the reply about the job is not in its thread';
-    if (!(await closeThread())) return 'the third job’s thread did not close';
+    if (!(await waitInPage(win, `!!${chat}.querySelector('[data-transcript] [data-message-key="${jobReply.uuid}"]')?.closest('[data-transcript-item]')?.querySelector('[data-about-chip="${third}"]')`, 3_000))) return 'the reply about the job has no About chip in the overview';
+
+    // A message from the companion naming two jobs stays in the overview, with an About chip for each; a chip opens its
+    // job's thread.
+    const titleOf = async (id: string) => String(await js(win, `${card(id)}?.querySelector('[data-job-card-title]')?.textContent ?? ''`));
+    // The cards are near the top of the list, which renders only what is near its view.
+    await scrollChat(win, chat, 'top');
+    const [firstTitle, secondTitle] = [await titleOf(first), await titleOf(second)];
+    if (!firstTitle || !secondTitle) return 'the job cards have no titles to name';
+    await scrollChat(win, chat, 'end');
+    const both = record('assistant', [{ type: 'text', text: `${firstTitle} is done, and ${secondTitle} waits for a look.` }]);
+    at = Math.max(at, Date.now());
+    deps.live(ownId, [{ ...both, timestamp: new Date((at += 1_000)).toISOString() }]);
+    const aboutRow = `[...${chat}.querySelectorAll('[data-transcript] [data-transcript-item]')].find((i) => i.innerText.includes('waits for a look.'))`;
+    if (!(await waitInPage(win, `!!${aboutRow}?.querySelector('[data-about-chip="${first}"]') && !!${aboutRow}?.querySelector('[data-about-chip="${second}"]') && ${aboutRow}?.querySelector('[data-about-chips]')?.dataset.aboutChips === '2'`, 5_000))) return `the companion’s message about two jobs has no two About chips in the overview (${String(await js(win, `${aboutRow}?.querySelector('[data-about-chips]')?.outerHTML.slice(0, 300) ?? 'no row'`))})`;
+    await js(win, `${aboutRow}.querySelector('[data-about-chip="${second}"]').click()`);
+    if (!(await waitInPage(win, `!!${thread(second)}`, 3_000))) return 'an About chip did not open its job’s thread';
+    if (!(await closeThread())) return 'the thread an About chip opened did not close';
 
     // The job row: All, chips only for live jobs, Jobs ▾ with every job, and no sideways scroll; picking a job opens
     // its thread.
@@ -1092,65 +1092,99 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     if (!(await waitInPage(win, `!!${panel}?.querySelector('[data-companion-panel-done-toggle]')`, 8_000))) return 'its view shows no Done today';
     await js(win, `${panel}.querySelector('[data-companion-panel-done-toggle]').click()`);
     if (!(await waitInPage(win, `${panel}.querySelector('[data-companion-panel-session="${first}"]')?.dataset.companionPanelSection === 'done-today' && !!${panel}.querySelector('[data-companion-panel-session="${first}"] [data-lane-bar]')`, 5_000))) return `the finished job’s panel row is not in Done today with its lane bar (${String(await js(win, `${panel}.querySelector('[data-companion-panel-session="${first}"]')?.dataset.companionPanelSection ?? 'none'`))})`;
-    const reviewed = await jobReviewChecks(win, deps, { name, panel, chat, card, thread, closeThread, projectPath: ids.projectPath, toReview: third, followUp: second });
+    const reviewed = await jobReviewChecks(win, deps, { name, panel, chat, card, thread, closeThread, projectPath: ids.projectPath, toReview: third, alsoInReview: first, followUp: second });
     if (reviewed) return reviewed;
     const order = await runJobOrder(win, deps, { panel, chat, ownFolder: ids.ownFolder, jobs: [first, second, third] });
     if (!order.startsWith('ok')) return order;
     await js(win, `${panel}.querySelector('[data-companion-view-leave]').click()`);
     await waitInPage(win, `!${panel}`, 3_000);
-    return `ok: three job cards stacked under the message that started them, in three lanes, with no updates in the overview; a new report updated its card in place with NEW, put an echo at the bottom and a Since you looked chip; the echo opened its thread with the report and went; a message from the thread was about its job and stayed in the thread; Reply in the thread quoted the update (read back with its job), ${name}'s answer quoted it, and the quote flashed the update; To the session sent to the second session only and left a row in its thread; Reply on a job card (by hover and by R) wrote about the job in the overview's box, Esc cancelled it, and the message went once, tagged with the job, to the overview and its thread; Jobs ▾ opened a job's thread; the finished job moved to Done today in its panel with its lane bar; a finished, unread job showed under To review and as To review on its card, stayed there while its thread was open, came back with Review later, and moved to Done today once its thread closed; a job with uncommitted changes showed Follow-up with Commit…, its Reply did not cover its buttons at 900px, and Done moved it to Done today; ${order.slice(4)}`;
+    return `ok: three job cards stacked under the message that started them, in three lanes, with no updates in the overview; a new report updated its card in place with NEW, put an echo at the bottom and a Since you looked chip; the echo opened its thread on the session’s own messages with "Started by ${name} from your message" and went; the thread’s box sent to the session by default ("You, from this thread"), with no turn for ${name}, and Ask ${name} instead sent to ${name} about the job with a note of what you told the session; Reply on a job card (by hover and by R) wrote about the job in the overview's box, Esc cancelled it, and the message went once, tagged with the job, to the overview with its About chip; ${name}'s message naming two jobs stayed in the overview with two About chips, one of which opened its thread; Jobs ▾ opened a job's thread; the finished job moved to Done today in its panel with its lane bar; a finished, unread job showed under To review and as To review on its card, stayed there while its thread was open, came back with Review later, and moved to Done today once its thread closed; a job with uncommitted changes showed Follow-up with Commit…, its Reply did not cover its buttons at 900px, and Done moved it to Done today; ${order.slice(4)}`;
   } finally {
     await js(win, `document.querySelector('[data-current-session="${ownId}"] [data-reply-cancel]')?.click()`).catch(() => {});
     await js(win, `document.querySelector('[data-current-session="${ownId}"] [data-companion-thread] [data-companion-thread-close], [data-current-session="${ownId}"] [data-companion-thread] [data-companion-thread-back]')?.click()`).catch(() => {});
   }
 }
 
+/** A page expression that scrolls a companion's chat to its top or its end: the list renders only what is near its view. */
+// A wheel turn first, as you would scroll: the conversation follows its end until you scroll away from it.
+const scrollExpr = (chat: string, where: 'top' | 'end') => `(() => { const el = ${chat}?.querySelector('[data-transcript]'); if (!el) return; el.dispatchEvent(new WheelEvent('wheel', { deltaY: ${where === 'top' ? -120 : 120}, bubbles: true })); el.scrollTop = ${where === 'top' ? '0' : 'el.scrollHeight'}; })()`;
+
+/** Scrolls a companion's chat to its top or its end. */
+async function scrollChat(win: BrowserWindow, chat: string, where: 'top' | 'end'): Promise<void> {
+  await js(win, scrollExpr(chat, where));
+  await settle(win);
+}
+
+/** `cond`, checked with the chat scrolled to its top first (the cards sit there, and the list may follow its end). */
+const atTop = (chat: string, cond: string) => `(${scrollExpr(chat, 'top')}, ${cond})`;
+
 /**
- * To review and Follow-up in a companion's view: one job finishes unread (its summary is seeded as the engine sends it,
- * since stand-ins write no transcript); another is read with uncommitted changes (seeded as git's loose ends). The first
- * shows under TO REVIEW and says To review on its card; its thread reads it and holds it there, Review later keeps it
- * there after the thread closes, and the next close moves it to Done today. The second shows Follow-up with Commit…,
- * and Done moves it to Done today. Needs the view open with Done today unfolded.
+ * In review and Follow-up in a companion's view (board 16): two jobs finish unread, each with its own session's summary
+ * (seeded as the engine sends them, since stand-ins write no transcript or briefing); another is read with uncommitted
+ * changes (seeded as git's loose ends). The two show under TO REVIEW, In review on their cards with their own summary's
+ * first line. Reaching the end of one's thread reads it (the session view's own rule) and holds it there while open;
+ * the other stays In review. Review later keeps it after the thread closes, and the next read and close moves it to Done
+ * today. The third shows Follow-up with Commit…, and Done moves it to Done today. Needs the view open with Done today
+ * unfolded.
  */
 async function jobReviewChecks(
   win: BrowserWindow,
   deps: CompanionsSmoke,
-  ctx: { name: string; panel: string; chat: string; card(id: string): string; thread(id: string): string; closeThread(): Promise<boolean>; projectPath: string; toReview: string; followUp: string },
+  ctx: { name: string; panel: string; chat: string; card(id: string): string; thread(id: string): string; closeThread(): Promise<boolean>; projectPath: string; toReview: string; alsoInReview: string; followUp: string },
 ): Promise<string | null> {
-  const { panel, card, thread, toReview, followUp } = ctx;
+  const { panel, card, thread, toReview, alsoInReview, followUp } = ctx;
   await deps.endTurn(toReview, 'Ran the smoke again.');
+  deps.live(toReview, [
+    { type: 'user', uuid: randomUUID(), content: 'Run the smoke once more.', timestamp: new Date(Date.now() - 2_000).toISOString() },
+    { type: 'assistant', uuid: randomUUID(), content: [{ type: 'text', text: 'Ran the smoke again: all green.' }], timestamp: new Date(Date.now() - 1_000).toISOString() },
+  ]);
   const seeded = await js(win, `window.__smoke.summaries.seed(${JSON.stringify([
     { id: toReview, title: 'A second smoke run', cwd: ctx.projectPath, unread: true, startedByCompanion: ctx.name },
+    { id: alsoInReview, title: 'Fix the smoke redirect', cwd: ctx.projectPath, unread: true, startedByCompanion: ctx.name },
     { id: followUp, title: 'Allowed by a rule', cwd: ctx.projectPath, unread: false, startedByCompanion: ctx.name },
   ])})`);
   if (!seeded) return 'no listed session to copy a job’s summary from';
+  await js(win, `window.__smoke.summaries.briefing(${JSON.stringify(toReview)}, ['Ran the smoke again on Windows', 'All 12 steps passed'])`);
+  await js(win, `window.__smoke.summaries.briefing(${JSON.stringify(alsoInReview)}, ['Fixed the redirect for SSO'])`);
   await js(win, `window.__smoke.summaries.leftBehind(${JSON.stringify(followUp)}, 2)`);
   const sectionOf = (id: string) => `${panel}?.querySelector('[data-companion-panel-session="${id}"]')?.dataset.companionPanelSection`;
-  const where = async () => String(await js(win, `JSON.stringify({ review: ${sectionOf(toReview)} ?? null, followUp: ${sectionOf(followUp)} ?? null, card: ${card(toReview)}?.parentElement?.dataset.jobCardState ?? null })`));
+  const where = async () => String(await js(win, `JSON.stringify({ review: ${sectionOf(toReview)} ?? null, other: ${sectionOf(alsoInReview)} ?? null, followUp: ${sectionOf(followUp)} ?? null, card: ${card(toReview)}?.parentElement?.dataset.jobCardState ?? null, line: ${card(toReview)}?.querySelector('[data-job-card-line]')?.innerText ?? null, chat: !!${ctx.chat}, items: [...(${ctx.chat}?.querySelectorAll('[data-transcript] [data-transcript-item]') ?? [])].map((i) => i.dataset.itemKind + ':' + i.innerText.slice(0, 40).replace(/\\s+/g, ' ')), thread: ${ctx.chat}?.querySelector('[data-companion-thread]')?.dataset.companionThread ?? null })`));
+  const inReview = (id: string, line: string) => `${sectionOf(id)} === 'to-review' && ${card(id)}?.querySelector('[data-job-state]')?.innerText.trim() === 'In review' && ${card(id)}?.querySelector('[data-job-card-line]')?.innerText.trim() === ${JSON.stringify(line)} && ${card(id)}.innerText.includes('Open thread to review')`;
+  const isRead = (id: string) => `!!${thread(id)}?.querySelector('[data-job-review-later]')`;
   try {
-    if (!(await waitInPage(win, `${sectionOf(toReview)} === 'to-review' && !!${panel}.querySelector('[data-companion-panel-group="to-review"]') && ${card(toReview)}?.querySelector('[data-job-state]')?.innerText.trim() === 'To review'`, 8_000))) return `the finished job is not under TO REVIEW and To review on its card (${await where()})`;
-    if (!(await waitInPage(win, `${sectionOf(followUp)} === 'to-review' && !!${panel}.querySelector('[data-companion-panel-session="${followUp}"] [data-companion-panel-pending="uncommitted"]') && ${card(followUp)}?.querySelector('[data-job-state]')?.innerText.trim() === 'Follow-up' && !!${card(followUp)}?.parentElement?.querySelector('[data-job-pending="uncommitted"]') && !!${card(followUp)}?.parentElement?.querySelector('[data-job-pending-action="commit"]')`, 5_000))) return `the job with uncommitted changes does not show Follow-up with Commit… (${await where()})`;
+    // The cards are near the top, under the message that started them.
+    await scrollChat(win, ctx.chat, 'top');
+    if (!(await waitInPage(win, atTop(ctx.chat, `${inReview(toReview, 'Ran the smoke again on Windows')} && ${inReview(alsoInReview, 'Fixed the redirect for SSO')} && !!${panel}.querySelector('[data-companion-panel-group="to-review"]')`), 8_000))) return `the two finished jobs are not under TO REVIEW, In review on their cards with their own summaries (${await where()})`;
+    if (!(await waitInPage(win, atTop(ctx.chat, `${sectionOf(followUp)} === 'to-review' && !!${panel}.querySelector('[data-companion-panel-session="${followUp}"] [data-companion-panel-pending="uncommitted"]') && ${card(followUp)}?.querySelector('[data-job-state]')?.innerText.trim() === 'Follow-up' && !!${card(followUp)}?.parentElement?.querySelector('[data-job-pending="uncommitted"]') && !!${card(followUp)}?.parentElement?.querySelector('[data-job-pending-action="commit"]')`), 5_000))) return `the job with uncommitted changes does not show Follow-up with Commit… (${await where()})`;
     await deps.shotBoth('companion-to-review');
-    // Its thread reads it: it stays in To review while the thread is open.
+    // Its thread, at its end, reads it through the session view's own rule: it stays in To review while the thread is
+    // open, and the other job stays In review.
+    await waitInPage(win, atTop(ctx.chat, `!!${card(toReview)}`), 3_000);
     await js(win, `${card(toReview)}.click()`);
-    if (!(await waitInPage(win, `!!${thread(toReview)}?.querySelector('[data-job-review-later]')`, 5_000))) return 'the job’s thread did not open read, with Review later';
+    if (!(await waitInPage(win, `${isRead(toReview)} && !!${thread(toReview)}?.querySelector('[data-job-thread-at-end]')`, 10_000))) return `the job’s thread did not read it at its end (${String(await js(win, `JSON.stringify({ thread: !!${thread(toReview)}, atEnd: !!${thread(toReview)}?.querySelector('[data-job-thread-at-end]'), focus: document.hasFocus() })`))})`;
     if ((await js(win, sectionOf(toReview))) !== 'to-review') return `the job left To review while its thread was open (${await where()})`;
+    if ((await js(win, sectionOf(alsoInReview))) !== 'to-review') return `reading one job’s thread moved the other out of To review (${await where()})`;
     // Review later: unread again, so it stays after the thread closes.
     await js(win, `${thread(toReview)}.querySelector('[data-job-review-later]').click()`);
-    if (!(await waitInPage(win, `!${thread(toReview)}?.querySelector('[data-job-review-later]')`, 3_000))) return 'Review later did not make the job unread again';
+    if (!(await waitInPage(win, `!${isRead(toReview)}`, 3_000))) return 'Review later did not make the job unread again';
     if (!(await ctx.closeThread())) return 'the job’s thread did not close';
     if (!(await waitInPage(win, `${sectionOf(toReview)} === 'to-review'`, 3_000))) return `Review later did not keep the job in To review (${await where()})`;
-    // Read again and left: Done today.
-    if (!(await waitInPage(win, `!!${card(toReview)}`, 3_000))) return 'the overview did not come back with the job’s card';
+    // Read again at its end and left: Done today, its card Done; the other stays In review.
+    await scrollChat(win, ctx.chat, 'top');
+    if (!(await waitInPage(win, atTop(ctx.chat, `!!${card(toReview)}`), 3_000))) return 'the overview did not come back with the job’s card';
+    await waitInPage(win, atTop(ctx.chat, `!!${card(toReview)}`), 3_000);
     await js(win, `${card(toReview)}.click()`);
-    if (!(await waitInPage(win, `!!${thread(toReview)}`, 3_000))) return 'the job’s card did not open its thread again';
+    if (!(await waitInPage(win, isRead(toReview), 10_000))) return 'the job’s thread did not read it again at its end';
     if (!(await ctx.closeThread())) return 'the job’s thread did not close again';
-    if (!(await waitInPage(win, `${sectionOf(toReview)} === 'done-today'`, 3_000))) return `leaving the read job did not move it to Done today (${await where()})`;
+    await scrollChat(win, ctx.chat, 'top');
+    if (!(await waitInPage(win, atTop(ctx.chat, `${sectionOf(toReview)} === 'done-today' && ${card(toReview)}?.querySelector('[data-job-state]')?.innerText.trim() === 'Done'`), 3_000))) return `leaving the read job did not move it to Done today (${await where()})`;
+    if (!(await waitInPage(win, atTop(ctx.chat, inReview(alsoInReview, 'Fixed the redirect for SSO')), 3_000))) return `the other job did not stay In review (${await where()})`;
     // At a narrow width, the card's Reply (over its top edge, on focus) never covers the To review buttons.
     const [width, height] = win.getContentSize() as [number, number];
     win.setContentSize(900, height);
     try {
       await settle(win);
+      await waitInPage(win, atTop(ctx.chat, `!!${card(followUp)}`), 3_000);
       await js(win, `${card(followUp)}.scrollIntoView({ block: 'center' }); ${card(followUp)}.focus()`);
       const overlap = `(() => { const f = ${card(followUp)}.parentElement; const t = f.querySelector('[data-job-reply-toolbar]'); const bar = f.querySelector('[data-job-review]'); if (!t || !bar || getComputedStyle(t).opacity !== '1') return null; const a = t.getBoundingClientRect(); return [...bar.querySelectorAll('button')].some((b) => { const r = b.getBoundingClientRect(); return a.left < r.right && r.left < a.right && a.top < r.bottom && r.top < a.bottom; }); })()`;
       if (!(await waitInPage(win, `${overlap} !== null`, 3_000))) return 'the follow-up’s card showed no Reply and To review buttons together';
@@ -1161,7 +1195,7 @@ async function jobReviewChecks(
       await settle(win);
     }
     // Done on the follow-up closes it on purpose.
-    if (!(await waitInPage(win, `!!${card(followUp)}?.parentElement?.querySelector('[data-job-done]')`, 3_000))) return 'the follow-up’s card has no Done';
+    if (!(await waitInPage(win, atTop(ctx.chat, `!!${card(followUp)}?.parentElement?.querySelector('[data-job-done]')`), 3_000))) return 'the follow-up’s card has no Done';
     await js(win, `${card(followUp)}.parentElement.querySelector('[data-job-done]').click()`);
     if (!(await waitInPage(win, `${sectionOf(followUp)} === 'done-today'`, 5_000))) return `Done did not move the follow-up to Done today (${await where()})`;
     return null;

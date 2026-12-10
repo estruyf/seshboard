@@ -375,6 +375,19 @@ export function writeSessionUpdate(update: { sessionId: string; title: string; e
 
 const oneLine = (value: string) => value.replace(/\s+/g, ' ').trim().slice(0, 300);
 
+/** The most relays one note names: older ones are left out (the companion can read the session for them). */
+export const RELAY_NOTE_MAX = 5;
+
+/**
+ * What you told the sessions a companion started, straight from their threads (#424, board 16), since its last turn: a
+ * short note at the end of its next prompt. A relay starts no turn of its own, so this is how the companion hears of it.
+ * A system reminder, so the chat doesn't show it as part of your message.
+ */
+export function writeRelayNote(relays: ReadonlyArray<{ sessionId: string; title: string; text: string }>): string {
+  const lines = relays.slice(-RELAY_NOTE_MAX).map((r) => `- To "${r.title}" (${r.sessionId}): ${oneLine(r.text)}`);
+  return ['<system-reminder>', 'Since your last turn, the user told sessions you started, straight from their threads (for your context, not a request to you):', ...lines, '</system-reminder>'].join('\n');
+}
+
 /** A message is one of Seshboard's updates to an orchestrator, not something you wrote. */
 export const isSessionUpdate = (message: string): boolean => message.startsWith(`${SESSION_UPDATE_PREFIX} (from Seshboard`);
 

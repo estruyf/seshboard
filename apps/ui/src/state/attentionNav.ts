@@ -2,6 +2,7 @@ import { attentionModeNeedsNotifications, withAttentionMode, withSoundColumn, ty
 import { RENDER_COUNTS } from '../lib/renderCounts.ts';
 import { nextWaiting } from './attention.ts';
 import { useHosts } from './hostsStore.ts';
+import { useCatchUp } from './catchUpStore.ts';
 import { useLooseEnds } from './looseEndsStore.ts';
 import { usePreferences } from './preferencesStore.ts';
 import { currentOrder, useHud } from './sessionNav.ts';
@@ -83,6 +84,7 @@ if (RENDER_COUNTS && typeof window !== 'undefined') {
   let ends: string[] = [];
   let asked: string[] = [];
   let waitingHosts: string[] = [];
+  let briefed: string[] = [];
   smoke.summaries = {
     seed: (list: Array<{ id: string; title: string; cwd: string; unread: boolean; startedByCompanion: string | null }>) => {
       const model = [...useSessions.getState().sessions.values()][0];
@@ -102,6 +104,23 @@ if (RENDER_COUNTS && typeof window !== 'undefined') {
       useHosts.getState().addPermission(request(sessionId, 'AskUserQuestion', 1, { questions: [{ question, header: 'Question', multiSelect: false, options: [{ label: 'Yes', description: '' }, { label: 'No', description: '' }] }] }));
       asked.push(`smoke-attention-${sessionId}`);
     },
+    /** The end-of-turn summary a stand-in's turn would have (its catch-up card), as the engine sends it: what it did. */
+    briefing: (sessionId: string, did: string[]) => {
+      useCatchUp.getState().set(sessionId, {
+        sessionId,
+        turnId: `smoke-${sessionId}`,
+        generatedAt: Date.now(),
+        source: 'fallback',
+        state: 'finished',
+        ask: '',
+        did,
+        skipped: [],
+        need: { kind: 'none', title: '', text: '' },
+        signals: { tests: { state: 'notRun' }, diff: null, outOfScope: [], scope: null, plan: null },
+        reviewMinutes: 1,
+      });
+      briefed.push(sessionId);
+    },
     leftBehind: (sessionId: string, files: number) => {
       const byOwner = Object.fromEntries(useLooseEnds.getState().byOwner);
       useLooseEnds.getState().reset({ ...byOwner, [sessionId]: [{ kind: 'uncommitted', files }] });
@@ -109,6 +128,8 @@ if (RENDER_COUNTS && typeof window !== 'undefined') {
     },
     clear: () => {
       for (const id of asked) useHosts.getState().removePermission(id);
+      for (const id of briefed) useCatchUp.getState().set(id, null);
+      briefed = [];
       if (ends.length) {
         const byOwner = Object.fromEntries(useLooseEnds.getState().byOwner);
         for (const id of ends) delete byOwner[id];

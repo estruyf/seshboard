@@ -21,14 +21,13 @@ import { useSessionMenu } from '../sidebar/useSessionMenu.tsx';
 import { Button } from '../ui/Button.tsx';
 import { SectionHeader } from '../ui/SectionHeader.tsx';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
-import { laneVars } from './CompanionOverview.tsx';
+import { laneVars, REVIEW_TEXT } from './CompanionOverview.tsx';
 import { useCompanionThread } from '../../state/companionThreadStore.ts';
 import { jobGroupEntries } from '../../state/jobGroupEntries.ts';
 import { useCompanionSeen } from '../../state/companionSeenStore.ts';
 import { openJobAtQuestion, openJobThread } from '../../state/companionViewActions.ts';
 import { useAvatarState, useCompanionMoment, useStatusOf } from './useCompanionFace.ts';
 import { useJobReviews } from '../../state/useJobReview.ts';
-import { STATE_TEXT } from '../attention/AttentionLook.tsx';
 
 const NO_COMPUTERS: never[] = [];
 
@@ -157,7 +156,7 @@ function Panel({ companion }: { companion: NamedCompanion }) {
           />
           {/* A follow-up says what is still pending under its row: "Not pushed", "Next: commit the changes". */}
           {review?.review === 'follow-up' && review.followUp && (
-            <p className={`truncate pb-1 pl-9 text-meta ${STATE_TEXT.review}`} data-companion-panel-pending={review.followUp.kind}>
+            <p className={`truncate pb-1 pl-9 text-meta ${REVIEW_TEXT}`} data-companion-panel-pending={review.followUp.kind}>
               Follow-up · {review.followUp.label}
             </p>
           )}

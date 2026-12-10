@@ -1,3 +1,4 @@
+import { threadTargetOf, withThreadTarget } from '../components/companions/jobThread.ts';
 import { useEffect } from 'react';
 import { create } from 'zustand';
 import { engineConnection } from '../engine/connection.ts';
@@ -84,11 +85,9 @@ export function baselineCompanionSeen(companionId: string, lastAt: ReadonlyMap<s
   write(companionId, seen, { ...baselineSeen(lastAt), '*': 0 });
 }
 
-/** "Also post in the overview" under a job's thread, remembered per companion. */
-export const useAlsoPost = (companionId: string | null): boolean => usePreferences((s) => (companionId ? s.prefs.companionThreadAlsoPost.includes(companionId) : false));
+/** Where a job's thread sends (board 16): the session by default, or the companion ("Ask Nova instead"), per companion. */
+export const useThreadTarget = (companionId: string | null): 'session' | 'companion' => usePreferences((s) => threadTargetOf(s.prefs.companionThreadAskCompanion, companionId));
 
-export function setAlsoPost(companionId: string, on: boolean): void {
-  const list = usePreferences.getState().prefs.companionThreadAlsoPost;
-  const next = on ? [...new Set([...list, companionId])] : list.filter((c) => c !== companionId);
-  usePreferences.getState().update({ companionThreadAlsoPost: next });
+export function setThreadTarget(companionId: string, target: 'session' | 'companion'): void {
+  usePreferences.getState().update({ companionThreadAskCompanion: withThreadTarget(usePreferences.getState().prefs.companionThreadAskCompanion, companionId, target) });
 }

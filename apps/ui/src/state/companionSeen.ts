@@ -87,5 +87,5 @@ export interface LookedJob {
 export function sinceYouLooked<J extends LookedJob>(jobs: readonly J[], seen: SeenMap): J[] {
   return jobs
     .filter((j) => j.lastAt !== null && j.lastAt > (seen[j.id] ?? 0))
-    .sort((a, b) => Number(b.state === 'needs-you') - Number(a.state === 'needs-you') || b.lastAt! - a.lastAt!);
+    .sort((a, b) => Number(b.state === 'needs-you') - Number(a.state === 'needs-you') || Number(b.state === 'review') - Number(a.state === 'review') || b.lastAt! - a.lastAt!);
 }
