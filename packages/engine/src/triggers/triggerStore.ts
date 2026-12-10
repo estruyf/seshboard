@@ -8,6 +8,7 @@ import {
   TRIGGER_EVENTS_KEPT,
   TRIGGER_REASON_MAX,
   TRIGGER_VERSIONS_KEPT,
+  TRIGGER_WATCHED_KEPT,
   TriggerDraft,
   TriggerEvent,
   TriggerSave,
@@ -215,10 +216,12 @@ export class TriggerStore {
       setDone: db.prepare('UPDATE trigger_events SET done_at = ? WHERE id = ?'),
       setReassigned: db.prepare('UPDATE trigger_events SET reassigned_to = ? WHERE id = ?'),
       setFields: db.prepare('UPDATE trigger_events SET fields_json = ? WHERE id = ?'),
-      prune: db.prepare(`
-        DELETE FROM trigger_events WHERE trigger_id = ? AND status <> 'waiting' AND id NOT IN (
-          SELECT id FROM trigger_events WHERE trigger_id = ? AND status <> 'waiting' ORDER BY created_at DESC, rowid DESC LIMIT ?
+      pruneWatched: db.prepare(`
+        DELETE FROM trigger_events WHERE trigger_id = ? AND status = 'watched' AND id NOT IN (
+          SELECT id FROM trigger_events WHERE trigger_id = ? AND status = 'watched' ORDER BY created_at DESC, rowid DESC LIMIT ?
         )`),
+      overflow: db.prepare(`SELECT * FROM trigger_events WHERE trigger_id = ? AND status NOT IN ('waiting', 'queued', 'watched') ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?`),
+      deleteEvent: db.prepare('DELETE FROM trigger_events WHERE id = ?'),
       forgetSessions: db.prepare('DELETE FROM trigger_sessions WHERE trigger_id = ?'),
       sessions: db.prepare('SELECT session_id, trigger_id, event_id, trigger_name, kind, ref, url, at FROM trigger_sessions ORDER BY at, rowid'),
       addSession: db.prepare(`INSERT INTO trigger_sessions (session_id, trigger_id, event_id, trigger_name, kind, ref, url, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -523,7 +526,10 @@ export class TriggerStore {
     this.statements.removeVersions.run(id);
   }
 
-  /** Every event, oldest first: the last `TRIGGER_EVENTS_KEPT` of each trigger and everything waiting. */
+  /**
+   * Every event, oldest first: the last `TRIGGER_EVENTS_KEPT` of each trigger, everything waiting or queued, busy ones,
+   * and the last `TRIGGER_WATCHED_KEPT` watched.
+   */
   events(): TriggerEvent[] {
     return (this.statements.events.all() as unknown as EventRow[]).flatMap((row) => toEvent(row)?.event ?? []);
   }
@@ -577,12 +583,17 @@ export class TriggerStore {
   /**
    * Records an event a check found, as `status` (`waiting` or `skipped`). One row per key: a key that comes back
    * (an issue that matches again) takes its row over, starting fresh. Old events past the last
-   * `TRIGGER_EVENTS_KEPT` go; waiting ones stay.
+   * `TRIGGER_EVENTS_KEPT` go; waiting and queued ones stay, and so do those `busy` says still work (their labels, Done
+   * and the count of what is busy follow them). Watched events have their own last `TRIGGER_WATCHED_KEPT`.
    */
-  addEvent(triggerId: string, found: FoundEvent, status: TriggerEventStatus, reason: string | null = null, at = this.now()): TriggerEvent {
+  addEvent(triggerId: string, found: FoundEvent, status: TriggerEventStatus, reason: string | null = null, at = this.now(), busy: (event: TriggerEvent) => boolean = () => false): TriggerEvent {
     const id = randomUUID();
     this.statements.insertEvent.run(id, triggerId, found.key, found.kind, found.title.slice(0, 500), found.url.slice(0, 1000), JSON.stringify(clipFields(found.fields)), found.context?.slice(0, 20_000) ?? null, status, reason, at, found.at > 0 ? found.at : null);
-    this.statements.prune.run(triggerId, triggerId, TRIGGER_EVENTS_KEPT);
+    this.statements.pruneWatched.run(triggerId, triggerId, TRIGGER_WATCHED_KEPT);
+    for (const row of this.statements.overflow.all(triggerId, TRIGGER_EVENTS_KEPT) as unknown as EventRow[]) {
+      const old = toEvent(row)?.event;
+      if (!old || !busy(old)) this.statements.deleteEvent.run(row.id);
+    }
     // A key that still waits or is held in the queue is never taken over: it would start twice.
     return (this.event(id) ?? this.eventByKey(triggerId, found.key))!.event;
   }

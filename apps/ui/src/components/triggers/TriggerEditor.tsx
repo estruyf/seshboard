@@ -793,8 +793,8 @@ function TriggerEditor({ request, onClose }: { request: TriggerEditorRequest; on
             <span className="text-ui text-text">Watch only</span>
             <span className="text-meta text-muted">
               {form.watchOnly
-                ? 'Checks as usual and lists what it would start. Nothing starts and nothing changes on GitHub.'
-                : 'A dry run: lists what it would start, without starting it. Turned off, only what comes in after starts.'}
+                ? 'Checks as usual and lists what it would start. Nothing starts and nothing changes on GitHub. Untick it to run for real: only what comes in after that starts.'
+                : 'A dry run: it lists what it would start, and starts nothing.'}
             </span>
           </span>
         </Checkbox>

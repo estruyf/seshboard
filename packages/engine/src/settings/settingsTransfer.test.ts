@@ -293,6 +293,22 @@ describe('settings export and import', () => {
     expect(synced.stores.triggers!.history(saved.id).map((v) => [v.by, v.trigger.name])).toEqual([['sync', 'CI, renamed'], ['sync', 'CI']]);
   });
 
+  it('keeps Watch only out of the file, so each computer keeps its own mode', () => {
+    const before = mac();
+    const web = tempDir();
+    const saved = before.stores.triggers!.save({ projectRoot: web, name: 'CI', source: { kind: 'ci' }, prompt: 'Fix it', paused: false, watchOnly: true });
+    const file = roundTrip(before.stores);
+    expect(file.triggers!.some((t) => 'watchOnly' in (t as object))).toBe(false);
+    const synced = mac();
+    planImport(synced.stores, file, { ...ALL, sections: ['triggers'], mode: 'replace', keepUnlisted: true, versionBy: 'sync' }).apply();
+    expect(synced.stores.triggers!.get(saved.id)!.watchOnly).toBe(false);
+    // Watch only here, the same trigger from the other computer: unchanged, not replaced.
+    synced.stores.triggers!.save({ ...synced.stores.triggers!.get(saved.id)!, watchOnly: true });
+    const plan = planImport(synced.stores, file, { ...ALL, sections: ['triggers'], mode: 'replace', keepUnlisted: true, versionBy: 'sync' });
+    plan.apply();
+    expect(synced.stores.triggers!.get(saved.id)!.watchOnly).toBe(true);
+  });
+
   it('carries a trigger\'s history in a backup, with the folder of this computer, and keeps it out of device sync\'s files', () => {
     const before = mac();
     const web = tempDir();

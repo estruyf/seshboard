@@ -665,7 +665,7 @@ export class TriggerWatcher {
     // A trigger that doesn't run (paused, switched off) has no part in the line: a limit over all triggers isn't why
     // what it has waits any more.
     for (const trigger of this.deps.store.list()) {
-      if (this.runs(trigger)) continue;
+      if (this.runs(trigger) && !trigger.watchOnly) continue;
       for (const { event } of this.deps.store.eventsOf(trigger.id)) {
         if (event.status === 'waiting' && event.reason?.startsWith('waits:')) this.deps.store.setStatus(event.id, 'waiting', { reason: null });
       }
@@ -721,7 +721,7 @@ export class TriggerWatcher {
       const live: Place = { ...place, trigger: current };
       // Watch only: the one place a start would happen. What was just found is recorded as what it would start (and seen,
       // so turning Watch only off starts only what comes in after); nothing starts, queues, labels or takes a slot, a
-      // start of the day or the usage guard. What waited from before keeps waiting.
+      // start of the day or the usage guard. What waited from before keeps waiting (`join` leaves it out).
       if (current.watchOnly) {
         if (live.found) this.record(live, 'watched');
         continue;
@@ -816,7 +816,8 @@ export class TriggerWatcher {
     // one, its tries counted from 0: both in the line would start it twice.
     const refound = new Set(fresh.map((f) => f.found.key));
     const retrying = (e: TriggerEvent) => retry && mayRetry(e) && !refound.has(e.key) && !this.failedThisPass.has(e.id);
-    const stored = joined ? all.filter(({ event: e }) => retrying(e)) : all;
+    // Watch only: what waited from before stays out of the line, so a newer CI failure doesn't replace it either.
+    const stored = trigger.watchOnly ? [] : joined ? all.filter(({ event: e }) => retrying(e)) : all;
     const events = all.map((s) => s.event);
     const places: Place[] = [
       ...stored
@@ -837,7 +838,7 @@ export class TriggerWatcher {
   private record(place: Place, status: 'waiting' | 'skipped' | 'replaced' | 'watched', reason: string | null = null): TriggerEvent {
     const { found } = place;
     if (!found) return place.waiting!;
-    const event = this.deps.store.addEvent(place.trigger.id, found.found, status, reason, found.createdAt);
+    const event = this.deps.store.addEvent(place.trigger.id, found.found, status, reason, found.createdAt, (e) => this.eventBusy(e));
     this.deps.store.setSeen(place.trigger.id, found.found.key, found.seen);
     return event;
   }
@@ -876,9 +877,9 @@ export class TriggerWatcher {
    */
   private async settle(lane: Lane): Promise<void> {
     const { store } = this.deps;
-    // Switched off, paused or deleted during the pass: nothing of it is touched, nothing new is recorded.
+    // Switched off, paused, set to Watch only or deleted during the pass: nothing of it is touched, nothing new is recorded.
     const trigger = store.get(lane.trigger.id);
-    if (!trigger || !this.runs(trigger)) return;
+    if (!trigger || !this.runs(trigger) || trigger.watchOnly) return;
     const heldBack = lane.own > 0;
     const why = heldBack ? lane.held : null;
     const rest = [...lane.rest].sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -1056,7 +1057,7 @@ export class TriggerWatcher {
       // Only both ends of a long list were read: what is in its middle stays seen, so it isn't new when it shows again.
       for (const [key, state] of Object.entries(store.seen(trigger.id))) if (!(key in news.seen)) news.seen[key] = state;
     }
-    for (const skip of news.skipped) store.addEvent(trigger.id, skip, 'skipped', skip.reason);
+    for (const skip of news.skipped) store.addEvent(trigger.id, skip, 'skipped', skip.reason, undefined, (e) => this.eventBusy(e));
     // What is new is recorded by the line (`fill`) when it gets a slot or a place in the waiting list, and seen then.
     // A millisecond apart, so events of one check keep their order (oldest first) in the line.
     // Checks of one pass follow each other, also within one millisecond, so the line keeps their (priority) order.
@@ -1427,7 +1428,8 @@ export class TriggerWatcher {
    */
   private mayStart(trigger: Pick<Trigger, 'id'>, byHand: boolean): boolean {
     const current = this.deps.store.get(trigger.id);
-    return !!current && (byHand || this.runs(current));
+    // Watch only starts nothing by itself, also what was on its way when it was saved.
+    return !!current && (byHand || (this.runs(current) && !current.watchOnly));
   }
 
   /**

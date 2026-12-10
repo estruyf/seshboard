@@ -347,6 +347,26 @@ describe('trigger store', () => {
     expect(events.filter((e) => e.status === 'skipped')).toHaveLength(50);
     expect(events.some((e) => e.key === '#6')).toBe(false);
   });
+
+  it('keeps queued and busy events, and the last 20 watched apart from the rest', () => {
+    const w = world();
+    const t = w.save({ source: { kind: 'issues', label: 'seshboard' } });
+    const found = (n: number) => ({ key: `#${n}`, kind: 'issue' as const, title: `${n}`, url: '', fields: { number: String(n) }, at: n, context: null });
+    const queued = w.store.addEvent(t.id, found(1), 'waiting');
+    w.store.setStatus(queued.id, 'queued', { itemId: 'item-1' });
+    const busy = w.store.addEvent(t.id, found(2), 'waiting');
+    w.store.setStatus(busy.id, 'started', { sessionId: 'session-1' });
+    const isBusy = (e: { sessionId: string | null }) => e.sessionId === 'session-1';
+    for (let n = 3; n <= 52; n++) w.store.addEvent(t.id, found(n), 'skipped', 'x', undefined, isBusy);
+    for (let n = 53; n <= 130; n++) w.store.addEvent(t.id, found(n), 'watched', null, undefined, isBusy);
+    w.store.addEvent(t.id, found(131), 'skipped', 'x', undefined, isBusy);
+    const events = w.store.events();
+    expect(events.find((e) => e.key === '#1')?.status).toBe('queued');
+    expect(events.find((e) => e.key === '#2')?.status).toBe('started');
+    expect(events.filter((e) => e.status === 'watched')).toHaveLength(20);
+    // Watched events never push the others out: the 50 newest skipped stay.
+    expect(events.filter((e) => e.status === 'skipped').map((e) => e.key)).toEqual(Array.from({ length: 50 }, (_, i) => `#${i + 4 === 53 ? 131 : i + 4}`).sort((a, b) => Number(a.slice(1)) - Number(b.slice(1))));
+  });
 });
 
 describe('the watcher', () => {
@@ -3076,6 +3096,52 @@ describe('watch only', () => {
     expect(w.started.map((s) => s.title)).toEqual(['#9 Issue 9']);
     // Not in a version: a restore or an Undo never turns a dry run into real starts.
     expect(w.store.history(t.id).every((v) => !('watchOnly' in v.trigger))).toBe(true);
+  });
+
+  it('never starts what it queued before, also after more matches than it keeps', async () => {
+    const w = world();
+    const t = w.save({ source: { kind: 'issues', label: 'seshboard' } });
+    await w.watcher.check();
+    w.holds.next = { reason: 'at the focus limit', detail: '' };
+    w.fake.write((s) => s.issues!.push(issue(1)));
+    await w.tick();
+    expect(w.store.events().map((e) => e.status)).toEqual(['queued']);
+    w.holds.next = null;
+    w.store.save({ ...t, watchOnly: true });
+    w.fake.write((s) => s.issues!.push(...Array.from({ length: 60 }, (_, i) => issue(100 + i))));
+    await w.tick();
+    expect(w.store.events().filter((e) => e.status === 'watched')).toHaveLength(20);
+    expect(w.store.eventOfItem('item-1')?.event.status).toBe('queued');
+    expect(w.watcher.queuedHeld('item-1')).toBe(true);
+    expect(w.started).toEqual([]);
+  });
+
+  it('stops a start that was on its way when Watch only is saved', async () => {
+    const w = world();
+    const t = w.save({ source: { kind: 'issues', label: 'seshboard' } });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1)));
+    // Saved while the start reads the issue for its context.
+    w.hooks.gh = (args) => {
+      if (args[0] === 'issue' && args[1] === 'view' && !w.store.get(t.id)!.watchOnly) w.store.save({ ...t, watchOnly: true });
+    };
+    await w.tick();
+    expect(w.started).toEqual([]);
+    expect(w.store.events().map((e) => e.status)).toEqual(['waiting']);
+  });
+
+  it('keeps a CI failure that waited from before when a newer one comes in while it watches', async () => {
+    const run = (id: number, sha: string, workflowName = 'CI') => ({ databaseId: id, number: id, conclusion: 'failure', workflowName, headSha: sha, headBranch: 'main', createdAt: new Date(START + id * 1000).toISOString(), displayTitle: `Run ${id}` });
+    const w = world({ defaultBranch: 'main' });
+    const t = w.save({ source: { kind: 'ci' }, maxAtOnce: 1 });
+    await w.watcher.check();
+    w.fake.write((s) => s.runs!.push(run(1, 'a1'), run(2, 'b2', 'Lint')));
+    await w.tick();
+    expect(w.store.events().map((e) => e.status).sort()).toEqual(['started', 'waiting']);
+    w.store.save({ ...t, watchOnly: true });
+    w.fake.write((s) => s.runs!.push(run(3, 'c3', 'Lint')));
+    await w.tick();
+    expect(w.store.events().map((e) => e.status).sort()).toEqual(['started', 'waiting', 'watched']);
   });
 
   it('leaves what waited from before alone while it watches', async () => {

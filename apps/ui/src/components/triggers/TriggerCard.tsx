@@ -76,7 +76,7 @@ export function TriggerCard({ trigger, events, now }: { trigger: Trigger; events
   return (
     <article
       className="grid gap-3 rounded-xl border border-border bg-card p-4"
-      aria-label={`${trigger.name}${paused ? `, ${paused}` : pill ? `, ${pill.text}` : ''}`}
+      aria-label={`${trigger.name}${trigger.watchOnly ? ', Watch only' : ''}${paused ? `, ${paused}` : pill ? `, ${pill.text}` : ''}`}
       data-trigger-card={trigger.id}
       data-trigger-paused={trigger.paused || undefined}
       data-trigger-watch-only={trigger.watchOnly || undefined}
@@ -97,6 +97,11 @@ export function TriggerCard({ trigger, events, now }: { trigger: Trigger; events
             {who && (
               <Pill className="font-normal" data-trigger-filter-assignee>
                 @{who === '@me' ? (login ?? 'me') : who}
+              </Pill>
+            )}
+            {trigger.watchOnly && (
+              <Pill icon={<Eye size={11} aria-hidden />} className="font-medium" data-trigger-watch-only-pill>
+                Watch only
               </Pill>
             )}
             {pill && (

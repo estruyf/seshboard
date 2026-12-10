@@ -1160,7 +1160,7 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
         note('triggers', label, 'change', 'comes in paused');
         changing.push(existing.id);
         writes.push(() => {
-          triggerStore.restore({ ...incoming, createdAt: existing.createdAt }, triggerStore.eventsOf(existing.id));
+          triggerStore.restore({ ...incoming, createdAt: existing.createdAt, watchOnly: existing.watchOnly }, triggerStore.eventsOf(existing.id));
           triggerStore.recordVersion(incoming.id, versionBy);
         });
       } else note('triggers', label, 'keep', 'yours differs');
@@ -1397,6 +1397,7 @@ function withoutLabels(trigger: Trigger) {
 }
 
 /** A trigger as the settings file has it: its choices, without what its checks found or whether it runs here. */
-function exportedTrigger({ pausedReason: _r, failures: _f, lastError: _e, blockedUntil: _b, lastCheckedAt: _l, seededAt: _s, paused: _p, createdAt: _c, updatedAt: _u, ...trigger }: Trigger) {
+// Watch only stays out like the switch: each computer keeps its own mode.
+function exportedTrigger({ pausedReason: _r, failures: _f, lastError: _e, blockedUntil: _b, lastCheckedAt: _l, seededAt: _s, paused: _p, watchOnly: _w, createdAt: _c, updatedAt: _u, ...trigger }: Trigger) {
   return trigger;
 }

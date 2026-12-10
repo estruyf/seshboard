@@ -561,9 +561,8 @@ export function triggerCounts(trigger: Pick<Trigger, 'maxAtOnce' | 'draft'>, eve
 }
 
 /** The pill after a trigger's name: "2 of 3 busy", "1 failed to start", "1 waiting", "Paused", or nothing. */
-export function statusPill(trigger: Pick<Trigger, 'paused'> & { watchOnly?: boolean }, counts: { busy: number; max: number; waiting: number; failed?: number }): { text: string; tone: 'working' | 'muted' | 'caution' } | null {
+export function statusPill(trigger: Pick<Trigger, 'paused'>, counts: { busy: number; max: number; waiting: number; failed?: number }): { text: string; tone: 'working' | 'muted' | 'caution' } | null {
   if (trigger.paused) return { text: 'Paused', tone: 'caution' };
-  if (trigger.watchOnly) return { text: 'Watch only', tone: 'muted' };
   if (counts.busy > 0) return { text: `${counts.busy} of ${counts.max} busy`, tone: 'working' };
   if (counts.failed) return { text: `${counts.failed} failed to start`, tone: 'caution' };
   if (counts.waiting > 0) return { text: `${counts.waiting} waiting`, tone: 'muted' };
