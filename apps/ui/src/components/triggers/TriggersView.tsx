@@ -20,6 +20,7 @@ import { ViewHeader } from '../ViewHeader.tsx';
 import { GhHealthLine, GhProblemBanner, useGhHealth } from './GhHealth.tsx';
 import { OffSwitch } from './OffSwitch.tsx';
 import { TriggerCard } from './TriggerCard.tsx';
+import { TriggersActivity } from './TriggersActivity.tsx';
 import { ROW_COLUMNS, TriggerRow } from './TriggerRow.tsx';
 import { TriggersPanel } from './TriggersPanel.tsx';
 import { TriggersToolbar } from './TriggersToolbar.tsx';
@@ -289,6 +290,7 @@ export function TriggersView() {
               <p className="px-1 text-meta text-muted">Each switch stays as you set it, drawn dimmed while a switch above it is off. Turning triggers back on restores exactly what ran before.</p>
             </>
           )}
+          {loaded && <TriggersActivity now={now} onOpenTrigger={(id) => setOpen((s) => toggle(s, id, true))} />}
         </div>
       </div>
       {menu?.kind === 'new' && (

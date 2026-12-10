@@ -15327,6 +15327,9 @@ async function runTriggersStep(win: BrowserWindow): Promise<string> {
     await js(`${viewRow}.querySelector('[data-trigger-row-toggle]').click()`);
     if (!(await waitInPage(win, `!!${triggersView}.querySelector('[data-trigger-card]')`, 3_000))) return 'a click on the row did not open its card';
     if (!(await waitInPage(win, `/^Last 30 days: .*1 open$/.test(${triggersView}.querySelector('[data-trigger-card] [data-trigger-outcome]')?.innerText ?? '')`, 5_000))) return `the view's card said "${await outcomeText(`${triggersView}.querySelector('[data-trigger-card]')`)}" for a session that is still open`;
+    // Recent activity under the list: the started event, with its trigger's name.
+    const feedRow = `[...${triggersView}.querySelectorAll('[data-triggers-activity] [data-triggers-activity-row][data-trigger-event-status="started"]')].find((r) => r.innerText.includes('#2 Smoke issue two'))`;
+    if (!(await waitInPage(win, `!!${feedRow} && /^.+: Issue 2, Smoke issue two, /.test(${feedRow}.getAttribute('aria-label') ?? '') && !!${feedRow}.querySelector('[data-triggers-activity-trigger]')?.innerText`, 3_000))) return 'Recent activity did not list the started event with its trigger';
     await shot(win, 'triggers-view.png');
     sendToWindow(win, IpcChannel.mainRequested, { kind: 'project', root: folder, tab: 'triggers' } satisfies MainWindowRequest);
     if (!(await waitInPage(win, `${expandRows} && !!${card}`, 5_000))) return 'the Triggers tab did not come back with the trigger';
@@ -15338,7 +15341,7 @@ async function runTriggersStep(win: BrowserWindow): Promise<string> {
     clock(6 * 60_000);
     await new Promise((resolve) => setTimeout(resolve, 2_000));
     if (starts().length !== startsBefore + 1) return 'a paused trigger started a session';
-    return 'ok: Start when… opened the editor (its summary, five sections with GitHub folded and Limits open in the folder, a radio group of sources, field chips, spinbuttons; With a label hid Assigned to, Change opened GitHub for state labels), the first check started nothing, a new labelled issue started "#2 Smoke issue two" with the filled prompt and switchboard: working in one edit, its card left it out while it had no session and counted it as open once it had a host, the Triggers view from the rail listed it as a row in its project\'s group (summary, switches, status, its card on a click), paused it started nothing';
+    return 'ok: Start when… opened the editor (its summary, five sections with GitHub folded and Limits open in the folder, a radio group of sources, field chips, spinbuttons; With a label hid Assigned to, Change opened GitHub for state labels), the first check started nothing, a new labelled issue started "#2 Smoke issue two" with the filled prompt and switchboard: working in one edit, its card left it out while it had no session and counted it as open once it had a host, the Triggers view from the rail listed it as a row in its project\'s group (summary, switches, status, its card on a click) and in Recent activity, paused it started nothing';
   } finally {
     if (triggeredHost) engine.send({ type: 'smokeQueueHost', sessionId: triggeredHost, cwd: folder, state: 'closed' });
     // The trigger and the project go again, and the fake's repository with them.
