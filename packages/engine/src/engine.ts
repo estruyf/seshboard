@@ -237,6 +237,7 @@ import { BrowserBookmarks } from './browser/bookmarks.ts';
 import { BrowserProfileError, BrowserProfiles } from './browser/profiles.ts';
 import { PinnedTabs } from './browser/pinnedTabs.ts';
 import { BrowserBridge } from './browser/browserBridge.ts';
+import { SimulatorService, type SimulatorServiceDeps } from './simulator/simulators.ts';
 import { RoutedHostManager } from './providers/routedHosts.ts';
 import { ProviderSources } from './providers/providerSources.ts';
 import { openCacheDatabase } from './db/database.ts';
@@ -317,6 +318,11 @@ export interface EngineOptions {
    * app's windows, so main answers each call. Without it sessions don't get the browser tools.
    */
   browser?: (request: BrowserToolRequest) => Promise<BrowserToolResult>;
+  /**
+   * The Simulator panel's commands and SimDeck (docs/simulator.md): tests and the demo smoke pass a fake `simctl`,
+   * `adb` and SimDeck, so nothing boots a real simulator or downloads anything. Never set in normal use.
+   */
+  simulator?: Pick<SimulatorServiceDeps, 'system' | 'simdeck' | 'download' | 'platform' | 'arch' | 'home'>;
   /** Where the built-in profile's sessions are read from. Defaults to the Claude Agent SDK (tests pass a fake). */
   sessionSource?: SessionSource;
   /** A fake Copilot SDK and `copilot` (tests, and the demo's `demoCopilot`). Defaults to the SDK and the user's own `copilot`. */
@@ -806,6 +812,17 @@ export function createEngine(options: EngineOptions): Engine {
   const browserVisits = new BrowserVisits(cache.db);
   const browserBookmarks = new BrowserBookmarks(cache.db);
   const browserProfiles = new BrowserProfiles(cache.db);
+  const simulators = new SimulatorService({
+    dataDir: options.dataDir,
+    platform: process.platform,
+    arch: process.arch,
+    home: homedir(),
+    env: async () => (await shell.ready).env,
+    log,
+    onChange: (list, screen) => broadcast('simulator.changed', { simulators: list, screen }),
+    onHelper: (helper) => broadcast('simulator.helper', { helper }),
+    ...options.simulator,
+  });
   const providerOptions: ProviderOptions = {
     env: process.env,
     home: homedir(),
@@ -5282,6 +5299,20 @@ export function createEngine(options: EngineOptions): Engine {
     'browser.bookmarks.save': ({ bookmark }) => (browserBookmarks.save(bookmark), {}),
     'browser.bookmarks.remove': ({ id }) => (browserBookmarks.remove(id), {}),
     'browser.profiles.list': () => ({ profiles: browserProfiles.list() }),
+    'simulator.list': async () => {
+      const [list, setup] = await Promise.all([simulators.list(), simulators.setup()]);
+      return { simulators: list, setup };
+    },
+    'simulator.boot': async ({ id }) => ({ simulator: await simulators.boot(id) }),
+    'simulator.shutdown': async ({ id }) => (await simulators.shutdown(id), {}),
+    'simulator.screenshot': ({ id }) => simulators.screenshot(id),
+    'simulator.tree': ({ id }) => simulators.tree(id),
+    'simulator.tap': async ({ id, at }) => (await simulators.tap(id, at), {}),
+    'simulator.swipe': async ({ id, from, to, durationMs }) => (await simulators.swipe(id, from, to, durationMs), {}),
+    'simulator.type': async ({ id, text }) => (await simulators.type(id, text), {}),
+    'simulator.press': async ({ id, button }) => (await simulators.press(id, button), {}),
+    'simulator.release': ({ id }) => (simulators.release(id), {}),
+    'simulator.helper.install': async () => ({ helper: await simulators.installHelper() }),
     'browser.profiles.create': ({ name, color, projectRoot }) => {
       const profile = browserProfileChange(() => browserProfiles.create({ name, color, projectRoot }));
       return { profile };
@@ -7091,6 +7122,8 @@ export function createEngine(options: EngineOptions): Engine {
       search.stop();
       gitStatus.stop();
       browserBridge.close();
+      // SimDeck stops with the engine; the simulators keep running, they are the person's.
+      void simulators.dispose();
       orchestratorBridge.close();
       clearInterval(companionLooks);
       void canvases.dispose();
