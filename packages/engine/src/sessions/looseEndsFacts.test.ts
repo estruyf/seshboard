@@ -6,7 +6,7 @@ import { git } from '../git/gitChanges.ts';
 import type { GhCommand } from '../git/pullRequest.ts';
 import { attributeLooseEnds, type BranchSession } from './looseEnds.ts';
 import { repoFacts } from './looseEndsFacts.ts';
-import { mergedMoves } from './mergedDone.ts';
+import { mergedMoves, runCandidate } from './mergedDone.ts';
 
 let dir: string;
 let repo: string;
@@ -98,6 +98,14 @@ describe('loose ends in a real repository', () => {
     const candidate = { id: 'work', branch: 'feat/squashed', listed: true, pinned: false, working: false, attention: false, openInApp: false, restoredAt: null, donePr: null, looseEnds: false };
     expect(mergedMoves(merged.facts!, [{ ...candidate, updatedAt: Date.parse('2026-11-01T09:00:00Z') }])).toEqual([{ sessionId: 'work', pr: 7 }]);
     expect(mergedMoves(merged.facts!, [{ ...candidate, updatedAt: Date.parse('2026-11-01T11:00:00Z') }])).toEqual([]);
+
+    // A run row started from New session: its step's branch merged, so the run row moves, not the step.
+    const step = { ...candidate, id: 'step', updatedAt: Date.parse('2026-11-01T09:00:00Z') };
+    const runRow = { id: 'run-1', goesOn: false, updatedAt: step.updatedAt, archivedAt: null, restoredAt: null };
+    const moves = (run: typeof runRow & { donePr?: number | null }) => mergedMoves(merged.facts!, [step, runCandidate(run, [step], false, Date.parse('2026-11-02T00:00:00Z'), 30)], (id) => (id === 'step' ? 'run-1' : id));
+    expect(moves(runRow)).toEqual([{ sessionId: 'run-1', pr: 7 }]);
+    expect(moves({ ...runRow, donePr: 7 })).toEqual([]);
+    expect(moves({ ...runRow, goesOn: true })).toEqual([]);
   });
 
   it('reads failing checks of open pull requests from the rollup, and says unknown when gh is offline', async () => {

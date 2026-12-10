@@ -1471,4 +1471,10 @@ export const migrations: readonly string[] = [
   ALTER TABLE session_flags ADD COLUMN merged_at INTEGER;
   UPDATE session_flags SET merged_at = archived_at WHERE done_pr IS NOT NULL AND archived_at IS NOT NULL;
   `,
+  // v101: a run row started from New session goes to Done when its pull request merges, once, like a session
+  // (`session_flags.done_pr` and `merged_at` v100): the merge handled, and the `archived_at` the merge set.
+  `
+  ALTER TABLE pipeline_runs ADD COLUMN done_pr INTEGER;
+  ALTER TABLE pipeline_runs ADD COLUMN merged_at INTEGER;
+  `,
 ];

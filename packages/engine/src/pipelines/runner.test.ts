@@ -286,6 +286,25 @@ describe('PipelineRunner', () => {
     expect(w.archived.size).toBe(0);
   });
 
+  it('moves a run row to Done for its merged pull request: once, and "Merged" shows only while it stays there', async () => {
+    const w = world();
+    const { run } = await w.runner.start({ pipelineId: executeValidate, task: 'Add dark mode', projectRoot: ROOT });
+    const execute = w.last();
+    await w.runner.stop(run.id);
+    w.runner.archive(run.id, true, 12);
+    expect(w.runner.state(run.id)!.run).toMatchObject({ donePr: 12, mergedPr: 12 });
+    expect(w.archived.has(execute.id)).toBe(true);
+    // Done again (a trigger, say) keeps the merge's moment.
+    w.runner.archive(run.id, true);
+    expect(w.runner.state(run.id)!.run).toMatchObject({ mergedPr: 12 });
+    // Reopened: the merge stays handled (donePr), the label goes.
+    w.runner.archive(run.id, false);
+    expect(w.runner.state(run.id)!.run).toMatchObject({ donePr: 12, mergedPr: null, archivedAt: null });
+    // Marked done by hand afterwards: not "Merged #12".
+    w.runner.archive(run.id, true);
+    expect(w.runner.state(run.id)!.run).toMatchObject({ donePr: 12, mergedPr: null });
+  });
+
   it('archives a run row itself, with its sub-sessions', async () => {
     const w = world();
     const { run } = await w.runner.start({ pipelineId: executeValidate, task: 'Add dark mode', projectRoot: ROOT });
