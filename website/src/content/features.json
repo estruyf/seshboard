@@ -3092,6 +3092,11 @@
       "page": "usage"
     },
     {
+      "id": "feature:fit-with-ai-usage",
+      "name": "Fit with AI in Usage",
+      "page": "usage"
+    },
+    {
       "id": "feature:auto-update-checks",
       "name": "Check for updates automatically",
       "page": "settings/updates"
@@ -6149,6 +6154,11 @@
     {
       "id": "feature:companion-job-reply",
       "name": "Reply about a job from a companion's overview: Reply on a job's card or echo (on hover, or R on the focused card; a tap on the phone) puts \"Reply about <job>\" with its lane square over the message box (× or Esc cancels); what you send goes to the companion tagged with the job, once, and shows in its thread and in the overview with the job's tag, with no echo for your own words",
+      "page": "sessions/orchestrator"
+    },
+    {
+      "id": "feature:companion-job-questions",
+      "name": "Answer a job's question from its companion: a question, permission or plan from a session a companion started shows as a card at the foot of the job's thread (the session's own answers, field and keys), folding to one line once answered; the job's card in the overview says what it asks with Answer, or Allow and Not now for a simple permission; Needs you in the panel, Waiting for you in the Activity, a Since you looked chip and the companion's \"needs you\" line in the sidebar open the thread at the question; a job on another computer is answered there, or says why not with Open the session",
       "page": "sessions/orchestrator"
     },
     {

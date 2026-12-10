@@ -34,6 +34,7 @@ export { workersLine, WORKER_GROUPS, type WorkerState } from './orchestrator.ts'
 export { parseBriefs, withoutBriefs, type Brief } from './sessionLinks.ts';
 export { agentMessageSender, approvalNote, parseAgentMessage, type AgentMessageApproval, type AgentMessageView } from './agentMessage.ts';
 export { parseCompanionReply, replyExcerpt, writeCompanionReply, type CompanionReply, type ReplyJob, type ReplyTarget } from './companionReply.ts';
+export { matchQueuedStarts, queuedStartTitle, type QueuedCandidate } from './companionQueuedStart.ts';
 export { companionNameError, MAX_COMPANION_NAME } from './companions.ts';
 export { AVATAR_STATE_WORDS, avatarState, facePaint, faceSvg, faceSvgContent, isCompanionBody, isCompanionColor, COMPANION_COLORS, JOB_LANES, laneColor, type AvatarState, type AvatarSize, type CompanionAppearance, type CompanionBody, type CompanionColor } from './companionFaces.ts';
 export { readIndex } from './companionNotes.ts';
@@ -50,3 +51,4 @@ export { PROVIDER_NAMES, PROVIDER_SHORT_NAMES, agentName, midSentence, notWithYe
 export * from './triggerOrigin.ts';
 export * from './skimMarks.ts';
 export * from './sessionFileLinks.ts';
+export { SESSION_NOTE_MAX } from './sessionNote.ts';
