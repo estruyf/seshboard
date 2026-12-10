@@ -48,6 +48,7 @@ describe('mergedMoves', () => {
     const owner = (id: string) => (id === 'step' ? 'run-1' : id);
     const moves = (over: Partial<RunToMove>, step: Partial<MergeCandidate> = {}, loose = false) => mergedMoves(repo(), [s('step', step), runCandidate({ ...base, ...over }, [s('step', step)], loose, NOW, 30)], owner);
     expect(moves({ goesOn: true })).toEqual([]);
+    expect(moves({}, { pinned: true })).toEqual([]);
     expect(moves({}, { working: true })).toEqual([]);
     expect(moves({}, { attention: true })).toEqual([]);
     expect(moves({}, { openInApp: true })).toEqual([]);

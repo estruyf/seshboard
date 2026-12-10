@@ -160,6 +160,7 @@ function world(options: { hold?: () => StepHold | null; actions?: StepActionResu
     runner,
     runs,
     started,
+    sessions,
     images,
     notices,
     titles,
@@ -303,6 +304,22 @@ describe('PipelineRunner', () => {
     // Marked done by hand afterwards: not "Merged #12".
     w.runner.archive(run.id, true);
     expect(w.runner.state(run.id)!.run).toMatchObject({ donePr: 12, mergedPr: null });
+  });
+
+  it('Done by hand takes a new moment when a step had activity after the merge moved the run row', async () => {
+    const w = world();
+    const { run } = await w.runner.start({ pipelineId: executeValidate, task: 'Add dark mode', projectRoot: ROOT });
+    const execute = w.last();
+    await w.runner.stop(run.id);
+    w.runner.archive(run.id, true, 12);
+    const merged = w.state(run.id).run.archivedAt!;
+    // A step writes after the merge: the row is back in the list, and Done by hand must take hold.
+    await new Promise((done) => setTimeout(done, 5));
+    w.sessions.get(execute.id)!.updatedAt = merged + 1;
+    w.runner.archive(run.id, true);
+    const after = w.state(run.id).run;
+    expect(after.archivedAt!).toBeGreaterThanOrEqual(merged + 1);
+    expect(after.mergedPr).toBeNull();
   });
 
   it('archives a run row itself, with its sub-sessions', async () => {

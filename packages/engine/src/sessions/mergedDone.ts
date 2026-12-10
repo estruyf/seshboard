@@ -42,16 +42,17 @@ export interface RunToMove {
 
 /**
  * The run row as a candidate. Its step sessions (`steps`) say whether anything of it works, waits for you or is open
- * in Seshboard, and carry its newest activity. Never pinned; it has no branch of its own, its steps' branches lead to it.
+ * in Seshboard, and carry its newest activity. Pinned when a step is (a pinned session never moves on a merge); it has no branch of its own, its steps' branches lead to it.
  */
 export function runCandidate(run: RunToMove, steps: readonly MergeCandidate[], looseEnds: boolean, now: number, archiveAfterDays: number): MergeCandidate {
-  const any = (key: 'working' | 'attention' | 'openInApp') => steps.some((s) => s[key]);
+  const any = (key: 'pinned' | 'working' | 'attention' | 'openInApp') => steps.some((s) => s[key]);
   const updatedAt = Math.max(run.updatedAt, ...steps.map((s) => s.updatedAt));
   const working = run.goesOn || any('working');
   const attention = any('attention');
   const openInApp = any('openInApp');
-  const listed = listedInMainList({ attention, working, pinned: false, archivedAt: run.archivedAt, restoredAt: run.restoredAt, unread: false, updatedAt, openInApp, keep: looseEnds }, now, archiveAfterDays);
-  return { id: run.id, branch: null, updatedAt, listed, pinned: false, working, attention, openInApp, restoredAt: run.restoredAt, donePr: run.donePr ?? null, looseEnds };
+  const pinned = any('pinned');
+  const listed = listedInMainList({ attention, working, pinned, archivedAt: run.archivedAt, restoredAt: run.restoredAt, unread: false, updatedAt, openInApp, keep: looseEnds }, now, archiveAfterDays);
+  return { id: run.id, branch: null, updatedAt, listed, pinned, working, attention, openInApp, restoredAt: run.restoredAt, donePr: run.donePr ?? null, looseEnds };
 }
 
 export interface MergedMove {
