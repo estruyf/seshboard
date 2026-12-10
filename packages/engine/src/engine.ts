@@ -747,8 +747,8 @@ export function createEngine(options: EngineOptions): Engine {
       const { sessionId, asks } = payload as { sessionId: string; asks: CompanionAsk[] };
       remote?.companionAsksChanged(sessionId, asks);
     }
-    // Pipeline runs are part of a phone's list, and what they say is a push.
-    if (name === 'runs.changed' || name === 'runs.removed') remote?.sessionsChanged();
+    // Pipeline runs (and each session's loose ends) are part of a phone's list; what runs say is a push.
+    if (name === 'runs.changed' || name === 'runs.removed' || name === 'sessions.looseEnds') remote?.sessionsChanged();
     // So are the orchestrators: a start, a queued one and a pull request change the overview there.
     if (name === 'orchestrator.changed' || name === 'companions.changed') remote?.sessionsChanged();
     if (name === 'runs.notice') remote?.runNotice((payload as { notice: PipelineNotice }).notice);
@@ -4276,6 +4276,7 @@ export function createEngine(options: EngineOptions): Engine {
       ...(options.remote.runAppUpdate ? { runAppUpdate: options.remote.runAppUpdate } : {}),
       sources: () => ({ summaries: sessions.snapshot().sessions, live: liveList(), ...hosts.list(), kept: keptSessions() }),
       triggerSessions: () => triggers.sessions(),
+      looseEnds: () => looseEnds?.all() ?? new Map(),
       // The phone's triggers and switches (`automation.*`): the engine's own requests, so their rules hold. Turning on sends
       // no `onResume` and no `run`: Triggers settings decide, and each schedule follows its own Missed setting.
       automation: {

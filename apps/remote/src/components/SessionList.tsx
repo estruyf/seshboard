@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
-import { CalendarClock, ChevronRight, House, ListTree, MoreHorizontal, Plus, Search, X } from 'lucide-react';
+import { CalendarClock, ChevronRight, CircleDashed, House, ListTree, MoreHorizontal, NotebookPen, Plus, Search, X } from 'lucide-react';
 import { REMOTE_FEATURE_MARK_UNREAD, REMOTE_FEATURE_PIPELINES } from '@seshboard/protocol/remote-client';
 import type { ConnectionState } from '../lib/connection.ts';
 import type { ListedPrompt, ListedRun, ListedSession, ListedSessions } from '../lib/everywhere.ts';
@@ -11,6 +11,7 @@ import { SLOP } from '../lib/gesture.ts';
 import { useReducedMotion } from '../lib/media.ts';
 import { age, GROUP_LABEL, groupSessions, shortHeadline, type SessionGroup } from '../lib/groups.ts';
 import { PROFILE_DOT } from '../lib/options.ts';
+import { looseEndsLabel, noteLine } from '../lib/rowNote.ts';
 import type { SwipeAction } from '../lib/swipe.ts';
 import type { Client } from './Connected.tsx';
 import { ConnectionLine } from './ConnectionStatus.tsx';
@@ -676,6 +677,8 @@ function SessionRow({
   const press = useLongPress(onMenu);
   const profile = session.profile;
   const needsYou = detail?.startsWith('Needs you');
+  const note = noteLine(session.note);
+  const left = looseEndsLabel(session.looseEnds);
   return (
     <div className="group relative">
       <button
@@ -695,6 +698,7 @@ function SessionRow({
             {session.runRow && <ListTree className="size-3.5 shrink-0 text-pipeline" aria-label="Pipeline run" role="img" />}
             <span className="truncate">{session.title}</span>
             <TriggerBolt value={session.trigger} />
+            {left && <CircleDashed className="size-3 shrink-0 text-muted" aria-label={`Left behind: ${left}`} role="img" data-remote-row-loose-ends />}
           </span>
           <span className="flex min-w-0 items-center gap-1.5 text-meta text-muted">
             {computer && <ComputerTag name={computer} />}
@@ -710,6 +714,12 @@ function SessionRow({
               </span>
             )}
           </span>
+          {note && (
+            <span className="flex min-w-0 items-center gap-1 text-meta text-muted" data-remote-row-note>
+              <NotebookPen className="size-3 shrink-0" aria-label="Note" role="img" />
+              <span className="truncate">{note}</span>
+            </span>
+          )}
         </span>
         <span className={`self-start pt-0.5 text-meta tabular-nums ${session.status === 'needs-you' ? 'text-warn' : session.unread ? 'text-unread' : 'text-faint'}`}>{age(session.updatedAt, now)}</span>
       </button>
