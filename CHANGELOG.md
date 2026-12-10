@@ -124,6 +124,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **Copying a reply with a quote gives the quoted text.** Copy as Markdown, Copy as rich text, Copy last reply and a selected quote now paste the text without the `>` markers or the quote around it, with its paragraphs, lists, bold and code intact. Handy for a draft Claude writes in a quote.
 - **A pipeline's Push with nothing to push no longer fails.** When a run's worktree has nothing to commit or push, for example because the agent did the work in another clone, Push now ends as done with "Nothing to push." and the run finishes. It no longer waits for you or keeps a trigger's issue on needs input.
 - **Push works in a repository with a branch-name ruleset.** If the remote's rules refuse a run's `worktree-…` branch, Push renames it to a conventional name, such as `feat/curious-climbing-maple` (the type comes from the first commit, else `chore/`), and pushes again. Repositories that accept the branch push it as before.
 - **Words with a space find their command.** Typing "new session" in the command palette puts New session… first again, above Go to the next waiting session.
