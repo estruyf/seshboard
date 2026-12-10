@@ -121,6 +121,28 @@ describe('loose ends in a real repository', () => {
     const found = await repoFacts(repo, { env: env(), gh });
     expect(Object.fromEntries(attributeLooseEnds(found.facts!, sessions))).toEqual({ ci: [{ kind: 'checks-failing', pr: 9, failed: 2 }] });
 
+    // Cancelled (a newer push replaced the run), skipped, neutral and stale checks are no failure.
+    prs = [
+      {
+        number: 9,
+        state: 'OPEN',
+        headRefName: 'feat/ci',
+        url: 'https://github.com/acme/app/pull/9',
+        statusCheckRollup: [
+          { __typename: 'CheckRun', status: 'COMPLETED', conclusion: 'CANCELLED' },
+          { __typename: 'CheckRun', status: 'COMPLETED', conclusion: 'SKIPPED' },
+          { __typename: 'CheckRun', status: 'COMPLETED', conclusion: 'NEUTRAL' },
+          { __typename: 'CheckRun', status: 'COMPLETED', conclusion: 'STALE' },
+          { __typename: 'CheckRun', status: 'COMPLETED', conclusion: 'TIMED_OUT' },
+        ],
+      },
+    ];
+    const mixed = await repoFacts(repo, { env: env(), gh });
+    expect(Object.fromEntries(attributeLooseEnds(mixed.facts!, sessions))).toEqual({ ci: [{ kind: 'checks-failing', pr: 9, failed: 1 }] });
+    (prs[0] as { statusCheckRollup: unknown[] }).statusCheckRollup.pop();
+    const calm = await repoFacts(repo, { env: env(), gh });
+    expect(Object.fromEntries(attributeLooseEnds(calm.facts!, sessions))).toEqual({});
+
     mode = 'offline';
     const offline = await repoFacts(repo, { env: env(), gh });
     expect(offline.github).toBe(false);

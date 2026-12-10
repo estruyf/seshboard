@@ -129,6 +129,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **Cancelled checks are no longer failing checks.** A check run cancelled by a newer push, and skipped or neutral ones, no longer give a session the failing checks loose end. A pull request whose checks were all cancelled or skipped shows no check result on the Git button, and no "checks passed" notification.
 - **A session goes on after its folder is removed.** When an agent removes the worktree its session runs in, the session moves to the repository's main checkout (or the nearest folder that is still there) and says so: "Folder … was removed, now running in …". Claude Code starts again there once its turn is over, and the run buttons and the terminal use the new folder. Before, every command and run button failed with "Folder not found" until you made the folder again. An agent can also move its session first with the new `switch_folder` tool.
 - **Renamed GitHub repositories match on other computers.** A project whose checkout still points at its repository's old name on GitHub is now found on another computer, so start_session and session links work there again. Before, the other computer said it didn't have the project.
 - **Copying a reply with a quote gives the quoted text.** Copy as Markdown, Copy as rich text, Copy last reply and a selected quote now paste the text without the `>` markers or the quote around it, with its paragraphs, lists, bold and code intact. Handy for a draft Claude writes in a quote.

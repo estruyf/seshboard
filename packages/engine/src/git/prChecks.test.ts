@@ -52,6 +52,9 @@ describe('reading checks', () => {
     expect(summarize([check('a', 'pass'), check('b', 'pending'), check('c', 'fail')])).toBe('fail');
     expect(summarize([check('a', 'pass'), check('b', 'pending')])).toBe('pending');
     expect(summarize([check('a', 'pass'), check('b', 'skipping'), check('c', 'cancel')])).toBe('pass');
+    // A run cancelled by a newer push, or skipped: nothing failed and nothing passed.
+    expect(summarize([check('a', 'cancel'), check('b', 'skipping')])).toBe('none');
+    expect(summarize([check('a', 'cancel'), check('b', 'pending')])).toBe('pending');
   });
 
   it("reads the list whatever gh's exit code (8 while pending, 1 when one failed)", () => {

@@ -46,12 +46,12 @@ function bucketOfState(state: string): CheckBucket {
   return 'pending';
 }
 
-/** One failed check is enough to say failed (you can start on it while the rest run); then running; then passed. */
+/** One failed check is enough to say failed (you can start on it while the rest run); then running; then passed. Cancelled or skipped checks alone are no result. */
 export function summarize(checks: readonly PrCheck[]): ChecksSummary {
   if (checks.length === 0) return 'none';
   if (checks.some((c) => c.bucket === 'fail')) return 'fail';
   if (checks.some((c) => c.bucket === 'pending')) return 'pending';
-  return 'pass';
+  return checks.some((c) => c.bucket === 'pass') ? 'pass' : 'none';
 }
 
 /** No check is still running. */
@@ -276,7 +276,7 @@ export class ChecksWatcher {
     this.options.emit(checks);
     const running = checks.checks.some((c) => c.bucket === 'pending');
     if (running && !watch.running) watch.since = this.now();
-    if (!running && watch.running && allDone(checks.checks) && watch.sessionId && !checks.error) {
+    if (!running && watch.running && allDone(checks.checks) && checks.summary !== 'none' && watch.sessionId && !checks.error) {
       const failed = checks.checks.filter((c) => c.bucket === 'fail').length;
       this.options.finished({ sessionId: watch.sessionId, path: checks.path, branch: checks.branch, pr: checks.pr, outcome: failed ? 'fail' : 'pass', failed, total: checks.checks.length });
     }
