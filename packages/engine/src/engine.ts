@@ -527,7 +527,7 @@ export interface Engine {
    * a turn, `idle` ends it with `outcome`, `closed` takes it away. `needs-you` holds a made-up permission prompt, which
    * goes when the session moves on, or when Allow or Deny answers it (the menu bar's Allow).
    */
-  smokeQueueHost(host: { sessionId: string; cwd: string; state: 'running' | 'needs-you' | 'idle' | 'closed'; outcome?: 'clean' | 'error' | 'stopped'; compacting?: boolean; apiRetry?: ApiRetry | null; fast?: { blocked: string | null; on?: boolean }; suggestion?: string | null }): void;
+  smokeQueueHost(host: { sessionId: string; cwd: string; state: 'running' | 'needs-you' | 'idle' | 'closed'; outcome?: 'clean' | 'error' | 'stopped'; compacting?: boolean; apiRetry?: ApiRetry | null; fast?: { blocked: string | null; on?: boolean }; suggestion?: string | null; /** With needs-you: it asks this question (AskUserQuestion, Yes or No) instead of a command. */ question?: string }): void;
   /**
    * With `stubQueueStarts` only: made-up waits and check-ins for Activity › Waiting (the smoke test's), or null to take
    * exactly those away again. Real ones are left alone.
@@ -2822,6 +2822,8 @@ export function createEngine(options: EngineOptions): Engine {
   const smokeHosts = new Map<string, HostInfo>();
   /** The stand-ins holding a made-up permission prompt (`needs-you`). */
   const smokePermissions = new Set<string>();
+  /** The stand-ins that ask a question rather than a command (`smokeQueueHost`'s `question`), by session id. */
+  const smokeQuestions = new Map<string, string>();
   /** Main sends the focus limit (`setQueueFocus`): an item that starts by itself waits for a free slot instead of asking. */
   let queueFocus: { limit: number | null; countExternal: boolean } = { limit: null, countExternal: false };
   /**
@@ -2957,8 +2959,9 @@ export function createEngine(options: EngineOptions): Engine {
    * A stand-in session this app "runs" (`stubQueueStarts` only): the smoke test drives one through a turn, and the
    * screenshots' demo shows a session queued items start after (`DemoUsage.queueHosts`).
    */
-  const standInHost: Engine['smokeQueueHost'] = ({ sessionId, cwd, state, outcome, compacting, apiRetry, fast, suggestion }) => {
+  const standInHost: Engine['smokeQueueHost'] = ({ sessionId, cwd, state, outcome, compacting, apiRetry, fast, suggestion, question }) => {
     if (!options.stubQueueStarts) return;
+    if (state === 'needs-you' && question && !smokePermissions.has(sessionId)) smokeQuestions.set(sessionId, question);
     const before = smokeHosts.get(sessionId);
     const info: HostInfo = {
       ...(before ?? {
@@ -3003,6 +3006,7 @@ export function createEngine(options: EngineOptions): Engine {
       smokePermissions.add(sessionId);
       broadcast('session.permission', smokePermission(sessionId));
     } else if (state !== 'needs-you' && smokePermissions.delete(sessionId)) {
+      smokeQuestions.delete(sessionId);
       broadcast('session.permissionResolved', { requestId, sessionId });
     }
     autoStarter?.onHost(info);
@@ -3012,6 +3016,23 @@ export function createEngine(options: EngineOptions): Engine {
   const smokeOutsideFolder = join(options.seshboardHome ?? join(options.dataDir, 'seshboard-home'), 'smoke-shared');
   const smokePermission = (sessionId: string): PermissionRequest => {
     const companion = companions.ofSession(sessionId) !== null;
+    const question = smokeQuestions.get(sessionId);
+    if (question !== undefined) {
+      return {
+        requestId: `smoke-permission-${sessionId}`,
+        sessionId,
+        toolName: 'AskUserQuestion',
+        toolUseId: null,
+        input: { questions: [{ question, header: 'Question', multiSelect: false, options: [{ label: 'Yes', description: '' }, { label: 'No', description: '' }] }] },
+        title: null,
+        description: null,
+        decisionReason: null,
+        blockedPath: null,
+        alwaysLabel: null,
+        agentId: null,
+        createdAt: Date.now(),
+      };
+    }
     return {
       requestId: `smoke-permission-${sessionId}`,
       sessionId,

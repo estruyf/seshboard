@@ -25,7 +25,7 @@ export interface CompanionsSmoke {
   /** Ends a stand-in's turn with a reply, as its agent would (the engine's `smokePipelineTurn`). */
   endTurn(sessionId: string, reply: string): Promise<void>;
   /** A stand-in session's state (the engine's `smokeQueueHost`). */
-  host(sessionId: string, cwd: string, state: 'running' | 'needs-you' | 'idle' | 'closed'): void;
+  host(sessionId: string, cwd: string, state: 'running' | 'needs-you' | 'idle' | 'closed', question?: string): void;
   /** The session the next steps work in, opened again at the end. */
   home(): Promise<void>;
   /** Sets preferences (the companions card in the sidebar, Do not disturb). */
@@ -749,17 +749,19 @@ async function runCompanionAttention(win: BrowserWindow, deps: CompanionsSmoke, 
     if (!(await waitInPage(win, `${workerRow}?.dataset.attention === 'review'`, 3_000))) return 'Mark as unread did not put the job back in Waiting for you';
     if (!(await js(win, `${row}.innerText.includes('New reply') && !!${row}.querySelector('[data-companion-unread-dot]')`))) return `the companion’s row does not say New reply (${String(await js(win, `${row}.innerText`))})`;
     await deps.shotBoth('companion-new-reply');
-    // The session asks a question (seeded in the window): the companion's row names it.
-    await js(win, `window.__smoke.summaries.ask(${JSON.stringify(workerId)}, 'Widen the dialogs too?')`);
+    // The session asks a question (the engine's stand-in, so an answer reaches it as a real one would): the
+    // companion's row names it.
+    deps.host(workerId, ids.projectPath, 'needs-you', 'Widen the dialogs too?');
     const needs = `document.querySelector('[data-sidebar-companions] [data-companion-needs="${workerId}"]')`;
     if (!(await waitInPage(win, `!!${needs}`, 8_000))) return 'the companion’s row does not name its session that needs you';
     if (!(await js(win, `${needs}.innerText.endsWith('needs you')`))) return `its line reads ${JSON.stringify(await js(win, `${needs}.innerText`))}`;
     await deps.shotBoth('companion-needs-you');
-    await js(win, `${needs}.click()`);
-    if (!(await waitInPage(win, `document.querySelector('[data-session-list] [data-session-id="${workerId}"]')?.getAttribute('aria-current') === 'true'`, 5_000))) return `the line did not open the session (open: ${String(await js(win, `[...document.querySelectorAll('[data-current-session]')].map((e) => e.dataset.currentSession).join(', ')`))})`;
-    await js(win, 'window.__smoke.summaries.clear()');
+    const answered = await answerFromThread(win, deps, { name, ownId, workerId, needs });
+    // Allowed, the stand-in works again: back to idle for the steps after.
+    deps.host(workerId, ids.projectPath, 'idle');
+    if (answered) return answered;
     if (!(await waitInPage(win, `!${needs}`, 5_000))) return 'the line stayed after the question went';
-    return `ok: the session ${name} started finished and waited in Waiting for you with ${name}’s face, Mark as read and unread worked on it, ${name}’s row said New reply, and named the session when it asked for something, which a click opened`;
+    return `ok: the session ${name} started finished and waited in Waiting for you with ${name}’s face, Mark as read and unread worked on it, ${name}’s row said New reply, and named the session when it asked for something; the line opened its thread at the question, focused, the job card said "Asks: …" with Answer and no To review buttons, which opened the thread at it again, Yes answered the session from there and the card folded to "Answered · hh:mm"`;
   } finally {
     await js(win, 'window.__smoke.summaries.clear()');
   }
@@ -797,6 +799,54 @@ async function runJobOrder(win: BrowserWindow, deps: CompanionsSmoke, ids: { pan
   } finally {
     for (const id of jobs) deps.host(id, ownFolder, 'idle');
   }
+}
+
+/**
+ * A job's question where the companion flags it: the sidebar's "needs you" line opens the companion's view with the
+ * job's thread, its question card at the foot and focused, not the session. Closed, the job's card in the overview
+ * says what it asks with Answer, which opens the thread at the card again. Yes and Send answer the session (the
+ * stand-in works again), and the card folds to one line. Null once all of it held, else what went wrong.
+ */
+async function answerFromThread(win: BrowserWindow, deps: CompanionsSmoke, ids: { name: string; ownId: string; workerId: string; needs: string }): Promise<string | null> {
+  const { ownId, workerId, needs } = ids;
+  const chat = `document.querySelector('[data-current-session="${ownId}"]')`;
+  const thread = `${chat}?.querySelector('[data-companion-thread="${workerId}"]')`;
+  const question = `${thread}?.querySelector('[data-job-question]')`;
+  await js(win, `${needs}.click()`);
+  if (!(await waitInPage(win, `!!${question} && ${question}.innerText.includes('Widen the dialogs too?')`, 8_000)))
+    return `the line did not open the job's thread at its question (open: ${String(await js(win, `[...document.querySelectorAll('[data-current-session]')].map((e) => e.dataset.currentSession).join(', ')`))}, thread: ${String(await js(win, `!!${thread}`))})`;
+  if (!(await waitInPage(win, `!!document.activeElement?.closest('[data-job-question]')`, 3_000))) return `the question card did not take focus (${String(await js(win, `document.activeElement?.outerHTML.slice(0, 120)`))})`;
+  await deps.shotBoth('companion-job-question');
+  // The session's own view keeps its card: the job's session is not what opened.
+  if (await js(win, `!!document.querySelector('[data-current-session="${workerId}"]')`)) return 'the line opened the session instead of the thread';
+  // The overview's job card: what it asks, and Answer back to the thread.
+  await js(win, `${thread}.querySelector('[data-companion-thread-close], [data-companion-thread-back]')?.click()`);
+  const card = `${chat}?.querySelector('[data-companion-job-card="${workerId}"]')`;
+  const wrap = `${chat}?.querySelector('[data-job-card-wrap="${workerId}"]')`;
+  if (!(await waitInPage(win, `!${thread} && ${card}?.querySelector('[data-job-card-line]')?.innerText === 'Asks: Widen the dialogs too?' && !!${wrap}?.querySelector('[data-job-card-answer-open]')`, 5_000)))
+    return `the job card does not say what it asks with Answer (${JSON.stringify(await js(win, `${card}?.querySelector('[data-job-card-line]')?.innerText ?? 'no card'`))})`;
+  // A job that asks you shows its answer, never To review's buttons as well.
+  if (await js(win, `!!${wrap}.querySelector('[data-job-review]')`)) return 'the job card shows To review’s buttons beside its Answer';
+  await js(win, `${card}.scrollIntoView({ block: 'center' })`);
+  await deps.shotBoth('companion-job-card-asks');
+  // In a narrow card (a 300px frame, with Reply shown over its top edge), nothing runs past its edge.
+  await js(win, `(() => { const w = ${wrap}; w.style.width = '300px'; w.querySelector('[data-job-reply-toolbar]')?.style.setProperty('opacity', '1'); })()`);
+  await settle(win);
+  const overflow = (await js(win, `(() => { const w = ${wrap}.getBoundingClientRect(); return [...${wrap}.querySelectorAll('button, [data-job-card-answer]')].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && (r.right > w.right + 1 || r.left < w.left - 1); }).map((el) => el.outerHTML.slice(0, 60)); })()`)) as string[];
+  await deps.shotBoth('companion-job-card-asks-narrow');
+  await js(win, `(() => { const w = ${wrap}; w.style.width = ''; w.querySelector('[data-job-reply-toolbar]')?.style.removeProperty('opacity'); })()`);
+  if (overflow.length) return `in a narrow card, these run past its edge: ${JSON.stringify(overflow)}`;
+  await js(win, `${wrap}.querySelector('[data-job-card-answer-open]').click()`);
+  if (!(await waitInPage(win, `!!${question} && !!document.activeElement?.closest('[data-job-question]')`, 5_000))) return 'Answer on the job card did not open its thread at the focused question';
+  // Answer from the thread: the session's own call, so the stand-in works again and its request goes everywhere.
+  await js(win, `${question}.querySelector('[data-question-option="Yes"]').click()`);
+  await waitInPage(win, `!${question} || !${question}.querySelector('button[type="submit"]')?.disabled`, 2_000);
+  await js(win, `${question}?.querySelector('button[type="submit"]')?.click()`);
+  if (!(await waitInPage(win, `!${question} && /^Answered · \\d\\d:\\d\\d$/.test(${thread}?.querySelector('[data-companion-question-answered]')?.innerText.trim() ?? '')`, 5_000)))
+    return `answering in the thread did not fold the card to one line (${JSON.stringify(await js(win, `${thread}?.querySelector('[data-job-question], [data-companion-question-answered]')?.innerText ?? 'none'`))})`;
+  if (!(await waitInPage(win, `!${chat}?.querySelector('[data-job-card-wrap="${workerId}"]')`, 5_000))) return 'the job card kept its Answer after the question was answered';
+  await js(win, `${thread}?.querySelector('[data-companion-thread-close], [data-companion-thread-back]')?.click()`);
+  return null;
 }
 
 /**

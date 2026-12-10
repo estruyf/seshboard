@@ -11,6 +11,14 @@ export interface CompanionThreadState {
   /** When each job's newest message came, as the chat's overview reads it, by the chat's session id (the panel's NEW). */
   lastAt: Readonly<Record<string, Readonly<Record<string, number>>>>;
   setLastAt(chatSessionId: string, lastAt: ReadonlyMap<string, number | null>): void;
+  /**
+   * The job whose question card takes focus when its thread shows, by the chat's session id: set by the clicks that
+   * open a thread at its question (Needs you, Waiting for you, a chip, the card's Answer), cleared once the card has it.
+   */
+  askFocus: Readonly<Record<string, string>>;
+  /** Opens a job's thread with its question card in view and focused. */
+  openAtQuestion(chatSessionId: string, job: string): void;
+  clearAskFocus(chatSessionId: string): void;
 }
 
 export const useCompanionThread = create<CompanionThreadState>()((set) => ({
@@ -30,6 +38,15 @@ export const useCompanionThread = create<CompanionThreadState>()((set) => ({
       for (const [job, at] of lastAt) if (at !== null) next[job] = at;
       if (JSON.stringify(s.lastAt[chatSessionId] ?? {}) === JSON.stringify(next)) return s;
       return { lastAt: { ...s.lastAt, [chatSessionId]: next } };
+    }),
+  askFocus: {},
+  openAtQuestion: (chatSessionId, job) => set((s) => ({ open: { ...s.open, [chatSessionId]: job }, askFocus: { ...s.askFocus, [chatSessionId]: job } })),
+  clearAskFocus: (chatSessionId) =>
+    set((s) => {
+      if (!(chatSessionId in s.askFocus)) return s;
+      const askFocus = { ...s.askFocus };
+      delete askFocus[chatSessionId];
+      return { askFocus };
     }),
 }));
 

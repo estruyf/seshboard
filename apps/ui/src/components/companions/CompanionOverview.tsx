@@ -14,6 +14,8 @@ export { threadBeside, THREAD_SIDE_BY_SIDE } from './companionChatLayout.ts';
 import { CHIP_DOT, type ChatJob } from './companionReplyState.ts';
 import { STATE_FILL, STATE_TEXT } from '../attention/AttentionLook.tsx';
 import type { FollowUpAction } from '../../state/jobReview.ts';
+import { answersOnCard, jobAskLine } from './jobAsk.ts';
+import { useAnswerJobAsk, useJobAsk } from './JobQuestionCard.tsx';
 
 /*
  * A companion's overview and a job's thread (#424, boards 14 and 15): each job as one card where it started, a one-line
@@ -32,6 +34,8 @@ export interface CompanionOverviewValue {
   open(job: string): void;
   /** Starts a reply about a job in the overview's message box (its card's Reply). */
   reply(job: string): void;
+  /** Opens a job's thread at what it asks you, its question card focused. */
+  openAtQuestion(job: string): void;
   /** The job whose thread is open, or null. */
   openJob: string | null;
   /** What a job does now, for a card without a report yet (its row's last line). */
@@ -118,13 +122,15 @@ export function JobCard({ row }: { row: JobCardRow }) {
     const timer = setTimeout(() => setGlow(false), 2_000);
     return () => clearTimeout(timer);
   }, [row.lastAt]);
+  // What its session asks you: its title on the line, and Answer (or Allow and Not now) at the card's foot.
+  const ask = useJobAsk(job ? row.job : null, job?.status === 'needs-you');
   if (row.queued !== undefined) return <QueuedCard title={row.queued} />;
   if (!overview || !job) return null;
-  const line = row.latest ?? overview.nowLine(row.job) ?? 'Started';
+  const line = ask ? jobAskLine(ask) : (row.latest ?? overview.nowLine(row.job) ?? 'Started');
   const open = overview.openJob === row.job;
   return (
-    // One frame for the card: the tint, the card's button, its Reply (on hover or focus, over the top edge) and, for a
-    // job to review, its buttons under it (a button can't hold buttons).
+    // One frame for the card: the tint, the card's button, its Reply (on hover or focus, over the top edge) and, at its
+    // foot, its answer while it asks you, else To review's buttons (a button can't hold buttons).
     <div
       style={laneVars(job.lane)}
       data-lane={job.lane}
@@ -132,6 +138,7 @@ export function JobCard({ row }: { row: JobCardRow }) {
       data-job-card-frame={row.job}
       data-companion-job-wrap={row.job}
       data-job-card-state={job.state}
+      data-job-card-wrap={ask ? row.job : undefined}
     >
       <Stripe />
       <button
@@ -154,7 +161,7 @@ export function JobCard({ row }: { row: JobCardRow }) {
           </span>
           <JobState job={job} />
         </span>
-        <span className="truncate text-ui text-muted" data-job-card-line>
+        <span className={`truncate text-ui ${ask ? 'text-warn' : 'text-muted'}`} data-job-card-line data-job-card-asks={ask ? ask.kind : undefined}>
           {line}
         </span>
         <span className="flex min-w-0 items-center gap-1.5 text-meta text-muted">
@@ -170,7 +177,12 @@ export function JobCard({ row }: { row: JobCardRow }) {
         </span>
       </button>
       <JobReplyButton job={row.job} title={job.title} onReply={overview.reply} />
-      {overview.review && <JobReviewBar job={job} actions={overview.review} className="-mt-1 pr-2 pb-2 pl-4" />}
+      {/* A job that asks you shows its answer, never To review's buttons as well. */}
+      {ask ? (
+        <JobCardAnswer job={row.job} ask={ask} onAnswer={() => overview.openAtQuestion(row.job)} />
+      ) : (
+        overview.review && <JobReviewBar job={job} actions={overview.review} className="-mt-1 pr-2 pb-2 pl-4" />
+      )}
     </div>
   );
 }
@@ -190,6 +202,39 @@ function QueuedCard({ title }: { title: string }) {
         </span>
       </span>
       <span className="truncate text-ui text-muted">It waits in the queue and starts by itself.</span>
+    </div>
+  );
+}
+
+/**
+ * The job card's answer, at its foot (beside the card's button, never in it): Allow and Not now for a plain
+ * permission, Answer for the rest, which opens the thread at its card. It wraps in a narrow card.
+ */
+function JobCardAnswer({ job, ask, onAnswer }: { job: string; ask: NonNullable<ReturnType<typeof useJobAsk>>; onAnswer(): void }) {
+  const answer = useAnswerJobAsk(job);
+  const [busy, setBusy] = useState(false);
+  const decide = async (allow: boolean) => {
+    if (busy) return;
+    setBusy(true);
+    // Taken, the card goes with the request; refused, the buttons come back.
+    if (!(await answer(ask, allow))) setBusy(false);
+  };
+  return (
+    <div className="-mt-1 flex min-w-0 flex-wrap items-center justify-end gap-1.5 pr-2 pb-2 pl-4" data-job-card-answer>
+      {answersOnCard(ask) ? (
+        <>
+          <Button size="sm" disabled={busy} onClick={() => void decide(false)} data-job-card-not-now>
+            Not now
+          </Button>
+          <Button size="sm" variant="primary" disabled={busy} aria-busy={busy || undefined} onClick={() => void decide(true)} data-job-card-allow>
+            Allow
+          </Button>
+        </>
+      ) : (
+        <Button size="sm" variant="primary" onClick={onAnswer} data-job-card-answer-open>
+          Answer
+        </Button>
+      )}
     </div>
   );
 }
@@ -321,6 +366,7 @@ export function ThreadPane({
   alsoPost,
   onAlsoPost,
   composer,
+  question,
   onOpenSession,
   onClose,
   children,
@@ -334,6 +380,8 @@ export function ThreadPane({
   onAlsoPost(on: boolean): void;
   /** Its message box: the chat's own composer, about this job, without the session's option chips. */
   composer: ReactNode;
+  /** What the job's session asks you (`JobQuestionCard`), above the message box; null when nothing. */
+  question?: ReactNode;
   onOpenSession(): void;
   onClose(): void;
   children: ReactNode;
@@ -351,6 +399,12 @@ export function ThreadPane({
       <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-2" data-companion-thread-body>
         {children}
       </div>
+      {question && (
+        // The foot of the thread, always in sight: a long plan scrolls in its own box.
+        <div className="-mb-1 max-h-[55%] shrink-0 overflow-y-auto px-3 pt-2 pb-1" data-companion-thread-question>
+          {question}
+        </div>
+      )}
       <div className="shrink-0 px-3 pt-1 pb-3" data-companion-thread-composer>
         {composer}
         <AlsoPost on={alsoPost} onChange={onAlsoPost} />
