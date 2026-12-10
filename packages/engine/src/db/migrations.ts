@@ -1477,4 +1477,9 @@ export const migrations: readonly string[] = [
   ALTER TABLE pipeline_runs ADD COLUMN done_pr INTEGER;
   ALTER TABLE pipeline_runs ADD COLUMN merged_at INTEGER;
   `,
+  // v102: when an event's start failed (`failed_at`), for the failed count of a trigger's cost and outcome over a window
+  // (#408). Null for events from before and for those that never failed. Kept with the rest of `trigger_events`.
+  `
+  ALTER TABLE trigger_events ADD COLUMN failed_at INTEGER;
+  `,
 ];

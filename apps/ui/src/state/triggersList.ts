@@ -1,4 +1,4 @@
-import { effectiveMaxAtOnce, PROVIDER_NAMES, quietUntil, triggerOrder, untilClock, type SessionProvider, type Trigger, type TriggerEvent } from '@seshboard/protocol/client';
+import { effectiveMaxAtOnce, PROVIDER_NAMES, quietUntil, triggerOrder, untilClock, type SessionProvider, type Trigger, type TriggerEvent, type TriggerOutcome } from '@seshboard/protocol/client';
 import { checkedLine, PRIORITIES, PRIORITY_NAME, priorityOf, priorityRank, waitReason } from './triggers.ts';
 import { heldBy, needsYouReason, pausedBySeshboard, runState, whyNotRunning, type SwitchState } from './triggerSwitches.ts';
 
@@ -437,4 +437,14 @@ export function cardNews(triggers: readonly Trigger[], events: readonly TriggerE
   const offAll = !state.global.on && triggers.length > 0;
   const offProjects = offAll ? [] : [...new Set(triggers.map((t) => t.projectRoot))].filter((root) => heldBy(state, root) !== null);
   return { needing, waiting, offAll, offProjects, count: needing.length + waiting.length + (offAll ? 1 : offProjects.length) };
+}
+
+/**
+ * A trigger's cost and outcome line (`triggers.outcome`): "Last 30 days: ≈$2.40 · 2 merged · 1 Done · 1 failed".
+ * `cost` is the formatted estimate, null while Show estimated cost is off. Outcomes that are 0 are left out.
+ */
+export function outcomeLine(o: TriggerOutcome, cost: string | null): string {
+  const parts = [o.merged && `${o.merged} merged`, o.done && `${o.done} Done`, o.open && `${o.open} open`, o.failed && `${o.failed} failed`].filter(Boolean);
+  if (!parts.length) return `Nothing started in the last ${o.days} days`;
+  return `Last ${o.days} days: ${[cost, ...parts].filter(Boolean).join(' · ')}`;
 }

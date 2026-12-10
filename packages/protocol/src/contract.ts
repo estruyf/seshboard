@@ -58,7 +58,7 @@ import { BackupSectionSchema, FolderMapping, ImportMode, ImportPreview } from '.
 import { SYNC_PASSPHRASE_MIN, SyncActivityEntry, SyncApplied, SyncBackendInput, SyncDevice, SyncGitCheck, SyncGroupSchema, SyncHistoryEntry, SyncPreview, SyncProject, SyncStatus, SyncUnlock, SyncWhatInfo } from './sync.ts';
 import { LaterDraft, LaterItem, QueueAuto, QueueStarted, QueueWaitFor } from './later.ts';
 import { Schedule, ScheduleRunEvent, ScheduleSave, ScheduleSession } from './scheduleSchema.ts';
-import { AutomationSwitch, Trigger, TriggerEvent, TriggerFitProfile, TriggerFitProposal, TriggerLookResult, TriggerNotice, TriggerRepoInfo, TriggerSave, OffUntil, TriggerSettings, TriggerSettingsChange, TriggersState, TriggerSwitchScope, TriggerVersion } from './triggerSchema.ts';
+import { AutomationSwitch, TRIGGER_OUTCOME_DAYS, Trigger, TriggerEvent, TriggerFitProfile, TriggerFitProposal, TriggerLookResult, TriggerNotice, TriggerOutcome, TriggerRepoInfo, TriggerSave, OffUntil, TriggerSettings, TriggerSettingsChange, TriggersState, TriggerSwitchScope, TriggerVersion } from './triggerSchema.ts';
 import { Pipeline, PipelineNotice, PipelineRunState, PipelineSave, PushPreview } from './pipelineSchema.ts';
 import { PROJECT_NAME_MAX } from './projectConstants.ts';
 import { MAX_WORKER_TITLE } from './orchestrator.ts';
@@ -1640,6 +1640,11 @@ export const contract = {
         expectedUpdatedAt: z.number().int().nonnegative().optional(),
       }),
       result: z.object({ trigger: Trigger }),
+    },
+    /** What a trigger's sessions and runs of the last `days` cost and what came of them (merged, Done, open, failed). */
+    'triggers.outcome': {
+      params: z.object({ id: z.string().min(1).max(100), days: z.number().int().min(1).max(365).default(TRIGGER_OUTCOME_DAYS) }),
+      result: z.object({ outcome: TriggerOutcome }),
     },
     /** A trigger's earlier versions, newest first (the last `TRIGGER_VERSIONS_KEPT`). */
     'triggers.history': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ versions: z.array(TriggerVersion) }) },

@@ -166,6 +166,7 @@ import { Scheduler, type RunHold } from './schedules/scheduler.ts';
 import { branchExists, readFitRepo, readRepoInfo } from './triggers/repoInfo.ts';
 import { FIT_SMALL_MODEL, FitError, fitTrigger, readProjectDocs } from './triggers/fitWithAi.ts';
 import { TriggerStore } from './triggers/triggerStore.ts';
+import { triggerOutcome } from './triggers/triggerOutcome.ts';
 import { AutomationSettingsStore } from './triggers/automationSettings.ts';
 import { TriggerWatcher } from './triggers/watcher.ts';
 import { DeletedTriggers, eventsForUndo, eventsFromUndo, lookAgainQueued, lookTargets, offUntilProblem, oncePerItem } from './triggers/engineGlue.ts';
@@ -6163,6 +6164,26 @@ export function createEngine(options: EngineOptions): Engine {
     'triggers.fitProfiles': () => ({ profiles: fitProfiles() }),
     'triggers.fit': ({ trigger, targetRoot, profileId, model }) => fitTriggerFor(trigger, targetRoot, profileId ?? null, model ?? null),
     'triggers.history': ({ id }) => ({ versions: triggers.history(id) }),
+    'triggers.outcome': ({ id, days }) => {
+      if (!triggers.get(id)) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
+      const since = scheduleNow() - days * 86_400_000;
+      const hostList = [...hosts.list().hosts, ...smokeHosts.values()];
+      const outcome = triggerOutcome(days, triggers.sessionsOf(id, since), triggers.failedSince(id, since), {
+        work: (linked) => {
+          // A pipeline run's id: its steps' sessions, Done with its row, failed when it stopped.
+          const run = runner?.state(linked);
+          if (run) return { sessionIds: run.steps.flatMap((step) => (step.sessionId ? [step.sessionId] : [])), done: run.run.archivedAt !== null, failed: run.run.status === 'stopped' };
+          const host = hostList.find((h) => h.sessionId === linked);
+          const session = sessions.get(linked);
+          // Neither running here nor on disk: deleted (or a run that was).
+          if (!host && !session) return null;
+          return { sessionIds: [linked], done: (session?.archivedAt ?? null) !== null, failed: host?.state === 'error' };
+        },
+        cost: (sessionId) => insights.sessionCost(sessionProfile(sessionId), sessionId),
+        prStates: (sessionId) => linkStore.prsOf(sessionId).map((pr) => pr.state),
+      });
+      return { outcome };
+    },
     'triggers.clearHistory': ({ id }) => {
       if (!triggers.get(id)) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
       triggers.clearHistory(id);

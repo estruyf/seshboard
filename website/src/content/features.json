@@ -5807,6 +5807,11 @@
       "page": "projects/triggers"
     },
     {
+      "id": "feature:trigger-cost-outcome",
+      "name": "Cost and outcome per trigger: a trigger's card says what the sessions and pipeline runs it started in the last 30 days cost at API prices, and how many merged a pull request, went to Done, are still open or failed",
+      "page": "projects/triggers"
+    },
+    {
       "id": "feature:trigger-guardrails",
       "name": "Trigger guardrails: never bypass permissions, pause after 5 failed checks, the first check marks what is there as seen",
       "page": "projects/triggers"

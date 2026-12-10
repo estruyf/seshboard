@@ -6,6 +6,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Added
 
+- **Cost and outcome per trigger.** Open a trigger in the Triggers view or a project's Triggers tab, and its card says what came of the last 30 days, such as "Last 30 days: ≈$4.20 · 2 merged · 1 Done · 1 failed". It counts the sessions and pipeline runs the trigger started: a merged pull request, Done, still open, or failed. The cost is what their tokens would cost at API prices, as in Usage, and shows while Show estimated cost is on.
 - **Notes and loose ends on your phone's session rows.** A session's note shows as a muted line under its row, and a small marker next to its title says it left something behind (files not committed, commits not pushed, a pull request with failing checks or one closed without merging). A computer on an older version sends neither, and its rows look as before.
 - **Fit with AI has its own row in Usage.** The tokens of Duplicate to… and Sync from… show as **Fit with AI** in the Tokens tab, with how many questions it asked, instead of under **Side questions**. Rows recorded before this update move to it as well.
 - **Agents see why a trigger isn't running.** The answer of `list_triggers` starts with the switches (all triggers, this project's, quiet hours, usage guard) and says for each trigger what holds it back now, if anything. Only you flip the switches.
