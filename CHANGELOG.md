@@ -129,6 +129,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **"Merged #123" only shows while the merge keeps the session in Done.** Reopen a session that a merge moved to Done and mark it done again yourself, and its row now says Done, not Merged. It still isn't moved to Done again for the same merge.
 - **A session goes on after its folder is removed.** When an agent removes the worktree its session runs in, the session moves to the repository's main checkout (or the nearest folder that is still there) and says so: "Folder … was removed, now running in …". Claude Code starts again there once its turn is over, and the run buttons and the terminal use the new folder. Before, every command and run button failed with "Folder not found" until you made the folder again. An agent can also move its session first with the new `switch_folder` tool.
 - **Renamed GitHub repositories match on other computers.** A project whose checkout still points at its repository's old name on GitHub is now found on another computer, so start_session and session links work there again. Before, the other computer said it didn't have the project.
 - **Copying a reply with a quote gives the quoted text.** Copy as Markdown, Copy as rich text, Copy last reply and a selected quote now paste the text without the `>` markers or the quote around it, with its paragraphs, lists, bold and code intact. Handy for a draft Claude writes in a quote.

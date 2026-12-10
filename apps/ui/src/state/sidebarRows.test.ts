@@ -165,7 +165,9 @@ describe('doneReason', () => {
   it('says why a session is in Done: marked done by you, or inactive for so many days', () => {
     expect(doneReason(row('listed'), NOW, DAYS)).toBeNull();
     expect(doneReason(row('done', { archivedAt: NOW - HOUR, updatedAt: NOW - 2 * HOUR }), NOW, DAYS)).toEqual({ kind: 'done' });
-    expect(doneReason(row('merged', { archivedAt: NOW - HOUR, updatedAt: NOW - 2 * HOUR, summary: { donePr: 123 } as SessionRowData['summary'] }), NOW, DAYS)).toEqual({ kind: 'merged', pr: 123 });
+    expect(doneReason(row('merged', { archivedAt: NOW - HOUR, updatedAt: NOW - 2 * HOUR, summary: { donePr: 123, mergedPr: 123 } as SessionRowData['summary'] }), NOW, DAYS)).toEqual({ kind: 'merged', pr: 123 });
+    // Reopened after the merge and marked done by hand: donePr stays (merge handled), the label is gone.
+    expect(doneReason(row('hand', { archivedAt: NOW - HOUR, updatedAt: NOW - 2 * HOUR, summary: { donePr: 123, mergedPr: null } as SessionRowData['summary'] }), NOW, DAYS)).toEqual({ kind: 'done' });
     expect(doneReason(row('quiet', { updatedAt: NOW - 5 * DAY - HOUR }), NOW, DAYS)).toEqual({ kind: 'inactive', days: 5 });
     // Marked done before its last activity, it came back; once that ages out it is inactive, not done by you.
     expect(doneReason(row('back', { archivedAt: NOW - 10 * DAY, updatedAt: NOW - 3 * DAY }), NOW, DAYS)).toEqual({ kind: 'inactive', days: 3 });
