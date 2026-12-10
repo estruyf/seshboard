@@ -52,6 +52,10 @@ describe('reading checks', () => {
     expect(summarize([check('a', 'pass'), check('b', 'pending'), check('c', 'fail')])).toBe('fail');
     expect(summarize([check('a', 'pass'), check('b', 'pending')])).toBe('pending');
     expect(summarize([check('a', 'pass'), check('b', 'skipping'), check('c', 'cancel')])).toBe('pass');
+    // A run cancelled by a newer push, or skipped: nothing failed and nothing passed.
+    expect(summarize([check('a', 'cancel'), check('b', 'skipping')])).toBe('none');
+    expect(summarize([check('a', 'skipping'), check('b', 'skipping')])).toBe('none');
+    expect(summarize([check('a', 'cancel'), check('b', 'pending')])).toBe('pending');
   });
 
   it("reads the list whatever gh's exit code (8 while pending, 1 when one failed)", () => {
@@ -188,6 +192,21 @@ describe('ChecksWatcher', () => {
     await vi.advanceTimersByTimeAsync(10 * FOREGROUND_POLL_MS);
     expect(reads).toHaveLength(3);
     watcher.close();
+  });
+
+  it('says nothing when running checks end all cancelled, and counts only passed and failed checks', async () => {
+    const cancelled = at('none', [check('test', 'cancel'), check('lint', 'cancel')]);
+    const first = setup([running, cancelled]);
+    await first.watcher.get('/repo', { sessionId: 's1' });
+    await vi.advanceTimersByTimeAsync(FOREGROUND_POLL_MS);
+    expect(first.finished).toEqual([]);
+    first.watcher.close();
+    const mixed = at('pass', [check('test', 'pass'), check('lint', 'cancel'), check('e2e', 'skipping')]);
+    const second = setup([running, mixed]);
+    await second.watcher.get('/repo', { sessionId: 's1' });
+    await vi.advanceTimersByTimeAsync(FOREGROUND_POLL_MS);
+    expect(second.finished).toMatchObject([{ outcome: 'pass', failed: 0, total: 1 }]);
+    second.watcher.close();
   });
 
   it('says nothing for checks that were done when first read', async () => {

@@ -4,7 +4,7 @@ import type { DisplayItem, RenderItem } from '../transcript/displayItems.ts';
 import { chatLayout, overviewRows, reportLine, threadBeside, threadBesideWidth, threadRoomOf, toolSummary, type OverviewRow } from './companionChatLayout.ts';
 import { threadMessage } from './companionReplyState.ts';
 import { parseCompanionReply } from '@seshboard/protocol/client';
-import { jobStarts, jobTags } from './companionJobs.ts';
+import { jobStarts, jobTags, queuedStarts, QUEUED_JOB } from './companionJobs.ts';
 
 const started = [{ sessionId: 'job-a' }, { sessionId: 'job-b' }, { sessionId: 'job-c' }];
 
@@ -81,6 +81,36 @@ describe('overviewRows', () => {
   });
 });
 
+describe('a report the companion passes on (Nova, 10 December)', () => {
+  const messageCall = (key: string, sessionId: string, at: number): DisplayItem => ({
+    kind: 'tool',
+    key,
+    at,
+    id: `t-${key}`,
+    name: 'mcp__seshboard__message_session',
+    input: { session: sessionId, text: 'Reply in short', wait: true },
+    inputTruncated: false,
+    result: { text: 'It finished its turn.', isError: false, truncated: false, images: [], at: null },
+    subagent: false,
+  });
+  const items = [user('p1', 'Fix it', 10), startCall('t1', 'job-a', 11), text('a0', 'Started.', 12), update('u1', 'job-a', 'Saved', 100), messageCall('t2', 'job-a', 101), text('a1', 'Editing a schedule now saves it, and nothing starts.\nMore.', 105)];
+
+  it('moves the update, the message_session call and the reply to the thread, and echoes the reply at the bottom', () => {
+    const rows = rowsOf(items, { 'job-a': 12 });
+    expect(shape(rows)).toEqual(['item:p1', 'card:job-a', 'item:a0', 'echo:job-a']);
+    const echo = rows.at(-1) as Extract<OverviewRow, { kind: 'job-echo' }>;
+    expect(echo.line).toBe('Editing a schedule now saves it, and nothing starts.');
+    const card = rows[1] as Extract<OverviewRow, { kind: 'job-card' }>;
+    expect(card).toMatchObject({ fresh: true, lastAt: 105, cardAt: 100, latest: 'Saved' });
+  });
+
+  it('keeps the echo when the card was seen in view up to its report, until the reply is seen', () => {
+    // A card in view marks the job seen up to `cardAt` (the report it shows), never the companion’s reply.
+    expect(shape(rowsOf(items, { 'job-a': 100 })).at(-1)).toBe('echo:job-a');
+    expect(shape(rowsOf(items, { 'job-a': 105 })).at(-1)).toBe('item:a0');
+  });
+});
+
 describe('the thread’s layout', () => {
   it('puts yours on the right, reports as cards and the companion on the left with its head once per run, without job tags', () => {
     const items = [user('p1', 'Go'), update('u1', 'job-a', 'Done', 1), text('a1'), text('a2'), user('p2', 'Thanks')];
@@ -134,5 +164,19 @@ describe('a job’s thread', () => {
     // One item (sent once): in the overview with its job's tag, and in the thread as one of the job's items.
     expect(shape(rowsOf(items, { 'job-a': 20 }))).toEqual(['item:p1', 'card:job-a', 'item:r1@job-a']);
     expect(items.filter((_, i) => tags[i] === 'job-a').map((i) => i.key)).toEqual(['t1', 'r1']);
+  });
+});
+
+describe('a start that waits in the queue', () => {
+  it('shows a Queued card in place of its call until it starts, with nothing new and no echo', () => {
+    const call = { ...(startCall('t1', 'x', 11) as Extract<DisplayItem, { kind: 'tool' }>), result: { text: 'The user allowed it. "Fold the section" waits in the queue: You\'re at your focus limit (3 of 3).', isError: false, truncated: false, images: [], at: null } };
+    const items = [user('p1', 'Fold it', 10), call, text('a1', 'Queued.', 12)];
+    expect([...queuedStarts(items, started)]).toEqual([['t1', 'Fold the section']]);
+    const tags = items.map((item) => (item.key === 't1' ? `${QUEUED_JOB}t1` : null));
+    const rows = overviewRows(items, tags, new Map(), {}, 1_000, new Map([[`${QUEUED_JOB}t1`, 'Fold the section']]));
+    expect(shape(rows)).toEqual(['item:p1', `card:${QUEUED_JOB}t1`, 'item:a1']);
+    expect(rows[1]).toMatchObject({ queued: 'Fold the section', fresh: false, lastAt: null });
+    // Once it started, the job's own card.
+    expect(queuedStarts(items, [...started, { sessionId: 'job-q', title: 'Fold the section', startedAt: 20 }]).size).toBe(0);
   });
 });

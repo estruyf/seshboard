@@ -186,6 +186,9 @@ export const GROUP_LABEL: Record<SessionGroup, string> = {
   snoozed: 'Snoozed',
 };
 
+/** A section's header. Quickest to unblock lists sessions waiting for you under the same group as finished ones, so it says both. */
+export const groupLabel = (group: SessionGroup, sort: SidebarSort = 'recent'): string => (sort === 'quickest' && group === 'review' ? 'Needs you or review' : GROUP_LABEL[group]);
+
 const GROUP_ORDER: readonly SessionGroup[] = ['needs-you', 'working', 'pinned', 'reminders', 'review', 'open'];
 
 /** The status a row is listed by: a session read while you look at it (`heldRead.ts`) stays listed as unread until you leave it. */

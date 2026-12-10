@@ -118,6 +118,7 @@ export function JobCard({ row }: { row: JobCardRow }) {
     const timer = setTimeout(() => setGlow(false), 2_000);
     return () => clearTimeout(timer);
   }, [row.lastAt]);
+  if (row.queued !== undefined) return <QueuedCard title={row.queued} />;
   if (!overview || !job) return null;
   const line = row.latest ?? overview.nowLine(row.job) ?? 'Started';
   const open = overview.openJob === row.job;
@@ -174,6 +175,25 @@ export function JobCard({ row }: { row: JobCardRow }) {
   );
 }
 
+/**
+ * A start that waits in the queue (the focus limit or a usage limit): a quiet card where it was asked for, with no lane and no thread
+ * yet. Once a slot frees and it starts, the job's own card takes its place.
+ */
+function QueuedCard({ title }: { title: string }) {
+  return (
+    <div className="my-0.5 flex w-full min-w-0 flex-col gap-0.5 rounded-xl bg-text/6 py-2.5 pr-3 pl-4" data-companion-job-queued={title}>
+      <span className="flex min-w-0 items-center gap-2">
+        <span className="min-w-0 flex-1 truncate text-body font-semibold text-text">{title}</span>
+        <span className="flex shrink-0 items-center gap-1.5 text-meta text-muted" data-job-state="queued">
+          <span aria-hidden className="size-1.5 rounded-full bg-faint" />
+          Queued
+        </span>
+      </span>
+      <span className="truncate text-ui text-muted">It waits in the queue and starts by itself.</span>
+    </div>
+  );
+}
+
 /** A one-line echo at the bottom of the overview (board 15): "<Job> is <state> · <first line>", its age and Open thread. */
 export function JobEcho({ row }: { row: JobEchoRow }) {
   const overview = useContext(CompanionOverviewContext);
@@ -225,7 +245,8 @@ export function JobEcho({ row }: { row: JobEchoRow }) {
 export function SinceYouLooked({ jobs, onOpen }: { jobs: readonly ChatJob[]; onOpen(job: string): void }) {
   if (!jobs.length) return null;
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-wrap items-center gap-1.5 px-6 pb-1.5" role="group" aria-label="Since you looked" data-since-you-looked>
+    // In the composer's column (TranscriptView), as the job filter row: its edges are the message box's and the notes'.
+    <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-1.5" role="group" aria-label="Since you looked" data-since-you-looked>
       <span className="text-meta text-muted">Since you looked</span>
       {jobs.map((job) => (
         <button

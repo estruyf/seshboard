@@ -4,7 +4,7 @@ import { toRows, useSessions, type SessionRowData } from './sessionsStore.ts';
 import { useTilingArea } from './tilingArea.ts';
 import type { QueueEntry } from './queue.ts';
 import { holdRead, releaseRead } from './heldRead.ts';
-import { archivedPlacement, archivedRevealTop, archivesOnMiddleClick, buildListRows, buildSessionList, doneReason, doneReasonLabel, groupSessions, headerSummary, inScope, isActive, quickestGroups, rowStatus, sectionOfSession, sessionGroup, sessionsByHeader, startupSession, triageOrder, waitingLabel } from './sidebarRows.ts';
+import { archivedPlacement, archivedRevealTop, archivesOnMiddleClick, buildListRows, buildSessionList, doneReason, doneReasonLabel, groupLabel, groupSessions, headerSummary, inScope, isActive, quickestGroups, rowStatus, sectionOfSession, sessionGroup, sessionsByHeader, startupSession, triageOrder, waitingLabel } from './sidebarRows.ts';
 import { closedSections, DEFAULT_SECTIONS, parseSections, toggleAllSections } from './sidebarSections.ts';
 
 const NOW = Date.UTC(2026, 9, 5, 12);
@@ -482,6 +482,13 @@ describe('buildListRows', () => {
       '[still-working 1]',
       'busy',
     ]);
+  });
+
+  it('labels the review group by what Quickest to unblock puts in it', () => {
+    expect(groupLabel('review')).toBe('To review');
+    expect(groupLabel('review', 'recent')).toBe('To review');
+    expect(groupLabel('review', 'quickest')).toBe('Needs you or review');
+    expect(groupLabel('read', 'quickest')).toBe('Read');
   });
 
   it('never closes Needs review, and says nothing on Still working’s closed header', () => {
