@@ -770,7 +770,7 @@ describe('engine over a MessagePort', () => {
     cleanups.push(() => rmSync(repo, { recursive: true, force: true }));
     await git(repo, ['init', '-q', '-b', 'main']);
     await git(repo, ['-c', 'user.name=T', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'first']);
-    const save = async (baseRef: string) =>
+    const save = async (baseRef: `refs/heads/${string}`) =>
       (await client.call('schedules.save', { schedule: { name: `From ${baseRef}`, draft: { cwd: repo, prompt: 'Check the build', workspace: 'worktree', baseRef }, rule: { kind: 'weekdays', time: '08:00' }, missed: 'run', paused: false } })).schedule;
 
     // A branch that isn't there: Seshboard makes this worktree, git refuses, and the run says so. No session stays behind.
@@ -782,7 +782,7 @@ describe('engine over a MessagePort', () => {
     // A branch that is there: started, in its new worktree.
     const ok = await client.call('schedules.runNow', { id: (await save('refs/heads/main')).id });
     expect(ok.run).toMatchObject({ result: 'started' });
-    await until(() => created.length === 1);
+    await until(async () => created.length === 1);
     expect(created[0]!.cwd).toContain(join('.claude', 'worktrees'));
   });
 
