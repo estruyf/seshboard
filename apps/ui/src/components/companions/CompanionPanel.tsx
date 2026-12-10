@@ -25,7 +25,7 @@ import { laneVars } from './CompanionOverview.tsx';
 import { useCompanionThread } from '../../state/companionThreadStore.ts';
 import { jobGroupEntries } from '../../state/jobGroupEntries.ts';
 import { useCompanionSeen } from '../../state/companionSeenStore.ts';
-import { openJobThread } from '../../state/companionViewActions.ts';
+import { openJobAtQuestion, openJobThread } from '../../state/companionViewActions.ts';
 import { useAvatarState, useCompanionMoment, useStatusOf } from './useCompanionFace.ts';
 import { useJobReviews } from '../../state/useJobReview.ts';
 import { STATE_TEXT } from '../attention/AttentionLook.tsx';
@@ -149,7 +149,8 @@ function Panel({ companion }: { companion: NamedCompanion }) {
             now={now}
             tabbable
             waitingFor={s.status === 'needs-you' ? (waitingTool.get(s.sessionId) === 'AskUserQuestion' ? 'Question' : 'Approval') : null}
-            onClick={(_event: MouseEvent, row: SessionRowData) => (companion.sessionId ? openJobThread(companion.sessionId, row.id) : openInCompanionView(row.id))}
+            // A job that needs you opens its thread at the question; the others at their thread.
+            onClick={(_event: MouseEvent, row: SessionRowData) => (companion.sessionId ? (section === 'needs-you' ? openJobAtQuestion : openJobThread)(companion.sessionId, row.id) : openInCompanionView(row.id))}
             onTogglePick={() => {}}
             onMenu={menus.openSessionMenu}
             onMiddleClick={menus.middleClick}

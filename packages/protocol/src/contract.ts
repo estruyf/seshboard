@@ -58,7 +58,7 @@ import { BackupSectionSchema, FolderMapping, ImportMode, ImportPreview } from '.
 import { SYNC_PASSPHRASE_MIN, SyncActivityEntry, SyncApplied, SyncBackendInput, SyncDevice, SyncGitCheck, SyncGroupSchema, SyncHistoryEntry, SyncPreview, SyncProject, SyncStatus, SyncUnlock, SyncWhatInfo } from './sync.ts';
 import { LaterDraft, LaterItem, QueueAuto, QueueStarted, QueueWaitFor } from './later.ts';
 import { Schedule, ScheduleRunEvent, ScheduleSave, ScheduleSession } from './scheduleSchema.ts';
-import { AutomationSwitch, Trigger, TriggerEvent, TriggerFitProfile, TriggerFitProposal, TriggerLookResult, TriggerNotice, TriggerRepoInfo, TriggerSave, OffUntil, TriggerSettings, TriggerSettingsChange, TriggersState, TriggerSwitchScope, TriggerVersion } from './triggerSchema.ts';
+import { AutomationSwitch, TRIGGER_OUTCOME_DAYS, Trigger, TriggerEvent, TriggerFitProfile, TriggerFitProposal, TriggerGhHealth, TriggerLookResult, TriggerNotice, TriggerOutcome, TriggerRepoInfo, TriggerSave, OffUntil, TriggerSettings, TriggerSettingsChange, TriggersState, TriggerSwitchScope, TriggerVersion } from './triggerSchema.ts';
 import { Pipeline, PipelineNotice, PipelineRunState, PipelineSave, PushPreview } from './pipelineSchema.ts';
 import { PROJECT_NAME_MAX } from './projectConstants.ts';
 import { MAX_WORKER_TITLE } from './orchestrator.ts';
@@ -1641,6 +1641,11 @@ export const contract = {
       }),
       result: z.object({ trigger: Trigger }),
     },
+    /** What a trigger's sessions and runs of the last `days` cost and what came of them (merged, Done, open, failed). */
+    'triggers.outcome': {
+      params: z.object({ id: z.string().min(1).max(100), days: z.number().int().min(1).max(365).default(TRIGGER_OUTCOME_DAYS) }),
+      result: z.object({ outcome: TriggerOutcome }),
+    },
     /** A trigger's earlier versions, newest first (the last `TRIGGER_VERSIONS_KEPT`). */
     'triggers.history': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ versions: z.array(TriggerVersion) }) },
     /**
@@ -1715,6 +1720,11 @@ export const contract = {
     'triggers.startEvent': { params: z.object({ eventId: z.string().min(1).max(100) }), result: z.object({ event: TriggerEvent.nullable() }) },
     /** The editor's facts about a project's repository: gh's account, the default branch, the workflows, the collaborators. */
     'triggers.repoInfo': { params: z.object({ root: AbsolutePath }), result: TriggerRepoInfo },
+    /**
+     * Whether gh is signed in (and as whom) and what is left of its rate limit, for the Triggers view's health line.
+     * The engine keeps an answer for a few minutes; `fresh` asks again, but never more than once every 15 seconds.
+     */
+    'triggers.ghHealth': { params: z.object({ fresh: z.boolean().optional() }), result: TriggerGhHealth },
     /** The profiles Fit with AI can run on (a provider that answers one question without a session), for its picker. */
     'triggers.fitProfiles': { params: z.object({}), result: z.object({ profiles: z.array(TriggerFitProfile) }) },
     /**

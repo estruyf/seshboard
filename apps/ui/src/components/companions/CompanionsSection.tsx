@@ -12,7 +12,7 @@ import { pinOf, remoteCompanionEntries, remoteCompanionState, type RemoteCompani
 import { useMinimal, usePreferences } from '../../state/preferencesStore.ts';
 import { openRow, useShownRowId } from '../../state/useRemoteRows.ts';
 import { ComputerChip } from '../computers/ComputerChip.tsx';
-import { enterCompanionView } from '../../state/companionViewActions.ts';
+import { enterCompanionView, openCompanionQuestion } from '../../state/companionViewActions.ts';
 import { editCompanion, openCompanion, pinCompanion, pinRemoteCompanion, unpinCompanion, unpinRemoteCompanion, useCompanions } from '../../state/companionsStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import type { RowStatus } from '../../state/sidebarRows.ts';
@@ -286,7 +286,8 @@ function CompanionRow({ companion, statusOf }: { companion: NamedCompanion; stat
         <ul className="flex flex-col pb-0.5 pl-[3.25rem]">
           {state.needs.slice(0, NEEDS_SHOWN).map((n, i) => (
             <li key={n.sessionId}>
-              <button type="button" onClick={() => useSessions.getState().select(n.sessionId)} className="flex w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left hover:bg-border/45" data-companion-needs={n.sessionId}>
+              {/* Its thread in the companion's view, at the question, to answer there. */}
+              <button type="button" onClick={() => void openCompanionQuestion(companion.id, n.sessionId)} className="flex w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left hover:bg-border/45" data-companion-needs={n.sessionId}>
                 <span className="relative flex size-2 shrink-0" aria-hidden>
                   <span className="absolute inline-flex size-full animate-ping rounded-full bg-warn opacity-60" />
                   <span className="relative size-2 rounded-full bg-warn" />

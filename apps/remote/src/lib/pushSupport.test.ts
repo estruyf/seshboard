@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { REMOTE_FEATURE_PUSH_KEY } from '@seshboard/protocol/remote-client';
-import { base64url, isIosAgent, keyBytes, modeChange, momentMode, parsePrefs, pushKeyFor, pushLabel, pushSupport, sameBytes, type BrowserFacts } from './pushSupport.ts';
+import { anyMoment, base64url, isIosAgent, keyBytes, modeChange, momentMode, parsePrefs, pushKeyFor, pushLabel, pushSupport, sameBytes, type BrowserFacts } from './pushSupport.ts';
 
 const facts = (change: Partial<BrowserFacts> = {}): BrowserFacts => ({ serviceWorker: true, pushManager: true, notification: true, ios: false, standalone: false, permission: 'default', ...change });
 
@@ -36,22 +36,36 @@ describe('push helpers', () => {
     expect(sameBytes(null, bytes)).toBe(false);
   });
 
-  it('keeps the switches, both on and only while away by default', () => {
-    const away = { needsYou: true, finished: true };
+  it('keeps the switches, all on and only while away by default', () => {
+    const away = { needsYou: true, finished: true, reminders: true };
     const none: string[] = [];
-    expect(parsePrefs(null)).toEqual({ on: false, needsYou: true, finished: true, onlyWhenAway: away, mutedCompanions: none });
-    expect(parsePrefs('{"on":true,"finished":false}')).toEqual({ on: true, needsYou: true, finished: false, onlyWhenAway: away, mutedCompanions: none });
-    expect(parsePrefs('{"on":true,"onlyWhenAway":{"needsYou":false}}')).toEqual({ on: true, needsYou: true, finished: true, onlyWhenAway: { needsYou: false, finished: true }, mutedCompanions: none });
-    expect(parsePrefs('not json')).toEqual({ on: false, needsYou: true, finished: true, onlyWhenAway: away, mutedCompanions: none });
+    expect(parsePrefs(null)).toEqual({ on: false, needsYou: true, finished: true, reminders: true, onlyWhenAway: away, mutedCompanions: none });
+    expect(parsePrefs('{"on":true,"onlyWhenAway":{"needsYou":false}}')).toEqual({ on: true, needsYou: true, finished: true, reminders: true, onlyWhenAway: { needsYou: false, finished: true, reminders: true }, mutedCompanions: none });
+    expect(parsePrefs('not json')).toEqual({ on: false, needsYou: true, finished: true, reminders: true, onlyWhenAway: away, mutedCompanions: none });
+  });
+
+  it('starts reminders as Finished was for prefs saved before they had their own choice', () => {
+    // Before, reminders came with Finished: off with it, and always when Finished came always.
+    expect(parsePrefs('{"on":true,"finished":false}')).toMatchObject({ finished: false, reminders: false });
+    expect(parsePrefs('{"on":true,"onlyWhenAway":{"finished":false}}')).toMatchObject({ reminders: true, onlyWhenAway: { finished: false, reminders: false } });
+    // Saved since, their own.
+    expect(parsePrefs('{"on":true,"finished":false,"reminders":true,"onlyWhenAway":{"reminders":false}}')).toMatchObject({ finished: false, reminders: true, onlyWhenAway: { finished: true, reminders: false } });
   });
 
   it('reads and changes a moment as Always, Away or Off', () => {
     const prefs = parsePrefs('{"on":true,"finished":false,"onlyWhenAway":{"needsYou":false}}');
     expect(momentMode(prefs, 'needsYou')).toBe('always');
     expect(momentMode(prefs, 'finished')).toBe('off');
+    expect(momentMode(prefs, 'reminders')).toBe('off');
     expect(momentMode({ ...prefs, on: false }, 'needsYou')).toBe('off');
-    expect(modeChange(prefs, 'finished', 'away')).toEqual({ finished: true, onlyWhenAway: { needsYou: false, finished: true } });
+    expect(modeChange(prefs, 'finished', 'away')).toEqual({ finished: true, onlyWhenAway: { needsYou: false, finished: true, reminders: true } });
+    expect(modeChange(prefs, 'reminders', 'always')).toEqual({ reminders: true, onlyWhenAway: { needsYou: false, finished: true, reminders: false } });
     expect(modeChange(prefs, 'needsYou', 'off')).toEqual({ needsYou: false });
+  });
+
+  it('counts the device as wanting pushes while any moment is on', () => {
+    expect(anyMoment({ needsYou: false, finished: false, reminders: true })).toBe(true);
+    expect(anyMoment({ needsYou: false, finished: false, reminders: false })).toBe(false);
   });
 });
 

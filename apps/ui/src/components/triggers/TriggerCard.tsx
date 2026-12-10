@@ -19,6 +19,7 @@ import { Pill } from '../ui/Pill.tsx';
 import { Switch } from '../ui/Toggle.tsx';
 import { SourceIcon } from './TriggerEditor.tsx';
 import { triggerEntries } from './triggerMenu.tsx';
+import { TriggerOutcomeLine } from './TriggerOutcomeLine.tsx';
 import { useCopyParts } from './useCopyParts.ts';
 import { useTriggerSessions } from './useTriggerSessions.ts';
 import { openWebLink } from '../../state/browserActions.ts';
@@ -164,6 +165,7 @@ export function TriggerCard({ trigger, events, now }: { trigger: Trigger; events
               The last {trigger.failures === 1 ? 'check' : `${trigger.failures} checks`} failed: {trigger.lastError}. It pauses after 5 in a row.
             </p>
           )}
+          <TriggerOutcomeLine triggerId={trigger.id} events={events} />
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {trigger.paused ? (
