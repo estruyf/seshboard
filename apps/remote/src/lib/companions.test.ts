@@ -72,10 +72,10 @@ describe('companions on the phone', () => {
     ]);
     const panel = companionPanelView(nova!, [{ id: 'a:w1', title: 'Local fix', projectName: 'app', status: 'idle', updatedAt: NOW - 30 }], [], NOW);
     expect(panel.needs.map((r) => [r.key, r.computer?.name])).toEqual([['a:remote:m1:x2', 'mystic']]);
-    // Offline: the state it last had, not dropped.
+    // Offline: the state it last had, not dropped. Newest started first, as on the computer.
     expect(panel.running.map((r) => [r.title, r.computer])).toEqual([
-      ['Windows smoke', { name: 'mystic', offline: false }],
       ['Old box', { name: 'studio', offline: true }],
+      ['Windows smoke', { name: 'mystic', offline: false }],
     ]);
     expect(panel.running.every((r) => r.openKey === null)).toBe(true);
     expect(panel.doneToday.map((r) => [r.key, r.openKey])).toEqual([['a:w1', 'a:w1']]);

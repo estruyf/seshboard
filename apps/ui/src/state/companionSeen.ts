@@ -24,6 +24,22 @@ export interface CardView {
   halfSince: number | null;
 }
 
+/** Since when a card has been at least half in view, and the newest message it showed then (`JobCardRow.cardAt`). */
+export interface HalfView {
+  since: number;
+  at: number | null;
+}
+
+/**
+ * A card's half-in-view wait after a look: none while it isn't half in view; a new one when it comes into view or a new
+ * message lands on it while it is, so what came in gets its own `SEEN_DWELL_MS` and never counts as seen at once.
+ */
+export function trackHalf(prev: HalfView | undefined, half: boolean, at: number | null, now: number): HalfView | undefined {
+  if (!half) return undefined;
+  if (!prev || prev.at !== at) return { since: now, at };
+  return prev;
+}
+
 /**
  * The jobs that count as seen now: the one whose thread is open, and those whose card has been at least half in view
  * for `SEEN_DWELL_MS` while the window is focused. A job whose card glows still shows NEW until then.

@@ -5,7 +5,7 @@ const now = new Date(2026, 11, 7, 15, 0).getTime();
 const today = new Date(2026, 11, 7, 9, 0).getTime();
 const yesterday = new Date(2026, 11, 6, 18, 0).getTime();
 const started = (sessionId: string, startedAt = today) => ({ sessionId, title: sessionId, projectRoot: `/p/${sessionId}`, startedAt });
-const nova = { sessionId: 'chat', started: [started('asks'), started('review'), started('failed'), started('works'), started('done'), started('old', yesterday), started('quiet')] };
+const nova = { sessionId: 'chat', started: [started('asks', today + 3), started('review', today + 2), started('failed', today + 1), started('works'), started('done'), started('old', yesterday), started('quiet')] };
 const status: Record<string, PanelStatus> = { asks: 'needs-you', review: 'unread', failed: 'error', works: 'running', done: 'idle', old: null, quiet: 'background' };
 const at: Record<string, number> = { asks: today + 1, review: today + 2, failed: today + 3, works: today + 4, done: today + 5, old: yesterday, quiet: today + 6 };
 const request = (requestId: string, sessionId: string, extra: Partial<{ toolName: string; title: string | null; input: unknown; createdAt: number }> = {}) => ({ requestId, sessionId, toolName: 'Bash', title: 'Claude wants to run a command', input: {}, createdAt: today, ...extra });
@@ -36,7 +36,7 @@ describe('companionPanel', () => {
     expect(busy.needs.map((s) => s.sessionId)).toEqual(['asks', 'failed']);
   });
 
-  it('lists what runs, in the background too, newest first', () => {
+  it('lists what runs, in the background too, newest started first (by id for the same start)', () => {
     expect(panel.running.map((s) => s.sessionId)).toEqual(['quiet', 'works']);
   });
 
