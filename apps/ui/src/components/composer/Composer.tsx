@@ -1,4 +1,4 @@
-import { AtSign, Camera, ClipboardPaste, Copy, CornerDownLeft, ImagePlus, MessageCircleQuestion, Paperclip, Scissors, TextSelect, X } from 'lucide-react';
+import { AtSign, Camera, ClipboardPaste, Copy, CornerDownLeft, ImagePlus, ListEnd, MessageCircleQuestion, Paperclip, Plus, Scissors, Send, TextSelect, X } from 'lucide-react';
 import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { blanksLeftText, blanksOf, githubUrl, joinPath, linkLabel, MAX_LINKS_PER_MESSAGE, MAX_SIDE_QUESTION_LENGTH, promptPreview, uniqueLabel, type ContextItem, type GithubListItem, type GithubSearchResult, type ImageAttachment, type SavedPrompt, type SessionSummary, type SlashCommand } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
@@ -14,7 +14,8 @@ import { ComposerTray, type TrayUsage } from './ComposerTray.tsx';
 import { paletteRoom, type PaletteRoom } from './paletteRoom.ts';
 import { filled, registerModComposer } from '../mods/modComposer.ts';
 import { useDrafts, type ComposerDraft } from '../../state/draftsStore.ts';
-import { Menu, type MenuEntry } from '../Menu.tsx';
+import { Menu, useMenu, type MenuEntry } from '../Menu.tsx';
+import { ATTACH_FOLDED, ATTACH_INLINE, FOOTER_WORD, FOOTER_WORD_ICON } from './footerFit.ts';
 import { countRender, RENDER_COUNTS } from '../../lib/renderCounts.ts';
 import { contextMenuPoint, isContextMenuKey, type ContextMenuPoint } from '../../lib/contextMenu.ts';
 import { onFirstLine, onLastLine, revealCaret, textareaRows } from './caretLine.ts';
@@ -1325,6 +1326,19 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   };
   const hasText = !!text.trim() || chips.length > 0 || !!fillState;
   const hasMessage = hasText || attachments.length > 0;
+  /** The attach buttons as one menu, for a box too narrow to show them in a row. */
+  const attachMenu = useMenu();
+  const attachMoreRef = useRef<HTMLButtonElement>(null);
+  const attachEntries = (): MenuEntry[] => {
+    // The menu hands focus back to "+" as it closes; what was picked runs after that, so it can move focus on.
+    const run = (command: () => void) => () => setTimeout(command, 0);
+    return [
+      { label: 'Attach images', icon: <ImagePlus size={13} />, disabled, onSelect: run(() => fileRef.current?.click()), data: { 'data-attach-menu-images': true } },
+      ...(canShoot ? [{ label: 'Take a screenshot', icon: <Camera size={13} />, hint: formatKeys(keysFor('composer.screenshot')), disabled: disabled || shooting, onSelect: run(() => void screenshot()), data: { 'data-attach-menu-screenshot': true } }] : []),
+      ...(addContext ? [{ label: 'Add context', icon: <Paperclip size={13} />, hint: formatKeys(keysFor('composer.add-context')), disabled: disabled || !cwd, onSelect: run(openPicker), data: { 'data-attach-menu-context': true } }] : []),
+      ...(cwd ? [{ label: props.links ? 'Mention a file or session' : 'Mention a file', icon: <AtSign size={13} />, hint: '@', disabled: disabled || sideToken, onSelect: run(mention), data: { 'data-attach-menu-mention': true } }] : []),
+    ];
+  };
   const attach = (
     <>
       <input
@@ -1339,6 +1353,8 @@ export const Composer = memo(function Composer(props: ComposerProps) {
           e.target.value = '';
         }}
       />
+      {/* In a very narrow box these fold into the "+" after them (footerFit.ts). */}
+      <span className={ATTACH_INLINE}>
       <Button
         variant="quiet"
         size="sm"
@@ -1390,6 +1406,23 @@ export const Composer = memo(function Composer(props: ComposerProps) {
           data-mention
         />
       )}
+      </span>
+      <span className={ATTACH_FOLDED}>
+        <Button
+          ref={attachMoreRef}
+          variant="quiet"
+          size="sm"
+          iconOnly
+          icon={<Plus size={15} />}
+          aria-label="Add images, context or a mention"
+          aria-haspopup="menu"
+          aria-expanded={!!attachMenu.at}
+          onClick={() => (attachMenu.at ? attachMenu.close() : attachMenu.openAbove(attachMoreRef.current!))}
+          disabled={disabled}
+          data-attach-more
+        />
+      </span>
+      {attachMenu.at && <Menu x={attachMenu.at.x} y={attachMenu.at.y} above width={240} label="Add to the message" anchor={attachMoreRef} onClose={attachMenu.close} entries={attachEntries()} />}
     </>
   );
 
@@ -1728,9 +1761,9 @@ export const Composer = memo(function Composer(props: ComposerProps) {
           <span id={`${ids}-hint`} className="sr-only">
             {sideToken ? 'Enter asks about this session. The answer is not added to the conversation. Backspace at the start goes back to a message.' : props.running ? `${escapeStop.twice ? 'Esc twice stops' : 'Esc stops'} ${props.agent ?? 'Claude'}.${props.runningHint ? ` ${props.runningHint}` : props.secondary ? ` ${formatKeys(keysFor(props.secondary.shortcut))} sends now.` : ''}` : `/ for commands, @ for files${githubRoot ? ', # for issues' : ''}${props.onCycleMode ? ', ⇧Tab to change mode' : ''}.`}
           </span>
-          <div className="ml-auto flex shrink-0 items-center gap-1.5" data-composer-footer-end>
+          <div className="ml-auto flex min-w-0 items-center gap-1.5" data-composer-footer-end>
             {/* Said when it changes; empty (but there) once every required blank is filled. */}
-            <span role="status" aria-live="polite" className={`text-meta text-caution ${left.length ? '' : 'sr-only'}`} data-blanks-left={left.length || undefined}>
+            <span role="status" aria-live="polite" className={`min-w-0 truncate text-meta text-caution ${left.length ? '' : 'sr-only'}`} data-blanks-left={left.length || undefined}>
               {left.length ? blanksLeftText(left.length) : ''}
             </span>
             <EscapeStopHint armed={escapeStop.armed} agent={props.agent} />
@@ -1751,7 +1784,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
             )}
             {props.dropHint && !text && attachments.length === 0 && !disabled && <span className="text-meta text-muted @max-[860px]:hidden">Paste or drop images and files</span>}
             {side && (
-              <span className="relative flex">
+              <span className="relative flex shrink-0">
                 <Button
                   variant="side"
                   size="lg"
@@ -1773,8 +1806,9 @@ export const Composer = memo(function Composer(props: ComposerProps) {
             {sideToken ? null : (
               <>
                 {props.running && props.onInterrupt && (
-                  <Button variant="danger" size="lg" icon={<span className="size-2 rounded-[2px] bg-current" aria-hidden />} onClick={props.onInterrupt} data-tooltip={`Stop ${props.agent ?? 'Claude'} (${formatKeys(keysFor('claude.stop'))}${escapeStop.twice ? ' twice' : ''})`} data-composer-stop>
-                    Stop
+                  <Button variant="danger" size="lg" icon={<span className="size-2 rounded-[2px] bg-current" aria-hidden />} onClick={props.onInterrupt} data-tooltip={`Stop ${props.agent ?? 'Claude'} (${formatKeys(keysFor('claude.stop'))}${escapeStop.twice ? ' twice' : ''})`} data-composer-stop className="shrink-0">
+                    {/* In a narrow box only the square shows; the word stays for screen readers, the tooltip says the rest. */}
+                    <span className={FOOTER_WORD}>Stop</span>
                   </Button>
                 )}
                 {props.submitControl ? (
@@ -1790,17 +1824,20 @@ export const Composer = memo(function Composer(props: ComposerProps) {
                   })
                 ) : (
                   // A disabled button gets no hover, so the reason it's unavailable sits on this wrapper.
-                  <span className="flex" data-tooltip={!sending ? (props.disabledReason ?? (left.length ? `Fill in the prompt first: ${blanksLeftText(left.length)}` : !hasMessage ? 'Type a message first' : undefined)) : undefined}>
+                  <span className="flex shrink-0" data-tooltip={!sending ? (props.disabledReason ?? (left.length ? `Fill in the prompt first: ${blanksLeftText(left.length)}` : !hasMessage ? 'Type a message first' : undefined)) : undefined}>
                     <Button
                       variant="primary"
                       size="lg"
                       kbd={props.submitHint && !sending ? props.submitHint : undefined}
+                      // In a narrow box only the icon shows: a paper plane, or Queue's own while Claude works.
+                      icon={<span className={FOOTER_WORD_ICON}>{props.running && !props.submitLabel ? <ListEnd size={14} /> : <Send size={14} />}</span>}
+                      data-tooltip={sending ? 'Sending…' : (props.submitLabel ?? (props.running ? 'Queue' : 'Send'))}
                       data-composer-submit
                       onClick={() => void submit()}
                       disabled={disabled || sending || !hasMessage || left.length > 0}
                       className={`disabled:pointer-events-none ${minimal ? 'rounded-full!' : ''}`}
                     >
-                      {sending ? 'Sending…' : (props.submitLabel ?? (props.running ? 'Queue' : 'Send'))}
+                      <span className={FOOTER_WORD}>{sending ? 'Sending…' : (props.submitLabel ?? (props.running ? 'Queue' : 'Send'))}</span>
                     </Button>
                   </span>
                 )}

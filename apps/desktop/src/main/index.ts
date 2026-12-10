@@ -17715,6 +17715,100 @@ async function runComposerTrayStep(win: BrowserWindow): Promise<string> {
 }
 
 /**
+ * The message box's own row in a narrow pane (a canvas's chat, a split, a pop-out): the pane is held at 560, 400 and
+ * 320px, idle (Send) and working (Stop and Queue), with and without the prompt shield ("checked", put in by hand since
+ * the demo home has no mod). Nothing sticks out of the box or wraps: under 480px of box the words go and their icons
+ * stay (Send becomes a paper plane), under 320px the attach buttons fold into "+". The Queue button's right edge stays inside the box's padding.
+ */
+async function runComposerFitStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  if (!smokeSessionId) return 'no smoke session';
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-fit-')));
+  const standIn = `smoke-fit-${randomUUID()}`;
+  const host = (state: 'running' | 'closed') => engine.send({ type: 'smokeQueueHost', sessionId: standIn, cwd: folder, state });
+  const SHIELD = `<span class="flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-ui whitespace-nowrap bg-ok/12 text-ok" data-smoke-shield><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg><span class="@max-[480px]/box:sr-only">checked</span></span>`;
+  const problems: string[] = [];
+  const seen: string[] = [];
+  const measure = async (id: string, label: string, width: number) => {
+    const pane = `document.querySelector('[data-current-session="${id}"]')`;
+    await js(`${pane}.style.maxWidth = '${width}px'`);
+    await settle(win, 500);
+    const look = (await js(`(() => {
+      const pane = ${pane}, card = pane.querySelector('[data-composer-card]'), footer = card.querySelector('[data-composer-footer]');
+      const inner = card.getBoundingClientRect().right - parseFloat(getComputedStyle(card).paddingRight) + 1;
+      const shown = (el) => !!el && el.checkVisibility() && el.getBoundingClientRect().width > 1;
+      const end = [...card.querySelectorAll('[data-composer-footer-end] button, [data-composer-footer-end] [data-smoke-shield]')].filter(shown);
+      const out = end.filter((el) => el.getBoundingClientRect().right > inner).map((el) => el.getAttribute('aria-label') || el.innerText.trim() || el.tagName);
+      const rect = card.getBoundingClientRect();
+      const queue = card.querySelector('[data-send-menu]') ?? card.querySelector('[data-composer-submit]');
+      return {
+        box: Math.round(pane.querySelector('[data-composer-root]').getBoundingClientRect().width),
+        out, overflow: footer.scrollWidth > footer.clientWidth + 1, tall: footer.getBoundingClientRect().height > 40,
+        queueGap: queue ? Math.round(inner - 1 - queue.getBoundingClientRect().right) : null,
+        sendWord: card.querySelector('[data-composer-submit]').getBoundingClientRect().width > 40,
+        stopWord: shown(card.querySelector('[data-composer-stop]')) ? card.querySelector('[data-composer-stop]').getBoundingClientRect().width > 40 : null,
+        plus: shown(card.querySelector('[data-attach-more]')), attach: shown(card.querySelector('[data-attach]')),
+        shieldWord: card.querySelector('[data-smoke-shield]') ? card.querySelector('[data-smoke-shield]').getBoundingClientRect().width > 40 : null,
+        rect: { x: Math.max(0, Math.floor(rect.left - 12)), y: Math.max(0, Math.floor(rect.top - 12)), width: Math.ceil(rect.width + 24), height: Math.ceil(rect.height + 24) },
+      };
+    })()`)) as { box: number; out: string[]; overflow: boolean; tall: boolean; queueGap: number | null; stopWord: boolean | null; sendWord: boolean; plus: boolean; attach: boolean; shieldWord: boolean | null; rect: Electron.Rectangle };
+    try {
+      writeFileSync(join(smokeOutDir!, `composer-fit-${label}-${width}.png`), (await win.webContents.capturePage(look.rect)).toPNG());
+    } catch {
+      // The picture is a by-product.
+    }
+    const at = `${label} at ${width}px (box ${look.box}px)`;
+    if (look.out.length) problems.push(`${at}: ${look.out.join(', ')} past the box's padding`);
+    if (look.overflow) problems.push(`${at}: the row overflows`);
+    if (look.tall) problems.push(`${at}: the row wraps`);
+    if (look.queueGap !== null && look.queueGap < 0) problems.push(`${at}: the send button is ${-look.queueGap}px past the padding`);
+    if (look.box < 320 && (!look.plus || look.attach)) problems.push(`${at}: the attach buttons did not fold into +`);
+    if (look.box >= 320 && (look.plus || !look.attach)) problems.push(`${at}: the attach buttons folded with room for them`);
+    if (look.box < 480 && look.stopWord) problems.push(`${at}: Stop kept its word`);
+    if (look.box < 480 && look.sendWord) problems.push(`${at}: Send or Queue kept its word`);
+    if (look.box >= 480 && !look.sendWord) problems.push(`${at}: Send or Queue lost its word with room for it`);
+    if (look.box < 480 && look.shieldWord) problems.push(`${at}: the shield kept its word`);
+    if (look.box >= 480 && look.shieldWord === false) problems.push(`${at}: the shield lost its word with room for it`);
+    seen.push(`${label} ${width}: box ${look.box}`);
+  };
+  const run = async (id: string, state: string) => {
+    for (const shield of [false, true]) {
+      if (shield) await js(`(() => { const end = document.querySelector('[data-current-session="${id}"] [data-composer-footer-end]'); const at = [...end.children].find((c) => c.matches('button, span.flex') || c.querySelector('button')); at.insertAdjacentHTML('beforebegin', ${JSON.stringify(SHIELD)}); })()`);
+      for (const width of [560, 400, 320]) await measure(id, `${state}${shield ? '-checked' : ''}`, width);
+      await js(`document.querySelector('[data-current-session="${id}"]').style.maxWidth = ''; document.querySelector('[data-smoke-shield]')?.remove()`);
+    }
+  };
+  try {
+    await js(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-current-session="${smokeSessionId}"] [data-composer-submit]')`, 10_000))) return 'the smoke session has no Send button';
+    await run(smokeSessionId, 'idle');
+    // The "+" holds the attach buttons: its menu lists them, and closes again.
+    const idlePane = `document.querySelector('[data-current-session="${smokeSessionId}"]')`;
+    await js(`${idlePane}.style.maxWidth = '320px'`);
+    if (!(await waitInPage(win, `!!${idlePane}.querySelector('[data-attach-more]')?.checkVisibility()`, 3_000))) problems.push('no + at 320px');
+    else {
+      await js(`${idlePane}.querySelector('[data-attach-more]').click()`);
+      if (!(await waitInPage(win, "!!document.querySelector('[role=\"menu\"] [data-attach-menu-images]') && !!document.querySelector('[role=\"menu\"] [data-attach-menu-mention]')", 3_000))) problems.push('the + opened no menu with Attach images and Mention');
+      await js(`${idlePane}.querySelector('[data-attach-more]').click()`);
+      if (!(await waitInPage(win, "!document.querySelector('[data-attach-menu-images]')", 3_000))) problems.push('the + menu did not close');
+    }
+    await js(`${idlePane}.style.maxWidth = ''`);
+    host('running');
+    if (!(await waitInPage(win, `!!document.querySelector('[data-session-list] [data-session-id="${standIn}"]')`, 5_000))) return 'the stand-in session did not show as working';
+    await js(`document.querySelector('[data-session-list] [data-session-id="${standIn}"]').click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-current-session="${standIn}"] [data-composer-stop]') && !!document.querySelector('[data-current-session="${standIn}"] [data-send-menu]')`, 5_000))) return 'the working stand-in has no Stop and Queue';
+    await run(standIn, 'running');
+    if (problems.length) return problems.join('; ');
+    return `ok: the box's row fits at 560, 400 and 320px, idle and working, with and without the shield, the + menu opens (${seen.join(', ')})`;
+  } finally {
+    await js(`document.querySelectorAll('[data-current-session]').forEach((p) => (p.style.maxWidth = '')); document.querySelector('[data-smoke-shield]')?.remove()`);
+    host('closed');
+    await js(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+/**
  * Ask about this session in the smoke session, answered by the engine's stub (SESHBOARD_STUB_BTW), so no model is
  * called and nothing reaches the session: the transcript and Up next must not change. Questions go through the Ask
  * button, the panel's field and `/btw`, never through Send, so a broken button could never send one as a message.
@@ -19414,6 +19508,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('Ask about this session, nothing added to the conversation', () => runAskStep(win));
   await step('controls', () => runControlsStep(win));
   await step('message box and its tray: the chips under the box, no footer, folds narrow, a model from the tray, Stop and Queue in the box, Esc twice to stop, suggested reply', () => runComposerTrayStep(win));
+  await step('message box fits a narrow pane: Stop, Queue and the shield keep their icons, the attach buttons fold into +, nothing sticks out', () => runComposerFitStep(win));
   // The title bar, the nav rail and the panel beside it (navRailSmoke.ts).
   const navRail: NavRailSmoke = {
     shot: (name) => shot(win, name),

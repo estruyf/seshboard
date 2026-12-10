@@ -120,6 +120,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **The message box fits a narrow pane.** In a canvas's chat, a split or a small window, Queue and its ▾ no longer stick out past the message box. As the box gets narrower, Send (as a paper plane), Stop, Queue and the "checked" shield show only their icons (the tooltip names them), then the image, screenshot, context and @ buttons fold into one + menu.
 - **Waiting elsewhere closes like other popovers.** In a companion's view, the waiting elsewhere list now gives the focus back to its chip when you close it with Esc or a click outside.
 - **A companion no longer asks to write a build log to /tmp.** With Run shell commands allowed, a command that wrote to or read from a temporary folder, such as `npm run build >/tmp/build.log`, asked on a card as if it reached outside the companion's projects. Temporary folders (`/tmp`, your `$TMPDIR`, `%TEMP%` on Windows) and `/dev/null` now always count as within reach, for commands and for reading and writing files, whatever its Reach. A path that only looks like one, such as `/tmp/../etc`, still asks.
 - **Permission and question cards fit a narrow chat pane.** In the chat beside a canvas, a card was wider than the pane and its right edge was cut off. Titles, details and instructions wrap instead of running off the right edge, and a canvas's own settings show one per row.
