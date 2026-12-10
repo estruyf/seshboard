@@ -9,7 +9,8 @@ import { Button } from '../ui/Button.tsx';
 import { FIELD } from '../ui/fieldStyles.ts';
 import { Kbd } from '../ui/Kbd.tsx';
 import { Popover } from '../ui/Popover.tsx';
-import { CHIP_DOT, type ChatJob } from './companionReplyState.ts';
+import type { ChatJob } from './companionReplyState.ts';
+import { jobDot } from './CompanionOverview.tsx';
 
 /*
  * The job filter over a companion's chat (#424), just above its message box, in the box's column. It never scrolls sideways: All, chips for the
@@ -33,7 +34,7 @@ function ChipFace({ job }: { job: ChatJob }) {
     <>
       <ProjectIcon project={project} root={job.root} size={12} />
       <span className="min-w-0 truncate">{job.title}</span>
-      <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${CHIP_DOT[job.status ?? 'none']}`} />
+      <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${jobDot(job)}`} />
     </>
   );
 }
@@ -108,6 +109,7 @@ export function JobFilterRow({ jobs, picked, onPick, active }: { jobs: readonly 
       'data-tooltip': job ? tooltipOf(job) : undefined,
       'data-job-chip': job?.id ?? 'all',
       'data-job-chip-status': job?.status ?? undefined,
+      'data-job-chip-state': job?.state ?? undefined,
     };
   };
   const closeList = () => {
@@ -275,7 +277,7 @@ function JobOption({ job, id, highlighted, current, now, onHover, onPick }: { jo
         <span className="truncate text-meta text-muted">{job.project}</span>
       </span>
       <span className="flex shrink-0 items-center gap-1.5 text-meta text-muted tabular-nums">
-        <span aria-hidden className={`size-1.5 rounded-full ${CHIP_DOT[job.status ?? 'none']}`} />
+        <span aria-hidden className={`size-1.5 rounded-full ${jobDot(job)}`} />
         {jobStatusWord(job)} · {shortAge(job.at, now)}
       </span>
     </div>

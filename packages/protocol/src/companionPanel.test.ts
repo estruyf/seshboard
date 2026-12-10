@@ -17,9 +17,23 @@ describe('companionPanel', () => {
     expect(panel.own).toEqual([{ requestId: 'r1', sessionId: 'chat', text: 'Can I run the migration on intranet?', at: today }]);
   });
 
-  it('counts an approval, a question, a review and a failure of its sessions as needs you, longest waiting first', () => {
-    expect(panel.needs.map((s) => s.sessionId)).toEqual(['asks', 'review', 'failed']);
-    expect(needsCount(panel)).toBe(4);
+  it('counts an approval, a question and a failure of its sessions as needs you, longest waiting first', () => {
+    expect(panel.needs.map((s) => s.sessionId)).toEqual(['asks', 'failed']);
+    expect(needsCount(panel)).toBe(3);
+  });
+
+  it('lists a finished session not read yet under To review, not Needs you or Done today', () => {
+    expect(panel.toReview.map((s) => s.sessionId)).toEqual(['review']);
+  });
+
+  it('keeps a read one in To review while `reviewOf` holds it (open, or a follow-up), then Done today', () => {
+    const held = companionPanel(nova, (id) => status[id], (id) => at[id] ?? null, [], now, (id) => id === 'done');
+    expect(held.toReview.map((s) => s.sessionId)).toEqual(['review', 'done']);
+    expect(held.doneToday).toEqual([]);
+    // It never holds one that runs or waits on you.
+    const busy = companionPanel(nova, (id) => status[id], (id) => at[id] ?? null, [], now, () => true);
+    expect(busy.running.map((s) => s.sessionId)).toEqual(['quiet', 'works']);
+    expect(busy.needs.map((s) => s.sessionId)).toEqual(['asks', 'failed']);
   });
 
   it('lists what runs, in the background too, newest first', () => {
@@ -42,7 +56,7 @@ describe('companionPanel', () => {
 
   it('is empty without sessions or questions', () => {
     const empty = companionPanel({ sessionId: null, started: [] }, () => undefined, () => null, [], now);
-    expect(empty).toEqual({ own: [], needs: [], running: [], doneToday: [] });
+    expect(empty).toEqual({ own: [], needs: [], toReview: [], running: [], doneToday: [] });
     expect(needsCount(empty)).toBe(0);
   });
 
@@ -108,14 +122,15 @@ describe('sessions on another computer', () => {
 });
 
 describe('a job reporting back (board 15)', () => {
-  it('moves its row to its new group when its state changes: from Running to Done today, or to Needs you', () => {
+  it('moves its row to its new group when its state changes: from Running to To review, then Done today once read', () => {
     const one = { sessionId: 'chat', started: [started('job')] };
     const where = (s: PanelStatus) => {
       const panel = companionPanel(one, () => s, () => today + 10, [], now);
-      return panel.running.length ? 'running' : panel.needs.length ? 'needs' : panel.doneToday.length ? 'done-today' : 'none';
+      return panel.running.length ? 'running' : panel.needs.length ? 'needs' : panel.toReview.length ? 'to-review' : panel.doneToday.length ? 'done-today' : 'none';
     };
     expect(where('running')).toBe('running');
     expect(where('idle')).toBe('done-today');
-    expect(where('unread')).toBe('needs');
+    expect(where('unread')).toBe('to-review');
+    expect(where('needs-you')).toBe('needs');
   });
 });

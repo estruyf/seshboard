@@ -70,7 +70,7 @@ describe('phoneJobs', () => {
     const jobs = phoneJobs(['old', 'unread', 'working', 'background', 'needs', 'gone'], sessions);
     expect(jobs.map((j) => [j.id, j.state])).toEqual([
       ['old', 'done'],
-      ['unread', 'needs-you'],
+      ['unread', 'review'],
       ['working', 'running'],
       ['background', 'running'],
       ['needs', 'needs-you'],

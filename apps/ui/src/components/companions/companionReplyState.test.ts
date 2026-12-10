@@ -122,13 +122,13 @@ describe('chatJobs', () => {
     { sessionId: 'background', title: 'Background', projectRoot: '/p/web', startedAt: 5 },
     { sessionId: 'idle', title: 'Idle', projectRoot: '/p/web', startedAt: 6 },
   ];
-  it('reads each row status as waiting for you, working or done, with its project and last activity', () => {
+  it('reads each row status as waiting for you, to review, working or done, with its project and last activity', () => {
     const status: Record<string, RowStatus> = { needs: 'needs-you', failed: 'error', unread: 'unread', running: 'running', background: 'background', idle: 'idle' };
     const jobs = chatJobs(started, (id) => status[id], (id) => (id === 'running' ? 99 : null), (root) => root.split('/').at(-1)!);
     expect(jobs.map((j) => [j.id, j.state])).toEqual([
       ['needs', 'needs-you'],
       ['failed', 'needs-you'],
-      ['unread', 'needs-you'],
+      ['unread', 'review'],
       ['running', 'running'],
       ['background', 'running'],
       ['idle', 'done'],
@@ -136,6 +136,14 @@ describe('chatJobs', () => {
     expect(jobs[3]).toMatchObject({ project: 'web', root: '/p/web', status: 'running', at: 99 })
     expect(jobs[1]!.status).toBe('error');;
     expect(jobs[0]!.at).toBe(1);
+  });
+
+  it('keeps a read job in To review while it is held or a follow-up, with its pending step', () => {
+    const pending = { kind: 'uncommitted' as const, label: 'Uncommitted changes', action: 'commit' as const, actionLabel: 'Commit…' };
+    const reviews: Record<string, { review: 'to-review' | 'follow-up' | null; followUp: typeof pending | null }> = { idle: { review: 'follow-up', followUp: pending } };
+    const jobs = chatJobs(started, (id) => (id === 'idle' ? 'idle' : 'running'), () => null, (root) => root, (id) => reviews[id]);
+    expect(jobs.find((j) => j.id === 'idle')).toMatchObject({ state: 'review', followUp: true, pending });
+    expect(jobs.find((j) => j.id === 'needs')).toMatchObject({ state: 'running', followUp: false, pending: null });
   });
 });
 

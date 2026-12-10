@@ -191,7 +191,7 @@ export interface CompanionsDeps {
     relayTarget?(sessionId: string, session: string): Promise<{ id: string; title: string; computer: string | null } | { error: string }>;
     wait(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult>;
   };
-  /** A session it started was stored: its summary goes out again, no longer unread (`startedByCompanion`). */
+  /** A session it started was stored: its summary goes out again, with its companion (`startedByCompanion`). */
   adopted?(sessionId: string): void;
   /** The message limits of Settings › Remote (#419), which messages to a companion count against too. */
   messageLimits?(): { perHour: number; withoutYou: number };

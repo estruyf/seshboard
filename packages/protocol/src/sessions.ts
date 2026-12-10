@@ -76,8 +76,8 @@ export const SessionSummary = z.object({
   /** The session on that device whose agent started it (#419, start_session with computer), by its id there; null when a person did. */
   startedByAgent: z.string().max(200).nullable().optional(),
   /**
-   * The companion that started it (#424), by its id; null or left out: none did. The companion owns its attention: its
-   * finished turns are never unread and send no notification of their own, the companion's reply does.
+   * The companion that started it (#424), by its id; null or left out: none did. A finished turn makes it unread (To
+   * review) as any session, but sends no notification, sound or Dock badge of its own: the companion reports back.
    */
   startedByCompanion: z.string().max(200).nullable().optional(),
   /** The agent that ran it (missing: Claude Code). Other providers' sessions are read-only (`isOtherProviderSession`). */

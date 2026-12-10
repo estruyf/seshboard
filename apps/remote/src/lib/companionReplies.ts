@@ -144,7 +144,7 @@ export interface PhoneJob extends JobFilterItem {
 }
 
 /** Where a job stands for the filter: waiting for you (a question, an error, an answer unread), working, or done. */
-export const phoneJobState = (status: string): JobFilterState => (status === 'needs-you' || status === 'unread' || status === 'error' ? 'needs-you' : status === 'working' || status === 'background' ? 'running' : 'done');
+export const phoneJobState = (status: string): JobFilterState => (status === 'needs-you' || status === 'error' ? 'needs-you' : status === 'unread' ? 'review' : status === 'working' || status === 'background' ? 'running' : 'done');
 
 /** Every job the companion started that the phone's list has (it names them), for the filter. */
 export function phoneJobs(started: readonly string[], sessions: ReadonlyArray<{ id: string; title: string; projectName: string; status: string; updatedAt: number }>, lanes: ReadonlyMap<string, number> = new Map()): PhoneJob[] {

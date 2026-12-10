@@ -15,6 +15,10 @@ describe('liveFilterJobs', () => {
   it('shows only live jobs, waiting for you first, then working, newest first', () => {
     expect(liveFilterJobs(jobs).map((j) => j.id)).toEqual(['ask', 'run-new', 'run-old']);
   });
+
+  it('shows the jobs to review next to the working ones, after those that need you', () => {
+    expect(liveFilterJobs([...jobs, job('review', 'review', 4)]).map((j) => j.id)).toEqual(['ask', 'review', 'run-new', 'run-old']);
+  });
 });
 
 describe('fitFilterChips', () => {
@@ -121,8 +125,14 @@ describe('jobListKey', () => {
 });
 
 describe('jobStatusWord', () => {
-  it('says Unread, Failed and In background where the state alone says less', () => {
-    expect(jobStatusWord({ state: 'needs-you', status: 'unread' })).toBe('Unread');
+  it('says To review for a finished job, and Follow-up once read with work pending', () => {
+    expect(jobStatusWord({ state: 'review', status: 'unread' })).toBe('To review');
+    expect(jobStatusWord({ state: 'review', status: 'unread', followUp: true })).toBe('To review');
+    expect(jobStatusWord({ state: 'review', status: 'idle' })).toBe('To review');
+    expect(jobStatusWord({ state: 'review', status: 'idle', followUp: true })).toBe('Follow-up');
+  });
+
+  it('says Failed and In background where the state alone says less', () => {
     expect(jobStatusWord({ state: 'needs-you', status: 'error' })).toBe('Failed');
     expect(jobStatusWord({ state: 'needs-you', status: 'needs-you' })).toBe('Needs you');
     expect(jobStatusWord({ state: 'running', status: 'background' })).toBe('In background');

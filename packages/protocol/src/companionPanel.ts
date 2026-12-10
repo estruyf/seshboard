@@ -47,8 +47,13 @@ export interface PanelSession {
 export interface CompanionPanelSections {
   /** Its own open questions and approvals, oldest first. */
   own: OwnRequest[];
-  /** Sessions it started that wait for you: an approval or a question, a finished turn to review, a failure. */
+  /** Sessions it started that wait for you: an approval or a question, a failure. */
   needs: PanelSession[];
+  /**
+   * Sessions it started that finished and wait for a look: not read yet, read while you look at it (it stays until you
+   * leave it), or read with work still pending (a follow-up). Longest waiting first.
+   */
+  toReview: PanelSession[];
   /** Sessions it started that run now, newest first. */
   running: PanelSession[];
   /** Sessions it started that finished today and that you have read, newest first. */
@@ -98,7 +103,8 @@ export function startOfDay(now: number): number {
 
 /**
  * The companion's world in the panel's sections. `statusOf` gives each session's state as its row does; `updatedAtOf`
- * when something last happened in it (null when it isn't listed yet).
+ * when something last happened in it (null when it isn't listed yet). `reviewOf` keeps a finished one in To review
+ * though it is read (held while open, or a follow-up); without it, only an unread one is.
  */
 export function companionPanel(
   companion: { sessionId: string | null; started: readonly StartedLike[] },
@@ -106,6 +112,7 @@ export function companionPanel(
   updatedAtOf: (sessionId: string) => number | null,
   requests: Iterable<RequestLike>,
   now: number,
+  reviewOf?: (sessionId: string) => boolean,
 ): CompanionPanelSections {
   const own: OwnRequest[] = [];
   const asking = new Set<string>();
@@ -116,21 +123,24 @@ export function companionPanel(
   own.sort((a, b) => a.at - b.at);
   const day = startOfDay(now);
   const needs: PanelSession[] = [];
+  const toReview: PanelSession[] = [];
   const running: PanelSession[] = [];
   const doneToday: PanelSession[] = [];
   for (const s of companion.started) {
     // An open card asks whatever its row says yet.
     const status = asking.has(s.sessionId) ? 'needs-you' : statusOf(s.sessionId);
     const entry: PanelSession = { sessionId: s.sessionId, title: s.title, projectRoot: s.projectRoot, status, at: updatedAtOf(s.sessionId) ?? s.startedAt, computerId: startedComputerOf(s.sessionId) };
-    if (status === 'needs-you' || status === 'unread' || status === 'error') needs.push(entry);
+    if (status === 'needs-you' || status === 'error') needs.push(entry);
     else if (status === 'running' || status === 'background') running.push(entry);
+    else if (status === 'unread' || reviewOf?.(s.sessionId)) toReview.push(entry);
     else if (entry.at >= day) doneToday.push(entry);
   }
   // What waits longest first; the rest newest first.
   needs.sort((a, b) => a.at - b.at);
+  toReview.sort((a, b) => a.at - b.at);
   running.sort((a, b) => b.at - a.at);
   doneToday.sort((a, b) => b.at - a.at);
-  return { own, needs, running, doneToday };
+  return { own, needs, toReview, running, doneToday };
 }
 
 /** "Working · 2 running", "Has a question", "Paused": the header's first line. */

@@ -1,5 +1,6 @@
 import { releaseUnread } from '../../state/keptUnread.ts';
-import { holdRead, releaseRead } from '../../state/heldRead.ts';
+import { claimHeldRead, holdRead, releaseRead } from '../../state/heldRead.ts';
+import { finishJob, openJobSession, readJob, reviewJobLater, runFollowUp, useJobReviews } from '../../state/useJobReview.ts';
 import { NextWaitingLine, SessionAttentionChip } from '../attention/SessionAttention.tsx';
 import { openSidePanelOnStart } from '../../state/sidePanelOnStart.ts';
 import { minimalAlert } from '../composer/minimalComposer.ts';
@@ -576,8 +577,12 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   });
   // Marked as unread while open: it stays so until you leave the session.
   useEffect(() => () => releaseUnread(sessionId), [sessionId]);
-  // Read while open: its row keeps its section until you leave the session.
-  useEffect(() => () => releaseRead(sessionId), [sessionId]);
+  // Read while open: its row keeps its section until you leave the session. A job read in its thread and opened from
+  // there keeps its hold here.
+  useEffect(() => {
+    claimHeldRead(sessionId);
+    return () => releaseRead(sessionId);
+  }, [sessionId]);
   // Reply put you in the message box: another session isn't a reply to this one.
   useEffect(() => () => useCatchUp.setState((s) => (s.replying === sessionId ? { replying: null } : {})), [sessionId]);
 
@@ -1481,13 +1486,17 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   );
   // The job filter over the chat: every job the companion started, with its state, project and last activity.
   const statusOf = useStatusOf();
+  const jobReviews = useJobReviews(chatCompanion, statusOf);
   const rows = useRows((s) => s.rows);
   const projectsByRoot = useProjects((s) => s.projects);
   const filterJobs = useMemo(() => {
     if (!chatCompanion || !jobs) return [];
     const at = new Map(rows.map((r) => [r.id, r.updatedAt]));
-    return chatJobs(chatCompanion.started.filter((s) => s.kind === 'worker' || s.kind === 'orchestrator'), statusOf, (id) => at.get(id) ?? null, (root) => projectsByRoot.get(root)?.name ?? basename(root));
-  }, [chatCompanion, jobs, statusOf, rows, projectsByRoot]);
+    return chatJobs(chatCompanion.started.filter((s) => s.kind === 'worker' || s.kind === 'orchestrator'), statusOf, (id) => at.get(id) ?? null, (root) => projectsByRoot.get(root)?.name ?? basename(root), (id) => jobReviews.get(id));
+  }, [chatCompanion, jobs, statusOf, rows, projectsByRoot, jobReviews]);
+  // Opening a job's thread reads it: it stays in To review while the thread shows it, and goes to Done today (or stays
+  // as a follow-up) once you leave it for the overview, another job or another session.
+  useEffect(() => (threadJob ? readJob(threadJob) : undefined), [threadJob]);
   // Picking a job (its card, echo, chip, panel row, the job filter) opens its thread; null closes it.
   const pickJob = useStableCallback((job: string | null) => openThread(job));
   const filterJobsById = useMemo(() => new Map(filterJobs.map((j) => [j.id, j])), [filterJobs]);
@@ -1513,6 +1522,11 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
               return text ? (text.split('\n').find((l) => l.trim())?.trim() ?? null) : null;
             },
             now: overviewNow,
+            review: {
+              done: (job) => finishJob(chatCompanion.id, job),
+              later: reviewJobLater,
+              followUp: runFollowUp,
+            },
           }
         : null,
     [chatCompanion, filterJobsById, threadJob, rows, overviewNow, replyAboutJob],
@@ -2510,7 +2524,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
             disabledReason={!client ? 'Connecting to the engine…' : !cwd ? 'The folder for this session is unknown' : null}
           />
         }
-        onOpenSession={() => select(openThreadJob.id)}
+        onOpenSession={() => openJobSession(openThreadJob.id)}
         onClose={() => openThread(null)}
       >
         {threadItems.map((item, index) => {

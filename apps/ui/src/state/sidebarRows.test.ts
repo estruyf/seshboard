@@ -233,6 +233,29 @@ describe('a session that is not a companion’s, through its turns', () => {
   });
 });
 
+describe('a job a companion started, through its turns', () => {
+  const waiting = { sinceOf: (r: SessionRowData) => (r.unread ? r.updatedAt : null), showWaiting: true };
+  const groupOf = (r: SessionRowData) => groupSessions([r], waiting)[0]!.group;
+  const job = row('job', { updatedAt: NOW - HOUR, unread: true, summary: { startedByCompanion: 'nova' } as SessionRowData['summary'] });
+
+  it('waits for you in Waiting for you once it finishes, stays while you read it, then goes to Open', () => {
+    expect(groupOf(job)).toBe('needs-you');
+    holdRead('job');
+    try {
+      expect(groupOf({ ...job, unread: false })).toBe('needs-you');
+    } finally {
+      releaseRead('job');
+    }
+    expect(groupOf({ ...job, unread: false })).toBe('open');
+  });
+
+  it('comes back to Waiting for you with Mark as unread', () => {
+    expect(groupOf({ ...job, unread: false })).toBe('open');
+    expect(groupOf({ ...job, unread: true })).toBe('needs-you');
+    expect(sessionGroup({ ...job, unread: true })).toBe('review');
+  });
+});
+
 describe('groupSessions', () => {
   const rows = [
     row('pinned-yesterday', { updatedAt: NOW - 20 * HOUR, pinned: true }),

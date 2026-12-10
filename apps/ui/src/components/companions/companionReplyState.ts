@@ -2,6 +2,7 @@ import { parseAgentMessage, parseCompanionReply, parseSessionUpdate, writeCompan
 import type { CompanionRelayItem, DisplayItem, RenderItem } from '../transcript/displayItems.ts';
 import type { JobFilterItem, JobFilterState } from '@seshboard/protocol/client';
 import type { RowStatus } from '../../state/sidebarRows.ts';
+import type { FollowUp, JobReview } from '../../state/jobReview.ts';
 
 /*
  * Replies in a companion's chat (#424, board 10): what a reply quotes, what it sends, which items a job's chip shows,
@@ -139,21 +140,33 @@ export interface ChatJob extends JobFilterItem {
   status: RowStatus | undefined;
   /** Its lane colour (`JOB_LANES`). */
   lane: number;
+  /** What it still has pending once read (`followUpOf`): the card says it, with a button for it. */
+  pending: FollowUp | null;
 }
 
-/** Where a job stands for the filter: waiting for you (a question, an error, an answer unread), working, or done. */
-export const jobStateOf = (status: RowStatus | undefined): JobFilterState => (status === 'needs-you' || status === 'unread' || status === 'error' ? 'needs-you' : status === 'running' || status === 'background' ? 'running' : 'done');
+/**
+ * Where a job stands for the filter: waiting for you (a question, an approval, an error), to review (finished and not
+ * read yet; `review` keeps a read one there: open now, or a follow-up), working, or done.
+ */
+export const jobStateOf = (status: RowStatus | undefined, review: JobReview = null): JobFilterState =>
+  status === 'needs-you' || status === 'error' ? 'needs-you' : status === 'running' || status === 'background' ? 'running' : status === 'unread' || review ? 'review' : 'done';
 
-/** Every job the companion started, for the filter. `at` is when something last happened in it; `nameOf` names its project. */
+/**
+ * Every job the companion started, for the filter. `at` is when something last happened in it; `nameOf` names its
+ * project; `reviewOf` its To review state (`useJobReviews`).
+ */
 export function chatJobs(
   started: ReadonlyArray<{ sessionId: string; title: string; projectRoot: string; startedAt: number; lane?: number }>,
   statusOf: (sessionId: string) => RowStatus | undefined,
   atOf: (sessionId: string) => number | null,
   nameOf: (root: string) => string,
+  reviewOf: (sessionId: string) => { review: JobReview; followUp: FollowUp | null } | undefined = () => undefined,
 ): ChatJob[] {
   return started.map((s) => {
     const status = statusOf(s.sessionId);
-    return { id: s.sessionId, title: s.title, project: nameOf(s.projectRoot), root: s.projectRoot, status, state: jobStateOf(status), at: atOf(s.sessionId) ?? s.startedAt, lane: s.lane ?? 0 };
+    const review = reviewOf(s.sessionId);
+    const state = jobStateOf(status, review?.review ?? null);
+    return { id: s.sessionId, title: s.title, project: nameOf(s.projectRoot), root: s.projectRoot, status, state, at: atOf(s.sessionId) ?? s.startedAt, lane: s.lane ?? 0, followUp: review?.review === 'follow-up', pending: review?.followUp ?? null };
   });
 }
 

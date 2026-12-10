@@ -6,8 +6,11 @@
  * use it.
  */
 
-/** Where a job stands: waiting for you (a question, an error, an answer you haven't read), working, or done. */
-export type JobFilterState = 'needs-you' | 'running' | 'done';
+/**
+ * Where a job stands: waiting for you (a question, an approval, an error), finished and to review (not read yet, or read
+ * with work still pending: a follow-up), working, or done.
+ */
+export type JobFilterState = 'needs-you' | 'review' | 'running' | 'done';
 
 /** A job as the filter needs it: the session the companion started. */
 export interface JobFilterItem {
@@ -18,17 +21,19 @@ export interface JobFilterItem {
   state: JobFilterState;
   /** When something last happened in it. */
   at: number;
+  /** Read, but with work still pending (changes not committed or pushed, a next step): To review says Follow-up. */
+  followUp?: boolean;
 }
 
 /** The most lines the chips take before the rest fold into "+N". */
 export const JOB_FILTER_LINES = 2;
 
-const LIVE_ORDER: Record<JobFilterState, number> = { 'needs-you': 0, running: 1, done: 2 };
+const LIVE_ORDER: Record<JobFilterState, number> = { 'needs-you': 0, review: 1, running: 2, done: 3 };
 
-/** Newest first, live ones before done ones (waiting for you, then working). */
+/** Newest first, live ones before done ones (waiting for you, to review, then working). */
 const byStateThenAge = (a: JobFilterItem, b: JobFilterItem) => LIVE_ORDER[a.state] - LIVE_ORDER[b.state] || b.at - a.at;
 
-/** The live jobs, as the row shows them: waiting for you first, then working, newest first in each. */
+/** The live jobs, as the row shows them: waiting for you first, then to review, then working, newest first in each. */
 export function liveFilterJobs<J extends JobFilterItem>(jobs: readonly J[]): J[] {
   return jobs.filter((j) => j.state !== 'done').sort(byStateThenAge);
 }
@@ -100,7 +105,7 @@ export function jobMatches(job: Pick<JobFilterItem, 'title' | 'project'>, query:
   return words.every((w) => text.includes(w));
 }
 
-/** Jobs ▾'s list: Live (waiting for you, then working) and Done, newest first in each, only those matching `query`. */
+/** Jobs ▾'s list: Live (waiting for you, to review, then working) and Done, newest first in each, only those matching `query`. */
 export function jobListSections<J extends JobFilterItem>(jobs: readonly J[], query: string): JobListSection<J>[] {
   const found = jobs.filter((j) => jobMatches(j, query)).sort(byStateThenAge);
   const live = found.filter((j) => j.state !== 'done');
@@ -127,12 +132,16 @@ export function jobListKey(key: string, ids: readonly string[], current: string 
 }
 
 /** A job's state in words, for the list and the chips' tooltips. */
-export const JOB_STATE_WORD: Record<JobFilterState, string> = { 'needs-you': 'Needs you', running: 'Working', done: 'Done' };
+export const JOB_STATE_WORD: Record<JobFilterState, string> = { 'needs-you': 'Needs you', review: 'To review', running: 'Working', done: 'Done' };
 
 /** The words for a session's status where they say more than its state (the computer says running, the phone working). */
-const STATUS_WORD: Record<string, string> = { unread: 'Unread', error: 'Failed', running: 'Working', working: 'Working', background: 'In background' };
+const STATUS_WORD: Record<string, string> = { error: 'Failed', running: 'Working', working: 'Working', background: 'In background' };
 
-/** A job's status in words: Unread, Failed and In background say more than Needs you or Working. */
-export function jobStatusWord(job: Pick<JobFilterItem, 'state'> & { status?: string | null }): string {
+/**
+ * A job's status in words: Failed and In background say more than Needs you or Working. A finished job is To review
+ * (unread, or read while it is open), or Follow-up once read with work still pending.
+ */
+export function jobStatusWord(job: Pick<JobFilterItem, 'state' | 'followUp'> & { status?: string | null }): string {
+  if (job.state === 'review') return job.followUp && job.status !== 'unread' ? 'Follow-up' : JOB_STATE_WORD.review;
   return (job.status && STATUS_WORD[job.status]) || JOB_STATE_WORD[job.state];
 }
