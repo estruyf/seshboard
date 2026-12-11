@@ -164,7 +164,7 @@ function ConversationViewPreview({ mode }: { mode: ConversationView }) {
 const SETTINGS_WIDTH = 'max-w-4xl';
 const SETTINGS_PAGE = 'px-5 sm:px-8 [&_p.text-muted]:max-w-[80ch] [&_p.text-faint]:max-w-[80ch]';
 /** Pages with tables or lists that use more than the shared column. */
-const WIDE_PAGES: Partial<Record<string, string>> = { sessions: 'max-w-5xl', sync: 'max-w-5xl', pipelines: 'max-w-6xl' };
+const WIDE_PAGES: Partial<Record<string, string>> = { sessions: 'max-w-5xl', sync: 'max-w-5xl', pipelines: 'max-w-6xl', companions: 'max-w-5xl' };
 
 function Section({ title, description, action, children }: { title: string; description?: string; action?: ReactNode; children: ReactNode }) {
   const id = useId();

@@ -341,6 +341,7 @@ export class Companions {
       model: c.model,
       effort: c.effort,
       instructions: c.instructions,
+      instructionsAt: c.instructionsAt,
       sessionId: c.sessionId,
       paused: c.paused,
       folder: this.folderOf(c.id),

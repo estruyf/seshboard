@@ -1517,4 +1517,9 @@ export const migrations: readonly string[] = [
   ALTER TABLE companions ADD COLUMN look_skip_at INTEGER;
   ALTER TABLE companions ADD COLUMN look_skip_reason TEXT;
   `,
+  // v107: when you last changed a companion's instructions (Settings › Companions: "1,240 characters · updated Monday").
+  // Null for companions from before, until their instructions change. Kept with the rest of `companions`.
+  `
+  ALTER TABLE companions ADD COLUMN instructions_at INTEGER;
+  `,
 ];

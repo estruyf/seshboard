@@ -9,6 +9,8 @@ export interface StoredCompanion {
   model: string | null;
   effort: string | null;
   instructions: string;
+  /** When its instructions last changed; null for one from before that has not changed them since. */
+  instructionsAt: number | null;
   sessionId: string | null;
   /** Paused: it starts no sessions until you resume it. */
   paused: boolean;
@@ -38,7 +40,7 @@ export interface StoredCompanion {
 }
 
 /** What a companion's fields are when stored: how it looks may be left to the store (the first body and colour free). */
-export type CompanionFields = Omit<StoredCompanion, 'id' | 'sessionId' | 'createdAt' | 'paused' | 'railPin' | 'look' | 'lookSince' | 'lastLookAt' | 'lookSkipAt' | 'lookSkipReason' | 'appearance' | 'body' | 'color' | 'voice' | 'persona' | 'reach' | 'folders'> & {
+export type CompanionFields = Omit<StoredCompanion, 'id' | 'instructionsAt' | 'sessionId' | 'createdAt' | 'paused' | 'railPin' | 'look' | 'lookSince' | 'lastLookAt' | 'lookSkipAt' | 'lookSkipReason' | 'appearance' | 'body' | 'color' | 'voice' | 'persona' | 'reach' | 'folders'> & {
   persona?: string;
   /** Left out: as it is (Its projects for a new one). */
   reach?: CompanionReach;
@@ -113,7 +115,7 @@ export class CompanionStore {
     private readonly now: () => number = Date.now,
   ) {
     this.statements = {
-      companions: db.prepare('SELECT id, name, profile_id AS profileId, model, effort, instructions, session_id AS sessionId, paused, look_json AS lookJson, look_since AS lookSince, last_look_at AS lastLookAt, look_skip_at AS lookSkipAt, look_skip_reason AS lookSkipReason, created_at AS createdAt, appearance, body, color, voice, persona, reach, folders_json AS foldersJson, rail_pin AS railPin FROM companions ORDER BY created_at, rowid'),
+      companions: db.prepare('SELECT id, name, profile_id AS profileId, model, effort, instructions, instructions_at AS instructionsAt, session_id AS sessionId, paused, look_json AS lookJson, look_since AS lookSince, last_look_at AS lastLookAt, look_skip_at AS lookSkipAt, look_skip_reason AS lookSkipReason, created_at AS createdAt, appearance, body, color, voice, persona, reach, folders_json AS foldersJson, rail_pin AS railPin FROM companions ORDER BY created_at, rowid'),
       clearRailPins: db.prepare('UPDATE companions SET rail_pin = NULL WHERE rail_pin IS NOT NULL'),
       setRailPin: db.prepare('UPDATE companions SET rail_pin = ? WHERE id = ?'),
       projects: db.prepare('SELECT companion_id AS companionId, project_root AS projectRoot FROM companion_projects ORDER BY rowid'),
@@ -123,8 +125,8 @@ export class CompanionStore {
       removeRule: db.prepare('DELETE FROM companion_rules WHERE companion_id = ? AND project_root = ? AND tool = ?'),
       removeRules: db.prepare('DELETE FROM companion_rules WHERE companion_id = ?'),
       ruleApplied: db.prepare('UPDATE companion_rules SET last_applied_at = ? WHERE companion_id = ? AND project_root = ? AND tool = ?'),
-      add: db.prepare('INSERT INTO companions (id, name, profile_id, model, effort, instructions, session_id, created_at, appearance, body, color, voice, persona, reach, folders_json) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)'),
-      update: db.prepare('UPDATE companions SET name = ?, profile_id = ?, model = ?, effort = ?, instructions = ?, appearance = ?, body = ?, color = ?, voice = ?, persona = ?, reach = ?, folders_json = ? WHERE id = ?'),
+      add: db.prepare('INSERT INTO companions (id, name, profile_id, model, effort, instructions, instructions_at, session_id, created_at, appearance, body, color, voice, persona, reach, folders_json) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)'),
+      update: db.prepare('UPDATE companions SET name = ?, profile_id = ?, model = ?, effort = ?, instructions = ?, instructions_at = ?, appearance = ?, body = ?, color = ?, voice = ?, persona = ?, reach = ?, folders_json = ? WHERE id = ?'),
       setReach: db.prepare('UPDATE companions SET reach = ?, folders_json = ? WHERE id = ?'),
       setLooks: db.prepare('UPDATE companions SET body = ?, color = ? WHERE id = ?'),
       setSession: db.prepare('UPDATE companions SET session_id = ? WHERE id = ?'),
@@ -225,7 +227,7 @@ export class CompanionStore {
     const color = fields.color ?? firstUnusedColor(others.map((c) => c.color));
     this.db.exec('BEGIN');
     try {
-      this.statements.add.run(id, fields.name, fields.profileId, fields.model, fields.effort, fields.instructions, this.now(), fields.appearance ?? 'face', body, color, fields.voice ?? 'calm', fields.persona ?? '', fields.reach ?? 'projects', JSON.stringify(fields.folders ?? []));
+      this.statements.add.run(id, fields.name, fields.profileId, fields.model, fields.effort, fields.instructions, fields.instructions ? this.now() : null, this.now(), fields.appearance ?? 'face', body, color, fields.voice ?? 'calm', fields.persona ?? '', fields.reach ?? 'projects', JSON.stringify(fields.folders ?? []));
       for (const root of fields.projects ?? []) this.statements.addProject.run(id, root);
       this.db.exec('COMMIT');
     } catch (error) {
@@ -240,7 +242,7 @@ export class CompanionStore {
     const current = this.get(id);
     this.db.exec('BEGIN');
     try {
-      this.statements.update.run(fields.name, fields.profileId, fields.model, fields.effort, fields.instructions, fields.appearance ?? current?.appearance ?? 'face', fields.body ?? current?.body ?? 'blob', fields.color ?? current?.color ?? 'violet', fields.voice ?? current?.voice ?? 'calm', fields.persona ?? current?.persona ?? '', fields.reach ?? current?.reach ?? 'projects', JSON.stringify(fields.folders ?? current?.folders ?? []), id);
+      this.statements.update.run(fields.name, fields.profileId, fields.model, fields.effort, fields.instructions, current && current.instructions === fields.instructions ? current.instructionsAt : this.now(), fields.appearance ?? current?.appearance ?? 'face', fields.body ?? current?.body ?? 'blob', fields.color ?? current?.color ?? 'violet', fields.voice ?? current?.voice ?? 'calm', fields.persona ?? current?.persona ?? '', fields.reach ?? current?.reach ?? 'projects', JSON.stringify(fields.folders ?? current?.folders ?? []), id);
       this.statements.clearProjects.run(id);
       for (const root of fields.projects ?? []) this.statements.addProject.run(id, root);
       this.db.exec('COMMIT');

@@ -206,6 +206,7 @@ const NamedCompanionSchema = z.object({
   model: z.string().nullable(),
   effort: z.string().nullable(),
   instructions: z.string(),
+  instructionsAt: z.number().nullable().default(null),
   sessionId: z.string().nullable(),
   paused: z.boolean(),
   folder: z.string(),

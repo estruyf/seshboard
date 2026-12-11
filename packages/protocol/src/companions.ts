@@ -69,6 +69,8 @@ export interface NamedCompanion {
   effort: string | null;
   /** Your text for how it works. */
   instructions: string;
+  /** When you last changed its instructions; null when not since this was kept. */
+  instructionsAt?: number | null;
   /** Its own session, once it has one. */
   sessionId: string | null;
   /** Paused: it starts no sessions until you resume it. */
@@ -759,3 +761,51 @@ export interface CompanionRelay {
 
 /** Whether an ask still waits for its answer. */
 export const isOpenAsk = (ask: Pick<CompanionAsk, 'state'>): boolean => ask.state === 'waiting' || ask.state === 'working';
+
+// --- Rules as exceptions (Settings › Companions › What it may do) -----------------------------------------------------
+
+/** A rule that differs from the preset: its tool, its project (null: all), its choice, and what the preset says there. */
+export interface RuleException {
+  tool: RuleTool;
+  projectRoot: string | null;
+  choice: RuleChoice;
+  presetChoice: RuleChoice;
+  /** The stored rule, or null when the difference is a preset's Allow with no rule left (it asks). */
+  rule: Pick<CompanionRule, 'projectRoot' | 'tool' | 'choice' | 'lastAppliedAt'> | null;
+}
+
+/** What the preset says of a tool in all projects: Allow for its tools, Ask for the rest. */
+export const presetChoiceOf = (preset: AutonomyPreset, tool: RuleTool): RuleChoice => (presetTools(preset).includes(tool) ? 'allow' : 'ask');
+
+/**
+ * Splits a companion's rules for Settings: the preset they are closest to (the fewest `presetChanges`; the earlier
+ * preset on a tie), the exceptions to it, and the tools that only follow it. A rule no preset sets (passing on your
+ * approvals) is an exception once it says anything but Ask. "Change" on a tool that follows the preset makes it an
+ * exception (`exceptionFor`).
+ */
+export function ruleExceptions<R extends Pick<CompanionRule, 'projectRoot' | 'tool' | 'choice'> & { lastAppliedAt?: number | null }>(rules: readonly R[]): { preset: AutonomyPreset; exceptions: RuleException[]; fromPreset: Array<{ tool: RuleTool; choice: RuleChoice }> } {
+  const matched = autonomyPresetOf(rules);
+  const preset = matched !== 'custom' ? matched : AUTONOMY_PRESETS.reduce((best, p) => (presetChanges(rules, p).length < presetChanges(rules, best).length ? p : best), AUTONOMY_PRESETS[0]!);
+  const exceptions: RuleException[] = [];
+  const of = (r: R) => ({ projectRoot: r.projectRoot, tool: r.tool, choice: r.choice, lastAppliedAt: r.lastAppliedAt ?? null });
+  for (const r of rules) {
+    // A rule for one project differs from what the preset says in all of them.
+    const presetChoice = presetChoiceOf(preset, r.tool);
+    // An Allow on what always asks asks all the same: it is no difference.
+    const effective = r.choice === 'allow' && ALWAYS_ASK.includes(r.tool) ? 'ask' : r.choice;
+    if (effective !== presetChoice) exceptions.push({ tool: r.tool, projectRoot: r.projectRoot, choice: effective, presetChoice, rule: of(r) });
+  }
+  // A preset's Allow with no rule for it in all projects: it asks now.
+  for (const tool of presetTools(preset)) {
+    if (!rules.some((r) => r.tool === tool && r.projectRoot === null)) exceptions.push({ tool, projectRoot: null, choice: 'ask', presetChoice: 'allow', rule: null });
+  }
+  const differs = new Set(exceptions.filter((e) => e.projectRoot === null).map((e) => e.tool));
+  const fromPreset = RULE_TOOLS.filter((tool) => !differs.has(tool)).map((tool) => ({ tool, choice: presetChoiceOf(preset, tool) }));
+  return { preset, exceptions, fromPreset };
+}
+
+/** The choice "Change" sets on a tool that follows the preset: the other of Allow and Ask, or Block where Allow isn't offered. */
+export function exceptionFor(tool: RuleTool, presetChoice: RuleChoice): RuleChoice {
+  if (presetChoice === 'allow') return 'ask';
+  return ruleChoicesFor(tool).includes('allow') ? 'allow' : 'block';
+}

@@ -367,10 +367,13 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     // No rules yet: the hint near the top, and Ask me every time picked over the Rules.
     if (!(await waitInPage(win, `!!${settingsCard}.querySelector('[data-companion-rules-hint]') && ${settingsCard}.querySelector('[data-companion-autonomy]')?.dataset.companionAutonomy === 'ask' && !${settingsCard}.querySelector('[data-companion-autonomy][aria-busy]')`, 3_000))) return 'a companion with no rules shows no hint, or its preset is not Ask me every time';
     await deps.shotBoth('companion-settings-hint');
+    // + Add rule opens the form under the exceptions; its defaults are Allow · Start sessions in all projects.
+    await js(win, `${settingsCard}.querySelector('[data-companion-rule-new-open]').click()`);
+    if (!(await waitInPage(win, `!!${settingsCard}.querySelector('[data-companion-rule-add]')`, 3_000))) return '+ Add rule did not open its form';
     await js(win, `${settingsCard}.querySelector('[data-companion-rule-add]').click()`);
-    if (!(await waitInPage(win, `!!${settingsCard}.querySelector('[data-companion-rule="start_session:all"]')`, 3_000))) return 'Add rule did not add Allow · Start sessions in all projects';
-    // One Allow is no preset: Custom, and the hint goes.
-    if (!(await waitInPage(win, `${settingsCard}.querySelector('[data-companion-autonomy]')?.dataset.companionAutonomy === 'custom' && !!${settingsCard}.querySelector('[data-companion-autonomy-custom]') && !${settingsCard}.querySelector('[data-companion-rules-hint]')`, 3_000))) return 'one Allow rule did not show Custom, or the hint stayed';
+    if (!(await waitInPage(win, `!!${settingsCard}.querySelector('[data-companion-rule="start_session:all"]') && ${settingsCard}.querySelector('[data-companion-rule-exceptions]')?.dataset.companionRuleExceptions === '1'`, 3_000))) return 'Add rule did not add Allow · Start sessions in all projects as the one rule that differs from the preset';
+    // One Allow is no preset: Ask me every time stays picked, the rule shows as an exception, and the hint goes.
+    if (!(await waitInPage(win, `${settingsCard}.querySelector('[data-companion-autonomy]')?.dataset.companionAutonomy === 'ask' && !!${settingsCard}.querySelector('[data-companion-autonomy-custom]') && !${settingsCard}.querySelector('[data-companion-rules-hint]')`, 3_000))) return 'one Allow rule did not show as an exception to Ask me every time, or the hint stayed';
     const startsBefore = lines<{ sessionId: string; tool: string }>(deps.logs.tools).slice(beforeTools).filter((a) => a.sessionId === ownId && a.tool === 'start_session').length;
     // Its other jobs work while this one starts, so it gets a lane of its own (a finished job gives its lane back).
     for (const id of [workerId, orchestratorId]) deps.host(id, project.path, 'running');
@@ -422,6 +425,8 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     await js(win, `document.querySelector('[role=menu] [data-nav-companion-unpin]').click()`);
     if (!(await waitInPage(win, `!${onRail} && ${settingsCard}.querySelector('[data-companion-settings-rail-switch]')?.dataset.companionSettingsRailSwitch === 'off'`, 3_000))) return 'Unpin from rail did not take its face off the rail';
     // Deleting automation always asks: picking it leaves Block as the rule to set, with no Allow.
+    await js(win, `${settingsCard}.querySelector('[data-companion-rule-new-open]').click()`);
+    if (!(await waitInPage(win, `!!${settingsCard}.querySelector('[data-companion-rule-tool]')`, 3_000))) return '+ Add rule did not open its form again';
     await js(win, `${settingsCard}.querySelector('[data-companion-rule-tool]').click()`);
     if (!(await waitInPage(win, `[...document.querySelectorAll('[role=listbox] [role=option]')].some((o) => o.innerText.startsWith('Delete automation'))`, 3_000))) return 'the rule’s tool list has no Delete automation';
     await js(win, `[...document.querySelectorAll('[role=listbox] [role=option]')].find((o) => o.innerText.startsWith('Delete automation')).click()`);
@@ -433,12 +438,16 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     await waitInPage(win, `!document.querySelector('[role=listbox]')`, 2_000);
     // How much on its own: Start and steer sessions sets its three Allows (shell commands too); Also run automation never allows what always asks.
     const ruleKeys = `[...${settingsCard}.querySelectorAll('[data-companion-rule]')].map((r) => r.dataset.companionRule).sort().join()`;
+    const presetAllows = `[...${settingsCard}.querySelectorAll('[data-companion-rule-preset]')].filter((r) => r.innerText.includes('Allow')).map((r) => r.dataset.companionRulePreset).sort().join()`;
     await js(win, `${settingsCard}.querySelector('[data-companion-settings-preset="sessions"]').click()`);
-    if (!(await waitInPage(win, `${ruleKeys} === 'message_session:all,run_commands:all,start_session:all' && ${settingsCard}.querySelector('[data-companion-autonomy]')?.dataset.companionAutonomy === 'sessions' && !${settingsCard}.querySelector('[data-companion-autonomy][aria-busy]')`, 5_000))) return `Start and steer sessions left the rules ${String(await js(win, ruleKeys))}`;
+    if (!(await waitInPage(win, `${ruleKeys} === '' && ${settingsCard}.querySelector('[data-companion-autonomy]')?.dataset.companionAutonomy === 'sessions' && !${settingsCard}.querySelector('[data-companion-autonomy][aria-busy]')`, 5_000))) return `Start and steer sessions left the rules that differ ${String(await js(win, ruleKeys))}`;
+    // ▸ n rules come from the preset: its three Allows, read-only, each with Change.
+    await js(win, `${settingsCard}.querySelector('[data-companion-rule-preset-toggle]').click()`);
+    if (!(await waitInPage(win, `${presetAllows} === 'message_session,run_commands,start_session'`, 3_000))) return `the rules from Start and steer sessions are ${String(await js(win, presetAllows))}`;
     await deps.shotBoth('companion-settings-presets');
     await js(win, `${settingsCard}.querySelector('[data-companion-settings-preset="automation"]').click()`);
     if (!(await waitInPage(win, `${settingsCard}.querySelector('[data-companion-autonomy]')?.dataset.companionAutonomy === 'automation' && !${settingsCard}.querySelector('[data-companion-autonomy][aria-busy]')`, 5_000))) return 'Also run automation did not take';
-    if (await js(win, `${ruleKeys}.includes('delete:') || ${ruleKeys}.includes('clean_worktrees:')`)) return 'Also run automation allowed deleting or cleaning up worktrees';
+    if (!(await waitInPage(win, `${ruleKeys} === '' && !${presetAllows}.includes('delete') && !${presetAllows}.includes('clean_worktrees') && ${presetAllows}.includes('run_pipeline')`, 3_000))) return 'Also run automation allowed deleting or cleaning up worktrees, or left a rule that differs';
     await js(win, `${settingsCard}.querySelector('[data-companion-settings-preset="ask"]').click()`);
     if (!(await waitInPage(win, `${ruleKeys} === '' && ${settingsCard}.querySelector('[data-companion-autonomy]')?.dataset.companionAutonomy === 'ask' && !${settingsCard}.querySelector('[data-companion-autonomy][aria-busy]')`, 5_000))) return 'Ask me every time did not remove the rules';
     // The hint is back with no rules; Dismiss puts it away.
@@ -460,6 +469,8 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     if (!(await waitInPage(win, `${reachOf} === 'projects' && !${settingsCard}.querySelector('[data-companion-settings-reach-badge]') && !${settingsCard}.querySelector('[data-companion-settings-reach-warning]')`, 5_000))) return 'back to Its projects, the Anywhere badge or warning stayed';
     // A General change shows the unsaved bar with Save, in view at the bottom; Discard puts it back.
     if (await js(win, `!!${settingsCard}.querySelector('[data-companion-settings-unsaved]')`)) return 'the unsaved bar shows with nothing changed';
+    await js(win, `${settingsCard}.querySelector('[data-companion-settings-edit-instructions]')?.click()`);
+    if (!(await waitInPage(win, `!!${settingsCard}.querySelector('[data-companion-settings-instructions]')`, 3_000))) return 'Edit instructions did not open its field';
     await setFieldValue(win, `[data-companion-settings="${String(await js(win, `${settingsCard}.dataset.companionSettings`))}"] [data-companion-settings-instructions]`, 'Keep pull requests small. Changed.');
     const unsavedBar = `${settingsCard}.querySelector('[data-companion-settings-unsaved]')`;
     if (!(await waitInPage(win, `!!${unsavedBar}?.querySelector('[data-companion-settings-save]:not([disabled])') && (() => { const r = ${unsavedBar}.getBoundingClientRect(); return r.bottom <= innerHeight && r.top >= 0; })()`, 3_000))) return 'a changed field shows no unsaved bar with Save in view';
