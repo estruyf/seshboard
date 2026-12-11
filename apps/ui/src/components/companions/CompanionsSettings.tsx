@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { Plus, X } from 'lucide-react';
-import { ALL_PROJECTS_ONLY, ALWAYS_ASK, ruleChoicesFor, BUILTIN_PROFILE_ID, LOOK_HOURS, type LookSchedule, companionNameError, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, MAX_COMPANION_PERSONA, RULE_TOOL_LABELS, RULE_TOOLS, ruleLine, type CompanionReach, type CompanionVoice, type Effort, type NamedCompanion, type RuleChoice, type RuleTool } from '@seshboard/protocol/client';
+import { ALL_PROJECTS_ONLY, ALWAYS_ASK, ruleChoicesFor, BUILTIN_PROFILE_ID, LOOK_HOURS, lookSkipLine, type LookSchedule, companionNameError, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, MAX_COMPANION_PERSONA, RULE_TOOL_LABELS, RULE_TOOLS, ruleLine, type CompanionReach, type CompanionVoice, type Effort, type NamedCompanion, type RuleChoice, type RuleTool } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { shortAge } from '../../lib/format.ts';
 import { pinCompanion, unpinCompanion, useCompanions } from '../../state/companionsStore.ts';
@@ -425,10 +425,24 @@ function ruleOf(days: readonly number[], time: string): LookSchedule {
 function LookSettings({ companion }: { companion: NamedCompanion }) {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
-  const look = companion.look;
+  // What you just picked, until the engine sends it back: a second click before then builds on the first instead of
+  // on the schedule the window had, so quick clicks on the days never undo each other.
+  const [picked, setPicked] = useState<LookSchedule | null>(null);
+  const stored = JSON.stringify(companion.look);
+  useEffect(() => setPicked(null), [stored]);
+  const look = picked ?? companion.look;
   const days = look.kind === 'at' ? (look.rule.kind === 'daily' ? [0, 1, 2, 3, 4, 5, 6] : look.rule.kind === 'weekdays' ? [1, 2, 3, 4, 5] : look.rule.kind === 'weekly' ? look.rule.days : [1, 2, 3, 4, 5]) : [1, 2, 3, 4, 5];
   const time = look.kind === 'at' ? look.rule.time : '08:00';
-  const set = (next: LookSchedule) => void client?.call('companions.setLook', { id: companion.id, look: next }).catch((e: Error) => toast(`Could not change the look: ${e.message}`));
+  const set = (next: LookSchedule) => {
+    if (!client) return;
+    setPicked(next);
+    void client.call('companions.setLook', { id: companion.id, look: next }).catch((e: Error) => {
+      setPicked(null);
+      toast(`Could not change the look: ${e.message}`);
+    });
+  };
+  const when = (at: number) => new Date(at).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+  const last = companion.looks[0];
   return (
     <div className="flex flex-col gap-2 pt-2" data-companion-look>
       <div className="flex flex-col gap-0.5">
@@ -469,11 +483,23 @@ function LookSettings({ companion }: { companion: NamedCompanion }) {
         )}
       </div>
       )}
-      {companion.lookAvailable && companion.nextLookAt && (
-        <p className="text-meta text-faint" data-companion-look-next>
-          Next look {new Date(companion.nextLookAt).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })}
-          {companion.paused ? ', once you resume it' : ''}
-        </p>
+      {companion.lookAvailable && look.kind !== 'off' && (
+        <div className="flex flex-col gap-0.5 text-meta">
+          {companion.nextLookAt && (
+            <p className="text-faint" data-companion-look-next>
+              Next look {when(companion.nextLookAt)}
+              {companion.paused ? ', once you resume it' : ''}
+            </p>
+          )}
+          <p className="text-faint" data-companion-look-last>
+            {last ? `Last look ${when(last.at)}${last.error ? `, failed: ${last.error}` : ''}` : 'No look yet'}
+          </p>
+          {companion.lookSkip && (
+            <p className="text-muted" data-companion-look-skip>
+              {lookSkipLine(companion.lookSkip, when)}
+            </p>
+          )}
+        </div>
       )}
     </div>
   );

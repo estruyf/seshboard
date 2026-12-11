@@ -1510,4 +1510,11 @@ export const migrations: readonly string[] = [
   );
   CREATE INDEX companion_questions_companion ON companion_questions (companion_id, asked_at);
   `,
+  // v106: why a companion's due background look couldn't run (#424, section 5): the time it was due and the reason
+  // (paused, Do not disturb, a usage limit, no chat yet). A look at a time counts from it, so it runs at the next time
+  // instead of hours late. Cleared when a look runs or the schedule changes. Kept with the rest of `companions`.
+  `
+  ALTER TABLE companions ADD COLUMN look_skip_at INTEGER;
+  ALTER TABLE companions ADD COLUMN look_skip_reason TEXT;
+  `,
 ];

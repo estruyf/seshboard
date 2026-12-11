@@ -2,7 +2,7 @@ import { writeCompanionReply } from '@seshboard/protocol';
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { COMPANION_GREETING, COMPANION_INSTRUCTIONS, COMPANION_TOOLS, isSessionUpdate, parseAgentMessage, queuedStartTitle, toolsFor, type CatchUp, type LaterDraft, type SessionStartAsk, type WorkerStatus } from '@seshboard/protocol';
 import { openCacheDatabase } from '../db/database.ts';
 import { OrchestratorBridge } from '../orchestrator/orchestratorBridge.ts';
@@ -25,12 +25,12 @@ const card = (state: CatchUp['state'], did: string[] = []): CatchUp =>
   ({ sessionId: 's', turnId: 't', generatedAt: 0, source: 'fallback', state, ask: '', did, skipped: [], need: { kind: 'none', title: '', text: '' }, signals: {}, reviewMinutes: 1 }) as unknown as CatchUp;
 const DRAFT = { name: 'Nova', projects: [APP.root, SITE.root], profileId: null, model: null, effort: null, instructions: 'Branch from dev.' };
 
-function setup(overrides: Partial<CompanionsDeps> = {}) {
+function setup(overrides: Partial<CompanionsDeps> = {}, clock?: () => number) {
   const dir = tempDir();
   const cache = openCacheDatabase(join(dir, 'cache.sqlite'));
   cleanups.unshift(() => cache.close());
   let now = 1_000;
-  const store = new CompanionStore(cache.db, () => now++);
+  const store = new CompanionStore(cache.db, clock ?? (() => now++));
   const own: Array<{ folder: string; prompt: string; appendSystem: string }> = [];
   const started: Array<{ draft: LaterDraft; title: string }> = [];
   const asks: Array<{ sessionId: string; ask: SessionStartAsk }> = [];
@@ -591,6 +591,72 @@ describe('Companions: the background look and its suggestions', () => {
     const info = companions.infos()[0]!;
     expect(info.suggestions).toMatchObject([{ text: 'Fix the flaky test', projectRoot: APP.root, state: 'new' }]);
     expect(info.looks).toMatchObject([{ tokens: 500, suggestions: 1, error: null }]);
+  });
+
+  it('fires a look at a time on the minute it is due, re-arms for the next ticked day, and skips one it can’t run with the reason', async () => {
+    vi.useFakeTimers();
+    cleanups.unshift(() => vi.useRealTimers());
+    // Fri 11 Dec 2026, 15:30: MrTime's schedule, Tue, Wed and Fri at 16:00, set half an hour before Friday's.
+    vi.setSystemTime(new Date(2026, 11, 11, 15, 30));
+    const { companions, looks, block } = setup({}, () => Date.now());
+    const { id } = await companions.create(DRAFT);
+    companions.setLook(id, { kind: 'at', rule: { kind: 'weekly', days: [2, 3, 5], time: '16:00' } });
+    expect(companions.infos()[0]!.nextLookAt).toBe(new Date(2026, 11, 11, 16).getTime());
+    // As the engine runs it: a check every minute.
+    const timer = setInterval(() => companions.tick(Date.now()), 60_000);
+    cleanups.unshift(() => clearInterval(timer));
+    await vi.advanceTimersByTimeAsync(29 * 60_000);
+    expect(looks).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    expect(looks).toHaveLength(1);
+    let info = companions.infos()[0]!;
+    expect(info.lastLookAt).toBeGreaterThanOrEqual(new Date(2026, 11, 11, 16).getTime());
+    expect(info.nextLookAt).toBe(new Date(2026, 11, 15, 16).getTime());
+    // Over the weekend nothing; Tuesday and Wednesday at 16:00 one each.
+    await vi.advanceTimersByTimeAsync(new Date(2026, 11, 15, 16, 1).getTime() - Date.now());
+    expect(looks).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(new Date(2026, 11, 16, 16, 1).getTime() - Date.now());
+    expect(looks).toHaveLength(3);
+    // Friday under Do not disturb: skipped, with why, and not run late once it ends.
+    block({ dnd: true, limited: false });
+    await vi.advanceTimersByTimeAsync(new Date(2026, 11, 18, 16, 5).getTime() - Date.now());
+    expect(looks).toHaveLength(3);
+    info = companions.infos()[0]!;
+    expect(info.lookSkip).toEqual({ at: new Date(2026, 11, 18, 16).getTime(), reason: 'Do not disturb is on.', waiting: false });
+    expect(info.nextLookAt).toBe(new Date(2026, 11, 22, 16).getTime());
+    block({ dnd: false, limited: false });
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(looks).toHaveLength(3);
+    // Tuesday's runs, and the skip line goes.
+    await vi.advanceTimersByTimeAsync(new Date(2026, 11, 22, 16, 1).getTime() - Date.now());
+    expect(looks).toHaveLength(4);
+    expect(companions.infos()[0]!.lookSkip).toBeNull();
+  });
+
+  it('keeps why a look every few hours waits, and runs it once it can', async () => {
+    const { companions, looks, store } = setup();
+    const { id } = await companions.create(DRAFT);
+    companions.setLook(id, { kind: 'every', hours: 1 });
+    companions.setPaused(id, true);
+    const since = store.get(id)!.lookSince!;
+    companions.tick(since + 2 * 3_600_000);
+    expect(looks).toHaveLength(0);
+    expect(companions.infos()[0]!.lookSkip).toEqual({ at: since + 3_600_000, reason: 'It is paused.', waiting: true });
+    companions.setPaused(id, false);
+    companions.tick(since + 3 * 3_600_000);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(looks).toHaveLength(1);
+    expect(companions.infos()[0]!.lookSkip).toBeNull();
+  });
+
+  it('says a look waits for a chat when the companion has none yet', async () => {
+    const { companions, store, looks } = setup();
+    const { id } = await companions.create(DRAFT);
+    companions.setLook(id, { kind: 'every', hours: 1 });
+    store.setSession(id, null);
+    companions.tick(store.get(id)!.lookSince! + 2 * 3_600_000);
+    expect(looks).toHaveLength(0);
+    expect(companions.infos()[0]!.lookSkip?.reason).toBe('It has no chat yet.');
   });
 
   it('refuses suggest outside a look and every other tool in one', async () => {

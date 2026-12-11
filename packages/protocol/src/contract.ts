@@ -228,6 +228,7 @@ const NamedCompanionSchema = z.object({
   look: LookScheduleSchema,
   lastLookAt: z.number().nullable(),
   nextLookAt: z.number().nullable(),
+  lookSkip: z.object({ at: z.number(), reason: z.string(), waiting: z.boolean() }).nullable().default(null),
   looking: z.boolean(),
   looks: z.array(z.object({ at: z.number(), tokens: z.number().nullable(), suggestions: z.number(), error: z.string().nullable() })),
   suggestions: z.array(CompanionSuggestionSchema),

@@ -51,6 +51,7 @@ import {
   lookPrompt,
   MAX_SUGGESTION,
   nextLook,
+  lookStep,
   RAIL_PIN_LIMIT,
   startedSuggestionMessage,
   SUGGESTIONS_PER_LOOK,
@@ -353,7 +354,8 @@ export class Companions {
       lookAvailable: this.agent(c.profileId).look,
       look: c.look,
       lastLookAt: c.lastLookAt,
-      nextLookAt: nextLook(c.look, c.lastLookAt, c.lookSince ?? c.createdAt),
+      nextLookAt: nextLook(c.look, c.lastLookAt, c.lookSince ?? c.createdAt, c.lookSkipAt),
+      lookSkip: c.lookSkipAt !== null && c.lookSkipReason ? { at: c.lookSkipAt, reason: c.lookSkipReason, waiting: c.look.kind === 'every' } : null,
       looking: this.looking.has(c.id),
       looks: this.deps.store.looksOf(c.id),
       suggestions: this.deps.store.suggestionsOf(c.id).filter((s) => s.state === 'new'),
@@ -1040,12 +1042,27 @@ export class Companions {
     return null;
   }
 
-  /** Every minute: the looks that are due and may run, one at a time per companion. Never one whose schedule is off. */
+  /**
+   * Every minute: the looks that are due and may run, one at a time per companion. Never one whose schedule is off. A
+   * due look that can't run is never silent: its reason is kept for Settings and the Activity (and the log), and a look
+   * at a time is skipped to the rule's next time.
+   */
   tick(now: number): void {
     for (const companion of this.deps.store.list()) {
-      const due = nextLook(companion.look, companion.lastLookAt, companion.lookSince ?? companion.createdAt);
-      if (due === null || due > now || this.lookHoldOf(companion)) continue;
-      void this.lookNow(companion.id);
+      try {
+        const step = lookStep(companion.look, { last: companion.lastLookAt, since: companion.lookSince ?? companion.createdAt, skippedAt: companion.lookSkipAt, held: this.lookHoldOf(companion), running: this.looking.has(companion.id) }, now);
+        if (step.kind === 'run') void this.lookNow(companion.id);
+        else if (step.kind === 'skip' || step.kind === 'wait') {
+          // Once per due look and reason: a look that waits is checked again every minute.
+          if (companion.lookSkipAt === step.due && companion.lookSkipReason === step.reason) continue;
+          this.deps.store.lookSkipped(companion.id, step.due, step.reason);
+          this.deps.log('info', `Companion ${companion.name}: the look due at ${new Date(step.due).toISOString()} ${step.kind === 'skip' ? 'was skipped' : 'waits'}: ${step.reason}`);
+          this.deps.changed();
+        }
+      } catch (error) {
+        // One companion's schedule never stops the others'.
+        this.deps.log('warn', `Companion ${companion.name}: its look's schedule failed: ${(error as Error).message}`);
+      }
     }
   }
 

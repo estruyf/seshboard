@@ -16,6 +16,9 @@ export interface StoredCompanion {
   look: LookSchedule;
   lookSince: number | null;
   lastLookAt: number | null;
+  /** The last time a due look couldn't run, and why; null once a look runs or the schedule changes. */
+  lookSkipAt: number | null;
+  lookSkipReason: string | null;
   createdAt: number;
   /** The projects it reaches, by folder; null for all of them (no rows). */
   projects: string[] | null;
@@ -35,7 +38,7 @@ export interface StoredCompanion {
 }
 
 /** What a companion's fields are when stored: how it looks may be left to the store (the first body and colour free). */
-export type CompanionFields = Omit<StoredCompanion, 'id' | 'sessionId' | 'createdAt' | 'paused' | 'railPin' | 'look' | 'lookSince' | 'lastLookAt' | 'appearance' | 'body' | 'color' | 'voice' | 'persona' | 'reach' | 'folders'> & {
+export type CompanionFields = Omit<StoredCompanion, 'id' | 'sessionId' | 'createdAt' | 'paused' | 'railPin' | 'look' | 'lookSince' | 'lastLookAt' | 'lookSkipAt' | 'lookSkipReason' | 'appearance' | 'body' | 'color' | 'voice' | 'persona' | 'reach' | 'folders'> & {
   persona?: string;
   /** Left out: as it is (Its projects for a new one). */
   reach?: CompanionReach;
@@ -110,7 +113,7 @@ export class CompanionStore {
     private readonly now: () => number = Date.now,
   ) {
     this.statements = {
-      companions: db.prepare('SELECT id, name, profile_id AS profileId, model, effort, instructions, session_id AS sessionId, paused, look_json AS lookJson, look_since AS lookSince, last_look_at AS lastLookAt, created_at AS createdAt, appearance, body, color, voice, persona, reach, folders_json AS foldersJson, rail_pin AS railPin FROM companions ORDER BY created_at, rowid'),
+      companions: db.prepare('SELECT id, name, profile_id AS profileId, model, effort, instructions, session_id AS sessionId, paused, look_json AS lookJson, look_since AS lookSince, last_look_at AS lastLookAt, look_skip_at AS lookSkipAt, look_skip_reason AS lookSkipReason, created_at AS createdAt, appearance, body, color, voice, persona, reach, folders_json AS foldersJson, rail_pin AS railPin FROM companions ORDER BY created_at, rowid'),
       clearRailPins: db.prepare('UPDATE companions SET rail_pin = NULL WHERE rail_pin IS NOT NULL'),
       setRailPin: db.prepare('UPDATE companions SET rail_pin = ? WHERE id = ?'),
       projects: db.prepare('SELECT companion_id AS companionId, project_root AS projectRoot FROM companion_projects ORDER BY rowid'),
@@ -126,8 +129,9 @@ export class CompanionStore {
       setLooks: db.prepare('UPDATE companions SET body = ?, color = ? WHERE id = ?'),
       setSession: db.prepare('UPDATE companions SET session_id = ? WHERE id = ?'),
       setPaused: db.prepare('UPDATE companions SET paused = ? WHERE id = ?'),
-      setLook: db.prepare('UPDATE companions SET look_json = ?, look_since = ? WHERE id = ?'),
-      looked: db.prepare('UPDATE companions SET last_look_at = ? WHERE id = ?'),
+      setLook: db.prepare('UPDATE companions SET look_json = ?, look_since = ?, look_skip_at = NULL, look_skip_reason = NULL WHERE id = ?'),
+      looked: db.prepare('UPDATE companions SET last_look_at = ?, look_skip_at = NULL, look_skip_reason = NULL WHERE id = ?'),
+      lookSkipped: db.prepare('UPDATE companions SET look_skip_at = ?, look_skip_reason = ? WHERE id = ?'),
       suggestions: db.prepare('SELECT id, companion_id AS companionId, project_root AS projectRoot, text, state, created_at AS createdAt FROM companion_suggestions WHERE companion_id = ? ORDER BY created_at, rowid'),
       addSuggestion: db.prepare('INSERT INTO companion_suggestions (id, companion_id, project_root, text, state, created_at) VALUES (?, ?, ?, ?, \'new\', ?)'),
       answerSuggestion: db.prepare('UPDATE companion_suggestions SET state = ?, answered_at = ? WHERE id = ?'),
@@ -306,6 +310,12 @@ export class CompanionStore {
     const at = this.now();
     this.statements.looked.run(at, id);
     this.statements.addLook.run(id, at, look.tokens ?? 0, look.tokens === null ? 1 : 0, look.suggestions, look.error);
+    this.cache = null;
+  }
+
+  /** A due look couldn't run: when it was due and why. */
+  lookSkipped(id: string, at: number, reason: string): void {
+    this.statements.lookSkipped.run(at, reason, id);
     this.cache = null;
   }
 

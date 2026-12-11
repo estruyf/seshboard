@@ -87,6 +87,11 @@ export interface NamedCompanion {
   look: LookSchedule;
   lastLookAt: number | null;
   nextLookAt: number | null;
+  /**
+   * The last time a due look couldn't run, and why (paused, Do not disturb, a usage limit, no chat yet). `waiting`: a look
+   * every few hours that runs once it can; otherwise a look at a time that was skipped. Null once a look runs.
+   */
+  lookSkip?: { at: number; reason: string; waiting: boolean } | null;
   /** A look runs now. */
   looking: boolean;
   /** Its last looks, newest first: when, their tokens (null: its agent reported none) and suggestions, and why one failed. */

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, Lightbulb } from 'lucide-react';
-import { lookScheduleLine, type CompanionSuggestion, type NamedCompanion, type SuggestionAction } from '@seshboard/protocol/client';
+import { lookScheduleLine, lookSkipLine, type CompanionSuggestion, type NamedCompanion, type SuggestionAction } from '@seshboard/protocol/client';
 import { shortAge } from '../../lib/format.ts';
 import { toast } from '../../state/toastStore.ts';
 import { Button } from '../ui/Button.tsx';
@@ -199,6 +199,7 @@ function Suggestions({ companion }: { companion: NamedCompanion }) {
   const lookLine = [
     `Looks: ${lookScheduleLine(companion.look)}`,
     last ? `last ${shortAge(last.at) === 'now' ? 'just now' : `${shortAge(last.at)} ago`}, ${last.error ? 'failed' : `${last.tokens === null ? 'tokens unknown' : `${formatTokens(last.tokens)} tokens`}, ${last.suggestions} ${last.suggestions === 1 ? 'suggestion' : 'suggestions'}`}` : null,
+    companion.lookSkip ? lookSkipLine(companion.lookSkip, (at) => new Date(at).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })) : null,
   ]
     .filter(Boolean)
     .join(' · ');
