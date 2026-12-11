@@ -325,6 +325,8 @@ export const COMPANION_TOOLS = [
   'find_notes',
   'notify_me',
   'ask_user',
+  'propose_duty',
+  'update_duty',
   'usage',
   // Seshboard's automation in its projects, with `project` (the same tools every session has, behind its rules).
   'list_pipelines',
@@ -349,7 +351,7 @@ export const COMPANION_TOOLS = [
 ] as const;
 export type CompanionTool = (typeof COMPANION_TOOLS)[number];
 /** The companion's tools no other role has: allowed up front with the rest of the `seshboard` server's. */
-export const COMPANION_ONLY_TOOLS: readonly CompanionTool[] = ['list_projects', 'start_orchestrator', 'list_sessions', 'message_companion', 'read_notes', 'write_notes', 'find_notes', 'ask_user'];
+export const COMPANION_ONLY_TOOLS: readonly CompanionTool[] = ['list_projects', 'start_orchestrator', 'list_sessions', 'message_companion', 'read_notes', 'write_notes', 'find_notes', 'ask_user', 'propose_duty', 'update_duty'];
 
 export const COMPANION_INSTRUCTIONS = [
   'These tools make this session a companion in Seshboard: it starts and follows sessions in the user’s projects, and keeps notes across jobs.',
@@ -490,6 +492,45 @@ export const COMPANION_TOOL_SPECS: readonly OrchestratorToolSpec[] = [
       additionalProperties: false,
     },
     annotations: { title: 'Ask the user' },
+  },
+  {
+    name: 'propose_duty',
+    title: 'Propose a duty',
+    description:
+      'When the user states a standing order (something to do regularly, such as “check my Productive tasks every morning”), propose it as a duty: a “Save as duty?” card in your chat with Review and save, and Just this once. It saves nothing: the user reviews and saves it, or runs it once. If they already have a duty like it, the card asks whether to update that one or keep both. It returns at once.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sentence: text('The standing order in the user’s own words', 500),
+        name: text('A short name, such as “Overdue Productive tasks”', 60),
+        when: { type: 'object', description: '{"kind":"brief"} (every morning, in the brief), {"kind":"at","rule":{"kind":"daily"|"weekdays","time":"HH:MM"}} or {"kind":"at","rule":{"kind":"weekly","days":[0-6],"time":"HH:MM"}}, {"kind":"every","hours":N} (1 or more), or {"kind":"event","event":"session-finished"|"job-finished"|"pr-changed"}' },
+        sources: { type: 'array', items: { type: 'string' }, description: 'Your sources it needs, by name (/productive-api, @gmail, GitHub): only ones that are on, only what it needs' },
+        outcome: { type: 'string', enum: ['tell', 'draft', 'act'], description: 'Tell me (a card), Draft for me (mails and messages to others are always drafts), or Do it (within your rules)' },
+      },
+      required: ['sentence'],
+      additionalProperties: false,
+    },
+    annotations: { title: 'Propose a duty' },
+  },
+  {
+    name: 'update_duty',
+    title: 'Change a duty',
+    description: 'When the user asks to change one of your duties (“do the Productive check only on Mondays”), show the change on a card, “Change “<name>”?”, with the old value struck through and the new one, and Change it or Keep as is. It changes nothing until they say Change it. It returns at once.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        duty: text('The duty, by its name'),
+        name: text('A new name', 60),
+        sentence: text('New words for what it does', 500),
+        when: { type: 'object', description: 'A new when, as propose_duty takes it; {"kind":"brief","days":[1]} is the brief on Mondays only' },
+        sources: { type: 'array', items: { type: 'string' }, description: 'Its new sources, by name' },
+        outcome: { type: 'string', enum: ['tell', 'draft', 'act'] },
+        on: { type: 'boolean', description: 'Turn it on or off' },
+      },
+      required: ['duty'],
+      additionalProperties: false,
+    },
+    annotations: { title: 'Change a duty' },
   },
   {
     name: 'read_notes',

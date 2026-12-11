@@ -229,7 +229,12 @@ export type CompanionQuestionItem = { kind: 'companion-question'; key: string; a
 export type CompanionRelayItem = { kind: 'companion-relay'; key: string; at: number; relay: CompanionRelay };
 /** A job's card or echo in a companion's overview (#424, board 14): it stands for the job's items, which are in its thread. */
 export type CompanionJobItem = { kind: 'companion-job'; key: string; at: number | null; row: import('../companions/companionChatLayout.ts').JobCardRow | import('../companions/companionChatLayout.ts').JobEchoRow };
-export type RenderItem = DisplayItem | ActivityGroup | CompanionAskItem | CompanionQuestionItem | CompanionRelayItem | CompanionJobItem;
+/**
+ * One of a companion's cards in its own chat (#424, boards 17, 18, 22): the brief, an event, what it did on its own, a
+ * draft, a notice, a proposed duty or a change to one. Kept apart from its transcript, drawn where it happened.
+ */
+export type CompanionCardItem = { kind: 'companion-card'; key: string; at: number; card: import('@seshboard/protocol/client').CompanionCard };
+export type RenderItem = DisplayItem | ActivityGroup | CompanionAskItem | CompanionQuestionItem | CompanionRelayItem | CompanionJobItem | CompanionCardItem;
 
 /** When an item was written (an activity group: its first step), or null when it isn't known. */
 const renderAt = (item: RenderItem): number | null => (item.kind === 'activity' ? (item.items.find((i) => i.at !== null)?.at ?? null) : item.at);

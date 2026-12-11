@@ -52,6 +52,15 @@ import {
   type DutyRun,
   type DutyView,
   dutyPrompt,
+  dutyChanges,
+  findDuplicate,
+  heuristicProposal,
+  parseDutyProposal,
+  proposalPrompt,
+  proposalSummary,
+  type DutyProposal,
+  type ProposalSource,
+  type CardActionKind,
   dutyStatusLine,
   MAX_DUTIES,
   MAX_DUTY_NAME,
@@ -296,6 +305,11 @@ export interface CompanionsDeps {
     writeKey?(path: string, field: string | null, key: string): void;
     keychain?(service: string, key: string): Promise<void>;
   };
+  /**
+   * The short turn that proposes a duty from your sentence (#424, board 17): one question on the companion's profile and
+   * model, with no tools, answered as JSON. Left out (tests, the smoke): the sentence alone proposes it.
+   */
+  propose?(companion: StoredCompanion, prompt: string): Promise<{ answer: string | null; tokens: number | null }>;
   /** Its cards changed: every window and phone gets them again. */
   cardsChanged?(companionId: string, cards: CompanionCard[]): void;
   /** Something the windows show changed. */
@@ -945,6 +959,10 @@ export class Companions {
         }
         case 'list_projects':
           return { text: this.listProjects(companion) };
+        case 'propose_duty':
+          return await this.proposeDutyTool(companion, args);
+        case 'update_duty':
+          return this.updateDutyTool(companion, args);
         case 'list_computers': {
           if (!this.deps.elsewhere) return { text: 'No other computers are reachable from here.' };
           const wanted = typeof args.project === 'string' && args.project.trim() ? this.project(companion, args.project) : this.projectsOf(companion).length === 1 ? this.projectsOf(companion)[0]! : null;
@@ -1580,6 +1598,116 @@ export class Companions {
     const duty = this.deps.store.dutiesOf(companion.id).find((d) => d.on && !d.paused && d.when.kind === 'event' && d.when.event === event);
     if (!duty || this.workHoldOf(companion, 'duty')) return;
     void this.runDuty(companion.id, duty, 'run').catch((error: Error) => this.deps.log('warn', `Companion ${companion.name}: “${duty.name}” failed: ${error.message}`));
+  }
+
+  // --- Proposing and changing duties (#424, boards 17, 18) -----------------------------------------------------------
+
+  /** Its sources as a proposal sees them. */
+  private proposalSources(id: string): ProposalSource[] {
+    return this.deps.store.sourcesOf(id).map((s) => ({ id: s.id, name: sourceName(s), level: s.level, on: s.on }));
+  }
+
+  /**
+   * One sentence, the rest proposed: a short turn of the companion's returns the name, when, sources and outcome with why
+   * it picked each; whatever it leaves out comes from the sentence. Only sources that are on can be picked. Nothing is
+   * saved. A duty like it already there comes back as `duplicate`.
+   */
+  async proposeDuty(id: string, sentence: string): Promise<{ proposal: DutyProposal; duplicate: { id: string; name: string } | null }> {
+    const companion = this.deps.store.get(id);
+    if (!companion) throw new Error('No such companion.');
+    const text = sentence.replace(/\s+/g, ' ').trim().slice(0, MAX_DUTY_SENTENCE);
+    if (!text) throw new Error('Say what it should do.');
+    const sources = this.proposalSources(id);
+    let proposal: DutyProposal | null = null;
+    if (this.deps.propose) {
+      const answer = await this.deps.propose(companion, proposalPrompt(companion.name, text, sources)).catch((error: Error) => (this.deps.log('warn', `Companion ${companion.name}: a duty's proposal failed: ${error.message}`), null));
+      if (answer?.answer) proposal = parseDutyProposal(answer.answer, text, sources);
+    }
+    proposal ??= heuristicProposal(text, sources.filter((s) => s.on));
+    const duplicate = findDuplicate(proposal, this.deps.store.dutiesOf(id));
+    return { proposal, duplicate: duplicate ? { id: duplicate.id, name: duplicate.name } : null };
+  }
+
+  /** propose_duty: a "Save as duty?" card, or "You already have …" when one like it is there. Saves nothing. */
+  private async proposeDutyTool(companion: StoredCompanion, args: Record<string, unknown>): Promise<OrchestratorToolResult> {
+    const sentence = cardText(args.sentence, MAX_DUTY_SENTENCE);
+    if (!sentence) return fail('propose_duty needs the sentence.');
+    const sources = this.proposalSources(companion.id);
+    const proposal = parseDutyProposal(JSON.stringify({ name: args.name, when: args.when, sources: args.sources, outcome: args.outcome }), sentence, sources) ?? heuristicProposal(sentence, sources.filter((s) => s.on));
+    const duplicate = findDuplicate(proposal, this.deps.store.dutiesOf(companion.id));
+    const nameOf = (sid: string) => sources.find((s) => s.id === sid)?.name ?? 'a source';
+    if (duplicate) {
+      this.addCard(companion, { kind: 'proposal', icon: 'duty', title: `You already have “${duplicate.name}”.`, line: 'Same source and time. Update it, or keep both?', footer: proposalSummary(proposal, nameOf, companion.work.brief), actions: [{ kind: 'update', label: 'Update it', arg: JSON.stringify({ dutyId: duplicate.id, proposal }) }, { kind: 'both', label: 'Save a new one', arg: JSON.stringify(proposal) }], ref: `duty:${duplicate.id}` });
+      return { text: `The user already has the duty “${duplicate.name}”: a card asks whether to update it or keep both. Do not save anything yourself.` };
+    }
+    this.addCard(companion, { kind: 'proposal', icon: 'duty', title: 'Sounds like a standing order', line: `“${sentence}”`, footer: proposalSummary(proposal, nameOf, companion.work.brief), actions: [{ kind: 'review', label: 'Review and save', arg: JSON.stringify(proposal) }, { kind: 'once', label: 'Just this once', arg: sentence }], ref: null });
+    return { text: 'A “Save as duty?” card is in your chat. The user reviews and saves it, or runs it once. Do not save or run it yourself unless they say Just this once.' };
+  }
+
+  /** update_duty: a "Change “…”?" card with the old values struck through. Changes nothing until the user says so. */
+  private updateDutyTool(companion: StoredCompanion, args: Record<string, unknown>): OrchestratorToolResult {
+    const wanted = typeof args.duty === 'string' ? args.duty.trim().toLowerCase() : '';
+    const duties = this.deps.store.dutiesOf(companion.id);
+    const duty = duties.find((d) => d.id === wanted || d.name.toLowerCase() === wanted) ?? duties.find((d) => d.name.toLowerCase().includes(wanted));
+    if (!duty) return fail(`No duty called “${String(args.duty)}”. Your duties: ${duties.map((d) => d.name).join(', ') || 'none'}.`);
+    const sources = this.proposalSources(companion.id);
+    const patch: Partial<Pick<CompanionDuty, 'name' | 'sentence' | 'when' | 'sources' | 'outcome' | 'on'>> = {};
+    if (typeof args.name === 'string' && args.name.trim()) patch.name = cardText(args.name, MAX_DUTY_NAME);
+    if (typeof args.sentence === 'string' && args.sentence.trim()) patch.sentence = cardText(args.sentence, MAX_DUTY_SENTENCE);
+    if (args.when !== undefined) {
+      const when = readDutyWhen(args.when);
+      if (!when) return fail('That when is not one a duty takes.');
+      patch.when = when;
+    }
+    if (Array.isArray(args.sources)) patch.sources = args.sources.flatMap((n) => (typeof n === 'string' ? sources.filter((s) => s.on && s.name.toLowerCase() === n.trim().toLowerCase()).map((s) => s.id) : []));
+    if (args.outcome === 'tell' || args.outcome === 'draft' || args.outcome === 'act') patch.outcome = args.outcome;
+    if (typeof args.on === 'boolean') patch.on = args.on;
+    const changes = dutyChanges(duty, patch, { brief: companion.work.brief, sourceName: (sid) => sources.find((s) => s.id === sid)?.name ?? 'a source' });
+    if (!changes.length) return fail('That changes nothing. Say what should change.');
+    this.addCard(companion, { kind: 'change', icon: 'duty', title: `Change “${duty.name}”?`, line: changes.map((c) => `${c.field}: ${c.before} → ${c.after}`).join('; '), items: changes.map((c) => ({ icon: 'duty', title: c.field, line: c.after, before: c.before, actions: [] })), actions: [{ kind: 'change', label: 'Change it', arg: JSON.stringify({ dutyId: duty.id, patch }) }, { kind: 'keep', label: 'Keep as is' }], ref: `duty:${duty.id}` });
+    return { text: 'The change is on a card in your chat. Nothing changes until the user says Change it.' };
+  }
+
+  /**
+   * A button on one of its cards. Later and Keep as is put it away; Just this once sends the sentence to it as your
+   * words; Change it and Update it change the duty; Turn the duty off does. Review, Save a new one and the link buttons
+   * are the window's own; Review marks the card done once the duty is saved.
+   */
+  async cardAction(id: string, cardId: string, action: CardActionKind): Promise<void> {
+    const companion = this.deps.store.get(id);
+    const card = this.deps.store.card(cardId);
+    if (!companion || !card || card.companionId !== id) throw new Error('That card is gone.');
+    const button = card.actions.find((a) => a.kind === action);
+    if (!button && action !== 'review' && action !== 'later') throw new Error('That card has no such button.');
+    const done = (state: CompanionCard['state'] = 'done', patch: Partial<Pick<CompanionCard, 'title' | 'line' | 'actions'>> = {}) => {
+      this.deps.store.updateCard(cardId, state, patch);
+      this.cardsChanged(id);
+    };
+    switch (action) {
+      case 'later':
+      case 'keep':
+      case 'review':
+      case 'both':
+        return done();
+      case 'once':
+        done();
+        await this.messageFromUser(id, `Just this once: ${button!.arg ?? ''}`, null);
+        return;
+      case 'change':
+      case 'update': {
+        const { dutyId, patch, proposal } = JSON.parse(button!.arg ?? '{}') as { dutyId: string; patch?: Partial<CompanionDuty>; proposal?: DutyProposal };
+        const duty = this.deps.store.dutiesOf(id).find((d) => d.id === dutyId);
+        if (!duty) throw new Error('That duty is gone.');
+        const next = proposal ? { name: duty.name, sentence: proposal.sentence, when: proposal.when, sources: proposal.sources.length ? proposal.sources : duty.sources, outcome: proposal.outcome } : patch ?? {};
+        this.saveDuty(id, { id: duty.id, name: next.name ?? duty.name, sentence: next.sentence ?? duty.sentence, when: next.when ?? duty.when, sources: next.sources ?? duty.sources, outcome: next.outcome ?? duty.outcome, on: (patch?.on as boolean | undefined) ?? duty.on });
+        return done();
+      }
+      case 'duty-off':
+        if (button?.arg) this.setDutyOn(id, button.arg, false);
+        return done();
+      default:
+        return done();
+    }
   }
 
   // --- Runs of its own and Wakes on (#424, boards 11, 12, 22) ---------------------------------------------------------

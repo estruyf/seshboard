@@ -128,7 +128,7 @@ export type OverviewRow = OverviewItemRow | JobCardRow | JobEchoRow;
 function isMessage(item: RenderItem): boolean {
   if (item.kind === 'user') return !item.subagent;
   if (item.kind === 'text') return !item.subagent;
-  return item.kind === 'companion-relay' || item.kind === 'command';
+  return item.kind === 'companion-relay' || item.kind === 'command' || item.kind === 'companion-card';
 }
 
 const firstLine = (text: string): string | null => text.split('\n').map((l) => l.trim()).find(Boolean) ?? null;

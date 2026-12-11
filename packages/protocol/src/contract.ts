@@ -217,7 +217,7 @@ const CompanionCardSchema = z.object({
   icon: z.enum(CARD_ICONS),
   title: z.string(),
   line: z.string(),
-  items: z.array(z.object({ icon: z.enum(CARD_ICONS), title: z.string(), line: z.string(), actions: z.array(CardActionSchema) })),
+  items: z.array(z.object({ icon: z.enum(CARD_ICONS), title: z.string(), line: z.string(), actions: z.array(CardActionSchema), before: z.string().optional() })),
   footer: z.string().nullable(),
   actions: z.array(CardActionSchema),
   state: z.enum(['open', 'done', 'undone', 'discarded']),
@@ -232,11 +232,12 @@ const SourceOptionSchema = z.object({ kind: z.enum(SOURCE_KINDS), ref: z.string(
 /** One of a companion's sources as Settings shows it (`SourceView`). */
 const SourceViewSchema = SourceOptionSchema.extend({ id: z.string(), on: z.boolean(), level: z.enum(SOURCE_LEVELS), notes: z.string(), tools: z.record(z.string(), z.boolean()).optional(), kindWord: z.string(), usedBy: z.array(z.object({ id: z.string(), name: z.string() })) });
 const DutyRunSchema = z.object({ at: z.number(), kind: z.enum(['run', 'try']), result: z.enum(['found', 'nothing', 'failed']), summary: z.string(), tokens: z.number().nullable(), error: z.string().optional(), ms: z.number().optional(), card: z.object({ title: z.string(), line: z.string() }).nullable().optional() });
-const DutyWhenSchema = z.union([z.object({ kind: z.literal('brief') }), z.object({ kind: z.literal('at'), rule: BriefRuleSchema }), z.object({ kind: z.literal('every'), hours: z.number().int().min(MIN_DUTY_HOURS).max(MAX_DUTY_HOURS) }), z.object({ kind: z.literal('event'), event: z.enum(DUTY_EVENTS) })]);
+const DutyWhenSchema = z.union([z.object({ kind: z.literal('brief'), days: z.array(z.number().int().min(0).max(6)).max(7).optional() }), z.object({ kind: z.literal('at'), rule: BriefRuleSchema }), z.object({ kind: z.literal('every'), hours: z.number().int().min(MIN_DUTY_HOURS).max(MAX_DUTY_HOURS) }), z.object({ kind: z.literal('event'), event: z.enum(DUTY_EVENTS) })]);
 /** A duty as Save takes it (`CompanionDuty` without its runs). */
 const DutyInputSchema = z.object({ id: z.string().max(100).optional(), name: z.string().min(1).max(MAX_DUTY_NAME), sentence: z.string().min(1).max(MAX_DUTY_SENTENCE), when: DutyWhenSchema, sources: z.array(z.string().max(100)).max(20), outcome: z.enum(DUTY_OUTCOMES), on: z.boolean().optional() });
 /** One of a companion's duties as the windows show it (`DutyView`). */
 const DutyViewSchema = z.object({ id: z.string(), name: z.string(), sentence: z.string(), when: DutyWhenSchema, sources: z.array(z.string()), outcome: z.enum(DUTY_OUTCOMES), on: z.boolean(), runs: z.array(DutyRunSchema), paused: z.object({ sourceId: z.string(), reason: z.string(), at: z.number() }).nullable().optional(), since: z.number().optional(), skip: z.object({ at: z.number(), reason: z.string() }).nullable().optional(), nextAt: z.number().nullable(), status: z.string() });
+const DutyProposalSchema = z.object({ sentence: z.string(), name: z.string(), when: DutyWhenSchema, sources: z.array(z.string()), outcome: z.enum(DUTY_OUTCOMES), reasons: z.object({ name: z.string(), when: z.string(), sources: z.string(), outcome: z.string() }) });
 /** A suggestion of its background look. */
 const CompanionSuggestionSchema = z.object({ id: z.string(), companionId: z.string(), projectRoot: z.string().nullable(), text: z.string().max(MAX_SUGGESTION), state: z.enum(['new', 'started', 'not-now', 'never']), createdAt: z.number() });
 /** An open question of a companion's (ask_user, board 17): a card in its job tray. */
@@ -1944,6 +1945,10 @@ export const contract = {
     'companions.deleteDuty': { params: z.object({ id: z.string().min(1).max(100), dutyId: z.string().min(1).max(100) }), result: z.object({}) },
     /** Runs a duty once now: `try` a draft (or a saved one) and see what you'd get; `run` a saved one for real. */
     'companions.runDuty': { params: z.object({ id: z.string().min(1).max(100), duty: DutyInputSchema, kind: z.enum(['run', 'try']) }), result: z.object({ run: DutyRunSchema }) },
+    /** One sentence, the rest proposed (name, when, sources, outcome, with why): a short turn of the companion's. Saves nothing. */
+    'companions.proposeDuty': { params: z.object({ id: z.string().min(1).max(100), sentence: z.string().min(1).max(MAX_DUTY_SENTENCE) }), result: z.object({ proposal: DutyProposalSchema, duplicate: z.object({ id: z.string(), name: z.string() }).nullable() }) },
+    /** A button on one of its cards (Later, Just this once, Change it, Undo, Stop doing this, Discard…). */
+    'companions.cardAction': { params: z.object({ id: z.string().min(1).max(100), cardId: z.string().min(1).max(100), action: z.enum(CARD_ACTIONS) }), result: z.object({}) },
     /** Its cards in its chat (the brief, events, what it did on its own, drafts, notices), newest first. */
     'companions.cards': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ cards: z.array(CompanionCardSchema) }) },
     /** Runs its brief now (Run it now): null when it ran, else why it couldn't (paused, Do not disturb, a usage limit). */

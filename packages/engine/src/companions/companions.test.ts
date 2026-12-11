@@ -1805,3 +1805,60 @@ describe('Companions: an old background look moves to How it works for you', () 
     expect(third.infos()[0]!.duties).toHaveLength(1);
   });
 });
+
+describe('Companions: proposing and changing duties', () => {
+  const sourcesDeps = { skills: () => [{ name: 'productive-api', dir: '/s', description: null, keyPath: null, keyField: null, keychain: null, readme: null, text: '' }], mcp: async () => [], gh: async () => ({ code: 0, stdout: '', stderr: '' }) };
+
+  it('proposes from one sentence through a short turn, only with sources that are on, and saves nothing', async () => {
+    const prompts: string[] = [];
+    const { companions } = setup({ sources: sourcesDeps, propose: async (_c, prompt) => (prompts.push(prompt), { answer: '{"name":"Overdue Productive tasks","when":{"kind":"brief"},"sources":["/productive-api"],"outcome":"tell","reasons":{"when":"from “every morning”"}}', tokens: 300 }) });
+    const { id } = await companions.create(DRAFT);
+    const sourceId = await companions.addSource(id, { kind: 'skill', ref: 'productive-api', level: 'read' });
+    const { proposal, duplicate } = await companions.proposeDuty(id, 'check my Productive tasks every morning');
+    expect(prompts[0]).toContain('/productive-api');
+    expect(proposal).toMatchObject({ name: 'Overdue Productive tasks', when: { kind: 'brief' }, sources: [sourceId], outcome: 'tell', reasons: { when: 'from “every morning”' } });
+    expect(duplicate).toBeNull();
+    expect(companions.infos()[0]!.duties).toEqual([]);
+  });
+
+  it('propose_duty puts a Save as duty? card in its chat, and Just this once sends the sentence as your words', async () => {
+    const { companions, sent } = setup({ sources: sourcesDeps });
+    const { id } = await companions.create(DRAFT);
+    await companions.addSource(id, { kind: 'skill', ref: 'productive-api', level: 'read' });
+    const result = await companions.run(id, 'own-1', 'propose_duty', { sentence: 'every morning check my /productive-api tasks and tell me', sources: ['/productive-api'], when: { kind: 'brief' }, outcome: 'tell' });
+    expect(result.error).toBeFalsy();
+    const [card] = companions.cards(id);
+    expect(card).toMatchObject({ kind: 'proposal', title: 'Sounds like a standing order', line: '“every morning check my /productive-api tasks and tell me”', footer: 'In the brief, weekdays · /productive-api · Tell me' });
+    expect(card!.actions.map((a) => a.label)).toEqual(['Review and save', 'Just this once']);
+    expect(companions.infos()[0]!.duties).toEqual([]);
+    await companions.cardAction(id, card!.id, 'once');
+    expect(sent.at(-1)?.text).toContain('Just this once: every morning check my /productive-api tasks and tell me');
+    expect(companions.cards(id)[0]!.state).toBe('done');
+  });
+
+  it('asks to update or keep both when it proposes one like a duty there', async () => {
+    const { companions } = setup({ sources: sourcesDeps });
+    const { id } = await companions.create(DRAFT);
+    const sourceId = await companions.addSource(id, { kind: 'skill', ref: 'productive-api', level: 'read' });
+    companions.saveDuty(id, { name: 'Overdue Productive tasks', sentence: 'check my Productive tasks every morning', when: { kind: 'brief' }, sources: [sourceId], outcome: 'tell' });
+    await companions.run(id, 'own-1', 'propose_duty', { sentence: 'look at /productive-api in the brief', sources: ['/productive-api'], when: { kind: 'brief' } });
+    const [card] = companions.cards(id);
+    expect(card).toMatchObject({ title: 'You already have “Overdue Productive tasks”.', line: 'Same source and time. Update it, or keep both?' });
+    expect(card!.actions.map((a) => a.label)).toEqual(['Update it', 'Save a new one']);
+  });
+
+  it('update_duty shows the change, struck through, and changes it only on Change it', async () => {
+    const { companions } = setup({ sources: sourcesDeps });
+    const { id } = await companions.create(DRAFT);
+    const sourceId = await companions.addSource(id, { kind: 'skill', ref: 'productive-api', level: 'read' });
+    companions.saveDuty(id, { name: 'Overdue Productive tasks', sentence: 'check my Productive tasks every morning', when: { kind: 'brief' }, sources: [sourceId], outcome: 'tell' });
+    await companions.run(id, 'own-1', 'update_duty', { duty: 'Overdue Productive tasks', when: { kind: 'brief', days: [1] } });
+    const [card] = companions.cards(id);
+    expect(card).toMatchObject({ kind: 'change', title: 'Change “Overdue Productive tasks”?' });
+    expect(card!.items).toEqual([{ icon: 'duty', title: 'When', before: 'In the brief, weekdays', line: 'In the brief, Mondays', actions: [] }]);
+    expect(companions.infos()[0]!.duties[0]!.when).toEqual({ kind: 'brief' });
+    await companions.cardAction(id, card!.id, 'change');
+    expect(companions.infos()[0]!.duties[0]!.when).toEqual({ kind: 'brief', days: [1] });
+    expect(await companions.run(id, 'own-1', 'update_duty', { duty: 'Nope' })).toMatchObject({ error: true });
+  });
+});

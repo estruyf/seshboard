@@ -54,3 +54,72 @@ describe('runs', () => {
     expect(prompt).toContain('Nothing new sends the user nothing.');
   });
 });
+
+import { dutyChanges, findDuplicate, heuristicProposal, outcomeConflict, parseDutyProposal, proposalSummary, sentenceRefs, type ProposalSource } from './companionDuties.ts';
+
+const SOURCES: ProposalSource[] = [
+  { id: 's1', name: '/productive-api', level: 'read', on: true },
+  { id: 's2', name: '@gmail', level: 'draft', on: true },
+  { id: 's3', name: 'Worklog', level: 'read', on: true },
+  { id: 's4', name: '@notion', level: 'read', on: false },
+];
+
+describe('proposals', () => {
+  it('reads a sentence on its own: every morning is the brief, its sources, tell me', () => {
+    const p = heuristicProposal('every morning check my /productive-api tasks and tell me what is overdue', SOURCES);
+    expect(p).toMatchObject({ when: { kind: 'brief' }, sources: ['s1'], outcome: 'tell' });
+    expect(p.reasons).toEqual({ name: 'from your sentence', when: 'from “every morning”', sources: 'only what it needs', outcome: '“tell me” in your sentence' });
+  });
+  it('reads every few hours, days and a time, events, and drafts', () => {
+    expect(heuristicProposal('every 4 hours look at @gmail', SOURCES).when).toEqual({ kind: 'every', hours: 4 });
+    expect(heuristicProposal('on Mondays at 9am summarise my week', SOURCES).when).toEqual({ kind: 'at', rule: { kind: 'weekly', days: [1], time: '09:00' } });
+    expect(heuristicProposal('when a job finishes, check its pull request', SOURCES).when).toEqual({ kind: 'event', event: 'job-finished' });
+    expect(heuristicProposal('reply to invoice mails in @gmail', SOURCES).outcome).toBe('draft');
+  });
+  it('parses the companion’s answer, only with sources that are on, and falls back field by field', () => {
+    const answer = 'Here it is:\n```json\n{"name":"Overdue Productive tasks","when":{"kind":"brief"},"sources":["/productive-api","@notion"],"outcome":"tell","reasons":{"when":"from “every morning”","sources":"only what it needs","outcome":"“tell me” in your sentence"}}\n```';
+    const p = parseDutyProposal(answer, 'every morning check my Productive tasks and tell me', SOURCES)!;
+    expect(p).toMatchObject({ name: 'Overdue Productive tasks', when: { kind: 'brief' }, sources: ['s1'], outcome: 'tell' });
+    expect(p.reasons.when).toBe('from “every morning”');
+    const loose = parseDutyProposal('{"when":{"kind":"every","hours":0},"outcome":"maybe"}', 'every 2 hours check @gmail', SOURCES)!;
+    expect(loose.when).toEqual({ kind: 'every', hours: 1 });
+    expect(loose.outcome).toBe('tell');
+    expect(loose.sources).toEqual(['s2']);
+    expect(parseDutyProposal('no idea', 'x', SOURCES)).toBeNull();
+  });
+  it('finds the names in a sentence, and the closest for one it can’t find', () => {
+    const refs = sentenceRefs('check /productiv and @gmail.', SOURCES);
+    expect(refs.map((r) => [r.token, r.match?.id ?? null, r.closest?.name ?? null])).toEqual([
+      ['/productiv', null, '/productive-api'],
+      ['@gmail', 's2', null],
+    ]);
+  });
+  it('finds a duplicate by sources and when, or a very similar sentence', () => {
+    const duties = [{ sentence: 'check my Productive tasks every morning', sources: ['s1'], when: { kind: 'brief' } as const }];
+    expect(findDuplicate({ sentence: 'something else entirely', sources: ['s1'], when: { kind: 'brief' } }, duties)).toBe(duties[0]);
+    expect(findDuplicate({ sentence: 'every morning check my productive tasks', sources: [], when: { kind: 'every', hours: 3 } }, duties)).toBe(duties[0]);
+    expect(findDuplicate({ sentence: 'summarise my week on Fridays', sources: ['s3'], when: { kind: 'brief' } }, duties)).toBeNull();
+  });
+  it('says a change field by field, and a proposal in one line', () => {
+    const duty = { name: 'Overdue Productive tasks', sentence: 'x', when: { kind: 'brief' } as const, outcome: 'tell' as const, on: true, sources: ['s1'] };
+    expect(dutyChanges(duty, { when: { kind: 'at', rule: { kind: 'weekly', days: [1], time: '08:30' } } }, { sourceName: (id) => id })).toEqual([{ field: 'When', before: 'In the brief', after: 'Mondays at 08:30' }]);
+    expect(proposalSummary({ when: { kind: 'brief' }, sources: ['s1'], outcome: 'tell' }, () => 'Productive')).toBe('In the brief · Productive · Tell me');
+  });
+  it('sees Do it with a source on Read as a conflict, and not Tell me or Draft', () => {
+    expect(outcomeConflict('act', [{ id: 'w', level: 'read' as const }])?.id).toBe('w');
+    expect(outcomeConflict('draft', [{ id: 'w', level: 'read' as const }])).toBeNull();
+    expect(outcomeConflict('act', [{ id: 'w', level: 'act' as const }])).toBeNull();
+  });
+});
+
+describe('a duty in the brief on some days', () => {
+  it('reads and says its days, and runs only in those briefs', async () => {
+    const { inTodaysBrief } = await import('./companionDuties.ts');
+    expect(readDutyWhen({ kind: 'brief', days: [1, 1, 9] })).toEqual({ kind: 'brief', days: [1] });
+    expect(readDutyWhen({ kind: 'brief', days: [0, 1, 2, 3, 4, 5, 6] })).toEqual({ kind: 'brief' });
+    expect(whenLine({ kind: 'brief', days: [1] })).toBe('In the brief, Mondays');
+    expect(inTodaysBrief({ kind: 'brief', days: [1] }, at(7, 8))).toBe(true);
+    expect(inTodaysBrief({ kind: 'brief', days: [1] }, at(8, 8))).toBe(false);
+    expect(inTodaysBrief({ kind: 'brief' }, at(8, 8))).toBe(true);
+  });
+});

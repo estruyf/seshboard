@@ -36,6 +36,8 @@ export interface CardItem {
   title: string;
   line: string;
   actions: CardAction[];
+  /** A change card's old value, struck through before `line` (the new one). */
+  before?: string;
 }
 
 /** Where a card stands: open, answered (done), undone (did on its own, then Undo), or discarded (a draft). */

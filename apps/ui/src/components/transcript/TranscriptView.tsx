@@ -133,6 +133,7 @@ import { buildDisplayItems, groupActivity, withCompanionAsks, withTimed, type Re
 import { useCompanionAnswers } from '../../state/companionAnswersStore.ts';
 import { inlineQuestions, showsInline } from '../../state/companionQuestions.ts';
 import { useCompanionRelays, useCompanionReplies } from '../../state/companionReplyStore.ts';
+import { useCompanionCards } from '../../state/companionCardsStore.ts';
 import { useRows } from '../../state/rowsStore.ts';
 import { aboutJobs, jobStarts, jobTags, queuedStarts, QUEUED_JOB } from '../companions/companionJobs.ts';
 import { jobGroupEntries } from '../../state/jobGroupEntries.ts';
@@ -985,9 +986,12 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const companionAsks = useSessionCompanionAsks(sessionId);
   const relays = useCompanionRelays(sessionId, chatCompanion !== null);
   const relayItems = useMemo(() => relays.map(relayItem), [relays]);
+  // Its cards (#424, board 22): the brief, events, what it did on its own, drafts and proposed duties, by time.
+  const companionCards = useCompanionCards(chatCompanion?.id ?? null, chatCompanion !== null);
+  const cardItems = useMemo(() => companionCards.map((card) => ({ kind: 'companion-card' as const, key: `companion-card:${card.id}`, at: card.at, card })), [companionCards]);
   const allRenderItems = useMemo<RenderItem[]>(
-    () => withTimed(withCompanionAsks(toolActivity === 'summary' ? groupActivity(items, (item) => item.kind === 'tool' && memoryWriteOf(item.name, item.input, memoryFolders) !== null, folded) : items, companionAsks), relayItems.length ? [...inlineItems, ...relayItems] : inlineItems),
-    [items, toolActivity, memoryFolders, folded, companionAsks, inlineItems, relayItems],
+    () => withTimed(withCompanionAsks(toolActivity === 'summary' ? groupActivity(items, (item) => item.kind === 'tool' && memoryWriteOf(item.name, item.input, memoryFolders) !== null, folded) : items, companionAsks), [...inlineItems, ...relayItems, ...cardItems]),
+    [items, toolActivity, memoryFolders, folded, companionAsks, inlineItems, relayItems, cardItems],
   );
   const started = chatCompanion?.started;
   const jobs = useMemo(() => {

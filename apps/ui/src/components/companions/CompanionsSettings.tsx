@@ -19,6 +19,7 @@ import { activeSectionOf, companionStatusLine, dayWord, instructionsLine, SETTIN
 import { basename, shortAge } from '../../lib/format.ts';
 import { Row } from './CompanionSettingsRow.tsx';
 import { SourcesRow } from './CompanionSources.tsx';
+import { DutiesSection } from './CompanionDuties.tsx';
 import { CompanionWorkSettings, OffWhileOnDemand, workIsOff } from './CompanionWorkSettings.tsx';
 import { BodySelect, ColorSelect, LookSegments, useOtherBodies, VoiceSelect, type LookChoice, SELECT_FIELD } from './CompanionLookFields.tsx';
 import { lookDraft, showsBody } from '../../state/companions.ts';
@@ -248,7 +249,7 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
         <Switch checked={!companion.paused} label={`${companion.name} starts sessions`} onChange={(on) => void client?.call('companions.setPaused', { id: companion.id, paused: !on }).catch((e: Error) => toast(`Could not change ${companion.name}: ${e.message}`))} dataAttrs={{ 'data-companion-settings-pause': true }} />
       </div>
 
-      <SectionIndex index={index} counts={{ duties: 0 }} />
+      <SectionIndex index={index} counts={{ duties: companion.duties.length }} />
 
       <div className="flex flex-col gap-8 pt-4">
         <NoRulesHint companion={companion} />
@@ -330,9 +331,7 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
 
         <SettingsSection id="duties" index={index}>
           <OffWhileOnDemand off={workIsOff(companion.work)} hook="companion-duties-frame">
-            <p className="text-ui text-muted" data-companion-duties-empty>
-              No duties yet.
-            </p>
+            <DutiesSection companion={companion} />
           </OffWhileOnDemand>
         </SettingsSection>
       </div>

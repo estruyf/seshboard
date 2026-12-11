@@ -1,0 +1,179 @@
+import { useState, type ReactNode } from 'react';
+import { AlertTriangle, BellRing, CheckCircle2, ChevronDown, ChevronRight, CircleHelp, Clock, FileText, GitPullRequest, Hammer, Info, ListChecks, Rocket } from 'lucide-react';
+import type { CardAction, CardIcon, CompanionCard, DutyProposal, NamedCompanion } from '@seshboard/protocol/client';
+import { useEngineConnection } from '../../engine/useEngine.ts';
+import { openRow } from '../../state/useRemoteRows.ts';
+import { toast } from '../../state/toastStore.ts';
+import { Button } from '../ui/Button.tsx';
+import { CompanionAvatar } from './CompanionAvatar.tsx';
+import { DutyProposalDialog } from './CompanionDuties.tsx';
+
+const ICONS: Record<CardIcon, typeof Info> = { overdue: Clock, pr: GitPullRequest, finished: CheckCircle2, duty: ListChecks, event: BellRing, did: Hammer, draft: FileText, warn: AlertTriangle, ci: AlertTriangle, beta: Rocket, question: CircleHelp, info: Info };
+
+export function CardIconView({ icon, className = '' }: { icon: CardIcon; className?: string }) {
+  const Icon = ICONS[icon] ?? Info;
+  return <Icon size={14} aria-hidden className={`shrink-0 ${icon === 'warn' || icon === 'ci' ? 'text-warn' : icon === 'did' ? 'text-accent-ink' : 'text-muted'} ${className}`} />;
+}
+
+/** "08:30" or "Thu 08:30": a card's time, in the reader's words. */
+const timeOf = (at: number) => {
+  const d = new Date(at);
+  const today = new Date();
+  const time = d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+  return d.toDateString() === today.toDateString() ? time : `${d.toLocaleDateString(undefined, { weekday: 'short' })} ${time}`;
+};
+
+/**
+ * A card's buttons, wired: links open, Open thread opens the job, Review opens the proposed duty to save, and the rest
+ * go to the engine (`companions.cardAction`). The first is the main one, unless the card is done.
+ */
+export function CardButtons({ companion, card, actions, onReview }: { companion: NamedCompanion; card: CompanionCard; actions: readonly CardAction[]; onReview?(action: CardAction): void }) {
+  const connection = useEngineConnection();
+  const client = connection.status === 'connected' ? connection.client : null;
+  const [busy, setBusy] = useState<string | null>(null);
+  const press = async (action: CardAction) => {
+    if (action.kind === 'open-session' && action.arg) return openRow(action.arg);
+    if ((action.kind === 'review' || action.kind === 'both') && onReview) return onReview(action);
+    if (!client || busy) return;
+    setBusy(action.kind);
+    try {
+      await client.call('companions.cardAction', { id: companion.id, cardId: card.id, action: action.kind });
+    } catch (e) {
+      toast(`Could not do that: ${(e as Error).message}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+  if (!actions.length) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-1.5" data-companion-card-actions>
+      {actions.map((action, i) =>
+        action.kind === 'open-url' && action.arg ? (
+          <a key={`${action.kind}${i}`} href={action.arg} target="_blank" rel="noreferrer" className="rounded-md px-2 py-1 text-ui text-link hover:underline" data-companion-card-action={action.kind}>
+            {action.label}
+          </a>
+        ) : (
+          <Button key={`${action.kind}${i}`} size="sm" variant={i === 0 && card.state === 'open' && action.kind !== 'later' ? 'primary' : 'secondary'} disabled={busy !== null || card.state !== 'open'} aria-busy={busy === action.kind || undefined} onClick={() => void press(action)} data-companion-card-action={action.kind}>
+            {action.label}
+          </Button>
+        ),
+      )}
+    </div>
+  );
+}
+
+/** The frame of a card that waits for you: the ask_user card's, with its head and title. */
+function Frame({ companion, card, title, children, tint }: { companion: NamedCompanion; card: CompanionCard; title: ReactNode; children?: ReactNode; tint?: boolean }) {
+  return (
+    <section role="group" aria-label={`${companion.name}: ${typeof title === 'string' ? title : card.kind}`} className={`min-w-0 rounded-xl px-4 py-3 ${tint ? 'bg-text/5' : 'border border-border bg-card'}`} data-companion-card={card.kind} data-companion-card-id={card.id} data-companion-card-state={card.state}>
+      <div className="flex items-start gap-2.5">
+        <CardIconView icon={card.icon} className="mt-1" />
+        <div className="min-w-0 flex-1">
+          <h3 className="text-body leading-snug font-semibold text-text [overflow-wrap:anywhere]" data-companion-card-title>
+            {title}
+          </h3>
+          {children}
+        </div>
+        <span className="shrink-0 text-meta text-faint">{timeOf(card.at)}</span>
+      </div>
+    </section>
+  );
+}
+
+/** A done card folds to one muted line, which opens to show it again. */
+function Folded({ companion, card, word, children }: { companion: NamedCompanion; card: CompanionCard; word: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const Chevron = open ? ChevronDown : ChevronRight;
+  return (
+    <div className="text-meta text-muted" data-companion-card={card.kind} data-companion-card-id={card.id} data-companion-card-state={card.state}>
+      <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex min-w-0 items-center gap-2 rounded-md px-1 py-0.5 hover:bg-border/45 hover:text-text">
+        <CompanionAvatar companion={companion} state="done" size={16} labelled={false} />
+        <span className="truncate">
+          {word} · {card.title}
+        </span>
+        <Chevron size={12} className="shrink-0 text-faint" aria-hidden />
+      </button>
+      {open && <div className="mt-1 ml-7">{children}</div>}
+    </div>
+  );
+}
+
+/**
+ * One of a companion's cards in its chat (#424, boards 17, 18, 22): a proposed duty (Save as duty?), a change to one, an
+ * event, what it did on its own, a draft, a notice, or the brief. Answered cards fold to a line.
+ */
+export function CompanionCardView({ companion, card }: { companion: NamedCompanion; card: CompanionCard }) {
+  const [reviewing, setReviewing] = useState<DutyProposal | null>(null);
+  const [reviewAction, setReviewAction] = useState<CardAction | null>(null);
+  const review = (action: CardAction) => {
+    try {
+      setReviewing(JSON.parse(action.arg ?? '{}') as DutyProposal);
+      setReviewAction(action);
+    } catch {
+      toast('That proposal can’t be read.');
+    }
+  };
+  const connection = useEngineConnection();
+  const client = connection.status === 'connected' ? connection.client : null;
+  // Saved from Review (or Save a new one): the card is answered.
+  const reviewed = () => reviewAction && void client?.call('companions.cardAction', { id: companion.id, cardId: card.id, action: reviewAction.kind }).catch(() => {});
+  const dialog = reviewing && <DutyProposalDialog companion={companion} proposal={reviewing} onClose={() => setReviewing(null)} onSaved={reviewed} />;
+  const body = (
+    <>
+      {card.line && <p className="mt-0.5 text-ui text-muted [overflow-wrap:anywhere]" data-companion-card-line>{card.line}</p>}
+      {card.kind === 'change' && card.items.length > 0 && (
+        <ul className="mt-1.5 flex flex-col gap-0.5" data-companion-card-changes>
+          {card.items.map((item) => (
+            <li key={item.title} className="text-ui text-text">
+              <span className="text-muted">{item.title}: </span>
+              {item.before && <s className="text-faint">{item.before}</s>} <span aria-hidden>→</span> {item.line}
+            </li>
+          ))}
+        </ul>
+      )}
+      {card.footer && <p className="mt-1 text-meta text-muted" data-companion-card-footer>{card.footer}</p>}
+    </>
+  );
+  if (card.state !== 'open' && card.kind !== 'brief' && card.kind !== 'skipped') {
+    const word = card.state === 'undone' ? 'Undone' : card.state === 'discarded' ? 'Discarded' : card.kind === 'proposal' || card.kind === 'change' ? 'Answered' : 'Done';
+    return (
+      <Folded companion={companion} card={card} word={word}>
+        <p className="text-ui text-muted">{card.line}</p>
+      </Folded>
+    );
+  }
+  if (card.kind === 'change') {
+    return (
+      <Frame companion={companion} card={card} title={card.title}>
+        {body}
+        <div className="mt-2.5">
+          <CardButtons companion={companion} card={card} actions={card.actions} />
+        </div>
+      </Frame>
+    );
+  }
+  if (card.kind === 'proposal') {
+    return (
+      <>
+        <Frame companion={companion} card={card} title={card.title.startsWith('You already') ? card.title : 'Save as duty?'}>
+          {!card.title.startsWith('You already') && <p className="text-meta text-muted">{card.title}</p>}
+          {body}
+          <div className="mt-2.5">
+            <CardButtons companion={companion} card={card} actions={card.actions} onReview={review} />
+          </div>
+        </Frame>
+        {dialog}
+      </>
+    );
+  }
+  return (
+    <Frame companion={companion} card={card} title={card.title} tint={card.kind === 'event' || card.kind === 'notice'}>
+      {body}
+      {card.actions.length > 0 && (
+        <div className="mt-2.5">
+          <CardButtons companion={companion} card={card} actions={card.actions} />
+        </div>
+      )}
+    </Frame>
+  );
+}

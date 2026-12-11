@@ -2173,6 +2173,21 @@ export function createEngine(options: EngineOptions): Engine {
       },
     },
     cardsChanged: (companionId, cards) => broadcast('companions.cards', { id: companionId, cards }),
+    // A duty's proposal: one question on the companion's profile and model, without tools (as Fit with AI asks), its
+    // tokens on the profile's usage. The smoke test never asks an agent: the sentence alone proposes it.
+    ...(options.stubQueueStarts
+      ? {}
+      : {
+          propose: async (companion, prompt) => {
+            const profileId = companion.profileId && profiles.has(companion.profileId) ? companion.profileId : profiles.defaultId();
+            const ask = profiles.providerOf(profileId) === 'claude' ? hosts.answerOnce.bind(hosts) : providerHosts.answerOnce.bind(providerHosts);
+            const result = await ask({ profileId, model: companion.model, system: 'You turn a standing order into a duty’s fields. Answer with JSON only.', prompt, timeoutMs: 60_000 });
+            const provider = profiles.providerProfiles().find((p) => p.id === profileId);
+            askStore.recordUsage(scopeOf(provider?.home ?? profiles.runtime(profileId).configDir), null, `duty-${randomUUID()}`, Date.now(), result.usage);
+            broadcast('usage.tokens', { profileIds: [profileId], scan: null });
+            return { answer: result.answer, tokens: result.usage.reduce((sum, u) => sum + u.tokens.input + u.tokens.output + u.tokens.cacheRead + u.tokens.cacheWrite, 0) };
+          },
+        }),
     // Its sources: skills on disk for its profile and projects, MCP servers and connectors as a helper of its profile
     // reports them for its own folder, and gh's sign-in.
     sources: {
@@ -6262,6 +6277,21 @@ export function createEngine(options: EngineOptions): Engine {
       } catch (error) {
         throw new RpcError('INVALID', (error as Error).message);
       }
+    },
+    'companions.proposeDuty': async ({ id, sentence }) => {
+      try {
+        return await companions.proposeDuty(id, sentence);
+      } catch (error) {
+        throw new RpcError('INVALID', (error as Error).message);
+      }
+    },
+    'companions.cardAction': async ({ id, cardId, action }) => {
+      try {
+        await companions.cardAction(id, cardId, action);
+      } catch (error) {
+        throw new RpcError('INVALID', (error as Error).message);
+      }
+      return {};
     },
     'companions.cards': ({ id }) => {
       try {
