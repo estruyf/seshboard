@@ -1,0 +1,56 @@
+import { describe, expect, it } from 'vitest';
+import { dutyPrompt, dutyStatusLine, MAX_DUTY_RUNS, nextDutyRun, readDutyWhen, whenLine, withRun, type CompanionDuty, type DutyRun } from './companionDuties.ts';
+
+const at = (d: number, h: number, m = 0) => new Date(2026, 11, d, h, m).getTime(); // the 7th is a Monday
+const duty = (patch: Partial<CompanionDuty> = {}): CompanionDuty => ({ id: 'd1', name: 'Overdue Productive tasks', sentence: 'check my Productive tasks every morning', when: { kind: 'brief' }, sources: ['s1'], outcome: 'tell', on: true, runs: [], ...patch });
+const run = (patch: Partial<DutyRun> = {}): DutyRun => ({ at: at(10, 8, 30), kind: 'run', result: 'found', summary: '2 overdue', tokens: 9_000, ...patch });
+
+describe('when a duty runs', () => {
+  it('reads when leniently, every few hours at least one', () => {
+    expect(readDutyWhen({ kind: 'every', hours: 0.2 })).toEqual({ kind: 'every', hours: 1 });
+    expect(readDutyWhen({ kind: 'at', rule: { kind: 'weekly', days: [1], time: '09:00' } })).toEqual({ kind: 'at', rule: { kind: 'weekly', days: [1], time: '09:00' } });
+    expect(readDutyWhen({ kind: 'event', event: 'pr-changed' })).toEqual({ kind: 'event', event: 'pr-changed' });
+    expect(readDutyWhen({ kind: 'cron', expr: '* * * * *' })).toBeNull();
+  });
+  it('says it in words', () => {
+    expect(whenLine({ kind: 'brief' }, { kind: 'weekdays', time: '08:30' })).toBe('In the brief, weekdays');
+    expect(whenLine({ kind: 'brief' }, { kind: 'weekly', days: [1], time: '08:30' })).toBe('In the brief, Mondays');
+    expect(whenLine({ kind: 'at', rule: { kind: 'weekdays', time: '08:30' } })).toBe('Weekdays at 08:30');
+    expect(whenLine({ kind: 'every', hours: 4 })).toBe('Every 4 hours');
+    expect(whenLine({ kind: 'event', event: 'session-finished' })).toBe('When a session finishes');
+  });
+  it('is due at its rule’s next time, or every few hours from its last run; never on its own in the brief, off or paused', () => {
+    expect(nextDutyRun(duty({ when: { kind: 'at', rule: { kind: 'weekdays', time: '09:00' } }, since: at(10, 10) }), 0)).toBe(at(11, 9));
+    expect(nextDutyRun(duty({ when: { kind: 'every', hours: 4 }, runs: [run({ at: at(10, 8) })] }), 0)).toBe(at(10, 12));
+    // A try doesn't count as its last run.
+    expect(nextDutyRun(duty({ when: { kind: 'every', hours: 4 }, since: at(10, 6), runs: [run({ kind: 'try', at: at(10, 8) })] }), 0)).toBe(at(10, 10));
+    expect(nextDutyRun(duty(), 0)).toBeNull();
+    expect(nextDutyRun(duty({ when: { kind: 'every', hours: 4 }, on: false }), 0)).toBeNull();
+    expect(nextDutyRun(duty({ when: { kind: 'every', hours: 4 }, paused: { sourceId: 's1', reason: 'Gmail is signed out', at: 1 } }), 0)).toBeNull();
+    // A skipped time: the one after it.
+    expect(nextDutyRun(duty({ when: { kind: 'at', rule: { kind: 'daily', time: '09:00' } }, since: at(9, 10), skip: { at: at(10, 9), reason: 'Do not disturb is on.' } }), 0)).toBe(at(11, 9));
+  });
+});
+
+describe('runs', () => {
+  it('keeps the last 20, newest first', () => {
+    let runs: DutyRun[] = [];
+    for (let i = 0; i < 25; i++) runs = withRun(runs, run({ at: i }));
+    expect(runs).toHaveLength(MAX_DUTY_RUNS);
+    expect(runs[0]!.at).toBe(24);
+  });
+  it('says how the last run went, quietly when there was nothing new', () => {
+    const when = () => 'today 08:30';
+    const tokens = (n: number) => `${Math.round(n / 1000)}k tokens`;
+    expect(dutyStatusLine(duty({ runs: [run()] }), when, tokens)).toBe('Last run today 08:30 · 2 overdue · 9k tokens');
+    expect(dutyStatusLine(duty({ runs: [run({ result: 'nothing', summary: '' })] }), when, tokens)).toBe('Last run today 08:30 · nothing new · 9k tokens');
+    expect(dutyStatusLine(duty({ paused: { sourceId: 's', reason: 'Gmail is signed out', at: 1 } }), when, tokens)).toBe('Paused: Gmail is signed out');
+    expect(dutyStatusLine(duty({ runs: [run({ kind: 'try' })] }), when, tokens)).toBe('Not run yet');
+  });
+  it('asks a run to use only its sources, with your notes, and to stay quiet when nothing is new', () => {
+    const prompt = dutyPrompt({ companion: 'Nova', duty: duty(), sources: [{ name: '/productive-api', level: 'read', notes: 'Project 42 is mine.' }], trying: false });
+    expect(prompt).toContain('Use only these sources');
+    expect(prompt).toContain('- /productive-api (read): Project 42 is mine.');
+    expect(prompt).toContain('Nothing new sends the user nothing.');
+  });
+});

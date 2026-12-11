@@ -1663,3 +1663,145 @@ describe('Companions: sources', () => {
     expect(companions.infos()[0]!.sources).toEqual([]);
   });
 });
+
+describe('Companions: duties', () => {
+  const H = 3_600_000;
+  let gmailStatus = 'connected';
+  const sourcesDeps = () => ({
+    skills: () => [],
+    mcp: async () => [
+      { name: 'claude.ai Gmail', status: gmailStatus, error: null, tools: [{ name: 'search_threads', readOnly: true }, { name: 'create_draft', readOnly: false, destructive: false }] },
+      { name: 'claude.ai Notion', status: 'connected', error: null, tools: [{ name: 'search', readOnly: true }] },
+    ],
+    gh: async () => ({ code: 0, stdout: '', stderr: '' }),
+  });
+  const checkIn = () => {
+    const w = defaultWork('check-in');
+    return { ...w, limits: { ...w.limits, quiet: null } } as CompanionWork;
+  };
+  /** A run of its own that answers duty_result as told, keeping what it was allowed. */
+  const answering = (found: boolean, allowed: string[][], extra: Record<string, unknown> = {}) => async (companion: { id: string }, sessionId: string, _prompt: string, tools: readonly string[]) => {
+    allowed.push([...tools]);
+    await companionsRef.current!.run(companion.id, sessionId, 'duty_result', { found, summary: found ? '2 overdue' : 'nothing new', title: 'Two invoices wait', line: 'Acme and Globex replied.', ...extra }, 'work');
+    return { tokens: 9_000, error: null };
+  };
+  const companionsRef: { current: Companions | null } = { current: null };
+
+  async function make(runWork: CompanionsDeps['runWork']) {
+    gmailStatus = 'connected';
+    const ctx = setup({ sources: sourcesDeps(), runWork });
+    companionsRef.current = ctx.companions;
+    const { id } = await ctx.companions.create({ ...DRAFT, projects: [APP.root] });
+    ctx.companions.setWork(id, checkIn());
+    const gmail = await ctx.companions.addSource(id, { kind: 'mcp', ref: 'claude.ai Gmail', level: 'draft' });
+    const notion = await ctx.companions.addSource(id, { kind: 'mcp', ref: 'claude.ai Notion', level: 'read' });
+    return { ...ctx, id, gmail, notion };
+  }
+
+  it('lives only once saved: a try runs nothing on a schedule and keeps nothing, Save keeps the tries', async () => {
+    const allowed: string[][] = [];
+    const { companions, id, gmail } = await make(answering(true, allowed));
+    const draft = { name: 'Invoice replies', sentence: 'tell me when a customer replies about an invoice', when: { kind: 'every', hours: 2 } as const, sources: [gmail], outcome: 'tell' as const };
+    const tried = await companions.runDuty(id, { ...draft, id: null, on: true, runs: [] }, 'try');
+    expect(tried).toMatchObject({ kind: 'try', result: 'found', summary: '2 overdue', tokens: 9_000, card: { title: 'Two invoices wait', line: 'Acme and Globex replied.' } });
+    expect(companions.infos()[0]!.duties).toEqual([]);
+    expect(companions.cards(id)).toEqual([]);
+    companions.tick(Date.now() + 10 * H);
+    expect(allowed).toHaveLength(1);
+    const dutyId = companions.saveDuty(id, draft, [tried]);
+    const [saved] = companions.infos()[0]!.duties;
+    expect(saved).toMatchObject({ id: dutyId, on: true, runs: [{ kind: 'try' }], status: 'Not run yet' });
+    expect(saved!.nextAt).not.toBeNull();
+  });
+
+  it('runs with only its own sources’ tools, at the level its outcome asks', async () => {
+    const allowed: string[][] = [];
+    const { companions, id, gmail } = await make(answering(false, allowed));
+    const dutyId = companions.saveDuty(id, { name: 'Invoice replies', sentence: 'check invoices', when: { kind: 'every', hours: 2 }, sources: [gmail], outcome: 'tell' });
+    await companions.runDuty(id, { ...companions.infos()[0]!.duties[0]!, id: dutyId }, 'run');
+    expect(allowed[0]).toContain('mcp__claude_ai_Gmail__search_threads');
+    // Tell me reads: no drafting, and nothing of Notion, which isn't its source.
+    expect(allowed[0]).not.toContain('mcp__claude_ai_Gmail__create_draft');
+    expect(allowed[0]!.some((t) => t.includes('Notion'))).toBe(false);
+    expect(allowed[0]).toContain('duty_result');
+  });
+
+  it('stays quiet when it finds nothing new, and says so in its status', async () => {
+    const allowed: string[][] = [];
+    const { companions, id, gmail } = await make(answering(false, allowed));
+    const dutyId = companions.saveDuty(id, { name: 'Invoice replies', sentence: 'check invoices', when: { kind: 'every', hours: 2 }, sources: [gmail], outcome: 'tell' });
+    await companions.runDuty(id, { ...companions.infos()[0]!.duties[0]!, id: dutyId }, 'run');
+    expect(companions.cards(id)).toEqual([]);
+    expect(companions.infos()[0]!.duties[0]!.status).toMatch(/^Last run today \d\d:\d\d · nothing new · 9k tokens$/);
+  });
+
+  it('puts a card in its chat when it finds something', async () => {
+    const { companions, id, gmail } = await make(answering(true, []));
+    const dutyId = companions.saveDuty(id, { name: 'Invoice replies', sentence: 'check invoices', when: { kind: 'every', hours: 2 }, sources: [gmail], outcome: 'tell' });
+    await companions.runDuty(id, { ...companions.infos()[0]!.duties[0]!, id: dutyId }, 'run');
+    expect(companions.cards(id).map((c) => [c.kind, c.title, c.ref])).toEqual([['event', 'Two invoices wait', `duty:${dutyId}`]]);
+  });
+
+  it('runs on its schedule every few hours, and on its event', async () => {
+    const allowed: string[][] = [];
+    const { companions, id, gmail, store } = await make(answering(false, allowed));
+    companions.saveDuty(id, { name: 'Invoice replies', sentence: 'check invoices', when: { kind: 'every', hours: 2 }, sources: [gmail], outcome: 'tell' });
+    const since = store.dutiesOf(id)[0]!.since!;
+    companions.tick(since + H);
+    expect(allowed).toHaveLength(0);
+    companions.tick(since + 2 * H + 1);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(allowed).toHaveLength(1);
+    companions.saveDuty(id, { name: 'After a job', sentence: 'when a job finishes, check its PR', when: { kind: 'event', event: 'job-finished' }, sources: [gmail], outcome: 'tell' });
+    store.addSession(id, { sessionId: 'job-9', projectRoot: APP.root, title: 'A job', kind: 'worker' });
+    companions.turnEnded('job-9', 'clean', null);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(allowed).toHaveLength(2);
+  });
+
+  it('pauses with one card when a source stops working, and resumes once it works again', async () => {
+    const allowed: string[][] = [];
+    const { companions, id, gmail } = await make(answering(false, allowed));
+    const dutyId = companions.saveDuty(id, { name: 'Invoice replies', sentence: 'check invoices', when: { kind: 'every', hours: 2 }, sources: [gmail], outcome: 'tell' });
+    gmailStatus = 'needs-auth';
+    const first = await companions.runDuty(id, { ...companions.infos()[0]!.duties[0]!, id: dutyId }, 'run');
+    expect(first).toMatchObject({ result: 'failed', error: '@gmail is signed out' });
+    await companions.runDuty(id, { ...companions.infos()[0]!.duties[0]!, id: dutyId }, 'run');
+    expect(allowed).toHaveLength(0);
+    const cards = companions.cards(id);
+    expect(cards.map((c) => c.title)).toEqual(['“Invoice replies” can’t run: @gmail is signed out.']);
+    expect(cards[0]!.line).toBe('Paused until you reconnect. You won’t get this card again for every run.');
+    expect(cards[0]!.actions.map((a) => a.label)).toEqual(['Connect in claude.ai', 'Turn the duty off']);
+    expect(companions.infos()[0]!.duties[0]).toMatchObject({ paused: { sourceId: gmail }, nextAt: null, status: 'Paused: @gmail is signed out' });
+    gmailStatus = 'connected';
+    await companions.testSource(id, gmail);
+    expect(companions.infos()[0]!.duties[0]!.paused).toBeNull();
+    expect(companions.infos()[0]!.duties[0]!.nextAt).not.toBeNull();
+  });
+
+  it('pauses the duties that use a source you remove', async () => {
+    const { companions, id, gmail } = await make(answering(false, []));
+    companions.saveDuty(id, { name: 'Invoice replies', sentence: 'check invoices', when: { kind: 'every', hours: 2 }, sources: [gmail], outcome: 'tell' });
+    expect(companions.infos()[0]!.sources[0]!.usedBy.map((d) => d.name)).toEqual(['Invoice replies']);
+    companions.removeSource(id, gmail);
+    expect(companions.infos()[0]!.duties[0]!.paused?.reason).toBe('its source was removed');
+  });
+});
+
+describe('Companions: an old background look moves to How it works for you', () => {
+  it('every few hours becomes Check in with a duty “Look over my projects” at that pace, once', async () => {
+    const first = setup();
+    const { id } = await first.companions.create(DRAFT);
+    const db = (first.store as unknown as { db: { prepare(sql: string): { run(...args: unknown[]): void } } }).db;
+    db.prepare('UPDATE companions SET look_json = ?, work_json = NULL WHERE id = ?').run(JSON.stringify({ kind: 'every', hours: 4 }), id);
+    const store = new CompanionStore(db as never, () => Date.now());
+    const again = new Companions({ ...(first.companions as unknown as { deps: CompanionsDeps }).deps, store });
+    const info = again.infos()[0]!;
+    expect(info.work.mode).toBe('check-in');
+    expect(info.duties.map((d) => [d.name, d.when, d.outcome])).toEqual([['Look over my projects', { kind: 'every', hours: 4 }, 'tell']]);
+    expect(info.sources.map((s) => s.ref)).toEqual(['projects']);
+    // Once: a second start adds nothing.
+    const third = new Companions({ ...(first.companions as unknown as { deps: CompanionsDeps }).deps, store: new CompanionStore(db as never, () => Date.now()) });
+    expect(third.infos()[0]!.duties).toHaveLength(1);
+  });
+});

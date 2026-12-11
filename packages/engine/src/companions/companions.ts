@@ -46,6 +46,25 @@ import {
   type CompanionWork,
   type CompanionCard,
   type CompanionSource,
+  type CompanionDuty,
+  type DutyEvent,
+  type DutyOutcome,
+  type DutyRun,
+  type DutyView,
+  dutyPrompt,
+  dutyStatusLine,
+  MAX_DUTIES,
+  MAX_DUTY_NAME,
+  MAX_DUTY_SENTENCE,
+  needsAttention,
+  nextDutyRun,
+  outcomeLevel,
+  readDutyWhen,
+  sourceTools,
+  tokenWords,
+  whenWords,
+  withRun,
+  workFromLook,
   type SourceOption,
   type SourceStatus,
   type SourceView,
@@ -310,6 +329,8 @@ interface WorkContext {
   allowed: Set<string>;
   reported: number;
   cards: CompanionCard[];
+  /** A duty run's duty_result. */
+  result?: { found: boolean; summary: string; title: string; line: string; failed: string };
 }
 
 const EVENT_ICON: Record<WakeEvent, CompanionCard['icon']> = { 'follow-up': 'overdue', 'ci-twice': 'ci', 'new-prs': 'pr', 'beta-commits': 'beta', 'automation-failed': 'warn', 'question-unanswered': 'question' };
@@ -393,6 +414,17 @@ export class Companions {
   private readonly since = Date.now();
 
   constructor(private readonly deps: CompanionsDeps) {
+    // Once: a companion from before How it works for you keeps what its background look did (`workFromLook`); one that
+    // looked every few hours gets a duty "Look over my projects" at that pace, with its projects as its source.
+    for (const companion of deps.store.list()) {
+      if (companion.workStored) continue;
+      const moved = workFromLook(companion.oldLook);
+      deps.store.setWork(companion.id, moved.work);
+      if (!moved.duty) continue;
+      const sourceId = randomUUID();
+      deps.store.addSource(companion.id, { id: sourceId, kind: 'builtin', ref: 'projects', on: true, level: 'read', notes: '' });
+      deps.store.putDuty(companion.id, { id: randomUUID(), name: 'Look over my projects', sentence: 'Look over my projects and tell me what needs me.', when: { kind: 'every', hours: moved.duty.hours }, sources: [sourceId], outcome: 'tell', on: true, runs: [], since: deps.store.clock() });
+    }
     // An ask to a companion on another computer waits for its answer in memory: after a restart none comes back here.
     for (const ask of deps.store.openAsksThere()) {
       const where = ask.computer ? ` on ${ask.computer.name}` : '';
@@ -477,6 +509,7 @@ export class Companions {
       pinnedToRail: c.railPin !== null,
       railOrder: c.railPin,
       sources: this.sourceViews(c),
+      duties: this.dutyViews(c),
     }));
   }
 
@@ -901,6 +934,7 @@ export class Companions {
     if (!look && role !== 'work' && (WORK_ONLY_TOOLS as readonly string[]).includes(tool)) return fail(`${tool} is only for a run of your own (the brief, an event or a duty).`);
     try {
       if (work && tool === 'report_action') return this.reportAction(companion, work, args);
+      if (work && tool === 'duty_result') return this.dutyResult(work, args);
       switch (tool) {
         case 'suggest':
           return this.suggest(companion, args);
@@ -1185,6 +1219,7 @@ export class Companions {
   tick(now: number): void {
     for (const companion of this.deps.store.list()) {
       try {
+        this.tickDuties(companion, now);
         const step = briefStep(companion.work, { last: companion.lastLookAt, since: companion.lookSince ?? companion.createdAt, skip: this.skipOf(companion), held: this.workHoldOf(companion, 'brief', now), running: this.looking.has(companion.id) }, now);
         if (step.kind === 'run') void this.lookNow(companion.id);
         else if (step.kind === 'skip' || step.kind === 'wait') {
@@ -1244,9 +1279,9 @@ export class Companions {
     });
   }
 
-  /** The duties that use a source (none until duties exist). */
-  protected dutiesUsing(_companionId: string, _sourceId: string): Array<{ id: string; name: string }> {
-    return [];
+  /** The duties that use a source. */
+  private dutiesUsing(companionId: string, sourceId: string): Array<{ id: string; name: string }> {
+    return this.deps.store.dutiesOf(companionId).filter((d) => d.sources.includes(sourceId)).map((d) => ({ id: d.id, name: d.name }));
   }
 
   /**
@@ -1297,8 +1332,39 @@ export class Companions {
     this.deps.changed();
   }
 
-  /** A source changed or went: duties that use it follow (none until duties exist). */
-  protected sourceChanged(_companionId: string, _sourceId: string): void {}
+  /**
+   * A source changed or went: the duties that use it follow. One that went, or stopped working, pauses them (with one
+   * card, not one per run); one that works again resumes the duties it paused.
+   */
+  private sourceChanged(companionId: string, sourceId: string): void {
+    const companion = this.deps.store.get(companionId);
+    if (!companion) return;
+    const source = this.deps.store.sourcesOf(companionId).find((s) => s.id === sourceId) ?? null;
+    for (const duty of this.deps.store.dutiesOf(companionId).filter((d) => d.sources.includes(sourceId))) {
+      const problem = !source ? 'its source was removed' : !source.on ? `${sourceName(source)} is off` : source.status && needsAttention(source.status) ? `${sourceName(source)} ${source.status.state === 'signed-out' ? 'is signed out' : source.status.state === 'key-missing' ? 'has no key' : 'failed'}` : null;
+      if (problem && !duty.paused) this.pauseDuty(companion, duty, sourceId, problem, source);
+      else if (!problem && duty.paused?.sourceId === sourceId) {
+        this.deps.store.putDuty(companionId, { ...duty, paused: null }, duty.createdAt);
+        this.deps.log('info', `Companion ${companion.name}: “${duty.name}” runs again: its source works`);
+      }
+    }
+  }
+
+  /** Pauses a duty on a source that stopped working, with one card in its chat. */
+  private pauseDuty(companion: StoredCompanion, duty: CompanionDuty & { createdAt: number }, sourceId: string, reason: string, source: StoredSource | null): void {
+    this.deps.store.putDuty(companion.id, { ...duty, paused: { sourceId, reason, at: this.deps.store.clock() } }, duty.createdAt);
+    const connector = source?.kind === 'mcp' && source.status?.state === 'signed-out';
+    const until = connector ? 'Paused until you reconnect.' : source ? 'Paused until it works again.' : 'Paused until you give it another source.';
+    this.addCard(companion, {
+      kind: 'notice',
+      icon: 'warn',
+      title: `“${duty.name}” can’t run: ${reason}.`,
+      line: `${until} You won’t get this card again for every run.`,
+      actions: [...(connector ? [{ kind: 'open-url' as const, label: 'Connect in claude.ai', arg: 'https://claude.ai/settings/connectors' }] : []), { kind: 'duty-off', label: 'Turn the duty off', arg: duty.id }],
+      ref: `duty:${duty.id}`,
+    });
+    this.deps.log('info', `Companion ${companion.name}: paused “${duty.name}”: ${reason}`);
+  }
 
   /**
    * Tests a source: a skill's key file is there, an MCP server connects and lists its tools, GitHub's gh is signed in;
@@ -1352,6 +1418,170 @@ export class Companions {
     return this.testSource(id, sourceId, false);
   }
 
+  // --- Duties (#424, section 4) --------------------------------------------------------------------------------------
+
+  /** Its duties as the windows show them: with their next run and status line. */
+  dutyViews(companion: StoredCompanion): DutyView[] {
+    const now = this.deps.store.clock();
+    return this.deps.store.dutiesOf(companion.id).map(({ createdAt, ...d }) => ({ ...d, nextAt: companion.work.mode === 'on-demand' ? null : nextDutyRun(d, createdAt), status: dutyStatusLine(d, (at) => whenWords(at, now), tokenWords) }));
+  }
+
+  /** A duty as given (by Save, or the companion's proposal), checked: its sources must be ones it has. */
+  private readDuty(id: string, input: { name: string; sentence: string; when: unknown; sources: readonly string[]; outcome: DutyOutcome; on?: boolean }): Omit<CompanionDuty, 'id' | 'runs'> {
+    const name = input.name.replace(/\s+/g, ' ').trim().slice(0, MAX_DUTY_NAME);
+    const sentence = input.sentence.replace(/\s+/g, ' ').trim().slice(0, MAX_DUTY_SENTENCE);
+    if (!name) throw new Error('Give the duty a name.');
+    if (!sentence) throw new Error('Say what it should do.');
+    const when = readDutyWhen(input.when);
+    if (!when) throw new Error('Pick when it runs.');
+    const known = new Set(this.deps.store.sourcesOf(id).map((s) => s.id));
+    const sources = [...new Set(input.sources)];
+    const unknown = sources.find((s) => !known.has(s));
+    if (unknown) throw new Error('One of its sources is gone. Pick its sources again.');
+    return { name, sentence, when, sources, outcome: input.outcome, on: input.on ?? true };
+  }
+
+  /**
+   * Save: makes a duty live (a new one, or the changes to one). Only this does: a proposal and its tries run nothing on
+   * a schedule. `tries` are the tries made before Save, kept in its runs.
+   */
+  saveDuty(id: string, input: { id?: string; name: string; sentence: string; when: unknown; sources: readonly string[]; outcome: DutyOutcome; on?: boolean }, tries: readonly DutyRun[] = []): string {
+    const companion = this.deps.store.get(id);
+    if (!companion) throw new Error('No such companion.');
+    const checked = this.readDuty(id, input);
+    const all = this.deps.store.dutiesOf(id);
+    const existing = input.id ? all.find((d) => d.id === input.id) : undefined;
+    if (input.id && !existing) throw new Error('That duty is gone.');
+    if (!existing && all.length >= MAX_DUTIES) throw new Error(`A companion has at most ${MAX_DUTIES} duties.`);
+    const now = this.deps.store.clock();
+    const changedWhen = !existing || JSON.stringify(existing.when) !== JSON.stringify(checked.when);
+    const duty: CompanionDuty = { ...(existing ?? { runs: [], paused: null }), ...checked, id: existing?.id ?? randomUUID(), runs: [...tries, ...(existing?.runs ?? [])].slice(0, 20), ...(changedWhen ? { since: now, skip: null } : {}) };
+    this.deps.store.putDuty(id, duty, existing?.createdAt ?? now);
+    // A source that doesn't work now pauses it at once, with its card.
+    for (const sourceId of duty.sources) this.sourceChanged(id, sourceId);
+    this.deps.changed();
+    return duty.id;
+  }
+
+  setDutyOn(id: string, dutyId: string, on: boolean): void {
+    const duty = this.deps.store.dutiesOf(id).find((d) => d.id === dutyId);
+    if (!duty) throw new Error('That duty is gone.');
+    this.deps.store.putDuty(id, { ...duty, on, ...(on ? { since: this.deps.store.clock(), skip: null } : {}) }, duty.createdAt);
+    this.deps.changed();
+  }
+
+  deleteDuty(id: string, dutyId: string): void {
+    if (!this.deps.store.dutiesOf(id).some((d) => d.id === dutyId)) throw new Error('That duty is gone.');
+    this.deps.store.removeDuty(dutyId);
+    this.deps.changed();
+  }
+
+  /** The tools a duty run gets: its own sources only, at the level its outcome asks (a try never more than Draft). */
+  dutyTools(id: string, duty: Pick<CompanionDuty, 'sources' | 'outcome'>, trying: boolean): string[] {
+    const sources = this.deps.store.sourcesOf(id).filter((s) => duty.sources.includes(s.id));
+    const level = outcomeLevel(duty.outcome);
+    return sourceTools(sources, trying && level === 'act' ? 'draft' : level, (s) => sources.find((x) => x.id === s.id)?.serverTools ?? []);
+  }
+
+  /**
+   * Runs a duty once: its sources are tested first (one that doesn't work pauses it, with one card), then one turn with
+   * only their tools. A run that finds nothing new sends nothing; one that finds something puts a card in its chat; a
+   * try only says what you would get. Its run is kept (the last 20).
+   */
+  async runDuty(id: string, duty: Omit<CompanionDuty, 'id'> & { id: string | null }, kind: 'run' | 'try'): Promise<DutyRun> {
+    const companion = this.deps.store.get(id);
+    if (!companion) throw new Error('No such companion.');
+    const started = Date.now();
+    const at = this.deps.store.clock();
+    const stored = duty.id ? this.deps.store.dutiesOf(id).find((d) => d.id === duty.id) : undefined;
+    // Its sources first: one that doesn't work stops the run.
+    for (const sourceId of duty.sources) await this.testSource(id, sourceId, false).catch(() => null);
+    const sources = this.deps.store.sourcesOf(id).filter((s) => duty.sources.includes(s.id));
+    const broken = sources.find((s) => !s.on || (s.status && needsAttention(s.status)));
+    const missing = duty.sources.length > sources.length;
+    if (broken || missing) {
+      const reason = broken ? `${sourceName(broken)} ${!broken.on ? 'is off' : broken.status?.state === 'signed-out' ? 'is signed out' : broken.status?.state === 'key-missing' ? 'has no key' : 'failed'}` : 'one of its sources was removed';
+      const run: DutyRun = { at, kind, result: 'failed', summary: reason, tokens: null, error: reason, ms: Date.now() - started };
+      if (stored && kind === 'run') {
+        const fresh = this.deps.store.dutiesOf(id).find((d) => d.id === stored.id)!;
+        if (!fresh.paused) this.pauseDuty(companion, fresh, broken?.id ?? '', reason, broken ?? null);
+        const after = this.deps.store.dutiesOf(id).find((d) => d.id === stored.id)!;
+        this.deps.store.putDuty(id, { ...after, runs: withRun(after.runs, run) }, after.createdAt);
+        this.deps.changed();
+      }
+      return run;
+    }
+    const trying = kind === 'try';
+    const allowed = new Set(this.dutyTools(id, duty, trying));
+    const prompt = dutyPrompt({ companion: companion.name, duty: { ...duty, outcome: trying && duty.outcome === 'act' ? 'draft' : duty.outcome }, sources: sources.map((s) => ({ name: sourceName(s), level: s.level, notes: s.notes })), trying });
+    const ran = await this.runOwn(companion, { kind: trying ? 'try' : 'duty', ref: duty.id, source: `duty:${duty.id ?? 'draft'}`, because: `“${duty.name}” is on Do it.`, allowed }, trying ? `${prompt}\n\nThis is a try before the user saves the duty: report what you would do; act on nothing.` : prompt);
+    const context = ran.result;
+    const result = context?.found ? 'found' : ran.error || !context ? 'failed' : 'nothing';
+    const run: DutyRun = {
+      at,
+      kind,
+      result: context?.failed ? 'failed' : result,
+      summary: context?.failed || context?.summary || (ran.error ? 'It failed.' : context ? '' : 'It ended without a result.'),
+      tokens: ran.tokens,
+      ...(ran.error || context?.failed ? { error: ran.error ?? context?.failed } : !context ? { error: 'It ended without a result.' } : {}),
+      ms: Date.now() - started,
+      card: context?.found ? { title: context.title || duty.name, line: context.line || context.summary } : null,
+    };
+    if (stored && kind === 'run') {
+      const fresh = this.deps.store.dutiesOf(id).find((d) => d.id === stored.id) ?? stored;
+      this.deps.store.putDuty(id, { ...fresh, runs: withRun(fresh.runs, run), skip: null }, fresh.createdAt);
+      // Something new is a card; nothing new is nothing at all.
+      if (run.result === 'found' && duty.when.kind !== 'brief') this.addCard(companion, { kind: 'event', icon: 'duty', title: run.card!.title, line: run.card!.line, actions: [{ kind: 'later', label: 'Later' }], ref: `duty:${stored.id}`, tokens: ran.tokens });
+      // A source failed in the run: it pauses once, until that source works again.
+      if (context?.failed && !fresh.paused) {
+        const named = sources.find((s) => context.failed.toLowerCase().includes(sourceName(s).replace(/^[/@]/, '').toLowerCase())) ?? sources[0];
+        if (named) this.pauseDuty(companion, { ...fresh, runs: withRun(fresh.runs, run) }, named.id, context.failed.replace(/\.$/, ''), named);
+      }
+      this.deps.changed();
+    }
+    return run;
+  }
+
+  /** duty_result: ends a duty run with what it found. */
+  private dutyResult(work: WorkContext, args: Record<string, unknown>): OrchestratorToolResult {
+    if (work.kind !== 'duty' && work.kind !== 'try' && work.kind !== 'brief') return fail('duty_result is only for a duty run.');
+    const result = { found: args.found === true, summary: cardText(args.summary, 120), title: cardText(args.title, 200), line: cardText(args.line, 500), failed: cardText(args.failed, 300) };
+    work.result = result;
+    return { text: result.found ? 'Kept. The user gets your card.' : 'Kept. Nothing new: the user gets no message.' };
+  }
+
+  /**
+   * A minute's check of its duties on their own schedule (at a time, every few hours): each due one runs, unless a hold
+   * is on; a held one at a time is skipped to its next time, one every few hours waits. None On demand.
+   */
+  private tickDuties(companion: StoredCompanion, now: number): void {
+    if (companion.work.mode === 'on-demand' || this.isWorking(companion.id)) return;
+    for (const duty of this.deps.store.dutiesOf(companion.id)) {
+      const due = nextDutyRun(duty, duty.createdAt);
+      if (due === null || due > now) continue;
+      const held = this.workHoldOf(companion, 'duty', now);
+      if (held) {
+        if (duty.when.kind === 'at' && duty.skip?.at !== due) {
+          this.deps.store.putDuty(companion.id, { ...duty, skip: { at: due, reason: held } }, duty.createdAt);
+          this.deps.log('info', `Companion ${companion.name}: “${duty.name}” due at ${new Date(due).toISOString()} was skipped: ${held}`);
+          this.deps.changed();
+        }
+        continue;
+      }
+      void this.runDuty(companion.id, duty, 'run').catch((error: Error) => this.deps.log('warn', `Companion ${companion.name}: “${duty.name}” failed: ${error.message}`));
+      // One run of its own at a time.
+      return;
+    }
+  }
+
+  /** Something happened that event duties wait for: each of its duties on that event runs, unless a hold is on. */
+  private dutyEvent(companion: StoredCompanion, event: DutyEvent): void {
+    if (companion.work.mode === 'on-demand' || this.isWorking(companion.id)) return;
+    const duty = this.deps.store.dutiesOf(companion.id).find((d) => d.on && !d.paused && d.when.kind === 'event' && d.when.event === event);
+    if (!duty || this.workHoldOf(companion, 'duty')) return;
+    void this.runDuty(companion.id, duty, 'run').catch((error: Error) => this.deps.log('warn', `Companion ${companion.name}: “${duty.name}” failed: ${error.message}`));
+  }
+
   // --- Runs of its own and Wakes on (#424, boards 11, 12, 22) ---------------------------------------------------------
 
   /** By companion: the run of its own that is on now (the brief, an event, a duty or a try), and what it allows. */
@@ -1381,8 +1611,8 @@ export class Companions {
    * Runs one turn of its own with only `allowed` (its sources' tools and what the run needs): the brief, an event's Do
    * it, a duty or a try. Kept in its runs, so the day's wake-ups and tokens count it.
    */
-  async runOwn(companion: StoredCompanion, ctx: Omit<WorkContext, 'reported' | 'cards'>, prompt: string): Promise<{ tokens: number | null; error: string | null; cards: CompanionCard[]; reported: number }> {
-    if (!this.deps.runWork || !companion.sessionId) return { tokens: null, error: 'Seshboard can’t run it here.', cards: [], reported: 0 };
+  async runOwn(companion: StoredCompanion, ctx: Omit<WorkContext, 'reported' | 'cards'>, prompt: string): Promise<{ tokens: number | null; error: string | null; cards: CompanionCard[]; reported: number; result: WorkContext['result'] | null }> {
+    if (!this.deps.runWork || !companion.sessionId) return { tokens: null, error: 'Seshboard can’t run it here.', cards: [], reported: 0, result: null };
     const context: WorkContext = { ...ctx, reported: 0, cards: [] };
     this.working.set(companion.id, context);
     this.deps.changed();
@@ -1397,7 +1627,7 @@ export class Companions {
     if (ctx.kind !== 'brief' && this.deps.store.get(companion.id)) this.deps.store.ran(companion.id, { kind: ctx.kind, ref: ctx.ref, tokens: result.tokens, error: result.error, cards: context.cards.length });
     this.deps.log(result.error ? 'warn' : 'info', `Companion ${companion.name}: its ${ctx.kind} run ${result.error ? `failed: ${result.error}` : `took ${result.tokens ?? 'unknown'} tokens`}`);
     this.deps.changed();
-    return { ...result, cards: context.cards, reported: context.reported };
+    return { ...result, cards: context.cards, reported: context.reported, result: context.result ?? null };
   }
 
   /** Whether a run of its own is on now. */
@@ -2046,7 +2276,11 @@ export class Companions {
 
   /** A session's pull request was saved or changed: a job's card shows it, so the companions are sent again (board 16). */
   prChanged(sessionId: string): void {
-    if (this.deps.store.starterOf(sessionId)) this.deps.changed();
+    const starter = this.deps.store.starterOf(sessionId);
+    if (starter) this.deps.changed();
+    // Duties on "When a pull request changes": its own jobs' and the ones in its projects.
+    const root = this.deps.session(sessionId)?.projectRoot ?? starter?.projectRoot ?? null;
+    for (const companion of this.deps.store.list()) if (starter?.companionId === companion.id || (root && this.projectsOf(companion).some((p) => p.root === root))) this.dutyEvent(companion, 'pr-changed');
   }
 
   /** You prompted a session: the messages it sends count from zero again (`MessageLimits`). */
@@ -2060,6 +2294,14 @@ export class Companions {
     const end: WorkerEnd = ended === 'error' || card?.state === 'error' ? 'failed' : card?.state === 'waiting' ? 'waiting' : 'finished';
     const heard = this.waits.ended(sessionId, ended === 'stopped' ? 'stopped' : end, card);
     const starter = this.deps.store.starterOf(sessionId);
+    // Duties on a finished session (in its projects) or one of its jobs; never for its own chats.
+    if (ended !== 'stopped' && !this.ofSession(sessionId) && !this.deps.store.ownerOf(sessionId)) {
+      const root = this.deps.session(sessionId)?.projectRoot ?? null;
+      for (const companion of this.deps.store.list()) {
+        if (starter?.companionId === companion.id) this.dutyEvent(companion, 'job-finished');
+        else if (root && this.projectsOf(companion).some((p) => p.root === root)) this.dutyEvent(companion, 'session-finished');
+      }
+    }
     if (!starter) return;
     this.deps.changed();
     const companion = this.deps.store.get(starter.companionId);

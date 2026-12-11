@@ -6231,6 +6231,38 @@ export function createEngine(options: EngineOptions): Engine {
         throw new RpcError('INVALID', (error as Error).message);
       }
     },
+    'companions.saveDuty': ({ id, duty, tries }) => {
+      try {
+        return { dutyId: companions.saveDuty(id, duty, tries) };
+      } catch (error) {
+        throw new RpcError('INVALID', (error as Error).message);
+      }
+    },
+    'companions.setDutyOn': ({ id, dutyId, on }) => {
+      try {
+        companions.setDutyOn(id, dutyId, on);
+      } catch (error) {
+        throw new RpcError('INVALID', (error as Error).message);
+      }
+      return {};
+    },
+    'companions.deleteDuty': ({ id, dutyId }) => {
+      try {
+        companions.deleteDuty(id, dutyId);
+      } catch (error) {
+        throw new RpcError('INVALID', (error as Error).message);
+      }
+      return {};
+    },
+    'companions.runDuty': async ({ id, duty, kind }) => {
+      try {
+        const stored = duty.id ? companions.infos().find((c) => c.id === id)?.duties.find((d) => d.id === duty.id) : undefined;
+        if (kind === 'run' && !stored) throw new Error('Save the duty first.');
+        return { run: await companions.runDuty(id, { ...(stored ?? { runs: [] }), ...duty, id: stored?.id ?? null, on: true, runs: stored?.runs ?? [] }, kind) };
+      } catch (error) {
+        throw new RpcError('INVALID', (error as Error).message);
+      }
+    },
     'companions.cards': ({ id }) => {
       try {
         return { cards: companions.cards(id) };

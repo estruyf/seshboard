@@ -3,6 +3,7 @@ import { MAX_WORKER_TITLE, type OrchestratorToolSpec } from './orchestrator.ts';
 import type { CompanionSuggestion, LookSchedule } from './companionLook.ts';
 import type { CompanionWork } from './companionWork.ts';
 import type { SourceView } from './companionSources.ts';
+import type { DutyView } from './companionDuties.ts';
 import { MAX_CHOICE, MAX_CHOICES, MAX_QUESTION, type CompanionQuestion } from './companionQuestion.ts';
 import { NOTE_FILE_MAX, NOTE_FILES_MAX, NOTES_INDEX_MAX } from './companionNotes.ts';
 
@@ -120,6 +121,8 @@ export interface NamedCompanion {
   railOrder: number | null;
   /** What it may read or use in its brief, events and duties (section 3). */
   sources: SourceView[];
+  /** Its standing orders (section 4), with their next run and status. */
+  duties: DutyView[];
 }
 
 /** What New companion and its menu's Edit save. */

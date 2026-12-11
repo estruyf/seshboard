@@ -33,6 +33,7 @@ export * from "./companionLook.ts";
 export * from "./companionWork.ts";
 export * from "./companionCards.ts";
 export * from "./companionSources.ts";
+export * from "./companionDuties.ts";
 export * from "./companionNotes.ts";
 export { channelOf } from "./appUpdate.ts";
 export * from "./notificationPause.ts";

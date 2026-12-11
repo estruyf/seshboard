@@ -68,6 +68,7 @@ import { MAX_SUGGESTION } from './companionLook.ts';
 import { MAX_TOKENS, MAX_WAKES, WAKE_EVENTS, WORK_MODES, type WakeEvent } from './companionWork.ts';
 import { CARD_ACTIONS, CARD_ICONS, CARD_KINDS } from './companionCards.ts';
 import { MAX_SOURCE_NOTES, SOURCE_KINDS, SOURCE_LEVELS } from './companionSources.ts';
+import { DUTY_EVENTS, DUTY_OUTCOMES, MAX_DUTY_HOURS, MAX_DUTY_NAME, MAX_DUTY_SENTENCE, MIN_DUTY_HOURS } from './companionDuties.ts';
 import { MAX_CHOICE, MAX_CHOICES, MAX_QUESTION } from './companionQuestion.ts';
 import { ScheduleRuleSchema } from './scheduleSchema.ts';
 import { AskEvent, AskThreadList } from './sideQuestions.ts';
@@ -230,6 +231,12 @@ const SourceKeySchema = z.object({ path: z.string().nullable(), keychain: z.stri
 const SourceOptionSchema = z.object({ kind: z.enum(SOURCE_KINDS), ref: z.string(), name: z.string(), description: z.string().nullable(), status: SourceStatusSchema, serverTools: z.array(SourceToolSchema), comesWith: z.array(z.string()), key: SourceKeySchema, sender: z.boolean() });
 /** One of a companion's sources as Settings shows it (`SourceView`). */
 const SourceViewSchema = SourceOptionSchema.extend({ id: z.string(), on: z.boolean(), level: z.enum(SOURCE_LEVELS), notes: z.string(), tools: z.record(z.string(), z.boolean()).optional(), kindWord: z.string(), usedBy: z.array(z.object({ id: z.string(), name: z.string() })) });
+const DutyRunSchema = z.object({ at: z.number(), kind: z.enum(['run', 'try']), result: z.enum(['found', 'nothing', 'failed']), summary: z.string(), tokens: z.number().nullable(), error: z.string().optional(), ms: z.number().optional(), card: z.object({ title: z.string(), line: z.string() }).nullable().optional() });
+const DutyWhenSchema = z.union([z.object({ kind: z.literal('brief') }), z.object({ kind: z.literal('at'), rule: BriefRuleSchema }), z.object({ kind: z.literal('every'), hours: z.number().int().min(MIN_DUTY_HOURS).max(MAX_DUTY_HOURS) }), z.object({ kind: z.literal('event'), event: z.enum(DUTY_EVENTS) })]);
+/** A duty as Save takes it (`CompanionDuty` without its runs). */
+const DutyInputSchema = z.object({ id: z.string().max(100).optional(), name: z.string().min(1).max(MAX_DUTY_NAME), sentence: z.string().min(1).max(MAX_DUTY_SENTENCE), when: DutyWhenSchema, sources: z.array(z.string().max(100)).max(20), outcome: z.enum(DUTY_OUTCOMES), on: z.boolean().optional() });
+/** One of a companion's duties as the windows show it (`DutyView`). */
+const DutyViewSchema = z.object({ id: z.string(), name: z.string(), sentence: z.string(), when: DutyWhenSchema, sources: z.array(z.string()), outcome: z.enum(DUTY_OUTCOMES), on: z.boolean(), runs: z.array(DutyRunSchema), paused: z.object({ sourceId: z.string(), reason: z.string(), at: z.number() }).nullable().optional(), since: z.number().optional(), skip: z.object({ at: z.number(), reason: z.string() }).nullable().optional(), nextAt: z.number().nullable(), status: z.string() });
 /** A suggestion of its background look. */
 const CompanionSuggestionSchema = z.object({ id: z.string(), companionId: z.string(), projectRoot: z.string().nullable(), text: z.string().max(MAX_SUGGESTION), state: z.enum(['new', 'started', 'not-now', 'never']), createdAt: z.number() });
 /** An open question of a companion's (ask_user, board 17): a card in its job tray. */
@@ -283,6 +290,7 @@ const NamedCompanionSchema = z.object({
   pinnedToRail: z.boolean(),
   railOrder: z.number().int().nullable(),
   sources: z.array(SourceViewSchema).default([]),
+  duties: z.array(DutyViewSchema).default([]),
 });
 /** A question you sent a companion from a session (`@Nova …`), and its answer (`CompanionAsk`). */
 const CompanionAskSchema = z.object({
@@ -1930,6 +1938,12 @@ export const contract = {
     'companions.testSource': { params: z.object({ id: z.string().min(1).max(100), sourceId: z.string().min(1).max(100) }), result: z.object({ status: SourceStatusSchema }) },
     /** Set up: writes a skill's key where it expects it, then tests it. The key is never kept in Seshboard. */
     'companions.setSourceKey': { params: z.object({ id: z.string().min(1).max(100), sourceId: z.string().min(1).max(100), key: z.string().min(1).max(4000) }), result: z.object({ status: SourceStatusSchema }) },
+    /** Save: makes a duty live (a new one with `tries` from before Save, or the changes to one). Only this does. */
+    'companions.saveDuty': { params: z.object({ id: z.string().min(1).max(100), duty: DutyInputSchema, tries: z.array(DutyRunSchema).max(20).default([]) }), result: z.object({ dutyId: z.string() }) },
+    'companions.setDutyOn': { params: z.object({ id: z.string().min(1).max(100), dutyId: z.string().min(1).max(100), on: z.boolean() }), result: z.object({}) },
+    'companions.deleteDuty': { params: z.object({ id: z.string().min(1).max(100), dutyId: z.string().min(1).max(100) }), result: z.object({}) },
+    /** Runs a duty once now: `try` a draft (or a saved one) and see what you'd get; `run` a saved one for real. */
+    'companions.runDuty': { params: z.object({ id: z.string().min(1).max(100), duty: DutyInputSchema, kind: z.enum(['run', 'try']) }), result: z.object({ run: DutyRunSchema }) },
     /** Its cards in its chat (the brief, events, what it did on its own, drafts, notices), newest first. */
     'companions.cards': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ cards: z.array(CompanionCardSchema) }) },
     /** Runs its brief now (Run it now): null when it ran, else why it couldn't (paused, Do not disturb, a usage limit). */

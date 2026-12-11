@@ -1574,4 +1574,25 @@ export const migrations: readonly string[] = [
   );
   CREATE UNIQUE INDEX companion_sources_ref ON companion_sources (companion_id, kind, ref);
   `,
+  // v111: a companion's duties (#424, section 4): standing orders in one sentence, with when they run, the sources they
+  // may use (by id), their outcome, on or off, their last 20 runs and tries, and why one is paused (a source that stopped
+  // working). An old background look every few hours becomes one ("Look over my projects"), once. Your choices: kept.
+  `
+  CREATE TABLE companion_duties (
+    id           TEXT PRIMARY KEY,
+    companion_id TEXT NOT NULL,
+    name         TEXT NOT NULL,
+    sentence     TEXT NOT NULL,
+    when_json    TEXT NOT NULL,
+    sources_json TEXT NOT NULL DEFAULT '[]',
+    outcome      TEXT NOT NULL DEFAULT 'tell',
+    on_          INTEGER NOT NULL DEFAULT 1,
+    runs_json    TEXT NOT NULL DEFAULT '[]',
+    paused_json  TEXT,
+    skip_json    TEXT,
+    since        INTEGER,
+    created_at   INTEGER NOT NULL
+  );
+  CREATE INDEX companion_duties_companion ON companion_duties (companion_id, created_at);
+  `,
 ];

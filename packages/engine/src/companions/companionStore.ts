@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { COMPANION_ASK_STATES, isCompanionReach, type CompanionAsk, type CompanionReach, type CompanionAskState, type CompanionRelay, firstUnusedBody, firstUnusedColor, isCompanionAppearance, isCompanionBody, isCompanionColor, isCompanionVoice, isRuleTool, readLookSchedule, readWork, workFromLook, briefSchedule, type CompanionWork, type WorkRun, type CompanionCard, type CardState, isCardKind, MAX_CARDS, type CompanionSource, type SourceStatus, type SourceTool, isSourceLevel, type CompanionAppearance, type CompanionBody, type CompanionColor, type CompanionVoice, type CompanionRule, type CompanionSessionKind, type CompanionSuggestion, type CompanionQuestion, type CompanionQuestionState, type LookSchedule, type RuleChoice, type RuleTool, type SuggestionState } from '@seshboard/protocol';
+import { COMPANION_ASK_STATES, isCompanionReach, type CompanionAsk, type CompanionReach, type CompanionAskState, type CompanionRelay, firstUnusedBody, firstUnusedColor, isCompanionAppearance, isCompanionBody, isCompanionColor, isCompanionVoice, isRuleTool, readLookSchedule, readWork, workFromLook, briefSchedule, type CompanionWork, type WorkRun, type CompanionCard, type CardState, isCardKind, MAX_CARDS, type CompanionSource, type SourceStatus, type SourceTool, isSourceLevel, type CompanionDuty, readDutyWhen, type CompanionAppearance, type CompanionBody, type CompanionColor, type CompanionVoice, type CompanionRule, type CompanionSessionKind, type CompanionSuggestion, type CompanionQuestion, type CompanionQuestionState, type LookSchedule, type RuleChoice, type RuleTool, type SuggestionState } from '@seshboard/protocol';
 
 /** A companion as it is stored: `companions` and its rows in `companion_projects`. */
 export interface StoredCompanion {
@@ -176,6 +176,11 @@ export class CompanionStore {
       setSourceStatus: db.prepare('UPDATE companion_sources SET status_json = ?, server_tools_json = COALESCE(?, server_tools_json) WHERE id = ?'),
       removeSource: db.prepare('DELETE FROM companion_sources WHERE id = ?'),
       removeSources: db.prepare('DELETE FROM companion_sources WHERE companion_id = ?'),
+      duties: db.prepare('SELECT id, name, sentence, when_json AS whenJson, sources_json AS sourcesJson, outcome, on_ AS isOn, runs_json AS runsJson, paused_json AS pausedJson, skip_json AS skipJson, since, created_at AS createdAt FROM companion_duties WHERE companion_id = ? ORDER BY created_at, rowid'),
+      putDuty: db.prepare(`INSERT INTO companion_duties (id, companion_id, name, sentence, when_json, sources_json, outcome, on_, runs_json, paused_json, skip_json, since, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (id) DO UPDATE SET name = excluded.name, sentence = excluded.sentence, when_json = excluded.when_json, sources_json = excluded.sources_json, outcome = excluded.outcome, on_ = excluded.on_, runs_json = excluded.runs_json, paused_json = excluded.paused_json, skip_json = excluded.skip_json, since = excluded.since`),
+      removeDuty: db.prepare('DELETE FROM companion_duties WHERE id = ?'),
+      removeDuties: db.prepare('DELETE FROM companion_duties WHERE companion_id = ?'),
       rename: db.prepare('UPDATE companions SET name = ? WHERE id = ?'),
       remove: db.prepare('DELETE FROM companions WHERE id = ?'),
       asksFrom: db.prepare(`SELECT ${ASK_COLUMNS} FROM companion_asks WHERE from_session_id = ? ORDER BY at, rowid`),
@@ -339,7 +344,37 @@ export class CompanionStore {
     this.statements.removeCards.run(id);
     this.statements.removeFires.run(id);
     this.statements.removeSources.run(id);
+    this.statements.removeDuties.run(id);
     this.cache = null;
+  }
+
+  // --- Duties (section 4) ----------------------------------------------------------------------------------------------
+
+  /** Its duties, in the order you made them, with when each was made. */
+  dutiesOf(companionId: string): Array<CompanionDuty & { createdAt: number }> {
+    type Row = { id: string; name: string; sentence: string; whenJson: string; sourcesJson: string; outcome: string; isOn: number; runsJson: string; pausedJson: string | null; skipJson: string | null; since: number | null; createdAt: number };
+    const json = <T>(text: string | null, fallback: T): T => {
+      try {
+        return text ? (JSON.parse(text) as T) : fallback;
+      } catch {
+        return fallback;
+      }
+    };
+    return (this.statements.duties.all(companionId) as unknown as Row[]).flatMap((r) => {
+      const when = readDutyWhen(json<unknown>(r.whenJson, null));
+      if (!when) return [];
+      const outcome = r.outcome === 'draft' || r.outcome === 'act' ? r.outcome : 'tell';
+      return [{ id: r.id, name: r.name, sentence: r.sentence, when, sources: json<string[]>(r.sourcesJson, []).filter((s) => typeof s === 'string'), outcome, on: r.isOn === 1, runs: json<CompanionDuty['runs']>(r.runsJson, []), paused: json<CompanionDuty['paused']>(r.pausedJson, null), skip: json<CompanionDuty['skip']>(r.skipJson, null), ...(r.since !== null ? { since: r.since } : {}), createdAt: r.createdAt }];
+    });
+  }
+
+  /** Saves a duty: a new one, or the changes to one (its runs and pause with it). */
+  putDuty(companionId: string, duty: CompanionDuty, createdAt = this.now()): void {
+    this.statements.putDuty.run(duty.id, companionId, duty.name, duty.sentence, JSON.stringify(duty.when), JSON.stringify(duty.sources), duty.outcome, duty.on ? 1 : 0, JSON.stringify(duty.runs), duty.paused ? JSON.stringify(duty.paused) : null, duty.skip ? JSON.stringify(duty.skip) : null, duty.since ?? null, createdAt);
+  }
+
+  removeDuty(id: string): void {
+    this.statements.removeDuty.run(id);
   }
 
   // --- Sources (section 3) ---------------------------------------------------------------------------------------------
