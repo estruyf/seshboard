@@ -267,6 +267,7 @@ import { parseRemoteKey, remoteSessionKey } from './orchestrator/remoteStart.ts'
 import { MESSAGES_PER_HOUR, MESSAGES_WITHOUT_YOU } from './orchestrator/agentWaits.ts';
 import { jobFollowUps, NO_GLOBAL_MODEL, projectIdOf, type GlobalModel } from './remote/remoteView.ts';
 import { readCiRuns, readPullRequests } from './companions/wakeEvents.ts';
+import { scanSkills, skillDirs } from './companions/sources.ts';
 import { CloneService, trustNeededError } from './projects/cloneService.ts';
 import { ComputerHub } from './remote/computerHub.ts';
 import { SessionTools } from './sessionTools/sessionTools.ts';
@@ -2172,6 +2173,23 @@ export function createEngine(options: EngineOptions): Engine {
       },
     },
     cardsChanged: (companionId, cards) => broadcast('companions.cards', { id: companionId, cards }),
+    // Its sources: skills on disk for its profile and projects, MCP servers and connectors as a helper of its profile
+    // reports them for its own folder, and gh's sign-in.
+    sources: {
+      skills: (companion) => {
+        const profileId = companion.profileId && profiles.has(companion.profileId) ? companion.profileId : profiles.defaultId();
+        return scanSkills(skillDirs(profiles.runtime(profileId).configDir, companions.projectsOf(companion).map((p) => p.root)), homedir());
+      },
+      mcp: async (companion, refresh) => {
+        const profileId = companion.profileId && profiles.has(companion.profileId) ? companion.profileId : profiles.defaultId();
+        // The smoke test never starts Claude Code for this: no servers.
+        if (options.stubQueueStarts) return [];
+        const folder = companions.folderOf(companion.id);
+        const caps = await hosts.capabilities(undefined, folder, refresh, profileId);
+        return caps.mcp.map((m) => ({ name: m.name, status: m.status, error: m.error, tools: m.toolInfo ?? m.tools.map((name) => ({ name })) }));
+      },
+      gh: async () => runGh(defaultGh(), ['auth', 'status'], { cwd: homedir(), env: (await shell.ready).env, timeout: 15_000 }),
+    },
     // What it starts is a link row of #419's, so its messages and waits go where any session's go.
     links: {
       startedBy: (parentId, sessionId, title, reportBack) => orchestrator.startedBy(parentId, sessionId, title, reportBack),
@@ -6168,6 +6186,51 @@ export function createEngine(options: EngineOptions): Engine {
       return {};
     },
     'companions.lookNow': async ({ id }) => ({ held: await companions.lookNow(id) }),
+    'companions.sourceOptions': async ({ id, refresh }) => {
+      try {
+        return { options: await companions.sourceOptions(id, refresh) };
+      } catch (error) {
+        throw new RpcError('INVALID', (error as Error).message);
+      }
+    },
+    'companions.addSource': async ({ id, ...input }) => {
+      try {
+        return { sourceId: await companions.addSource(id, input) };
+      } catch (error) {
+        throw new RpcError('INVALID', (error as Error).message);
+      }
+    },
+    'companions.updateSource': ({ id, sourceId, ...patch }) => {
+      try {
+        companions.updateSource(id, sourceId, patch);
+      } catch (error) {
+        throw new RpcError('INVALID', (error as Error).message);
+      }
+      return {};
+    },
+    'companions.removeSource': ({ id, sourceId }) => {
+      try {
+        companions.removeSource(id, sourceId);
+      } catch (error) {
+        throw new RpcError('INVALID', (error as Error).message);
+      }
+      return {};
+    },
+    'companions.testSource': async ({ id, sourceId }) => {
+      try {
+        return { status: await companions.testSource(id, sourceId) };
+      } catch (error) {
+        throw new RpcError('INVALID', (error as Error).message);
+      }
+    },
+    // The key goes from the window to the skill's own file, and nowhere else: not logged, not kept, not in an error.
+    'companions.setSourceKey': async ({ id, sourceId, key }) => {
+      try {
+        return { status: await companions.setSourceKey(id, sourceId, key) };
+      } catch (error) {
+        throw new RpcError('INVALID', (error as Error).message);
+      }
+    },
     'companions.cards': ({ id }) => {
       try {
         return { cards: companions.cards(id) };

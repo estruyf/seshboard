@@ -2,6 +2,7 @@ import { voiceLine, type CompanionAppearance, type CompanionBody, type Companion
 import { MAX_WORKER_TITLE, type OrchestratorToolSpec } from './orchestrator.ts';
 import type { CompanionSuggestion, LookSchedule } from './companionLook.ts';
 import type { CompanionWork } from './companionWork.ts';
+import type { SourceView } from './companionSources.ts';
 import { MAX_CHOICE, MAX_CHOICES, MAX_QUESTION, type CompanionQuestion } from './companionQuestion.ts';
 import { NOTE_FILE_MAX, NOTE_FILES_MAX, NOTES_INDEX_MAX } from './companionNotes.ts';
 
@@ -117,6 +118,8 @@ export interface NamedCompanion {
   /** Pinned to the nav rail (never by default), and its place among the pinned ones (0 first; null when not pinned). */
   pinnedToRail: boolean;
   railOrder: number | null;
+  /** What it may read or use in its brief, events and duties (section 3). */
+  sources: SourceView[];
 }
 
 /** What New companion and its menu's Edit save. */

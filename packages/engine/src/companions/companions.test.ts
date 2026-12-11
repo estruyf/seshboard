@@ -1590,3 +1590,76 @@ describe('Companions: Wakes on', () => {
     expect(store.get(id)!.work.events['new-prs'].since).toBeTypeOf('number');
   });
 });
+
+describe('Companions: sources', () => {
+  const skills = (dir: string) => [
+    { name: 'productive-api', dir: join(dir, 'skills', 'productive-api'), description: 'Productive.io API', keyPath: join(dir, 'productive', 'productive.json'), keyField: 'api_token', keychain: null, readme: null, text: '' },
+    { name: 'productive-backlog', dir: join(dir, 'skills', 'productive-backlog'), description: 'The backlog', keyPath: null, keyField: null, keychain: null, readme: null, text: 'Builds on productive-api.' },
+  ];
+  const mcp = async () => [
+    { name: 'claude.ai Gmail', status: 'needs-auth', error: null, tools: [{ name: 'search_threads', readOnly: true }, { name: 'create_draft', readOnly: false, destructive: false }, { name: 'send_message' }] },
+  ];
+
+  it('adds a skill with what it builds on, tests both, and says a missing key needs setting up', async () => {
+    let dir = '';
+    const { companions, dir: d } = setup({ sources: { skills: () => skills(dir), mcp, gh: async () => ({ code: 0, stdout: '', stderr: 'Logged in to github.com account elio' }) } });
+    dir = d;
+    const { id } = await companions.create(DRAFT);
+    await companions.addSource(id, { kind: 'skill', ref: 'productive-backlog', level: 'read' });
+    const sources = companions.infos()[0]!.sources;
+    expect(sources.map((s) => [s.name, s.level, s.status.state])).toEqual([
+      ['/productive-backlog', 'read', 'ok'],
+      ['/productive-api', 'read', 'key-missing'],
+    ]);
+    expect(sources[0]!.comesWith).toEqual(['productive-api']);
+    await expect(companions.addSource(id, { kind: 'skill', ref: 'productiv', level: 'read' })).rejects.toThrow('No skill called /productiv is installed.');
+  });
+
+  it('adds a connector with its tools grouped, signed out, and GitHub connected as you', async () => {
+    const { companions } = setup({ sources: { skills: () => [], mcp, gh: async () => ({ code: 0, stdout: '', stderr: 'Logged in to github.com account elio (keyring)' }) } });
+    const { id } = await companions.create(DRAFT);
+    await companions.addSource(id, { kind: 'mcp', ref: 'claude.ai Gmail', level: 'draft' });
+    await companions.addSource(id, { kind: 'builtin', ref: 'github', level: 'read' });
+    const [gmail, gh] = companions.infos()[0]!.sources;
+    expect(gmail).toMatchObject({ name: '@gmail', kindWord: 'Connector', sender: true, status: { state: 'signed-out', word: 'Signed out' } });
+    expect(gmail!.serverTools.map((t) => `${t.name}:${t.group}`)).toEqual(['search_threads:read', 'create_draft:draft', 'send_message:act']);
+    expect(gh!.status).toMatchObject({ state: 'ok', detail: 'connected as elio' });
+  });
+
+  it('writes a key where the skill expects it and nowhere else: not in its settings, the log or a prompt', async () => {
+    let dir = '';
+    const logged: string[] = [];
+    const prompts: string[] = [];
+    const { companions, dir: d, store } = setup({
+      sources: { skills: () => skills(dir), mcp, gh: async () => ({ code: 0, stdout: '', stderr: '' }) },
+      log: (_level, message) => void logged.push(message),
+      runLook: async (_c, _s, prompt) => (prompts.push(prompt), { tokens: 1, error: null }),
+    });
+    dir = d;
+    const { id } = await companions.create(DRAFT);
+    const sourceId = await companions.addSource(id, { kind: 'skill', ref: 'productive-api', level: 'read', notes: 'Project 42 is the default.' });
+    const status = await companions.setSourceKey(id, sourceId, 'pk_live_SECRET123');
+    expect(status.state).toBe('ok');
+    expect(JSON.parse(readFileSync(join(dir, 'productive', 'productive.json'), 'utf8'))).toEqual({ api_token: 'pk_live_SECRET123' });
+    await companions.lookNow(id);
+    // Every table of the cache, as text.
+    const db = (store as unknown as { db: { prepare(sql: string): { all(): Array<Record<string, unknown>> } } }).db;
+    const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => String(r.name));
+    const dump = tables.map((t) => JSON.stringify(db.prepare(`SELECT * FROM "${t}"`).all())).join('\n');
+    expect(dump).not.toContain('SECRET123');
+    expect(logged.join('\n')).not.toContain('SECRET123');
+    expect(prompts.join('\n')).not.toContain('SECRET123');
+    expect(JSON.stringify(companions.infos())).not.toContain('SECRET123');
+    await expect(companions.setSourceKey(id, sourceId, 'two\nlines')).rejects.toThrow('one line');
+  });
+
+  it('turns a source off, changes its level, and removes it', async () => {
+    const { companions } = setup({ sources: { skills: () => [], mcp, gh: async () => ({ code: 0, stdout: '', stderr: '' }) } });
+    const { id } = await companions.create(DRAFT);
+    const sourceId = await companions.addSource(id, { kind: 'builtin', ref: 'web', level: 'read' });
+    companions.updateSource(id, sourceId, { on: false, level: 'act', notes: 'Prefer the docs.' });
+    expect(companions.infos()[0]!.sources[0]).toMatchObject({ on: false, level: 'act', notes: 'Prefer the docs.' });
+    companions.removeSource(id, sourceId);
+    expect(companions.infos()[0]!.sources).toEqual([]);
+  });
+});

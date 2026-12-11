@@ -67,6 +67,7 @@ import { COMPANION_BODIES, COMPANION_COLOR_NAMES, COMPANION_VOICES, type Compani
 import { MAX_SUGGESTION } from './companionLook.ts';
 import { MAX_TOKENS, MAX_WAKES, WAKE_EVENTS, WORK_MODES, type WakeEvent } from './companionWork.ts';
 import { CARD_ACTIONS, CARD_ICONS, CARD_KINDS } from './companionCards.ts';
+import { MAX_SOURCE_NOTES, SOURCE_KINDS, SOURCE_LEVELS } from './companionSources.ts';
 import { MAX_CHOICE, MAX_CHOICES, MAX_QUESTION } from './companionQuestion.ts';
 import { ScheduleRuleSchema } from './scheduleSchema.ts';
 import { AskEvent, AskThreadList } from './sideQuestions.ts';
@@ -222,6 +223,13 @@ const CompanionCardSchema = z.object({
   ref: z.string().nullable(),
   tokens: z.number().nullable(),
 });
+const SourceStatusSchema = z.object({ state: z.enum(['ok', 'key-missing', 'signed-out', 'failed', 'off', 'unknown']), word: z.string(), detail: z.string().nullable(), checkedAt: z.number().nullable() });
+const SourceToolSchema = z.object({ name: z.string(), description: z.string().nullable(), group: z.enum(SOURCE_LEVELS) });
+const SourceKeySchema = z.object({ path: z.string().nullable(), keychain: z.string().nullable(), readme: z.string().nullable() }).nullable();
+/** Something that can become a companion's source (`SourceOption`). */
+const SourceOptionSchema = z.object({ kind: z.enum(SOURCE_KINDS), ref: z.string(), name: z.string(), description: z.string().nullable(), status: SourceStatusSchema, serverTools: z.array(SourceToolSchema), comesWith: z.array(z.string()), key: SourceKeySchema, sender: z.boolean() });
+/** One of a companion's sources as Settings shows it (`SourceView`). */
+const SourceViewSchema = SourceOptionSchema.extend({ id: z.string(), on: z.boolean(), level: z.enum(SOURCE_LEVELS), notes: z.string(), tools: z.record(z.string(), z.boolean()).optional(), kindWord: z.string(), usedBy: z.array(z.object({ id: z.string(), name: z.string() })) });
 /** A suggestion of its background look. */
 const CompanionSuggestionSchema = z.object({ id: z.string(), companionId: z.string(), projectRoot: z.string().nullable(), text: z.string().max(MAX_SUGGESTION), state: z.enum(['new', 'started', 'not-now', 'never']), createdAt: z.number() });
 /** An open question of a companion's (ask_user, board 17): a card in its job tray. */
@@ -274,6 +282,7 @@ const NamedCompanionSchema = z.object({
   folders: z.array(z.string()),
   pinnedToRail: z.boolean(),
   railOrder: z.number().int().nullable(),
+  sources: z.array(SourceViewSchema).default([]),
 });
 /** A question you sent a companion from a session (`@Nova …`), and its answer (`CompanionAsk`). */
 const CompanionAskSchema = z.object({
@@ -1910,6 +1919,17 @@ export const contract = {
     'companions.setReach': { params: z.object({ id: z.string().min(1).max(100), reach: z.enum(COMPANION_REACHES), folders: z.array(AbsolutePath).max(MAX_COMPANION_FOLDERS) }), result: z.object({}) },
     /** Sets how it works for you: On demand, Check in or Proactive, its brief, the events it wakes on and its limits. */
     'companions.setWork': { params: z.object({ id: z.string().min(1).max(100), work: CompanionWorkSchema }), result: z.object({}) },
+    /** What can become its sources: installed skills, MCP servers and connectors (`refresh` asks Claude Code again), built-ins. */
+    'companions.sourceOptions': { params: z.object({ id: z.string().min(1).max(100), refresh: z.boolean().default(false) }), result: z.object({ options: z.array(SourceOptionSchema) }) },
+    /** Adds a source (a skill brings what it builds on), tested right away. */
+    'companions.addSource': { params: z.object({ id: z.string().min(1).max(100), kind: z.enum(SOURCE_KINDS), ref: z.string().min(1).max(300), level: z.enum(SOURCE_LEVELS), notes: z.string().max(MAX_SOURCE_NOTES).default(''), tools: z.record(z.string().max(200), z.boolean()).optional() }), result: z.object({ sourceId: z.string() }) },
+    /** Turns a source on or off, or changes its level, notes or tool overrides. */
+    'companions.updateSource': { params: z.object({ id: z.string().min(1).max(100), sourceId: z.string().min(1).max(100), on: z.boolean().optional(), level: z.enum(SOURCE_LEVELS).optional(), notes: z.string().max(MAX_SOURCE_NOTES).optional(), tools: z.record(z.string().max(200), z.boolean()).optional() }), result: z.object({}) },
+    'companions.removeSource': { params: z.object({ id: z.string().min(1).max(100), sourceId: z.string().min(1).max(100) }), result: z.object({}) },
+    /** Tests a source again (Test again). */
+    'companions.testSource': { params: z.object({ id: z.string().min(1).max(100), sourceId: z.string().min(1).max(100) }), result: z.object({ status: SourceStatusSchema }) },
+    /** Set up: writes a skill's key where it expects it, then tests it. The key is never kept in Seshboard. */
+    'companions.setSourceKey': { params: z.object({ id: z.string().min(1).max(100), sourceId: z.string().min(1).max(100), key: z.string().min(1).max(4000) }), result: z.object({ status: SourceStatusSchema }) },
     /** Its cards in its chat (the brief, events, what it did on its own, drafts, notices), newest first. */
     'companions.cards': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ cards: z.array(CompanionCardSchema) }) },
     /** Runs its brief now (Run it now): null when it ran, else why it couldn't (paused, Do not disturb, a usage limit). */

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
@@ -45,6 +45,19 @@ import {
   type CompanionSuggestion,
   type CompanionWork,
   type CompanionCard,
+  type CompanionSource,
+  type SourceOption,
+  type SourceStatus,
+  type SourceView,
+  type SourceLevel,
+  BUILTIN_SOURCES,
+  BUILTIN_TEXT,
+  isBuiltinSource,
+  isSender,
+  MAX_SOURCE_NOTES,
+  MAX_SOURCES,
+  sourceKindWord,
+  sourceName,
   type CardAction,
   type WakeEvent,
   type WakeFire,
@@ -106,6 +119,8 @@ import { companionScopeCheck, OUT_OF_SCOPE_REASON, outsideFileReason, type Scope
 import { systemTempScope, type TempScope } from './tempFolders.ts';
 import { diskFolders, holdsEverything, normaliseFolder, offerFolder, type FolderDisk } from './reachFolders.ts';
 import { companionThereTarget } from './companionsElsewhere.ts';
+import { ghStatusOf, mcpStatus, serverToolsOf, skillDeps, skillStatus, writeKey, type SkillInfo } from './sources.ts';
+import type { StoredSource } from './companionStore.ts';
 import { automationFires, betaFires, ciTwiceFires, followUpFires, newPrFires, questionFires, type AutomationFailure, type BetaCount, type CiRun, type FollowUpJob, type PullRequestInfo } from './wakeEvents.ts';
 
 /** Everything companions need from the engine, so tests run them without Claude Code. */
@@ -249,6 +264,19 @@ export interface CompanionsDeps {
    * whose hook lets through reading and only `allowed`. Its tokens, or why it failed.
    */
   runWork?(companion: StoredCompanion, sessionId: string, prompt: string, allowed: readonly string[]): Promise<{ tokens: number | null; error: string | null }>;
+  /**
+   * What its sources are made of (#424, section 3): the skills installed for its profile and projects, the MCP servers
+   * and connectors Claude Code reports for it (`refresh` asks again), and `gh auth status`. A key goes where its skill
+   * expects it (`writeKey`, or the Keychain), never anywhere else.
+   */
+  sources?: {
+    skills(companion: StoredCompanion): SkillInfo[];
+    mcp(companion: StoredCompanion, refresh: boolean): Promise<Array<{ name: string; status: string; error: string | null; tools: Array<{ name: string; description?: string | null; readOnly?: boolean; destructive?: boolean }> }>>;
+    gh(): Promise<{ code: number | null; stdout: string; stderr: string }>;
+    exists?(path: string): boolean;
+    writeKey?(path: string, field: string | null, key: string): void;
+    keychain?(service: string, key: string): Promise<void>;
+  };
   /** Its cards changed: every window and phone gets them again. */
   cardsChanged?(companionId: string, cards: CompanionCard[]): void;
   /** Something the windows show changed. */
@@ -448,6 +476,7 @@ export class Companions {
       persona: c.persona,
       pinnedToRail: c.railPin !== null,
       railOrder: c.railPin,
+      sources: this.sourceViews(c),
     }));
   }
 
@@ -1170,6 +1199,157 @@ export class Companions {
         this.deps.log('warn', `Companion ${companion.name}: its brief's schedule failed: ${(error as Error).message}`);
       }
     }
+  }
+
+  // --- Sources (#424, section 3) --------------------------------------------------------------------------------------
+
+  /** What can become one of its sources, with a quick status each: its skills, MCP servers and connectors, and the built-ins. */
+  async sourceOptions(id: string, refresh = false): Promise<SourceOption[]> {
+    const companion = this.deps.store.get(id);
+    if (!companion) throw new Error('No such companion.');
+    const at = this.deps.store.clock();
+    const skills = this.deps.sources?.skills(companion) ?? [];
+    const exists = this.deps.sources?.exists ?? existsSync;
+    const servers = (await this.deps.sources?.mcp(companion, refresh).catch(() => [])) ?? [];
+    return [
+      ...skills.map((s): SourceOption => ({ kind: 'skill', ref: s.name, name: `/${s.name}`, description: s.description, status: skillStatus(s, exists, at), serverTools: [], comesWith: skillDeps(s, skills), key: s.keyPath || s.keychain ? { path: s.keyPath, keychain: s.keychain, readme: s.readme } : null, sender: false })),
+      ...servers.map((m): SourceOption => ({ kind: 'mcp', ref: m.name, name: sourceName({ kind: 'mcp', ref: m.name }), description: null, status: mcpStatus(m, at), serverTools: serverToolsOf(m.tools), comesWith: [], key: null, sender: isSender({ kind: 'mcp', ref: m.name }) })),
+      ...BUILTIN_SOURCES.map((b): SourceOption => ({ kind: 'builtin', ref: b, name: BUILTIN_TEXT[b].name, description: BUILTIN_TEXT[b].line, status: { state: 'unknown', word: 'Not checked', detail: null, checkedAt: null }, serverTools: [], comesWith: [], key: null, sender: false })),
+    ];
+  }
+
+  /** Its sources as Settings shows them. */
+  sourceViews(companion: StoredCompanion): SourceView[] {
+    const skills = this.deps.sources?.skills(companion) ?? [];
+    return this.deps.store.sourcesOf(companion.id).map((s) => {
+      const skill = s.kind === 'skill' ? skills.find((k) => k.name === s.ref) : undefined;
+      return {
+        id: s.id,
+        kind: s.kind,
+        ref: s.ref,
+        on: s.on,
+        level: s.level,
+        notes: s.notes,
+        ...(s.tools ? { tools: s.tools } : {}),
+        name: sourceName(s),
+        kindWord: sourceKindWord(s),
+        description: skill?.description ?? (s.kind === 'builtin' && isBuiltinSource(s.ref) ? BUILTIN_TEXT[s.ref].line : null),
+        status: s.status ?? { state: 'unknown', word: 'Not checked', detail: null, checkedAt: null },
+        serverTools: s.serverTools,
+        comesWith: skill ? skillDeps(skill, skills) : [],
+        key: skill && (skill.keyPath || skill.keychain) ? { path: skill.keyPath, keychain: skill.keychain, readme: skill.readme } : null,
+        sender: isSender(s),
+        usedBy: this.dutiesUsing(companion.id, s.id),
+      };
+    });
+  }
+
+  /** The duties that use a source (none until duties exist). */
+  protected dutiesUsing(_companionId: string, _sourceId: string): Array<{ id: string; name: string }> {
+    return [];
+  }
+
+  /**
+   * Adds a source (or changes the one of that kind and name), tested right away. A skill brings the skills it builds on
+   * along, at Read, unless they are there already.
+   */
+  async addSource(id: string, input: { kind: CompanionSource['kind']; ref: string; level: SourceLevel; notes?: string; tools?: Record<string, boolean> }): Promise<string> {
+    const companion = this.deps.store.get(id);
+    if (!companion) throw new Error('No such companion.');
+    const options = await this.sourceOptions(id);
+    const option = options.find((o) => o.kind === input.kind && o.ref === input.ref);
+    if (!option) throw new Error(input.kind === 'skill' ? `No skill called /${input.ref} is installed.` : input.kind === 'mcp' ? `No MCP server or connector called ${input.ref}.` : `No built-in source called ${input.ref}.`);
+    const existing = this.deps.store.sourcesOf(id);
+    const notes = (input.notes ?? '').slice(0, MAX_SOURCE_NOTES);
+    const add = (kind: CompanionSource['kind'], ref: string, level: SourceLevel, extra: Partial<CompanionSource> = {}): string => {
+      const there = this.deps.store.sourcesOf(id).find((s) => s.kind === kind && s.ref === ref);
+      if (there) {
+        if (kind === input.kind && ref === input.ref) this.deps.store.setSource({ ...there, on: true, level, notes, ...(input.tools ? { tools: input.tools } : {}) });
+        return there.id;
+      }
+      if (this.deps.store.sourcesOf(id).length >= MAX_SOURCES) throw new Error(`A companion has at most ${MAX_SOURCES} sources.`);
+      const sourceId = randomUUID();
+      this.deps.store.addSource(id, { id: sourceId, kind, ref, on: true, level, notes: '', ...extra });
+      return sourceId;
+    };
+    const sourceId = add(input.kind, input.ref, input.level, { notes, ...(input.tools ? { tools: input.tools } : {}) });
+    const added = [sourceId];
+    for (const dep of option.comesWith) if (!existing.some((s) => s.kind === 'skill' && s.ref === dep)) added.push(add('skill', dep, 'read'));
+    for (const one of added) await this.testSource(id, one, false);
+    this.deps.changed();
+    return sourceId;
+  }
+
+  /** Turns a source on or off, or changes its level, notes or tool overrides. */
+  updateSource(id: string, sourceId: string, patch: Partial<Pick<CompanionSource, 'on' | 'level' | 'notes' | 'tools'>>): void {
+    const source = this.deps.store.sourcesOf(id).find((s) => s.id === sourceId);
+    if (!source) throw new Error('That source is gone.');
+    this.deps.store.setSource({ ...source, ...patch, notes: (patch.notes ?? source.notes).slice(0, MAX_SOURCE_NOTES) });
+    this.sourceChanged(id, sourceId);
+    this.deps.changed();
+  }
+
+  /** Removes a source; the duties that use it pause (`sourceChanged`). */
+  removeSource(id: string, sourceId: string): void {
+    if (!this.deps.store.sourcesOf(id).some((s) => s.id === sourceId)) throw new Error('That source is gone.');
+    this.deps.store.removeSource(sourceId);
+    this.sourceChanged(id, sourceId);
+    this.deps.changed();
+  }
+
+  /** A source changed or went: duties that use it follow (none until duties exist). */
+  protected sourceChanged(_companionId: string, _sourceId: string): void {}
+
+  /**
+   * Tests a source: a skill's key file is there, an MCP server connects and lists its tools, GitHub's gh is signed in;
+   * the other built-ins always work. Kept with the source, with when.
+   */
+  async testSource(id: string, sourceId: string, refresh = true): Promise<SourceStatus> {
+    const companion = this.deps.store.get(id);
+    const source = this.deps.store.sourcesOf(id).find((s) => s.id === sourceId);
+    if (!companion || !source) throw new Error('That source is gone.');
+    const at = this.deps.store.clock();
+    let status: SourceStatus;
+    let tools: StoredSource['serverTools'] | null = null;
+    if (source.kind === 'skill') {
+      const skill = (this.deps.sources?.skills(companion) ?? []).find((s) => s.name === source.ref) ?? null;
+      status = skillStatus(skill, this.deps.sources?.exists ?? existsSync, at);
+    } else if (source.kind === 'mcp') {
+      const servers = (await this.deps.sources?.mcp(companion, refresh).catch(() => null)) ?? null;
+      const server = servers?.find((m) => m.name === source.ref) ?? null;
+      status = servers === null ? { state: 'failed', word: 'Failed', detail: 'Claude Code did not answer.', checkedAt: at } : mcpStatus(server, at);
+      if (server && server.tools.length) tools = serverToolsOf(server.tools);
+    } else if (source.ref === 'github') {
+      status = this.deps.sources ? ghStatusOf(await this.deps.sources.gh().catch(() => ({ code: 1, stdout: '', stderr: '' })), at) : { state: 'unknown', word: 'Not checked', detail: null, checkedAt: at };
+    } else status = { state: 'ok', word: 'Works', detail: null, checkedAt: at };
+    this.deps.store.setSourceStatus(sourceId, status, tools);
+    this.sourceChanged(id, sourceId);
+    this.deps.changed();
+    return status;
+  }
+
+  /**
+   * Set up: writes a skill's key where it expects it (its file, or the Keychain when the skill reads it from there), then
+   * tests it. The key goes nowhere else: not into Seshboard's settings, a prompt, a card or the log.
+   */
+  async setSourceKey(id: string, sourceId: string, key: string): Promise<SourceStatus> {
+    const companion = this.deps.store.get(id);
+    const source = this.deps.store.sourcesOf(id).find((s) => s.id === sourceId);
+    if (!companion || !source) throw new Error('That source is gone.');
+    if (source.kind !== 'skill') throw new Error('Only a skill takes a key here.');
+    const trimmed = key.trim();
+    if (!trimmed || /[\r\n]/.test(trimmed)) throw new Error('Paste the key on one line.');
+    const skill = (this.deps.sources?.skills(companion) ?? []).find((s) => s.name === source.ref);
+    if (!skill?.keyPath && !skill?.keychain) throw new Error(`/${source.ref} does not say where it reads its key.`);
+    try {
+      if (skill.keychain && this.deps.sources?.keychain) await this.deps.sources.keychain(skill.keychain, trimmed);
+      else (this.deps.sources?.writeKey ?? writeKey)(skill.keyPath!, skill.keyField, trimmed);
+    } catch (error) {
+      // The reason only, never what was being written.
+      throw new Error(`Could not save the key for /${source.ref}: ${(error as NodeJS.ErrnoException).code ?? 'it failed'}.`);
+    }
+    this.deps.log('info', `Companion ${companion.name}: saved the key for /${source.ref} where it expects it`);
+    return this.testSource(id, sourceId, false);
   }
 
   // --- Runs of its own and Wakes on (#424, boards 11, 12, 22) ---------------------------------------------------------

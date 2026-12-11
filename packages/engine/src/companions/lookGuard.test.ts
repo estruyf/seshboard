@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { lookAllows } from './lookGuard.ts';
+import { lookAllows, workAllows } from './lookGuard.ts';
 
 describe('the background look’s hook', () => {
   it('refuses every write: edits, commands, and the companion’s tools that start, message or save', () => {
@@ -17,5 +17,29 @@ describe('the background look’s hook', () => {
     expect(lookAllows('Grep', { pattern: 'x' })).toBe(true);
     expect(lookAllows('Bash', { command: 'git status' })).toBe(true);
     for (const tool of ['suggest', 'project_state', 'read_session', 'read_notes', 'write_notes', 'find_notes', 'notify_me']) expect(lookAllows(`mcp__seshboard__${tool}`, {})).toBe(true);
+  });
+});
+
+describe('workAllows', () => {
+  it('lets through reading and the run’s own tools only', () => {
+    const allows = workAllows(['report_action', 'mcp__claude_ai_Gmail__search_threads', 'WebSearch']);
+    expect(allows('Read', { file_path: '/x' })).toBe(true);
+    expect(allows('mcp__seshboard__report_action', {})).toBe(true);
+    expect(allows('mcp__seshboard__start_session', {})).toBe(false);
+    expect(allows('mcp__claude_ai_Gmail__search_threads', {})).toBe(true);
+    expect(allows('mcp__claude_ai_Gmail__send_message', {})).toBe(false);
+    expect(allows('WebSearch', {})).toBe(true);
+    expect(allows('Bash', { command: 'gh pr list' })).toBe(false);
+  });
+  it('lets GitHub’s source read with gh at Read, and run any gh command at Act, never other shell', () => {
+    const read = workAllows(['Bash(gh:read)']);
+    expect(read('Bash', { command: 'gh pr list --json number' })).toBe(true);
+    expect(read('Bash', { command: 'gh api repos/o/r/pulls' })).toBe(true);
+    expect(read('Bash', { command: 'gh api -X POST repos/o/r/issues' })).toBe(false);
+    expect(read('Bash', { command: 'gh pr merge 3' })).toBe(false);
+    expect(read('Bash', { command: 'gh pr list; rm -rf /' })).toBe(false);
+    const act = workAllows(['Bash(gh)']);
+    expect(act('Bash', { command: 'gh pr merge 3' })).toBe(true);
+    expect(act('Bash', { command: 'curl example.com' })).toBe(false);
   });
 });

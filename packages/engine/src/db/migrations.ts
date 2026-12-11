@@ -1555,4 +1555,23 @@ export const migrations: readonly string[] = [
     PRIMARY KEY (companion_id, key)
   );
   `,
+  // v110: a companion's sources (#424, section 3): what it may read or use in its brief, events and duties. A reference
+  // to a skill, an MCP server or connector, or a built-in, with your switch, level, notes and tool overrides, and what
+  // its last test found (its status and, for an MCP server, its tools). Never a credential. Your choices: kept.
+  `
+  CREATE TABLE companion_sources (
+    id                TEXT PRIMARY KEY,
+    companion_id      TEXT NOT NULL,
+    kind              TEXT NOT NULL,
+    ref               TEXT NOT NULL,
+    on_               INTEGER NOT NULL DEFAULT 1,
+    level             TEXT NOT NULL DEFAULT 'read',
+    notes             TEXT NOT NULL DEFAULT '',
+    tools_json        TEXT,
+    status_json       TEXT,
+    server_tools_json TEXT,
+    created_at        INTEGER NOT NULL
+  );
+  CREATE UNIQUE INDEX companion_sources_ref ON companion_sources (companion_id, kind, ref);
+  `,
 ];

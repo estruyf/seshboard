@@ -7,6 +7,8 @@ export const McpServerInfo = z.object({
   /** Where it's configured: user, project, local, plugin, claudeai, … */
   scope: z.string().nullable(),
   tools: z.array(z.string()),
+  /** Its tools with their MCP annotations, where Claude Code reports them (a companion's sources group them). */
+  toolInfo: z.array(z.object({ name: z.string(), description: z.string().nullable(), readOnly: z.boolean().optional(), destructive: z.boolean().optional() })).optional(),
   error: z.string().nullable(),
   version: z.string().nullable(),
 });

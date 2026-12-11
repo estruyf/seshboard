@@ -18,6 +18,7 @@ import { useAvatarState, useStatusOf } from './useCompanionFace.ts';
 import { activeSectionOf, companionStatusLine, dayWord, instructionsLine, SETTINGS_SECTIONS, type SettingsSectionId } from './companionSettingsLayout.ts';
 import { basename, shortAge } from '../../lib/format.ts';
 import { Row } from './CompanionSettingsRow.tsx';
+import { SourcesRow } from './CompanionSources.tsx';
 import { CompanionWorkSettings, OffWhileOnDemand, workIsOff } from './CompanionWorkSettings.tsx';
 import { BodySelect, ColorSelect, LookSegments, useOtherBodies, VoiceSelect, type LookChoice, SELECT_FIELD } from './CompanionLookFields.tsx';
 import { lookDraft, showsBody } from '../../state/companions.ts';
@@ -315,6 +316,7 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
             </div>
           </Row>
           <ReachSettings companion={companion} />
+          <SourcesRow companion={companion} />
         </SettingsSection>
 
         <SettingsSection id="may" index={index}>
