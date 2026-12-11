@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BUILT_IN_PIPELINES, checkRemoteSessions, RemoteSessions, type Pipeline, type PipelineRunState, type SessionHostInfo, type SessionSummary, type TranscriptMessage } from '@seshboard/protocol';
-import { agentLinksOf, projectIdOf, remoteCompanions, remoteMessage, remoteRuns, remoteSessions, type LinkWithComputer } from './remoteView.ts';
+import { agentLinksOf, jobFollowUps, projectIdOf, remoteCompanions, remoteMessage, remoteRuns, remoteSessions, type LinkWithComputer } from './remoteView.ts';
 
 const msg = (role: TranscriptMessage['role'], blocks: TranscriptMessage['blocks']): TranscriptMessage => ({ uuid: 'm1', role, timestamp: 1, parentToolUseId: null, model: null, blocks });
 const user = (text: string) => remoteMessage(msg('user', [{ type: 'text', text }]));
@@ -287,6 +287,22 @@ describe('remoteCompanions', () => {
       { id: 'remote:gone:x3', title: 'Unpaired', startedAt: 4, lane: 0, computer: { name: 'another computer', offline: true, status: null, unread: false, asking: false, projectName: 'App', updatedAt: null } },
     ]);
     expect(checkRemoteSessions({ sessions: [], prompts: [], companions: [companion] })?.dropped).toBe(0);
+    expect(RemoteSessions.safeParse({ sessions: [], prompts: [], companions: [companion] }).success).toBe(true);
+  });
+
+  it('sends what a job here still has pending, so the phone lists it under To follow up once read', () => {
+    const nova = { id: 'c1', name: 'Nova', projects: null, profileId: null, model: null, effort: null, instructions: '', sessionId: null, paused: false, folder: '/f', createdAt: 1, started: [{ sessionId: 'w1', title: 'Fix', projectRoot: '/work/app', startedAt: 2, kind: 'worker' as const, lane: 0 }, { sessionId: 'w2', title: 'Docs', projectRoot: '/work/app', startedAt: 3, kind: 'worker' as const, lane: 0 }, { sessionId: 'w3', title: 'Closed', projectRoot: '/work/app', startedAt: 4, kind: 'worker' as const, lane: 0 }], rules: [], agent: 'Claude Code', lookAvailable: true, look: { kind: 'off' as const }, lastLookAt: null, nextLookAt: null, looking: false, looks: [], suggestions: [], pinnedToRail: false, railOrder: null };
+    const followUps = jobFollowUps(
+      {
+        looseEnds: new Map([['w1', [{ kind: 'uncommitted' as const, files: 2 }]], ['w3', [{ kind: 'uncommitted' as const, files: 1 }]]]),
+        catchUp: () => null,
+        // w3 was closed with Done after its last activity.
+        companionSeen: () => ({ 'done:w3': 50 }),
+      },
+      new Map([['w1', { updatedAt: 10, mergedPr: null }], ['w2', { updatedAt: 10, mergedPr: null }], ['w3', { updatedAt: 40, mergedPr: null }]]),
+    );
+    const [companion] = remoteCompanions([nova as never], [{ id: 'w1', status: 'idle' }, { id: 'w2', status: 'idle' }, { id: 'w3', status: 'idle' }], new Map(), undefined, [], followUps);
+    expect(companion!.startedSessions!.map((s) => [s.id, s.followUp ?? null])).toEqual([['w1', { kind: 'uncommitted', label: 'Uncommitted changes' }], ['w2', null], ['w3', null]]);
     expect(RemoteSessions.safeParse({ sessions: [], prompts: [], companions: [companion] }).success).toBe(true);
   });
 

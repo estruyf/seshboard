@@ -69,13 +69,16 @@ export const CompanionOverviewContext = createContext<CompanionOverviewValue | n
 export const REVIEW_DOT = 'bg-unread';
 export const REVIEW_TEXT = 'text-unread';
 
-/** A job's state dot: the sessions view's review colour while it is in review, else its row status's. */
-export const jobDot = (job: Pick<ChatJob, 'state' | 'status'>): string => (job.state === 'review' ? REVIEW_DOT : CHIP_DOT[job.status ?? 'none']);
+/** Whether a job waits for a look from you once finished: in review, or to follow up (read, with work pending). */
+export const awaitsYou = (job: Pick<ChatJob, 'state'>): boolean => job.state === 'review' || job.state === 'follow-up';
+
+/** A job's state dot: the sessions view's review colour while it is in review or to follow up, else its row status's. */
+export const jobDot = (job: Pick<ChatJob, 'state' | 'status'>): string => (awaitsYou(job) ? REVIEW_DOT : CHIP_DOT[job.status ?? 'none']);
 
 /** The job's state: the dot in the state colour and its word (In review, Working, Needs you…). */
 function JobState({ job }: { job: ChatJob }) {
   return (
-    <span className={`flex shrink-0 items-center gap-1.5 text-meta ${job.state === 'review' ? REVIEW_TEXT : 'text-muted'}`} data-job-state={job.state} data-job-follow-up={job.followUp || undefined}>
+    <span className={`flex shrink-0 items-center gap-1.5 text-meta ${awaitsYou(job) ? REVIEW_TEXT : 'text-muted'}`} data-job-state={job.state} data-job-follow-up={job.followUp || undefined}>
       <span aria-hidden className={`size-1.5 rounded-full ${jobDot(job)}`} />
       {jobCardWord(job)}
     </span>
@@ -93,11 +96,11 @@ function useJobLine(job: ChatJob | undefined, overview: CompanionOverviewValue |
 }
 
 /**
- * Under a job to review (its card, its thread's header): the step still pending ("Not pushed") with the app's action
- * for it, Review later once read, and Done, which moves it to Done today at once.
+ * Under a job to review or to follow up (its card, its thread's header): the step still pending ("Not pushed") with the
+ * app's action for it, Review later once read, and Done, which moves it to Done today at once.
  */
 export function JobReviewBar({ job, actions, className = '' }: { job: ChatJob; actions: JobReviewActions; className?: string }) {
-  if (job.state !== 'review') return null;
+  if (!awaitsYou(job)) return null;
   const read = job.status !== 'unread';
   return (
     <div className={`flex min-w-0 flex-wrap items-center gap-1.5 ${className}`} data-job-review={job.id}>
@@ -308,20 +311,18 @@ export function JobEcho({ row }: { row: JobEchoRow }) {
       <ProjectIcon project={project} root={job.root} size={14} />
       <span className="min-w-0 flex-1 truncate text-muted">
         <span className="font-semibold text-text">{job.title}</span>
-        {/* A finished job is ready for review (or a Follow-up); the others say what they are doing. */}
-        {job.state === 'review' ? (
-          job.followUp && job.status !== 'unread' ? (
-            <>
-              {' · '}
-              <span className={REVIEW_TEXT} data-job-echo-state="review">
-                {jobCardWord(job)}
-              </span>
-            </>
-          ) : (
-            <span className={REVIEW_TEXT} data-job-echo-state="review">
-              {' is ready for review'}
+        {/* A finished job is ready for review (or to follow up); the others say what they are doing. */}
+        {job.state === 'follow-up' ? (
+          <>
+            {' · '}
+            <span className={REVIEW_TEXT} data-job-echo-state="follow-up">
+              {jobCardWord(job)}
             </span>
-          )
+          </>
+        ) : job.state === 'review' ? (
+          <span className={REVIEW_TEXT} data-job-echo-state="review">
+            {' is ready for review'}
+          </span>
         ) : (
           ` is ${jobCardWord(job).toLowerCase()}`
         )}
@@ -392,7 +393,7 @@ export function SinceYouLooked({ jobs, onOpen }: { jobs: readonly ChatJob[]; onO
         >
           <span aria-hidden className="lane-fill size-2 shrink-0 rounded-[2px]" />
           <span className="min-w-0 truncate text-text">{job.title}</span>
-          <span className={`shrink-0 text-meta ${job.state === 'needs-you' ? 'text-warn' : job.state === 'review' ? REVIEW_TEXT : job.state === 'running' ? 'text-accent-ink' : 'text-muted'}`}>{jobCardWord(job)}</span>
+          <span className={`shrink-0 text-meta ${job.state === 'needs-you' ? 'text-warn' : awaitsYou(job) ? REVIEW_TEXT : job.state === 'running' ? 'text-accent-ink' : 'text-muted'}`}>{jobCardWord(job)}</span>
         </button>
       ))}
     </div>

@@ -100,7 +100,7 @@ export function PhoneSinceYouLooked({ jobs, onOpen }: { jobs: readonly PhoneJob[
         <button key={job.id} type="button" onClick={() => onOpen(job.id)} className="flex min-h-8 max-w-[14rem] shrink-0 items-center gap-1.5 rounded-full bg-text/6 px-3 text-ui active:bg-selected" data-since-chip={job.id}>
           <span aria-hidden className="size-2 shrink-0 rounded-[2px]" style={{ background: laneColor(job.lane, dark) }} />
           <span className="min-w-0 truncate text-text">{job.title}</span>
-          <span className={`shrink-0 text-meta ${job.state === 'needs-you' ? 'text-warn' : job.state === 'review' ? 'text-unread' : job.state === 'running' ? 'text-accent-ink' : 'text-muted'}`}>{jobStatusWord(job)}</span>
+          <span className={`shrink-0 text-meta ${job.state === 'needs-you' ? 'text-warn' : job.state === 'review' || job.state === 'follow-up' ? 'text-unread' : job.state === 'running' ? 'text-accent-ink' : 'text-muted'}`}>{jobStatusWord(job)}</span>
         </button>
       ))}
     </div>

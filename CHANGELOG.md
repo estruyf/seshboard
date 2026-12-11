@@ -124,6 +124,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Changed
 
+- **To follow up in a companion's panel.** A job you have read that still has work pending (changes not committed or pushed, a next step, a question back) now waits under To follow up, between To review and Running, instead of staying in To review. Its card says Follow up, and its chip, the Activity card, Since you looked and your phone show it the same way. Once the work clears, or you press Done, it moves to Done today. An unread job stays in To review until you read it.
 - **A shorter menu on your phone.** Triggers, Done and Settings sit side by side at the bottom of the menu, each as an icon with its name under it, so the list of sessions gets more room.
 - **Reminders get their own choice on your phone.** In the phone's Settings › Notifications, Reminders (a session's Remind me later coming back) now has its own Away, Always or Off, next to Needs you and Finished. Until you change it, it stays as Finished is, as before.
 - **Edit… on a schedule saves it.** New session now says "Editing schedule" with the schedule's name and when it runs, and Change timing… changes that. Save, or Enter, keeps the prompt, project, profile, model, effort, mode and worktree on the schedule and starts nothing, then says "Schedule saved". Save and run now, in Save's menu, does both. Cancel or Esc leaves without saving.
@@ -143,6 +144,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **A tidier job row in a companion's panel.** The lane bar at its right edge is now rounded like the row, and "Follow-up · Uncommitted changes" sits inside the row, where a click opens the job.
 - **Sessions on another computer wait for you when they finish.** When a turn you sent from this computer ends, or a job a companion on that computer started finishes, the session now shows in Waiting for you as Finished, unread. It stays there until you open it or mark it read here, even if a window or phone on that computer showed it. Opening it reads it after the seconds set in Settings › Sessions, as a session here, and not when the connection comes back. A companion's job sends no notification of its own.
 - **Room above The session and Ask … instead on your phone.** In a companion job's thread, the switch above the message box now has space above it, so the conversation no longer runs into it.
 - **A review trigger starts again when you are asked again right after your review.** If the author asked for your review again within a few minutes of it, before the next check, no new session started. The trigger now sees a request that comes after your last review as new. It still waits while the earlier session works or waits for you.

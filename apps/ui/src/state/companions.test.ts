@@ -106,6 +106,24 @@ describe('companions in the UI', () => {
     expect(companionActivity({ sessionId: null, started: [] }, () => undefined, []).line).toBe('No sessions yet');
   });
 
+  it('says which finished sessions are to review and which to follow up in its Activity', () => {
+    const nova = {
+      sessionId: 'own',
+      started: [
+        { sessionId: 'u', title: 'Unread', projectRoot: '/a', startedAt: 3, kind: 'worker' as const, lane: 0 },
+        { sessionId: 'f', title: 'Pending', projectRoot: '/a', startedAt: 2, kind: 'worker' as const, lane: 0 },
+        { sessionId: 'd', title: 'Done', projectRoot: '/a', startedAt: 1, kind: 'worker' as const, lane: 0 },
+      ],
+    };
+    const status = new Map([['u', 'unread'], ['f', 'idle'], ['d', 'idle']] as const);
+    const review = new Map([['u', 'follow-up'], ['f', 'follow-up']] as const);
+    const activity = companionActivity(nova, (id) => status.get(id as 'u'), [], (id) => review.get(id as 'u'));
+    // Unread is to review even with work pending; read with work pending is to follow up.
+    expect(activity.rows.map((r) => [r.sessionId, r.state])).toEqual([['u', 'review'], ['f', 'follow-up'], ['d', 'done']]);
+    expect(activity.line).toBe('1 to review · 1 to follow up');
+    expect(filterActivityRows(activity.rows, 'active')).toEqual({ shown: activity.rows.slice(0, 2), hidden: 1 });
+  });
+
   it('names, projects and "Started by"', () => {
     expect(suggestCompanionName(['Nova'])).toBe('Atlas');
     expect(companionNameError('', [])).toBe('Give it a name.');

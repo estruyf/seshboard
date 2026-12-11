@@ -748,6 +748,8 @@ export function createEngine(options: EngineOptions): Engine {
     if (name === 'catchup.changed') {
       const { sessionId, catchUp: card } = payload as { sessionId: string; catchUp: CatchUp | null };
       remote?.catchUpChanged(sessionId, card);
+      // A job's briefing can change what it has pending: its To follow up on the phone.
+      remote?.sessionsChanged();
     }
     if (name === 'session.ask') remote?.askEvent(payload as AskEvent);
     if (name === 'companions.asks') {
@@ -2008,6 +2010,8 @@ export function createEngine(options: EngineOptions): Engine {
     seenChanged: (id, seen) => {
       broadcast('companions.seen', { id, seen });
       remote?.companionSeenChanged(id, seen);
+      // Done on a job (in the seen map) closes its To follow up on the phone.
+      remote?.sessionsChanged();
     },
     stub: (label, id) => writeStub(label, id),
     askMessage: async (fromSessionId, name, text) =>

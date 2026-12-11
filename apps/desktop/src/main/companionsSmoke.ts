@@ -1158,7 +1158,7 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     if (!order.startsWith('ok')) return order;
     await js(win, `${panel}.querySelector('[data-companion-view-leave]').click()`);
     await waitInPage(win, `!${panel}`, 3_000);
-    return `ok: three job cards stacked under the message that started them, in three lanes, with no updates in the overview; a new report updated its card in place with NEW, put an echo at the bottom and a Since you looked chip; the echo opened its thread on the session’s own messages with "Started by ${name} from your message" and went; the thread’s box sent to the session by default ("You, from this thread"), with no turn for ${name}, a pasted picture went with it, ⌘⇧↩ sent once to ${name} about the job (with a note of what you told the session) while the switch stayed on The session, Reply on the session’s final message quoted it in the box, two messages queued from the thread while the job worked showed in its Up next (from this thread) and on its card, Remove took one out and the other went when the job went idle, and Ask ${name} instead sent to ${name} about the job; Reply on a job card (by hover and by R) wrote about the job in the overview's box, Esc cancelled it, and the message went once, tagged with the job, to the overview with its About chip; ${name}'s message naming two jobs stayed in the overview with two About chips, one of which opened its thread; Jobs ▾ opened a job's thread; the finished job moved to Done today in its panel with its lane bar; a finished, unread job showed under To review and as To review on its card, stayed there while its thread was open, came back with Review later, and moved to Done today once its thread closed; a job with uncommitted changes showed Follow-up with Commit…, its Reply did not cover its buttons at 900px, and Done moved it to Done today; ${order.slice(4)}`;
+    return `ok: three job cards stacked under the message that started them, in three lanes, with no updates in the overview; a new report updated its card in place with NEW, put an echo at the bottom and a Since you looked chip; the echo opened its thread on the session’s own messages with "Started by ${name} from your message" and went; the thread’s box sent to the session by default ("You, from this thread"), with no turn for ${name}, a pasted picture went with it, ⌘⇧↩ sent once to ${name} about the job (with a note of what you told the session) while the switch stayed on The session, Reply on the session’s final message quoted it in the box, two messages queued from the thread while the job worked showed in its Up next (from this thread) and on its card, Remove took one out and the other went when the job went idle, and Ask ${name} instead sent to ${name} about the job; Reply on a job card (by hover and by R) wrote about the job in the overview's box, Esc cancelled it, and the message went once, tagged with the job, to the overview with its About chip; ${name}'s message naming two jobs stayed in the overview with two About chips, one of which opened its thread; Jobs ▾ opened a job's thread; the finished job moved to Done today in its panel with its lane bar; a finished, unread job showed under To review and as In review on its card (with changes pending too), stayed there while its thread was open, came back with Review later, moved to To follow up once its thread closed and to Done today once its changes cleared; a read job with uncommitted changes showed under To follow up (after To review, its chip too, and out of Waiting for you) as Follow up with Commit…, its Reply did not cover its buttons at 900px, and Done moved it to Done today; ${order.slice(4)}`;
   } finally {
     await js(win, `document.querySelector('[data-current-session="${ownId}"] [data-reply-cancel]')?.click()`).catch(() => {});
     await js(win, `document.querySelector('[data-current-session="${ownId}"] [data-companion-thread] [data-companion-thread-close], [data-current-session="${ownId}"] [data-companion-thread] [data-companion-thread-back]')?.click()`).catch(() => {});
@@ -1179,12 +1179,14 @@ async function scrollChat(win: BrowserWindow, chat: string, where: 'top' | 'end'
 const atTop = (chat: string, cond: string) => `(${scrollExpr(chat, 'top')}, ${cond})`;
 
 /**
- * In review and Follow-up in a companion's view (board 16): two jobs finish unread, each with its own session's summary
- * (seeded as the engine sends them, since stand-ins write no transcript or briefing); another is read with uncommitted
- * changes (seeded as git's loose ends). The two show under TO REVIEW, In review on their cards with their own summary's
- * first line. Reaching the end of one's thread reads it (the session view's own rule) and holds it there while open;
- * the other stays In review. Review later keeps it after the thread closes, and the next read and close moves it to Done
- * today. The third shows Follow-up with Commit…, and Done moves it to Done today. Needs the view open with Done today
+ * To review and To follow up in a companion's view (board 16): two jobs finish unread, each with its own session's
+ * summary (seeded as the engine sends them, since stand-ins write no transcript or briefing); another is read with
+ * uncommitted changes (seeded as git's loose ends). The two show under TO REVIEW, In review on their cards with their
+ * own summary's first line, the first though it has uncommitted changes too; the read one under TO FOLLOW UP, Follow up
+ * on its card with Commit…, out of Waiting for you, and its chip after the To review ones. Reaching the end of one's
+ * thread reads it (the session view's own rule) and holds it in To review while open; the other stays In review. Review
+ * later keeps it after the thread closes; the next read and close moves it to To follow up (its changes are pending),
+ * and once they are committed, to Done today. Done moves the third to Done today. Needs the view open with Done today
  * unfolded.
  */
 async function jobReviewChecks(
@@ -1207,6 +1209,8 @@ async function jobReviewChecks(
   await js(win, `window.__smoke.summaries.briefing(${JSON.stringify(toReview)}, ['Ran the smoke again on Windows', 'All 12 steps passed'])`);
   await js(win, `window.__smoke.summaries.briefing(${JSON.stringify(alsoInReview)}, ['Fixed the redirect for SSO'])`);
   await js(win, `window.__smoke.summaries.leftBehind(${JSON.stringify(followUp)}, 2)`);
+  // Unread with changes left too: To review until it is read, then To follow up.
+  await js(win, `window.__smoke.summaries.leftBehind(${JSON.stringify(toReview)}, 1)`);
   const sectionOf = (id: string) => `${panel}?.querySelector('[data-companion-panel-session="${id}"]')?.dataset.companionPanelSection`;
   const where = async () => String(await js(win, `JSON.stringify({ review: ${sectionOf(toReview)} ?? null, other: ${sectionOf(alsoInReview)} ?? null, followUp: ${sectionOf(followUp)} ?? null, card: ${card(toReview)}?.parentElement?.dataset.jobCardState ?? null, line: ${card(toReview)}?.querySelector('[data-job-card-line]')?.innerText ?? null, chat: !!${ctx.chat}, items: [...(${ctx.chat}?.querySelectorAll('[data-transcript] [data-transcript-item]') ?? [])].map((i) => i.dataset.itemKind + ':' + i.innerText.slice(0, 40).replace(/\\s+/g, ' ')), thread: ${ctx.chat}?.querySelector('[data-companion-thread]')?.dataset.companionThread ?? null })`));
   const inReview = (id: string, line: string) => `${sectionOf(id)} === 'to-review' && ${card(id)}?.querySelector('[data-job-state]')?.innerText.trim() === 'In review' && ${card(id)}?.querySelector('[data-job-card-line]')?.innerText.trim() === ${JSON.stringify(line)} && ${card(id)}.innerText.includes('Open thread to review')`;
@@ -1215,7 +1219,25 @@ async function jobReviewChecks(
     // The cards are near the top, under the message that started them.
     await scrollChat(win, ctx.chat, 'top');
     if (!(await waitInPage(win, atTop(ctx.chat, `${inReview(toReview, 'Ran the smoke again on Windows')} && ${inReview(alsoInReview, 'Fixed the redirect for SSO')} && !!${panel}.querySelector('[data-companion-panel-group="to-review"]')`), 8_000))) return `the two finished jobs are not under TO REVIEW, In review on their cards with their own summaries (${await where()})`;
-    if (!(await waitInPage(win, atTop(ctx.chat, `${sectionOf(followUp)} === 'to-review' && !!${panel}.querySelector('[data-companion-panel-session="${followUp}"] [data-companion-panel-pending="uncommitted"]') && ${card(followUp)}?.querySelector('[data-job-state]')?.innerText.trim() === 'Follow-up' && !!${card(followUp)}?.parentElement?.querySelector('[data-job-pending="uncommitted"]') && !!${card(followUp)}?.parentElement?.querySelector('[data-job-pending-action="commit"]')`), 5_000))) return `the job with uncommitted changes does not show Follow-up with Commit… (${await where()})`;
+    if (!(await waitInPage(win, atTop(ctx.chat, `${sectionOf(followUp)} === 'to-follow-up' && !!${panel}.querySelector('[data-companion-panel-group="to-follow-up"]') && !!${panel}.querySelector('[data-companion-panel-session="${followUp}"] [data-companion-panel-pending="uncommitted"]') && ${card(followUp)}?.querySelector('[data-job-state]')?.innerText.trim() === 'Follow up' && !!${card(followUp)}?.parentElement?.querySelector('[data-job-pending="uncommitted"]') && !!${card(followUp)}?.parentElement?.querySelector('[data-job-pending-action="commit"]')`), 5_000))) return `the read job with uncommitted changes does not show under TO FOLLOW UP, Follow up with Commit… (${await where()})`;
+    // The panel's groups in order: To review above To follow up, and the job bar's chips the same way.
+    const order = String(
+      await js(
+        win,
+        `(() => { const groups = [...${panel}.querySelectorAll('[data-companion-panel-group]')].map((g) => g.dataset.companionPanelGroup); const chips = [...(${ctx.chat}?.querySelectorAll('[data-job-chip-state]') ?? [])].map((c) => c.dataset.jobChipState); const rank = { 'needs-you': 0, review: 1, 'follow-up': 2, running: 3 }; const sorted = chips.every((c, i) => i === 0 || rank[chips[i - 1]] <= rank[c]); return groups.indexOf('to-review') >= 0 && groups.indexOf('to-review') < groups.indexOf('to-follow-up') && chips.includes('follow-up') && sorted ? 'ok' : JSON.stringify({ groups, chips }); })()`,
+      ),
+    );
+    if (order !== 'ok') return `To follow up is not after To review in the panel and the job bar (${order})`;
+    // Read, it is out of the sidebar's Waiting for you, though it has work to follow up.
+    if ((await js(win, `document.querySelector('[data-session-list] [data-session-id="${followUp}"]')?.dataset.attention ?? null`)) === 'review') return 'the read follow-up job is still in Waiting for you';
+    // The Follow-up line and the lane bar are inside the row's own box (its hover, selection and click), not under it.
+    const inside = String(
+      await js(
+        win,
+        `(() => { const li = ${panel}.querySelector('[data-companion-panel-session="${followUp}"]'); const row = li?.querySelector('[data-session-id]'); const line = row?.querySelector('[data-companion-panel-pending]'); const bar = row?.querySelector('[data-lane-bar]'); if (!row || !line || !bar) return 'missing: ' + JSON.stringify({ row: !!row, line: !!line, bar: !!bar }); const r = row.getBoundingClientRect(), l = line.getBoundingClientRect(), b = bar.getBoundingClientRect(); const within = (x) => x.top >= r.top - 0.5 && x.bottom <= r.bottom + 0.5 && x.left >= r.left - 0.5 && x.right <= r.right + 0.5; return within(l) && within(b) && Math.abs(b.right - r.right) < 1 ? 'ok' : JSON.stringify({ row: [r.top, r.bottom, r.left, r.right], line: [l.top, l.bottom, l.left, l.right], bar: [b.top, b.bottom, b.left, b.right] }); })()`,
+      ),
+    );
+    if (inside !== 'ok') return `the Follow-up line or the lane bar is outside its row (${inside})`;
     await deps.shotBoth('companion-to-review');
     // Its thread, at its end, reads it through the session view's own rule: it stays in To review while the thread is
     // open, and the other job stays In review.
@@ -1237,7 +1259,10 @@ async function jobReviewChecks(
     if (!(await waitInPage(win, isRead(toReview), 10_000))) return 'the job’s thread did not read it again at its end';
     if (!(await ctx.closeThread())) return 'the job’s thread did not close again';
     await scrollChat(win, ctx.chat, 'top');
-    if (!(await waitInPage(win, atTop(ctx.chat, `${sectionOf(toReview)} === 'done-today' && ${card(toReview)}?.querySelector('[data-job-state]')?.innerText.trim() === 'Done'`), 3_000))) return `leaving the read job did not move it to Done today (${await where()})`;
+    // Read with its change still uncommitted: To follow up; committed, Done today.
+    if (!(await waitInPage(win, atTop(ctx.chat, `${sectionOf(toReview)} === 'to-follow-up' && ${card(toReview)}?.querySelector('[data-job-state]')?.innerText.trim() === 'Follow up'`), 3_000))) return `leaving the read job with pending work did not move it to To follow up (${await where()})`;
+    await js(win, `window.__smoke.summaries.tidied(${JSON.stringify(toReview)})`);
+    if (!(await waitInPage(win, atTop(ctx.chat, `${sectionOf(toReview)} === 'done-today' && ${card(toReview)}?.querySelector('[data-job-state]')?.innerText.trim() === 'Done'`), 3_000))) return `the job whose work cleared did not move to Done today (${await where()})`;
     if (!(await waitInPage(win, atTop(ctx.chat, inReview(alsoInReview, 'Fixed the redirect for SSO')), 3_000))) return `the other job did not stay In review (${await where()})`;
     // At a narrow width, the card's Reply (over its top edge, on focus) never covers the To review buttons.
     const [width, height] = win.getContentSize() as [number, number];

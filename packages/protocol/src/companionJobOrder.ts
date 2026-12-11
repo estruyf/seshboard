@@ -2,7 +2,8 @@
  * The order of a companion's jobs (#424): the panel's groups, the job bar's chips and Jobs ▾, and the Activity's
  * Started list all use it, on the computer and the phone. A job never moves while it works; it moves only when it
  * changes group, and lands by a fixed key there:
- * - Needs you and To review are queues: oldest first, by when the job entered the group (it asked, it finished);
+ * - Needs you, To review and To follow up are queues: oldest first, by when the job entered the group (it asked, it
+ *   finished, you read it with work still pending);
  * - Running: by when it started, newest first, like the sidebar's Working (`byWorkingSince`), never by its last output;
  * - Done today: newest finished first.
  * When a job entered its group is pinned the first time it is seen there (`enteredGroup`), so later activity doesn't
@@ -10,10 +11,10 @@
  */
 
 /** A job's group, as the panel and the job bar name it. */
-export type JobGroup = 'needs-you' | 'review' | 'running' | 'done';
+export type JobGroup = 'needs-you' | 'review' | 'follow-up' | 'running' | 'done';
 
 /** The groups in the panel's order: the chips follow it. */
-export const JOB_GROUP_RANK: Record<JobGroup, number> = { 'needs-you': 0, review: 1, running: 2, done: 3 };
+export const JOB_GROUP_RANK: Record<JobGroup, number> = { 'needs-you': 0, review: 1, 'follow-up': 2, running: 3, done: 4 };
 
 /** What the order reads of a job: its id (ties), when the companion started it, and when it entered its group. */
 export interface JobStart {

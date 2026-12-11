@@ -142,11 +142,13 @@ describe('chatJobs', () => {
     expect(jobs[0]!.at).toBe(1);
   });
 
-  it('keeps a read job in To review while it is held or a follow-up, with its pending step', () => {
+  it('keeps a read job in To review while it is held, and puts one with work pending in To follow up', () => {
     const pending = { kind: 'uncommitted' as const, label: 'Uncommitted changes', action: 'commit' as const, actionLabel: 'Commit…' };
     const reviews: Record<string, { review: 'to-review' | 'follow-up' | null; followUp: typeof pending | null }> = { idle: { review: 'follow-up', followUp: pending } };
     const jobs = chatJobs(started, (id) => (id === 'idle' ? 'idle' : 'running'), () => null, (root) => root, (id) => reviews[id]);
-    expect(jobs.find((j) => j.id === 'idle')).toMatchObject({ state: 'review', followUp: true, pending });
+    expect(jobs.find((j) => j.id === 'idle')).toMatchObject({ state: 'follow-up', followUp: true, pending });
+    const held = chatJobs(started, (id) => (id === 'idle' ? 'idle' : 'running'), () => null, (root) => root, (id) => (id === 'idle' ? { review: 'to-review', followUp: pending } : undefined));
+    expect(held.find((j) => j.id === 'idle')).toMatchObject({ state: 'review', followUp: false, pending });
     expect(jobs.find((j) => j.id === 'needs')).toMatchObject({ state: 'running', followUp: false, pending: null });
   });
 });

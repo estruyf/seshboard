@@ -140,9 +140,12 @@ export function companionAddressIn(text: string, companions: readonly LocalPickS
   return found && !own.has(found.companion.pick.key) ? { companion: found.companion.pick, text: found.text } : null;
 }
 
-/** How a session a companion started is doing, as its Activity says it. */
-export type ActivityState = 'working' | 'waiting' | 'done' | 'failed';
-export const ACTIVITY_WORD: Record<ActivityState, string> = { working: 'Working', waiting: 'Waiting for you', done: 'Done', failed: 'Failed' };
+/**
+ * How a session a companion started is doing, as its Activity says it: finished and not read yet is to review, read with
+ * work still pending (`followUpOf`) to follow up.
+ */
+export type ActivityState = 'working' | 'waiting' | 'review' | 'follow-up' | 'done' | 'failed';
+export const ACTIVITY_WORD: Record<ActivityState, string> = { working: 'Working', waiting: 'Waiting for you', review: 'To review', 'follow-up': 'Follow up', done: 'Done', failed: 'Failed' };
 
 /** A row of the Activity feed: a session it started, newest first. */
 export interface ActivityRow {
@@ -156,18 +159,22 @@ export interface ActivityRow {
 
 /**
  * A companion's Activity (#424, section 7): the sessions it started with how each is doing, newest first, and the
- * questions waiting for you in its own chat or in those sessions (by session, oldest first).
+ * questions waiting for you in its own chat or in those sessions (by session, oldest first). `reviewOf` says which
+ * finished ones are to review or to follow up (`useJobReviews`); without it, an unread one is to review.
  */
 export function companionActivity(
   companion: Pick<NamedCompanion, 'sessionId' | 'started'>,
   statusOf: (sessionId: string) => RowStatus | undefined,
   waiting: ReadonlyArray<{ sessionId: string; createdAt: number }>,
+  reviewOf: (sessionId: string) => 'to-review' | 'follow-up' | null | undefined = () => undefined,
 ): { rows: ActivityRow[]; questions: Array<{ sessionId: string; own: boolean }>; line: string } {
   // The jobs' order (`compareJobStart`), as the panel and the job bar: a row stays put while its session works.
   const rows = inJobOrder(companion.started, (s) => ({ id: s.sessionId, startedAt: s.startedAt }))
     .map((s): ActivityRow => {
       const status = statusOf(s.sessionId);
-      const state: ActivityState = status === 'running' || status === 'background' ? 'working' : status === 'needs-you' ? 'waiting' : status === 'error' ? 'failed' : 'done';
+      const review = reviewOf(s.sessionId);
+      const state: ActivityState =
+        status === 'running' || status === 'background' ? 'working' : status === 'needs-you' ? 'waiting' : status === 'error' ? 'failed' : status === 'unread' || review === 'to-review' ? 'review' : review === 'follow-up' ? 'follow-up' : 'done';
       return { sessionId: s.sessionId, title: s.title, projectRoot: s.projectRoot, kind: s.kind, state, startedAt: s.startedAt };
     });
   const mine = new Set([...(companion.sessionId ? [companion.sessionId] : []), ...companion.started.map((s) => s.sessionId)]);
@@ -177,7 +184,13 @@ export function companionActivity(
     .filter((w) => mine.has(w.sessionId) && !seen.has(w.sessionId) && seen.add(w.sessionId))
     .map((w) => ({ sessionId: w.sessionId, own: w.sessionId === companion.sessionId }));
   const count = (state: ActivityState) => rows.filter((r) => r.state === state).length;
-  const parts = [count('working') ? `${count('working')} working` : null, questions.length ? `${questions.length} waiting for you` : null, count('failed') ? `${count('failed')} failed` : null].filter(Boolean);
+  const parts = [
+    count('working') ? `${count('working')} working` : null,
+    questions.length ? `${questions.length} waiting for you` : null,
+    count('review') ? `${count('review')} to review` : null,
+    count('follow-up') ? `${count('follow-up')} to follow up` : null,
+    count('failed') ? `${count('failed')} failed` : null,
+  ].filter(Boolean);
   return { rows, questions, line: parts.length ? parts.join(' · ') : rows.length ? 'Nothing running' : 'No sessions yet' };
 }
 
@@ -190,7 +203,7 @@ export function activityStrip(activity: { rows: readonly ActivityRow[]; question
   if (activity.questions.some((q) => q.own)) parts.push('asked you something');
   for (const row of activity.rows) {
     if (parts.length >= max) break;
-    parts.push(row.state === 'working' ? `Started ${row.title}` : row.state === 'waiting' ? `${row.title} waits for you` : row.state === 'failed' ? `${row.title} failed` : `finished ${row.title}`);
+    parts.push(row.state === 'working' ? `Started ${row.title}` : row.state === 'waiting' ? `${row.title} waits for you` : row.state === 'failed' ? `${row.title} failed` : row.state === 'follow-up' ? `${row.title} to follow up` : `finished ${row.title}`);
   }
   if (!parts.length) return activity.line;
   const text = parts.join(' · ');
@@ -201,12 +214,13 @@ export function activityStrip(activity: { rows: readonly ActivityRow[]; question
 export type ActivityFilter = 'active' | 'all';
 
 /**
- * The rows the Activity's Started list shows under a filter. Active keeps the sessions working or waiting for you; done
- * and failed ones are hidden (failed still shows in the card's line), and `hidden` counts them for the heading.
+ * The rows the Activity's Started list shows under a filter. Active keeps the sessions working, waiting for you, to
+ * review or to follow up; done and failed ones are hidden (failed still shows in the card's line), and `hidden` counts
+ * them for the heading.
  */
 export function filterActivityRows(rows: readonly ActivityRow[], filter: ActivityFilter): { shown: ActivityRow[]; hidden: number } {
   if (filter === 'all') return { shown: [...rows], hidden: 0 };
-  const shown = rows.filter((r) => r.state === 'working' || r.state === 'waiting');
+  const shown = rows.filter((r) => r.state === 'working' || r.state === 'waiting' || r.state === 'review' || r.state === 'follow-up');
   return { shown, hidden: rows.length - shown.length };
 }
 
@@ -228,7 +242,7 @@ export function companionAvatarState(companion: Pick<NamedCompanion, 'sessionId'
 }
 
 /** The face an Activity entry shows: the state that entry stands for, not the companion's now. */
-export const ACTIVITY_AVATAR: Record<ActivityState, AvatarState> = { working: 'working', waiting: 'question', done: 'done', failed: 'error' };
+export const ACTIVITY_AVATAR: Record<ActivityState, AvatarState> = { working: 'working', waiting: 'question', review: 'done', 'follow-up': 'done', done: 'done', failed: 'error' };
 
 /** The body select shows for a playful face only: the plain initial has no body. */
 export const showsBody = (appearance: CompanionAppearance): boolean => appearance === 'face';

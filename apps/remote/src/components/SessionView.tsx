@@ -325,7 +325,9 @@ export function SessionView({
     const startedAt = new Map((ownCompanion.startedSessions ?? []).map((s) => [s.id, s.startedAt] as const));
     // Each job's pull request, for the chip on its card (board 16).
     const prs = new Map((ownCompanion.startedSessions ?? []).flatMap((s) => (s.pr ? [[s.id, s.pr] as const] : [])));
-    const jobs = phoneJobs(ownCompanion.started, sessions.sessions, lanes, startedAt, prs);
+    // The jobs with work still pending, as the computer worked it out: read, they wait under To follow up.
+    const pending = new Set((ownCompanion.startedSessions ?? []).flatMap((s) => (s.followUp ? [s.id] : [])));
+    const jobs = phoneJobs(ownCompanion.started, sessions.sessions, lanes, startedAt, prs, pending);
     const starts = phoneJobStarts(items, tags);
     // When each job's newest message came, for "Since you looked" and what counts as seen.
     const times = new Map(messages.map((m) => [m.uuid, m.timestamp]));

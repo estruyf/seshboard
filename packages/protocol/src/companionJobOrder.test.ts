@@ -19,14 +19,15 @@ const started = [
   { sessionId: 'c', title: 'Companion overview: queued jobs', projectRoot: '/p', startedAt: t(3) },
 ];
 
-const stateOf = (st: PanelStatus | undefined): JobFilterState => (st === 'needs-you' || st === 'error' ? 'needs-you' : st === 'running' || st === 'background' ? 'running' : st === 'unread' ? 'review' : 'done');
+const stateOf = (st: PanelStatus | undefined, pending = false): JobFilterState =>
+  st === 'needs-you' || st === 'error' ? 'needs-you' : st === 'running' || st === 'background' ? 'running' : st === 'unread' ? 'review' : pending ? 'follow-up' : 'done';
 
-/** The panel and the chips for these states and last activities, as the app builds them, sharing `entries`. */
-function world(status: Record<string, PanelStatus>, activity: Record<string, number>, entries: GroupEntries = new Map(), list = started) {
+/** The panel and the chips for these states and last activities, as the app builds them, sharing `entries`. `pending`: read jobs with work still pending. */
+function world(status: Record<string, PanelStatus>, activity: Record<string, number>, entries: GroupEntries = new Map(), list = started, pending: ReadonlySet<string> = new Set()) {
   const panelEntries = new Map(entries);
-  const panel = companionPanel({ sessionId: 'chat', started: list }, (id) => status[id], (id) => activity[id] ?? null, [], now, undefined, panelEntries);
+  const panel = companionPanel({ sessionId: 'chat', started: list }, (id) => status[id], (id) => activity[id] ?? null, [], now, (id) => (pending.has(id) ? 'follow-up' : null), panelEntries);
   const jobs: JobFilterItem[] = list.map((s) => {
-    const state = stateOf(status[s.sessionId]);
+    const state = stateOf(status[s.sessionId], pending.has(s.sessionId));
     const at = activity[s.sessionId] ?? s.startedAt;
     return { id: s.sessionId, title: s.title, project: 'p', state, at, startedAt: s.startedAt, since: enteredGroup(entries, s.sessionId, state, at) };
   });
@@ -98,6 +99,23 @@ describe('the jobs’ order', () => {
     const { panel, chips } = world({ a: 'running', b: 'needs-you', c: 'unread' }, { a: t(99), b: t(5), c: t(6) });
     expect(chips).toEqual([...ids(panel.needs), ...ids(panel.toReview), ...ids(panel.running)]);
     expect(chips).toEqual(['b', 'c', 'a']);
+  });
+
+  it('gives the chips the panel’s order with To follow up: Needs you, To review, To follow up, then Working', () => {
+    const { panel, chips } = world({ a: 'idle', b: 'running', c: 'unread' }, { a: t(5), b: t(99), c: t(6) }, new Map(), started, new Set(['a']));
+    expect(ids(panel.toFollowUp)).toEqual(['a']);
+    expect(chips).toEqual([...ids(panel.needs), ...ids(panel.toReview), ...ids(panel.toFollowUp), ...ids(panel.running)]);
+    expect(chips).toEqual(['c', 'a', 'b']);
+  });
+
+  it('queues To follow up oldest first, pinned when each job entered it', () => {
+    const entries: GroupEntries = new Map();
+    const pending = new Set(['a', 'b', 'c']);
+    const first = world({ a: 'idle', b: 'idle', c: 'idle' }, { a: t(20), b: t(10), c: t(30) }, entries, started, pending);
+    expect(ids(first.panel.toFollowUp)).toEqual(['b', 'a', 'c']);
+    // A commit in b later doesn't move it while it stays there.
+    const later = world({ a: 'idle', b: 'idle', c: 'idle' }, { a: t(20), b: t(40), c: t(30) }, entries, started, pending);
+    expect(ids(later.panel.toFollowUp)).toEqual(['b', 'a', 'c']);
   });
 
   it('keeps the same jobs in "+N" while they work', () => {

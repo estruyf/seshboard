@@ -110,12 +110,15 @@ export function withThreadTarget(askCompanion: readonly string[], companionId: s
   return target === 'companion' ? [...new Set([...askCompanion, companionId])] : askCompanion.filter((c) => c !== companionId);
 }
 
-/** A job's state in words on its card, its thread's header, its echo and its chip: a finished job you haven't read is In review. */
-export function jobCardWord(job: { state: JobFilterState; followUp?: boolean; status?: string | null }): string {
-  if (job.state === 'review' && !(job.followUp && job.status !== 'unread')) return 'In review';
+/**
+ * A job's state in words on its card, its thread's header, its echo and its chip: a finished job you haven't read is In
+ * review, one you read with work still pending Follow up.
+ */
+export function jobCardWord(job: { state: JobFilterState; status?: string | null }): string {
+  if (job.state === 'review') return 'In review';
   // Board 16: a job at work says Running, as its panel group does (In background says more, so it stays).
   if (job.state === 'running' && job.status !== 'background') return 'Running';
-  return jobStatusWord({ state: job.state, followUp: job.followUp ?? false, status: job.status ?? null });
+  return jobStatusWord({ state: job.state, status: job.status ?? null });
 }
 
 /** The tests of the turn, as the card adds them: "2 tests failing", "Tests pass", or nothing. */

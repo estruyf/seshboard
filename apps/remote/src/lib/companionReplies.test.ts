@@ -91,7 +91,21 @@ describe('phoneJobs', () => {
       ['needs', 'needs-you'],
     ]);
     // An older computer says no start: the list's place (newest last) stands for it.
-    expect(jobs[2]).toEqual({ id: 'working', title: 'Working', project: 'web', status: 'working', state: 'running', at: 3, startedAt: 2, lane: 0, pr: null });
+    expect(jobs[2]).toEqual({ id: 'working', title: 'Working', project: 'web', status: 'working', state: 'running', followUp: false, at: 3, startedAt: 2, lane: 0, pr: null });
+  });
+
+  it('puts a read job with work pending under To follow up, an unread one under To review, and a cleared one in Done', () => {
+    const sessions = [
+      { id: 'read', title: 'Read', projectName: 'p', status: 'idle', updatedAt: 1 },
+      { id: 'unread', title: 'Unread', projectName: 'p', status: 'unread', updatedAt: 2 },
+      { id: 'clear', title: 'Clear', projectName: 'p', status: 'idle', updatedAt: 3 },
+    ];
+    const jobs = phoneJobs(['read', 'unread', 'clear'], sessions, new Map(), new Map(), new Map(), new Set(['read', 'unread']));
+    expect(jobs.map((j) => [j.id, j.state, j.followUp])).toEqual([
+      ['read', 'follow-up', true],
+      ['unread', 'review', false],
+      ['clear', 'done', false],
+    ]);
   });
 
   it('dates each job by its start when the computer says it, so its chip keeps its place', () => {

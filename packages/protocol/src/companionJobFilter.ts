@@ -6,13 +6,13 @@
  * use it.
  */
 
-import { compareInGroup } from './companionJobOrder.ts';
+import { compareInGroup, JOB_GROUP_RANK } from './companionJobOrder.ts';
 
 /**
- * Where a job stands: waiting for you (a question, an approval, an error), finished and to review (not read yet, or read
- * with work still pending: a follow-up), working, or done.
+ * Where a job stands: waiting for you (a question, an approval, an error), finished and to review (not read yet), read
+ * with work still pending (to follow up), working, or done.
  */
-export type JobFilterState = 'needs-you' | 'review' | 'running' | 'done';
+export type JobFilterState = 'needs-you' | 'review' | 'follow-up' | 'running' | 'done';
 
 /** A job as the filter needs it: the session the companion started. */
 export interface JobFilterItem {
@@ -23,27 +23,25 @@ export interface JobFilterItem {
   state: JobFilterState;
   /** When something last happened in it. */
   at: number;
-  /** Read, but with work still pending (changes not committed or pushed, a next step): To review says Follow-up. */
+  /** Read, but with work still pending (changes not committed or pushed, a next step): its state is `follow-up`. */
   followUp?: boolean;
   /** When the companion started it: Working's order (`compareInGroup`), so a chip stays put while its job works. */
   startedAt: number;
-  /** When it entered its state (`enteredGroup`): the order of Needs you, To review and Done. `at` when not given. */
+  /** When it entered its state (`enteredGroup`): the order of Needs you, To review, To follow up and Done. `at` when not given. */
   since?: number;
 }
 
 /** The most lines the chips take before the rest fold into "+N". */
 export const JOB_FILTER_LINES = 2;
 
-const LIVE_ORDER: Record<JobFilterState, number> = { 'needs-you': 0, review: 1, running: 2, done: 3 };
-
 /**
- * Live ones before done ones, in the panel's group order (waiting for you, to review, then working), then each group's
+ * Live ones before done ones, in the panel's group order (waiting for you, to review, to follow up, then working), then each group's
  * own order (`compareInGroup`): never by the last activity, so the chips and the "+N" keep the same jobs while they work.
  */
 const byStateThenOrder = (a: JobFilterItem, b: JobFilterItem) =>
-  LIVE_ORDER[a.state] - LIVE_ORDER[b.state] || compareInGroup(a.state, { id: a.id, startedAt: a.startedAt, since: a.since ?? a.at }, { id: b.id, startedAt: b.startedAt, since: b.since ?? b.at });
+  JOB_GROUP_RANK[a.state] - JOB_GROUP_RANK[b.state] || compareInGroup(a.state, { id: a.id, startedAt: a.startedAt, since: a.since ?? a.at }, { id: b.id, startedAt: b.startedAt, since: b.since ?? b.at });
 
-/** The live jobs, as the row shows them: waiting for you first, then to review, then working, each in the panel's order. */
+/** The live jobs, as the row shows them: waiting for you first, then to review, to follow up, then working, each in the panel's order. */
 export function liveFilterJobs<J extends JobFilterItem>(jobs: readonly J[]): J[] {
   return jobs.filter((j) => j.state !== 'done').sort(byStateThenOrder);
 }
@@ -115,7 +113,7 @@ export function jobMatches(job: Pick<JobFilterItem, 'title' | 'project'>, query:
   return words.every((w) => text.includes(w));
 }
 
-/** Jobs ▾'s list: Live (waiting for you, to review, then working) and Done, each in the panel's order, only those matching `query`. */
+/** Jobs ▾'s list: Live (waiting for you, to review, to follow up, then working) and Done, each in the panel's order, only those matching `query`. */
 export function jobListSections<J extends JobFilterItem>(jobs: readonly J[], query: string): JobListSection<J>[] {
   const found = jobs.filter((j) => jobMatches(j, query)).sort(byStateThenOrder);
   const live = found.filter((j) => j.state !== 'done');
@@ -142,16 +140,16 @@ export function jobListKey(key: string, ids: readonly string[], current: string 
 }
 
 /** A job's state in words, for the list and the chips' tooltips. */
-export const JOB_STATE_WORD: Record<JobFilterState, string> = { 'needs-you': 'Needs you', review: 'To review', running: 'Working', done: 'Done' };
+export const JOB_STATE_WORD: Record<JobFilterState, string> = { 'needs-you': 'Needs you', review: 'To review', 'follow-up': 'Follow up', running: 'Working', done: 'Done' };
 
 /** The words for a session's status where they say more than its state (the computer says running, the phone working). */
 const STATUS_WORD: Record<string, string> = { error: 'Failed', running: 'Working', working: 'Working', background: 'In background' };
 
 /**
  * A job's status in words: Failed and In background say more than Needs you or Working. A finished job is To review
- * (unread, or read while it is open), or Follow-up once read with work still pending.
+ * (unread, or read while it is open), or Follow up once read with work still pending.
  */
-export function jobStatusWord(job: Pick<JobFilterItem, 'state' | 'followUp'> & { status?: string | null }): string {
-  if (job.state === 'review') return job.followUp && job.status !== 'unread' ? 'Follow-up' : JOB_STATE_WORD.review;
+export function jobStatusWord(job: Pick<JobFilterItem, 'state'> & { status?: string | null }): string {
+  if (job.state === 'review' || job.state === 'follow-up') return JOB_STATE_WORD[job.state];
   return (job.status && STATUS_WORD[job.status]) || JOB_STATE_WORD[job.state];
 }

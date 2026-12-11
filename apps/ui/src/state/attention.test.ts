@@ -68,6 +68,12 @@ describe('waitingFor', () => {
     expect(waitingFor(row('a', { unread: true, updatedAt: NOW - 7 * MIN }), [], NOW)).toEqual({ state: 'review', since: NOW - 7 * MIN, ms: 7 * MIN });
     expect(waitingFor(row('a', { error: true, updatedAt: NOW - 12 * MIN }), [], NOW)).toEqual({ state: 'error', since: NOW - 12 * MIN, ms: 12 * MIN });
   });
+  it('keeps a job a companion started out of Waiting for you once read, though it has work to follow up', () => {
+    const job = { startedByCompanion: 'nova' } as Partial<SessionSummary>;
+    // Unread: it waits as a review. Read, its pending work (uncommitted changes) is for the companion's To follow up only.
+    expect(waitingFor(row('j', { unread: true, updatedAt: NOW - 7 * MIN, summary: { ...row('j').summary!, ...job, unread: true } }), [], NOW)?.state).toBe('review');
+    expect(waitingFor(row('j', { unread: false, updatedAt: NOW - 7 * MIN, summary: { ...row('j').summary!, ...job, unread: false } }), [], NOW)).toBeNull();
+  });
   it('is null for a row that does not wait', () => {
     expect(waitingFor(row('a', { live: live('running') }), [], NOW)).toBeNull();
   });

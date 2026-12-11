@@ -26,14 +26,34 @@ describe('companionPanel', () => {
     expect(panel.toReview.map((s) => s.sessionId)).toEqual(['review']);
   });
 
-  it('keeps a read one in To review while `reviewOf` holds it (open, or a follow-up), then Done today', () => {
-    const held = companionPanel(nova, (id) => status[id], (id) => at[id] ?? null, [], now, (id) => id === 'done');
+  it('keeps a read one in To review while `reviewOf` holds it open, then Done today', () => {
+    const held = companionPanel(nova, (id) => status[id], (id) => at[id] ?? null, [], now, (id) => (id === 'done' ? 'review' : null));
     expect(held.toReview.map((s) => s.sessionId)).toEqual(['review', 'done']);
+    expect(held.toFollowUp).toEqual([]);
     expect(held.doneToday).toEqual([]);
     // It never holds one that runs or waits on you.
-    const busy = companionPanel(nova, (id) => status[id], (id) => at[id] ?? null, [], now, () => true);
+    const busy = companionPanel(nova, (id) => status[id], (id) => at[id] ?? null, [], now, () => 'follow-up');
     expect(busy.running.map((s) => s.sessionId)).toEqual(['quiet', 'works']);
     expect(busy.needs.map((s) => s.sessionId)).toEqual(['asks', 'failed']);
+  });
+
+  it('lists a read one with work pending under To follow up, an unread one with work pending under To review', () => {
+    const pending = companionPanel(nova, (id) => status[id], (id) => at[id] ?? null, [], now, (id) => (id === 'done' || id === 'review' || id === 'old' ? 'follow-up' : null));
+    // Unread: To review until you read it, whatever it has pending.
+    expect(pending.toReview.map((s) => s.sessionId)).toEqual(['review']);
+    // Read with work pending: To follow up, from before today too, oldest first.
+    expect(pending.toFollowUp.map((s) => s.sessionId)).toEqual(['old', 'done']);
+    expect(pending.doneToday).toEqual([]);
+  });
+
+  it('moves a job from To review to To follow up once read, and to Done today once its work clears', () => {
+    const world = (st: PanelStatus, review: 'review' | 'follow-up' | null) => {
+      const p = companionPanel({ sessionId: 'chat', started: [started('job')] }, () => st, () => today + 5, [], now, () => review);
+      return p.toReview.length ? 'to-review' : p.toFollowUp.length ? 'to-follow-up' : p.doneToday.length ? 'done-today' : 'none';
+    };
+    expect(world('unread', 'follow-up')).toBe('to-review');
+    expect(world('idle', 'follow-up')).toBe('to-follow-up');
+    expect(world('idle', null)).toBe('done-today');
   });
 
   it('lists what runs, in the background too, newest started first (by id for the same start)', () => {
@@ -56,7 +76,7 @@ describe('companionPanel', () => {
 
   it('is empty without sessions or questions', () => {
     const empty = companionPanel({ sessionId: null, started: [] }, () => undefined, () => null, [], now);
-    expect(empty).toEqual({ own: [], needs: [], toReview: [], running: [], doneToday: [] });
+    expect(empty).toEqual({ own: [], needs: [], toReview: [], toFollowUp: [], running: [], doneToday: [] });
     expect(needsCount(empty)).toBe(0);
   });
 

@@ -64,8 +64,8 @@ export const companionStarting = <C extends Pick<ListedCompanion, 'startedKeys'>
 export const companionOfPrompt = <C extends Pick<ListedCompanion, 'sessionKey' | 'startedKeys'>>(companions: readonly C[], sessionKey: string): C | null => companionOwning(companions, sessionKey) ?? companionStarting(companions, sessionKey);
 
 /** How a session a companion started is doing, in its panel: the app's sections and words. */
-export type ActivityState = 'waiting' | 'review' | 'failed' | 'working' | 'done';
-export const ACTIVITY_WORD: Record<ActivityState, string> = { waiting: 'Needs you', review: 'To review', failed: 'Failed', working: 'Working', done: 'Done' };
+export type ActivityState = 'waiting' | 'review' | 'follow-up' | 'failed' | 'working' | 'done';
+export const ACTIVITY_WORD: Record<ActivityState, string> = { waiting: 'Needs you', review: 'To review', 'follow-up': 'Follow up', failed: 'Failed', working: 'Working', done: 'Done' };
 
 /** A session in a companion's panel on the phone. */
 export interface PanelRow {
@@ -77,15 +77,19 @@ export interface PanelRow {
   computer: { name: string; offline: boolean } | null;
   /** Its key in this computer's list, to open it; null for one on another computer, which this list doesn't hold. */
   openKey: string | null;
+  /** What it still has pending, under To follow up ("Uncommitted changes"); null elsewhere. */
+  followUp: string | null;
 }
 
-/** A companion's panel on the phone (#424, board 8): Needs you, To review, Running and Done today, as on the computer. */
+/** A companion's panel on the phone (#424, board 8): Needs you, To review, To follow up, Running and Done today, as on the computer. */
 export interface CompanionPanelView {
   /** Its own chat, when a question or an approval waits there. */
   ownAsks: boolean;
   needs: PanelRow[];
   /** Finished and not read yet. */
   toReview: PanelRow[];
+  /** Read, with work still pending (its computer's `followUp`). */
+  toFollowUp: PanelRow[];
   running: PanelRow[];
   doneToday: PanelRow[];
   /** The bar's line: "1 working · 2 waiting for you". */
@@ -110,10 +114,13 @@ export function companionPanelView(
   const byKey = new Map(sessions.map((s) => [s.id, s]));
   const elsewhere = new Map<string, NonNullable<NonNullable<ListedCompanion['startedSessions']>[number]['computer']>>();
   const started: StartedLike[] = [];
+  // What each job here still has pending, as its computer says (`followUp`).
+  const pending = new Map<string, string>();
   if (companion.startedSessions) {
     for (const s of companion.startedSessions) {
       const key = keyOf(companion.computer, s.id);
       if (s.computer) elsewhere.set(key, s.computer);
+      if (s.followUp) pending.set(key, s.followUp.label);
       started.push({ sessionId: key, title: s.title, projectRoot: s.computer?.projectName ?? byKey.get(key)?.projectName ?? '', startedAt: s.startedAt });
     }
   } else {
@@ -131,29 +138,31 @@ export function companionPanelView(
   };
   const updatedAtOf = (key: string) => (elsewhere.has(key) ? (elsewhere.get(key)!.updatedAt ?? null) : (byKey.get(key)?.updatedAt ?? null));
   const requests = prompts.map((p, i) => ({ requestId: String(i), sessionId: p.sessionId, toolName: '', input: null, createdAt: 0 }));
-  const sections = companionPanel({ sessionId: companion.sessionKey, started }, statusOf, updatedAtOf, requests, now);
-  const row = (s: PanelSession): PanelRow => {
+  const sections = companionPanel({ sessionId: companion.sessionKey, started }, statusOf, updatedAtOf, requests, now, (key) => (pending.has(key) ? 'follow-up' : null));
+  const row = (s: PanelSession, followUp = false): PanelRow => {
     const there = elsewhere.get(s.sessionId);
     const listed = byKey.get(s.sessionId);
     return {
       key: s.sessionId,
       title: listed?.title ?? s.title,
       projectName: s.projectRoot,
-      state: stateOf(s.status),
+      state: followUp ? 'follow-up' : stateOf(s.status),
       computer: there ? { name: there.name, offline: there.offline } : null,
       openKey: !there && listed ? s.sessionId : null,
+      followUp: followUp ? (pending.get(s.sessionId) ?? null) : null,
     };
   };
-  const needs = sections.needs.map(row);
-  const toReview = sections.toReview.map(row);
-  const running = sections.running.map(row);
-  const doneToday = sections.doneToday.map(row);
+  const needs = sections.needs.map((s) => row(s));
+  const toReview = sections.toReview.map((s) => row(s));
+  const toFollowUp = sections.toFollowUp.map((s) => row(s, true));
+  const running = sections.running.map((s) => row(s));
+  const doneToday = sections.doneToday.map((s) => row(s));
   const ownAsks = sections.own.length > 0;
   const waiting = needs.filter((r) => r.state === 'waiting').length + (ownAsks ? 1 : 0);
   const review = toReview.length;
   const failed = needs.filter((r) => r.state === 'failed').length;
-  const parts = [running.length ? `${running.length} working` : null, waiting ? `${waiting} waiting for you` : null, review ? `${review} to review` : null, failed ? `${failed} failed` : null].filter(Boolean);
-  return { ownAsks, needs, toReview, running, doneToday, line: parts.length ? parts.join(' · ') : started.length ? 'Nothing running' : 'No sessions yet' };
+  const parts = [running.length ? `${running.length} working` : null, waiting ? `${waiting} waiting for you` : null, review ? `${review} to review` : null, toFollowUp.length ? `${toFollowUp.length} to follow up` : null, failed ? `${failed} failed` : null].filter(Boolean);
+  return { ownAsks, needs, toReview, toFollowUp, running, doneToday, line: parts.length ? parts.join(' · ') : started.length ? 'Nothing running' : 'No sessions yet' };
 }
 
 /** "on mystic", or "on mystic, offline": where a session it started on another computer runs. */

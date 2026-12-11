@@ -282,6 +282,12 @@ export const RemoteCompanion = z.object({
         lane: z.number().int().min(0).max(63).optional(),
         /** Its pull request (board 16), for the chip on its card. Left out when it has none, and by an older computer. */
         pr: z.object({ number: z.number().int(), url: z.string().max(2000), state: z.enum(['open', 'merged', 'closed']) }).optional().catch(undefined),
+        /**
+         * What it still has pending once it finished (`followUpOf`: changes not committed or pushed, its next step, a
+         * question back), until it clears or you close it with Done. Read, it waits under To follow up. Left out when
+         * nothing is pending, for one on another computer, and by an older computer.
+         */
+        followUp: z.object({ kind: z.enum(['question', 'uncommitted', 'unpushed', 'next']), label: z.string().max(300) }).optional().catch(undefined),
         /** The message of yours it started from (board 16): its uuid in the chat and its first line. Left out when none is known. */
         startedFrom: z.object({ key: z.string().max(200), excerpt: z.string().max(300) }).optional().catch(undefined),
         computer: z

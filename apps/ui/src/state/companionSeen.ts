@@ -77,8 +77,8 @@ export function baselineSeen(lastAt: ReadonlyMap<string, number | null>): SeenMa
 /** A job as the "Since you looked" row needs it. */
 export interface LookedJob {
   id: string;
-  /** Waiting for you, to review, working, or done (`jobStateOf`). */
-  state: 'needs-you' | 'review' | 'running' | 'done';
+  /** Waiting for you, to review, to follow up, working, or done (`jobStateOf`). */
+  state: 'needs-you' | 'review' | 'follow-up' | 'running' | 'done';
   /** When its newest message came; null for none yet. */
   lastAt: number | null;
 }
@@ -87,5 +87,5 @@ export interface LookedJob {
 export function sinceYouLooked<J extends LookedJob>(jobs: readonly J[], seen: SeenMap): J[] {
   return jobs
     .filter((j) => j.lastAt !== null && j.lastAt > (seen[j.id] ?? 0))
-    .sort((a, b) => Number(b.state === 'needs-you') - Number(a.state === 'needs-you') || Number(b.state === 'review') - Number(a.state === 'review') || b.lastAt! - a.lastAt!);
+    .sort((a, b) => Number(b.state === 'needs-you') - Number(a.state === 'needs-you') || Number(b.state === 'review') - Number(a.state === 'review') || Number(b.state === 'follow-up') - Number(a.state === 'follow-up') || b.lastAt! - a.lastAt!);
 }

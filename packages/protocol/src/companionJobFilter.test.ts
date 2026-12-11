@@ -126,11 +126,10 @@ describe('jobListKey', () => {
 });
 
 describe('jobStatusWord', () => {
-  it('says To review for a finished job, and Follow-up once read with work pending', () => {
+  it('says To review for a finished job, and Follow up once read with work pending', () => {
     expect(jobStatusWord({ state: 'review', status: 'unread' })).toBe('To review');
-    expect(jobStatusWord({ state: 'review', status: 'unread', followUp: true })).toBe('To review');
     expect(jobStatusWord({ state: 'review', status: 'idle' })).toBe('To review');
-    expect(jobStatusWord({ state: 'review', status: 'idle', followUp: true })).toBe('Follow-up');
+    expect(jobStatusWord({ state: 'follow-up', status: 'idle' })).toBe('Follow up');
   });
 
   it('says Failed and In background where the state alone says less', () => {

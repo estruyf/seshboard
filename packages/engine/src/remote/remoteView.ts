@@ -39,6 +39,9 @@ import { looseEndText, type GitLooseEnd, skimMarks,
   type UsageBreakdown,
   type WorktreeBase,
   otherProviderOf,
+  doneAtOf,
+  followUpOf,
+  type SessionSummary,
 } from '@seshboard/protocol';
 import { companionSessions, doneSessions, promptsFor, sessionsFor, type SessionSources } from '../companion/companionSessions.ts';
 
@@ -74,6 +77,10 @@ export interface ListOptions {
   started?: readonly StartedChild[];
   /** Every companion (#424): the strip on the phone's Home, and "Started by" on the sessions they started. */
   companions?: readonly NamedCompanion[];
+  /** A session's latest briefing, for what a companion's job still has pending (`followUpOf`). */
+  catchUp?: (sessionId: string) => CatchUp | null;
+  /** What you have seen of a companion's jobs, with when you closed each with Done (`doneKey`). */
+  companionSeen?: (companionId: string) => Readonly<Record<string, number>>;
   /**
    * What this computer last heard of a session a companion started on a paired computer, by its key there
    * (`remote:<computer>:<id>`, `ComputerHub.lastSessionOf`): for its panel on the phone. Null when nothing is known.
@@ -192,7 +199,7 @@ export function remoteSessions(sources: SessionSources, options: ListOptions): R
   const listedIds = new Set(sessions.map((s) => s.id));
   const orchestrators = {
     ...(options.orchestrators ? { orchestrators: remoteOrchestrators(options.orchestrators, listedIds) } : {}),
-    ...(options.companions ? { companions: remoteCompanions(options.companions, sessions, options.projectNames, options.remoteStarted, prompts) } : {}),
+    ...(options.companions ? { companions: remoteCompanions(options.companions, sessions, options.projectNames, options.remoteStarted, prompts, jobFollowUps(options, flags)) } : {}),
   };
   if (!options.runs) return { sessions, prompts, ...orchestrators };
   const now = options.now ?? Date.now();
@@ -211,9 +218,33 @@ export interface RemoteStarted {
   asking: boolean;
 }
 
+/** What a companion's job on this computer still has pending, by companion and session id: its To follow up on the phone. */
+export type JobFollowUps = (companionId: string, sessionId: string) => { kind: 'question' | 'uncommitted' | 'unpushed' | 'next'; label: string } | null;
+
+/**
+ * Each job's pending work as the app works it out for its panel (`followUpOf`): what git found it left, its latest
+ * briefing, and Done in the companion's seen map. Only a session this computer indexed has one.
+ */
+export function jobFollowUps(options: Pick<ListOptions, 'looseEnds' | 'catchUp' | 'companionSeen'>, summaries: ReadonlyMap<string, Pick<SessionSummary, 'updatedAt' | 'mergedPr'>>): JobFollowUps {
+  const seen = new Map<string, Readonly<Record<string, number>>>();
+  return (companionId, sessionId) => {
+    const summary = summaries.get(sessionId);
+    if (!summary) return null;
+    if (!seen.has(companionId)) seen.set(companionId, options.companionSeen?.(companionId) ?? {});
+    const found = followUpOf({
+      looseEnds: options.looseEnds?.get(sessionId) ?? [],
+      catchUp: options.catchUp?.(sessionId) ?? null,
+      doneAt: doneAtOf(seen.get(companionId)!, sessionId),
+      updatedAt: summary.updatedAt,
+      merged: summary.mergedPr != null,
+    });
+    return found ? { kind: found.kind, label: found.label.slice(0, 300) } : null;
+  };
+}
+
 /**
  * The companions as a phone gets them: their projects by name, their own session's state lifted by what the sessions
- * they started need of you, and those sessions' ids. No folders.
+ * they started need of you, and those sessions' ids. No folders. `followUps`: what each job here still has pending.
  */
 export function remoteCompanions(
   companions: readonly NamedCompanion[],
@@ -221,6 +252,7 @@ export function remoteCompanions(
   projectNames: ReadonlyMap<string, string>,
   remoteStarted?: (key: string) => RemoteStarted | null,
   prompts: readonly Pick<RemotePrompt, 'sessionId'>[] = [],
+  followUps: JobFollowUps = () => null,
 ): RemoteCompanion[] {
   const local = new Map(sessions.map((s) => [s.id, s.status]));
   const asking = new Set(prompts.map((p) => p.sessionId));
@@ -264,7 +296,8 @@ export function remoteCompanions(
               updatedAt: known?.session?.updatedAt ?? null,
             }
           : undefined;
-        return { id: s.sessionId, title: s.title.slice(0, 500), startedAt: s.startedAt, lane: s.lane, ...(s.pr ? { pr: s.pr } : {}), ...(s.startedFrom ? { startedFrom: { key: s.startedFrom.key.slice(0, 200), excerpt: s.startedFrom.excerpt.slice(0, 300) } } : {}), ...(computer ? { computer } : {}) };
+        const followUp = s.sessionId.startsWith('remote:') ? null : followUps(c.id, s.sessionId);
+        return { id: s.sessionId, title: s.title.slice(0, 500), startedAt: s.startedAt, lane: s.lane, ...(s.pr ? { pr: s.pr } : {}), ...(followUp ? { followUp } : {}), ...(s.startedFrom ? { startedFrom: { key: s.startedFrom.key.slice(0, 200), excerpt: s.startedFrom.excerpt.slice(0, 300) } } : {}), ...(computer ? { computer } : {}) };
       }),
       suggestions: c.suggestions.slice(-50).map((s) => ({ id: s.id, text: s.text, project: s.projectRoot ? (projectNames.get(s.projectRoot) ?? lastSegment(s.projectRoot)) : null })),
       appearance: c.appearance,

@@ -16,6 +16,7 @@ import { useRows } from '../../state/rowsStore.ts';
 import { rowStatus, type RowStatus } from '../../state/sidebarRows.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { openCompanionQuestion } from '../../state/companionViewActions.ts';
+import { useJobReviews } from '../../state/useJobReview.ts';
 import { formatTokens } from '../usage/usageModel.ts';
 import { OrchestratorIcon } from '../orchestrator/OrchestratorOverview.tsx';
 
@@ -59,7 +60,9 @@ function ActivityCard({ companion, suggestions, compact }: { companion: NamedCom
     return (id: string) => map.get(id) ?? undefined;
   }, [rows]);
   const titleOf = useMemo(() => new Map(rows.map((r) => [r.id, r.title])), [rows]);
-  const activity = useMemo(() => companionActivity(companion, statusOf, [...permissions.values()].map((p) => ({ sessionId: p.sessionId, createdAt: p.createdAt }))), [companion, statusOf, permissions]);
+  // To review and To follow up, as the panel and the cards say them.
+  const reviews = useJobReviews(companion, statusOf);
+  const activity = useMemo(() => companionActivity(companion, statusOf, [...permissions.values()].map((p) => ({ sessionId: p.sessionId, createdAt: p.createdAt })), (id) => reviews.get(id)?.review), [companion, statusOf, permissions, reviews]);
   const tokens = useActivityTokens(companion);
   // Only the sessions that need attention unless you ask for all, per companion.
   const filter: ActivityFilter = useCompanions((s) => s.showingAll.has(companion.id)) ? 'all' : 'active';
@@ -146,7 +149,7 @@ function ActivityCard({ companion, suggestions, compact }: { companion: NamedCom
                   {row.kind === 'orchestrator' && <OrchestratorIcon size={15} />}
                   <span className="min-w-0 flex-1 truncate text-ui font-semibold text-text">{titleOf.get(row.sessionId) ?? row.title}</span>
                   <span className="shrink-0 truncate text-meta text-muted">
-                    {nameOf(row.projectRoot)} · <span className={row.state === 'waiting' ? 'text-warn' : row.state === 'failed' ? 'text-error' : ''}>{ACTIVITY_WORD[row.state]}</span>
+                    {nameOf(row.projectRoot)} · <span className={row.state === 'waiting' ? 'text-warn' : row.state === 'failed' ? 'text-error' : row.state === 'review' || row.state === 'follow-up' ? 'text-unread' : ''}>{ACTIVITY_WORD[row.state]}</span>
                   </span>
                 </button>
               </li>

@@ -168,6 +168,10 @@ describe('a job card’s line, from its own session (board 16)', () => {
     expect(jobCardWord({ state: 'review', status: 'unread' })).toBe('In review');
   });
 
+  it('to follow up: read with work pending, its card says Follow up', () => {
+    expect(jobCardWord({ state: 'follow-up', status: 'idle' })).toBe('Follow up');
+  });
+
   it('done: the same summary line', () => {
     expect(jobCardLine({ state: 'done', status: 'idle', live: null, card: card('finished', ['Opened PR #212'], {}, { state: 'passed' }), fallback: null })).toBe('Opened PR #212 · Tests pass');
     expect(jobCardWord({ state: 'done', status: 'idle' })).toBe('Done');

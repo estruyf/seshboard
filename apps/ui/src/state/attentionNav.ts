@@ -79,7 +79,8 @@ if (RENDER_COUNTS && typeof window !== 'undefined') {
   });
   // Summaries of stand-in sessions: the engine indexes only real transcripts, so a stand-in a companion started, or its
   // chat, gets one here, copied from a listed session, as the engine would send it (`startedByCompanion`, `unread`).
-  // `ask` puts a question in one, as its agent would; `leftBehind` what git would find it left (uncommitted changes).
+  // `ask` puts a question in one, as its agent would; `leftBehind` what git would find it left (uncommitted changes), and
+  // `tidied` takes that away again.
   let summaries: string[] = [];
   let ends: string[] = [];
   let asked: string[] = [];
@@ -125,6 +126,12 @@ if (RENDER_COUNTS && typeof window !== 'undefined') {
       const byOwner = Object.fromEntries(useLooseEnds.getState().byOwner);
       useLooseEnds.getState().reset({ ...byOwner, [sessionId]: [{ kind: 'uncommitted', files }] });
       ends.push(sessionId);
+    },
+    // What it left is committed and pushed now: git finds nothing left behind.
+    tidied: (sessionId: string) => {
+      const byOwner = Object.fromEntries(useLooseEnds.getState().byOwner);
+      delete byOwner[sessionId];
+      useLooseEnds.getState().reset(byOwner);
     },
     clear: () => {
       for (const id of asked) useHosts.getState().removePermission(id);

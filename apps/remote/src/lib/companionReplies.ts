@@ -176,18 +176,23 @@ export interface PhoneJob extends JobFilterItem {
   step?: LiveStep;
 }
 
-/** Where a job stands for the filter: waiting for you (a question, an error, an answer unread), working, or done. */
-export const phoneJobState = (status: string): JobFilterState => (status === 'needs-you' || status === 'error' ? 'needs-you' : status === 'unread' ? 'review' : status === 'working' || status === 'background' ? 'running' : 'done');
+/**
+ * Where a job stands for the filter: waiting for you (a question, an error), to review (finished, unread), to follow up
+ * (read, with work still pending, as its computer says: `followUp`), working, or done.
+ */
+export const phoneJobState = (status: string, followUp = false): JobFilterState =>
+  status === 'needs-you' || status === 'error' ? 'needs-you' : status === 'unread' ? 'review' : status === 'working' || status === 'background' ? 'running' : followUp ? 'follow-up' : 'done';
 
 /**
  * Every job the companion started that the phone's list has (it names them), for the filter. `startedAt` is when each
  * started (`startedSessions`); an older computer doesn't say, and its jobs keep the list's order (newest last).
+ * `pending`: the jobs with work still pending (`startedSessions`' `followUp`).
  */
-export function phoneJobs(started: readonly string[], sessions: ReadonlyArray<{ id: string; title: string; projectName: string; status: string; updatedAt: number; step?: LiveStep | undefined }>, lanes: ReadonlyMap<string, number> = new Map(), startedAt: ReadonlyMap<string, number> = new Map(), prs: ReadonlyMap<string, JobPr> = new Map()): PhoneJob[] {
+export function phoneJobs(started: readonly string[], sessions: ReadonlyArray<{ id: string; title: string; projectName: string; status: string; updatedAt: number; step?: LiveStep | undefined }>, lanes: ReadonlyMap<string, number> = new Map(), startedAt: ReadonlyMap<string, number> = new Map(), prs: ReadonlyMap<string, JobPr> = new Map(), pending: ReadonlySet<string> = new Set()): PhoneJob[] {
   const byId = new Map(sessions.map((s) => [s.id, s]));
   return started.flatMap((id, index) => {
     const s = byId.get(id);
-    return s ? [{ id: s.id, title: s.title, project: s.projectName, status: s.status, state: phoneJobState(s.status), at: s.updatedAt, startedAt: startedAt.get(id) ?? index, lane: lanes.get(id) ?? 0, pr: prs.get(id) ?? null, ...(s.step ? { step: s.step } : {}) }] : [];
+    return s ? [{ id: s.id, title: s.title, project: s.projectName, status: s.status, state: phoneJobState(s.status, pending.has(id)), followUp: phoneJobState(s.status, pending.has(id)) === 'follow-up', at: s.updatedAt, startedAt: startedAt.get(id) ?? index, lane: lanes.get(id) ?? 0, pr: prs.get(id) ?? null, ...(s.step ? { step: s.step } : {}) }] : [];
   });
 }
 
@@ -280,11 +285,11 @@ export function phoneOverview<R extends { key: string }>(rows: readonly R[], job
   return out;
 }
 
-/** "Since you looked" on the phone: the jobs with something unseen, those that need you first, then in review, then the newest. */
+/** "Since you looked" on the phone: the jobs with something unseen, those that need you first, then in review, to follow up, then the newest. */
 export function phoneSinceYouLooked<J extends { id: string; state: JobFilterState }>(jobs: readonly J[], lastAt: ReadonlyMap<string, number | null>, seen: Readonly<Record<string, number>>): J[] {
   return jobs
     .filter((j) => (lastAt.get(j.id) ?? 0) > (seen[j.id] ?? 0))
-    .sort((a, b) => Number(b.state === 'needs-you') - Number(a.state === 'needs-you') || Number(b.state === 'review') - Number(a.state === 'review') || (lastAt.get(b.id) ?? 0) - (lastAt.get(a.id) ?? 0));
+    .sort((a, b) => Number(b.state === 'needs-you') - Number(a.state === 'needs-you') || Number(b.state === 'review') - Number(a.state === 'review') || Number(b.state === 'follow-up') - Number(a.state === 'follow-up') || (lastAt.get(b.id) ?? 0) - (lastAt.get(a.id) ?? 0));
 }
 
 /** A title short enough to be a common word ("Fix") is no sign of its job in the text. */

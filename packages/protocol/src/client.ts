@@ -83,6 +83,7 @@ export * from './companionQueuedStart.ts';
 export * from './companionPanel.ts';
 export * from './companionJobFilter.ts';
 export * from './companionJobOrder.ts';
+export * from './companionFollowUp.ts';
 export * from './remoteOrchestrator.ts';
 export * from './appUpdate.ts';
 export type * from './mods.ts';

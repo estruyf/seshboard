@@ -52,7 +52,7 @@ import { archivedPlacement, archivedRevealTop, buildListRows, buildSessionList, 
 import { NO_PICKS, pickGroup, rangePick, stepPick, togglePick, visiblePicks, type Picks } from '../../state/sessionPicks.ts';
 import type { MenuEntry } from '../Menu.tsx';
 import { PROFILE_DOT } from '../profiles/ProfileBadge.tsx';
-import { RAIL_TONE, railShape } from './rail.ts';
+import { laneBarShape, RAIL_TONE, railShape } from './rail.ts';
 import { useRowProfile } from '../../state/profilesStore.ts';
 import { usePopouts } from '../../state/popoutsStore.ts';
 import { ProjectIcon } from '../ProjectIcon.tsx';
@@ -345,7 +345,13 @@ export const SessionRow = memo(function SessionRow({
   onMiddleClick,
   onQuickAction,
   attention = null,
+  endBar,
+  extraLine,
 }: {
+  /** A bar at the row's right edge in this fill (a companion job's lane colour, `lane-fill`), the rail's mirror. */
+  endBar?: string;
+  /** A line of its own under the row's lines, inside the row (a companion job's "Follow-up · Uncommitted changes"). `label` is its words for the row's name. */
+  extraLine?: { content: ReactNode; label: string };
   /** Settings › Attention: why it waits, how long (null while the time is off), and the detail for its second line. */
   attention?: RowAttention | null;
   data: SessionRowData;
@@ -494,6 +500,11 @@ export const SessionRow = memo(function SessionRow({
       aria-hidden
     />
   );
+  // The rail's mirror at the right edge: on the fill while the row is selected, a short bar of its own otherwise.
+  const end = endBar && <span aria-hidden className={`pointer-events-none z-[1] ${laneBarShape(!picked && (selected || beside))} ${endBar}`} data-lane-bar />;
+  // A line under the others, inside the row, so its hover, selection and click are the row's. Compact and minimal rows
+  // wrap onto it.
+  const extra = (indent: string) => extraLine && <span className={`min-w-0 basis-full truncate text-meta leading-4 text-muted ${indent}`} data-row-extra-line>{extraLine.content}</span>;
   const pin = data.pinned && <Pin size={11} className="shrink-0 text-faint" aria-hidden />;
   // A companion started it (#424): its head says so, wherever the row is listed.
   const companionMark = starterCompanion && (
@@ -584,7 +595,7 @@ export const SessionRow = memo(function SessionRow({
     'data-attention': att?.state,
     // A session a companion started (#424): it turns unread to review like any other, without a notification of its own.
     'data-companion-started': data.summary?.startedByCompanion ? true : undefined,
-    'aria-label': [sessionRowLabel({ attention: att ? { word: ATTENTION_LABEL[att.state], waited: att.ms === null ? null : waitedWords(att.ms) } : null, title: data.title, project: projectName, status, pinned: data.pinned, archived: doneText, note, left: leftLines, reminder: reminderText, picked, beside, ownWindow, draft: draft !== null, agent, pipeline: runShown ? (runRow ? runRowLine(runShown, null) : parentRunLine(runShown, null)) : null, updatedAt: data.updatedAt, now }), scheduled ? 'from a schedule' : null, data.summary && isOtherProviderSession(data.summary) ? `${PROVIDER_NAMES[providerOf(data.summary)]} session` : null, triggered !== null ? `started by ${triggered || 'a trigger'}` : null, starterCompanion ? `started by ${starterCompanion.name}` : null, limitText, ...opened.map((kind) => `${kind} open`)].filter(Boolean).join(', '),
+    'aria-label': [sessionRowLabel({ attention: att ? { word: ATTENTION_LABEL[att.state], waited: att.ms === null ? null : waitedWords(att.ms) } : null, title: data.title, project: projectName, status, pinned: data.pinned, archived: doneText, note, left: leftLines, reminder: reminderText, picked, beside, ownWindow, draft: draft !== null, agent, pipeline: runShown ? (runRow ? runRowLine(runShown, null) : parentRunLine(runShown, null)) : null, updatedAt: data.updatedAt, now }), scheduled ? 'from a schedule' : null, data.summary && isOtherProviderSession(data.summary) ? `${PROVIDER_NAMES[providerOf(data.summary)]} session` : null, triggered !== null ? `started by ${triggered || 'a trigger'}` : null, starterCompanion ? `started by ${starterCompanion.name}` : null, limitText, extraLine?.label, ...opened.map((kind) => `${kind} open`)].filter(Boolean).join(', '),
     onClick: (e: MouseEvent) => onClick(e, data),
     // A middle-click archives a finished session, as closing a tab would.
     onAuxClick: (e: MouseEvent) => {
@@ -679,7 +690,8 @@ export const SessionRow = memo(function SessionRow({
     const tone = status === 'needs-you' ? 'font-semibold text-text' : selected ? 'text-text' : archived ? 'text-muted' : 'text-text/85';
     return withActions(
       // Tight on the left: the mark sits near the row's edge and the title right after it.
-      <button {...common} data-tooltip={tooltip} data-row-minimal style={roomStyle} className={`relative flex h-8 w-full items-center gap-1.5 rounded-md pr-2.5 pl-1.5 text-left text-meta ${surface} ${dim} ${room}`}>
+      <button {...common} data-tooltip={tooltip} data-row-minimal style={roomStyle} className={`relative flex w-full items-center gap-1.5 rounded-md pr-2.5 pl-1.5 text-left text-meta ${extraLine ? 'min-h-8 flex-wrap gap-y-0 py-1.5' : 'h-8'} ${surface} ${dim} ${room}`}>
+        {end}
         {picking ? icon(14) : rowLeading(runRow ? 'run' : 'session', { minimal }) === 'state' ? <StatusIcon status={status} agent={agent} variant="minimal" tone={look ? STATE_TEXT[look.state] : undefined} label={look ? ATTENTION_LABEL[look.state] : undefined} /> : icon(14)}
         <span className={`min-w-0 flex-1 truncate text-body ${tone}`} data-row-title>
           {data.title}
@@ -689,6 +701,7 @@ export const SessionRow = memo(function SessionRow({
         {warning}
         {att && att.ms !== null ? age : <span className={`shrink-0 text-meta text-faint tabular-nums ${hideForActions}`}>{shortAge(status === 'running' && data.workingSince != null ? data.workingSince : data.updatedAt, now)}</span>}
         {chevron}
+        {extra('pl-5')}
       </button>,
     );
   }
@@ -696,8 +709,9 @@ export const SessionRow = memo(function SessionRow({
   if (style === 'compact') {
     return withActions(
       // One line: the state dot, the title and the age. The branch, what it waits for and its computer are in the tooltip.
-      <button {...common} style={roomStyle} className={`relative flex h-8 w-full items-center gap-2 rounded-md px-2.5 text-left text-meta ${surface} ${dim} ${room}`}>
+      <button {...common} style={roomStyle} className={`relative flex w-full items-center gap-2 rounded-md px-2.5 text-left text-meta ${extraLine ? 'min-h-8 flex-wrap gap-y-0 py-1.5' : 'h-8'} ${surface} ${dim} ${room}`}>
         {rail}
+        {end}
         {picking ? icon(16) : look ? <StateSquare state={look.state} size={16} /> : dot(inProject ? 18 : 16)}
         <span className={`min-w-0 flex-1 truncate text-body ${titleTone}`}>{data.title}</span>
         {companionMark}
@@ -710,6 +724,7 @@ export const SessionRow = memo(function SessionRow({
         {status === 'error' && <span className={`flex shrink-0 ${hideForActions}`}><StatusIcon status={status} agent={agent} /></span>}
         {age}
         {chevron}
+        {extra('pl-6')}
       </button>,
     );
   }
@@ -836,6 +851,7 @@ export const SessionRow = memo(function SessionRow({
             status its empty slot gives way to the terminal and browser marks, so they end under the age. */}
         {!statusRail && !look && (status || opened.length === 0) && <StatusIcon status={status} agent={agent} />}
       </span>
+      {extra('')}
     </span>
   );
 
@@ -843,9 +859,10 @@ export const SessionRow = memo(function SessionRow({
     <button
       {...common}
       style={roomStyle}
-      className={`relative flex w-full items-center gap-2.5 rounded-lg pr-2.5 pl-3 text-left ${style === 'large' ? 'h-12' : 'h-11'} ${surface} ${dim} ${room}`}
+      className={`relative flex w-full items-center gap-2.5 rounded-lg pr-2.5 pl-3 text-left ${extraLine ? `py-1.5 ${style === 'large' ? 'min-h-12' : 'min-h-11'}` : style === 'large' ? 'h-12' : 'h-11'} ${surface} ${dim} ${room}`}
     >
       {rail}
+      {end}
       {/* The project's icon tells rows from different projects apart inside a status group. */}
       {icon(style === 'large' ? 24 : 18)}
       {lines}
