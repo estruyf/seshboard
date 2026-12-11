@@ -29,6 +29,7 @@ import {
   contract,
   isSameOrInside,
   whenLine,
+  isWakeEvent,
   type DutyProposal,
   BROWSER_SCRIPTS_ENV,
   withSite,
@@ -608,6 +609,8 @@ export interface Engine {
    * would (docs/seshboard-tools.md). The answer goes to `smoke-session-tools.jsonl` in the data folder.
    */
   smokeSessionTool(call: { sessionId: string; tool: string; args: Record<string, unknown> }): Promise<void>;
+  /** The smoke test (`stubQueueStarts` only): one event a companion wakes on happens now, as its check would find it. */
+  smokeCompanionEvent(call: { companionId: string; event: string }): Promise<void>;
   /** Settings › Theme › App icon, from main: the colourway paired phones show (an `AppIconKey`, Graphite with the phone's switch off). */
   setAppIcon(key: string): void;
   /** Whether paired phones may use the preview's remote app, from main: development and beta builds, or the Beta update channel. */
@@ -7558,6 +7561,12 @@ export function createEngine(options: EngineOptions): Engine {
       canvasPrefs = prefs;
       broadcast('canvases.changed', { folder: '' });
       void canvases.prefsChanged();
+    },
+    smokeCompanionEvent: async ({ companionId, event }) => {
+      if (!options.stubQueueStarts || !isWakeEvent(event)) return;
+      const companion = companionStore.get(companionId);
+      if (!companion) return;
+      await companions.handleFire(companion, { event, key: `smoke:${randomUUID()}`, title: 'A smoke job waits in To follow up', line: 'Not pushed, for 3 hours.', sessionId: null, projectRoot: null, url: null });
     },
     smokeSessionTool: async ({ sessionId, tool, args }) => {
       if (!options.stubQueueStarts) return;

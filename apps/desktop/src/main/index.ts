@@ -19947,6 +19947,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
       shot: (name) => shot(win, name),
       paletteCommand: (title, id) => runPaletteCommand(win, title, id),
       tool: (sessionId, tool, args) => engine.send({ type: 'smokeSessionTool', sessionId, tool, args }),
+      fireEvent: (companionId, event) => engine.send({ type: 'smokeCompanionEvent', companionId, event }),
       logs: { starts: join(app.getPath('userData'), 'smoke-orchestrator.jsonl'), tools: join(app.getPath('userData'), 'smoke-session-tools.jsonl') },
       openLink: (url) => openDeepLink(url),
       quickStartCompanion: (name, options) => runQuickStartCompanionCheck(name, options),

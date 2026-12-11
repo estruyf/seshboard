@@ -230,6 +230,12 @@ process.parentPort.on('message', (event) => {
     if (typeof sessionId === 'string' && typeof tool === 'string') void engine.smokeSessionTool({ sessionId, tool, args: args && typeof args === 'object' ? (args as Record<string, unknown>) : {} });
     return;
   }
+  // The smoke run's companions step: one event a companion wakes on happens now (Wakes on).
+  if (data?.type === 'smokeCompanionEvent') {
+    const { companionId, event } = data as { companionId?: unknown; event?: unknown };
+    if (typeof companionId === 'string' && typeof event === 'string') void engine.smokeCompanionEvent({ companionId, event });
+    return;
+  }
   // The smoke run's companions step: messages in a stand-in's conversation, as its agent would have written them.
   if (data?.type === 'smokeLive') {
     const { sessionId, messages } = data as { sessionId?: unknown; messages?: unknown };

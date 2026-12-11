@@ -342,7 +342,7 @@ export function DutyForm({ companion, mode, initial, reasons, runs = [], onDone,
         {!sources.length && <p className="text-meta text-muted">No sources: it uses its notes and its projects only.</p>}
       </Field>
       <Field label="Outcome" hook="outcome">
-        <SegmentedControl<DutyOutcome> mode="radio" size="sm" label="Outcome" segments={OUTCOMES} value={draft.outcome} onChange={(outcome) => set({ outcome })} />
+        <SegmentedControl<DutyOutcome> mode="radio" size="sm" label="Outcome" segments={OUTCOMES} value={draft.outcome} onChange={(outcome) => set({ outcome })} className="self-start" />
         {reasons && <Reason>{reasons.outcome}</Reason>}
         <p className="text-meta text-muted">Mails and messages to other people are always drafts.</p>
         {conflict && <ConflictHint companion={companion} source={conflict} onTell={() => set({ outcome: 'tell' })} />}

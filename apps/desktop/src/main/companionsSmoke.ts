@@ -14,6 +14,8 @@ export interface CompanionsSmoke {
   shot(name: string): Promise<void>;
   /** Runs a palette command by its title; true once it ran. */
   paletteCommand(title: string, id: string): Promise<boolean>;
+  /** One event a companion wakes on happens now (the engine's `smokeCompanionEvent`). */
+  fireEvent(companionId: string, event: string): void;
   /** One of the companion's tools, called as its MCP server would (the engine's `smokeSessionTool`). */
   tool(sessionId: string, tool: string, args: Record<string, unknown>): void;
   /** Where the engine writes what the stand-ins got (`smoke-orchestrator.jsonl`) and the tools answered (`smoke-session-tools.jsonl`). */
@@ -534,6 +536,11 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     const linked = await companionLinkChecks(win, deps, { name, ownId });
     if (linked) return linked;
 
+    // How it works for you, a source, a duty from one sentence, the brief, an event's Do it and On demand (#424 boards
+    // 11 to 23), last, so its cards don't move what the chat's earlier checks look at.
+    const worked = await companionWorkChecks(win, deps, { name, row, ownId, projectPath: project.path });
+    if (!worked.startsWith('ok')) return worked;
+
     // Delete… from its menu, after a confirmation.
     await js(win, `${row}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 120 }))`);
     if (!(await waitInPage(win, `!!document.querySelector('[role=menu] [data-companion-delete]')`, 2_000))) return 'its row has no Delete… in its menu';
@@ -543,7 +550,7 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     if (!(await waitInPage(win, `!document.querySelector('[data-sidebar-companions]')`, 5_000))) return 'the companion did not go after Delete';
     const onVibe = await runVibeCompanion(win, deps, beforeStarts, (id, folder) => ((vibeId = id), (vibeFolder = folder)));
     if (!onVibe.startsWith('ok')) return onVibe;
-    return `ok: the sidebar card opened New companion; its chat's header named it without an icon and its box said Message Smokey; its face slept, asked with the badge (no animation with reduced motion), peeked from another session, hid under Do not disturb and opened its question; Look went to Plain initial and back; the project picker searched and picked; New companion's five steps (Name, Projects with its Reach and warning, Look, How much on its own, How it works for you with Check in and the brief by default) created Smokey with its role and persona, Back kept its name and step 4 offered three presets; its row opened its session; start_session asked on a card and started a session that says Started by Smokey, counted on its row; @ in that session offered Smokey, and @Smokey there showed the question, "is on it", then its answer in its 24px box in its colour, with no prompt to that session's agent; Open led back; its Activity showed it working; Look now left two suggestions, Never and Start answered them; start_orchestrator asked and started one; Show on the rail pinned its face under the rail's Companions item and its menu there unpinned it; Settings showed the no-rules hint and Ask me every time, an added Allow rule showed Custom, the next start had no card, and the rule said when it applied; the presets set and removed their rules, never Allow on what always asks, and Dismiss put the hint away; Reach Anywhere warned, showed its badge once saved, and went back to Its projects; Delete automation offered no Allow; ${replies.slice(4)}; ${quiet.slice(4)}; Delete took it away; ${onVibe.slice(4)}`;
+    return `ok: the sidebar card opened New companion; its chat's header named it without an icon and its box said Message Smokey; its face slept, asked with the badge (no animation with reduced motion), peeked from another session, hid under Do not disturb and opened its question; Look went to Plain initial and back; the project picker searched and picked; New companion's five steps (Name, Projects with its Reach and warning, Look, How much on its own, How it works for you with Check in and the brief by default) created Smokey with its role and persona, Back kept its name and step 4 offered three presets; its row opened its session; start_session asked on a card and started a session that says Started by Smokey, counted on its row; @ in that session offered Smokey, and @Smokey there showed the question, "is on it", then its answer in its 24px box in its colour, with no prompt to that session's agent; Open led back; its Activity showed it working; Look now left two suggestions, Never and Start answered them; start_orchestrator asked and started one; Show on the rail pinned its face under the rail's Companions item and its menu there unpinned it; Settings showed the no-rules hint and Ask me every time, an added Allow rule showed Custom, the next start had no card, and the rule said when it applied; the presets set and removed their rules, never Allow on what always asks, and Dismiss put the hint away; Reach Anywhere warned, showed its badge once saved, and went back to Its projects; Delete automation offered no Allow; ${replies.slice(4)}; ${quiet.slice(4)}; ${worked.slice(4)}; Delete took it away; ${onVibe.slice(4)}`;
   } finally {
     for (const id of [workerId, orchestratorId, allowedId, ...viewIds].filter(Boolean)) deps.host(id, project.path, 'closed');
     if (ownId) deps.host(ownId, ownFolder, 'closed');
@@ -1481,5 +1488,115 @@ async function activityFilterAndWidth(win: BrowserWindow, deps: CompanionsSmoke,
     return null;
   } finally {
     win.setContentSize(width, height);
+  }
+}
+
+/**
+ * How it works for you (#424, boards 11 to 23), on Smokey: set to Proactive; a `/` skill (a made-up one in the throwaway
+ * project) added through Add a source, with its status line; a duty from one sentence, its proposal's fields and
+ * reasons, Try it now's card while the duty is not live yet, then Save; the brief through the stand-in agent, with its
+ * card and the duty's line; an event on Do it (its rule allowed from its hint) with its did-on-its-own card and the log
+ * entry; then On demand, with what is below greyed out and not interactive.
+ */
+async function companionWorkChecks(win: BrowserWindow, deps: CompanionsSmoke, ctx: { name: string; row: string; ownId: string; projectPath: string }): Promise<string> {
+  const skillDir = join(ctx.projectPath, '.claude', 'skills', 'smoke-notes');
+  mkdirSync(skillDir, { recursive: true });
+  writeFileSync(join(skillDir, 'SKILL.md'), '---\nname: smoke-notes\ndescription: Reads the smoke notes for overdue tasks.\n---\n\nRead the notes and say what is overdue.\n');
+  const card = `document.querySelector('[data-settings-page="companions"] [data-companion-settings]')`;
+  const chat = `document.querySelector('[data-current-session="${ctx.ownId}"]')`;
+  const openSettings = async () => {
+    await js(win, `${ctx.row}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 120 }))`);
+    if (!(await waitInPage(win, `!!document.querySelector('[role=menu] [data-companion-edit]')`, 2_000))) return false;
+    await js(win, `document.querySelector('[role=menu] [data-companion-edit]').click()`);
+    return waitInPage(win, `!!${card}`, 5_000);
+  };
+  const into = (selector: string) => js(win, `${card}.querySelector(${JSON.stringify(selector)})?.scrollIntoView({ block: 'center' })`);
+  try {
+    if (!(await openSettings())) return 'Edit… did not open Settings › Companions for How it works for you';
+    const companionId = String(await js(win, `${card}.dataset.companionSettings`));
+    // The sticky index: Duties scrolls to its section and fills its pill.
+    await js(win, `${card}.querySelector('[data-companion-settings-index-pill="duties"]').click()`);
+    if (!(await waitInPage(win, `${card}.querySelector('[data-companion-settings-index-pill="duties"]')?.getAttribute('aria-current') === 'true'`, 3_000))) return 'the Duties pill in the index did not fill once clicked';
+
+    // Proactive.
+    await into('[data-companion-work]');
+    await js(win, `${card}.querySelector('[data-companion-work-mode="proactive"]').click()`);
+    if (!(await waitInPage(win, `${card}.querySelector('[data-companion-work]')?.dataset.companionWork === 'proactive' && ${card}.querySelector('[data-companion-work-details]')?.dataset.companionWorkDetails === 'on' && ${card}.querySelector('[data-companion-settings-status]')?.innerText.includes('Proactive')`, 5_000))) return 'Proactive did not take, or the header does not say it';
+
+    // A / skill through Add a source: its suggestion, then its line with its status.
+    await into('[data-companion-source-add]');
+    await js(win, `${card}.querySelector('[data-companion-source-add]').click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-companion-source-dialog] [data-companion-source-input]') && !!document.querySelector('[data-companion-source-dialog] [data-companion-source-builtin="github"]')`, 5_000))) return 'Add a source did not open with its field and the built-ins';
+    await setFieldValue(win, '[data-companion-source-dialog] [data-companion-source-input]', '/smoke');
+    const suggestion = `document.querySelector('[data-companion-source-dialog] [data-companion-source-suggestion="smoke-notes"]')`;
+    if (!(await waitInPage(win, `!!${suggestion} && ${suggestion}.innerText.includes('Reads the smoke notes')`, 8_000))) return `typing /smoke did not suggest the made-up skill with its description (${String(await js(win, `document.querySelector('[data-companion-source-dialog]')?.innerText.slice(0, 300)`))})`;
+    await js(win, `${suggestion}.click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-companion-source-dialog] [data-companion-source-picked="smoke-notes"]') && document.querySelector('[data-companion-source-dialog] [data-companion-source-dialog-add]')?.innerText.trim() === 'Add /smoke-notes'`, 3_000))) return 'picking the skill did not show its details and Add /smoke-notes';
+    await deps.shotBoth('companion-source-dialog');
+    await js(win, `document.querySelector('[data-companion-source-dialog] [data-companion-source-dialog-add]').click()`);
+    const line = `${card}.querySelector('[data-companion-source="smoke-notes"]')`;
+    if (!(await waitInPage(win, `!document.querySelector('[data-companion-source-dialog]') && ${line}?.dataset.companionSourceState === 'ok' && ${line}.querySelector('[data-companion-source-status]')?.innerText.includes('Works') && ${card}.querySelector('[data-companion-sources-line]')?.innerText.startsWith('1 source')`, 8_000))) return `the skill did not show as a source that works (${String(await js(win, `${line}?.innerText ?? 'none'`))})`;
+
+    // A duty from one sentence: the proposal's fields with why each, Try it now's card, not live until Save.
+    await into('[data-companion-duty-add]');
+    await js(win, `${card}.querySelector('[data-companion-duty-add], [data-companion-duty-example-add]').click()`);
+    if (!(await waitInPage(win, `!!${card}.querySelector('[data-companion-duty-sentence-input]')`, 3_000))) return '+ Add duty did not open its box';
+    await setFieldValue(win, `[data-companion-settings="${companionId}"] [data-companion-duty-sentence-input]`, 'check /smoke-notes every morning and tell me what is overdue');
+    await js(win, `${card}.querySelector('[data-companion-duty-next]').click()`);
+    const form = `${card}.querySelector('[data-companion-duty-form="new"]')`;
+    const proposed = `!!${form} && ${form}.querySelector('[data-companion-duty-when]')?.dataset.companionDutyWhen === 'brief' && ${form}.querySelector('[data-companion-duty-sources]')?.dataset.companionDutySources === '1' && ${form}.querySelector('[data-companion-duty-outcome-choice="tell"]')?.getAttribute('aria-checked') === 'true' && !!${form}.querySelector('[data-companion-duty-name]')?.value`;
+    if (!(await waitInPage(win, proposed, 8_000))) return `the proposal is not In the brief with /smoke-notes and Tell me (${String(await js(win, `${form}?.innerText.slice(0, 400) ?? 'no form'`))})`;
+    const reasons = (await js(win, `[...${form}.querySelectorAll('[data-companion-duty-reason]')].map((r) => r.innerText)`)) as string[];
+    if (!reasons.includes('from “every morning”') || !reasons.includes('“tell me” in your sentence') || !reasons.includes('only what it needs')) return `the proposal's reasons are ${JSON.stringify(reasons)}`;
+    await js(win, `${form}.querySelector('[data-companion-duty-try]').click()`);
+    const tryBox = `${form}.querySelector('[data-companion-duty-try-box="found"]')`;
+    if (!(await waitInPage(win, `!!${tryBox} && ${tryBox}.innerText.includes('Try run') && ${tryBox}.innerText.includes('One task is overdue') && ${form}.querySelector('[data-companion-duty-try]')?.innerText.includes('Try again')`, 8_000))) return `Try it now did not show what you would get (${String(await js(win, `${form}?.innerText.slice(-300)`))})`;
+    if (!(await js(win, `${card}.querySelector('[data-companion-duties]')?.dataset.companionDuties === '0'`))) return 'the duty is live before Save';
+    await into('[data-companion-duty-form]');
+    await deps.shotBoth('companion-duty-try');
+    await js(win, `${form}.querySelector('[data-companion-duty-save]').click()`);
+    if (!(await waitInPage(win, `${card}.querySelector('[data-companion-duties]')?.dataset.companionDuties === '1' && !!${card}.querySelector('[data-companion-duty] [data-companion-duty-chips]')`, 5_000))) return 'Save did not make the duty live in the list';
+    const dutyName = String(await js(win, `${card}.querySelector('[data-companion-duty]').dataset.companionDuty`));
+
+    // An event on Do it: its rule hint, Allow, then the event: a did-on-its-own card and the log entry.
+    await into('[data-companion-wakes-on]');
+    const wake = `${card}.querySelector('[data-companion-wake="follow-up"]')`;
+    await js(win, `${wake}.querySelector('[data-companion-wake-select]').click()`);
+    if (!(await waitInPage(win, `[...document.querySelectorAll('[role=listbox] [role=option]')].some((o) => o.innerText.trim() === 'Do it')`, 3_000))) return 'When it happens offers no Do it under Proactive';
+    await js(win, `[...document.querySelectorAll('[role=listbox] [role=option]')].find((o) => o.innerText.trim() === 'Do it').click()`);
+    if (!(await waitInPage(win, `${wake}?.dataset.companionWakeAct === 'do' && ${wake}.querySelector('[data-companion-wake-doing]')?.innerText.includes('→ push to dev') && !!${wake}.querySelector('[data-companion-wake-hint="message_session"]')`, 5_000))) return 'Do it shows no → push to dev, or no hint for Message its sessions';
+    await deps.shotBoth('companion-wakes-on');
+    await js(win, `${wake}.querySelector('[data-companion-wake-allow]').click()`);
+    if (!(await waitInPage(win, `!${wake}.querySelector('[data-companion-wake-hint]')`, 5_000))) return 'Allow on the hint did not allow Message its sessions';
+    deps.fireEvent(companionId, 'follow-up');
+    if (!(await waitInPage(win, `!!${card}.querySelector('[data-companion-did-entry]') && ${card}.querySelector('[data-companion-did-log]')?.innerText.includes('I asked the job to push its work to dev')`, 8_000))) return 'the event on Do it left no entry in What it did on its own';
+
+    // The brief, through the stand-in agent: Run it now.
+    await into('[data-companion-brief-run]');
+    await js(win, `${card}.querySelector('[data-companion-brief-run]').click()`);
+    if (!(await waitInPage(win, `${card}.querySelector('[data-companion-brief-status]')?.innerText.startsWith('Last brief today')`, 8_000))) return `Run it now left no Last brief line (${String(await js(win, `${card}.querySelector('[data-companion-brief-status]')?.innerText`))})`;
+
+    // On demand: the brief, wake-ups, limits and duties greyed out and not interactive.
+    await into('[data-companion-work]');
+    await js(win, `${card}.querySelector('[data-companion-work-mode="on-demand"]').click()`);
+    if (!(await waitInPage(win, `${card}.querySelector('[data-companion-work]')?.dataset.companionWork === 'on-demand' && ${card}.querySelector('[data-companion-work-details]')?.dataset.companionWorkDetails === 'off' && ${card}.querySelector('[data-companion-work-details]').inert && ${card}.querySelector('[data-companion-duties-frame]')?.inert && !!${card}.querySelector('[data-companion-work-off-line]')`, 5_000))) return 'On demand did not grey out the brief, wake-ups, limits and duties';
+    await deps.shotBoth('companion-settings-how');
+    await js(win, `document.querySelector('[data-close-settings]')?.click()`);
+    await waitInPage(win, `!document.querySelector('[data-settings]')`, 3_000);
+
+    // In its chat: the brief with its card and the duty's line, and the did-on-its-own card with Undo.
+    await js(win, `${ctx.row}.click()`);
+    const brief = `${chat}?.querySelector('[data-companion-brief]')`;
+    // The list renders only what is near its view: the brief is looked for at the end, then from the top.
+    const briefOk = `!!${brief}?.querySelector('[data-companion-brief-item="pr"]') && ${brief}?.querySelector('[data-companion-brief-duties]')?.innerText === ${JSON.stringify(`Duties: ${dutyName}, nothing new`)} && !!${brief}?.querySelector('[data-companion-brief-header]')?.innerText.startsWith('Brief · ')`;
+    if (!(await waitInPage(win, `(${scrollExpr(chat, 'end')}, ${briefOk}) || ${atTop(chat, briefOk)}`, 8_000))) return `the brief is not in its chat with its card, header and duty line (${String(await js(win, `${brief}?.innerText.slice(0, 300) ?? 'none'`))})`;
+    await js(win, `${brief}?.scrollIntoView({ block: 'center' })`);
+    await deps.shotBoth('companion-brief');
+    const did = `${chat}?.querySelector('[data-companion-card="did"]')`;
+    if (!(await waitInPage(win, `(${scrollExpr(chat, 'end')}, !!${did} && !!${did}.querySelector('[data-companion-card-action="undo"]') && !!${did}.querySelector('[data-companion-card-action="stop"]'))`, 5_000))) return 'the did-on-its-own card with Undo and Stop doing this is not in its chat';
+    return `ok: Settings read Who it is, Where it works, What it may do, How it works for you and Duties with a sticky index; Proactive took and the header said it; Add a source suggested the made-up /smoke-notes for /smoke and its line said Works; one sentence proposed a duty In the brief with /smoke-notes and Tell me, each with why, Try it now showed its card while the duty was not live, and Save made it live; Do it on an event showed → push to dev and a hint whose Allow set the rule, and the event left a did-on-its-own card with Undo and an entry in the log; Run it now wrote the brief with its card and "Duties: ${dutyName}, nothing new"; On demand greyed out the rest`;
+  } finally {
+    rmSync(join(ctx.projectPath, '.claude'), { recursive: true, force: true });
+    await js(win, `document.querySelector('[data-close-settings]')?.click()`).catch(() => {});
   }
 }
