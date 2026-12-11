@@ -222,13 +222,12 @@ function TrayList({
       data-job-tray-height={height}
     >
       {/* The fade is a mask on the scroller, not an overlay: cards, stripes and corners fade alike into the tray's own
-          colour, in light and dark. No scrollbar: the fade and "+n more" say there is more. It is inline because the
-          global thin scrollbar rule (styles.css) is unlayered and beats a Tailwind utility. */}
+          colour, in light and dark. No scrollbar: the fade and "+n more" say there is more. */}
       <div
         ref={scrollRef}
         onScroll={measure}
-        className="h-full overflow-y-auto overscroll-contain"
-        style={{ scrollbarWidth: 'none', ...(mask ? { maskImage: mask, WebkitMaskImage: mask } : {}) }}
+        className="h-full overflow-y-auto overscroll-contain [scrollbar-width:none]"
+        style={mask ? { maskImage: mask, WebkitMaskImage: mask } : undefined}
         data-job-tray-scroll
         data-job-tray-faded={scroll.more || undefined}
       >

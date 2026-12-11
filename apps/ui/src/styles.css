@@ -757,13 +757,18 @@ html[data-quick-start-window] body {
   background: transparent;
 }
 
-/* Scrollbars in the theme's colours: a thin thumb on a transparent track (no grey system gutter). */
-* {
-  scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--sb-text) 22%, transparent) transparent;
-}
-*:hover {
-  scrollbar-color: color-mix(in srgb, var(--sb-text) 34%, transparent) transparent;
+/*
+ * Scrollbars in the theme's colours: a thin thumb on a transparent track (no grey system gutter). In the base layer,
+ * so a utility such as `[scrollbar-width:none]` (the nav rail, tab strips, the job tray) still wins.
+ */
+@layer base {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--sb-text) 22%, transparent) transparent;
+  }
+  *:hover {
+    scrollbar-color: color-mix(in srgb, var(--sb-text) 34%, transparent) transparent;
+  }
 }
 
 ::selection {
