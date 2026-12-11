@@ -919,14 +919,16 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     const openChat = async () => {
       await deps.home();
       await js(win, `${row}.click()`);
-      return waitInPage(win, `!!${card(first)} && !!${card(second)} && !!${card(third)}`, 8_000);
+      // From the top: the chat's own cards (its brief) can push the job cards above what the list renders.
+      return waitInPage(win, atTop(chat, `!!${card(first)} && !!${card(second)} && !!${card(third)}`), 8_000);
     };
     if (!(await openChat()) && !(await openChat())) return `the companion’s overview did not show three job cards (${String(await js(win, `JSON.stringify({ cards: [...(${chat}?.querySelectorAll('[data-companion-job-card]') ?? [])].map((c) => c.dataset.companionJobCard), want: [${JSON.stringify(first)}, ${JSON.stringify(second)}, ${JSON.stringify(third)}] })`))})`;
     // The cards stack under the message that started them, each in its own lane; their updates are not in the overview.
-    // A card can re-render between the wait above and this read (on a slow runner), so wait for all three lanes.
+    // A card can re-render between the wait above and this read (on a slow runner), so wait for all three lanes. From the
+    // top: the chat's own cards (its brief) can push the job cards above what the list renders.
     const lanesOf = `[${JSON.stringify(first)}, ${JSON.stringify(second)}, ${JSON.stringify(third)}].map((id) => ${chat}?.querySelector('[data-transcript] [data-companion-job-card="' + id + '"]')?.dataset.lane ?? '')`;
-    await waitInPage(win, `${lanesOf}.every(Boolean)`, 3_000);
-    const lanes = (await js(win, lanesOf)) as string[];
+    await waitInPage(win, atTop(chat, `${lanesOf}.every(Boolean)`), 3_000);
+    const lanes = (await js(win, atTop(chat, lanesOf))) as string[];
     if (new Set(lanes).size !== 3) return `the three job cards do not have three lanes (${lanes.join(', ')})`;
     if (await js(win, `!!${chat}.querySelector('[data-transcript] [data-session-update]')`)) return 'a job’s session update shows in the overview';
     // The overview keeps the companion's words now (board 16), so the start can be above what the list renders.

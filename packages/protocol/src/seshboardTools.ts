@@ -5,6 +5,7 @@ import { MAX_WORKER_TITLE, ORCHESTRATOR_INSTRUCTIONS, ORCHESTRATOR_TOOL_SPECS, O
 import { LOOK_INSTRUCTIONS, LOOK_TOOL_SPECS, LOOK_TOOLS } from './companionLook.ts';
 import { WORK_INSTRUCTIONS, WORK_ONLY_TOOLS, WORK_TOOL_SPECS, type WorkOnlyTool } from './companionWork.ts';
 import { DUTY_TOOL_SPECS } from './companionDuties.ts';
+import { CARD_TOOL_SPECS } from './companionCards.ts';
 import { COMPANION_INSTRUCTIONS, COMPANION_ONLY_TOOLS, COMPANION_TOOL_SPECS, COMPANION_TOOLS, RELAY_FLAG, RELAY_HELP } from './companions.ts';
 import { PipelineSave } from './pipelineSchema.ts';
 import { ScheduleSave } from './scheduleSchema.ts';
@@ -243,7 +244,7 @@ export function toolsFor(role: OrchestratorRole, set: SessionToolSet = 'all'): {
     // A run of its own (the brief, an event, a duty): the companion's tools and the work-only ones. Its run's hook and
     // the engine let through only what that run allows.
     const companion = toolsFor('companion', set);
-    const extra = WORK_ONLY_TOOLS.map((name) => WORK_TOOL_SPECS.find((s) => s.name === name) ?? DUTY_TOOL_SPECS.find((s) => s.name === name) ?? LOOK_TOOL_SPECS.find((s) => s.name === name)).filter((s): s is OrchestratorToolSpec => !!s);
+    const extra = WORK_ONLY_TOOLS.map((name) => WORK_TOOL_SPECS.find((s) => s.name === name) ?? DUTY_TOOL_SPECS.find((s) => s.name === name) ?? CARD_TOOL_SPECS.find((s) => s.name === name) ?? LOOK_TOOL_SPECS.find((s) => s.name === name)).filter((s): s is OrchestratorToolSpec => !!s);
     return { tools: [...COMPANION_TOOLS, ...extra.map((s) => s.name as WorkOnlyTool)], specs: [...companion.specs, ...extra], instructions: WORK_INSTRUCTIONS };
   }
   if (role === 'companion') {

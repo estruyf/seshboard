@@ -1,3 +1,5 @@
+import type { OrchestratorToolSpec } from './orchestrator.ts';
+
 /*
  * What a companion shows in its chat on its own (#424, board 22): the brief with its cards, a skipped brief's line, an
  * event's card, what it did on its own (with Undo), a draft, and a notice (a limit reached, a duty that can't run).
@@ -71,3 +73,71 @@ export const MAX_CARD_TEXT = 500;
 
 /** A card's text, kept to one paragraph and a length. */
 export const cardText = (text: unknown, max = MAX_CARD_TEXT): string => (typeof text === 'string' ? text.replace(/\s+/g, ' ').trim().slice(0, max) : '');
+
+/** The actions a brief's card may carry: a link, a session, your words to the companion (such as “Start a review session for #12”), Later. */
+export const BRIEF_ACTIONS = ['open-url', 'open-session', 'message', 'later'] as const;
+
+/** "Brief · Thu 08:30 · 22k tokens": the brief's header. */
+export function briefHeader(at: number, tokens: number | null): string {
+  const d = new Date(at);
+  const day = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()];
+  const time = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const k = tokens === null ? null : tokens >= 1000 ? `${Math.round(tokens / 1000)}k tokens` : `${tokens} tokens`;
+  return [`Brief`, `${day} ${time}`, k].filter(Boolean).join(' · ');
+}
+
+/** "Duties: Overdue tasks ✓ · Today's meetings, nothing new": the brief's last line. Null without duties. */
+export function briefDutiesLine(results: ReadonlyArray<{ name: string; result: 'found' | 'nothing' | 'failed' }>): string | null {
+  if (!results.length) return null;
+  return `Duties: ${results.map((r) => (r.result === 'found' ? `${r.name} ✓` : r.result === 'nothing' ? `${r.name}, nothing new` : `${r.name}, failed`)).join(' · ')}`;
+}
+
+/** "Brief skipped today: Do not disturb was on." for a skipped brief's dashed line. */
+export const skippedLine = (reason: string): string => `Brief skipped today: ${reason.replace(/ is on\.$/, ' was on.').replace(/ are on\.$/, ' were on.')}`;
+
+/** Which actions taken without you get a "did on its own" card: every one, from an event's Do it, a Proactive brief, or a duty with Do it. */
+export const ACTS_ON_ITS_OWN = ['event', 'brief', 'duty'] as const;
+
+/** A brief's card and a draft's card, as the run's tools add them. */
+export const CARD_TOOL_SPECS: readonly OrchestratorToolSpec[] = [
+  {
+    name: 'brief_card',
+    title: 'Add a card to the brief',
+    description: `Adds one card to today’s brief: something that needs the user today (overdue work, a pull request waiting for them, what finished overnight). At most ${BRIEF_ITEMS}. Only what is worth their time.`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        icon: { type: 'string', enum: ['overdue', 'pr', 'finished', 'duty', 'warn', 'ci', 'question', 'info'], description: 'Its icon' },
+        title: { type: 'string', maxLength: 200, description: 'What it is, in a few words' },
+        line: { type: 'string', maxLength: 500, description: 'One line: why it needs them' },
+        actions: {
+          type: 'array',
+          maxItems: 2,
+          items: { type: 'object', properties: { kind: { type: 'string', enum: [...BRIEF_ACTIONS] }, label: { type: 'string', maxLength: 40 }, arg: { type: 'string', maxLength: 2000, description: 'open-url: the link; open-session: the session id; message: the words the user would send you, such as “Start a review session for #12”' } }, required: ['kind', 'label'], additionalProperties: false },
+          description: 'One or two buttons, such as “Open in Productive”, “Start a review session”, “Later”',
+        },
+      },
+      required: ['icon', 'title', 'line'],
+      additionalProperties: false,
+    },
+    annotations: { title: 'Add a card to the brief' },
+  },
+  {
+    name: 'draft_card',
+    title: 'Show a draft',
+    description: 'After you saved a draft in a source (such as a reply in Gmail), shows it on a card: “Draft ready: …”, who it is to and its first words, with a link to open it. Never send it yourself.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', maxLength: 200, description: 'What it is, such as “reply to Acme about invoice 2026-114”' },
+        to: { type: 'string', maxLength: 200, description: 'Who it is to' },
+        excerpt: { type: 'string', maxLength: 300, description: 'Its first words' },
+        url: { type: 'string', maxLength: 2000, description: 'A link that opens the draft, when there is one' },
+        app: { type: 'string', maxLength: 40, description: 'Where it is, such as Gmail' },
+      },
+      required: ['title', 'to', 'excerpt'],
+      additionalProperties: false,
+    },
+    annotations: { title: 'Show a draft' },
+  },
+];

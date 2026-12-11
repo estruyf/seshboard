@@ -1948,7 +1948,7 @@ export const contract = {
     /** One sentence, the rest proposed (name, when, sources, outcome, with why): a short turn of the companion's. Saves nothing. */
     'companions.proposeDuty': { params: z.object({ id: z.string().min(1).max(100), sentence: z.string().min(1).max(MAX_DUTY_SENTENCE) }), result: z.object({ proposal: DutyProposalSchema, duplicate: z.object({ id: z.string(), name: z.string() }).nullable() }) },
     /** A button on one of its cards (Later, Just this once, Change it, Undo, Stop doing this, Discard…). */
-    'companions.cardAction': { params: z.object({ id: z.string().min(1).max(100), cardId: z.string().min(1).max(100), action: z.enum(CARD_ACTIONS) }), result: z.object({}) },
+    'companions.cardAction': { params: z.object({ id: z.string().min(1).max(100), cardId: z.string().min(1).max(100), action: z.enum(CARD_ACTIONS), item: z.number().int().min(0).max(50).optional() }), result: z.object({}) },
     /** Its cards in its chat (the brief, events, what it did on its own, drafts, notices), newest first. */
     'companions.cards': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ cards: z.array(CompanionCardSchema) }) },
     /** Runs its brief now (Run it now): null when it ran, else why it couldn't (paused, Do not disturb, a usage limit). */

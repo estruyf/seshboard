@@ -2,6 +2,9 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Lock } from 'lucide-react';
 import { briefDays, briefRule, briefStatusLine, doingLine, effectiveAct, RULE_TOOL_LABELS, tokenWords, WAKE_EVENT_TEXT, WAKE_EVENTS, wakeRuleNeeds, WEEK_ORDER, WORK_MODE_TEXT, WORK_MODES, type CompanionWork, type NamedCompanion, type RuleTool, type WakeEvent, type WakeSetting, type WorkLimits } from '@seshboard/protocol/client';
 import { useComputers } from '../../state/computersStore.ts';
+import { useCompanionCards } from '../../state/companionCardsStore.ts';
+import { openRow } from '../../state/useRemoteRows.ts';
+import { CardButtons } from './CompanionCardView.tsx';
 import { Select } from '../ui/Select.tsx';
 import { Switch } from '../ui/Toggle.tsx';
 import { SELECT_FIELD } from './CompanionLookFields.tsx';
@@ -130,6 +133,7 @@ export function CompanionWorkSettings({ companion }: { companion: NamedCompanion
         <WakesOnRow companion={companion} work={work} onChange={(events) => set({ ...work, events })} />
         <LimitsRow companion={companion} limits={work.limits} onChange={(limits) => set({ ...work, limits })} />
       </OffWhileOnDemand>
+      <DidLog companion={companion} />
     </div>
   );
 }
@@ -300,6 +304,47 @@ function WakesOnRow({ companion, work, onChange }: { companion: NamedCompanion; 
         <p className="text-meta text-muted" data-companion-wake-lock-line>
           Under Check in, every event is a card. Switch to Proactive to let it act.
         </p>
+      )}
+    </Row>
+  );
+}
+
+/** How many of its actions the log shows before More. */
+const LOG_ROWS = 8;
+
+/**
+ * What it did on its own (#424, board 22): every action it took without you asking, newest first, with when, what and
+ * why, and Undo, Open or View. Shown under every mode: what it did stays readable after you switch to On demand.
+ */
+function DidLog({ companion }: { companion: NamedCompanion }) {
+  const cards = useCompanionCards(companion.id).filter((c) => c.kind === 'did');
+  const [all, setAll] = useState(false);
+  if (!cards.length) return null;
+  return (
+    <Row label={`What ${companion.name} did on its own`} hook="did-log">
+      <ul role="list" className="flex flex-col gap-1" data-companion-did-log={cards.length}>
+        {(all ? cards : cards.slice(0, LOG_ROWS)).map((card) => (
+          <li key={card.id} className="flex flex-col gap-1 rounded-lg px-1.5 py-1.5 hover:bg-border/45" data-companion-did-entry={card.state}>
+            <span className="flex items-baseline gap-2">
+              <span className="shrink-0 text-meta text-faint tabular-nums">{new Date(card.at).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })}</span>
+              <span className={`min-w-0 flex-1 text-ui ${card.state === 'undone' ? 'text-muted line-through' : 'text-text'}`}>{card.title}</span>
+            </span>
+            <span className="text-meta text-muted">{card.line}</span>
+            <span className="flex flex-wrap items-center gap-1.5">
+              {card.state === 'open' && <CardButtons companion={companion} card={card} actions={card.actions.filter((a) => a.kind === 'undo' || a.kind === 'open-session')} />}
+              {companion.sessionId && (
+                <Button variant="quiet" size="sm" onClick={() => openRow(companion.sessionId!)} data-companion-did-view>
+                  View
+                </Button>
+              )}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {cards.length > LOG_ROWS && (
+        <Button variant="quiet" size="sm" onClick={() => setAll(!all)} className="self-start">
+          {all ? 'Fewer' : `${cards.length - LOG_ROWS} more`}
+        </Button>
       )}
     </Row>
   );

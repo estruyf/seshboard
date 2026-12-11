@@ -391,3 +391,21 @@ export const WORK_TOOL_SPECS: readonly OrchestratorToolSpec[] = [
     annotations: { title: 'Report what you did' },
   },
 ];
+
+/**
+ * The brief's prompt (#424, board 22): read what needs the user today, add a card for each with brief_card, do the
+ * duties that run in the brief (each ends with duty_result), and finish with one short opening line. Under Check in it
+ * only tells and asks; under Proactive it may act within its rules, reporting each action.
+ */
+export function briefPrompt(c: { name: string; mode: WorkMode; projects: readonly string[]; never: readonly string[]; recent: readonly string[]; duties: ReadonlyArray<{ id: string; name: string; sentence: string; outcome: string; sources: ReadonlyArray<{ name: string; level: string; notes: string }> }>; sources: ReadonlyArray<{ name: string; notes: string }> }): string {
+  return [
+    `Brief (from Seshboard, not from the user): ${c.name}, write the user’s brief for today. They are not here yet.`,
+    `Projects: ${c.projects.join(', ') || 'none'}.`,
+    c.sources.length ? `Your sources, with the user’s notes:\n${c.sources.map((s) => `- ${s.name}${s.notes.trim() ? `: ${s.notes.trim()}` : ''}`).join('\n')}` : '',
+    'Read what you need (project_state, find_sessions, read_session, list_triggers, your sources). Then add a card with brief_card for each thing that needs the user today: overdue work, pull requests waiting for them, what finished overnight. Only what is worth their time; none is fine.',
+    c.duties.length ? `Your duties for this brief (do each, then call duty_result with its duty id; nothing new is fine):\n${c.duties.map((d) => `- ${d.id} “${d.name}”: ${d.sentence} (outcome: ${d.outcome}; sources: ${d.sources.map((s) => `${s.name} (${s.level})${s.notes.trim() ? ` [${s.notes.trim()}]` : ''}`).join(', ') || 'none'})`).join('\n')}` : '',
+    c.mode === 'proactive' ? 'You work Proactive: you may act on what you find, within your rules and each source’s level. Call report_action right after each thing you do. Anything to other people is always a draft (draft_card).' : 'You work Check in: never start, change or send anything. Tell and ask.',
+    c.never.length ? `The user said Never for these; do not bring them up again:\n${c.never.map((t) => `- ${t}`).join('\n')}` : '',
+    'Finish with one short opening line for the user, such as “Morning. Two things need you, one finished overnight.” Nothing else.',
+  ].filter(Boolean).join('\n\n');
+}

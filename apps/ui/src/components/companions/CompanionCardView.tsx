@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { AlertTriangle, BellRing, CheckCircle2, ChevronDown, ChevronRight, CircleHelp, Clock, FileText, GitPullRequest, Hammer, Info, ListChecks, Rocket } from 'lucide-react';
+import { AlertTriangle, BellRing, CheckCircle2, ChevronDown, ChevronRight, CircleHelp, Clock, FileText, GitPullRequest, Hammer, Info, ListChecks, Moon, Rocket } from 'lucide-react';
 import type { CardAction, CardIcon, CompanionCard, DutyProposal, NamedCompanion } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { openRow } from '../../state/useRemoteRows.ts';
@@ -27,7 +27,7 @@ const timeOf = (at: number) => {
  * A card's buttons, wired: links open, Open thread opens the job, Review opens the proposed duty to save, and the rest
  * go to the engine (`companions.cardAction`). The first is the main one, unless the card is done.
  */
-export function CardButtons({ companion, card, actions, onReview }: { companion: NamedCompanion; card: CompanionCard; actions: readonly CardAction[]; onReview?(action: CardAction): void }) {
+export function CardButtons({ companion, card, actions, onReview, item }: { companion: NamedCompanion; card: CompanionCard; actions: readonly CardAction[]; onReview?(action: CardAction): void; item?: number }) {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const [busy, setBusy] = useState<string | null>(null);
@@ -37,7 +37,7 @@ export function CardButtons({ companion, card, actions, onReview }: { companion:
     if (!client || busy) return;
     setBusy(action.kind);
     try {
-      await client.call('companions.cardAction', { id: companion.id, cardId: card.id, action: action.kind });
+      await client.call('companions.cardAction', { id: companion.id, cardId: card.id, action: action.kind, ...(item !== undefined ? { item } : {}) });
     } catch (e) {
       toast(`Could not do that: ${(e as Error).message}`);
     } finally {
@@ -53,7 +53,7 @@ export function CardButtons({ companion, card, actions, onReview }: { companion:
             {action.label}
           </a>
         ) : (
-          <Button key={`${action.kind}${i}`} size="sm" variant={i === 0 && card.state === 'open' && action.kind !== 'later' ? 'primary' : 'secondary'} disabled={busy !== null || card.state !== 'open'} aria-busy={busy === action.kind || undefined} onClick={() => void press(action)} data-companion-card-action={action.kind}>
+          <Button key={`${action.kind}${i}`} size="sm" variant={i === 0 && card.state === 'open' && action.kind !== 'later' && item === undefined ? 'primary' : 'secondary'} disabled={busy !== null || (card.state !== 'open' && card.kind !== 'brief')} aria-busy={busy === action.kind || undefined} onClick={() => void press(action)} data-companion-card-action={action.kind}>
             {action.label}
           </Button>
         ),
@@ -134,7 +134,17 @@ export function CompanionCardView({ companion, card }: { companion: NamedCompani
       {card.footer && <p className="mt-1 text-meta text-muted" data-companion-card-footer>{card.footer}</p>}
     </>
   );
-  if (card.state !== 'open' && card.kind !== 'brief' && card.kind !== 'skipped') {
+  if (card.kind === 'brief') return <BriefMessage companion={companion} card={card} />;
+  if (card.kind === 'skipped') {
+    return (
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-dashed border-edge px-3 py-2 text-ui text-muted" data-companion-card="skipped" data-companion-card-id={card.id} data-companion-card-state={card.state}>
+        <Moon size={14} aria-hidden className="shrink-0" />
+        <span className="min-w-0 flex-1">{card.title}</span>
+        {card.state === 'open' && <CardButtons companion={companion} card={card} actions={card.actions} />}
+      </div>
+    );
+  }
+  if (card.state !== 'open') {
     const word = card.state === 'undone' ? 'Undone' : card.state === 'discarded' ? 'Discarded' : card.kind === 'proposal' || card.kind === 'change' ? 'Answered' : 'Done';
     return (
       <Folded companion={companion} card={card} word={word}>
@@ -175,5 +185,45 @@ export function CompanionCardView({ companion, card }: { companion: NamedCompani
         </div>
       )}
     </Frame>
+  );
+}
+
+/**
+ * The brief (board 22): one message from the companion. Its header ("Brief · Thu 08:30 · 22k tokens"), a short opening
+ * line, its cards (each with an icon, a title, a line and one or two buttons), and how each duty went.
+ */
+function BriefMessage({ companion, card }: { companion: NamedCompanion; card: CompanionCard }) {
+  return (
+    <section aria-label={`${companion.name}’s brief`} className="flex min-w-0 flex-col gap-2" data-companion-card="brief" data-companion-card-id={card.id} data-companion-brief>
+      <p className="text-meta text-faint" data-companion-brief-header>
+        {card.title}
+      </p>
+      <p className="text-body text-text [overflow-wrap:anywhere]" data-companion-brief-opening>
+        {card.line}
+      </p>
+      {card.items.length > 0 && (
+        <ul role="list" className="flex flex-col gap-1.5">
+          {card.items.map((item, i) => (
+            <li key={`${item.title}${i}`} className="flex items-start gap-2.5 rounded-xl bg-text/5 px-3 py-2" data-companion-brief-item={item.icon}>
+              <CardIconView icon={item.icon} className="mt-0.5" />
+              <div className="min-w-0 flex-1">
+                <p className="text-ui font-semibold text-text [overflow-wrap:anywhere]">{item.title}</p>
+                {item.line && <p className="text-ui text-muted [overflow-wrap:anywhere]">{item.line}</p>}
+                {item.actions.length > 0 && (
+                  <div className="mt-1.5">
+                    <CardButtons companion={companion} card={card} actions={item.actions} item={i} />
+                  </div>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      {card.footer && (
+        <p className="text-meta text-muted" data-companion-brief-duties>
+          {card.footer}
+        </p>
+      )}
+    </section>
   );
 }

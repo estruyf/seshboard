@@ -90,6 +90,16 @@ import {
   type WakeEvent,
   type WakeFire,
   cardText,
+  briefDutiesLine,
+  briefHeader,
+  briefPrompt,
+  BRIEF_ACTIONS,
+  BRIEF_ITEMS,
+  dayStart as startOfLocalDay,
+  inTodaysBrief,
+  skippedLine,
+  TOKENS_REASON,
+  isCardIcon,
   effectiveAct,
   WAKE_EVENT_TEXT,
   WAKE_EVENTS,
@@ -291,7 +301,7 @@ export interface CompanionsDeps {
    * Runs one turn of its own (the brief, an event, a duty): a read-only fork of its chat with the `work` role's server,
    * whose hook lets through reading and only `allowed`. Its tokens, or why it failed.
    */
-  runWork?(companion: StoredCompanion, sessionId: string, prompt: string, allowed: readonly string[]): Promise<{ tokens: number | null; error: string | null }>;
+  runWork?(companion: StoredCompanion, sessionId: string, prompt: string, allowed: readonly string[]): Promise<{ tokens: number | null; error: string | null; answer?: string | null }>;
   /**
    * What its sources are made of (#424, section 3): the skills installed for its profile and projects, the MCP servers
    * and connectors Claude Code reports for it (`refresh` asks again), and `gh auth status`. A key goes where its skill
@@ -345,6 +355,11 @@ interface WorkContext {
   cards: CompanionCard[];
   /** A duty run's duty_result. */
   result?: { found: boolean; summary: string; title: string; line: string; failed: string };
+  /** The brief's cards (brief_card), and its duties' results by duty id. */
+  items?: CompanionCard['items'];
+  /** The brief's duties. */
+  duties?: Array<{ id: string; name: string }>;
+  dutyResults?: Map<string, { found: boolean; summary: string; title: string; line: string; failed: string }>;
 }
 
 const EVENT_ICON: Record<WakeEvent, CompanionCard['icon']> = { 'follow-up': 'overdue', 'ci-twice': 'ci', 'new-prs': 'pr', 'beta-commits': 'beta', 'automation-failed': 'warn', 'question-unanswered': 'question' };
@@ -949,6 +964,8 @@ export class Companions {
     try {
       if (work && tool === 'report_action') return this.reportAction(companion, work, args);
       if (work && tool === 'duty_result') return this.dutyResult(work, args);
+      if (work && tool === 'brief_card') return this.briefCard(work, args);
+      if (work && tool === 'draft_card') return this.draftCard(companion, work, args);
       switch (tool) {
         case 'suggest':
           return this.suggest(companion, args);
@@ -1210,6 +1227,10 @@ export class Companions {
     if (!companion) return 'No such companion.';
     const held = this.lookHoldOf(companion);
     if (held) return held;
+    if (this.deps.runWork && companion.sessionId) {
+      await this.runBrief(companion);
+      return null;
+    }
     if (!this.deps.runLook) return 'Seshboard can’t run a brief here.';
     const all = this.deps.store.suggestionsOf(id);
     const prompt = lookPrompt({ name: companion.name, projects: this.projectsOf(companion).map((p) => p.name), never: all.filter((s) => s.state === 'never').map((s) => s.text), recent: all.filter((s) => s.state === 'new').map((s) => s.text) });
@@ -1245,6 +1266,9 @@ export class Companions {
           if (companion.lookSkipAt === step.due && companion.lookSkipReason === step.reason) continue;
           this.deps.store.lookSkipped(companion.id, step.due, step.reason);
           this.deps.log('info', `Companion ${companion.name}: the brief due at ${new Date(step.due).toISOString()} ${step.kind === 'skip' ? 'was skipped' : 'waits'}: ${step.reason}`);
+          // A skipped brief is a dashed line in its chat, with Run it now; at the token limit, one card a day says so.
+          if (step.reason === TOKENS_REASON) this.limitCard(companion, now);
+          else if (step.kind === 'skip') this.addCard(companion, { kind: 'skipped', icon: 'info', title: skippedLine(step.reason), line: '', actions: [{ kind: 'run-brief', label: 'Run it now' }], ref: `brief-skip:${step.due}` });
           this.deps.changed();
         }
       } catch (error) {
@@ -1564,6 +1588,13 @@ export class Companions {
   private dutyResult(work: WorkContext, args: Record<string, unknown>): OrchestratorToolResult {
     if (work.kind !== 'duty' && work.kind !== 'try' && work.kind !== 'brief') return fail('duty_result is only for a duty run.');
     const result = { found: args.found === true, summary: cardText(args.summary, 120), title: cardText(args.title, 200), line: cardText(args.line, 500), failed: cardText(args.failed, 300) };
+    if (work.kind === 'brief') {
+      const wanted = typeof args.duty === 'string' ? args.duty.trim().toLowerCase() : '';
+      const duty = work.duties?.find((d) => d.id === wanted || d.name.toLowerCase() === wanted);
+      if (!duty) return fail(`duty_result in the brief needs duty: one of ${work.duties?.map((d) => d.id).join(', ') || 'none'}.`);
+      (work.dutyResults ??= new Map()).set(duty.id, result);
+      return { text: 'Kept for the brief.' };
+    }
     work.result = result;
     return { text: result.found ? 'Kept. The user gets your card.' : 'Kept. Nothing new: the user gets no message.' };
   }
@@ -1578,6 +1609,7 @@ export class Companions {
       const due = nextDutyRun(duty, duty.createdAt);
       if (due === null || due > now) continue;
       const held = this.workHoldOf(companion, 'duty', now);
+      if (held === TOKENS_REASON) this.limitCard(companion, now);
       if (held) {
         if (duty.when.kind === 'at' && duty.skip?.at !== due) {
           this.deps.store.putDuty(companion.id, { ...duty, skip: { at: due, reason: held } }, duty.createdAt);
@@ -1673,10 +1705,20 @@ export class Companions {
    * words; Change it and Update it change the duty; Turn the duty off does. Review, Save a new one and the link buttons
    * are the window's own; Review marks the card done once the duty is saved.
    */
-  async cardAction(id: string, cardId: string, action: CardActionKind): Promise<void> {
+  async cardAction(id: string, cardId: string, action: CardActionKind, item?: number): Promise<void> {
     const companion = this.deps.store.get(id);
     const card = this.deps.store.card(cardId);
     if (!companion || !card || card.companionId !== id) throw new Error('That card is gone.');
+    // A button on one of the brief's cards: Later takes that card out; a message goes to it as your words.
+    if (item !== undefined) {
+      const entry = card.items[item];
+      const button = entry?.actions.find((a) => a.kind === action);
+      if (!entry || !button) throw new Error('That card has no such button.');
+      if (action === 'later') this.deps.store.updateCard(cardId, card.state, { items: card.items.filter((_, i) => i !== item) });
+      else if (action === 'message' && button.arg) await this.messageFromUser(id, button.arg, null);
+      this.cardsChanged(id);
+      return;
+    }
     const button = card.actions.find((a) => a.kind === action);
     if (!button && action !== 'review' && action !== 'later') throw new Error('That card has no such button.');
     const done = (state: CompanionCard['state'] = 'done', patch: Partial<Pick<CompanionCard, 'title' | 'line' | 'actions'>> = {}) => {
@@ -1705,6 +1747,27 @@ export class Companions {
       case 'duty-off':
         if (button?.arg) this.setDutyOn(id, button.arg, false);
         return done();
+      case 'undo':
+        done('undone');
+        await this.messageFromUser(id, `Undo what you did on your own: ${card.title}. ${button!.arg ?? ''}`.trim(), null);
+        return;
+      case 'why':
+        await this.messageFromUser(id, `Why did you do this on your own: ${card.title}?`, null);
+        return;
+      case 'stop':
+        this.stopDoing(companion, card.ref);
+        this.deps.store.updateCard(cardId, card.state, { actions: card.actions.filter((a) => a.kind !== 'stop'), line: `${card.line} It tells you next time.` });
+        this.cardsChanged(id);
+        return;
+      case 'discard':
+        return done('discarded');
+      case 'run-brief':
+        done();
+        await this.lookNow(id);
+        return;
+      case 'message':
+        if (button?.arg) await this.messageFromUser(id, button.arg, null);
+        return;
       default:
         return done();
     }
@@ -1739,12 +1802,12 @@ export class Companions {
    * Runs one turn of its own with only `allowed` (its sources' tools and what the run needs): the brief, an event's Do
    * it, a duty or a try. Kept in its runs, so the day's wake-ups and tokens count it.
    */
-  async runOwn(companion: StoredCompanion, ctx: Omit<WorkContext, 'reported' | 'cards'>, prompt: string): Promise<{ tokens: number | null; error: string | null; cards: CompanionCard[]; reported: number; result: WorkContext['result'] | null }> {
-    if (!this.deps.runWork || !companion.sessionId) return { tokens: null, error: 'Seshboard can’t run it here.', cards: [], reported: 0, result: null };
+  async runOwn(companion: StoredCompanion, ctx: Omit<WorkContext, 'reported' | 'cards'>, prompt: string): Promise<{ tokens: number | null; error: string | null; answer: string | null; cards: CompanionCard[]; reported: number; result: WorkContext['result'] | null; context: WorkContext }> {
+    if (!this.deps.runWork || !companion.sessionId) return { tokens: null, error: 'Seshboard can’t run it here.', answer: null, cards: [], reported: 0, result: null, context: { ...ctx, reported: 0, cards: [] } };
     const context: WorkContext = { ...ctx, reported: 0, cards: [] };
     this.working.set(companion.id, context);
     this.deps.changed();
-    let result: { tokens: number | null; error: string | null };
+    let result: { tokens: number | null; error: string | null; answer?: string | null };
     try {
       result = await this.deps.runWork(companion, companion.sessionId, prompt, [...ctx.allowed]);
     } catch (error) {
@@ -1755,12 +1818,124 @@ export class Companions {
     if (ctx.kind !== 'brief' && this.deps.store.get(companion.id)) this.deps.store.ran(companion.id, { kind: ctx.kind, ref: ctx.ref, tokens: result.tokens, error: result.error, cards: context.cards.length });
     this.deps.log(result.error ? 'warn' : 'info', `Companion ${companion.name}: its ${ctx.kind} run ${result.error ? `failed: ${result.error}` : `took ${result.tokens ?? 'unknown'} tokens`}`);
     this.deps.changed();
-    return { ...result, cards: context.cards, reported: context.reported, result: context.result ?? null };
+    return { tokens: result.tokens, error: result.error, answer: result.answer ?? null, cards: context.cards, reported: context.reported, result: context.result ?? null, context };
   }
 
   /** Whether a run of its own is on now. */
   isWorking(id: string): boolean {
     return this.working.has(id) || this.looking.has(id);
+  }
+
+  /**
+   * The brief (#424, board 22): one run of its own that reads what needs you today, adds a card for each (brief_card),
+   * does the duties that run in today's brief (each with duty_result), and ends with an opening line. It becomes one
+   * message in its chat: the header, the line, the cards, and how each duty went. Under Check in it only reads and
+   * tells; under Proactive it may act within its rules, each action a "did on its own" card.
+   */
+  private async runBrief(companion: StoredCompanion): Promise<void> {
+    const id = companion.id;
+    const at = this.deps.store.clock();
+    const proactive = companion.work.mode === 'proactive';
+    const duties = this.deps.store.dutiesOf(id).filter((d) => d.on && !d.paused && inTodaysBrief(d.when, at));
+    // Its duties' sources first: one that doesn't work pauses its duty, with one card.
+    for (const sourceId of new Set(duties.flatMap((d) => d.sources))) await this.testSource(id, sourceId, false).catch(() => null);
+    const sources = this.deps.store.sourcesOf(id);
+    const working = sources.filter((s) => s.on && !(s.status && needsAttention(s.status)));
+    const live = this.deps.store.dutiesOf(id).filter((d) => duties.some((x) => x.id === d.id) && !d.paused);
+    const allowed = new Set<string>([...sourceTools(working, proactive ? 'act' : 'read', (s) => working.find((w) => w.id === s.id)?.serverTools ?? []), 'brief_card', 'suggest', 'project_state', 'list_sessions', 'find_sessions', 'read_session', 'list_triggers', 'list_actions', 'list_pipelines', 'get_run']);
+    // Under Check in a duty may read and draft, never act.
+    for (const duty of live) this.dutyTools(id, proactive ? duty : { ...duty, outcome: duty.outcome === 'act' ? 'draft' : duty.outcome }, false).forEach((t) => allowed.add(t));
+    if (!proactive) allowed.delete('report_action');
+    const all = this.deps.store.suggestionsOf(id);
+    const prompt = briefPrompt({
+      name: companion.name,
+      mode: companion.work.mode,
+      projects: this.projectsOf(companion).map((p) => p.name),
+      never: all.filter((s) => s.state === 'never').map((s) => s.text),
+      recent: all.filter((s) => s.state === 'new').map((s) => s.text),
+      duties: live.map((d) => ({ id: d.id, name: d.name, sentence: d.sentence, outcome: !proactive && d.outcome === 'act' ? 'draft' : d.outcome, sources: sources.filter((s) => d.sources.includes(s.id)).map((s) => ({ name: sourceName(s), level: s.level, notes: s.notes })) })),
+      sources: working.map((s) => ({ name: sourceName(s), notes: s.notes })),
+    });
+    this.looking.set(id, 0);
+    const ran = await this.runOwn(companion, { kind: 'brief', ref: null, source: 'brief', because: 'It works Proactive.', allowed, items: [], duties: live.map((d) => ({ id: d.id, name: d.name })) }, prompt);
+    const made = this.looking.get(id) ?? 0;
+    this.looking.delete(id);
+    if (!this.deps.store.get(id)) return;
+    // Each duty in the brief gets its run; something it found is a card in the brief.
+    const items = [...(ran.context.items ?? [])];
+    const results: Array<{ name: string; result: 'found' | 'nothing' | 'failed' }> = [];
+    for (const duty of live) {
+      const r = ran.context.dutyResults?.get(duty.id);
+      const result = !r ? 'failed' : r.failed ? 'failed' : r.found ? 'found' : 'nothing';
+      results.push({ name: duty.name, result });
+      if (r?.found) items.push({ icon: 'duty', title: r.title || duty.name, line: r.line || r.summary, actions: [{ kind: 'later', label: 'Later' }] });
+      const fresh = this.deps.store.dutiesOf(id).find((d) => d.id === duty.id);
+      if (fresh) this.deps.store.putDuty(id, { ...fresh, runs: withRun(fresh.runs, { at, kind: 'run', result, summary: r?.failed || r?.summary || (r ? '' : 'It ended without a result.'), tokens: null, ...(r ? (r.failed ? { error: r.failed } : {}) : { error: 'It ended without a result.' }) }) }, fresh.createdAt);
+    }
+    this.deps.store.looked(id, { tokens: ran.tokens, suggestions: made, error: ran.error, cards: items.length });
+    // On demand has no brief: a look you start from its Activity leaves its suggestions there, and no message.
+    if (this.deps.store.get(id)?.work.mode === 'on-demand') {
+      // Nothing for the chat.
+    } else if (ran.error) {
+      this.addCard(companion, { kind: 'notice', icon: 'warn', title: 'The brief failed.', line: ran.error, actions: [{ kind: 'run-brief', label: 'Run it now' }], ref: `brief:${at}` });
+    } else {
+      const opening = (ran.answer ?? '').split('\n').map((l) => l.trim()).find(Boolean) ?? (items.length ? `${items.length === 1 ? 'One thing needs' : `${items.length} things need`} you today.` : 'Nothing needs you today.');
+      this.addCard(companion, { kind: 'brief', icon: 'info', title: briefHeader(at, ran.tokens), line: cardText(opening, 300), items: items.slice(0, BRIEF_ITEMS + live.length), footer: briefDutiesLine(results), actions: [], ref: `brief:${at}`, tokens: ran.tokens });
+    }
+    this.deps.log(ran.error ? 'warn' : 'info', `Companion ${companion.name}: the brief ${ran.error ? `failed: ${ran.error}` : `has ${items.length} cards, with ${ran.tokens ?? 'unknown'} tokens`}`);
+    this.deps.changed();
+  }
+
+  /** brief_card: one of the brief's cards. */
+  private briefCard(work: WorkContext, args: Record<string, unknown>): OrchestratorToolResult {
+    if (work.kind !== 'brief') return fail('brief_card is only for the brief.');
+    const items = (work.items ??= []);
+    if (items.length >= BRIEF_ITEMS) return fail(`That is ${BRIEF_ITEMS} cards, the most for one brief. Finish now.`);
+    const title = cardText(args.title, 200);
+    if (!title) return fail('brief_card needs a title.');
+    const actions = (Array.isArray(args.actions) ? args.actions : []).slice(0, 2).flatMap((a): CardAction[] => {
+      const action = a as { kind?: unknown; label?: unknown; arg?: unknown };
+      if (!(BRIEF_ACTIONS as readonly unknown[]).includes(action.kind) || typeof action.label !== 'string') return [];
+      // A link opens only http(s).
+      if (action.kind === 'open-url' && !(typeof action.arg === 'string' && /^https?:\/\//.test(action.arg))) return [];
+      return [{ kind: action.kind as CardAction['kind'], label: cardText(action.label, 40), ...(typeof action.arg === 'string' ? { arg: action.arg.slice(0, 2000) } : {}) }];
+    });
+    items.push({ icon: isCardIcon(args.icon) ? args.icon : 'info', title, line: cardText(args.line, 500), actions });
+    return { text: 'Added to the brief.' };
+  }
+
+  /** draft_card: a draft it saved in a source, on a card with Open and Discard. Never sent. */
+  private draftCard(companion: StoredCompanion, work: WorkContext, args: Record<string, unknown>): OrchestratorToolResult {
+    const title = cardText(args.title, 200);
+    const to = cardText(args.to, 200);
+    if (!title || !to) return fail('draft_card needs a title and who it is to.');
+    const url = typeof args.url === 'string' && /^https?:\/\//.test(args.url) ? args.url : null;
+    const app = cardText(args.app, 40);
+    const card = this.addCard(companion, { kind: 'draft', icon: 'draft', title: `Draft ready: ${title}`, line: `To ${to}: “${cardText(args.excerpt, 300)}…”`, actions: [...(url ? [{ kind: 'open-url' as const, label: app ? `Open draft in ${app}` : 'Open draft', arg: url }] : []), { kind: 'discard', label: 'Discard' }], ref: work.source });
+    work.cards.push(card);
+    return { text: 'The draft is on a card in your chat. It is not sent.' };
+  }
+
+  /** Stop doing this: the event or duty that let it act goes to Tell me. */
+  stopDoing(companion: StoredCompanion, ref: string | null): void {
+    if (ref?.startsWith('event:')) {
+      const event = ref.slice('event:'.length) as WakeEvent;
+      if (!WAKE_EVENTS.includes(event)) return;
+      this.deps.store.setWork(companion.id, { ...companion.work, events: { ...companion.work.events, [event]: { ...companion.work.events[event], act: 'tell' } } });
+    } else if (ref?.startsWith('duty:')) {
+      const duty = this.deps.store.dutiesOf(companion.id).find((d) => d.id === ref.slice('duty:'.length));
+      if (duty) this.deps.store.putDuty(companion.id, { ...duty, outcome: 'tell' }, duty.createdAt);
+    } else if (ref === 'brief') {
+      this.deps.store.setWork(companion.id, { ...companion.work, mode: 'check-in' });
+    }
+    this.deps.changed();
+  }
+
+  /** The once-a-day card at the token limit: it waits for tomorrow, and says so once. */
+  private limitCard(companion: StoredCompanion, now: number): void {
+    const ref = `limit:${startOfLocalDay(now)}`;
+    if (this.deps.store.cardsOf(companion.id, 50).some((c) => c.ref === ref)) return;
+    this.addCard(companion, { kind: 'notice', icon: 'warn', title: 'Its token limit for today is used up.', line: `It waits for tomorrow. Raise the limit under How it works for you to let ${companion.name} go on today.`, actions: [], ref });
   }
 
   /** report_action: a "did on its own" card, naming the event or duty that let it act. */

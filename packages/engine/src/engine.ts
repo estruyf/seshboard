@@ -2122,7 +2122,20 @@ export function createEngine(options: EngineOptions): Engine {
       // The smoke test never sends a prompt to an agent: a stand-in reports one action when the run allows it.
       if (options.stubQueueStarts) {
         appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'work', sessionId, prompt, allowed })}\n`);
-        if (allowed.includes('report_action')) await companions.run(companion.id, sessionId, 'report_action', { title: 'I asked the job to push its work to dev', why: 'It waited in To follow up.', undo: 'Ask the job to revert the push', undo_label: 'Undo push' }, 'work');
+        const call = (tool: string, args: Record<string, unknown>) => companions.run(companion.id, sessionId, tool, args, 'work');
+        if (prompt.startsWith('Brief (')) {
+          // A stand-in brief: two suggestions (as the look left), one card, and each duty in it with nothing new.
+          const project = companions.projectsOf(companion)[0]?.name;
+          for (const text of ['Fix the flaky smoke test before the next release.', 'Clean up the merged worktrees.']) await call('suggest', { text, ...(project ? { project } : {}) });
+          await call('brief_card', { icon: 'pr', title: 'A pull request waits for you', line: '#12 Add dark mode needs your review.', actions: [{ kind: 'message', label: 'Start a review session', arg: 'Start a review session for #12' }, { kind: 'later', label: 'Later' }] });
+          for (const m of prompt.matchAll(/^- (\S+) “/gm)) await call('duty_result', { duty: m[1], found: false, summary: 'nothing new' });
+          return { tokens: 1_234, error: null, answer: 'Morning. One thing needs you.' };
+        }
+        if (prompt.startsWith('Duty run (') || prompt.startsWith('Try run (')) {
+          await call('duty_result', { found: true, summary: '1 overdue', title: 'One task is overdue', line: 'Write the release notes, due yesterday.' });
+          return { tokens: 900, error: null };
+        }
+        if (allowed.includes('report_action')) await call('report_action', { title: 'I asked the job to push its work to dev', why: 'It waited in To follow up.', undo: 'Ask the job to revert the push', undo_label: 'Undo push' });
         return { tokens: 2_345, error: null };
       }
       if (!orchestratorBase) return { tokens: 0, error: 'Its tools are not ready yet.' };
@@ -2133,7 +2146,7 @@ export function createEngine(options: EngineOptions): Engine {
       askStore.recordUsage(scopeOf(provider?.home ?? profiles.runtime(profileId).configDir), sessionId, `work-${randomUUID()}`, Date.now(), result.usage);
       broadcast('usage.tokens', { profileIds: [profileId], scan: null });
       const tokens = result.usage.reduce((sum, u) => sum + u.tokens.input + u.tokens.output + u.tokens.cacheRead + u.tokens.cacheWrite, 0);
-      return { tokens: result.usageUnknown ? null : tokens, error: result.error ?? null };
+      return { tokens: result.usageUnknown ? null : tokens, error: result.error ?? null, answer: result.answer ?? null };
     },
     // What the events read (Wakes on): each only while its event is on, and gh's answers only every few minutes.
     wakeSignals: {
@@ -6285,9 +6298,9 @@ export function createEngine(options: EngineOptions): Engine {
         throw new RpcError('INVALID', (error as Error).message);
       }
     },
-    'companions.cardAction': async ({ id, cardId, action }) => {
+    'companions.cardAction': async ({ id, cardId, action, item }) => {
       try {
-        await companions.cardAction(id, cardId, action);
+        await companions.cardAction(id, cardId, action, item);
       } catch (error) {
         throw new RpcError('INVALID', (error as Error).message);
       }

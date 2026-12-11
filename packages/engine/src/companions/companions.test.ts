@@ -1707,7 +1707,9 @@ describe('Companions: duties', () => {
     expect(companions.infos()[0]!.duties).toEqual([]);
     expect(companions.cards(id)).toEqual([]);
     companions.tick(Date.now() + 10 * H);
-    expect(allowed).toHaveLength(1);
+    await new Promise((r) => setTimeout(r, 10));
+    // Only the brief may have run since (its tools have suggest); no run of the draft.
+    expect(allowed.filter((tools) => !tools.includes('suggest'))).toHaveLength(1);
     const dutyId = companions.saveDuty(id, draft, [tried]);
     const [saved] = companions.infos()[0]!.duties;
     expect(saved).toMatchObject({ id: dutyId, on: true, runs: [{ kind: 'try' }], status: 'Not run yet' });
@@ -1860,5 +1862,127 @@ describe('Companions: proposing and changing duties', () => {
     await companions.cardAction(id, card!.id, 'change');
     expect(companions.infos()[0]!.duties[0]!.when).toEqual({ kind: 'brief', days: [1] });
     expect(await companions.run(id, 'own-1', 'update_duty', { duty: 'Nope' })).toMatchObject({ error: true });
+  });
+});
+
+describe('Companions: the brief and what it did on its own', () => {
+  const sourcesDeps = { skills: () => [], mcp: async () => [], gh: async () => ({ code: 0, stdout: '', stderr: '' }) };
+  const workOf = (mode: 'check-in' | 'proactive') => {
+    const w = defaultWork(mode);
+    return { ...w, limits: { ...w.limits, quiet: null } } as CompanionWork;
+  };
+  /** A brief run that adds a card, answers each duty, maybe acts, and opens with a line. */
+  const briefRun = (ref: { current: Companions | null }, allowedSeen: string[][], act = false) => async (companion: { id: string }, sessionId: string, prompt: string, allowed: readonly string[]) => {
+    allowedSeen.push([...allowed]);
+    const call = (tool: string, args: Record<string, unknown>) => ref.current!.run(companion.id, sessionId, tool, args, 'work');
+    await call('brief_card', { icon: 'pr', title: 'A pull request waits for you', line: '#12 needs your review.', actions: [{ kind: 'message', label: 'Start a review session', arg: 'Start a review session for #12' }, { kind: 'open-url', label: 'Open', arg: 'javascript:alert(1)' }] });
+    for (const m of prompt.matchAll(/^- (\S+) “/gm)) await call('duty_result', { duty: m[1], found: m[1]!.length > 0, summary: '2 overdue', title: 'Two tasks are overdue', line: 'Both in Productive.' });
+    if (act) expect((await call('report_action', { title: 'I started a review of #12', why: 'It waited for you.' })).error).toBeFalsy();
+    else expect(await call('report_action', { title: 'x', why: 'y' })).toMatchObject({ error: true });
+    return { tokens: 22_000, error: null, answer: 'Morning. Two things need you, one finished overnight.' };
+  };
+
+  it('writes one message with its cards, and how each duty in it went', async () => {
+    const ref: { current: Companions | null } = { current: null };
+    const seen: string[][] = [];
+    const { companions } = setup({ sources: sourcesDeps, runWork: briefRun(ref, seen) });
+    ref.current = companions;
+    const { id } = await companions.create(DRAFT);
+    companions.setWork(id, workOf('check-in'));
+    const sourceId = await companions.addSource(id, { kind: 'builtin', ref: 'web', level: 'read' });
+    companions.saveDuty(id, { name: 'Overdue tasks', sentence: 'check my tasks every morning', when: { kind: 'brief' }, sources: [sourceId], outcome: 'tell' });
+    expect(await companions.lookNow(id)).toBeNull();
+    const [brief] = companions.cards(id);
+    expect(brief).toMatchObject({ kind: 'brief', line: 'Morning. Two things need you, one finished overnight.', footer: 'Duties: Overdue tasks ✓', tokens: 22_000 });
+    expect(brief!.title).toMatch(/^Brief · \w{3} \d\d:\d\d · 22k tokens$/);
+    expect(brief!.items.map((i) => i.title)).toEqual(['A pull request waits for you', 'Two tasks are overdue']);
+    // A link that isn't http(s) is left out.
+    expect(brief!.items[0]!.actions.map((a) => a.kind)).toEqual(['message']);
+    expect(companions.infos()[0]!.duties[0]!.runs[0]).toMatchObject({ kind: 'run', result: 'found' });
+    expect(companions.infos()[0]!.looks[0]).toMatchObject({ cards: 2, tokens: 22_000 });
+    // Under Check in the brief can't act: report_action is not among its tools.
+    expect(seen[0]).not.toContain('report_action');
+  });
+
+  it('under Proactive acts within its rules, and every action gets a did-on-its-own card', async () => {
+    const ref: { current: Companions | null } = { current: null };
+    const { companions } = setup({ sources: sourcesDeps, runWork: briefRun(ref, [], true) });
+    ref.current = companions;
+    const { id } = await companions.create(DRAFT);
+    companions.setWork(id, workOf('proactive'));
+    await companions.lookNow(id);
+    const kinds = companions.cards(id).map((c) => c.kind);
+    expect(kinds).toEqual(['brief', 'did']);
+    expect(companions.cards(id)[1]).toMatchObject({ title: 'I started a review of #12', ref: 'brief' });
+  });
+
+  it('Undo asks it to undo as your words, Why? asks why, and Stop doing this turns the event to Tell me', async () => {
+    const H = 3_600_000;
+    const ref: { current: Companions | null } = { current: null };
+    const { companions, sent, store } = setup({
+      wakeSignals: { followUps: () => [{ sessionId: 'job-1', title: 'Show queued messages', projectRoot: APP.root, since: 1_000 - 3 * H, label: 'Not pushed' }], ciRuns: async () => [], pullRequests: async () => [], betaCount: async () => null, automationFailures: () => [] },
+      runWork: async (companion, sessionId) => (await ref.current!.run(companion.id, sessionId, 'report_action', { title: 'I pushed it to dev', why: 'It sat there for 3 h.', undo: 'Revert commit 9f3e21a on dev', undo_label: 'Undo push' }, 'work'), { tokens: 5, error: null }),
+    });
+    ref.current = companions;
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    store.setRule(id, null, 'message_session', 'allow');
+    const w = workOf('proactive');
+    companions.setWork(id, { ...w, events: { ...w.events, 'follow-up': { on: true, threshold: 2, act: 'do' } } });
+    await companions.checkEvents(Date.now(), 0);
+    const did = companions.cards(id)[0]!;
+    await companions.cardAction(id, did.id, 'why');
+    expect(sent.at(-1)?.text).toBe('Why did you do this on your own: I pushed it to dev?');
+    await companions.cardAction(id, did.id, 'stop');
+    expect(store.get(id)!.work.events['follow-up'].act).toBe('tell');
+    expect(companions.cards(id)[0]!.actions.map((a) => a.kind)).toEqual(['undo', 'why']);
+    await companions.cardAction(id, did.id, 'undo');
+    expect(sent.at(-1)?.text).toBe('Undo what you did on your own: I pushed it to dev. Revert commit 9f3e21a on dev');
+    expect(companions.cards(id)[0]!.state).toBe('undone');
+  });
+
+  it('Stop doing this turns a duty with Do it to Tell me', async () => {
+    const ref: { current: Companions | null } = { current: null };
+    const { companions, store } = setup({ sources: sourcesDeps });
+    ref.current = companions;
+    const { id } = await companions.create(DRAFT);
+    const dutyId = companions.saveDuty(id, { name: 'Close stale PRs', sentence: 'close stale pull requests', when: { kind: 'every', hours: 24 }, sources: [], outcome: 'act' });
+    companions.stopDoing(store.get(id)!, `duty:${dutyId}`);
+    expect(companions.infos()[0]!.duties[0]!.outcome).toBe('tell');
+  });
+
+  it('shows a draft with Open and Discard, never sent', async () => {
+    const ref: { current: Companions | null } = { current: null };
+    const { companions } = setup({ sources: sourcesDeps, runWork: async (companion, sessionId) => (await ref.current!.run(companion.id, sessionId, 'draft_card', { title: 'reply to Acme about invoice 2026-114', to: 'billing@acme.test', excerpt: 'Thanks, we paid it on Monday', url: 'https://mail.google.com/x', app: 'Gmail' }, 'work'), await ref.current!.run(companion.id, sessionId, 'duty_result', { found: true, summary: '1 draft' }, 'work'), { tokens: 5, error: null }) });
+    ref.current = companions;
+    const { id } = await companions.create(DRAFT);
+    companions.setWork(id, workOf('check-in'));
+    const dutyId = companions.saveDuty(id, { name: 'Invoice replies', sentence: 'draft replies to invoice mails', when: { kind: 'every', hours: 4 }, sources: [], outcome: 'draft' });
+    await companions.runDuty(id, { ...companions.infos()[0]!.duties[0]!, id: dutyId }, 'run');
+    const draft = companions.cards(id).find((c) => c.kind === 'draft')!;
+    expect(draft).toMatchObject({ title: 'Draft ready: reply to Acme about invoice 2026-114', line: 'To billing@acme.test: “Thanks, we paid it on Monday…”' });
+    expect(draft.actions.map((a) => a.label)).toEqual(['Open draft in Gmail', 'Discard']);
+    await companions.cardAction(id, draft.id, 'discard');
+    expect(companions.cards(id).find((c) => c.kind === 'draft')!.state).toBe('discarded');
+  });
+
+  it('puts a skipped brief in its chat as a line with Run it now, and the token limit once a day', async () => {
+    // Thu 10 Dec 2026, 07:00: the brief is due at 08:30.
+    let t = new Date(2026, 11, 10, 7).getTime();
+    const { companions, block, store } = setup({ sources: sourcesDeps, runWork: async () => ({ tokens: 5, error: null }) }, () => t);
+    const { id } = await companions.create(DRAFT);
+    companions.setWork(id, workOf('check-in'));
+    const due = companions.infos()[0]!.nextLookAt!;
+    expect(due).toBe(new Date(2026, 11, 10, 8, 30).getTime());
+    block({ dnd: true, limited: false });
+    companions.tick(due + 60_000);
+    expect(companions.cards(id).map((c) => [c.kind, c.title, c.actions.map((a) => a.label)])).toEqual([['skipped', 'Brief skipped today: Do not disturb was on.', ['Run it now']]]);
+    block({ dnd: false, limited: false });
+    const next = companions.infos()[0]!.nextLookAt!;
+    t = next - 600_000;
+    store.ran(id, { kind: 'event', ref: 'x', tokens: 300_000, error: null });
+    t = next + 60_000;
+    companions.tick(next + 60_000);
+    companions.tick(next + 120_000);
+    expect(companions.cards(id).filter((c) => c.title === 'Its token limit for today is used up.')).toHaveLength(1);
   });
 });

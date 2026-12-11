@@ -176,6 +176,7 @@ export const DUTY_TOOL_SPECS: readonly OrchestratorToolSpec[] = [
         title: { type: 'string', maxLength: 200, description: 'With found: the card’s title' },
         line: { type: 'string', maxLength: 500, description: 'With found: the card’s line, what needs the user' },
         failed: { type: 'string', maxLength: 300, description: 'When a source failed: what failed, once, such as “Gmail is signed out”' },
+        duty: { type: 'string', maxLength: 100, description: 'In the brief: which duty, by its id or name. Leave out in a duty’s own run.' },
       },
       required: ['found', 'summary'],
       additionalProperties: false,
