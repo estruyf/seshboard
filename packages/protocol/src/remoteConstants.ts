@@ -166,6 +166,13 @@ export const REMOTE_FEATURE_THREAD_RELAY = 'companion-thread-relay';
 export const REMOTE_FEATURE_COMPANION_SEEN = 'companion-seen';
 
 /**
+ * In `hello`'s `features`: a companion's cards in its chat (#424, board 23): its brief, proposed duties and changes,
+ * what it did on its own and drafts (`companion.cards`, `companion.cardAction`), and its duties (`companion.duties`,
+ * `companion.dutyOn`, `companion.tryDuty`, `companion.saveDuty`). `companion.cards` comes when they change.
+ */
+export const REMOTE_FEATURE_COMPANION_CARDS = 'companion-cards';
+
+/**
  * In `hello`'s `features`: each companion in `sessions.list` and `sessions.changed` carries `startedSessions`, the
  * sessions it started with their titles, those on other paired computers with that computer's name and their last
  * state there, so the phone shows its panel (Needs you, Running, Done today). Without it the phone has only `started`.

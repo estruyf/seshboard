@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ChevronDown, Copy, CornerDownLeft, FileDiff, LoaderCircle, MessageCircleQuestion, MoreHorizontal, Send, Square, X, Zap } from 'lucide-react';
-import { agentName, apiRetryLine, type ApiRetry, PARENT_PLACEHOLDER, PROVIDER_NAMES, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_COMPANION_SEEN, REMOTE_FEATURE_THREAD_RELAY, REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, remoteOrchestratorOf, remoteOrchestratorOfWorker, replyToStepPlaceholder, waitsOnStep, type CatchUp, type JobFilterState, type QueuedMessage, type RemoteCompanionAsk, type RemoteCompanionRelay, type RemoteLimitStanding, type RemoteFile, type RemoteImage, type RemoteMessage, type RemoteOptions, type RemoteSessions, type SendMode } from '@seshboard/protocol/remote-client';
+import { agentName, apiRetryLine, type ApiRetry, PARENT_PLACEHOLDER, PROVIDER_NAMES, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_COMPANION_SEEN, REMOTE_FEATURE_COMPANION_CARDS, REMOTE_FEATURE_THREAD_RELAY, REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, remoteOrchestratorOf, remoteOrchestratorOfWorker, replyToStepPlaceholder, waitsOnStep, type CatchUp, type JobFilterState, type QueuedMessage, type RemoteCompanionAsk, type RemoteCompanionRelay, type RemoteLimitStanding, type RemoteFile, type RemoteImage, type RemoteMessage, type RemoteOptions, type RemoteSessions, type SendMode } from '@seshboard/protocol/remote-client';
 import { backgroundLine, inBackground } from '../lib/background.ts';
 import { useReceivedRetry } from '../lib/receivedRetry.ts';
 import { runsOf } from '../lib/runs.ts';
@@ -17,6 +17,8 @@ import type { Client } from './Connected.tsx';
 import { ItemView, type ReplyChat } from './MessageView.tsx';
 import { PhoneHeaderJobs, PhoneTrayRow, PhoneTraySheet, usePhoneTray, type PhoneQuestion } from './PhoneJobTray.tsx';
 import { PhoneQuote, PhoneRelayRow, PhoneReplyStrip, SwipeToReply } from './CompanionReplyParts.tsx';
+import { PhoneCompanionCards, PhoneDuties, usePhoneCards } from './CompanionCards.tsx';
+import { phoneCards } from '../lib/companionCards.ts';
 import { phoneAnswerQuotes, phoneItemFacts, phoneJobs, phoneJobReplyDraft, phoneJobsMentioned, phoneCardLine, phoneKeyOf, phoneJobStarts, phoneJobTags, phoneOverview, phoneReplySend, phoneReplyTarget, phoneSeenAfter, phoneBaselineSeen, phoneThreadMessage, phoneThreadSend, phoneTrayNews, phoneMessageHeaders, type PhoneReplyDraft, type PhoneThreadTarget } from '../lib/companionReplies.ts';
 import { PhoneJobCard, PhoneJobEcho, PhoneSendTo, PhoneThreadHeader } from './CompanionOverview.tsx';
 import { replyExcerpt } from '@seshboard/protocol/remote-client';
@@ -153,6 +155,10 @@ export function SessionView({
         )
       : Promise.resolve();
   const suggestionCards = ownCompanion?.suggestions?.length ? <SuggestionCards name={ownCompanion.name} suggestions={ownCompanion.suggestions} onAnswer={answerSuggestion} /> : null;
+  // Its cards (#424, board 23): its brief, proposed duties and changes, what it did on its own, drafts.
+  const cardsOn = Boolean(ownCompanion) && features.includes(REMOTE_FEATURE_COMPANION_CARDS);
+  const companionCards = usePhoneCards(client, ownCompanion?.id ?? null, cardsOn);
+  const cardStrip = cardsOn && client && ownCompanion && phoneCards(companionCards, Date.now()).length ? <PhoneCompanionCards client={client} companionId={ownCompanion.id} name={ownCompanion.name} cards={companionCards} onOpenSession={onOpenSession} /> : null;
   const runParentId = runs.step && !runs.parent ? (runs.step.state.run.parentSessionId ?? runs.step.state.run.id) : null;
   const canOpenParent = runParentId !== null && (listed.has(runParentId) || runs.step?.state.run.parentSessionId === null);
   const stepName = runs.step ? runs.step.state.run.pipeline.steps[runs.step.index]?.name : undefined;
@@ -701,6 +707,7 @@ export function SessionView({
           {session?.agentLinks?.length && onOpenSession ? <AgentLinksBar links={session.agentLinks} canOpen={(id) => listed.has(id)} onOpen={onOpenSession} /> : null}
           {ownCompanion && activity && <CompanionActivityBar line={ownCompanion.suggestions?.length ? `${activity.line} · ${ownCompanion.suggestions.length} ${ownCompanion.suggestions.length === 1 ? 'suggestion' : 'suggestions'}` : activity.line} waiting={activity.ownAsks || activity.needs.some((r) => r.state === 'waiting')} onOpen={() => setCompanionSheet('activity')} />}
           {suggestionCards && companionSheet !== 'activity' && <div className="border-b border-border bg-sidebar px-3 py-2 sm:px-6"><div className="mx-auto w-full max-w-3xl">{suggestionCards}</div></div>}
+          {cardStrip && companionSheet !== 'activity' && <div className="max-h-[45vh] overflow-y-auto border-b border-border bg-sidebar px-3 py-2 sm:px-6"><div className="mx-auto w-full max-w-3xl">{cardStrip}</div></div>}
           {starter && (
             <StartedByCompanion
               name={starter.name}
@@ -872,7 +879,12 @@ export function SessionView({
               if (unkey(key) !== sessionId) onOpenSession?.(unkey(key));
             }}
             onClose={() => setCompanionSheet(null)}
-            suggestions={suggestionCards}
+            suggestions={
+              <>
+                {suggestionCards}
+                {cardsOn && client && <PhoneDuties client={client} companionId={ownCompanion.id} />}
+              </>
+            }
           />
         )}
         {traySheet && ownCompanion && chat && (

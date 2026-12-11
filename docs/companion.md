@@ -183,6 +183,7 @@ Companions are the first thing on the phone, because a companion is what you tal
 - **New companion:** not on the phone in the first phases. Rename, Pause and Notes (read only) are in the chat's menu.
 - **Palette:** *Message Nova* and *Go to Nova* in the phone's palette (`Palette.tsx`).
 - **Contract:** `sessions.list` sends the companions (`RemoteSessions.companions`: id, name, state, counts, its session id), a new list goes out on `companions.changed`, and `companion.suggestion` answers a card. All behind `REMOTE_FEATURE_COMPANIONS` in `hello`, so an older computer shows no strip. The pure parts (the strip's order, the badge count) live in `apps/remote/src/lib` with tests next to them.
+- **Cards and duties (board 23):** `companion.cards` (and its event) sends a companion's cards, text only: its brief, proposed duties and changes, what it did on its own, drafts. `companion.cardAction` presses a button on one (Undo, Why?, Stop doing this, Change it, Just once, Discard), `companion.duties` lists its duties and `companion.dutyOn` turns one on or off, and `companion.tryDuty` and `companion.saveDuty` try and save a proposed duty from its card. Behind `REMOTE_FEATURE_COMPANION_CARDS`. None of them lets a phone do more than it already could by messaging the companion: each action goes through the companion's own rules, a duty runs only with its sources, and Undo and Just once arrive as your words in its chat.
 
 ### 9. Across computers (#419)
 

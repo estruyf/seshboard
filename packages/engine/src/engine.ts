@@ -28,6 +28,8 @@ import {
   REMOTE_LOG_FILE,
   contract,
   isSameOrInside,
+  whenLine,
+  type DutyProposal,
   BROWSER_SCRIPTS_ENV,
   withSite,
   type BrowserToolRequest,
@@ -2185,7 +2187,10 @@ export function createEngine(options: EngineOptions): Engine {
         return [...fromTriggers, ...fromSchedules];
       },
     },
-    cardsChanged: (companionId, cards) => broadcast('companions.cards', { id: companionId, cards }),
+    cardsChanged: (companionId, cards) => {
+      broadcast('companions.cards', { id: companionId, cards });
+      remote?.companionCardsChanged(companionId, cards);
+    },
     // A duty's proposal: one question on the companion's profile and model, without tools (as Fit with AI asks), its
     // tokens on the profile's usage. The smoke test never asks an agent: the sentence alone proposes it.
     ...(options.stubQueueStarts
@@ -4472,6 +4477,24 @@ export function createEngine(options: EngineOptions): Engine {
         },
         rename: (id, name) => companions.rename(id, name),
         setPaused: (id, paused) => companions.setPaused(id, paused),
+        // Its cards and duties on the phone (#424, board 23): On/Off per duty, and a proposal tried and saved.
+        cards: (id) => companions.cards(id),
+        cardAction: (id, cardId, action, item) => companions.cardAction(id, cardId, action, item),
+        duties: (id) => {
+          const info = companions.infos().find((c) => c.id === id);
+          if (!info) throw new RpcError('NOT_FOUND', 'That companion was deleted');
+          return info.duties.map((d) => ({ id: d.id, name: d.name, sentence: d.sentence, when: whenLine(d.when, info.work.brief), sources: d.sources.map((s) => info.sources.find((x) => x.id === s)?.name ?? 'a removed source'), outcome: d.outcome, on: d.on, status: d.status }));
+        },
+        setDutyOn: (id, dutyId, on) => companions.setDutyOn(id, dutyId, on),
+        tryDuty: async (id, proposal) => {
+          const p = JSON.parse(proposal) as DutyProposal;
+          const run = await companions.runDuty(id, { name: p.name, sentence: p.sentence, when: p.when, sources: p.sources ?? [], outcome: p.outcome, id: null, on: true, runs: [] }, 'try');
+          return { result: run.result, summary: run.summary, tokens: run.tokens, ...(run.ms !== undefined ? { ms: run.ms } : {}), card: run.card ?? null, ...(run.error ? { error: run.error } : {}) };
+        },
+        saveDuty: (id, proposal) => {
+          const p = JSON.parse(proposal) as DutyProposal;
+          return companions.saveDuty(id, { name: p.name, sentence: p.sentence, when: p.when, sources: p.sources ?? [], outcome: p.outcome });
+        },
         notes: (id, path) => companions.notes(id, path),
         answer: (id, suggestionId, action) => companions.answer(id, suggestionId, action),
         answerQuestion: (id, questionId, action, choice) => companions.answerQuestion(id, questionId, action, choice),

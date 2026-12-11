@@ -354,6 +354,43 @@ export const RemoteCompanionRelay = z.object({
 });
 export type RemoteCompanionRelay = z.infer<typeof RemoteCompanionRelay>;
 
+/** A button on a companion's card (`CardAction`), as a phone gets it. */
+export const RemoteCardAction = z.object({ kind: z.string().max(40), label: z.string().max(80), arg: z.string().max(8000).optional() });
+export type RemoteCardAction = z.infer<typeof RemoteCardAction>;
+
+/** One of a companion's cards in its chat (#424, boards 22 and 23): the brief, a proposed duty or a change, what it did on its own, a draft. Text only. */
+export const RemoteCompanionCard = z.object({
+  id: z.string().max(100),
+  at: z.number(),
+  kind: z.string().max(20),
+  icon: z.string().max(20),
+  title: z.string().max(500),
+  line: z.string().max(2000),
+  items: z.array(z.object({ icon: z.string().max(20), title: z.string().max(500), line: z.string().max(2000), actions: z.array(RemoteCardAction).max(3), before: z.string().max(500).optional() })).max(30),
+  footer: z.string().max(2000).nullable(),
+  actions: z.array(RemoteCardAction).max(4),
+  state: z.string().max(20),
+  tokens: z.number().nullable(),
+});
+export type RemoteCompanionCard = z.infer<typeof RemoteCompanionCard>;
+
+/** One of a companion's duties, as the phone lists it: its words, when, its sources by name, its outcome, on or off. */
+export const RemoteDuty = z.object({
+  id: z.string().max(100),
+  name: z.string().max(200),
+  sentence: z.string().max(1000),
+  when: z.string().max(200),
+  sources: z.array(z.string().max(200)).max(20),
+  outcome: z.enum(['tell', 'draft', 'act']),
+  on: z.boolean(),
+  status: z.string().max(500),
+});
+export type RemoteDuty = z.infer<typeof RemoteDuty>;
+
+/** What a try of a duty found (Try it now). */
+export const RemoteDutyRun = z.object({ result: z.enum(['found', 'nothing', 'failed']), summary: z.string().max(500), tokens: z.number().nullable(), ms: z.number().optional(), card: z.object({ title: z.string().max(500), line: z.string().max(2000) }).nullable().optional(), error: z.string().max(500).optional() });
+export type RemoteDutyRun = z.infer<typeof RemoteDutyRun>;
+
 export const RemoteSessions = z.object({
   /** Needs you first, then working, then the most recent. */
   sessions: z.array(RemoteSession),
@@ -1111,6 +1148,18 @@ export const remoteContract = {
     /** What you asked companions from a session (`@Nova …`) and their answers, oldest first. With `REMOTE_FEATURE_COMPANIONS`. */
     'companion.asks': { params: z.object({ sessionId: z.string().min(1).max(200) }), result: z.object({ asks: z.array(RemoteCompanionAsk).max(500) }) },
     'companion.notes': { params: z.object({ id: z.string().min(1).max(100), path: z.string().max(300).optional() }), result: z.object({ text: z.string().max(NOTE_FILE_MAX) }) },
+    /** A companion's cards in its chat, newest first. With `REMOTE_FEATURE_COMPANION_CARDS`. */
+    'companion.cards': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ cards: z.array(RemoteCompanionCard).max(200) }) },
+    /** A button on one of its cards (Undo, Why?, Stop doing this, Change it, Just once, Discard…; `item`: one of the brief's cards). */
+    'companion.cardAction': { params: z.object({ id: z.string().min(1).max(100), cardId: z.string().min(1).max(100), action: z.enum(['open-session', 'open-url', 'message', 'later', 'run-brief', 'undo', 'why', 'stop', 'discard', 'duty-off', 'review', 'once', 'change', 'keep', 'update', 'both']), item: z.number().int().min(0).max(50).optional() }), result: z.object({}) },
+    /** Its duties, with their status. */
+    'companion.duties': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ duties: z.array(RemoteDuty).max(50) }) },
+    /** Turns a duty on or off: the one setting a phone changes. */
+    'companion.dutyOn': { params: z.object({ id: z.string().min(1).max(100), dutyId: z.string().min(1).max(100), on: z.boolean() }), result: z.object({}) },
+    /** Try it now on a proposed duty (the proposal from its card, as it came): what you would get. Saves nothing. */
+    'companion.tryDuty': { params: z.object({ id: z.string().min(1).max(100), proposal: z.string().min(2).max(8000) }), result: z.object({ run: RemoteDutyRun }) },
+    /** Saves a proposed duty, which makes it live. */
+    'companion.saveDuty': { params: z.object({ id: z.string().min(1).max(100), proposal: z.string().min(2).max(8000) }), result: z.object({ dutyId: z.string() }) },
     /** A reply from a companion's chat straight to one of its sessions, as your message there; the chat keeps a row of it. */
     // `quote`: the update it replies to; none from a job's thread (`REMOTE_FEATURE_THREAD_RELAY`).
     'companion.relay': { params: z.object({ id: z.string().min(1).max(100), sessionId: z.string().min(1).max(200), text: z.string().trim().min(1).max(MAX_PROMPT_LENGTH), quote: z.object({ key: z.string().min(1).max(200), excerpt: z.string().max(2000) }).optional() }), result: z.object({}) },
@@ -1150,6 +1199,8 @@ export const remoteContract = {
     'companion.relays': z.object({ sessionId: z.string(), relays: z.array(RemoteCompanionRelay).max(500) }),
     /** What you have seen of a companion's jobs changed, in a window or on a phone (`companion.seen`). */
     'companion.seen': z.object({ id: z.string(), seen: RemoteCompanionSeen }),
+    /** A companion's cards changed: all of them again, newest first (`companion.cards`). */
+    'companion.cards': z.object({ id: z.string(), cards: z.array(RemoteCompanionCard).max(200) }),
     /** A profile's plan usage changed (a new check on the computer). */
     'usage.changed': z.object({ profileId: z.string(), usage: UsageSnapshot.nullable() }),
     /** The usage limit standing of the session the phone watches changed. */

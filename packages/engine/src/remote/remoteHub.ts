@@ -2,6 +2,11 @@ import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import {
   toBase64Url,
+  type CardActionKind,
+  type CompanionCard,
+  type RemoteCompanionCard,
+  type RemoteDuty,
+  type RemoteDutyRun,
   type AgentLevel,
   agentName,
   agentRefusal,
@@ -270,6 +275,14 @@ export interface RemoteHubOptions {
     markSeen?(id: string, seen: Readonly<Record<string, number>>): void;
     /** Sends a reply from a companion's chat straight to one of its sessions, and keeps the chat's row of it. */
     relay?(id: string, sessionId: string, text: string, quote?: { key: string; excerpt: string }): Promise<void>;
+    /** Its cards in its chat (#424, board 23), and a button on one. */
+    cards?(id: string): readonly CompanionCard[];
+    cardAction?(id: string, cardId: string, action: CardActionKind, item?: number): Promise<void>;
+    /** Its duties, turning one on or off, trying a proposed one and saving it. */
+    duties?(id: string): readonly RemoteDuty[];
+    setDutyOn?(id: string, dutyId: string, on: boolean): void;
+    tryDuty?(id: string, proposal: string): Promise<RemoteDutyRun>;
+    saveDuty?(id: string, proposal: string): string;
   };
   archiveAfterDays(): number;
   /** The sidebar's scope, so the phone lists what the sidebar lists. */
@@ -821,6 +834,12 @@ export class RemoteHub {
   /** A companion chat's relays changed: the phones watching it hear. */
   companionRelaysChanged(sessionId: string, relays: readonly CompanionRelay[]): void {
     for (const [phone, watch] of this.watches) if (watch.sessionId === sessionId) phone.emit('companion.relays', { sessionId, relays: relays.map(remoteRelay) });
+  }
+
+  /** A companion's cards changed: every paired phone hears (text only, without what ties them to the computer). */
+  companionCardsChanged(id: string, cards: readonly CompanionCard[]): void {
+    const remote = cards.map(remoteCard);
+    this.server.each((rpc) => rpc.emit('companion.cards', { id, cards: remote }));
   }
 
   /** What you have seen of a companion's jobs changed: every paired phone hears, so its NEW and echoes follow. */
@@ -1886,6 +1905,62 @@ export class RemoteHub {
         this.log('info', `Remote: ${device.name} replied straight to a companion's session`);
         return {};
       },
+      'companion.cards': ({ id }) => {
+        const cards = this.companions().cards;
+        if (!cards) throw new RpcError('NOT_FOUND', 'This computer keeps no cards for companions');
+        try {
+          return { cards: cards(id).map(remoteCard) };
+        } catch (error) {
+          throw new RpcError('NOT_FOUND', (error as Error).message);
+        }
+      },
+      'companion.cardAction': async ({ id, cardId, action, item }) => {
+        const act = this.companions().cardAction;
+        if (!act) throw new RpcError('NOT_FOUND', 'This computer keeps no cards for companions');
+        try {
+          await act(id, cardId, action, item);
+        } catch (error) {
+          throw new RpcError('INVALID_PARAMS', (error as Error).message);
+        }
+        this.log('info', `Remote: ${device.name} pressed ${action} on a companion's card`);
+        return {};
+      },
+      'companion.duties': ({ id }) => {
+        const duties = this.companions().duties;
+        if (!duties) throw new RpcError('NOT_FOUND', 'This computer keeps no duties for companions');
+        return { duties: [...duties(id)] };
+      },
+      'companion.dutyOn': ({ id, dutyId, on }) => {
+        const set = this.companions().setDutyOn;
+        if (!set) throw new RpcError('NOT_FOUND', 'This computer keeps no duties for companions');
+        try {
+          set(id, dutyId, on);
+        } catch (error) {
+          throw new RpcError('INVALID_PARAMS', (error as Error).message);
+        }
+        this.log('info', `Remote: ${device.name} turned a companion's duty ${on ? 'on' : 'off'}`);
+        return {};
+      },
+      'companion.tryDuty': async ({ id, proposal }) => {
+        const tryDuty = this.companions().tryDuty;
+        if (!tryDuty) throw new RpcError('NOT_FOUND', 'This computer keeps no duties for companions');
+        try {
+          return { run: await tryDuty(id, proposal) };
+        } catch (error) {
+          throw new RpcError('INVALID_PARAMS', (error as Error).message);
+        }
+      },
+      'companion.saveDuty': ({ id, proposal }) => {
+        const save = this.companions().saveDuty;
+        if (!save) throw new RpcError('NOT_FOUND', 'This computer keeps no duties for companions');
+        try {
+          const dutyId = save(id, proposal);
+          this.log('info', `Remote: ${device.name} saved a companion's duty`);
+          return { dutyId };
+        } catch (error) {
+          throw new RpcError('INVALID_PARAMS', (error as Error).message);
+        }
+      },
       'companion.notes': ({ id, path }) => {
         try {
           return { text: this.companions().notes(id, path).slice(0, NOTE_FILE_MAX) };
@@ -1971,3 +2046,8 @@ const profileOf = (session: RemoteSession): { profile?: string } => (session.pro
 
 /** How long a phone may unarchive a session it archived (Undo), after it left its list. */
 const UNDO_ARCHIVE_MS = 10 * 60_000;
+
+/** A companion's card as a phone gets it: its words and buttons, without what ties it to the computer. */
+function remoteCard(card: CompanionCard): RemoteCompanionCard {
+  return { id: card.id, at: card.at, kind: card.kind, icon: card.icon, title: card.title, line: card.line, items: card.items.slice(0, 30).map((i) => ({ icon: i.icon, title: i.title, line: i.line, actions: i.actions.slice(0, 3), ...(i.before ? { before: i.before } : {}) })), footer: card.footer, actions: card.actions.slice(0, 4), state: card.state, tokens: card.tokens };
+}
