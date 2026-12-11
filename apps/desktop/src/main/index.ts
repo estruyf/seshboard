@@ -6396,6 +6396,50 @@ async function remoteComposerEdits(win: BrowserWindow): Promise<string | null> {
  * to latest, and the ⋯ menu's Mark as unread, Run a pipeline and Copy last reply. Then the session a pipeline run
  * started from shows the run with Push. Returns what went wrong, or null.
  */
+/**
+ * A remote row read while open keeps its section, as a local one (`heldRead.ts`): Mark as unread on its row puts it in
+ * Waiting for you (or To review); opening it reads it there after a second, and the row stays where it was until another
+ * session opens, then it goes to Open. Mark as read and unread there are the session's own flags on the demo computer.
+ */
+async function remoteHeldReadCheck(win: BrowserWindow, computerId: string): Promise<string | null> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const id = `remote:${computerId}:a0000000-0000-4000-8000-000000000005`;
+  const rowSel = `[data-session-id=${JSON.stringify(id)}]`;
+  const rowEl = `document.querySelector(${JSON.stringify(rowSel)})`;
+  // Its section: the last header above it in the list (rows and headers are siblings, in order).
+  const groupOf = `(() => { const row = ${rowEl}; if (!row) return null; let group = null; for (const el of document.querySelectorAll('[data-session-group], [data-session-id]')) { if (el === row) return group; if (el.dataset.sessionGroup) group = el.dataset.sessionGroup; } return null; })()`;
+  const reading = preferences.get().markReadAfter;
+  updatePreferences({ markReadAfter: { enabled: true, seconds: 1 } });
+  try {
+    await js("document.querySelector('[data-session-list]').scrollTop = 0");
+    for (let i = 0; i < 12 && !(await js(`Boolean(${rowEl})`)); i++) {
+      await js("document.querySelector('[data-session-list]').scrollTop += 200");
+      await settle(win);
+    }
+    if (!(await js(`Boolean(${rowEl})`))) return 'the finished remote session is not in the sidebar to mark as unread';
+    await js(`${rowEl}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 40 }))`);
+    if (!(await waitInPage(win, "document.querySelector('[role=menu] [data-mark-unread], [role=menu] [data-mark-read]')", 3_000))) return 'the remote row’s menu has no Mark as unread';
+    if (await js("Boolean(document.querySelector('[role=menu] [data-mark-unread]'))")) await js("document.querySelector('[role=menu] [data-mark-unread]').click()");
+    else pressKey(win, 'Escape');
+    if (!(await waitInPage(win, `['needs-you', 'review'].includes(${groupOf})`, 5_000))) return `Mark as unread did not put the remote session in Waiting for you or To review (it is in ${await js(groupOf)})`;
+    const before = (await js(groupOf)) as string;
+    await js(`${rowEl}.click()`);
+    if (!(await waitInPage(win, `document.querySelector('[data-remote-session="a0000000-0000-4000-8000-000000000005"]')`, 5_000))) return 'the remote session did not open';
+    // Read there once the second has passed, but its row keeps its section.
+    const view = `document.querySelector('[data-remote-session="a0000000-0000-4000-8000-000000000005"]')`;
+    if (!(await waitInPage(win, `${view} && !${view}.hasAttribute('data-remote-unread')`, 6_000))) return `opening the remote session did not read it (view unread: ${await js(`${view}?.dataset.remoteUnread`)}, row: ${await js(`${rowEl}?.getAttribute('aria-label')`)}, group ${await js(groupOf)})`;
+    await settle(win);
+    const whileOpen = (await js(groupOf)) as string | null;
+    if (whileOpen !== before) return `the remote session read while open moved from ${before} to ${whileOpen}, where a session here keeps its place`;
+    // Leaving it lets it go to Open.
+    await js(`[...document.querySelectorAll('[data-remote-row]')].find((r) => r.innerText.includes('Add a usage cost toggle'))?.click()`);
+    if (!(await waitInPage(win, `${groupOf} === 'open'`, 5_000))) return `the remote session read and left did not go to Open (it is in ${await js(groupOf)}; label ${await js(`${rowEl}?.getAttribute('aria-label')`)}; focus ${await js('document.hasFocus()')})`;
+    return null;
+  } finally {
+    updatePreferences({ markReadAfter: reading });
+  }
+}
+
 async function remoteSessionExtras(win: BrowserWindow, row: string): Promise<string | null> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const click = (selector: string) => js(`document.querySelector(${JSON.stringify(selector)})?.click()`);
@@ -7067,6 +7111,8 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   if (edits) return edits;
   const extras = await remoteSessionExtras(win, row);
   if (extras) return extras;
+  const held = await remoteHeldReadCheck(win, computerId);
+  if (held) return held;
   const pipelines = await remoteRunRows(win, row, computerId);
   if (pipelines) return pipelines;
 
