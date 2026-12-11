@@ -338,6 +338,8 @@ const CompanionDraftSchema = z.object({
   color: z.enum(COMPANION_COLOR_NAMES as [CompanionColor, ...CompanionColor[]]).nullable().optional(),
   voice: z.enum(COMPANION_VOICES).optional(),
   persona: z.string().max(MAX_COMPANION_PERSONA).optional(),
+  /** How it works for you, from New companion's last step; left out: On demand. Edit leaves it as it is. */
+  work: z.lazy(() => CompanionWorkSchema).optional(),
 });
 const AppStateKey = z.string().min(1).max(200);
 const SessionId = z.string().min(1).max(200);

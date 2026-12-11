@@ -152,3 +152,12 @@ describe('Wakes on: the Check in lock and the rule hint', () => {
     expect(wakeRuleNeeds('follow-up', 'tell', [])).toEqual([]);
   });
 });
+
+describe('New companion’s last step', () => {
+  it('starts on Check in with the brief on weekdays at 08:30', async () => {
+    const { NEW_COMPANION_MODE, newCompanionWork } = await import('./companionWork.ts');
+    expect(NEW_COMPANION_MODE).toBe('check-in');
+    expect(newCompanionWork(NEW_COMPANION_MODE)).toMatchObject({ mode: 'check-in', brief: { kind: 'weekdays', time: '08:30' } });
+    expect(newCompanionWork('proactive', { kind: 'weekly', days: [1, 3], time: '07:45' })).toMatchObject({ mode: 'proactive', brief: { kind: 'weekly', days: [1, 3], time: '07:45' } });
+  });
+});

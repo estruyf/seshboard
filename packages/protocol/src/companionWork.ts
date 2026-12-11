@@ -409,3 +409,11 @@ export function briefPrompt(c: { name: string; mode: WorkMode; projects: readonl
     'Finish with one short opening line for the user, such as “Morning. Two things need you, one finished overnight.” Nothing else.',
   ].filter(Boolean).join('\n\n');
 }
+
+/** New companion's last step: Check in by default, the brief at its default time. */
+export const NEW_COMPANION_MODE: WorkMode = 'check-in';
+
+/** What New companion saves for how it works: the mode picked, with the brief's days and time (kept under On demand too). */
+export function newCompanionWork(mode: WorkMode, brief: BriefRule = DEFAULT_BRIEF): CompanionWork {
+  return { ...defaultWork(mode), brief: { ...brief } };
+}

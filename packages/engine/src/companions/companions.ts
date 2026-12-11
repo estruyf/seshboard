@@ -104,6 +104,7 @@ import {
   WAKE_EVENT_TEXT,
   WAKE_EVENTS,
   WORK_ONLY_TOOLS,
+  defaultWork,
   withEventSince,
   wakeRuleNeeds,
   type SuggestionAction,
@@ -558,7 +559,13 @@ export class Companions {
     mkdirSync(folder, { recursive: true });
     writeFileSync(this.notesPath(id), `# ${checked.name}'s notes\n`, { flag: 'wx' });
     mkdirSync(join(folder, NOTES_FOLDER), { recursive: true });
-    const companion = this.deps.store.add(id, checked);
+    let companion = this.deps.store.add(id, checked);
+    // How it works for you, from its last step; an agent that can't run the brief works On demand.
+    const work = checked.work ? readWork(checked.work) : null;
+    if (work) {
+      this.deps.store.setWork(id, withEventSince(defaultWork('on-demand'), this.agent(checked.profileId).look ? work : { ...work, mode: 'on-demand' }, this.deps.store.clock()));
+      companion = this.deps.store.get(id)!;
+    }
     this.deps.changed();
     const sessionId = await this.startOwn(companion, COMPANION_GREETING);
     return { id, sessionId };

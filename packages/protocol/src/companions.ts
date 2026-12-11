@@ -147,6 +147,8 @@ export interface CompanionDraft {
   voice?: CompanionVoice;
   /** Who it is, in a few lines of the user's (at most `MAX_COMPANION_PERSONA`); empty by default. */
   persona?: string;
+  /** How it works for you (New companion's last step); left out: On demand for a new one, as it is for an edit. */
+  work?: CompanionWork;
 }
 
 /** Why a name can't be a companion's (empty, too long, `@` or a space, taken); null when it can. */

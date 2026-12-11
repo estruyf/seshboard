@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileS
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { defaultWork, type BriefRule, type CompanionWork, COMPANION_GREETING, COMPANION_INSTRUCTIONS, COMPANION_TOOLS, isSessionUpdate, parseAgentMessage, queuedStartTitle, toolsFor, type CatchUp, type LaterDraft, type SessionStartAsk, type WorkerStatus } from '@seshboard/protocol';
+import { defaultWork, newCompanionWork, type BriefRule, type CompanionWork, COMPANION_GREETING, COMPANION_INSTRUCTIONS, COMPANION_TOOLS, isSessionUpdate, parseAgentMessage, queuedStartTitle, toolsFor, type CatchUp, type LaterDraft, type SessionStartAsk, type WorkerStatus } from '@seshboard/protocol';
 import { openCacheDatabase } from '../db/database.ts';
 import { OrchestratorBridge } from '../orchestrator/orchestratorBridge.ts';
 import { CompanionStore } from './companionStore.ts';
@@ -1984,5 +1984,23 @@ describe('Companions: the brief and what it did on its own', () => {
     companions.tick(next + 60_000);
     companions.tick(next + 120_000);
     expect(companions.cards(id).filter((c) => c.title === 'Its token limit for today is used up.')).toHaveLength(1);
+  });
+});
+
+describe('Companions: New companion’s How it works for you', () => {
+  it('saves the mode and brief picked, with its events counting from now', async () => {
+    const { companions } = setup();
+    const { id } = await companions.create({ ...DRAFT, work: newCompanionWork('proactive', { kind: 'weekly', days: [1], time: '07:30' }) });
+    const info = companions.infos().find((c) => c.id === id)!;
+    expect(info.work).toMatchObject({ mode: 'proactive', brief: { kind: 'weekly', days: [1], time: '07:30' } });
+    expect(info.work.events['follow-up'].since).toBeTypeOf('number');
+    expect(info.nextLookAt).not.toBeNull();
+  });
+  it('works On demand without a choice, and on an agent that can’t write the brief', async () => {
+    const { companions } = setup({ agentOf: (profileId) => (profileId === 'vibe-1' ? { name: 'Mistral Vibe', look: false } : { name: 'Claude Code', look: true }) });
+    const { id } = await companions.create(DRAFT);
+    expect(companions.infos().find((c) => c.id === id)!.work.mode).toBe('on-demand');
+    const vibe = await companions.create({ ...DRAFT, name: 'Vibey', profileId: 'vibe-1', work: newCompanionWork('check-in') });
+    expect(companions.infos().find((c) => c.id === vibe.id)!.work.mode).toBe('on-demand');
   });
 });
