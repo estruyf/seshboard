@@ -6,6 +6,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Added
 
+- Companions can now work for you on their own terms: On demand, Check in with a daily brief and events, or Proactive. Give them duties in one sentence, pick the sources they may use, and see everything they did on their own.
 - **MCP Apps in GitHub Copilot sessions.** When an MCP server draws a page for its tool call, the page shows in the conversation, with its buttons and your theme, as in Codex sessions.
 - **Background looks for companions on GitHub Copilot.** A companion on a Copilot profile can now take its scheduled look. It looks in a copy of its chat that only reads and suggests, and the copy is deleted after. Its tokens show under the companion's chat in Usage.
 - **GitHub Copilot asks you questions and shows you its plan.** When Copilot needs a choice from you, its question shows on the same card as Claude's, with its options and a field to type your own answer. In Plan mode, its finished plan shows on the plan card, where you approve it or keep planning with feedback. The conversation keeps the whole plan, not only its summary. A pipeline's plan step on Copilot keeps its approved plan for the next step, as Claude's does. The mode chip leaves Plan mode once you approve.

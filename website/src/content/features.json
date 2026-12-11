@@ -6158,12 +6158,12 @@
     },
     {
       "id": "feature:companion-autonomy",
-      "name": "How much a companion does on its own: New companion in three steps (Who, Where, How much on its own) with three presets (Ask me every time; Start and steer sessions on its own; Also run automation), the same presets over the Rules in Settings › Companions, showing Custom when the rules match none, and a hint on a companion with no rules that lets it start and steer sessions; deleting automation and cleaning up worktrees always ask",
+      "name": "How much a companion does on its own: New companion in five steps (Name, Projects, Look, How much on its own, How it works for you) with three presets (Ask me every time; Start and steer sessions on its own; Also run automation), the same presets on top of What it may do in Settings › Companions with only the rules that differ from the preset below them (the rest behind \"n rules come from the preset\", each with Change), and a hint on a companion with no rules that lets it start and steer sessions; deleting automation and cleaning up worktrees always ask",
       "page": "sessions/orchestrator"
     },
     {
       "id": "feature:companion-agent",
-      "name": "A companion runs on the agent you pick: any profile that starts sessions (Claude Code, Mistral Vibe, GitHub Copilot, Codex), with its mark, models and effort; changing it starts a fresh chat on the new agent with its notes and a link to the old chat; the background look runs on its own agent where it can (Claude Code, Mistral Vibe, GitHub Copilot) and Settings says when it can't",
+      "name": "A companion runs on the agent you pick: any profile that starts sessions (Claude Code, Mistral Vibe, GitHub Copilot, Codex), with its mark, models and effort; changing it starts a fresh chat on the new agent with its notes and a link to the old chat; its brief, events and duties run on its own agent where it can (Claude Code, Mistral Vibe, GitHub Copilot), and Settings says when Check in and Proactive aren't available",
       "page": "sessions/orchestrator"
     },
     {
@@ -6283,8 +6283,33 @@
     },
     {
       "id": "feature:companion-look",
-      "name": "A companion's background look: on a schedule (every few hours, or at a time on chosen days), one read-only turn over its projects that leaves suggestions with Start, Not now and Never for this; never while paused, under Do not disturb or at a usage limit; Look now runs one; each look's tokens on its Activity",
+      "name": "How a companion works for you: On demand (only when you message it), Check in (a daily brief and a card for each event; it asks, never starts anything) or Proactive (it also acts on what it finds, within its rules). The brief runs on the days and time you pick and is one message with cards for what needs you today and how each duty went; a skipped brief says why with Run it now. Wakes on: a job in To follow up too long, the same CI step failing twice, new pull requests from others, commits since the last beta, a failed trigger or schedule, an unanswered question, each Tell me or Do it (Check in is locked to Tell me; Do it shows the rule it needs with Allow). Limits: quiet hours, wake-ups and tokens a day; old background looks move over",
       "page": "sessions/orchestrator"
+    },
+    {
+      "id": "feature:companion-settings-sections",
+      "name": "Settings › Companions › <name> in five parts with a sticky index (Profile · Reach · Rules · How it works · Duties): its face, a status line (\"Working · 3 jobs · Proactive · next brief tomorrow 08:30\") and On/Off on top; labels stack over controls in a narrow panel",
+      "page": "sessions/orchestrator"
+    },
+    {
+      "id": "feature:companion-sources",
+      "name": "A companion's sources: installed skills (/ in Add a source, with what each comes with), MCP servers and claude.ai connectors (@, their tools grouped Read, Draft and Act by their annotations, each one you can keep off) and built-ins (its projects, GitHub, Worklog, Seshboard sessions, Web search), each with a level, notes and a tested status; Set up writes a skill's missing key where the skill reads it, never into Seshboard; a run only gets the tools of the sources it may use",
+      "page": "sessions/orchestrator"
+    },
+    {
+      "id": "feature:companion-duties",
+      "name": "A companion's duties: standing orders in one sentence; it proposes the name, when (in the brief, at a time, every few hours, or on an event), sources and outcome (Tell me, Draft for me, Do it) with why for each, Try it now shows what you'd get, and only Save makes it live; / and @ in the sentence add sources, with Did you mean for a name it can't find; in the chat a Save as duty? card (or Update it for a duplicate) and a Change card for a change you ask for; nothing new sends nothing, and a source that stops working pauses it with one card until it works again",
+      "page": "sessions/orchestrator"
+    },
+    {
+      "id": "feature:companion-did-on-its-own",
+      "name": "What a companion did on its own: a card in its chat for every action it took without you (a Do it event, a Proactive brief, a duty with Do it) with Undo where it can be undone, Why? and Stop doing this (back to Tell me), the same list in Settings under How it works for you, and draft cards with Open and Discard",
+      "page": "sessions/orchestrator"
+    },
+    {
+      "id": "feature:companion-cards-remote",
+      "name": "On the phone: a companion's brief as its cards, Save as duty? and Change cards with Review (a sheet with Try it now and Save) and Just once, what it did on its own with Undo, drafts, and an On/Off switch per duty",
+      "page": "remote-access"
     },
     {
       "id": "feature:remote-companion-suggestions",
