@@ -66,6 +66,8 @@ import { queueButtonState, sendKeyMode } from '../composer/queueButton.ts';
 import { quickReplyLabel, quickReplyOf } from '../composer/quickReply.ts';
 import { Pill } from '../ui/Pill.tsx';
 import { callComputer, onComputerEvent } from './callComputer.ts';
+import { useMarkRead } from '../transcript/useMarkRead.ts';
+import { holdRead, releaseRead } from '../../state/heldRead.ts';
 import { ComputerChip } from './ComputerChip.tsx';
 import { computerTint } from './computerColor.ts';
 import { ComputerPrompt } from './ComputerPrompt.tsx';
@@ -197,13 +199,25 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     );
     void callComputer(client, id, 'catchup.get', { sessionId: session.id }).then((r) => current && setCatchUp(r.catchUp), () => {});
     void callComputer(client, id, 'transcript.watch', { sessionId: session.id }).catch(() => {});
-    void callComputer(client, id, 'session.markRead', { sessionId: session.id }).catch(() => {});
     return () => {
       current = false;
       offs.forEach((off) => off());
       void callComputer(client, id, 'transcript.unwatch', { sessionId: session.id }).catch(() => {});
     };
   }, [client, id, session.id, rowId, connected]);
+
+  // Looking at it reads it, as a session here: after the seconds set in Settings › Sessions when you opened it unread,
+  // only while this window is in front, and never just because the connection came back. Read while open, its row
+  // keeps its section until you leave it. This computer keeps a turn you sent from here unread until then
+  // (`RemoteReadState`), whatever that computer says.
+  useMarkRead(
+    connected ? client : null,
+    rowId,
+    { unread: session.unread, updatedAt: session.updatedAt },
+    () => holdRead(rowId),
+    () => void callComputer(client, id, 'session.markRead', { sessionId: session.id }).catch(() => {}),
+  );
+  useEffect(() => () => releaseRead(rowId), [rowId]);
 
   // New messages keep the end in view, unless you scrolled up to read.
   useLayoutEffect(() => {

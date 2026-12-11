@@ -158,6 +158,11 @@ export const RemoteSession = z.object({
    * session it sits under; null when it was started on this computer itself. With `REMOTE_FEATURE_STARTED_BY`.
    */
   startedBy: z.string().max(200).nullable().optional(),
+  /**
+   * The companion there that started it (#424), by its id: a job, which turns unread when its turn ends. Null when none
+   * did; left out by a Seshboard from before it said (a computer reading it then goes by its companions' `started`).
+   */
+  startedByCompanion: z.string().max(200).nullable().optional().catch(undefined),
   /** The trigger that started it (#180): the bolt on its row and "Started by …" under its header. Left out when none did. */
   trigger: RemoteTriggerOriginSchema,
   /**

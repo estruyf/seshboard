@@ -25,7 +25,7 @@ export class RemoteAttention {
   private readonly seen = new Map<string, Seen>();
 
   /** A computer's list, now: the events since the last one. */
-  onList(computer: { id: string; name: string; notify?: ComputerNotify; mineHere?: readonly string[] }, list: Pick<RemoteSessions, 'sessions' | 'prompts'>): AttentionEvent[] {
+  onList(computer: { id: string; name: string; notify?: ComputerNotify; mineHere?: readonly string[] }, list: Pick<RemoteSessions, 'sessions' | 'prompts' | 'companions'>): AttentionEvent[] {
     const before = this.seen.get(computer.id);
     const now: Seen = { status: new Map(list.sessions.map((s) => [s.id, s.status])), prompts: new Set(list.prompts.map((p) => p.requestId)) };
     this.seen.set(computer.id, now);
@@ -45,8 +45,12 @@ export class RemoteAttention {
       events.push({ kind: 'needs-you', sessionId: remoteRowId(computer.id, prompt.sessionId), title: askWords(prompt.toolName, agent(prompt.sessionId)), body: where(prompt.sessionId) });
     }
     if (computer.notify === 'needs-you') return events;
+    // A job a companion there started: its companion tells you it finished, so its end sends nothing of its own (as here).
+    const jobs = new Set((list.companions ?? []).flatMap((c) => c.started));
+    const isJob = (session: RemoteSessions['sessions'][number]) => session.startedByCompanion != null || jobs.has(session.id);
     for (const session of list.sessions) {
       if (before.status.get(session.id) !== 'working' || !kept(session.id)) continue;
+      if (session.status !== 'error' && isJob(session)) continue;
       if (session.status === 'error') events.push({ kind: 'failed', sessionId: remoteRowId(computer.id, session.id), title: stoppedWords(session.provider), body: where(session.id) });
       else if ((session.status === 'unread' || session.status === 'idle') && !session.parentId) {
         events.push({ kind: 'finished', sessionId: remoteRowId(computer.id, session.id), title: `${agent(session.id)} finished`, body: where(session.id) });

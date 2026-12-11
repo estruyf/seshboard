@@ -159,6 +159,7 @@ export function remoteSessions(sources: SessionSources, options: ListOptions): R
     ...(running.get(s.id)?.suggestion ? { suggestion: running.get(s.id)!.suggestion } : {}),
     ...(running.get(s.id)?.step ? { step: running.get(s.id)!.step } : {}),
     parentId: flags.get(s.id)?.parentId ?? stepParent.get(s.id) ?? null,
+    startedByCompanion: flags.get(s.id)?.startedByCompanion ?? null,
   }));
   // Who started it: the device that did, or the one that started what it sits under (a pipeline's step, an agent).
   for (const session of sessions) {

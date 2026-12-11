@@ -28,6 +28,19 @@ describe('RemoteAttention', () => {
     ]);
   });
 
+  it('sends nothing of its own when a companion\'s job there finishes, with the flag or from an older computer without it', () => {
+    const attention = new RemoteAttention();
+    const job = { ...session('j', 'working'), startedByCompanion: 'innie' } as Session;
+    const innie = { id: 'innie', name: 'Innie', sessionId: 'chat', projects: 'All projects', paused: false, state: 'idle' as const, working: 0, needsYou: 0, started: ['old'] };
+    attention.onList(studio, { ...list([job, session('old', 'working'), session('mine', 'working'), session('bad', 'working')]), companions: [{ ...innie, started: ['old', 'bad'] }] });
+    const events = attention.onList(studio, { ...list([{ ...job, status: 'unread' }, session('old', 'unread'), session('mine', 'unread'), session('bad', 'error')]), companions: [{ ...innie, started: ['old', 'bad'] }] });
+    // A job's failure still says so.
+    expect(events.map((e) => [e.kind, e.sessionId])).toEqual([
+      ['finished', 'remote:c1:mine'],
+      ['failed', 'remote:c1:bad'],
+    ]);
+  });
+
   it("names another provider's sessions, and a newer computer's unknown one neutrally", () => {
     const attention = new RemoteAttention();
     const codex = (id: string, status: Session['status'], provider: string) => ({ ...session(id, status), provider }) as Session;

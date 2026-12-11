@@ -142,6 +142,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **Sessions on another computer wait for you when they finish.** When a turn you sent from this computer ends, or a job a companion on that computer started finishes, the session now shows in Waiting for you as Finished, unread. It stays there until you open it or mark it read here, even if a window or phone on that computer showed it. Opening it reads it after the seconds set in Settings › Sessions, as a session here, and not when the connection comes back. A companion's job sends no notification of its own.
 - **Room above The session and Ask … instead on your phone.** In a companion job's thread, the switch above the message box now has space above it, so the conversation no longer runs into it.
 - **A review trigger starts again when you are asked again right after your review.** If the author asked for your review again within a few minutes of it, before the next check, no new session started. The trigger now sees a request that comes after your last review as new. It still waits while the earlier session works or waits for you.
 - **Triggers no longer pause when you are offline.** gh's "error connecting to api.github.com" counted as a failed check about the trigger, so five checks in a row paused it. It now counts as being offline, like other network errors, and checks go on when you are back.

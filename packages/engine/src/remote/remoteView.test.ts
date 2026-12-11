@@ -136,6 +136,18 @@ describe('remoteSessions with runs', () => {
     expect(second).not.toHaveProperty('looseEnds');
   });
 
+  it('names the companion that started a job, for the computer that shows it to decide it is unread when it ends', () => {
+    const list = remoteSessions(
+      { summaries: [{ ...summary('job', null), startedByCompanion: 'innie' }, summary('plain', null)], live: [], hosts: [] },
+      { archiveAfterDays: 7, scope: 'switchboard', projectNames: new Map(), now: NOW },
+    );
+    const parsed = RemoteSessions.parse(list);
+    expect(Object.fromEntries(parsed.sessions.map((s) => [s.id, s.startedByCompanion]))).toEqual({ job: 'innie', plain: null });
+    // From an older computer, without the field, it reads as before.
+    const { startedByCompanion: _gone, ...older } = parsed.sessions[0]!;
+    expect(RemoteSessions.parse({ ...parsed, sessions: [older] }).sessions[0]).not.toHaveProperty('startedByCompanion');
+  });
+
   it('says who started each session from afar, and its steps, and nobody for one started here', () => {
     const list = remoteSessions(
       { summaries: [summary('parent', null), summary('plan', 'parent'), summary('here', null)], live: [], hosts: [] },

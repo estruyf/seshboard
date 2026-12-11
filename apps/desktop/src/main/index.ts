@@ -6914,7 +6914,7 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   };
   if (!(await js(`document.querySelector('${settingsRow} [data-computer-notify="all"]')?.textContent.includes('All')`))) return 'the notifications choice does not say All';
   if (!(await notifyMenu())) return 'the notifications choice did not open its menu';
-  if (!(await js("document.querySelector('[role=menu]')?.innerText.includes('chip')"))) return 'the notifications menu does not say where the sessions filter is';
+  if (!(await js("document.querySelector('[role=menu]')?.innerText.includes('Computers menu')"))) return 'the notifications menu does not say where the sessions filter is';
   await shot(win, 'computer-notifications.png');
   pressKey(win, 'Escape');
   if (!(await waitInPage(win, "!document.querySelector('[role=menu] [data-computer-notify-option]')", 3_000))) return 'Esc did not close the notifications menu';

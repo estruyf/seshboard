@@ -27,9 +27,10 @@ function useWindowInFront(): boolean {
 /**
  * Marks the session read while you look at it (`markReadDelay`): one you opened unread after the seconds set in
  * Settings › Sessions, activity that arrives while you look almost at once. A look starts when you open the session
- * or come back to the window. `onRead` runs just before a session opened unread is marked read.
+ * or come back to the window. `onRead` runs just before a session opened unread is marked read. `read` marks it read
+ * somewhere else than this computer's engine (a session on another computer); without it, `sessions.markViewed`.
  */
-export function useMarkRead(client: EngineClient | null, sessionId: string, summary: { unread: boolean; updatedAt: number } | null, onRead: () => void): void {
+export function useMarkRead(client: EngineClient | null, sessionId: string, summary: { unread: boolean; updatedAt: number } | null, onRead: () => void, read?: () => void): void {
   const setting = usePreferences((s) => s.prefs.markReadAfter);
   const front = useWindowInFront();
   const unread = summary?.unread ?? null;
@@ -40,6 +41,8 @@ export function useMarkRead(client: EngineClient | null, sessionId: string, summ
   if (look.current && look.current.unread === null) look.current.unread = unread;
   const readNow = useRef(onRead);
   readNow.current = onRead;
+  const markRead = useRef(read);
+  markRead.current = read;
 
   useEffect(() => {
     const current = look.current;
@@ -49,7 +52,8 @@ export function useMarkRead(client: EngineClient | null, sessionId: string, summ
     if (delay === null) return;
     const timer = setTimeout(() => {
       if (unreadWhenLooked) readNow.current();
-      void client.call('sessions.markViewed', { sessionId }).catch(() => {});
+      if (markRead.current) markRead.current();
+      else void client.call('sessions.markViewed', { sessionId }).catch(() => {});
     }, delay);
     return () => clearTimeout(timer);
   }, [client, sessionId, front, unread, summary?.updatedAt, setting]);

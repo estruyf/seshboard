@@ -27,6 +27,7 @@ import { ComputerLink, dialWebSocket, LinkError, pairComputer, type Dial, type L
 import { ComputerStore, shownName, type PairedComputer } from './computerStore.ts';
 import { computerName } from './computerName.ts';
 import { AgentAccess } from './agentAccess.ts';
+import { RemoteReadState } from './remoteReadState.ts';
 import { CLOSE } from './remoteServer.ts';
 
 export interface ComputerHubOptions {
@@ -60,6 +61,8 @@ export class ComputerHub {
   private readonly agentAccess: AgentAccess;
   private readonly dial: Dial;
   private readonly links = new Map<string, LinkEntry>();
+  /** Which of their sessions are unread here, on top of what each computer says (`RemoteReadState`). */
+  private readonly readState = new RemoteReadState();
   private pairing: ComputerPairing = null;
   private pairingAbort: AbortController | null = null;
   private device: KeyPair | null = null;
@@ -185,6 +188,7 @@ export class ComputerHub {
     this.links.get(id)?.link.stop();
     this.links.delete(id);
     this.agentAccess.remove('out', id);
+    this.readState.forget(id);
     if (this.store.remove(id)) this.changed();
   }
 
@@ -232,11 +236,21 @@ export class ComputerHub {
     const result = await entry.link.call(method, params);
     const checked = this.checked(id, entry, method, checkResult(method, result));
     if (!checked.ok) throw new RpcError('UNREADABLE', unreadableLine(this.nameOf(id), null));
-    if (method === 'sessions.list') entry.lastList = entry.seenList = checked.value as RemoteSessions;
+    let value = checked.value;
+    if (method === 'sessions.list') value = this.listed(id, entry, value as RemoteSessions);
     // A session started from here, or one acted on from here: mine (`isMine`), for the Mine filter and Only mine.
     const mine = mineOf(method, params, checked.value, entry.lastList);
     if (mine && this.store.addMine(id, mine)) this.changed();
-    return checked.value;
+    // A turn you started from here ends unread here, and opening or marking it here reads it (`RemoteReadState`).
+    if (mine && TURNS_FROM_HERE.has(method)) this.readState.sent(id, mine, (this.options.now ?? Date.now)());
+    const target = (params as { sessionId?: unknown } | null)?.sessionId;
+    if (typeof target === 'string' && (method === 'session.markRead' || method === 'session.markUnread')) {
+      if (method === 'session.markRead') this.readState.read(id, target);
+      else this.readState.markUnread(id, target);
+      // That computer may not list it again (it was read there already): the windows get the list as it is now here.
+      if (entry.rawList) this.options.onEvent({ computerId: id, name: 'sessions.changed', payload: this.listed(id, entry, entry.rawList) as ComputerEvent['payload'] });
+    }
+    return value;
   }
 
   /**
@@ -252,6 +266,12 @@ export class ComputerHub {
     else if (!checked.ok) entry.problem = unreadableLine(name, null);
     if ((entry.listProblem ?? entry.problem) !== before) this.changed();
     return checked;
+  }
+
+  /** A computer's list as it came, kept, and as the windows get it: with the sessions unread here marked so. */
+  private listed(id: string, entry: LinkEntry, list: RemoteSessions): RemoteSessions {
+    entry.rawList = list;
+    return (entry.lastList = entry.seenList = this.readState.apply(id, list));
   }
 
   private nameOf(id: string): string {
@@ -302,12 +322,13 @@ export class ComputerHub {
           const event = checkEvent(name, payload);
           const checked = event && this.checked(computer.id, entry, name, event);
           if (!checked?.ok) return;
-          if (name === 'sessions.changed') entry.lastList = entry.seenList = checked.value as RemoteSessions;
+          let value = checked.value;
+          if (name === 'sessions.changed') value = this.listed(computer.id, entry, value as RemoteSessions);
           if (name === 'app.update.changed') {
-            entry.update = checked.value as RemoteAppUpdate;
+            entry.update = value as RemoteAppUpdate;
             this.changed();
           }
-          this.options.onEvent({ computerId: computer.id, name, payload: checked.value as ComputerEvent['payload'] });
+          this.options.onEvent({ computerId: computer.id, name, payload: value as ComputerEvent['payload'] });
         },
       }),
     };
@@ -399,6 +420,8 @@ interface LinkEntry {
   lastList?: RemoteSessions;
   /** The same, kept while it is away: what a session there was like last (`lastSessionOf`). */
   seenList?: RemoteSessions;
+  /** The last list as that computer sent it, before `RemoteReadState` (kept while it is away, as `seenList`). */
+  rawList?: RemoteSessions;
   /** What it said about agents (`REMOTE_FEATURE_AGENTS_PEER`), kept while it is away. */
   peer?: Computer['peer'];
   /** Its updater, while connected (`REMOTE_FEATURE_UPDATE`). */
@@ -450,6 +473,9 @@ export function pairingMessage(error: unknown): string {
   }
   return error instanceof Error ? error.message : String(error);
 }
+
+/** The requests from here that start a turn in a session there: its end is unread here (`RemoteReadState`). */
+const TURNS_FROM_HERE: ReadonlySet<ComputerMethod> = new Set<ComputerMethod>(['session.create', 'session.send', 'session.queue.sendNow', 'session.respond']);
 
 /**
  * The session a request from here makes mine there (`isMine`): the one New session or Run on started, or the one it
