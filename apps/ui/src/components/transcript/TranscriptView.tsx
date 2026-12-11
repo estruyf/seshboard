@@ -60,6 +60,7 @@ import { AutoWand } from '../composer/ComposerChips.tsx';
 import { QueueButton } from '../composer/QueueButton.tsx';
 import { queueButtonState } from '../composer/queueButton.ts';
 import { UpNext, type UpNextActions } from '../composer/UpNext.tsx';
+import { ThreadUpNext } from '../companions/ThreadUpNext.tsx';
 import { ModBands } from '../mods/ModBands.tsx';
 import { StartsAfterBand } from '../queue/StartsAfterBand.tsx';
 import { ModPanePanel } from '../mods/ModPanePanel.tsx';
@@ -76,7 +77,7 @@ import { shownMods } from '../mods/modVisibility.ts';
 import { useMods, useSessionMods } from '../../state/modsStore.ts';
 import { ModReplaced } from '../mods/ModReplaced.tsx';
 import { TriggerOriginBar } from '../triggers/TriggerOriginBar.tsx';
-import { lastQueued, mergeIntoBox } from '../composer/upNext.ts';
+import { lastQueued, mergeIntoBox, sessionUpNext } from '../composer/upNext.ts';
 import { contextFromPrompt } from '../composer/contextItems.ts';
 import { sessionHistory } from '../composer/promptHistory.ts';
 import { ActionPills } from '../actions/ActionPills.tsx';
@@ -281,8 +282,6 @@ function SpinnerSlot({ sessionId, message, children }: { sessionId: string; mess
 
 /** No models yet (another provider's readiness not known): one array, so memoised props don't change with it. */
 const NO_MODELS: never[] = [];
-/** Nothing in Up next: one array, so the memoised list doesn't render for a new empty one. */
-const NO_QUEUE: never[] = [];
 /** The GitHub button's icon on the rail: one element, so the rail's items compare as unchanged. */
 const GITHUB_RAIL_ICON = <GitHubIcon size={18} aria-hidden />;
 
@@ -1979,8 +1978,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   // Up next: the messages queued while Claude works. Edit brings one back into the message box. A session that isn't
   // running here (stopped, or from before the app quit) shows what the engine kept, waiting for you.
   const keptUpNext = useUpNext((s) => s.queues.get(sessionId));
-  const upNext = activeHost ? activeHost.queue : (keptUpNext ?? NO_QUEUE);
-  const upNextHold = activeHost ? activeHost.queueHold : upNext.length ? 'saved' : null;
+  const { queue: upNext, hold: upNextHold } = sessionUpNext(activeHost, keptUpNext);
   // The profile is at a usage limit: Up next waits for it rather than sending into it.
   const limitHeld = useLimits((s) => profileId !== null && s.state.limits.some((l) => l.profileId === profileId));
   /** Sending from Up next brings a session that isn't running back, which the focus limit has a say in. */
@@ -2513,6 +2511,14 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     setThreadTarget(chatCompanion.id, target);
     useDrafts.getState().requestQuote(`${sessionId}:thread:${threadJob}`, quote);
   });
+  // Edit in the thread's Up next: the message back in the thread's box, to the session.
+  const [threadPreset, setThreadPreset] = useState<{ text: string; attachments: ImageAttachment[]; seq: number } | undefined>(undefined);
+  const editQueuedInThread = useStableCallback((text: string, attachments: ImageAttachment[]) => {
+    if (chatCompanion) setThreadTarget(chatCompanion.id, 'session');
+    setThreadPreset((p) => ({ text, attachments, seq: (p?.seq ?? 0) + 1 }));
+  });
+  // A preset belongs to the thread it was made in: another one, or this one opened again, starts from its own draft.
+  useEffect(() => setThreadPreset(undefined), [threadJob]);
   const threadFrom = useMemo(() => (threadJob && jobs ? startedFrom(allRenderItems, jobs.starts, threadJob) : null), [threadJob, jobs, allRenderItems]);
   // See: the thread closes and the overview scrolls to the message the job started from, with a flash.
   const seeStart = useStableCallback((key: string) => {
@@ -2556,6 +2562,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
             history={promptHistory}
             running={running}
             placeholder={threadTarget === 'session' ? 'Message the session' : `Ask ${chatCompanion.name} about this job`}
+            preset={threadPreset}
             agent={chatCompanion.name}
             onEscape={escapeBox}
             onSubmit={sendThread}
@@ -2563,6 +2570,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
             disabledReason={!client ? 'Connecting to the engine…' : !cwd ? 'The folder for this session is unknown' : null}
           />
         }
+        upNext={<ThreadUpNext job={openThreadJob.id} relays={relays} onEdit={editQueuedInThread} onError={setActionError} />}
         question={threadAsk && <JobQuestionCard chatSessionId={sessionId} job={openThreadJob.id} ask={threadAsk} onOpenSession={() => openJobSession(openThreadJob.id)} />}
         onOpenSession={() => openJobSession(openThreadJob.id)}
         onSee={seeStart}

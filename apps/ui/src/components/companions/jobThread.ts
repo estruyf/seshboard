@@ -183,3 +183,19 @@ export function finalMessageKey(items: readonly RenderItem[]): string | null {
   }
   return null;
 }
+
+/**
+ * The queued messages of a job's session that you sent from its thread: each relay (`quoteKey` empty: written in the
+ * thread) claims the first unclaimed message with its words, queued from a little before it on. The rest came from the
+ * session view, the phone or elsewhere, and show without the label.
+ */
+export function queuedFromThread(queue: readonly { id: string; text: string; createdAt: number }[], relays: readonly CompanionRelay[], sessionId: string): Set<string> {
+  const out = new Set<string>();
+  for (const relay of relays) {
+    if (relay.sessionId !== sessionId || relay.quoteKey !== '') continue;
+    const text = relay.text.trim();
+    const match = queue.find((m) => !out.has(m.id) && m.text.trim() === text && m.createdAt >= relay.at - 5_000);
+    if (match) out.add(match.id);
+  }
+  return out;
+}

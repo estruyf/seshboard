@@ -6177,6 +6177,11 @@
       "page": "sessions/orchestrator"
     },
     {
+      "id": "feature:companion-thread-up-next",
+      "name": "Up next in a companion's job thread: the job's session's whole queue (from the thread, the session view or the phone) shows above the thread's message box, with Edit, Remove, Send now and drag or ⌥↑ ⌥↓ to reorder, \"from this thread\" on what you queued there; a sent message leaves it and shows in the thread; the job's card says \"2 queued\"",
+      "page": "sessions/orchestrator"
+    },
+    {
       "id": "feature:companion-job-questions",
       "name": "Answer a job's question from its companion: a question, permission or plan from a session a companion started shows as a card at the foot of the job's thread (the session's own answers, field and keys), folding to one line once answered; the job's card in the overview says what it asks with Answer, or Allow and Not now for a simple permission; Needs you in the panel, Waiting for you in the Activity, a Since you looked chip and the companion's \"needs you\" line in the sidebar open the thread at the question; a job on another computer is answered there, or says why not with Open the session",
       "page": "sessions/orchestrator"

@@ -1012,6 +1012,30 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     if (!(await waitInPage(win, `document.querySelector('${threadBox}')?.value === 'A draft about the redirect'`, 3_000))) return `the thread’s draft was not kept (${String(await js(win, `document.querySelector('${threadBox}')?.value ?? 'no box'`))})`;
     await setFieldValue(win, threadBox, '');
 
+    // While the job works, what you send from the thread waits in its Up next, shown above the thread's box with the
+    // session view's own list: two queue, one is removed, and the other goes when the job's turn ends.
+    deps.host(first, ids.projectPath, 'running');
+    const threadQueue = `${thread(first)}?.querySelector('[data-job-thread-up-next="${first}"]')`;
+    const queuedTexts = `[...(${threadQueue}?.querySelectorAll('[data-queue-item]') ?? [])].map((b) => b.innerText.split('\\n')[0].trim())`;
+    const relaysBeforeQueue = relaysTo(first).length;
+    for (const words of ['Queue one: rename the test.', 'Queue two: run it again.']) {
+      await setFieldValue(win, threadBox, words);
+      await js(win, `${chat}.querySelector('[data-companion-thread] [data-composer-submit]').click()`);
+      if (!(await until(() => relaysTo(first).some((l) => l.text === words), 5_000))) return `"${words}" did not reach the busy session (box: ${String(await js(win, `JSON.stringify(document.querySelector('${threadBox}')?.value ?? null)`))})`;
+      // The box clears once it is sent: the next words go in after that.
+      if (!(await waitInPage(win, `document.querySelector('${threadBox}')?.value === ''`, 3_000))) return `the thread’s box kept "${words}" after it was sent`;
+    }
+    if (relaysTo(first).length !== relaysBeforeQueue + 2) return 'queuing from the thread did not send each message once';
+    if (!(await waitInPage(win, `JSON.stringify(${queuedTexts}) === ${JSON.stringify(JSON.stringify(['Queue one: rename the test.', 'Queue two: run it again.']))} && ${threadQueue}?.querySelectorAll('[data-queue-from-thread]').length === 2`, 5_000)))
+      return `the thread does not show the two queued messages, from this thread, above its box (${String(await js(win, `JSON.stringify({ texts: ${queuedTexts}, labels: ${threadQueue}?.querySelectorAll('[data-queue-from-thread]').length ?? null })`))})`;
+    if (!(await waitInPage(win, `${card(first)}?.querySelector('[data-job-card-queued]')?.dataset.jobCardQueued === '2' || !${card(first)}`, 3_000))) return 'the job’s card does not say 2 queued';
+    const firstQueued = String(await js(win, `${threadQueue}.querySelector('[data-queue-item]').dataset.queueItem`));
+    await js(win, `${threadQueue}.querySelector('[data-queue-remove="${firstQueued}"]').click()`);
+    if (!(await waitInPage(win, `JSON.stringify(${queuedTexts}) === ${JSON.stringify(JSON.stringify(['Queue two: run it again.']))}`, 5_000))) return `Remove in the thread’s Up next did not take the first message out (${String(await js(win, `JSON.stringify(${queuedTexts})`))})`;
+    const fromQueue = () => sends().filter((l) => l.sessionId === first && l.from === 'queue');
+    const queueSendsBefore = fromQueue().length;
+    deps.host(first, ids.projectPath, 'idle');
+
     // Ask ${name} instead: to the companion, about this job, and with what you told the session since its last turn.
     await js(win, `${target('companion')}.click()`);
     if (!(await waitInPage(win, `${target('companion')}?.getAttribute('aria-checked') === 'true' && document.querySelector('${threadBox}')?.placeholder === 'Ask ${name} about this job'`, 3_000))) return 'Ask instead did not switch the thread’s box to the companion';
@@ -1026,6 +1050,14 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     // Back to the session, as it was.
     await js(win, `${target('session')}.click()`);
     if (!(await waitInPage(win, `document.querySelector('${threadBox}')?.placeholder === 'Message the session'`, 3_000))) return 'the switch did not go back to the session';
+    if (!(await until(() => fromQueue().length > queueSendsBefore, 5_000))) return 'the queued message did not go when the job went idle';
+    if (fromQueue().at(-1)!.text !== 'Queue two: run it again.' || fromQueue().length !== queueSendsBefore + 1) return `the job got ${JSON.stringify(fromQueue().slice(queueSendsBefore).map((l) => l.text))} from its queue, not only the one left`;
+    if (!(await waitInPage(win, `!${threadQueue}`, 5_000))) return 'the thread’s Up next did not empty once the job took the message';
+    // In the transcript above, as the session's prompt, from this thread.
+    at = Math.max(at, Date.now());
+    deps.live(first, [record('user', 'Queue two: run it again.')]);
+    if (!(await waitInPage(win, `[...(${thread(first)}?.querySelectorAll('[data-job-thread-kind="user"]') ?? [])].some((el) => el.innerText.includes('Queue two: run it again.'))`, 5_000))) return 'the sent message does not show in the thread’s transcript';
+    deps.host(first, ids.projectPath, 'idle');
     await deps.shotBoth('companion-thread-session');
     if (!(await closeThread())) return '× did not close the thread';
 
@@ -1126,7 +1158,7 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     if (!order.startsWith('ok')) return order;
     await js(win, `${panel}.querySelector('[data-companion-view-leave]').click()`);
     await waitInPage(win, `!${panel}`, 3_000);
-    return `ok: three job cards stacked under the message that started them, in three lanes, with no updates in the overview; a new report updated its card in place with NEW, put an echo at the bottom and a Since you looked chip; the echo opened its thread on the session’s own messages with "Started by ${name} from your message" and went; the thread’s box sent to the session by default ("You, from this thread"), with no turn for ${name}, a pasted picture went with it, ⌘⇧↩ sent once to ${name} about the job (with a note of what you told the session) while the switch stayed on The session, Reply on the session’s final message quoted it in the box, and Ask ${name} instead sent to ${name} about the job; Reply on a job card (by hover and by R) wrote about the job in the overview's box, Esc cancelled it, and the message went once, tagged with the job, to the overview with its About chip; ${name}'s message naming two jobs stayed in the overview with two About chips, one of which opened its thread; Jobs ▾ opened a job's thread; the finished job moved to Done today in its panel with its lane bar; a finished, unread job showed under To review and as To review on its card, stayed there while its thread was open, came back with Review later, and moved to Done today once its thread closed; a job with uncommitted changes showed Follow-up with Commit…, its Reply did not cover its buttons at 900px, and Done moved it to Done today; ${order.slice(4)}`;
+    return `ok: three job cards stacked under the message that started them, in three lanes, with no updates in the overview; a new report updated its card in place with NEW, put an echo at the bottom and a Since you looked chip; the echo opened its thread on the session’s own messages with "Started by ${name} from your message" and went; the thread’s box sent to the session by default ("You, from this thread"), with no turn for ${name}, a pasted picture went with it, ⌘⇧↩ sent once to ${name} about the job (with a note of what you told the session) while the switch stayed on The session, Reply on the session’s final message quoted it in the box, two messages queued from the thread while the job worked showed in its Up next (from this thread) and on its card, Remove took one out and the other went when the job went idle, and Ask ${name} instead sent to ${name} about the job; Reply on a job card (by hover and by R) wrote about the job in the overview's box, Esc cancelled it, and the message went once, tagged with the job, to the overview with its About chip; ${name}'s message naming two jobs stayed in the overview with two About chips, one of which opened its thread; Jobs ▾ opened a job's thread; the finished job moved to Done today in its panel with its lane bar; a finished, unread job showed under To review and as To review on its card, stayed there while its thread was open, came back with Review later, and moved to Done today once its thread closed; a job with uncommitted changes showed Follow-up with Commit…, its Reply did not cover its buttons at 900px, and Done moved it to Done today; ${order.slice(4)}`;
   } finally {
     await js(win, `document.querySelector('[data-current-session="${ownId}"] [data-reply-cancel]')?.click()`).catch(() => {});
     await js(win, `document.querySelector('[data-current-session="${ownId}"] [data-companion-thread] [data-companion-thread-close], [data-current-session="${ownId}"] [data-companion-thread] [data-companion-thread-back]')?.click()`).catch(() => {});

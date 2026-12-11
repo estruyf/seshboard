@@ -25,6 +25,7 @@ import { jobPrLabel } from '@seshboard/protocol/client';
 import type { FollowUpAction } from '../../state/jobReview.ts';
 import { answersOnCard, jobAskLine } from './jobAsk.ts';
 import { useAnswerJobAsk, useJobAsk } from './JobQuestionCard.tsx';
+import { useQueuedCount } from './ThreadUpNext.tsx';
 
 /*
  * A companion's overview and a job's thread (#424, boards 14 and 15): each job as one card where it started, a one-line
@@ -150,6 +151,8 @@ export function JobCard({ row }: { row: JobCardRow }) {
   // What its session asks you: its title on the line, and Answer (or Allow and Not now) at the card's foot.
   const ask = useJobAsk(job ? row.job : null, job?.status === 'needs-you');
   const sessionLine = useJobLine(job, overview);
+  // What waits in its session's Up next, from its thread, the session view or the phone.
+  const queued = useQueuedCount(row.job);
   if (row.queued !== undefined) return <QueuedCard title={row.queued} />;
   if (!overview || !job) return null;
   // Its session's own line, never the companion's write-up: a later message from the companion doesn't change it.
@@ -197,6 +200,7 @@ export function JobCard({ row }: { row: JobCardRow }) {
             {row.count} {row.count === 1 ? 'message' : 'messages'}
             {row.lastAt !== null && ` · last ${shortAge(row.lastAt, overview.now)}`} · <span className="text-link">{inReview ? 'Open thread to review' : 'Open thread'}</span>
             {job.state === 'running' && <span data-job-card-live> · live</span>}
+            {queued > 0 && <span data-job-card-queued={queued}> · {queued} queued</span>}
           </span>
           {row.fresh && (
             <span className="ml-auto shrink-0 rounded bg-warn/15 px-1.5 text-meta font-semibold text-warn" data-job-card-new-tag>
@@ -490,6 +494,7 @@ export function ThreadPane({
   onTarget,
   composer,
   question,
+  upNext,
   onOpenSession,
   onSee,
   onClose,
@@ -508,6 +513,8 @@ export function ThreadPane({
   composer: ReactNode;
   /** What the job's session asks you (`JobQuestionCard`), above the message box; null when nothing. */
   question?: ReactNode;
+  /** The session's Up next (`ThreadUpNext`), just above the message box. */
+  upNext?: ReactNode;
   onOpenSession(): void;
   /** See: closes the thread and scrolls the overview to the message with this key. */
   onSee(key: string): void;
@@ -532,6 +539,7 @@ export function ThreadPane({
           {question}
         </div>
       )}
+      {upNext && <div className="shrink-0 px-3 pt-1">{upNext}</div>}
       <div className="shrink-0 px-3 pt-1 pb-3" data-companion-thread-composer>
         <SendToSwitch companion={companion} value={target} onChange={onTarget} />
         {composer}

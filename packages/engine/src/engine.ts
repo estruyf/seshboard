@@ -3009,6 +3009,12 @@ export function createEngine(options: EngineOptions): Engine {
       ...(fast ? { model: SMOKE_FAST_MODEL.value, fastModeBlocked: fast.blocked, ...(fast.on ? { fastMode: 'on' as const } : {}) } : {}),
       promptedAt: state === 'running' ? Date.now() : (before?.promptedAt ?? null),
     };
+    // Its turn is over: the first of its Up next goes, as a real host sends it, and it works again (`standInEnqueue`).
+    if (state === 'idle' && info.queue.length) {
+      const [next, ...rest] = info.queue;
+      appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'send', sessionId, text: next!.text, from: 'queue', attachments: next!.attachments.length })}\n`);
+      Object.assign(info, { queue: rest, state: 'running', promptedAt: Date.now() });
+    }
     if (state === 'idle' && outcome) autoStarter?.turnEnded(sessionId, { ok: outcome === 'clean', stopped: outcome === 'stopped' });
     // A stand-in an orchestrator started tells it how the turn ended, as a real session's does.
     if (state === 'idle' && outcome) orchestrator.turnEnded(sessionId, outcome, null);
@@ -3029,6 +3035,31 @@ export function createEngine(options: EngineOptions): Engine {
       broadcast('session.permissionResolved', { requestId, sessionId });
     }
     autoStarter?.onHost(info);
+  };
+  /**
+   * A stand-in's Up next (`stubQueueStarts` only): changes it and tells the windows, as a real host does. Its queue goes
+   * one at a time when the smoke test ends its turn (`standInHost` with `idle`).
+   */
+  const standInQueue = (sessionId: string, change: (queue: QueuedMessage[]) => QueuedMessage[]): void => {
+    const info = smokeHosts.get(sessionId);
+    if (!info) return;
+    const next: HostInfo = { ...info, queue: change([...info.queue]) };
+    smokeHosts.set(sessionId, next);
+    broadcast('session.host', withAwake(next));
+  };
+  /** What you send a working stand-in waits in its Up next: its id, or null when it is idle or not a stand-in. */
+  const standInEnqueue = (sessionId: string, text: string, attachments: ReadonlyArray<{ name?: string | undefined }>): string | null => {
+    const info = smokeHosts.get(sessionId);
+    if (!options.stubQueueStarts || !info || (info.state !== 'running' && info.state !== 'needs-you')) return null;
+    const id = randomUUID();
+    standInQueue(sessionId, (queue) => [...queue, { id, text, attachments: attachments.map((a) => a.name ?? 'image'), createdAt: Date.now() }]);
+    return id;
+  };
+  /** A stand-in's queued message, taken out (Remove, Edit) or sent now: null when it has no such message. */
+  const standInDequeue = (sessionId: string, id: string): QueuedMessage | null => {
+    const found = smokeHosts.get(sessionId)?.queue.find((m) => m.id === id) ?? null;
+    if (found) standInQueue(sessionId, (queue) => queue.filter((m) => m.id !== id));
+    return found;
   };
   /** A stand-in's made-up permission prompt, as a host sends one. */
   /** The folder outside its projects a companion's stand-in chat reaches for, so its card offers Always allow (#424). */
@@ -5017,6 +5048,10 @@ export function createEngine(options: EngineOptions): Engine {
     const params = request.fork ? request : { ...request, text: companions.withRelayNote(request.sessionId, request.text) };
     // The smoke test's stand-ins have no agent: what one would get goes to its log, never to Claude Code.
     if (options.stubQueueStarts && smokeHosts.has(params.sessionId)) {
+      if (params.mode === 'queue') {
+        const queued = standInEnqueue(params.sessionId, params.text, params.attachments);
+        if (queued) return { sessionId: params.sessionId, messageUuid: queued, queued: true };
+      }
       appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'send', sessionId: params.sessionId, text: params.text, from: 'you', attachments: params.attachments.length })}\n`);
       const messageUuid = randomUUID();
       companions.noteTurnStart(params.sessionId, messageUuid, request.text);
@@ -5046,7 +5081,11 @@ export function createEngine(options: EngineOptions): Engine {
       throw new RpcError('INVALID', (error as Error).message);
     }
     // The smoke test's sessions are stand-ins: what they would get goes to its log instead.
-    if (options.stubQueueStarts) appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'send', sessionId, text, from: 'relay', attachments: attachments.length })}\n`);
+    // A working stand-in also keeps it in its Up next, as a real session queues it.
+    if (options.stubQueueStarts) {
+      appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'send', sessionId, text, from: 'relay', attachments: attachments.length })}\n`);
+      standInEnqueue(sessionId, text, attachments);
+    }
     else await sendAsYou({ sessionId, text, attachments, fork: false, mode: 'queue' });
     return companions.recordRelay(id, sessionId, text, quote);
   };
@@ -5422,12 +5461,34 @@ export function createEngine(options: EngineOptions): Engine {
     // Only the id goes out: `ready` is a promise, which can't cross the port.
     'session.create': async (params) => ({ sessionId: (await createSession(params)).sessionId }),
     'session.send': (params) => sendAsYou(params),
-    'session.queue.remove': ({ sessionId, id }) => ({ message: hosts.dequeue(sessionId, id) }),
+    'session.queue.remove': ({ sessionId, id }) => {
+      if (options.stubQueueStarts && smokeHosts.has(sessionId)) {
+        const message = standInDequeue(sessionId, id);
+        return { message: message && { text: message.text, attachments: [] } };
+      }
+      return { message: hosts.dequeue(sessionId, id) };
+    },
     'session.queue.move': ({ sessionId, id, toIndex }) => {
+      if (options.stubQueueStarts && smokeHosts.has(sessionId)) {
+        standInQueue(sessionId, (queue) => {
+          const from = queue.findIndex((m) => m.id === id);
+          if (from < 0) return queue;
+          const [moved] = queue.splice(from, 1);
+          queue.splice(Math.min(toIndex, queue.length), 0, moved!);
+          return queue;
+        });
+        return {};
+      }
       hosts.moveQueued(sessionId, id, toIndex);
       return {};
     },
     'session.queue.sendNow': async ({ sessionId, id }) => {
+      // A stand-in's: to its log, as what it would have got.
+      if (options.stubQueueStarts && smokeHosts.has(sessionId)) {
+        const message = standInDequeue(sessionId, id);
+        if (message) appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'send', sessionId, text: message.text, from: 'send-now', attachments: message.attachments.length })}\n`);
+        return {};
+      }
       catchUp.interrupt(sessionId);
       await hosts.sendQueuedNow(sessionId, id);
       sessions.wake(sessionId);
