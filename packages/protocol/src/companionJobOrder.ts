@@ -1,5 +1,5 @@
 /*
- * The order of a companion's jobs (#424): the panel's groups, the job bar's chips and Jobs ▾, and the Activity's
+ * The order of a companion's jobs (#424): the panel's groups, the job tray's Working, and the Activity's
  * Started list all use it, on the computer and the phone. A job never moves while it works; it moves only when it
  * changes group, and lands by a fixed key there:
  * - Needs you, To review and To follow up are queues: oldest first, by when the job entered the group (it asked, it
@@ -10,7 +10,7 @@
  * move it. Plain TypeScript, no zod.
  */
 
-/** A job's group, as the panel and the job bar name it. */
+/** A job's group, as the panel and the job tray name it. */
 export type JobGroup = 'needs-you' | 'review' | 'follow-up' | 'running' | 'done';
 
 /** The groups in the panel's order: the chips follow it. */

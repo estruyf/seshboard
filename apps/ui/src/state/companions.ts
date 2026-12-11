@@ -168,7 +168,7 @@ export function companionActivity(
   waiting: ReadonlyArray<{ sessionId: string; createdAt: number }>,
   reviewOf: (sessionId: string) => 'to-review' | 'follow-up' | null | undefined = () => undefined,
 ): { rows: ActivityRow[]; questions: Array<{ sessionId: string; own: boolean }>; line: string } {
-  // The jobs' order (`compareJobStart`), as the panel and the job bar: a row stays put while its session works.
+  // The jobs' order (`compareJobStart`), as the panel and the job tray: a row stays put while its session works.
   const rows = inJobOrder(companion.started, (s) => ({ id: s.sessionId, startedAt: s.startedAt }))
     .map((s): ActivityRow => {
       const status = statusOf(s.sessionId);

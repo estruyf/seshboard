@@ -16,6 +16,7 @@ import { MAX_WORKER_TITLE } from './orchestrator.ts';
 import { MAX_COMPANION_NAME } from './companions.ts';
 import { NOTE_FILE_MAX } from './companionNotes.ts';
 import { MAX_SUGGESTION } from './companionLook.ts';
+import { MAX_CHOICE, MAX_CHOICES, MAX_QUESTION } from './companionQuestion.ts';
 import { SESSION_NOTE_MAX } from './sessionNote.ts';
 import { MAX_PROMPT_LENGTH } from './promptConstants.ts';
 import { MAX_SIDE_QUESTION_LENGTH } from './sideQuestionConstants.ts';
@@ -307,6 +308,11 @@ export const RemoteCompanion = z.object({
     .optional(),
   /** What its background look suggests and waits for your answer, oldest first. With `REMOTE_FEATURE_COMPANIONS`. */
   suggestions: z.array(z.object({ id: z.string().max(100), text: z.string().max(MAX_SUGGESTION), project: z.string().max(200).nullable() })).max(50).optional(),
+  /**
+   * Its open questions (ask_user, board 17), oldest first: cards under Needs you in the job tray. `later`: put off with
+   * Not now. A computer from before sends none; one that sends them answers `companion.question`.
+   */
+  questions: z.array(z.object({ id: z.string().max(100), job: z.string().max(200).nullable(), question: z.string().max(MAX_QUESTION), choices: z.array(z.string().max(MAX_CHOICE)).min(1).max(MAX_CHOICES), askedAt: z.number(), later: z.boolean() })).max(50).optional(),
   /** How it looks (`companionFaces.ts`): a computer from before faces sends none, and the phone draws the initial. */
   appearance: z.enum(['face', 'initial']).optional(),
   body: z.enum(COMPANION_BODIES).optional(),
@@ -1098,6 +1104,8 @@ export const remoteContract = {
     /** A companion's tokens (its chat and the sessions it started), today and over the last 7 days. With `REMOTE_FEATURE_COMPANIONS`. */
     'companion.activity': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ today: z.number(), week: z.number() }) },
     /** Answers one of a companion's suggestions: Start sends it to the companion, Not now and Never put it away. */
+    /** Answers one of a companion's questions (ask_user): a choice sends it the answer, Not now moves it under Later. */
+    'companion.question': { params: z.object({ id: z.string().min(1).max(100), questionId: z.string().min(1).max(100), action: z.enum(['answer', 'not-now']), choice: z.string().max(MAX_CHOICE).optional() }), result: z.object({}) },
     'companion.suggestion': { params: z.object({ id: z.string().min(1).max(100), suggestionId: z.string().min(1).max(100), action: z.enum(['start', 'not-now', 'never']) }), result: z.object({}) },
     /** A companion's notes, to read: its index, or one topic file by its path (`companionNotes.ts`). With `REMOTE_FEATURE_COMPANIONS`. */
     /** What you asked companions from a session (`@Nova …`) and their answers, oldest first. With `REMOTE_FEATURE_COMPANIONS`. */

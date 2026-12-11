@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { fitFilterChips, jobFilterRow, liveFilterJobs, type JobFilterItem, type JobFilterState } from './companionJobFilter.ts';
-import { compareInGroup, compareJobStart, enteredGroup, inJobOrder, type GroupEntries } from './companionJobOrder.ts';
+import type { JobFilterItem, JobFilterState } from './companionJobFilter.ts';
+import { compareInGroup, compareJobStart, enteredGroup, inJobOrder, JOB_GROUP_RANK, type GroupEntries } from './companionJobOrder.ts';
+import { trayGroups } from './companionTray.ts';
 import { companionPanel, type PanelStatus } from './companionPanel.ts';
 
 /*
  * A companion's jobs keep their order while they work: Running by start, Needs you and To review by when the job
- * entered the group (oldest first), Done today newest finished first. The panel's groups, the job bar's chips and its
- * "+N" agree.
+ * entered the group (oldest first), Done today newest finished first. The live jobs in the panel's group order (`live`)
+ * and the job tray's Working agree with the panel.
  */
 
 const now = new Date(2026, 11, 10, 15, 0).getTime();
@@ -31,7 +32,9 @@ function world(status: Record<string, PanelStatus>, activity: Record<string, num
     const at = activity[s.sessionId] ?? s.startedAt;
     return { id: s.sessionId, title: s.title, project: 'p', state, at, startedAt: s.startedAt, since: enteredGroup(entries, s.sessionId, state, at) };
   });
-  return { panel, chips: liveFilterJobs(jobs).map((j) => j.id), jobs };
+  // The live jobs in the panel's group order, each group in its own order (`compareInGroup`).
+  const live = jobs.filter((j) => j.state !== 'done').sort((x, y) => JOB_GROUP_RANK[x.state] - JOB_GROUP_RANK[y.state] || compareInGroup(x.state, { id: x.id, startedAt: x.startedAt, since: x.since ?? x.at }, { id: y.id, startedAt: y.startedAt, since: y.since ?? y.at }));
+  return { panel, chips: live.map((j) => j.id), jobs };
 }
 
 const ids = (list: ReadonlyArray<{ sessionId: string }>) => list.map((s) => s.sessionId);
@@ -95,13 +98,13 @@ describe('the jobs’ order', () => {
     expect(ids(done.panel.doneToday)).toEqual(['a', 'c', 'b']);
   });
 
-  it('gives the chips the panel’s order: Needs you, To review, then Working', () => {
+  it('keeps the panel’s group order: Needs you, To review, then Working', () => {
     const { panel, chips } = world({ a: 'running', b: 'needs-you', c: 'unread' }, { a: t(99), b: t(5), c: t(6) });
     expect(chips).toEqual([...ids(panel.needs), ...ids(panel.toReview), ...ids(panel.running)]);
     expect(chips).toEqual(['b', 'c', 'a']);
   });
 
-  it('gives the chips the panel’s order with To follow up: Needs you, To review, To follow up, then Working', () => {
+  it('keeps the panel’s group order with To follow up: Needs you, To review, To follow up, then Working', () => {
     const { panel, chips } = world({ a: 'idle', b: 'running', c: 'unread' }, { a: t(5), b: t(99), c: t(6) }, new Map(), started, new Set(['a']));
     expect(ids(panel.toFollowUp)).toEqual(['a']);
     expect(chips).toEqual([...ids(panel.needs), ...ids(panel.toReview), ...ids(panel.toFollowUp), ...ids(panel.running)]);
@@ -118,17 +121,13 @@ describe('the jobs’ order', () => {
     expect(ids(later.panel.toFollowUp)).toEqual(['b', 'a', 'c']);
   });
 
-  it('keeps the same jobs in "+N" while they work', () => {
-    const layout = { width: 300, gap: 4, all: 40, more: 36 };
-    const widths = [200, 200, 200];
+  it('keeps the job tray’s Working in the panel’s order while they work', () => {
     const before = world(running, { a: t(10), b: t(11), c: t(12) });
     const after = world(running, { a: t(40), b: t(11), c: t(12) });
-    const fits = fitFilterChips(widths, layout);
-    const rowBefore = jobFilterRow(before.jobs, null, fits);
-    const rowAfter = jobFilterRow(after.jobs, null, fits);
-    expect(rowBefore.more).toBe(1);
-    expect(rowAfter.chips.map((j) => j.id)).toEqual(rowBefore.chips.map((j) => j.id));
-    expect(rowAfter.chips.map((j) => j.id)).toEqual(['c', 'b']);
-    expect(rowAfter.more).toBe(rowBefore.more);
+    const tray = (w: ReturnType<typeof world>) => trayGroups(w.jobs, [], 0).cards.running.map((c) => (c.kind === 'job' ? c.job.id : ''));
+    expect(tray(before)).toEqual(ids(before.panel.running));
+    expect(tray(after)).toEqual(tray(before));
+    expect(tray(after)).toEqual(['c', 'b', 'a']);
   });
+
 });

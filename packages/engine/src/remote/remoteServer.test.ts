@@ -132,6 +132,7 @@ async function setup(options: { backoff?: Backoff; onBlocked?: () => void } = {}
       'companion.seen': () => ({ seen: {} }),
       'companion.markSeen': () => ({}),
       'companion.activity': () => ({ today: 0, week: 0 }),
+      'companion.question': () => ({}),
       'companion.suggestion': () => ({}),
       'agents.companions': () => ({ companions: [] }),
       'automation.setTriggerPaused': () => ({}),

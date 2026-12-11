@@ -115,7 +115,7 @@ export interface JobEchoRow {
   age: number;
 }
 
-/** An item that stays in the overview, with an About chip for each job it is about (`aboutJobs`), opening its thread. */
+/** An item that stays in the overview, with a chip in its header for each job it is about (`aboutJobs`), opening its thread. */
 export interface OverviewItemRow {
   kind: 'item';
   item: RenderItem;
@@ -157,7 +157,7 @@ export function staysInOverview(item: RenderItem): boolean {
  * The overview's rows (boards 14 and 16): the items about no job, each job as one card right after the message that
  * started it (several cards stack under one message, in the order they started), and one echo per job whose newest
  * report you haven't seen (`seen`: the time of the newest item you saw, by job), at the time it came. The companion's
- * words and yours stay here (`staysInOverview`), with an About chip for each job they are about (`about`, by key); a
+ * words and yours stay here (`staysInOverview`), with a chip in their header for each job they are about (`about`, by key); a
  * job's reports, tool runs and thinking leave, for its card and echo (its thread shows the session itself).
  *
  * `tags` is each item's job, by index (`jobOf` for render items), or the jobs of a run of steps that started several
@@ -246,4 +246,46 @@ export function overviewRows(
     rows.splice(at, 0, echo);
   }
   return rows;
+}
+
+/** A companion message's header in the overview (board 17): the jobs it is about, and whether it starts a run about them. */
+export interface MessageHeader {
+  /** The jobs it is about (`aboutJobs`), in the order the companion started them. */
+  jobs: readonly string[];
+  /** The first message of a run about the same jobs: it shows the name and the chips; the others only their time on hover. */
+  first: boolean;
+}
+
+const sameJobs = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((job, i) => job === b[i]);
+
+/** A row that is one of the companion's own messages (its text, not a subagent's). */
+const companionText = (row: OverviewRow): row is OverviewItemRow => row.kind === 'item' && row.item.kind === 'text' && !row.item.subagent;
+
+/**
+ * The header of each of the companion's messages about jobs, by key (board 17). Consecutive messages about the same
+ * jobs share one header: any other row between them (yours, a job's card, an echo, a message about other jobs or none)
+ * starts a new run. A message about no job has no entry: it keeps the plain header.
+ */
+export function messageHeaders(rows: readonly OverviewRow[]): Map<string, MessageHeader> {
+  const out = new Map<string, MessageHeader>();
+  let run: readonly string[] | null = null;
+  for (const row of rows) {
+    if (!companionText(row) || !row.about.length) {
+      run = null;
+      continue;
+    }
+    const first = !run || !sameJobs(run, row.about);
+    out.set(row.item.key, { jobs: row.about, first });
+    run = row.about;
+  }
+  return out;
+}
+
+/** How many chips a header shows before "+n". */
+export const HEADER_CHIPS = 2;
+
+/** A header's chips: the first two jobs, how many fold into "+n", and how wide each title may get (px). */
+export function headerChips(jobs: readonly string[]): { shown: readonly string[]; more: readonly string[]; maxWidth: number } {
+  const shown = jobs.slice(0, HEADER_CHIPS);
+  return { shown, more: jobs.slice(HEADER_CHIPS), maxWidth: shown.length > 1 ? 260 : 360 };
 }

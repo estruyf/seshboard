@@ -26,6 +26,7 @@ describe('the remote contracts', () => {
       'companion.markSeen',
       'companion.notes',
       'companion.pause',
+      'companion.question',
       'companion.relay',
       'companion.relays',
       'companion.rename',

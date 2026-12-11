@@ -103,7 +103,7 @@ const isStartedSession = (value: unknown): boolean =>
   });
 
 export function isRemoteCompanion(value: unknown): value is RemoteCompanion {
-  return fields(value, { id: isString, name: isString, sessionId: nullable(isString), projects: isString, paused: isBoolean, state: isString, working: isNumber, needsYou: isNumber, started: arrayOf(isString), suggestions: optional(arrayOf((s) => fields(s, { id: isString, text: isString, project: nullable(isString) }))), startedSessions: optional(arrayOf(isStartedSession)) });
+  return fields(value, { id: isString, name: isString, sessionId: nullable(isString), projects: isString, paused: isBoolean, state: isString, working: isNumber, needsYou: isNumber, started: arrayOf(isString), suggestions: optional(arrayOf((s) => fields(s, { id: isString, text: isString, project: nullable(isString) }))), questions: optional(arrayOf((q) => fields(q, { id: isString, job: nullable(isString), question: isString, choices: arrayOf(isString), askedAt: isNumber, later: isBoolean }))), startedSessions: optional(arrayOf(isStartedSession)) });
 }
 
 /** A checked list, and how many of its entries were left out. */

@@ -371,7 +371,7 @@ On Windows and Linux, ⌘ is Ctrl, ⌥ is Alt and ⇧ is Shift, and the app show
 | ⌥↑ or ⌥↓ | Highlight a message to reply to (in a companion's chat, with the message box empty; Esc takes the highlight off) |
 | R | Reply to the highlighted message (in a companion's chat, with a message highlighted and the message box empty, or a job's card focused; The reply quotes it. Esc or × cancels the reply) |
 | ⌘⇧↩ | Send to the other target once (in a job's thread in a companion's chat; To the companion when the switch says The session, and the other way round. The switch stays as it is) |
-| ⌘⌥J | Find a job to filter the chat by (in a companion's chat; Opens Jobs ▾ with its search. ⌘J is the terminal) |
+| ⌘⌥J | Find a job (in a companion's chat; Opens Done in the job tray with its search. ⌘J is the terminal) |
 
 **Permissions and questions**
 

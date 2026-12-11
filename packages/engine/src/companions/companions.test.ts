@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileS
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { COMPANION_GREETING, isSessionUpdate, parseAgentMessage, queuedStartTitle, toolsFor, type CatchUp, type LaterDraft, type SessionStartAsk, type WorkerStatus } from '@seshboard/protocol';
+import { COMPANION_GREETING, COMPANION_INSTRUCTIONS, COMPANION_TOOLS, isSessionUpdate, parseAgentMessage, queuedStartTitle, toolsFor, type CatchUp, type LaterDraft, type SessionStartAsk, type WorkerStatus } from '@seshboard/protocol';
 import { openCacheDatabase } from '../db/database.ts';
 import { OrchestratorBridge } from '../orchestrator/orchestratorBridge.ts';
 import { CompanionStore } from './companionStore.ts';
@@ -632,6 +632,80 @@ describe('Companions: the background look and its suggestions', () => {
     await companions.answer(id, companions.infos()[0]!.suggestions[0]!.id, 'never');
     await companions.lookNow(id);
     expect(looks[0]).toContain('- Rewrite it in Rust');
+  });
+});
+
+describe('Companions: ask_user, its open questions (board 17)', () => {
+  it('asks once: a card in its state, returning at once', async () => {
+    const { companions, sent } = setup();
+    const { id } = await companions.create(DRAFT);
+    const said = await companions.run(id, 'own-1', 'ask_user', { question: 'Push the fix to dev?', choices: ['Push to dev', 'Keep it local'] });
+    expect(said).toEqual({ text: 'Asked. The user answers on a card; you get the answer as a message.' });
+    expect(companions.infos()[0]!.questions).toMatchObject([{ companionId: id, job: null, question: 'Push the fix to dev?', choices: ['Push to dev', 'Keep it local'], state: 'open' }]);
+    expect(sent.filter((m) => m.text.includes('Answer to'))).toEqual([]);
+  });
+
+  it('refuses a question without choices, with too many, or about a session it did not start', async () => {
+    const { companions } = setup();
+    const { id } = await companions.create(DRAFT);
+    expect(await companions.run(id, 'own-1', 'ask_user', { question: 'Which?', choices: [] })).toMatchObject({ error: true });
+    expect(await companions.run(id, 'own-1', 'ask_user', { question: 'Which?', choices: ['a', 'b', 'c', 'd'] })).toMatchObject({ error: true });
+    expect(await companions.run(id, 'own-1', 'ask_user', { question: 'Which?', choices: ['a'], job: 'someone-else' })).toMatchObject({ error: true, text: expect.stringContaining('No session someone-else') });
+    expect(companions.infos()[0]!.questions).toEqual([]);
+  });
+
+  it('replaces a question asked again about the same job while it waits, without a second card', async () => {
+    const { companions } = setup();
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    await companions.run(id, 'own-1', 'start_session', { title: 'Fix login', prompt: 'Fix it' });
+    await companions.run(id, 'own-1', 'ask_user', { question: 'Push Fix login to dev?', choices: ['Push to dev'], job: 'worker-1' });
+    await companions.run(id, 'own-1', 'ask_user', { question: 'push fix login to  dev', choices: ['Push to dev', 'Not yet'], job: 'worker-1' });
+    expect(companions.infos()[0]!.questions).toMatchObject([{ job: 'worker-1', question: 'push fix login to dev', choices: ['Push to dev', 'Not yet'] }]);
+    // The same words about no job, or another question: their own cards.
+    await companions.run(id, 'own-1', 'ask_user', { question: 'Push Fix login to dev?', choices: ['Yes'] });
+    await companions.run(id, 'own-1', 'ask_user', { question: 'Open a pull request?', choices: ['Yes'], job: 'worker-1' });
+    expect(companions.infos()[0]!.questions).toHaveLength(3);
+  });
+
+  it('sends the answer as a short message tagged with its job, and the card goes', async () => {
+    const { companions, sent } = setup();
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    await companions.run(id, 'own-1', 'start_session', { title: 'Fix login', prompt: 'Fix it' });
+    await companions.run(id, 'own-1', 'ask_user', { question: 'Push Fix login to dev?', choices: ['Push to dev', 'Keep it local'], job: 'worker-1' });
+    const [question] = companions.infos()[0]!.questions;
+    await expect(companions.answerQuestion(id, question!.id, 'answer', 'Delete it all')).rejects.toThrow('not one of its choices');
+    await companions.answerQuestion(id, question!.id, 'answer', 'Push to dev');
+    const message = sent.at(-1)!;
+    expect(message.sessionId).toBe('own-1');
+    expect(message.text).toContain('About the job "Fix login" (session worker-1): <!-- reply-to job=worker-1 -->');
+    expect(message.text).toContain('Answer to “Push Fix login to dev?”: Push to dev');
+    expect(companions.infos()[0]!.questions).toEqual([]);
+    await expect(companions.answerQuestion(id, question!.id, 'answer', 'Push to dev')).rejects.toThrow('answered already');
+    // About no job: the answer alone.
+    await companions.run(id, 'own-1', 'ask_user', { question: 'Look again tomorrow?', choices: ['Yes'] });
+    await companions.answerQuestion(id, companions.infos()[0]!.questions[0]!.id, 'answer', 'Yes');
+    expect(sent.at(-1)!.text).toContain('Answer to “Look again tomorrow?”: Yes');
+    expect(sent.at(-1)!.text).not.toContain('reply-to');
+  });
+
+  it('keeps the card with Not now, under Later, and sends nothing', async () => {
+    const { companions, sent } = setup();
+    const { id } = await companions.create(DRAFT);
+    await companions.run(id, 'own-1', 'ask_user', { question: 'Clean the worktrees?', choices: ['Clean them'] });
+    const before = sent.length;
+    const [question] = companions.infos()[0]!.questions;
+    await companions.answerQuestion(id, question!.id, 'not-now');
+    expect(companions.infos()[0]!.questions).toMatchObject([{ id: question!.id, state: 'later' }]);
+    expect(sent).toHaveLength(before);
+    // Asked again while under Later: still the one card.
+    await companions.run(id, 'own-1', 'ask_user', { question: 'Clean the worktrees?', choices: ['Clean them'] });
+    expect(companions.infos()[0]!.questions).toHaveLength(1);
+  });
+
+  it('tells the companion to ask once and not repeat open questions', () => {
+    expect(COMPANION_INSTRUCTIONS).toContain('call ask_user once');
+    expect(COMPANION_INSTRUCTIONS).toContain('Mention an open question again only when something about it changed.');
+    expect(COMPANION_TOOLS).toContain('ask_user');
   });
 });
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseCompanionReply, writeCompanionReply, type RemoteMessage } from '@seshboard/protocol/remote-client';
 import type { TranscriptItem } from './steps.ts';
-import { phoneKeyOf, phoneStartedLine, phoneCardLine, phoneJobsMentioned, phoneThreadSend, phoneAnswerQuotes, phoneBaselineSeen, phoneSeenAfter, phoneThreadMessage, phoneItemFacts, phoneJobs, phoneOverview, phoneSinceYouLooked, phoneJobStarts, phoneJobTags, phoneJobReplyDraft, isPhoneJobReply, phoneReplySend, phoneReplyTarget, swipeReplies, type PhoneReplyDraft } from './companionReplies.ts';
+import { phoneKeyOf, phoneStartedLine, phoneCardLine, phoneJobsMentioned, phoneThreadSend, phoneAnswerQuotes, phoneBaselineSeen, phoneSeenAfter, phoneThreadMessage, phoneItemFacts, phoneJobs, phoneOverview, phoneSinceYouLooked, phoneTrayNews, phoneMessageHeaders, phoneHeaderChips, phoneJobStarts, phoneJobTags, phoneJobReplyDraft, isPhoneJobReply, phoneReplySend, phoneReplyTarget, swipeReplies, type PhoneReplyDraft } from './companionReplies.ts';
 
 const message = (key: string, text: string): TranscriptItem => ({ kind: 'message', key, message: { uuid: key, role: 'user', timestamp: null, parentToolUseId: null, blocks: [{ type: 'text', text }] } as RemoteMessage });
 const text = (key: string, value = 'Noted.'): TranscriptItem => ({ kind: 'text', key, text: value });
@@ -284,3 +284,40 @@ describe('Started by on the phone (board 16)', () => {
   });
 });
 
+
+describe('the job in a message’s header and the tray’s dots on the phone (board 17)', () => {
+  type Row = { key: string; kind: string };
+  const row = (key: string, about: string[], kind = 'text') => ({ kind: 'row' as const, row: { key, kind } as Row, job: about[0] ?? null, about });
+  const isText = (r: Row) => r.kind === 'text';
+
+  it('gives a message about jobs a header, and groups consecutive ones about the same jobs', () => {
+    const headers = phoneMessageHeaders([row('a1', ['job-a']), row('a2', ['job-a']), row('a3', ['job-a', 'job-b']), row('p1', ['job-a'], 'message'), row('a4', ['job-a']), row('a5', [])], isText);
+    expect(headers.get('a1')).toEqual({ jobs: ['job-a'], first: true });
+    expect(headers.get('a2')?.first).toBe(false);
+    expect(headers.get('a3')).toEqual({ jobs: ['job-a', 'job-b'], first: true });
+    // Your message between them starts a new run; a message about no job has no header.
+    expect(headers.get('a4')?.first).toBe(true);
+    expect(headers.has('p1')).toBe(false);
+    expect(headers.has('a5')).toBe(false);
+  });
+
+  it('starts a new run after a job’s card', () => {
+    const headers = phoneMessageHeaders([row('a1', ['job-a']), { kind: 'job-card', key: 'job-card:job-a', job: 'job-a', count: 1, latest: null, lastAt: null, fresh: false }, row('a2', ['job-a'])], isText);
+    expect(headers.get('a2')?.first).toBe(true);
+  });
+
+  it('shows two chips and folds the rest into +n', () => {
+    expect(phoneHeaderChips(['a'])).toEqual({ shown: ['a'], more: 0 });
+    expect(phoneHeaderChips(['a', 'b', 'c'])).toEqual({ shown: ['a', 'b'], more: 1 });
+  });
+
+  it('puts a NEW dot on the jobs with something unseen and on their states, in place of Since you looked', () => {
+    const jobs = [
+      { id: 'a', state: 'running' as const },
+      { id: 'b', state: 'review' as const },
+    ];
+    const news = phoneTrayNews(jobs, new Map([['a', 10], ['b', 30]]), { a: 10 });
+    expect([...news.jobs]).toEqual(['b']);
+    expect([...news.states]).toEqual(['review']);
+  });
+});

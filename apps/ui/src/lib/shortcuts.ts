@@ -1562,10 +1562,10 @@ export const SHORTCUTS = [
   {
     id: "companion.find-job",
     keys: ["mod+alt+j"],
-    action: "Find a job to filter the chat by",
+    action: "Find a job",
     section: "composer",
     context: "In a companion's chat",
-    note: "Opens Jobs ▾ with its search. ⌘J is the terminal",
+    note: "Opens Done in the job tray with its search. ⌘J is the terminal",
     when: inSession,
   },
 

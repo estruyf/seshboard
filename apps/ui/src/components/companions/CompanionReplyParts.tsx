@@ -149,20 +149,25 @@ export function ReplyAction({ itemKey }: { itemKey: string }) {
  * messages have Reply on their own toolbar), the highlight the keys move, and on its answer to one of your replies its
  * name, the job and a quote of your reply.
  */
-export function CompanionItemFrame({ item, replyable, toolbar, text, children }: { item: RenderItem; replyable: boolean; toolbar: boolean; text: string; children: ReactNode }) {
+export function CompanionItemFrame({ item, replyable, toolbar, text, header, children }: { item: RenderItem; replyable: boolean; toolbar: boolean; text: string; header?: ReactNode; children: ReactNode }) {
   const chat = useContext(CompanionChatContext)!;
   const answer = item.kind === 'text' ? chat.answerOf(item.key) : null;
   const job = chat.jobOf(item.key);
   const highlighted = chat.highlighted === item.key;
   return (
     <div className={`group/reply-frame relative rounded-xl ${highlighted ? 'ring-2 ring-accent-ink/60 ring-offset-2 ring-offset-bg' : ''}`} data-reply-target={replyable ? item.key : undefined} data-reply-highlighted={highlighted || undefined} data-reply-job-of={job ?? undefined}>
+      {/* The job it is about, in its header (board 17), in the overview. */}
+      {header}
       {answer && (
         <div className="mb-1.5" data-reply-answer={answer.replyKey}>
-          <p className="mb-1 flex min-w-0 items-center gap-1.5 text-meta">
-            <SmallHead companion={chat.companion} />
-            <span className="shrink-0 font-semibold text-text">{chat.companion.name}</span>
-            {job && <JobLabel title={chat.titleOf(job)} />}
-          </p>
+          {/* The header names the companion and the job already. */}
+          {!header && (
+            <p className="mb-1 flex min-w-0 items-center gap-1.5 text-meta">
+              <SmallHead companion={chat.companion} />
+              <span className="shrink-0 font-semibold text-text">{chat.companion.name}</span>
+              {job && <JobLabel title={chat.titleOf(job)} />}
+            </p>
+          )}
           <ReplyQuote to={{ key: answer.replyKey, who: 'you', job: null, excerpt: replyExcerpt(answer.reply.text) }} companion={chat.companion} onJump={chat.jump} />
         </div>
       )}

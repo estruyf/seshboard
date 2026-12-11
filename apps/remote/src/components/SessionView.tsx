@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ChevronDown, Copy, CornerDownLeft, FileDiff, LoaderCircle, MessageCircleQuestion, MoreHorizontal, Send, Square, X, Zap } from 'lucide-react';
-import { agentName, apiRetryLine, type ApiRetry, PARENT_PLACEHOLDER, PROVIDER_NAMES, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_COMPANION_SEEN, REMOTE_FEATURE_THREAD_RELAY, REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, remoteOrchestratorOf, remoteOrchestratorOfWorker, replyToStepPlaceholder, waitsOnStep, type CatchUp, type QueuedMessage, type RemoteCompanionAsk, type RemoteCompanionRelay, type RemoteLimitStanding, type RemoteFile, type RemoteImage, type RemoteMessage, type RemoteOptions, type RemoteSessions, type SendMode } from '@seshboard/protocol/remote-client';
+import { agentName, apiRetryLine, type ApiRetry, PARENT_PLACEHOLDER, PROVIDER_NAMES, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_COMPANION_SEEN, REMOTE_FEATURE_THREAD_RELAY, REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, remoteOrchestratorOf, remoteOrchestratorOfWorker, replyToStepPlaceholder, waitsOnStep, type CatchUp, type JobFilterState, type QueuedMessage, type RemoteCompanionAsk, type RemoteCompanionRelay, type RemoteLimitStanding, type RemoteFile, type RemoteImage, type RemoteMessage, type RemoteOptions, type RemoteSessions, type SendMode } from '@seshboard/protocol/remote-client';
 import { backgroundLine, inBackground } from '../lib/background.ts';
 import { useReceivedRetry } from '../lib/receivedRetry.ts';
 import { runsOf } from '../lib/runs.ts';
@@ -15,10 +15,10 @@ import { transcriptItems } from '../lib/steps.ts';
 import { appendMessages, applyStream, applyUpdate, NOT_STREAMING, prependMessages, resultsByCall, type Streaming } from '../lib/transcript.ts';
 import type { Client } from './Connected.tsx';
 import { ItemView, type ReplyChat } from './MessageView.tsx';
-import { PhoneJobRow, PhoneJobsSheet } from './CompanionJobFilter.tsx';
+import { PhoneHeaderJobs, PhoneTrayRow, PhoneTraySheet, usePhoneTray, type PhoneQuestion } from './PhoneJobTray.tsx';
 import { PhoneQuote, PhoneRelayRow, PhoneReplyStrip, SwipeToReply } from './CompanionReplyParts.tsx';
-import { phoneAnswerQuotes, phoneItemFacts, phoneJobs, phoneJobReplyDraft, phoneJobsMentioned, phoneCardLine, phoneKeyOf, phoneJobStarts, phoneJobTags, phoneOverview, phoneReplySend, phoneReplyTarget, phoneSeenAfter, phoneBaselineSeen, phoneThreadMessage, phoneThreadSend, phoneSinceYouLooked, type PhoneReplyDraft, type PhoneThreadTarget } from '../lib/companionReplies.ts';
-import { PhoneAboutChips, PhoneJobCard, PhoneJobEcho, PhoneSendTo, PhoneSinceYouLooked, PhoneThreadHeader } from './CompanionOverview.tsx';
+import { phoneAnswerQuotes, phoneItemFacts, phoneJobs, phoneJobReplyDraft, phoneJobsMentioned, phoneCardLine, phoneKeyOf, phoneJobStarts, phoneJobTags, phoneOverview, phoneReplySend, phoneReplyTarget, phoneSeenAfter, phoneBaselineSeen, phoneThreadMessage, phoneThreadSend, phoneTrayNews, phoneMessageHeaders, type PhoneReplyDraft, type PhoneThreadTarget } from '../lib/companionReplies.ts';
+import { PhoneJobCard, PhoneJobEcho, PhoneSendTo, PhoneThreadHeader } from './CompanionOverview.tsx';
 import { replyExcerpt } from '@seshboard/protocol/remote-client';
 import { ReadSheet } from './ReadSheet.tsx';
 import { SelectionQuote } from './SelectionQuote.tsx';
@@ -131,7 +131,7 @@ export function SessionView({
   const companionList = useMemo(() => listCompanions([{ id: computerId, sessions }]), [computerId, sessions]);
   const ownCompanion = companionOwning(companionList, `${computerId}:${sessionId}`);
   const starter = ownCompanion ? null : companionStarting(companionList, `${computerId}:${sessionId}`);
-  const [companionSheet, setCompanionSheet] = useState<'rename' | 'activity' | 'jobs' | { notes: string | null } | null>(null);
+  const [companionSheet, setCompanionSheet] = useState<'rename' | 'activity' | { notes: string | null } | null>(null);
   // Its Activity, from this computer's list (the keys are the list's, `<computer>:<id>`).
   const activity = useMemo(() => {
     if (!ownCompanion) return null;
@@ -329,7 +329,7 @@ export function SessionView({
     const pending = new Set((ownCompanion.startedSessions ?? []).flatMap((s) => (s.followUp ? [s.id] : [])));
     const jobs = phoneJobs(ownCompanion.started, sessions.sessions, lanes, startedAt, prs, pending);
     const starts = phoneJobStarts(items, tags);
-    // When each job's newest message came, for "Since you looked" and what counts as seen.
+    // When each job's newest message came, for the tray's NEW dots and what counts as seen.
     const times = new Map(messages.map((m) => [m.uuid, m.timestamp]));
     const timeOf = (key: string) => times.get(key.split(':')[0]!) ?? null;
     const cards = phoneOverview(items, (i) => tags.get(i.key) ?? null, starts, (i) => phoneItemFacts(i, timeOf(i.key)), {});
@@ -338,7 +338,7 @@ export function SessionView({
     for (const c of cards) if (c.kind === 'job-card') (lastAt.set(c.job, c.lastAt), counts.set(c.job, c.count));
     return { items, tags, starts, answers: phoneAnswerQuotes(items), titles, jobs, lastAt, counts, timeOf };
   }, [ownCompanion, takesAsks, messages, sessions, results]);
-  // What you have seen of each job here (by the companion), on this phone: NEW, the echoes and "Since you looked".
+  // What you have seen of each job here (by the companion), on this phone: NEW, the echoes and the tray's dots.
   // What you have seen of its jobs: the computer's (shared with its windows), or this phone's own from a computer
   // without it. The first look marks what is there as seen.
   const seenOnComputer = features.includes(REMOTE_FEATURE_COMPANION_SEEN);
@@ -392,7 +392,22 @@ export function SessionView({
   useEffect(() => {
     if (jobFilter) markSeen(jobFilter);
   }, [jobFilter, chat, seen === null]);
-  const sinceJobs = useMemo(() => (chat && seen ? phoneSinceYouLooked(chat.jobs, chat.lastAt, seen).filter((j) => j.id !== jobFilter) : []), [chat, seen, jobFilter]);
+  // The job tray (board 17): its states with counts above the box, a state's cards in a sheet, NEW dots from `seen`.
+  const questions = useMemo<PhoneQuestion[]>(() => ownCompanion?.questions ?? [], [ownCompanion?.questions]);
+  const tray = usePhoneTray(chat?.jobs ?? [], questions);
+  const trayNews = useMemo(() => (chat && seen ? phoneTrayNews(chat.jobs.filter((j) => j.id !== jobFilter), chat.lastAt, seen) : { jobs: new Set<string>(), states: new Set<JobFilterState>() }), [chat, seen, jobFilter]);
+  const [traySheet, setTraySheet] = useState<JobFilterState | null>(null);
+  const answerQuestion = client && ownCompanion?.questions
+    ? async (questionId: string, choice: string | null) => {
+        try {
+          await client.call('companion.question', { id: ownCompanion.id, questionId, ...(choice === null ? { action: 'not-now' as const } : { action: 'answer' as const, choice }) });
+          return true;
+        } catch (e) {
+          fail(e as Error);
+          return false;
+        }
+      }
+    : null;
   // A job's thread is its session's own chat, full screen (board 16): picking a job opens it, where the phone lists it.
   const openJob = (job: string | null) => {
     if (job && onOpenSession && listed.has(job)) {
@@ -745,9 +760,8 @@ export function SessionView({
           )}
           {tasks.length > 0 && <BackgroundTasks tasks={tasks} onStop={client ? stopTask : null} />}
           <DockedPrompt prompts={prompts} client={client} sessionTitle={session?.title} onGone={onRefresh} hints={wide} typing={typing && !fine} agent={agentName(session?.provider)} />
-          {/* A companion's job filter, just above the message box (under the prompts and Up next), in its column. */}
-          {chat && <PhoneSinceYouLooked jobs={sinceJobs} onOpen={openJob} />}
-          {chat && <PhoneJobRow jobs={chat.jobs} picked={jobFilter} onPick={openJob} onJobs={() => setCompanionSheet('jobs')} wide={wide} />}
+          {/* A companion's job tray, just above the message box (under the prompts and Up next), in its column. */}
+          {chat && (chat.jobs.length > 0 || questions.length > 0) && <PhoneTrayRow counts={tray.counts} news={trayNews.states} onOpen={setTraySheet} wide={wide} />}
           {/* A job's own chat: the box sends to the session, or to its companion (board 16). */}
           {jobThread && starter && <PhoneSendTo name={starter.name} value={threadTarget} onChange={setThreadTarget} />}
           {session?.readOnly ? (
@@ -861,16 +875,19 @@ export function SessionView({
             suggestions={suggestionCards}
           />
         )}
-        {companionSheet === 'jobs' && ownCompanion && chat && (
-          <PhoneJobsSheet
-            name={ownCompanion.name}
+        {traySheet && ownCompanion && chat && (
+          <PhoneTraySheet
+            state={traySheet}
             jobs={chat.jobs}
-            picked={jobFilter}
-            onPick={(job) => {
-              setCompanionSheet(null);
+            questions={questions}
+            companion={ownCompanion}
+            news={trayNews.jobs}
+            onOpenJob={(job) => {
+              setTraySheet(null);
               openJob(job);
             }}
-            onClose={() => setCompanionSheet(null)}
+            onAnswer={answerQuestion}
+            onClose={() => setTraySheet(null)}
           />
         )}
         {companionSheet === 'rename' && ownCompanion && client && <RenameCompanionSheet name={ownCompanion.name} onSave={(name) => client.call('companion.rename', { id: ownCompanion.id, name }).then(() => undefined)} onClose={() => setCompanionSheet(null)} />}
@@ -993,12 +1010,14 @@ function Transcript({
     const jobOf = (row: (typeof rows)[number]) => (row.kind === 'relay' ? row.relay.sessionId : row.kind === 'item' ? (chat.tags.get(row.key) ?? null) : null);
     const facts = (row: (typeof rows)[number]) =>
       row.kind === 'item' ? phoneItemFacts(row.item, chat.timeOf(row.key)) : row.kind === 'relay' ? { at: row.relay.at, message: true, report: null, line: row.relay.text.split('\n')[0] ?? null, alsoPosted: false, relay: true } : { at: row.ask.at, message: false, report: null, line: null, alsoPosted: false };
-    // The jobs a message of the companion's is about, for its About chips (board 16).
+    // The jobs a message of the companion's is about, for the job chips in its header (board 17).
     const named = chat.jobs.map((j) => ({ id: j.id, title: j.title }));
     const aboutOf = (row: (typeof rows)[number], job: string | null) => [...new Set([...(job ? [job] : []), ...(row.kind === 'item' && row.item.kind === 'text' ? phoneJobsMentioned(row.item.text, named) : [])])];
     return phoneOverview(rows, jobOf, chat.starts, facts, chat.seen, aboutOf);
   }, [rows, chat]);
   const jobById = useMemo(() => new Map((chat?.jobs ?? []).map((j) => [j.id, j])), [chat]);
+  // The job in each of the companion's messages' headers (board 17): one header per run about the same jobs.
+  const headers = useMemo(() => (overview ? phoneMessageHeaders(overview, (row) => row.kind === 'item' && row.item.kind === 'text') : new Map<string, { jobs: readonly string[]; first: boolean }>()), [overview]);
   // A quote jumps to what it quotes and flashes it: All first when the filter hides it, earlier pages when it isn't loaded.
   const [flash, setFlash] = useState<string | null>(null);
   const jumping = useRef<string | null>(null);
@@ -1177,8 +1196,10 @@ function Transcript({
                     return (
                       <Fragment key={item.key}>
                         <div className={`rounded-xl ${flash === item.key ? 'reply-flash' : ''}`} data-remote-item={item.key} data-reply-job-of={job}>
+                          {/* The job it is about, in its header (board 17). */}
+                          {chat && headers.get(item.key)?.first && <PhoneHeaderJobs name={chat.companion.name} jobs={headers.get(item.key)!.jobs.flatMap((id) => (jobById.get(id) ? [jobById.get(id)!] : []))} onOpen={(id) => chat.onFilter(id)} />}
                           {/* The companion's answer to your reply: its name and the job, then a quote of what you wrote. */}
-                          {chat && answer && (
+                          {chat && answer && !headers.has(item.key) && (
                             <div className="mb-1.5" data-reply-answer={answer.replyKey}>
                               <p className="mb-1 flex min-w-0 items-center gap-1.5 text-meta">
                                 <span className="shrink-0 font-semibold text-text">{chat.companion.name}</span>
@@ -1194,7 +1215,6 @@ function Transcript({
                             {turnLine(end)}
                           </p>
                         )}
-                        {chat && entry.about.length > 0 && <PhoneAboutChips jobs={entry.about.flatMap((id) => (jobById.get(id) ? [jobById.get(id)!] : []))} onOpen={(id) => chat.onFilter(id)} />}
                       </Fragment>
                     );
                   })}

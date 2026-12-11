@@ -1494,4 +1494,20 @@ export const migrations: readonly string[] = [
   ALTER TABLE companion_sessions ADD COLUMN started_from_key TEXT;
   ALTER TABLE companion_sessions ADD COLUMN started_from_excerpt TEXT;
   `,
+  // v105: a companion's open questions (#424, board 17): what it asked you once with ask_user, a card in its job tray
+  // until you answer. `job` is the session it is about (null: none), `choices_json` its button labels, `state` open,
+  // later (Not now) or answered. Your answers: kept, with the rest of a companion's.
+  `
+  CREATE TABLE companion_questions (
+    id           TEXT PRIMARY KEY,
+    companion_id TEXT NOT NULL,
+    job          TEXT,
+    question     TEXT NOT NULL,
+    choices_json TEXT NOT NULL,
+    state        TEXT NOT NULL DEFAULT 'open',
+    asked_at     INTEGER NOT NULL,
+    answered_at  INTEGER
+  );
+  CREATE INDEX companion_questions_companion ON companion_questions (companion_id, asked_at);
+  `,
 ];

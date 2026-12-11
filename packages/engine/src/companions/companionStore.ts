@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { COMPANION_ASK_STATES, isCompanionReach, type CompanionAsk, type CompanionReach, type CompanionAskState, type CompanionRelay, firstUnusedBody, firstUnusedColor, isCompanionAppearance, isCompanionBody, isCompanionColor, isCompanionVoice, isRuleTool, readLookSchedule, type CompanionAppearance, type CompanionBody, type CompanionColor, type CompanionVoice, type CompanionRule, type CompanionSessionKind, type CompanionSuggestion, type LookSchedule, type RuleChoice, type RuleTool, type SuggestionState } from '@seshboard/protocol';
+import { COMPANION_ASK_STATES, isCompanionReach, type CompanionAsk, type CompanionReach, type CompanionAskState, type CompanionRelay, firstUnusedBody, firstUnusedColor, isCompanionAppearance, isCompanionBody, isCompanionColor, isCompanionVoice, isRuleTool, readLookSchedule, type CompanionAppearance, type CompanionBody, type CompanionColor, type CompanionVoice, type CompanionRule, type CompanionSessionKind, type CompanionSuggestion, type CompanionQuestion, type CompanionQuestionState, type LookSchedule, type RuleChoice, type RuleTool, type SuggestionState } from '@seshboard/protocol';
 
 /** A companion as it is stored: `companions` and its rows in `companion_projects`. */
 export interface StoredCompanion {
@@ -132,6 +132,11 @@ export class CompanionStore {
       addSuggestion: db.prepare('INSERT INTO companion_suggestions (id, companion_id, project_root, text, state, created_at) VALUES (?, ?, ?, ?, \'new\', ?)'),
       answerSuggestion: db.prepare('UPDATE companion_suggestions SET state = ?, answered_at = ? WHERE id = ?'),
       removeSuggestions: db.prepare('DELETE FROM companion_suggestions WHERE companion_id = ?'),
+      questions: db.prepare("SELECT id, companion_id AS companionId, job, question, choices_json AS choicesJson, asked_at AS askedAt, state FROM companion_questions WHERE companion_id = ? AND state != 'answered' ORDER BY asked_at, rowid"),
+      addQuestion: db.prepare("INSERT INTO companion_questions (id, companion_id, job, question, choices_json, state, asked_at) VALUES (?, ?, ?, ?, ?, 'open', ?)"),
+      replaceQuestion: db.prepare('UPDATE companion_questions SET question = ?, choices_json = ? WHERE id = ?'),
+      setQuestionState: db.prepare('UPDATE companion_questions SET state = ?, answered_at = ? WHERE id = ?'),
+      removeQuestions: db.prepare('DELETE FROM companion_questions WHERE companion_id = ?'),
       addLook: db.prepare('INSERT INTO companion_looks (companion_id, at, tokens, tokens_unknown, suggestions, error) VALUES (?, ?, ?, ?, ?, ?)'),
       looks: db.prepare('SELECT at, tokens, tokens_unknown, suggestions, error FROM companion_looks WHERE companion_id = ? ORDER BY at DESC, id DESC LIMIT ?'),
       removeLooks: db.prepare('DELETE FROM companion_looks WHERE companion_id = ?'),
@@ -285,6 +290,7 @@ export class CompanionStore {
     this.statements.removeRules.run(id);
     this.statements.removeSeen.run(id);
     this.statements.removeSuggestions.run(id);
+    this.statements.removeQuestions.run(id);
     this.statements.removeLooks.run(id);
     this.cache = null;
   }
@@ -318,6 +324,25 @@ export class CompanionStore {
 
   setSuggestionState(id: string, state: SuggestionState): void {
     this.statements.answerSuggestion.run(state, this.now(), id);
+  }
+
+  /** Its questions not answered yet (open, or under Later), oldest first. */
+  questionsOf(id: string): CompanionQuestion[] {
+    const rows = this.statements.questions.all(id) as unknown as Array<Omit<CompanionQuestion, 'choices'> & { choicesJson: string }>;
+    return rows.map(({ choicesJson, ...q }) => ({ ...q, choices: JSON.parse(choicesJson) as string[] }));
+  }
+
+  addQuestion(question: Omit<CompanionQuestion, 'state'>): void {
+    this.statements.addQuestion.run(question.id, question.companionId, question.job, question.question, JSON.stringify(question.choices), question.askedAt);
+  }
+
+  /** A second ask of the same question: its words and choices replace the card's, which stays where it is. */
+  replaceQuestion(id: string, question: string, choices: readonly string[]): void {
+    this.statements.replaceQuestion.run(question, JSON.stringify(choices), id);
+  }
+
+  setQuestionState(id: string, state: CompanionQuestionState): void {
+    this.statements.setQuestionState.run(state, state === 'answered' ? this.now() : null, id);
   }
 
   rulesOf(companionId: string): CompanionRule[] {

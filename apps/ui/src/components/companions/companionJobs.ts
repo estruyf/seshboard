@@ -69,7 +69,7 @@ const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'
 /**
  * The jobs an item is about, from the sessions it names (#424, board 16): their ids or titles in a message's text, or
  * the sessions its tool calls act on (start_session's result, message_session, read_session, wait_for_session). In the
- * order the companion started them. A message about several stays in the overview, with an About chip for each.
+ * order the companion started them. A message about several stays in the overview, with a chip for each in its header.
  */
 export function jobsMentioned(item: DisplayItem | RenderItem, started: readonly JobSession[]): string[] {
   const found = new Set<string>();
@@ -199,7 +199,7 @@ export function jobStarts(items: readonly DisplayItem[], tags: ReadonlyArray<str
 }
 
 /**
- * The jobs each of the companion's messages is about, by its key, for its About chips: what it names, the jobs its
+ * The jobs each of the companion's messages is about, by its key, for the job chips in its header: what it names, the jobs its
  * turn's calls act on (message_session, read_session, wait_for_session), and its own job (`tags`). Only messages about at least one job are listed.
  */
 export function aboutJobs(items: readonly DisplayItem[], tags: ReadonlyArray<string | null>, started: readonly JobSession[]): Map<string, string[]> {

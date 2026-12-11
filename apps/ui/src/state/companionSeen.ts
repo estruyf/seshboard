@@ -1,6 +1,6 @@
 /*
  * What you have seen of a companion's jobs (#424, board 14): by job, the time of the newest item you saw in it. NEW on
- * a job's card, its echo at the bottom of the overview and its "Since you looked" chip all come from it. The engine
+ * a job's card, its echo at the bottom of the overview and the NEW dots in the job tray (board 17) all come from it. The engine
  * keeps it (`companion_seen`), so it is the same after a restart, in every window and on the phone. Pure, so tests
  * import it; `companionSeenStore.ts` applies it. Two kinds of keys are not jobs: `*` marks the first look done, and
  * `done:<job>` is when you closed a job with Done (`jobReview.ts`).
@@ -74,7 +74,7 @@ export function baselineSeen(lastAt: ReadonlyMap<string, number | null>): SeenMa
   return out;
 }
 
-/** A job as the "Since you looked" row needs it. */
+/** A job as the tray's NEW dots need it. */
 export interface LookedJob {
   id: string;
   /** Waiting for you, to review, to follow up, working, or done (`jobStateOf`). */
@@ -83,9 +83,18 @@ export interface LookedJob {
   lastAt: number | null;
 }
 
-/** "Since you looked": the jobs with something you haven't seen, those that need you first, then the newest. */
+/** The jobs with something you haven't seen, those that need you first, then the newest: the tray's NEW dots (`trayNews`). */
 export function sinceYouLooked<J extends LookedJob>(jobs: readonly J[], seen: SeenMap): J[] {
   return jobs
     .filter((j) => j.lastAt !== null && j.lastAt > (seen[j.id] ?? 0))
     .sort((a, b) => Number(b.state === 'needs-you') - Number(a.state === 'needs-you') || Number(b.state === 'review') - Number(a.state === 'review') || Number(b.state === 'follow-up') - Number(a.state === 'follow-up') || b.lastAt! - a.lastAt!);
+}
+
+/**
+ * The job tray's NEW dots (board 17): the jobs with something you haven't seen (`sinceYouLooked`), a dot on each card,
+ * and the states that hold one, a dot on their button.
+ */
+export function trayNews<J extends LookedJob>(jobs: readonly J[], seen: SeenMap): { jobs: ReadonlySet<string>; states: ReadonlySet<J['state']> } {
+  const fresh = sinceYouLooked(jobs, seen);
+  return { jobs: new Set(fresh.map((j) => j.id)), states: new Set(fresh.map((j) => j.state)) };
 }

@@ -264,32 +264,40 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     await shot?.(win, 'phone-companion-activity.png');
     await js(`document.querySelector('[data-remote-sheet="companion-activity"] button[aria-label="Close"]')?.click()`);
     await waitInPage(win, `!document.querySelector('[data-remote-sheet="companion-activity"]')`, 3_000);
-    // Its job row (#424): All and chips only for live jobs, wrapping instead of scrolling sideways; Jobs ▾ is a sheet that
-    // finds a job by typing, and a tap filters to it; All brings everything back.
-    const chips = `[...document.querySelectorAll('[data-remote-session-view] [data-job-chips] [data-job-chip]')].map((c) => c.dataset.jobChip + ':' + (c.dataset.jobChipStatus ?? ''))`;
-    const liveRow = `${chips}[0] === 'all:' && ${chips}.length >= 2 && ${chips}.slice(1).every((c) => /:(needs-you|unread|error|working|background)$/.test(c)) && document.querySelector('[data-remote-session-view] [data-job-picker-open]')?.innerText.includes('2')`;
-    if (!(await waitInPage(win, `${liveRow} && (() => { const r = document.querySelector('[data-remote-session-view] [data-job-chips]'); return r.scrollWidth <= r.clientWidth + 1; })()`, 5_000))) return `Nova's job row is not All, live chips and Jobs 2, or it scrolls sideways (${await js(`JSON.stringify(${chips})`)})`;
+    // Its job tray (#424, board 17): a row of states with counts above the box, no job filter row, no Since you looked
+    // and no About rows; a state opens a sheet with its cards, and a card's Open thread opens the job's own chat.
+    const tabs = `[...document.querySelectorAll('[data-remote-session-view] [data-job-tray-tab]')].map((c) => c.dataset.jobTrayTab + ':' + c.dataset.jobTrayCount)`;
+    if (!(await waitInPage(win, `${tabs}.length >= 4 && ${tabs}[0].startsWith('needs-you:') && !document.querySelector('[data-remote-session-view] [data-job-filter], [data-remote-session-view] [data-since-you-looked], [data-remote-session-view] [data-about-chips]') && (() => { const r = document.querySelector('[data-remote-session-view] [data-job-tray-states]'); return !!r && r.scrollWidth <= r.clientWidth + 1; })()`, 5_000))) return `Nova's job tray is not its states with counts above the box, or the old rows are still there (${await js(`JSON.stringify(${tabs})`)})`;
     // Just above the message box, at its edges.
     const place = (await js(
-      `(() => { const row = document.querySelector('[data-remote-session-view] [data-job-filter]'); const form = row?.nextElementSibling; const box = form?.tagName === 'FORM' ? form.querySelector('textarea[data-remote-message]')?.closest('.bg-card') : null; const col = row?.querySelector('[data-job-filter-column]')?.getBoundingClientRect(); const b = box?.getBoundingClientRect(); return b && col ? [col.left, col.right, b.left, b.right].map((n) => Math.round(n * 10) / 10) : null; })()`,
+      `(() => { const tray = document.querySelector('[data-remote-session-view] [data-job-tray]'); const form = tray?.nextElementSibling; const box = form?.tagName === 'FORM' ? form.querySelector('textarea[data-remote-message]')?.closest('.bg-card') : null; const col = tray?.querySelector('[data-job-tray-states]')?.getBoundingClientRect(); const b = box?.getBoundingClientRect(); return b && col ? [col.left, col.right, b.left, b.right].map((n) => Math.round(n * 10) / 10) : null; })()`,
     )) as number[] | null;
-    if (!place) return 'Nova’s job row is not just above the message box';
-    if (Math.abs(place[0]! - place[2]!) > 1 || Math.abs(place[1]! - place[3]!) > 1) return `Nova’s job row (${place[0]}–${place[1]}) is not at the message box's edges (${place[2]}–${place[3]})`;
-    await shot?.(win, 'phone-companion-job-row.png');
-    await js(`document.querySelector('[data-remote-session-view] [data-job-picker-open]').click()`);
-    if (!(await waitInPage(win, `!!document.querySelector('[data-remote-sheet="companion-jobs"] [data-job-picker-group="live"] [data-job-picker-option]')`, 5_000))) return 'Jobs ▾ did not open a sheet with Nova’s live jobs';
-    const search = `document.querySelector('[data-remote-sheet="companion-jobs"] [data-job-picker-search]')`;
-    await js(`(() => { const el = ${search}; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, 'login form'); el.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-    const options = `document.querySelectorAll('[data-remote-sheet="companion-jobs"] [data-job-picker-option]')`;
-    if (!(await waitInPage(win, `${options}.length === 1 && ${options}[0].innerText.includes('Move the login form')`, 3_000))) return `typing in Jobs ▾ did not find the job alone (${await js(`document.querySelector('[data-remote-sheet="companion-jobs"] [role=listbox]')?.innerText ?? 'no list'`)})`;
-    await shot?.(win, 'phone-companion-jobs.png');
-    await js(`${options}[0].click()`);
+    if (!place) return 'Nova’s job tray is not just above the message box';
+    if (Math.abs(place[0]! - place[2]!) > 1 || Math.abs(place[1]! - place[3]!) > 1) return `Nova’s job tray (${place[0]}–${place[1]}) is not at the message box's edges (${place[2]}–${place[3]})`;
+    await shot?.(win, 'phone-companion-job-tray.png');
+    // The state that holds "Move the login form": its sheet lists it with Open thread.
+    const loginCard = `[...document.querySelectorAll('[data-remote-sheet="companion-tray"] [data-job-tray-card]')].find((c) => c.innerText.includes('Move the login form'))`;
+    let found = false;
+    for (const state of ['needs-you', 'running', 'review', 'follow-up', 'done']) {
+      if (!(await js(`!!document.querySelector('[data-remote-session-view] [data-job-tray-tab="${state}"]')`))) continue;
+      await js(`document.querySelector('[data-remote-session-view] [data-job-tray-tab="${state}"]').click()`);
+      if (!(await waitInPage(win, `!!document.querySelector('[data-remote-sheet="companion-tray"] [data-job-tray-list="${state}"]')`, 3_000))) return `the tray's ${state} did not open its sheet`;
+      if (await js(`!!${loginCard}`)) {
+        found = true;
+        break;
+      }
+      await js(`document.querySelector('[data-remote-sheet="companion-tray"] button[aria-label="Close"]')?.click()`);
+      await waitInPage(win, `!document.querySelector('[data-remote-sheet="companion-tray"]')`, 3_000);
+    }
+    if (!found) return 'no state of the tray lists Move the login form';
+    await shot?.(win, 'phone-companion-tray-sheet.png');
+    await js(`${loginCard}.querySelector('[data-job-tray-action="open"]').click()`);
     // Its thread is the job's own chat, full screen (board 16): Started by Nova over it, and its box sends to the session
     // or, with the switch, to Nova.
     const box = `document.querySelector('[data-remote-session-view] textarea[data-remote-message]')`;
     const target = (which: string) => `document.querySelector('[data-remote-session-view] [data-job-thread-target="${which}"]')`;
-    if (!(await waitInPage(win, `!document.querySelector('[data-remote-sheet="companion-jobs"]') && !!document.querySelector('[data-remote-started-by-companion="Nova"]') && ${target('session')}?.getAttribute('aria-checked') === 'true' && ['Message the session', 'Add to Up next'].includes(${box}?.placeholder) && (document.querySelector('[data-remote-session-view] [data-job-thread-sees]')?.innerText ?? '') === 'Nova sees what you send here'`, 5_000)))
-      return `picking a job in Jobs ▾ did not open its own chat with Started by Nova and the switch on The session (${await js(`JSON.stringify({ title: document.querySelector('[data-remote-session-view] h1')?.innerText ?? null, placeholder: ${box}?.placeholder ?? null, switch: !!${target('session')} })`)})`;
+    if (!(await waitInPage(win, `!document.querySelector('[data-remote-sheet="companion-tray"]') && !!document.querySelector('[data-remote-started-by-companion="Nova"]') && ${target('session')}?.getAttribute('aria-checked') === 'true' && ['Message the session', 'Add to Up next'].includes(${box}?.placeholder) && (document.querySelector('[data-remote-session-view] [data-job-thread-sees]')?.innerText ?? '') === 'Nova sees what you send here'`, 5_000)))
+      return `Open thread in the tray did not open the job's own chat with Started by Nova and the switch on The session (${await js(`JSON.stringify({ title: document.querySelector('[data-remote-session-view] h1')?.innerText ?? null, placeholder: ${box}?.placeholder ?? null, switch: !!${target('session')} })`)})`;
     await js(`${target('companion')}.click()`);
     if (!(await waitInPage(win, `${target('companion')}?.getAttribute('aria-checked') === 'true' && ${box}?.placeholder === 'Ask Nova about this job'`, 3_000))) return 'Ask Nova instead did not switch the box to Nova';
     await shot?.(win, 'phone-companion-thread.png');
@@ -317,7 +325,7 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     await js("history.replaceState({ kind: 'settings' }, ''); location.reload()");
     if (!(await waitInPage(win, `Boolean(document.querySelector('[data-remote-settings-switch="companion:Nova"]')) && Boolean(document.querySelector('[data-remote-settings-switch="companion:Atlas"]'))`, 15_000))) return 'Settings has no notifications switch per companion';
     await js("document.querySelector('[data-remote-settings-back]')?.click()");
-    return 'ok: Settings had a notifications switch per companion; the strip had Nova first with a badge for its question and suggestion and Atlas, Not now put its suggestion card away, its chat stayed out of the list, the card named Nova, its Activity bar and sheet listed what it started with its tokens, its job row had chips for its live jobs and Jobs ▾ found one by typing and opened its own chat, with Started by Nova and The session or Ask Nova instead over its box, its ⋯ had Rename, Pause and Notes, Notes showed its index and opened a file from it, and Started by Nova led back';
+    return 'ok: Settings had a notifications switch per companion; the strip had Nova first with a badge for its question and suggestion and Atlas, Not now put its suggestion card away, its chat stayed out of the list, the card named Nova, its Activity bar and sheet listed what it started with its tokens, its job tray had its states with counts above the box (no job row, Since you looked or About rows), a state’s sheet listed a job whose Open thread opened its own chat, with Started by Nova and The session or Ask Nova instead over its box, its ⋯ had Rename, Pause and Notes, Notes showed its index and opened a file from it, and Started by Nova led back';
   });
 }
 

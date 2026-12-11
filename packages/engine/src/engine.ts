@@ -4358,6 +4358,7 @@ export function createEngine(options: EngineOptions): Engine {
         setPaused: (id, paused) => companions.setPaused(id, paused),
         notes: (id, path) => companions.notes(id, path),
         answer: (id, suggestionId, action) => companions.answer(id, suggestionId, action),
+        answerQuestion: (id, questionId, action, choice) => companions.answerQuestion(id, questionId, action, choice),
         asks: (sessionId) => companions.asks(sessionId),
         relays: (sessionId) => companions.relays(sessionId),
         seen: (id) => companions.seen(id),
@@ -6093,6 +6094,14 @@ export function createEngine(options: EngineOptions): Engine {
       return {};
     },
     'companions.lookNow': async ({ id }) => ({ held: await companions.lookNow(id) }),
+    'companions.question': async ({ id, questionId, action, choice }) => {
+      try {
+        await companions.answerQuestion(id, questionId, action, choice);
+      } catch (error) {
+        throw new RpcError('INVALID', (error as Error).message);
+      }
+      return {};
+    },
     'companions.suggestion': async ({ id, suggestionId, action }) => {
       try {
         await companions.answer(id, suggestionId, action);

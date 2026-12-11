@@ -1,0 +1,369 @@
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { ChevronDown, Search } from 'lucide-react';
+import { jobMatches, startOfDay, trayButtons, trayCounts, trayGroups, trayHeight, trayView, TRAY_LABEL, TRAY_ROWS, type CompanionQuestion, type NamedCompanion, type TrayCard, type TrayState } from '@seshboard/protocol/client';
+import { useEngineConnection } from '../../engine/useEngine.ts';
+import { shortAge } from '../../lib/format.ts';
+import { matches } from '../../lib/shortcuts.ts';
+import { useReducedMotion } from '../../lib/useMedia.ts';
+import { useCompanionTray } from '../../state/companionTrayStore.ts';
+import { useProjects } from '../../state/projectsStore.ts';
+import { ProjectIcon } from '../ProjectIcon.tsx';
+import { Button } from '../ui/Button.tsx';
+import { FIELD } from '../ui/fieldStyles.ts';
+import { CompanionAvatar } from './CompanionAvatar.tsx';
+import { laneVars, REVIEW_DOT, useJobLine, type CompanionOverviewValue } from './CompanionOverview.tsx';
+import { CHIP_DOT, type ChatJob } from './companionReplyState.ts';
+import { trayJobActions, trayQuestionActions, TRAY_ROW, type TrayAction } from './companionTrayCards.ts';
+import { answersOnCard } from './jobAsk.ts';
+import { useAnswerJobAsk, useJobAsk } from './JobQuestionCard.tsx';
+
+/*
+ * The job tray above a companion's message box (#424, board 17): one row of states with counts (a tablist), and the
+ * picked state's jobs as compact cards with their next action. The companion's open questions (ask_user) are cards
+ * under Needs you. Open, the list keeps one height while you switch states (`trayHeight`), so the chat never jumps;
+ * past three rows it scrolls inside.
+ */
+
+/** Each state's dot: the state colours (AGENTS.md › Status colours), To follow up a neutral grey. */
+const STATE_DOT: Record<TrayState, string> = { 'needs-you': CHIP_DOT['needs-you'], running: CHIP_DOT.running, review: REVIEW_DOT, 'follow-up': 'bg-faint', done: 'bg-ok' };
+
+/** What an empty state says in its list. */
+const EMPTY: Record<TrayState, string> = { 'needs-you': 'Nothing needs you.', running: 'Nothing is working.', review: 'Nothing to review.', 'follow-up': 'Nothing to follow up.', done: 'Nothing done today.' };
+
+export function CompanionJobTray({ companion, jobs, news, overview, active }: { companion: NamedCompanion; jobs: readonly ChatJob[]; news: { jobs: ReadonlySet<string>; states: ReadonlySet<string> }; overview: CompanionOverviewValue; active: boolean }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  const questions = companion.questions;
+  const groups = useMemo(() => trayGroups(jobs, questions.map((q) => ({ ...q, ...(q.state === 'later' ? { later: true } : {}) })), startOfDay(now)), [jobs, questions, now]);
+  const counts = useMemo(() => trayCounts(groups), [groups]);
+  const choice = useCompanionTray((s) => s.choices[companion.id] ?? null);
+  const view = trayView(choice, counts);
+  const buttons = trayButtons(counts);
+  const choose = (open: boolean, state: TrayState) => useCompanionTray.getState().choose(companion.id, { open, state, needsYou: counts['needs-you'] });
+  const tabs = useRef<Array<HTMLButtonElement | null>>([]);
+  const panelId = useId();
+  const searchRef = useRef<HTMLInputElement>(null);
+  const [findAsked, setFindAsked] = useState(0);
+
+  // ⌥⌘J: Done, with Earlier's search focused, while this chat's pane is the active one.
+  useEffect(() => {
+    if (!active) return;
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (!matches(event, 'companion.find-job') || event.defaultPrevented) return;
+      event.preventDefault();
+      useCompanionTray.getState().choose(companion.id, { open: true, state: 'done', needsYou: counts['needs-you'] });
+      setFindAsked((n) => n + 1);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [active, companion.id, counts]);
+  useEffect(() => {
+    if (findAsked) searchRef.current?.focus();
+  }, [findAsked]);
+
+  if (!jobs.length && !questions.length) return null;
+  const pick = (state: TrayState) => (state === view.state ? choose(!view.open, state) : choose(true, state));
+  const move = (from: number, e: KeyboardEvent<HTMLButtonElement>) => {
+    const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : e.key === 'Home' ? -from : e.key === 'End' ? buttons.length - 1 - from : 0;
+    if (!step) return;
+    e.preventDefault();
+    const to = (from + step + buttons.length) % buttons.length;
+    choose(true, buttons[to]!);
+    tabs.current[to]?.focus();
+  };
+  return (
+    // In the composer's column, right above the box: its edges are the message box's.
+    <div className="min-w-0 shrink-0 rounded-[14px] bg-text/6 p-1" data-job-tray={view.open ? 'open' : 'folded'} data-job-tray-state={view.state}>
+      <div className="flex min-w-0 items-center gap-1">
+        <div role="tablist" aria-label="Jobs by state" className="flex min-w-0 flex-1 flex-wrap items-center gap-0.5" data-job-tray-states>
+          {buttons.map((state, i) => {
+            const selected = state === view.state;
+            return (
+              <button
+                key={state}
+                ref={(el) => void (tabs.current[i] = el)}
+                type="button"
+                role="tab"
+                id={`${panelId}-tab-${state}`}
+                aria-selected={selected}
+                aria-controls={panelId}
+                aria-expanded={selected ? view.open : undefined}
+                tabIndex={selected ? 0 : -1}
+                onClick={() => pick(state)}
+                onKeyDown={(e) => move(i, e)}
+                className={`relative flex h-7 min-w-0 items-center gap-1.5 rounded-full border px-2.5 text-ui ${selected ? 'border-edge bg-card font-semibold text-text' : 'border-transparent text-muted hover:bg-border/45 hover:text-text'}`}
+                data-job-tray-tab={state}
+                data-job-tray-count={counts[state]}
+              >
+                <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${STATE_DOT[state]}`} />
+                <span className="truncate">{TRAY_LABEL[state]}</span>
+                <span className="tabular-nums">{counts[state]}</span>
+                {news.states.has(state) && (
+                  <span className="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-warn" data-job-tray-tab-new>
+                    <span className="sr-only">, something new</span>
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+        <Button
+          variant="quiet"
+          size="sm"
+          iconOnly
+          icon={<ChevronDown size={14} aria-hidden className={view.open ? '' : 'rotate-180'} />}
+          aria-label={view.open ? 'Fold the jobs' : 'Show the jobs'}
+          aria-expanded={view.open}
+          aria-controls={panelId}
+          onClick={() => choose(!view.open, view.state)}
+          className="shrink-0"
+          data-job-tray-fold
+        />
+      </div>
+      <TrayList
+        id={panelId}
+        labelledBy={`${panelId}-tab-${view.state}`}
+        open={view.open}
+        state={view.state}
+        cards={groups.cards[view.state]}
+        later={view.state === 'needs-you' ? groups.later : []}
+        earlier={view.state === 'done' ? groups.earlier : []}
+        height={Math.max(TRAY_ROW, trayHeight(counts, TRAY_ROW))}
+        companion={companion}
+        news={news.jobs}
+        overview={overview}
+        now={now}
+        searchRef={searchRef}
+      />
+    </div>
+  );
+}
+
+/**
+ * The picked state's list: the tray's fixed height, its cards from the top, calm space under a short list, and inside
+ * scroll with a fade and "+n more" past three rows. Done adds Earlier with its search; Needs you its questions under
+ * Later, folded.
+ */
+function TrayList({
+  id,
+  labelledBy,
+  open,
+  state,
+  cards,
+  later,
+  earlier,
+  height,
+  companion,
+  news,
+  overview,
+  now,
+  searchRef,
+}: {
+  id: string;
+  labelledBy: string;
+  open: boolean;
+  state: TrayState;
+  cards: ReadonlyArray<TrayCard<ChatJob, CompanionQuestion>>;
+  later: readonly CompanionQuestion[];
+  earlier: readonly ChatJob[];
+  height: number;
+  companion: NamedCompanion;
+  news: ReadonlySet<string>;
+  overview: CompanionOverviewValue;
+  now: number;
+  searchRef: React.RefObject<HTMLInputElement | null>;
+}) {
+  const reduced = useReducedMotion();
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [atEnd, setAtEnd] = useState(true);
+  const [laterOpen, setLaterOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const found = useMemo(() => earlier.filter((j) => jobMatches(j, query)), [earlier, query]);
+  const rows = cards.length + (later.length ? 1 : 0) + (earlier.length ? 1 : 0);
+  const more = Math.max(0, rows - TRAY_ROWS);
+  // A new state starts at its top.
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: 0 });
+  }, [state]);
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const check = () => setAtEnd(el.scrollTop + el.clientHeight >= el.scrollHeight - 2);
+    check();
+    const observer = new ResizeObserver(check);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [open, state, cards.length, laterOpen, found.length]);
+  if (!open) return <div id={id} role="tabpanel" aria-labelledby={labelledBy} hidden data-job-tray-list />;
+  return (
+    <div
+      id={id}
+      role="tabpanel"
+      aria-labelledby={labelledBy}
+      className="relative mt-1 min-w-0"
+      style={{ height, transition: reduced ? 'none' : 'height 150ms ease' }}
+      data-job-tray-list={state}
+      data-job-tray-height={height}
+    >
+      <div ref={scrollRef} onScroll={(e) => setAtEnd(e.currentTarget.scrollTop + e.currentTarget.clientHeight >= e.currentTarget.scrollHeight - 2)} className="h-full overflow-y-auto overscroll-contain" data-job-tray-scroll>
+        {!cards.length && !later.length && !earlier.length ? (
+          <p className="px-2.5 py-2 text-ui text-muted" data-job-tray-empty>
+            {EMPTY[state]}
+          </p>
+        ) : (
+          <ul className="flex min-w-0 flex-col gap-1" aria-label={TRAY_LABEL[state]}>
+            {cards.map((card) =>
+              card.kind === 'job' ? (
+                <TrayJobCard key={card.job.id} job={card.job} fresh={news.has(card.job.id)} overview={overview} />
+              ) : (
+                <TrayQuestionCard key={card.question.id} question={card.question} companion={companion} now={now} later={false} />
+              ),
+            )}
+            {later.length > 0 && (
+              <li className="flex min-w-0 flex-col gap-1" data-job-tray-later={later.length}>
+                <Button variant="quiet" size="sm" aria-expanded={laterOpen} onClick={() => setLaterOpen((o) => !o)} className="self-start" data-job-tray-later-toggle>
+                  <ChevronDown size={13} aria-hidden className={laterOpen ? '' : '-rotate-90'} /> Later {later.length}
+                </Button>
+                {laterOpen && (
+                  <ul className="flex min-w-0 flex-col gap-1" aria-label="Later">
+                    {later.map((q) => (
+                      <TrayQuestionCard key={q.id} question={q} companion={companion} now={now} later />
+                    ))}
+                  </ul>
+                )}
+              </li>
+            )}
+            {earlier.length > 0 && (
+              <li className="flex min-w-0 flex-col gap-1 pt-1" data-job-tray-earlier={earlier.length}>
+                <div className="flex min-w-0 items-center gap-2 px-1.5">
+                  <span className="shrink-0 text-meta font-semibold tracking-wide text-muted uppercase">Earlier</span>
+                  <label className={`${FIELD} flex h-7 min-w-0 flex-1 items-center gap-2 px-2.5 text-ui`}>
+                    <Search size={13} className="shrink-0 text-faint" aria-hidden />
+                    <input ref={searchRef} aria-label="Find a job" placeholder="Find a job" value={query} onChange={(e) => setQuery(e.target.value)} className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-faint" data-job-tray-search />
+                  </label>
+                </div>
+                <ul className="flex min-w-0 flex-col gap-1" aria-label="Earlier">
+                  {found.map((job) => (
+                    <TrayJobCard key={job.id} job={job} fresh={news.has(job.id)} overview={overview} />
+                  ))}
+                  {!found.length && <li className="px-2.5 py-1 text-ui text-muted">No job matches.</li>}
+                </ul>
+              </li>
+            )}
+          </ul>
+        )}
+      </div>
+      {more > 0 && !atEnd && (
+        // The list goes on below: a fade over its last row, and how many more.
+        <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 flex h-10 items-end justify-center rounded-b-[10px] bg-linear-to-t from-bg to-transparent pb-1" data-job-tray-more={more}>
+          <span className="text-meta text-muted">+{more} more</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A card's buttons: the primary one filled, the rest outlined. */
+function CardButtons({ actions, onAction, busy }: { actions: readonly TrayAction[]; onAction(action: TrayAction): void; busy: boolean }) {
+  return (
+    <span className="flex shrink-0 items-center gap-1">
+      {actions.map((action) => (
+        <Button key={action.kind} size="sm" variant={action.primary ? 'primary' : 'secondary'} disabled={busy} aria-busy={busy && action.primary ? true : undefined} aria-label={action.aria} onClick={() => onAction(action)} data-job-tray-action={action.kind}>
+          {action.label}
+        </Button>
+      ))}
+    </span>
+  );
+}
+
+/** A job's compact card: its lane stripe and project icon, the title, one muted line, and its actions on the right. */
+function TrayJobCard({ job, fresh, overview }: { job: ChatJob; fresh: boolean; overview: CompanionOverviewValue }) {
+  const project = useProjects((s) => s.projects.get(job.root));
+  const ask = useJobAsk(job.state === 'needs-you' ? job.id : null, job.status === 'needs-you');
+  const answer = useAnswerJobAsk(job.id);
+  const [busy, setBusy] = useState(false);
+  const line = useJobLine(job, overview);
+  const actions = trayJobActions(job, ask ? (answersOnCard(ask) ? 'allow' : 'answer') : null);
+  const run = async (action: TrayAction) => {
+    if (busy) return;
+    if (action.kind === 'open') return overview.open(job.id);
+    if (action.kind === 'answer') return overview.openAtQuestion(job.id);
+    if (action.kind === 'allow' && ask) {
+      setBusy(true);
+      if (!(await answer(ask, true))) setBusy(false);
+      return;
+    }
+    if (action.followUp) overview.review?.followUp(job.id, action.followUp);
+  };
+  return (
+    <li
+      style={laneVars(job.lane)}
+      data-lane={job.lane}
+      className="relative flex h-14 min-w-0 shrink-0 items-center gap-2 rounded-[10px] bg-bg py-1.5 pr-1.5 pl-3"
+      data-job-tray-card={job.id}
+      data-job-tray-card-state={job.state}
+    >
+      <span aria-hidden className="lane-fill absolute inset-y-0 left-0 w-1 rounded-l-[10px]" data-lane-stripe />
+      <ProjectIcon project={project} root={job.root} size={16} />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className="min-w-0 truncate text-ui font-semibold text-text" data-tooltip={job.title}>
+            {job.title}
+          </span>
+          {fresh && (
+            <span className="size-1.5 shrink-0 rounded-full bg-warn" data-job-tray-new>
+              <span className="sr-only">New</span>
+            </span>
+          )}
+        </span>
+        <span className="truncate text-meta text-muted" data-job-tray-line>
+          {line}
+        </span>
+      </span>
+      <CardButtons actions={actions} onAction={(a) => void run(a)} busy={busy} />
+    </li>
+  );
+}
+
+/** One of the companion's questions: its 20px head with question eyes, the question, "Nova asks · 2h", the choices and Not now. */
+function TrayQuestionCard({ question, companion, now, later }: { question: CompanionQuestion; companion: NamedCompanion; now: number; later: boolean }) {
+  const connection = useEngineConnection();
+  const [busy, setBusy] = useState(false);
+  const respond = async (choice: string | null) => {
+    if (busy || connection.status !== 'connected') return;
+    setBusy(true);
+    try {
+      await connection.client.call('companions.question', { id: companion.id, questionId: question.id, ...(choice === null ? { action: 'not-now' as const } : { action: 'answer' as const, choice }) });
+    } catch {
+      // Gone already (answered elsewhere): the list catches up with the next change.
+    }
+    setBusy(false);
+  };
+  return (
+    <li className="relative flex min-h-14 min-w-0 shrink-0 items-center gap-2 rounded-[10px] bg-bg py-1.5 pr-1.5 pl-3" data-job-tray-question={question.id} data-job-tray-question-later={later || undefined}>
+      <span className="relative size-5 shrink-0" aria-hidden>
+        <span className="absolute top-0 left-0 origin-top-left scale-[0.8333]">
+          <CompanionAvatar companion={companion} state="question" size={24} labelled={false} />
+        </span>
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="min-w-0 truncate text-ui font-semibold text-text" data-tooltip={question.question} data-job-tray-question-text>
+          {question.question}
+        </span>
+        <span className="truncate text-meta text-muted">
+          {companion.name} asks · {shortAge(question.askedAt, now)}
+        </span>
+      </span>
+      <span className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+        {trayQuestionActions(question, later).map((action) => (
+          <Button key={action.label} size="sm" variant={action.primary ? 'primary' : 'secondary'} disabled={busy} aria-busy={busy && action.primary ? true : undefined} aria-label={action.aria} onClick={() => void respond(action.choice)} data-job-tray-choice={action.choice ?? 'not-now'}>
+            {action.label}
+          </Button>
+        ))}
+      </span>
+    </li>
+  );
+}

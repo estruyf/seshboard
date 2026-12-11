@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { writeCompanionReply, writeSessionUpdate } from '@seshboard/protocol/client';
 import type { DisplayItem, RenderItem } from '../transcript/displayItems.ts';
-import { chatLayout, overviewRows, reportLine, threadBeside, threadBesideWidth, threadRoomOf, toolSummary, type OverviewRow } from './companionChatLayout.ts';
+import { chatLayout, headerChips, messageHeaders, overviewRows, reportLine, threadBeside, threadBesideWidth, threadRoomOf, toolSummary, type OverviewRow } from './companionChatLayout.ts';
 import { threadMessage } from './companionReplyState.ts';
 import { parseCompanionReply } from '@seshboard/protocol/client';
 import { aboutJobs, jobsMentioned, jobStarts, jobTags, queuedStarts, QUEUED_JOB } from './companionJobs.ts';
@@ -223,5 +223,49 @@ describe('a companion message about several jobs (board 16)', () => {
     const msg: DisplayItem = { kind: 'tool', key: 't3', at: 30, id: 't-t3', name: 'mcp__seshboard__message_session', input: { session: 'job-b', text: 'Wait' }, inputTruncated: false, result: { text: 'Sent.', isError: false, truncated: false, images: [], at: null }, subagent: false };
     const items = [user('p1', 'Both, please', 10), startCall('t1', 'job-a', 11), startCall('t2', 'job-b', 12), user('p2', 'Tell B to wait', 29), msg, text('a1', 'Told it.', 31)];
     expect(shape(rows(items)).at(-1)).toBe('item:a1@job-b');
+  });
+});
+
+describe('the job in a companion message’s header (board 17)', () => {
+  const titled = [
+    { sessionId: 'job-a', title: 'Fix login redirect' },
+    { sessionId: 'job-b', title: 'Docs for SSO' },
+  ];
+  const rows = (items: DisplayItem[]) => {
+    const tags = jobTags(items, titled);
+    return overviewRows(items, tags, jobStarts(items, tags), {}, 1_000, new Map(), aboutJobs(items, tags, titled));
+  };
+
+  it('gives a message about one job a header with that job, and a message about none no header', () => {
+    const items = [user('p1', 'Fix it', 10), startCall('t1', 'job-a', 11), text('a0', 'On it.', 12), update('u1', 'job-a', 'Fixed', 20), text('a1', 'That one is done.', 21)];
+    const headers = messageHeaders(rows(items));
+    expect(headers.get('a1')).toEqual({ jobs: ['job-a'], first: true });
+    expect(headers.has('a0')).toBe(false);
+    expect(headers.has('p1')).toBe(false);
+  });
+
+  it('shows two chips for a message about two jobs', () => {
+    const items = [user('p1', 'Both', 10), startCall('t1', 'job-a', 11), startCall('t2', 'job-b', 12), text('a1', 'Fix login redirect runs, Docs for SSO too.', 13)];
+    expect(messageHeaders(rows(items)).get('a1')).toEqual({ jobs: ['job-a', 'job-b'], first: true });
+  });
+
+  it('groups consecutive messages about the same job under one header', () => {
+    const items = [user('p1', 'Fix it', 10), startCall('t1', 'job-a', 11), update('u1', 'job-a', 'Fixed', 20), text('a1', 'Done.', 21), text('a2', 'And tested.', 22)];
+    const headers = messageHeaders(rows(items));
+    expect(headers.get('a1')?.first).toBe(true);
+    expect(headers.get('a2')).toEqual({ jobs: ['job-a'], first: false });
+  });
+
+  it('starts a new run after another row, or a message about other jobs', () => {
+    const header = (key: string, about: string[]): OverviewRow => ({ kind: 'item', item: text(key) as RenderItem, about });
+    const you: OverviewRow = { kind: 'item', item: user('p2', 'Thanks') as RenderItem, about: ['job-a'] };
+    const headers = messageHeaders([header('a1', ['job-a']), you, header('a2', ['job-a']), header('a3', ['job-a', 'job-b']), header('a4', ['job-a']), { kind: 'job-card', key: 'job-card:job-a', job: 'job-a', count: 0, lastAt: null, cardAt: null, fresh: false }, header('a5', ['job-a'])]);
+    expect(['a1', 'a2', 'a3', 'a4', 'a5'].map((k) => headers.get(k)?.first)).toEqual([true, true, true, true, true]);
+  });
+
+  it('shows one chip wide, two narrower, and folds the rest into +n', () => {
+    expect(headerChips(['a'])).toEqual({ shown: ['a'], more: [], maxWidth: 360 });
+    expect(headerChips(['a', 'b'])).toEqual({ shown: ['a', 'b'], more: [], maxWidth: 260 });
+    expect(headerChips(['a', 'b', 'c', 'd'])).toEqual({ shown: ['a', 'b'], more: ['c', 'd'], maxWidth: 260 });
   });
 });

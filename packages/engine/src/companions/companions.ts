@@ -56,6 +56,11 @@ import {
   SUGGESTIONS_PER_LOOK,
   suggestionNote,
   suggestionRefusal,
+  readAskUser,
+  sameQuestion,
+  questionAnswerMessage,
+  ASKED,
+  type CompanionQuestion,
   type RuleChoice,
   type RuleTool,
   COMPANION_AUTOMATION_READS,
@@ -352,6 +357,7 @@ export class Companions {
       looking: this.looking.has(c.id),
       looks: this.deps.store.looksOf(c.id),
       suggestions: this.deps.store.suggestionsOf(c.id).filter((s) => s.state === 'new'),
+      questions: this.deps.store.questionsOf(c.id),
       appearance: c.appearance,
       body: c.body,
       color: c.color,
@@ -822,6 +828,8 @@ export class Companions {
           return this.writeNotes(companion, args);
         case 'find_notes':
           return this.findNotes(companion, args);
+        case 'ask_user':
+          return this.askUser(companion, args);
         case 'notify_me':
           // The phone says who it is from: "Nova: the Windows build passes."
           return await this.deps.sessionTool(sessionId, tool, typeof args.text === 'string' ? { ...args, text: `${companion.name}: ${args.text}` } : args);
@@ -1076,6 +1084,47 @@ export class Companions {
     this.appendNote(companion, suggestionNote(action, suggestion.text, project, Date.now()));
     this.deps.changed();
     if (action === 'start') await this.messageFromUser(id, startedSuggestionMessage(suggestion.text, project), null);
+  }
+
+  /**
+   * ask_user: a question for you, once, on a card in its job tray (board 17). Asking the same question about the same
+   * job while it waits replaces it, so there is never a second card. Returns at once; the answer comes as a message.
+   */
+  private askUser(companion: StoredCompanion, args: Record<string, unknown>): OrchestratorToolResult {
+    const ask = readAskUser(args);
+    if ('error' in ask) return fail(ask.error);
+    if (ask.job && !this.deps.store.sessionsOf(companion.id).some((s) => s.sessionId === ask.job && s.kind !== 'own')) return fail(`No session ${ask.job} that you started. Leave out job, or give the id from start_session or list_sessions.`);
+    const waiting = sameQuestion(this.deps.store.questionsOf(companion.id), ask);
+    if (waiting) this.deps.store.replaceQuestion(waiting.id, ask.question, ask.choices);
+    else this.deps.store.addQuestion({ id: randomUUID(), companionId: companion.id, job: ask.job, question: ask.question, choices: ask.choices, askedAt: Date.now() });
+    this.deps.changed();
+    return { text: ASKED };
+  }
+
+  /**
+   * You answered one of its questions: a choice sends it "Answer to “…”: <choice>" (about its job when it has one) and the
+   * card goes; Not now keeps the card, under Later.
+   */
+  async answerQuestion(id: string, questionId: string, action: 'answer' | 'not-now', choice?: string): Promise<void> {
+    const companion = this.deps.store.get(id);
+    if (!companion) throw new Error('No such companion.');
+    const question = this.deps.store.questionsOf(id).find((q) => q.id === questionId);
+    if (!question) throw new Error('That question was answered already.');
+    if (action === 'not-now') {
+      this.deps.store.setQuestionState(questionId, 'later');
+      this.deps.changed();
+      return;
+    }
+    if (!choice || !question.choices.includes(choice)) throw new Error('That is not one of its choices.');
+    const started = question.job ? this.deps.store.sessionsOf(id).find((s) => s.sessionId === question.job) : undefined;
+    const job = question.job ? { sessionId: question.job, title: started?.title ?? 'A session' } : null;
+    this.deps.store.setQuestionState(questionId, 'answered');
+    this.deps.changed();
+    await this.messageFromUser(id, questionAnswerMessage(question, choice, job), null);
+  }
+
+  questionsOf(id: string): CompanionQuestion[] {
+    return this.deps.store.questionsOf(id);
   }
 
   suggestionsOf(id: string): CompanionSuggestion[] {
