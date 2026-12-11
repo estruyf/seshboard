@@ -145,6 +145,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **A cleaner fade in the job tray.** When a companion's job list scrolls, its last row now fades evenly into the tray, in light and dark, without a smear at its left edge or a scrollbar. "+n more" says how many jobs are left below, scrolls to them when you click it, and goes away at the end of the list.
 - **A tidier job row in a companion's panel.** The lane bar at its right edge is now rounded like the row, and "Follow-up · Uncommitted changes" sits inside the row, where a click opens the job.
 - **Sessions on another computer wait for you when they finish.** When a turn you sent from this computer ends, or a job a companion on that computer started finishes, the session now shows in Waiting for you as Finished, unread. It stays there until you open it or mark it read here, even if a window or phone on that computer showed it. Opening it reads it after the seconds set in Settings › Sessions, as a session here, and not when the connection comes back. A companion's job sends no notification of its own.
 - **Room above The session and Ask … instead on your phone.** In a companion job's thread, the switch above the message box now has space above it, so the conversation no longer runs into it.

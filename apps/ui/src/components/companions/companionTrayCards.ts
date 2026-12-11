@@ -62,3 +62,22 @@ export function trayQuestionActions(question: { question: string; choices: reado
 
 /** The row height of a card in the tray, its gap included (px): `trayHeight` multiplies it. */
 export const TRAY_ROW = 60;
+
+/** How tall the fade at the bottom of the tray's list is (px): it covers the lower part of the last row in view. */
+export const TRAY_FADE = 48;
+
+/**
+ * Where the tray's list is scrolled. `more` is true while something is below its bottom edge, so the fade and "+n more"
+ * show only then (never at the end, never when the list fits). `below` counts the rows whose bottom is past that edge,
+ * from each row's bottom in the list's content (px), so "+n more" says what is left, not what the list holds.
+ */
+export function trayScroll(view: { scrollTop: number; clientHeight: number; scrollHeight: number }, rowBottoms: readonly number[]): { more: boolean; below: number } {
+  const edge = view.scrollTop + view.clientHeight;
+  const more = view.scrollHeight - edge > 2;
+  return { more, below: more ? rowBottoms.filter((bottom) => bottom > edge + 2).length : 0 };
+}
+
+/** The scroll container's mask while more is below: its content fades to transparent, so the tray's own colour shows through. */
+export function trayFadeMask(more: boolean): string | undefined {
+  return more ? `linear-gradient(to bottom, #000 calc(100% - ${TRAY_FADE}px), transparent)` : undefined;
+}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { moreRows, trayHeight, TRAY_STATES, type TrayState } from '@seshboard/protocol/client';
 import type { FollowUp } from '../../state/jobReview.ts';
-import { trayJobActions, trayQuestionActions, TRAY_ROW } from './companionTrayCards.ts';
+import { trayFadeMask, trayJobActions, trayQuestionActions, trayScroll, TRAY_ROW } from './companionTrayCards.ts';
 
 const job = (state: TrayState, pending: FollowUp | null = null) => ({ state, title: 'Show queued messages in a job’s thread', pending });
 const shape = (actions: ReturnType<typeof trayJobActions>) => actions.map((a) => `${a.primary ? '*' : ''}${a.label}`);
@@ -58,5 +58,24 @@ describe('the tray’s height in rows of cards', () => {
     expect(trayHeight(counts({ running: 7 }), TRAY_ROW)).toBe(3 * TRAY_ROW);
     expect(moreRows(7)).toBe(4);
     expect(moreRows(3)).toBe(0);
+  });
+});
+
+describe('the tray list’s fade and "+n more"', () => {
+  // Three 56px rows with 4px gaps show; five rows in all.
+  const bottoms = [56, 116, 176, 236, 296];
+  it('at the top: the fade, and the two rows below', () => {
+    expect(trayScroll({ scrollTop: 0, clientHeight: 180, scrollHeight: 296 }, bottoms)).toEqual({ more: true, below: 2 });
+    expect(trayFadeMask(true)).toContain('transparent');
+  });
+  it('in the middle: only what is left below', () => {
+    expect(trayScroll({ scrollTop: 60, clientHeight: 180, scrollHeight: 296 }, bottoms)).toEqual({ more: true, below: 1 });
+  });
+  it('at the end: no fade and no "+n more"', () => {
+    expect(trayScroll({ scrollTop: 116, clientHeight: 180, scrollHeight: 296 }, bottoms)).toEqual({ more: false, below: 0 });
+    expect(trayFadeMask(false)).toBeUndefined();
+  });
+  it('a list that fits: no fade', () => {
+    expect(trayScroll({ scrollTop: 0, clientHeight: 180, scrollHeight: 116 }, bottoms.slice(0, 2))).toEqual({ more: false, below: 0 });
   });
 });

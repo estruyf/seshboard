@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { ChevronDown, Search } from 'lucide-react';
-import { jobMatches, startOfDay, trayButtons, trayCounts, trayGroups, trayHeight, trayView, TRAY_LABEL, TRAY_ROWS, type CompanionQuestion, type NamedCompanion, type TrayCard, type TrayState } from '@seshboard/protocol/client';
+import { jobMatches, startOfDay, trayButtons, trayCounts, trayGroups, trayHeight, trayView, TRAY_LABEL, type CompanionQuestion, type NamedCompanion, type TrayCard, type TrayState } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { shortAge } from '../../lib/format.ts';
 import { matches } from '../../lib/shortcuts.ts';
@@ -13,7 +13,7 @@ import { FIELD } from '../ui/fieldStyles.ts';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
 import { laneVars, REVIEW_DOT, useJobLine, type CompanionOverviewValue } from './CompanionOverview.tsx';
 import { CHIP_DOT, type ChatJob } from './companionReplyState.ts';
-import { trayJobActions, trayQuestionActions, TRAY_ROW, type TrayAction } from './companionTrayCards.ts';
+import { trayFadeMask, trayJobActions, trayQuestionActions, trayScroll, TRAY_ROW, type TrayAction } from './companionTrayCards.ts';
 import { answersOnCard } from './jobAsk.ts';
 import { useAnswerJobAsk, useJobAsk } from './JobQuestionCard.tsx';
 
@@ -178,12 +178,19 @@ function TrayList({
 }) {
   const reduced = useReducedMotion();
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [atEnd, setAtEnd] = useState(true);
+  // What is below the list's bottom edge: the fade and "+n more" show only while something is.
+  const [scroll, setScroll] = useState({ more: false, below: 0 });
   const [laterOpen, setLaterOpen] = useState(false);
   const [query, setQuery] = useState('');
   const found = useMemo(() => earlier.filter((j) => jobMatches(j, query)), [earlier, query]);
-  const rows = cards.length + (later.length ? 1 : 0) + (earlier.length ? 1 : 0);
-  const more = Math.max(0, rows - TRAY_ROWS);
+  const measure = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    // A row is a direct item of the list (a card, Later, Earlier), as `trayHeight` counts them.
+    const rows = [...el.querySelectorAll<HTMLElement>(':scope > ul > li')].map((li) => li.offsetTop + li.offsetHeight);
+    const next = trayScroll(el, rows);
+    setScroll((prev) => (prev.more === next.more && prev.below === next.below ? prev : next));
+  };
   // A new state starts at its top.
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: 0 });
@@ -191,12 +198,18 @@ function TrayList({
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    const check = () => setAtEnd(el.scrollTop + el.clientHeight >= el.scrollHeight - 2);
-    check();
-    const observer = new ResizeObserver(check);
+    measure();
+    const observer = new ResizeObserver(measure);
     observer.observe(el);
+    if (el.firstElementChild) observer.observe(el.firstElementChild);
     return () => observer.disconnect();
-  }, [open, state, cards.length, laterOpen, found.length]);
+  }, [open, state, cards.length, later.length, laterOpen, found.length]);
+  // "+n more" scrolls down by what is in view, less a row, so the row you were on stays as context.
+  const scrollOn = () => {
+    const el = scrollRef.current;
+    el?.scrollBy({ top: Math.max(TRAY_ROW, el.clientHeight - TRAY_ROW), behavior: reduced ? 'auto' : 'smooth' });
+  };
+  const mask = trayFadeMask(scroll.more);
   if (!open) return <div id={id} role="tabpanel" aria-labelledby={labelledBy} hidden data-job-tray-list />;
   return (
     <div
@@ -208,7 +221,17 @@ function TrayList({
       data-job-tray-list={state}
       data-job-tray-height={height}
     >
-      <div ref={scrollRef} onScroll={(e) => setAtEnd(e.currentTarget.scrollTop + e.currentTarget.clientHeight >= e.currentTarget.scrollHeight - 2)} className="h-full overflow-y-auto overscroll-contain" data-job-tray-scroll>
+      {/* The fade is a mask on the scroller, not an overlay: cards, stripes and corners fade alike into the tray's own
+          colour, in light and dark. No scrollbar: the fade and "+n more" say there is more. It is inline because the
+          global thin scrollbar rule (styles.css) is unlayered and beats a Tailwind utility. */}
+      <div
+        ref={scrollRef}
+        onScroll={measure}
+        className="h-full overflow-y-auto overscroll-contain"
+        style={{ scrollbarWidth: 'none', ...(mask ? { maskImage: mask, WebkitMaskImage: mask } : {}) }}
+        data-job-tray-scroll
+        data-job-tray-faded={scroll.more || undefined}
+      >
         {!cards.length && !later.length && !earlier.length ? (
           <p className="px-2.5 py-2 text-ui text-muted" data-job-tray-empty>
             {EMPTY[state]}
@@ -256,11 +279,18 @@ function TrayList({
           </ul>
         )}
       </div>
-      {more > 0 && !atEnd && (
-        // The list goes on below: a fade over its last row, and how many more.
-        <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 flex h-10 items-end justify-center rounded-b-[10px] bg-linear-to-t from-bg to-transparent pb-1" data-job-tray-more={more}>
-          <span className="text-meta text-muted">+{more} more</span>
-        </div>
+      {scroll.more && scroll.below > 0 && (
+        // Over the faded bottom, on a card of its own so it reads on any row. Pointer only: keys reach every card anyway.
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-hidden
+          onClick={scrollOn}
+          className="absolute bottom-1 left-1/2 flex h-6 -translate-x-1/2 items-center rounded-full bg-card px-2.5 text-meta text-muted shadow-sm hover:text-text"
+          data-job-tray-more={scroll.below}
+        >
+          +{scroll.below} more
+        </button>
       )}
     </div>
   );

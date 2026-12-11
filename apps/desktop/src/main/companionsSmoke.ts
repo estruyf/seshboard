@@ -1389,6 +1389,9 @@ async function trayPlace(win: BrowserWindow, deps: CompanionsSmoke, chat: string
       if (Math.abs(r.tray[0]! - other[0]!) > 1 || Math.abs(r.tray[1]! - other[1]!) > 1) return `${label}: the job tray (${r.tray[0]}–${r.tray[1]}) is not in the ${what}'s column (${other[0]}–${other[1]})`;
     }
     if (r.sideways) return `${label}: the job tray scrolls sideways`;
+    // The fade and "+n more" show only while something is below the list's bottom edge: never at its end, never when it fits.
+    const fade = (await js(win, `(() => { const el = ${chat}.querySelector('[data-job-tray-scroll]'); if (!el) return null; return { below: el.scrollHeight - el.scrollTop - el.clientHeight > 2, faded: !!el.dataset.jobTrayFaded, more: !!${chat}.querySelector('[data-job-tray-more]') }; })()`)) as { below: boolean; faded: boolean; more: boolean } | null;
+    if (fade && (fade.faded !== fade.below || (fade.more && !fade.below))) return `${label}: the job tray's fade does not follow what is below (${JSON.stringify(fade)})`;
     return null;
   };
   try {
