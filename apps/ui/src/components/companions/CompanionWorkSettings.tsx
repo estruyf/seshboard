@@ -1,5 +1,10 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { briefDays, briefRule, briefStatusLine, tokenWords, WEEK_ORDER, WORK_MODE_TEXT, WORK_MODES, type CompanionWork, type NamedCompanion, type WorkLimits } from '@seshboard/protocol/client';
+import { Lock } from 'lucide-react';
+import { briefDays, briefRule, briefStatusLine, doingLine, effectiveAct, RULE_TOOL_LABELS, tokenWords, WAKE_EVENT_TEXT, WAKE_EVENTS, wakeRuleNeeds, WEEK_ORDER, WORK_MODE_TEXT, WORK_MODES, type CompanionWork, type NamedCompanion, type RuleTool, type WakeEvent, type WakeSetting, type WorkLimits } from '@seshboard/protocol/client';
+import { useComputers } from '../../state/computersStore.ts';
+import { Select } from '../ui/Select.tsx';
+import { Switch } from '../ui/Toggle.tsx';
+import { SELECT_FIELD } from './CompanionLookFields.tsx';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { toast } from '../../state/toastStore.ts';
 import { Button } from '../ui/Button.tsx';
@@ -49,7 +54,7 @@ export function OffWhileOnDemand({ off, children, hook }: { off: boolean; childr
  * How it works for you (#424, boards 11, 12, 23): On demand, Check in or Proactive as three radio cards, then the brief,
  * the events it wakes on and its limits. Under On demand everything below is greyed out. Each change applies at once.
  */
-export function CompanionWorkSettings({ companion, wakesOn }: { companion: NamedCompanion; wakesOn?: ReactNode }) {
+export function CompanionWorkSettings({ companion }: { companion: NamedCompanion }) {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const { work, set } = useWork(companion);
@@ -122,7 +127,7 @@ export function CompanionWorkSettings({ companion, wakesOn }: { companion: Named
             </Button>
           </p>
         </Row>
-        {wakesOn}
+        <WakesOnRow companion={companion} work={work} onChange={(events) => set({ ...work, events })} />
         <LimitsRow companion={companion} limits={work.limits} onChange={(limits) => set({ ...work, limits })} />
       </OffWhileOnDemand>
     </div>
@@ -197,6 +202,105 @@ function LimitsRow({ companion, limits, onChange }: { companion: NamedCompanion;
           <p className="text-meta text-muted">For the brief, wake-ups and duties together. At the limit it waits for the next day and tells you once.</p>
         </div>
       </div>
+    </Row>
+  );
+}
+
+/**
+ * Wakes on (#424, board 12): a switch, the event (its threshold inline) and "When it happens" for each. Under Check in
+ * every event is a card: the select is locked to Tell me. Under Proactive, Do it shows what it does, and a hint with a
+ * one-tap Allow when a rule it needs isn't on Allow.
+ */
+function WakesOnRow({ companion, work, onChange }: { companion: NamedCompanion; work: CompanionWork; onChange(events: CompanionWork['events']): void }) {
+  const connection = useEngineConnection();
+  const client = connection.status === 'connected' ? connection.client : null;
+  const computers = useComputers((s) => s.status?.computers ?? []);
+  const locked = work.mode !== 'proactive';
+  const set = (event: WakeEvent, patch: Partial<WakeSetting>) => onChange({ ...work.events, [event]: { ...work.events[event], ...patch } });
+  const allow = (tools: readonly string[]) => {
+    if (!client) return;
+    void (async () => {
+      for (const tool of tools) await client.call('companions.setRule', { id: companion.id, projectRoot: null, tool: tool as RuleTool, choice: 'allow' });
+    })().catch((e: Error) => toast(`Could not change the rule: ${e.message}`));
+  };
+  return (
+    <Row label="Wakes on" hook="wakes-on">
+      <div className="flex flex-col rounded-xl bg-text/5 p-1.5" role="table" aria-label="Events it wakes on" data-companion-wakes-on>
+        <div role="row" className="grid grid-cols-[auto_minmax(0,1fr)_9rem] items-center gap-x-3 px-1.5 pb-1 text-meta text-muted @max-[560px]:grid-cols-[auto_minmax(0,1fr)]">
+          <span role="columnheader" className="sr-only">On</span>
+          <span role="columnheader">Event</span>
+          <span role="columnheader" className="@max-[560px]:hidden">When it happens</span>
+        </div>
+        {WAKE_EVENTS.map((event) => {
+          const setting = work.events[event];
+          const text = WAKE_EVENT_TEXT[event];
+          const act = effectiveAct(work.mode, setting);
+          const needs = wakeRuleNeeds(event, act, companion.rules);
+          const doing = act === 'do' ? doingLine(event, setting) : null;
+          return (
+            <div key={event} role="row" className="grid grid-cols-[auto_minmax(0,1fr)_9rem] items-start gap-x-3 rounded-lg px-1.5 py-1.5 hover:bg-border/45 @max-[560px]:grid-cols-[auto_minmax(0,1fr)]" data-companion-wake={event} data-companion-wake-act={act}>
+              <span role="cell" className="pt-0.5">
+                <Switch checked={setting.on} label={text.before} onChange={(on) => set(event, { on })} dataAttrs={{ 'data-companion-wake-switch': setting.on ? 'on' : 'off' }} />
+              </span>
+              <div role="cell" className={`flex min-w-0 flex-col gap-0.5 ${setting.on ? '' : 'opacity-60'}`}>
+                <span className="flex flex-wrap items-center gap-1.5 text-ui text-text">
+                  {text.before}
+                  {text.unit && <NumberField value={setting.threshold ?? 1} min={1} max={text.unit === 'hours' ? 168 : 500} label={`${text.before} (${text.unit})`} onCommit={(threshold) => set(event, { threshold })} width="w-12" hook="companion-wake-threshold" />}
+                  {text.after}
+                </span>
+                {event === 'question-unanswered' && <span className="text-meta text-muted">Remind once</span>}
+                {doing && (
+                  <span className="flex flex-wrap items-center gap-1.5 text-meta text-muted" data-companion-wake-doing>
+                    {doing}
+                    {event === 'beta-commits' && (
+                      <Select
+                        className={SELECT_FIELD}
+                        label="Release on"
+                        value={setting.computer ?? ''}
+                        options={[{ value: '', label: 'This computer' }, ...computers.map((c) => ({ value: c.name, label: c.name }))]}
+                        onChange={(computer) => set(event, { computer: computer || null })}
+                      />
+                    )}
+                  </span>
+                )}
+                {needs.length > 0 && setting.on && (
+                  <span className="flex flex-wrap items-center gap-1.5 text-meta text-warn" data-companion-wake-hint={needs.join(',')}>
+                    Needs {needs.map((t) => `“${RULE_TOOL_LABELS[t as RuleTool]}”`).join(' and ')} on Allow
+                    <Button variant="quiet" size="sm" onClick={() => allow(needs)} data-companion-wake-allow>
+                      Allow
+                    </Button>
+                  </span>
+                )}
+              </div>
+              <div role="cell" className="@max-[560px]:col-start-2">
+                {locked || !text.doing ? (
+                  <span className="flex h-7 items-center gap-1.5 px-1 text-ui text-muted" data-tooltip={locked ? 'Under Check in, every event is a card' : 'This event only tells you'} data-companion-wake-locked>
+                    {locked && <Lock size={12} aria-hidden />}
+                    Tell me
+                  </span>
+                ) : (
+                  <Select
+                    className={SELECT_FIELD}
+                    label="When it happens"
+                    value={setting.act}
+                    options={[
+                      { value: 'tell', label: 'Tell me' },
+                      { value: 'do', label: 'Do it' },
+                    ]}
+                    onChange={(value) => set(event, { act: value === 'do' ? 'do' : 'tell' })}
+                    dataAttrs={{ 'data-companion-wake-select': setting.act }}
+                  />
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {locked && (
+        <p className="text-meta text-muted" data-companion-wake-lock-line>
+          Under Check in, every event is a card. Switch to Proactive to let it act.
+        </p>
+      )}
     </Row>
   );
 }

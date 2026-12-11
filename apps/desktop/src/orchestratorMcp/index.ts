@@ -11,7 +11,7 @@ const token = process.env[ORCHESTRATOR_TOKEN_ENV] ?? '';
 // A session that is not an orchestrator lists the `seshboard` server's tools, the set its project gives it; a
 // companion's session lists a companion's.
 const roleEnv = process.env[ORCHESTRATOR_ROLE_ENV];
-const role = roleEnv === 'session' || roleEnv === 'companion' || roleEnv === 'look' ? roleEnv : 'orchestrator';
+const role = roleEnv === 'session' || roleEnv === 'companion' || roleEnv === 'look' || roleEnv === 'work' ? roleEnv : 'orchestrator';
 const set = toolSetOf(process.env[SESSION_TOOL_SET_ENV]);
 
 let nextId = 1;

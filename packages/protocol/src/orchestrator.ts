@@ -114,7 +114,7 @@ export const ORCHESTRATOR_TOOL_SPECS: readonly OrchestratorToolSpec[] = [
  */
 
 /** Which tools the server lists: an orchestrator's four, a companion's (`companions.ts`), or every other session's. */
-export type OrchestratorRole = 'orchestrator' | 'session' | 'companion' | 'look';
+export type OrchestratorRole = 'orchestrator' | 'session' | 'companion' | 'look' | 'work';
 /** The env variable that makes the server list a session's tools instead of an orchestrator's. */
 export const ORCHESTRATOR_ROLE_ENV = 'SESHBOARD_ORCHESTRATOR_ROLE';
 /** The server's name for every session that is not an orchestrator: its tool is `mcp__seshboard__start_session`. */

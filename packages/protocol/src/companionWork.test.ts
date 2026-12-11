@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { lookHold } from './companionLook.ts';
-import { briefRule, briefStatusLine, briefStep, defaultWork, inQuietHours, nextBrief, QUIET_REASON, quietEnd, readWork, TOKENS_REASON, usageToday, WAKES_REASON, workFromLook, workHold, workStatus, type CompanionWork } from './companionWork.ts';
+import { doingLine, effectiveAct, wakeRuleNeeds, briefRule, briefStatusLine, briefStep, defaultWork, inQuietHours, nextBrief, QUIET_REASON, quietEnd, readWork, TOKENS_REASON, usageToday, WAKES_REASON, workFromLook, workHold, workStatus, type CompanionWork } from './companionWork.ts';
 
 const at = (d: number, h: number, m = 0) => new Date(2026, 11, d, h, m).getTime(); // December 2026: the 7th is a Monday.
 const checkIn = (patch: Partial<CompanionWork> = {}): CompanionWork => ({ ...defaultWork('check-in'), ...patch });
@@ -128,5 +128,27 @@ describe('lines', () => {
     expect(briefStatusLine({ last: { at: at(10, 8, 30), cards: 3, tokens: 22_000, error: null }, skip: null }, at(10, 12))).toBe('Last brief today 08:30 · 3 cards · 22k tokens');
     expect(briefStatusLine({ last: { at: at(9, 8, 30), cards: 3, tokens: 22_000, error: null }, skip: { at: at(10, 8, 30), reason: 'Do not disturb is on.' , waiting: false } }, at(10, 12))).toBe('Skipped today: Do not disturb was on.');
     expect(briefStatusLine({ last: null, skip: null }, at(10, 12))).toBe('No brief yet');
+  });
+});
+
+describe('Wakes on: the Check in lock and the rule hint', () => {
+  it('makes every event Tell me under Check in, whatever it is set to', () => {
+    expect(effectiveAct('check-in', { act: 'do' })).toBe('tell');
+    expect(effectiveAct('proactive', { act: 'do' })).toBe('do');
+    expect(effectiveAct('proactive', { act: 'tell' })).toBe('tell');
+    expect(effectiveAct('on-demand', { act: 'do' })).toBe('tell');
+  });
+  it('says what Do it does in short', () => {
+    expect(doingLine('follow-up', {})).toBe('→ push to dev');
+    expect(doingLine('beta-commits', { computer: 'mystic' })).toBe('→ release a beta on mystic');
+    expect(doingLine('question-unanswered', {})).toBeNull();
+  });
+  it('names the rules Do it needs that are not on Allow in all projects', () => {
+    expect(wakeRuleNeeds('follow-up', 'do', [])).toEqual(['message_session']);
+    expect(wakeRuleNeeds('follow-up', 'do', [{ tool: 'message_session', projectRoot: null, choice: 'allow' }])).toEqual([]);
+    // Allowed in one project only is not enough for an event about any of them.
+    expect(wakeRuleNeeds('follow-up', 'do', [{ tool: 'message_session', projectRoot: '/app', choice: 'allow' }])).toEqual(['message_session']);
+    expect(wakeRuleNeeds('automation-failed', 'do', [{ tool: 'check_trigger_now', projectRoot: null, choice: 'allow' }])).toEqual(['run_schedule_now']);
+    expect(wakeRuleNeeds('follow-up', 'tell', [])).toEqual([]);
   });
 });

@@ -66,6 +66,7 @@ import { COMPANION_ASK_STATES, COMPANION_REACHES, MAX_COMPANION_FOLDERS, MAX_COM
 import { COMPANION_BODIES, COMPANION_COLOR_NAMES, COMPANION_VOICES, type CompanionColor } from './companionFaces.ts';
 import { MAX_SUGGESTION } from './companionLook.ts';
 import { MAX_TOKENS, MAX_WAKES, WAKE_EVENTS, WORK_MODES, type WakeEvent } from './companionWork.ts';
+import { CARD_ACTIONS, CARD_ICONS, CARD_KINDS } from './companionCards.ts';
 import { MAX_CHOICE, MAX_CHOICES, MAX_QUESTION } from './companionQuestion.ts';
 import { ScheduleRuleSchema } from './scheduleSchema.ts';
 import { AskEvent, AskThreadList } from './sideQuestions.ts';
@@ -196,13 +197,30 @@ const CompanionRuleSchema = z.object({ companionId: z.string(), projectRoot: z.s
 const LookScheduleSchema = z.union([z.object({ kind: z.literal('off') }), z.object({ kind: z.literal('every'), hours: z.number().int().min(1).max(168) }), z.object({ kind: z.literal('at'), rule: ScheduleRuleSchema })]);
 /** A brief's days and time: every day, weekdays or some days (`companionWork.ts`). */
 const BriefRuleSchema = z.union([z.object({ kind: z.literal('daily'), time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/) }), z.object({ kind: z.literal('weekdays'), time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/) }), z.object({ kind: z.literal('weekly'), days: z.array(z.number().int().min(0).max(6)).min(1).max(7), time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/) })]);
-const WakeSettingSchema = z.object({ on: z.boolean(), threshold: z.number().int().min(1).max(500).optional(), act: z.enum(['tell', 'do']), computer: z.string().max(200).nullable().optional() });
+const WakeSettingSchema = z.object({ on: z.boolean(), threshold: z.number().int().min(1).max(500).optional(), act: z.enum(['tell', 'do']), computer: z.string().max(200).nullable().optional(), since: z.number().optional() });
 /** How a companion works for you (`CompanionWork`). */
 const CompanionWorkSchema = z.object({
   mode: z.enum(WORK_MODES),
   brief: BriefRuleSchema,
   events: z.object(Object.fromEntries(WAKE_EVENTS.map((e) => [e, WakeSettingSchema])) as Record<WakeEvent, typeof WakeSettingSchema>),
   limits: z.object({ quiet: z.object({ from: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), to: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), weekends: z.boolean() }).nullable(), wakes: z.number().int().min(1).max(MAX_WAKES), tokens: z.number().int().min(10_000).max(MAX_TOKENS) }),
+});
+const CardActionSchema = z.object({ kind: z.enum(CARD_ACTIONS), label: z.string().max(80), arg: z.string().max(4000).optional() });
+/** A card in a companion's chat (`companionCards.ts`). */
+const CompanionCardSchema = z.object({
+  id: z.string(),
+  companionId: z.string(),
+  at: z.number(),
+  kind: z.enum(CARD_KINDS),
+  icon: z.enum(CARD_ICONS),
+  title: z.string(),
+  line: z.string(),
+  items: z.array(z.object({ icon: z.enum(CARD_ICONS), title: z.string(), line: z.string(), actions: z.array(CardActionSchema) })),
+  footer: z.string().nullable(),
+  actions: z.array(CardActionSchema),
+  state: z.enum(['open', 'done', 'undone', 'discarded']),
+  ref: z.string().nullable(),
+  tokens: z.number().nullable(),
 });
 /** A suggestion of its background look. */
 const CompanionSuggestionSchema = z.object({ id: z.string(), companionId: z.string(), projectRoot: z.string().nullable(), text: z.string().max(MAX_SUGGESTION), state: z.enum(['new', 'started', 'not-now', 'never']), createdAt: z.number() });
@@ -1892,6 +1910,8 @@ export const contract = {
     'companions.setReach': { params: z.object({ id: z.string().min(1).max(100), reach: z.enum(COMPANION_REACHES), folders: z.array(AbsolutePath).max(MAX_COMPANION_FOLDERS) }), result: z.object({}) },
     /** Sets how it works for you: On demand, Check in or Proactive, its brief, the events it wakes on and its limits. */
     'companions.setWork': { params: z.object({ id: z.string().min(1).max(100), work: CompanionWorkSchema }), result: z.object({}) },
+    /** Its cards in its chat (the brief, events, what it did on its own, drafts, notices), newest first. */
+    'companions.cards': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ cards: z.array(CompanionCardSchema) }) },
     /** Runs its brief now (Run it now): null when it ran, else why it couldn't (paused, Do not disturb, a usage limit). */
     'companions.lookNow': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ held: z.string().nullable() }) },
     /** Answers a suggestion: Start sends it to the companion, Not now and Never put it away. */
@@ -2474,6 +2494,8 @@ export const contract = {
     'companions.asks': z.object({ sessionId: z.string(), asks: z.array(CompanionAskSchema) }),
     'companions.relays': z.object({ sessionId: z.string(), relays: z.array(CompanionRelaySchema) }),
     'companions.seen': z.object({ id: z.string(), seen: CompanionSeenSchema }),
+    /** A companion's cards changed: all of them again, newest first. */
+    'companions.cards': z.object({ id: z.string(), cards: z.array(CompanionCardSchema) }),
     'pipelines.changed': z.object({ pipelines: z.array(Pipeline) }),
     /** A run changed: a step started or ended, it waits for you, or it ended. */
     'runs.changed': z.object({ state: PipelineRunState }),

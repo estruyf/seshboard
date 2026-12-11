@@ -1533,4 +1533,26 @@ export const migrations: readonly string[] = [
   ALTER TABLE companion_looks ADD COLUMN ref TEXT;
   ALTER TABLE companion_looks ADD COLUMN cards INTEGER NOT NULL DEFAULT 0;
   `,
+  // v109: what a companion shows in its chat on its own (#424, board 22): the brief, an event's card, what it did on its
+  // own, drafts and notices (`companionCards.ts`), apart from its transcript, with their state (open, done, undone,
+  // discarded). And the events it already woke on (`companion_event_fires`), so a job, run, pull request, beta or
+  // question fires once. Its record of what it did: kept with the rest of a companion's.
+  `
+  CREATE TABLE companion_cards (
+    id           TEXT PRIMARY KEY,
+    companion_id TEXT NOT NULL,
+    at           INTEGER NOT NULL,
+    kind         TEXT NOT NULL,
+    card_json    TEXT NOT NULL,
+    state        TEXT NOT NULL DEFAULT 'open',
+    ref          TEXT
+  );
+  CREATE INDEX companion_cards_companion ON companion_cards (companion_id, at);
+  CREATE TABLE companion_event_fires (
+    companion_id TEXT NOT NULL,
+    key          TEXT NOT NULL,
+    at           INTEGER NOT NULL,
+    PRIMARY KEY (companion_id, key)
+  );
+  `,
 ];

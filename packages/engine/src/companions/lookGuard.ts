@@ -15,3 +15,16 @@ export const LOOK_TOOL_NAMES: readonly string[] = LOOK_TOOLS.map((tool) => `mcp_
 export function lookAllows(name: string, input: Record<string, unknown>): boolean {
   return isReadOnlyTool(name, input) || LOOK_TOOL_NAMES.includes(name);
 }
+
+/** What a run of its own's hook says when it refuses a tool (the brief, an event, a duty). */
+export const WORK_REASON = 'This run can only read and use the tools it was given (its sources, and what its event or duty needs). Say what you would do instead, or report that you could not.';
+
+/**
+ * A run of its own's PreToolUse rule: reading, and the tools `allowed` names: Seshboard's by their plain name
+ * (`report_action`), another server's as the agent names it (`mcp__gmail__search_threads`), and agent tools as they are
+ * (`Skill`). Everything else is refused.
+ */
+export function workAllows(allowed: readonly string[]): (name: string, input: Record<string, unknown>) => boolean {
+  const names = new Set(allowed.map((tool) => (tool.includes('__') || /^[A-Z]/.test(tool) ? tool : `mcp__${SESSIONS_SERVER}__${tool}`)));
+  return (name, input) => isReadOnlyTool(name, input) || names.has(name);
+}

@@ -265,7 +265,8 @@ import { AgentOutbox } from './orchestrator/agentOutbox.ts';
 import { AgentLinks } from './orchestrator/agentLinks.ts';
 import { parseRemoteKey, remoteSessionKey } from './orchestrator/remoteStart.ts';
 import { MESSAGES_PER_HOUR, MESSAGES_WITHOUT_YOU } from './orchestrator/agentWaits.ts';
-import { NO_GLOBAL_MODEL, projectIdOf, type GlobalModel } from './remote/remoteView.ts';
+import { jobFollowUps, NO_GLOBAL_MODEL, projectIdOf, type GlobalModel } from './remote/remoteView.ts';
+import { readCiRuns, readPullRequests } from './companions/wakeEvents.ts';
 import { CloneService, trustNeededError } from './projects/cloneService.ts';
 import { ComputerHub } from './remote/computerHub.ts';
 import { SessionTools } from './sessionTools/sessionTools.ts';
@@ -2114,6 +2115,63 @@ export function createEngine(options: EngineOptions): Engine {
       const tokens = result.usage.reduce((sum, u) => sum + u.tokens.input + u.tokens.output + u.tokens.cacheRead + u.tokens.cacheWrite, 0);
       return { tokens: result.usageUnknown ? null : tokens, error: result.error ?? null };
     },
+    // A run of its own (the brief, an event, a duty): a fork of its chat with the `work` role, whose hook lets through
+    // reading and only what the run allows.
+    runWork: async (companion, sessionId, prompt, allowed) => {
+      // The smoke test never sends a prompt to an agent: a stand-in reports one action when the run allows it.
+      if (options.stubQueueStarts) {
+        appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'work', sessionId, prompt, allowed })}\n`);
+        if (allowed.includes('report_action')) await companions.run(companion.id, sessionId, 'report_action', { title: 'I asked the job to push its work to dev', why: 'It waited in To follow up.', undo: 'Ask the job to revert the push', undo_label: 'Undo push' }, 'work');
+        return { tokens: 2_345, error: null };
+      }
+      if (!orchestratorBase) return { tokens: 0, error: 'Its tools are not ready yet.' };
+      const server = await orchestratorBridge.serverFor(orchestratorBase, () => sessionId, 'work', 'all', companion.id);
+      const result = await hosts.lookAround(sessionId, prompt, server, undefined, allowed);
+      const profileId = sessionProfile(sessionId);
+      const provider = profiles.providerProfiles().find((p) => p.id === profileId);
+      askStore.recordUsage(scopeOf(provider?.home ?? profiles.runtime(profileId).configDir), sessionId, `work-${randomUUID()}`, Date.now(), result.usage);
+      broadcast('usage.tokens', { profileIds: [profileId], scan: null });
+      const tokens = result.usage.reduce((sum, u) => sum + u.tokens.input + u.tokens.output + u.tokens.cacheRead + u.tokens.cacheWrite, 0);
+      return { tokens: result.usageUnknown ? null : tokens, error: result.error ?? null };
+    },
+    // What the events read (Wakes on): each only while its event is on, and gh's answers only every few minutes.
+    wakeSignals: {
+      followUps: (companionId) => {
+        const summaries = new Map(sessions.snapshot().sessions.map((s) => [s.id, s]));
+        const pending = jobFollowUps({ looseEnds: looseEnds?.all() ?? new Map(), catchUp: (id) => catchUpStore.get(id), companionSeen: (id) => companions.seen(id) }, summaries);
+        const info = companions.infos().find((c) => c.id === companionId);
+        return (info?.started ?? []).flatMap((job) => {
+          const found = pending(companionId, job.sessionId);
+          const summary = summaries.get(job.sessionId);
+          return found && summary ? [{ sessionId: job.sessionId, title: job.title, projectRoot: job.projectRoot, since: summary.updatedAt, label: found.label }] : [];
+        });
+      },
+      ciRuns: async (root) => {
+        const out = await runGh(defaultGh(), ['run', 'list', '--limit', '30', '--json', 'databaseId,workflowName,headBranch,conclusion,updatedAt,url'], { cwd: root, env: (await shell.ready).env, timeout: 20_000 });
+        return out.code === 0 ? readCiRuns(out.stdout) : [];
+      },
+      pullRequests: async (root) => {
+        const out = await runGh(defaultGh(), ['pr', 'list', '--state', 'open', '--search', '-author:@me', '--limit', '30', '--json', 'number,title,author,createdAt,url'], { cwd: root, env: (await shell.ready).env, timeout: 20_000 });
+        return out.code === 0 ? readPullRequests(out.stdout) : [];
+      },
+      betaCount: async (root) => {
+        const tag = (await git(root, ['describe', '--tags', '--abbrev=0', '--match', '*beta*']).catch(() => '')).trim() || null;
+        const count = await git(root, ['rev-list', '--count', tag ? `${tag}..HEAD` : 'HEAD']).catch(() => null);
+        return count === null ? null : { tag, commits: Number(count.trim()) || 0 };
+      },
+      automationFailures: (roots) => {
+        const inScope = (root: string | null) => root !== null && roots.some((r) => isSameOrInside(root, r));
+        const fromTriggers = triggers.list().filter((t) => inScope(t.projectRoot)).flatMap((t) =>
+          triggers
+            .eventsOf(t.id)
+            .filter((e) => e.event.status === 'failed')
+            .map((e) => ({ kind: 'trigger' as const, id: t.id, name: t.name, projectRoot: t.projectRoot, at: e.event.startedAt ?? e.event.createdAt, error: e.event.reason })),
+        );
+        const fromSchedules = schedules.list().filter((s) => inScope(s.draft.cwd)).flatMap((s) => (s.lastRun?.result === 'failed' ? [{ kind: 'schedule' as const, id: s.id, name: s.name, projectRoot: s.draft.cwd, at: s.lastRun.at, error: s.lastRun.reason ?? null }] : []));
+        return [...fromTriggers, ...fromSchedules];
+      },
+    },
+    cardsChanged: (companionId, cards) => broadcast('companions.cards', { id: companionId, cards }),
     // What it starts is a link row of #419's, so its messages and waits go where any session's go.
     links: {
       startedBy: (parentId, sessionId, title, reportBack) => orchestrator.startedBy(parentId, sessionId, title, reportBack),
@@ -2223,7 +2281,11 @@ export function createEngine(options: EngineOptions): Engine {
     return lines.length ? { text: `${answer.text}\n\n${lines.join('\n')}` } : answer;
   };
   // Background looks on their schedules (#424, section 5): checked every minute; a schedule that is off never runs one.
-  const companionLooks = setInterval(() => companions.tick(Date.now()), 60_000);
+  const companionLooks = setInterval(() => {
+    companions.tick(Date.now());
+    // The events it wakes on (Check in and Proactive): each companion's every five minutes.
+    void companions.checkEvents(Date.now());
+  }, 60_000);
   companionLooks.unref?.();
   /** One of the engine's own RPCs, called from inside it as a window would: the params are checked by the contract. */
   let callRpc: (<M extends MethodName<Contract>>(method: M, params: ParamsOf<Contract, M>) => Promise<ResultOf<Contract, M>>) | null = null;
@@ -2231,7 +2293,7 @@ export function createEngine(options: EngineOptions): Engine {
     run: (sessionId, tool, args) => orchestrator.run(sessionId, tool, args),
     tool: (sessionId, tool, args, asOrchestrator) => sessionTools.run(sessionId, tool, args, asOrchestrator),
     isOrchestrator: (id) => orchestrator.isOrchestrator(id),
-    companion: (companionId, sessionId, tool, args, look) => companions.run(companionId, sessionId, tool, args, look),
+    companion: (companionId, sessionId, tool, args, role) => companions.run(companionId, sessionId, tool, args, role),
     log,
   });
   const orchestratorServer = (sessionId: () => string | null) => (orchestratorBase ? orchestratorBridge.serverFor(orchestratorBase, sessionId) : Promise.resolve(null));
@@ -6106,6 +6168,13 @@ export function createEngine(options: EngineOptions): Engine {
       return {};
     },
     'companions.lookNow': async ({ id }) => ({ held: await companions.lookNow(id) }),
+    'companions.cards': ({ id }) => {
+      try {
+        return { cards: companions.cards(id) };
+      } catch (error) {
+        throw new RpcError('NOT_FOUND', (error as Error).message);
+      }
+    },
     'companions.question': async ({ id, questionId, action, choice }) => {
       try {
         await companions.answerQuestion(id, questionId, action, choice);

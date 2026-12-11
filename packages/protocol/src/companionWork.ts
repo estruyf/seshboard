@@ -1,4 +1,5 @@
 import { lookStep, type LookSchedule, type LookStep } from './companionLook.ts';
+import type { OrchestratorToolSpec } from './orchestrator.ts';
 import { nextRuns, parseTime, type ScheduleRule } from './schedules.ts';
 
 /*
@@ -31,6 +32,8 @@ export interface WakeSetting {
   act: 'tell' | 'do';
   /** Commits since the last beta: the paired computer to release on, by its name; null for this one. */
   computer?: string | null;
+  /** When it was last turned on (set by the engine): what happened before then never fires. */
+  since?: number;
 }
 
 /** Quiet hours: nothing wakes it from `from` to `to` (local `HH:MM`, across midnight when `to` is earlier), and on weekends too with `weekends`. */
@@ -135,6 +138,7 @@ export function readWork(value: unknown): CompanionWork | null {
       act: e.act === 'do' && WAKE_EVENT_TEXT[event].doing ? 'do' : 'tell',
       ...(unit ? { threshold: clamp(e.threshold, 1, unit === 'hours' ? 168 : 500, events[event].threshold!) } : {}),
       ...(event === 'beta-commits' ? { computer: typeof e.computer === 'string' && e.computer.trim() ? e.computer.trim() : null } : {}),
+      ...(typeof e.since === 'number' && Number.isFinite(e.since) ? { since: e.since } : {}),
     };
   }
   const l = (v.limits ?? {}) as Partial<Record<keyof WorkLimits, unknown>>;
@@ -158,6 +162,22 @@ export function workFromLook(look: LookSchedule): { work: CompanionWork; duty: {
   if (look.kind === 'every') return { work: defaultWork('check-in'), duty: { hours: Math.max(1, look.hours) } };
   const rule = readBriefRule(look.rule) ?? (parseTime(look.rule.time) ? briefRule([0, 1, 2, 3, 4, 5, 6], look.rule.time) : { ...DEFAULT_BRIEF });
   return { work: { ...defaultWork('check-in'), brief: rule }, duty: null };
+}
+
+/**
+ * `next` with each event's `since` set: now for one that just started counting (turned on, or the companion left On
+ * demand), as before for the rest. What happened before it counts never fires.
+ */
+export function withEventSince(before: CompanionWork, next: CompanionWork, now: number): CompanionWork {
+  const wasOff = before.mode === 'on-demand';
+  const events = { ...next.events };
+  for (const event of WAKE_EVENTS) {
+    const counting = next.mode !== 'on-demand' && next.events[event].on;
+    const was = !wasOff && before.events[event].on;
+    events[event] = { ...next.events[event], since: counting && !was ? now : (before.events[event].since ?? next.events[event].since) };
+    if (events[event].since === undefined) delete events[event].since;
+  }
+  return { ...next, events };
 }
 
 /** The brief's schedule on the look's scheduler: none while it works On demand. */
@@ -295,3 +315,79 @@ export function briefStatusLine(input: { last: { at: number; cards: number; toke
   if (input.last.tokens !== null) parts.push(tokenWords(input.last.tokens));
   return parts.join(' · ');
 }
+
+// --- Wakes on: Tell me or Do it --------------------------------------------------------------------------------------
+
+/** What an event does when it happens: under Check in every event is a card (Tell me), whatever it is set to. */
+export function effectiveAct(mode: WorkMode, setting: Pick<WakeSetting, 'act'>): 'tell' | 'do' {
+  return mode === 'proactive' && setting.act === 'do' ? 'do' : 'tell';
+}
+
+/** "→ push to dev", "→ release a beta on mystic": what Do it does, in short. Null for an event with no Do it. */
+export function doingLine(event: WakeEvent, setting: Pick<WakeSetting, 'computer'>): string | null {
+  const doing = WAKE_EVENT_TEXT[event].doing;
+  if (!doing) return null;
+  return event === 'beta-commits' ? `→ ${doing} on ${setting.computer ?? 'this computer'}` : `→ ${doing}`;
+}
+
+/**
+ * The rules Do it needs that aren't on Allow in all of its projects (`resolveRule`): the hint under the event, and what
+ * its Allow sets. Empty when Do it can act, or for Tell me.
+ */
+export function wakeRuleNeeds<R extends { projectRoot: string | null; tool: string; choice: 'ask' | 'allow' | 'block' }>(event: WakeEvent, act: 'tell' | 'do', rules: readonly R[]): string[] {
+  if (act !== 'do') return [];
+  return WAKE_EVENT_TEXT[event].needs.filter((tool) => {
+    const rule = rules.find((r) => r.tool === tool && r.projectRoot === null);
+    return rule?.choice !== 'allow';
+  });
+}
+
+/** One event that happened: its event, a key that fires once, the card's words, and what it is about. */
+export interface WakeFire {
+  event: WakeEvent;
+  /** Fires once per key: the same job, run, pull request, beta or question never fires twice. */
+  key: string;
+  title: string;
+  line: string;
+  /** The session it is about (a job, a question's job), or null. */
+  sessionId: string | null;
+  /** The project it is about, by its folder, or null. */
+  projectRoot: string | null;
+  /** A link to open (a pull request, a CI run), or null. */
+  url: string | null;
+}
+
+// --- A run of its own: the `work` role ---------------------------------------------------------------------------------
+
+/**
+ * The tools only a run of its own has (the brief, an event, a duty, a try), besides the companion's own that the run
+ * allows: report_action for each thing it did on its own (a card with Undo), and the ones later steps add.
+ */
+export const WORK_ONLY_TOOLS = ['report_action', 'brief_card', 'draft_card', 'duty_result', 'suggest', 'project_state'] as const;
+export type WorkOnlyTool = (typeof WORK_ONLY_TOOLS)[number];
+
+export const WORK_INSTRUCTIONS = 'These tools are a companion’s own run in Seshboard (its brief, an event, or a duty): only the tools this run allows work, and everything else is refused. Report each thing you did on your own with report_action.';
+
+const str = (description: string, maxLength?: number) => ({ type: 'string', description, ...(maxLength ? { maxLength } : {}) });
+
+/** The work-only tools as the server lists them; suggest and project_state come from the look's specs. */
+export const WORK_TOOL_SPECS: readonly OrchestratorToolSpec[] = [
+  {
+    name: 'report_action',
+    title: 'Report what you did',
+    description: 'Tells the user, on a card in your chat, one thing you did on your own in this run: what you did, why, and how to undo it when it can be undone. Call it once for each action, right after it.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: str('What you did, in the first person, such as “I pushed “Show queued messages” to dev”', 200),
+        why: str('Why, in one sentence, naming what you saw, such as “It sat in To follow up for 2 h.” Add an id that helps, such as a commit.', 400),
+        undo: str('How to undo it, as an instruction to yourself, such as “Revert commit 9f3e21a on dev”. Leave out when it cannot be undone.', 300),
+        undo_label: str('The Undo button’s words, such as “Undo push”. Leave out with undo.', 40),
+        session: str('The id of the session it was about or started, when there is one.'),
+      },
+      required: ['title', 'why'],
+      additionalProperties: false,
+    },
+    annotations: { title: 'Report what you did' },
+  },
+];

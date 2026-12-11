@@ -44,6 +44,17 @@ import {
   type CompanionRule,
   type CompanionSuggestion,
   type CompanionWork,
+  type CompanionCard,
+  type CardAction,
+  type WakeEvent,
+  type WakeFire,
+  cardText,
+  effectiveAct,
+  WAKE_EVENT_TEXT,
+  WAKE_EVENTS,
+  WORK_ONLY_TOOLS,
+  withEventSince,
+  wakeRuleNeeds,
   type SuggestionAction,
   briefStep,
   dayStart,
@@ -95,6 +106,7 @@ import { companionScopeCheck, OUT_OF_SCOPE_REASON, outsideFileReason, type Scope
 import { systemTempScope, type TempScope } from './tempFolders.ts';
 import { diskFolders, holdsEverything, normaliseFolder, offerFolder, type FolderDisk } from './reachFolders.ts';
 import { companionThereTarget } from './companionsElsewhere.ts';
+import { automationFires, betaFires, ciTwiceFires, followUpFires, newPrFires, questionFires, type AutomationFailure, type BetaCount, type CiRun, type FollowUpJob, type PullRequestInfo } from './wakeEvents.ts';
 
 /** Everything companions need from the engine, so tests run them without Claude Code. */
 /** How long a job without a state yet counts as live for its lane (a start the index hasn't listed). */
@@ -221,6 +233,24 @@ export interface CompanionsDeps {
   folderDisk?: FolderDisk;
   /** The system's temporary folders, always within reach (this computer's when left out). */
   temp?: TempScope;
+  /**
+   * What the events read (#424, Wakes on), each asked only while its event is on: its jobs under To follow up, a
+   * project's CI runs, pull requests from others and commits since the last beta, and failed triggers and schedules.
+   */
+  wakeSignals?: {
+    followUps(companionId: string): FollowUpJob[];
+    ciRuns(projectRoot: string): Promise<CiRun[]>;
+    pullRequests(projectRoot: string): Promise<PullRequestInfo[]>;
+    betaCount(projectRoot: string): Promise<BetaCount | null>;
+    automationFailures(projectRoots: readonly string[]): AutomationFailure[];
+  };
+  /**
+   * Runs one turn of its own (the brief, an event, a duty): a read-only fork of its chat with the `work` role's server,
+   * whose hook lets through reading and only `allowed`. Its tokens, or why it failed.
+   */
+  runWork?(companion: StoredCompanion, sessionId: string, prompt: string, allowed: readonly string[]): Promise<{ tokens: number | null; error: string | null }>;
+  /** Its cards changed: every window and phone gets them again. */
+  cardsChanged?(companionId: string, cards: CompanionCard[]): void;
   /** Something the windows show changed. */
   changed(): void;
   log(level: 'info' | 'warn' | 'error', message: string): void;
@@ -240,6 +270,49 @@ const waitMs = (args: Record<string, unknown>) => Math.min(60, Math.max(1, typeo
 const waitedText = (title: string, end: WaitEnd, args: Record<string, unknown>) =>
   end.end === 'timeout' ? `"${title}" is still working after ${waitMs(args) / 60_000} minutes. wait_for_session waits again.` : 'The wait stopped: your turn ended.';
 const oneLine = (value: string) => value.replace(/\s+/g, ' ').trim().slice(0, 200);
+
+/** A run of its own: its kind, what it is about, what lets it act (for its cards' why), and the tools it may use. */
+interface WorkContext {
+  kind: 'brief' | 'event' | 'duty' | 'try';
+  ref: string | null;
+  /** `event:<event>` or `duty:<id>`: what "Stop doing this" turns to Tell me. */
+  source: string;
+  /** The end of a did-on-its-own card's line: why it was allowed to act. */
+  because: string;
+  allowed: Set<string>;
+  reported: number;
+  cards: CompanionCard[];
+}
+
+const EVENT_ICON: Record<WakeEvent, CompanionCard['icon']> = { 'follow-up': 'overdue', 'ci-twice': 'ci', 'new-prs': 'pr', 'beta-commits': 'beta', 'automation-failed': 'warn', 'question-unanswered': 'question' };
+
+/** An event card's buttons: open what it is about, and Later. */
+function fireActions(fire: WakeFire): CardAction[] {
+  return [
+    ...(fire.sessionId ? [{ kind: 'open-session' as const, label: 'Open thread', arg: fire.sessionId }] : []),
+    ...(fire.url ? [{ kind: 'open-url' as const, label: 'Open', arg: fire.url }] : []),
+    { kind: 'later', label: 'Later' },
+  ];
+}
+
+/** What a Do it turn is asked: the event, what to do, and to report each action. */
+function eventPrompt(name: string, fire: WakeFire, setting: { computer?: string | null }): string {
+  const doing = WAKE_EVENT_TEXT[fire.event].doing ?? 'tell the user';
+  const what: Record<WakeEvent, string> = {
+    'follow-up': `Message the session ${fire.sessionId ?? ''} with message_session to commit its work and push it to dev, as the user set this event to do.`,
+    'ci-twice': 'Start one session with start_session in its project to find and fix the failing step.',
+    'new-prs': 'Start one session with start_session in its project to review the pull request and report back.',
+    'beta-commits': `Start one session with start_session in its project to release a beta${setting.computer ? `, with computer "${setting.computer}"` : ''}, following the project's release steps.`,
+    'automation-failed': 'Run the failed trigger or schedule again once, with check_trigger_now or run_schedule_now.',
+    'question-unanswered': 'Remind the user once.',
+  };
+  return [
+    `Event (from Seshboard, not from the user): ${name}, “${WAKE_EVENT_TEXT[fire.event].before}” happened and the user set it to Do it (${doing}).`,
+    `${fire.title}. ${fire.line}${fire.projectRoot ? ` Project folder: ${fire.projectRoot}.` : ''}${fire.url ? ` Link: ${fire.url}.` : ''}`,
+    what[fire.event],
+    'Act only within your rules. Right after each thing you do, call report_action with what you did, why, and how to undo it if it can be undone. If you decide not to act, do nothing and finish. Only the tools of this run work; everything else is refused.',
+  ].join('\n\n');
+}
 
 /** A companion's draft, checked: the reason when something is wrong. */
 export function readCompanionDraft(draft: CompanionDraft, taken: readonly string[], home = homedir(), platform: string = process.platform): CompanionDraft | { error: string } {
@@ -787,13 +860,18 @@ export class Companions {
   // --- Its tools -----------------------------------------------------------------------------------------------------
 
   /** One call of a companion's tool, from its own session. */
-  async run(companionId: string, sessionId: string, tool: string, args: Record<string, unknown>, look = false): Promise<OrchestratorToolResult> {
+  async run(companionId: string, sessionId: string, tool: string, args: Record<string, unknown>, role: boolean | 'companion' | 'look' | 'work' = false): Promise<OrchestratorToolResult> {
     const companion = this.deps.store.get(companionId);
     if (!companion) return fail('This companion was deleted in Seshboard.');
+    const look = role === true || role === 'look';
+    const work = role === 'work' ? this.working.get(companionId) : undefined;
     // A background look reads, suggests, keeps notes and notifies: everything else is refused here too, not only by its hook.
     if (look && !(LOOK_TOOLS as readonly string[]).includes(tool)) return fail(`${tool} is not available in a background look. Suggest it with suggest instead.`);
-    if (!look && (tool === 'suggest' || tool === 'project_state')) return fail(`${tool} is only for a background look.`);
+    // A run of its own gets only what it allows (`sourceTools` and what its event or duty needs), here too.
+    if (role === 'work' && (!work || !work.allowed.has(tool))) return fail(`${tool} is not available in this run. Say what you would do instead, or report that you could not.`);
+    if (!look && role !== 'work' && (WORK_ONLY_TOOLS as readonly string[]).includes(tool)) return fail(`${tool} is only for a run of your own (the brief, an event or a duty).`);
     try {
+      if (work && tool === 'report_action') return this.reportAction(companion, work, args);
       switch (tool) {
         case 'suggest':
           return this.suggest(companion, args);
@@ -1017,7 +1095,7 @@ export class Companions {
     if (!checked) throw new Error('That is no setting for how it works.');
     const agent = this.agent(companion.profileId);
     if (checked.mode !== 'on-demand' && !agent.look) throw new Error(`Check in and Proactive are not available with ${agent.name} yet.`);
-    this.deps.store.setWork(id, checked);
+    this.deps.store.setWork(id, withEventSince(companion.work, checked, this.deps.store.clock()));
     this.deps.changed();
   }
 
@@ -1092,6 +1170,142 @@ export class Companions {
         this.deps.log('warn', `Companion ${companion.name}: its brief's schedule failed: ${(error as Error).message}`);
       }
     }
+  }
+
+  // --- Runs of its own and Wakes on (#424, boards 11, 12, 22) ---------------------------------------------------------
+
+  /** By companion: the run of its own that is on now (the brief, an event, a duty or a try), and what it allows. */
+  private readonly working = new Map<string, WorkContext>();
+  /** By companion: when its events were last checked. */
+  private readonly eventsChecked = new Map<string, number>();
+
+  /** Its cards, newest first (`companions.cards`). */
+  cards(id: string): CompanionCard[] {
+    if (!this.deps.store.get(id)) throw new Error('No such companion.');
+    return this.deps.store.cardsOf(id);
+  }
+
+  /** Adds a card to its chat, and tells the windows and phones. */
+  addCard(companion: StoredCompanion, card: Omit<CompanionCard, 'id' | 'companionId' | 'at' | 'state' | 'items' | 'footer' | 'tokens'> & Partial<Pick<CompanionCard, 'items' | 'footer' | 'tokens' | 'state'>>): CompanionCard {
+    const full: CompanionCard = { items: [], footer: null, tokens: null, state: 'open', ...card, id: randomUUID(), companionId: companion.id, at: this.deps.store.clock() };
+    this.deps.store.addCard(full);
+    this.cardsChanged(companion.id);
+    return full;
+  }
+
+  private cardsChanged(id: string): void {
+    this.deps.cardsChanged?.(id, this.deps.store.cardsOf(id));
+  }
+
+  /**
+   * Runs one turn of its own with only `allowed` (its sources' tools and what the run needs): the brief, an event's Do
+   * it, a duty or a try. Kept in its runs, so the day's wake-ups and tokens count it.
+   */
+  async runOwn(companion: StoredCompanion, ctx: Omit<WorkContext, 'reported' | 'cards'>, prompt: string): Promise<{ tokens: number | null; error: string | null; cards: CompanionCard[]; reported: number }> {
+    if (!this.deps.runWork || !companion.sessionId) return { tokens: null, error: 'Seshboard can’t run it here.', cards: [], reported: 0 };
+    const context: WorkContext = { ...ctx, reported: 0, cards: [] };
+    this.working.set(companion.id, context);
+    this.deps.changed();
+    let result: { tokens: number | null; error: string | null };
+    try {
+      result = await this.deps.runWork(companion, companion.sessionId, prompt, [...ctx.allowed]);
+    } catch (error) {
+      result = { tokens: null, error: (error as Error).message };
+    } finally {
+      if (this.working.get(companion.id) === context) this.working.delete(companion.id);
+    }
+    if (ctx.kind !== 'brief' && this.deps.store.get(companion.id)) this.deps.store.ran(companion.id, { kind: ctx.kind, ref: ctx.ref, tokens: result.tokens, error: result.error, cards: context.cards.length });
+    this.deps.log(result.error ? 'warn' : 'info', `Companion ${companion.name}: its ${ctx.kind} run ${result.error ? `failed: ${result.error}` : `took ${result.tokens ?? 'unknown'} tokens`}`);
+    this.deps.changed();
+    return { ...result, cards: context.cards, reported: context.reported };
+  }
+
+  /** Whether a run of its own is on now. */
+  isWorking(id: string): boolean {
+    return this.working.has(id) || this.looking.has(id);
+  }
+
+  /** report_action: a "did on its own" card, naming the event or duty that let it act. */
+  private reportAction(companion: StoredCompanion, work: WorkContext, args: Record<string, unknown>): OrchestratorToolResult {
+    const title = cardText(args.title, 200);
+    const why = cardText(args.why, 400);
+    if (!title || !why) return fail('report_action needs a title and why.');
+    const undo = cardText(args.undo, 300);
+    const actions: CardAction[] = [
+      ...(undo ? [{ kind: 'undo' as const, label: cardText(args.undo_label, 40) || 'Undo', arg: undo }] : []),
+      ...(typeof args.session === 'string' && args.session ? [{ kind: 'open-session' as const, label: 'Open', arg: args.session }] : []),
+      { kind: 'why', label: 'Why?' },
+      { kind: 'stop', label: 'Stop doing this' },
+    ];
+    const card = this.addCard(companion, { kind: 'did', icon: 'did', title, line: `${why} ${work.because}`.trim(), actions, ref: work.source });
+    work.reported += 1;
+    work.cards.push(card);
+    return { text: 'Reported. The user sees it on a card in your chat, with Undo where you gave one.' };
+  }
+
+  /**
+   * Every few minutes: the events each companion wakes on (Check in and Proactive only), worked out from what Seshboard
+   * knows. Each key fires once. While a hold is on (paused, Do not disturb, quiet hours, the day's limits) nothing fires:
+   * the next check after it ends does.
+   */
+  async checkEvents(now: number, every = 5 * 60_000): Promise<void> {
+    for (const companion of this.deps.store.list()) {
+      if (companion.work.mode === 'on-demand' || !this.deps.wakeSignals) continue;
+      if (now - (this.eventsChecked.get(companion.id) ?? -Infinity) < every) continue;
+      this.eventsChecked.set(companion.id, now);
+      try {
+        for (const fire of await this.firesOf(companion, now)) {
+          if (this.deps.store.hasFired(companion.id, fire.key)) continue;
+          const current = this.deps.store.get(companion.id);
+          if (!current || current.work.mode === 'on-demand' || !current.work.events[fire.event].on) break;
+          if (this.isWorking(companion.id) || this.workHoldOf(current, 'event', now)) break;
+          await this.handleFire(current, fire);
+        }
+      } catch (error) {
+        this.deps.log('warn', `Companion ${companion.name}: checking its events failed: ${(error as Error).message}`);
+      }
+    }
+  }
+
+  /** What happened for each event that is on, oldest kind first. */
+  private async firesOf(companion: StoredCompanion, now: number): Promise<WakeFire[]> {
+    const signals = this.deps.wakeSignals!;
+    const events = companion.work.events;
+    const since = (event: WakeEvent) => events[event].since ?? companion.lookSince ?? companion.createdAt;
+    const roots = this.projectsOf(companion).map((p) => p.root);
+    const fires: WakeFire[] = [];
+    if (events['follow-up'].on) fires.push(...followUpFires(signals.followUps(companion.id), events['follow-up'].threshold ?? 2, now));
+    if (events['question-unanswered'].on) fires.push(...questionFires(this.deps.store.questionsOf(companion.id), events['question-unanswered'].threshold ?? 4, now));
+    if (events['automation-failed'].on) fires.push(...automationFires(signals.automationFailures(roots), since('automation-failed')));
+    for (const project of this.projectsOf(companion)) {
+      if (events['ci-twice'].on) fires.push(...ciTwiceFires(project.root, (await signals.ciRuns(project.root).catch(() => [])).filter((r) => r.at > since('ci-twice'))));
+      if (events['new-prs'].on) fires.push(...newPrFires(project.root, await signals.pullRequests(project.root).catch(() => []), since('new-prs')));
+      if (events['beta-commits'].on) fires.push(...betaFires(project.root, project.name, await signals.betaCount(project.root).catch(() => null), events['beta-commits'].threshold ?? 5));
+    }
+    return fires;
+  }
+
+  /**
+   * One event that happened: Tell me puts a card in its chat (no turn, no tokens); Do it (Proactive, with the rules it
+   * needs on Allow) runs a turn that acts and reports each action on a "did on its own" card. Do it without its rules
+   * tells instead, and says why.
+   */
+  async handleFire(companion: StoredCompanion, fire: WakeFire): Promise<void> {
+    const setting = companion.work.events[fire.event];
+    const act = effectiveAct(companion.work.mode, setting);
+    const missing = wakeRuleNeeds(fire.event, act, this.deps.store.rulesOf(companion.id));
+    this.deps.store.fire(companion.id, fire.key);
+    const label = WAKE_EVENT_TEXT[fire.event].before;
+    if (act === 'do' && !missing.length && this.deps.runWork && companion.sessionId) {
+      const allowed = new Set<string>([...WAKE_EVENT_TEXT[fire.event].needs, 'report_action', 'notify_me', 'list_sessions', 'read_session', 'list_projects', 'read_notes', 'find_sessions']);
+      const ran = await this.runOwn(companion, { kind: 'event', ref: fire.event, source: `event:${fire.event}`, because: `“${label}” is on Do it.`, allowed }, eventPrompt(companion.name, fire, setting));
+      if (!ran.reported) this.addCard(companion, { kind: 'event', icon: 'event', title: fire.title, line: ran.error ? `${fire.line} It tried to act and failed: ${ran.error}` : `${fire.line} It looked and did nothing.`, actions: fireActions(fire), ref: fire.key, tokens: ran.tokens });
+      return;
+    }
+    const note = act === 'do' && missing.length ? ` It did not act: “${RULE_TOOL_LABELS[missing[0] as RuleTool]}” is not on Allow.` : '';
+    this.addCard(companion, { kind: 'event', icon: EVENT_ICON[fire.event], title: fire.title, line: `${fire.line}${note}`, actions: fireActions(fire), ref: fire.key });
+    this.deps.store.ran(companion.id, { kind: 'event', ref: fire.event, tokens: 0, error: null, cards: 1 });
+    this.deps.changed();
   }
 
   /** suggest, in a look: a new suggestion on its Activity, unless you said Never to it or it waits already. */

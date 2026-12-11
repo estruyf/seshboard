@@ -90,9 +90,9 @@ export class RoutedHostManager extends HostManager {
   }
 
   /** A companion's background look (#424): on its own agent, the provider's when its chat is a provider's. */
-  override async lookAround(sessionId: string, prompt: string, server: McpStdioServer, timeoutMs?: number): Promise<AskResult> {
+  override async lookAround(sessionId: string, prompt: string, server: McpStdioServer, timeoutMs?: number, allowed?: readonly string[]): Promise<AskResult> {
     const other = this.providerFor(sessionId);
-    return other ? other.lookAround(sessionId, prompt, server, LOOK_TOOLS) : super.lookAround(sessionId, prompt, server, timeoutMs);
+    return other ? other.lookAround(sessionId, prompt, server, allowed ?? LOOK_TOOLS) : super.lookAround(sessionId, prompt, server, timeoutMs, allowed);
   }
 
   override stopTask(sessionId: string, taskId: string): Promise<void> {

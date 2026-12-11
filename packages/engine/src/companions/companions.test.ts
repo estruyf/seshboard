@@ -1496,3 +1496,97 @@ describe('Companions: setReach (Settings › Companions › Reach, applied at on
     expect(companions.infos()[0]).toMatchObject({ reach: 'projects', folders: [TOOLS] });
   });
 });
+
+describe('Companions: Wakes on', () => {
+  const H = 3_600_000;
+  /** Signals with one job waiting under To follow up for 3 hours, and nothing else. */
+  const signals = (since: number) => ({
+    followUps: () => [{ sessionId: 'job-1', title: 'Show queued messages', projectRoot: APP.root, since, label: 'Not pushed' }],
+    ciRuns: async () => [],
+    pullRequests: async () => [],
+    betaCount: async () => null,
+    automationFailures: () => [],
+  });
+  const work = (mode: 'check-in' | 'proactive', act: 'tell' | 'do') => {
+    const w = defaultWork(mode);
+    return { ...w, limits: { ...w.limits, quiet: null }, events: { ...w.events, 'follow-up': { on: true, threshold: 2, act } } } as CompanionWork;
+  };
+
+  it('puts a card in its chat for Tell me, once per job, with no turn', async () => {
+    const ran: string[][] = [];
+    const { companions } = setup({ wakeSignals: signals(1_000 - 3 * H), runWork: async (_c, _s, _p, allowed) => (ran.push([...allowed]), { tokens: 10, error: null }) });
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    companions.setWork(id, work('check-in', 'do'));
+    await companions.checkEvents(Date.now(), 0);
+    await companions.checkEvents(Date.now(), 0);
+    const cards = companions.cards(id);
+    // Under Check in a Do it is a card all the same.
+    expect(cards.map((c) => [c.kind, c.title, c.actions.map((a) => a.kind)])).toEqual([['event', '“Show queued messages” waits in To follow up', ['open-session', 'later']]]);
+    expect(ran).toHaveLength(0);
+    expect(companions.infos()[0]!.usage.wakes).toBe(1);
+  });
+
+  it('tells instead of acting when Do it needs a rule that is not on Allow, and says why', async () => {
+    const ran: string[][] = [];
+    const { companions } = setup({ wakeSignals: signals(1_000 - 3 * H), runWork: async (_c, _s, _p, allowed) => (ran.push([...allowed]), { tokens: 10, error: null }) });
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    companions.setWork(id, work('proactive', 'do'));
+    await companions.checkEvents(Date.now(), 0);
+    expect(ran).toHaveLength(0);
+    expect(companions.cards(id)[0]!.line).toContain('It did not act: “Message its sessions” is not on Allow.');
+  });
+
+  it('acts under Proactive with its rule on Allow, with only the tools it needs, and reports a did-on-its-own card', async () => {
+    const ran: string[][] = [];
+    const { companions, store } = setup({
+      wakeSignals: signals(1_000 - 3 * H),
+      runWork: async (companion, sessionId, _prompt, allowed) => {
+        ran.push([...allowed]);
+        // A tool the run doesn't allow is refused by the engine too, not only by its hook.
+        expect(await companions.run(companion.id, sessionId, 'start_session', { title: 'x', prompt: 'y' }, 'work')).toMatchObject({ error: true });
+        await companions.run(companion.id, sessionId, 'report_action', { title: 'I pushed “Show queued messages” to dev', why: 'It sat in To follow up for 2 h.', undo: 'Revert commit 9f3e21a on dev', undo_label: 'Undo push' }, 'work');
+        return { tokens: 9_000, error: null };
+      },
+    });
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    store.setRule(id, null, 'message_session', 'allow');
+    companions.setWork(id, work('proactive', 'do'));
+    await companions.checkEvents(Date.now(), 0);
+    expect(ran).toHaveLength(1);
+    expect(ran[0]).toContain('message_session');
+    expect(ran[0]).not.toContain('start_session');
+    const [card] = companions.cards(id);
+    expect(card).toMatchObject({ kind: 'did', title: 'I pushed “Show queued messages” to dev', line: 'It sat in To follow up for 2 h. “A job in To follow up longer than” is on Do it.', ref: 'event:follow-up' });
+    expect(card!.actions.map((a) => [a.kind, a.label])).toEqual([['undo', 'Undo push'], ['why', 'Why?'], ['stop', 'Stop doing this']]);
+    expect(companions.infos()[0]!.usage).toEqual({ wakes: 1, tokens: 9_000 });
+    // report_action is only for a run of its own.
+    expect(await companions.run(id, 'own-1', 'report_action', { title: 'x', why: 'y' })).toMatchObject({ error: true });
+  });
+
+  it('fires nothing On demand, nor while a hold is on; the next check after it ends does', async () => {
+    const { companions, block } = setup({ wakeSignals: signals(1_000 - 3 * H) });
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    await companions.checkEvents(Date.now(), 0);
+    expect(companions.cards(id)).toHaveLength(0);
+    companions.setWork(id, work('check-in', 'tell'));
+    block({ dnd: true, limited: false });
+    await companions.checkEvents(Date.now(), 0);
+    expect(companions.cards(id)).toHaveLength(0);
+    block({ dnd: false, limited: false });
+    await companions.checkEvents(Date.now(), 0);
+    expect(companions.cards(id)).toHaveLength(1);
+  });
+
+  it('keeps when each event started counting: turning one on, or leaving On demand', async () => {
+    const { companions, store } = setup();
+    const { id } = await companions.create(DRAFT);
+    companions.setWork(id, work('check-in', 'tell'));
+    const since = store.get(id)!.work.events['new-prs'].since;
+    expect(store.get(id)!.work.events['follow-up'].since).toBeTypeOf('number');
+    // new-prs is off by default: no since until it is turned on.
+    expect(since).toBeUndefined();
+    const w = store.get(id)!.work;
+    companions.setWork(id, { ...w, events: { ...w.events, 'new-prs': { ...w.events['new-prs'], on: true } } });
+    expect(store.get(id)!.work.events['new-prs'].since).toBeTypeOf('number');
+  });
+});

@@ -50,7 +50,7 @@ import { createMemorySessionSettings, type SessionSettingsStore } from './sessio
 import { summarise, type StoredUpNext } from './upNextStore.ts';
 import { limitPrefixes, type LimitStop } from '../usageLimit/usageLimit.ts';
 import type { McpStdioServer } from '../providers/provider.ts';
-import { lookAllows, LOOK_REASON } from '../companions/lookGuard.ts';
+import { lookAllows, LOOK_REASON, workAllows, WORK_REASON } from '../companions/lookGuard.ts';
 
 /** A background look's most steps and time (#424): reading several projects takes more than a side question. */
 const LOOK_MAX_TURNS = 30;
@@ -1057,7 +1057,11 @@ export class HostManager {
    * `look` role. A PreToolUse hook lets only reading and the look's own tools through (`lookAllows`): it suggests work,
    * writes notes and notifies, and nothing else. Its tokens come back per model, for the caller to record.
    */
-  async lookAround(sessionId: string, prompt: string, server: McpStdioServer, timeoutMs = LOOK_TIMEOUT_MS): Promise<AskResult> {
+  /**
+   * A companion's run of its own (#424): its background look, or with `allowed` a brief, event or duty run, whose hook
+   * lets through reading and only the tools it names (`workAllows`).
+   */
+  async lookAround(sessionId: string, prompt: string, server: McpStdioServer, timeoutMs = LOOK_TIMEOUT_MS, allowed?: readonly string[]): Promise<AskResult> {
     const cwd = this.deps.sessionCwd(sessionId);
     if (!cwd) throw new RpcError('NOT_FOUND', 'Unknown session, or its folder is not recorded');
     const profileId = this.deps.sessionProfile(sessionId);
@@ -1069,10 +1073,12 @@ export class HostManager {
     const input: AsyncIterable<SDKUserMessage> = (async function* () {
       yield { type: 'user', message: { role: 'user', content: [{ type: 'text', text: prompt }] }, parent_tool_use_id: null } satisfies SDKUserMessage;
     })();
+    const allows = allowed ? workAllows(allowed) : lookAllows;
+    const reason = allowed ? WORK_REASON : LOOK_REASON;
     const guard: HookCallback = async (hook) => {
       const tool = hook as { tool_name?: string; tool_input?: unknown };
-      const allowed = lookAllows(tool.tool_name ?? '', (tool.tool_input ?? {}) as Record<string, unknown>);
-      return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: allowed ? 'allow' : 'deny', ...(allowed ? {} : { permissionDecisionReason: LOOK_REASON }) } };
+      const ok = allows(tool.tool_name ?? '', (tool.tool_input ?? {}) as Record<string, unknown>);
+      return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: ok ? 'allow' : 'deny', ...(ok ? {} : { permissionDecisionReason: reason }) } };
     };
     const query = sdk.query({
       prompt: input,
@@ -1090,7 +1096,7 @@ export class HostManager {
         maxTurns: LOOK_MAX_TURNS,
         permissionMode: 'default',
         hooks: { PreToolUse: [{ hooks: [guard] }] },
-        canUseTool: async (name, toolInput) => (lookAllows(name, toolInput) ? { behavior: 'allow', updatedInput: toolInput } : { behavior: 'deny', message: LOOK_REASON }),
+        canUseTool: async (name, toolInput) => (allows(name, toolInput) ? { behavior: 'allow', updatedInput: toolInput } : { behavior: 'deny', message: reason }),
         ...(model ? { model } : {}),
         stderr: (data) => this.deps.log('debug', `[claude look] ${data.trimEnd()}`),
       },

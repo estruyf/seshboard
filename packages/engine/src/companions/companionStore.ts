@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { COMPANION_ASK_STATES, isCompanionReach, type CompanionAsk, type CompanionReach, type CompanionAskState, type CompanionRelay, firstUnusedBody, firstUnusedColor, isCompanionAppearance, isCompanionBody, isCompanionColor, isCompanionVoice, isRuleTool, readLookSchedule, readWork, workFromLook, briefSchedule, type CompanionWork, type WorkRun, type CompanionAppearance, type CompanionBody, type CompanionColor, type CompanionVoice, type CompanionRule, type CompanionSessionKind, type CompanionSuggestion, type CompanionQuestion, type CompanionQuestionState, type LookSchedule, type RuleChoice, type RuleTool, type SuggestionState } from '@seshboard/protocol';
+import { COMPANION_ASK_STATES, isCompanionReach, type CompanionAsk, type CompanionReach, type CompanionAskState, type CompanionRelay, firstUnusedBody, firstUnusedColor, isCompanionAppearance, isCompanionBody, isCompanionColor, isCompanionVoice, isRuleTool, readLookSchedule, readWork, workFromLook, briefSchedule, type CompanionWork, type WorkRun, type CompanionCard, type CardState, isCardKind, MAX_CARDS, type CompanionAppearance, type CompanionBody, type CompanionColor, type CompanionVoice, type CompanionRule, type CompanionSessionKind, type CompanionSuggestion, type CompanionQuestion, type CompanionQuestionState, type LookSchedule, type RuleChoice, type RuleTool, type SuggestionState } from '@seshboard/protocol';
 
 /** A companion as it is stored: `companions` and its rows in `companion_projects`. */
 export interface StoredCompanion {
@@ -155,6 +155,15 @@ export class CompanionStore {
       runsSince: db.prepare('SELECT at, kind, tokens, tokens_unknown FROM companion_looks WHERE companion_id = ? AND at >= ? ORDER BY at'),
       looks: db.prepare("SELECT at, tokens, tokens_unknown, suggestions, error, cards FROM companion_looks WHERE companion_id = ? AND kind = 'brief' ORDER BY at DESC, id DESC LIMIT ?"),
       removeLooks: db.prepare('DELETE FROM companion_looks WHERE companion_id = ?'),
+      cards: db.prepare('SELECT id, at, kind, card_json AS cardJson, state, ref FROM companion_cards WHERE companion_id = ? ORDER BY at DESC, rowid DESC LIMIT ?'),
+      card: db.prepare('SELECT id, companion_id AS companionId, at, kind, card_json AS cardJson, state, ref FROM companion_cards WHERE id = ?'),
+      addCard: db.prepare('INSERT INTO companion_cards (id, companion_id, at, kind, card_json, state, ref) VALUES (?, ?, ?, ?, ?, ?, ?)'),
+      setCard: db.prepare('UPDATE companion_cards SET card_json = ?, state = ? WHERE id = ?'),
+      trimCards: db.prepare('DELETE FROM companion_cards WHERE companion_id = ? AND id NOT IN (SELECT id FROM companion_cards WHERE companion_id = ? ORDER BY at DESC, rowid DESC LIMIT ?)'),
+      removeCards: db.prepare('DELETE FROM companion_cards WHERE companion_id = ?'),
+      fired: db.prepare('SELECT 1 FROM companion_event_fires WHERE companion_id = ? AND key = ?'),
+      fire: db.prepare('INSERT OR IGNORE INTO companion_event_fires (companion_id, key, at) VALUES (?, ?, ?)'),
+      removeFires: db.prepare('DELETE FROM companion_event_fires WHERE companion_id = ?'),
       rename: db.prepare('UPDATE companions SET name = ? WHERE id = ?'),
       remove: db.prepare('DELETE FROM companions WHERE id = ?'),
       asksFrom: db.prepare(`SELECT ${ASK_COLUMNS} FROM companion_asks WHERE from_session_id = ? ORDER BY at, rowid`),
@@ -315,7 +324,57 @@ export class CompanionStore {
     this.statements.removeSuggestions.run(id);
     this.statements.removeQuestions.run(id);
     this.statements.removeLooks.run(id);
+    this.statements.removeCards.run(id);
+    this.statements.removeFires.run(id);
     this.cache = null;
+  }
+
+  // --- Cards in its chat (board 22) ----------------------------------------------------------------------------------
+
+  private readCard(row: { id: string; at: number; kind: string; cardJson: string; state: string; ref: string | null }, companionId: string): CompanionCard | null {
+    if (!isCardKind(row.kind)) return null;
+    try {
+      const card = JSON.parse(row.cardJson) as Partial<CompanionCard>;
+      const state = (['open', 'done', 'undone', 'discarded'] as const).find((s) => s === row.state) ?? 'open';
+      return { icon: 'info', title: '', line: '', items: [], footer: null, actions: [], tokens: null, ...card, id: row.id, companionId, at: row.at, kind: row.kind, state, ref: row.ref };
+    } catch {
+      return null;
+    }
+  }
+
+  /** Its cards, newest first (at most `limit`). */
+  cardsOf(companionId: string, limit = MAX_CARDS): CompanionCard[] {
+    const rows = this.statements.cards.all(companionId, limit) as unknown as Array<{ id: string; at: number; kind: string; cardJson: string; state: string; ref: string | null }>;
+    return rows.flatMap((r) => this.readCard(r, companionId) ?? []);
+  }
+
+  card(id: string): CompanionCard | null {
+    const row = this.statements.card.get(id) as { id: string; companionId: string; at: number; kind: string; cardJson: string; state: string; ref: string | null } | undefined;
+    return row ? this.readCard(row, row.companionId) : null;
+  }
+
+  /** Adds a card; the oldest go past `MAX_CARDS`. */
+  addCard(card: CompanionCard): void {
+    const { id, companionId, at, kind, state, ref, ...rest } = card;
+    this.statements.addCard.run(id, companionId, at, kind, JSON.stringify(rest), state, ref);
+    this.statements.trimCards.run(companionId, companionId, MAX_CARDS);
+  }
+
+  /** Changes a card's state, and its words or actions with `patch`. */
+  updateCard(id: string, state: CardState, patch: Partial<Pick<CompanionCard, 'title' | 'line' | 'actions' | 'items' | 'footer'>> = {}): void {
+    const card = this.card(id);
+    if (!card) return;
+    const { id: _id, companionId: _c, at: _at, kind: _k, state: _s, ref: _r, ...rest } = { ...card, ...patch };
+    this.statements.setCard.run(JSON.stringify(rest), state, id);
+  }
+
+  /** Whether an event's key already fired for this companion. */
+  hasFired(companionId: string, key: string): boolean {
+    return this.statements.fired.get(companionId, key) !== undefined;
+  }
+
+  fire(companionId: string, key: string): void {
+    this.statements.fire.run(companionId, key, this.now());
   }
 
   /**
