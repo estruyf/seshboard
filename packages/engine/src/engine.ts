@@ -6097,9 +6097,9 @@ export function createEngine(options: EngineOptions): Engine {
       }
       return {};
     },
-    'companions.setLook': ({ id, look }) => {
+    'companions.setWork': ({ id, work }) => {
       try {
-        companions.setLook(id, look);
+        companions.setWork(id, work);
       } catch (error) {
         throw new RpcError('INVALID', (error as Error).message);
       }

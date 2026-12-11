@@ -17,12 +17,14 @@ import { CompanionAvatar } from './CompanionAvatar.tsx';
 import { useAvatarState, useStatusOf } from './useCompanionFace.ts';
 import { activeSectionOf, companionStatusLine, dayWord, instructionsLine, SETTINGS_SECTIONS, type SettingsSectionId } from './companionSettingsLayout.ts';
 import { basename, shortAge } from '../../lib/format.ts';
+import { Row } from './CompanionSettingsRow.tsx';
+import { CompanionWorkSettings, OffWhileOnDemand, workIsOff } from './CompanionWorkSettings.tsx';
 import { BodySelect, ColorSelect, LookSegments, useOtherBodies, VoiceSelect, type LookChoice, SELECT_FIELD } from './CompanionLookFields.tsx';
 import { lookDraft, showsBody } from '../../state/companions.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
 import { SegmentedControl } from '../ui/SegmentedControl.tsx';
 import type { CompanionAnimations } from '@seshboard/protocol/bridge';
-import { autonomyPresetOf, exceptionFor, ruleExceptions } from '@seshboard/protocol/client';
+import { autonomyPresetOf, exceptionFor, ruleExceptions, workStatus } from '@seshboard/protocol/client';
 import { Notice } from '../ui/Notice.tsx';
 import { Pill } from '../ui/Pill.tsx';
 import { CompanionReachField, reachIntro } from './CompanionReachField.tsx';
@@ -232,7 +234,7 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
             {companion.name}
           </h2>
           <p className="truncate text-meta text-muted" data-companion-settings-status>
-            {companionStatusLine({ state: face, paused: companion.paused, jobs })}
+            {companionStatusLine({ state: face, paused: companion.paused, jobs, ...workStatus(companion.work, companion.nextLookAt, Date.now()) })}
           </p>
         </div>
         {/* Its saved reach, in view at the top: Anywhere lifts the folder limit. */}
@@ -321,13 +323,15 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
         </SettingsSection>
 
         <SettingsSection id="how" index={index}>
-          <LookSettings companion={companion} />
+          <CompanionWorkSettings companion={companion} />
         </SettingsSection>
 
         <SettingsSection id="duties" index={index}>
-          <p className="text-ui text-muted" data-companion-duties-empty>
-            No duties yet.
-          </p>
+          <OffWhileOnDemand off={workIsOff(companion.work)} hook="companion-duties-frame">
+            <p className="text-ui text-muted" data-companion-duties-empty>
+              No duties yet.
+            </p>
+          </OffWhileOnDemand>
         </SettingsSection>
       </div>
 
@@ -431,25 +435,6 @@ function SettingsSection({ id, index, intro, children }: { id: SettingsSectionId
   );
 }
 
-/** A row of a section: its label in a 180px column, the control on the right and muted help under it. Stacked when narrow. */
-function Row({ label, htmlFor, help, children, hook }: { label: ReactNode; htmlFor?: string; help?: ReactNode; children: ReactNode; hook?: string }) {
-  return (
-    <div className="grid grid-cols-[180px_minmax(0,1fr)] items-start gap-x-4 gap-y-1 @max-[560px]:grid-cols-1" {...(hook ? { [`data-companion-row`]: hook } : {})}>
-      {htmlFor ? (
-        <label htmlFor={htmlFor} className="pt-1 text-ui text-text">
-          {label}
-        </label>
-      ) : (
-        <span className="pt-1 text-ui text-text">{label}</span>
-      )}
-      <div className="flex min-w-0 flex-col gap-1">
-        {children}
-        {help && <p className="text-meta text-muted">{help}</p>}
-      </div>
-    </div>
-  );
-}
-
 /**
  * Its Reach (Settings › Companions): where it reads files and runs commands itself. Applies at once, as its look and
  * rules do; Anywhere asks first, with what it lets the companion do.
@@ -492,102 +477,6 @@ function ReachSettings({ companion }: { companion: NamedCompanion }) {
         />
       )}
     </Row>
-  );
-}
-
-const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-
-/** The days and time of an `at` schedule, as a schedule's rule: every day, weekdays, or the days picked. */
-function ruleOf(days: readonly number[], time: string): LookSchedule {
-  const sorted = [...new Set(days)].sort();
-  const kind = sorted.length === 7 ? { kind: 'daily' as const } : sorted.join() === '1,2,3,4,5' ? { kind: 'weekdays' as const } : { kind: 'weekly' as const, days: sorted };
-  return { kind: 'at', rule: { ...kind, time } };
-}
-
-/**
- * Its background look (#424, section 5): off by default, every few hours, or at a time on the days you pick. It never
- * runs while the companion is paused, under Do not disturb, or at a usage limit. Each change applies at once.
- */
-function LookSettings({ companion }: { companion: NamedCompanion }) {
-  const connection = useEngineConnection();
-  const client = connection.status === 'connected' ? connection.client : null;
-  // What you just picked, until the engine sends it back: a second click before then builds on the first instead of
-  // on the schedule the window had, so quick clicks on the days never undo each other.
-  const [picked, setPicked] = useState<LookSchedule | null>(null);
-  const stored = JSON.stringify(companion.look);
-  useEffect(() => setPicked(null), [stored]);
-  const look = picked ?? companion.look;
-  const days = look.kind === 'at' ? (look.rule.kind === 'daily' ? [0, 1, 2, 3, 4, 5, 6] : look.rule.kind === 'weekdays' ? [1, 2, 3, 4, 5] : look.rule.kind === 'weekly' ? look.rule.days : [1, 2, 3, 4, 5]) : [1, 2, 3, 4, 5];
-  const time = look.kind === 'at' ? look.rule.time : '08:00';
-  const set = (next: LookSchedule) => {
-    if (!client) return;
-    setPicked(next);
-    void client.call('companions.setLook', { id: companion.id, look: next }).catch((e: Error) => {
-      setPicked(null);
-      toast(`Could not change the look: ${e.message}`);
-    });
-  };
-  const when = (at: number) => new Date(at).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' });
-  const last = companion.looks[0];
-  return (
-    <div className="flex flex-col gap-2 pt-2" data-companion-look>
-      <div className="flex flex-col gap-0.5">
-        <h4 className="text-body font-semibold text-text">Background look</h4>
-        <p className="max-w-[44rem] text-meta text-muted">While you are away, {companion.name} reads its projects (sessions, git, pull requests, triggers) and leaves suggestions on its Activity. It only reads and suggests. It never looks while paused, under Do not disturb, or at a usage limit; each look costs one turn.</p>
-      </div>
-      {!companion.lookAvailable && (
-        <p className="text-meta text-muted" data-companion-look-unavailable>
-          Background look is not available with {companion.agent} yet.
-        </p>
-      )}
-      {companion.lookAvailable && (
-      <div className="flex flex-wrap items-center gap-2">
-        <Select
-          className={SELECT_FIELD}
-          label="When it looks"
-          value={look.kind}
-          options={[
-            { value: 'off', label: 'Off' },
-            { value: 'every', label: 'Every few hours' },
-            { value: 'at', label: 'At a time' },
-          ]}
-          onChange={(kind) => set(kind === 'off' ? { kind: 'off' } : kind === 'every' ? { kind: 'every', hours: 4 } : ruleOf(days, time))}
-          dataAttrs={{ 'data-companion-look-kind': look.kind }}
-        />
-        {look.kind === 'every' && <Select className={SELECT_FIELD} label="How often" value={String(look.hours)} options={LOOK_HOURS.map((h) => ({ value: String(h), label: h === 1 ? 'Every hour' : `Every ${h} hours` }))} onChange={(h) => set({ kind: 'every', hours: Number(h) })} dataAttrs={{ 'data-companion-look-hours': true }} />}
-        {look.kind === 'at' && (
-          <>
-            <input type="time" value={time} aria-label="At" onChange={(e) => e.target.value && set(ruleOf(days, e.target.value))} className={`${FIELD} h-7 px-2 text-ui`} data-companion-look-time />
-            <span className="flex flex-wrap gap-2">
-              {DAY_NAMES.map((day, i) => (
-                <Checkbox key={day} checked={days.includes(i)} onChange={(on) => set(ruleOf(on ? [...days, i] : days.filter((d) => d !== i).length ? days.filter((d) => d !== i) : days, time))}>
-                  {day}
-                </Checkbox>
-              ))}
-            </span>
-          </>
-        )}
-      </div>
-      )}
-      {companion.lookAvailable && look.kind !== 'off' && (
-        <div className="flex flex-col gap-0.5 text-meta">
-          {companion.nextLookAt && (
-            <p className="text-faint" data-companion-look-next>
-              Next look {when(companion.nextLookAt)}
-              {companion.paused ? ', once you resume it' : ''}
-            </p>
-          )}
-          <p className="text-faint" data-companion-look-last>
-            {last ? `Last look ${when(last.at)}${last.error ? `, failed: ${last.error}` : ''}` : 'No look yet'}
-          </p>
-          {companion.lookSkip && (
-            <p className="text-muted" data-companion-look-skip>
-              {lookSkipLine(companion.lookSkip, when)}
-            </p>
-          )}
-        </div>
-      )}
-    </div>
   );
 }
 

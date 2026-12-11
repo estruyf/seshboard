@@ -33,7 +33,7 @@ import {
   type TranscriptMessage,
   writeStub,
 } from '@seshboard/protocol';
-import type { RemoteAppUpdate, RemoteLimitStanding, TranscriptUpdate } from '@seshboard/protocol';
+import { defaultWork, type RemoteAppUpdate, type RemoteLimitStanding, type TranscriptUpdate } from '@seshboard/protocol';
 import { createAppStateStore } from '../db/appState.ts';
 import { commitAll, fileDiff, git, listChanges } from '../git/gitChanges.ts';
 import { openCacheDatabase } from '../db/database.ts';
@@ -290,7 +290,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     findSessions: async (root, query, limit) => (calls.push(`find ${root} ${query ?? '-'} ${limit}`), [{ id: SESSION, title: 'Add a line', updatedAt: 5 }]),
     companions: {
       list: () => [
-        { id: 'c1', name: 'Nova', projects: [ROOT, FIRST], profileId: null, model: null, effort: null, instructions: 'secret', sessionId: options.companionChat ?? 'own', paused: false, folder: '/home/.seshboard/companions/c1', createdAt: 1, started: [], rules: [], agent: 'Claude Code', lookAvailable: true, look: { kind: 'off' }, lastLookAt: null, nextLookAt: null, looking: false, looks: [], suggestions: [], questions: [], appearance: 'face', body: 'blob', color: 'violet', voice: 'calm', persona: '', reach: 'projects', folders: [], pinnedToRail: false, railOrder: null },
+        { id: 'c1', name: 'Nova', projects: [ROOT, FIRST], profileId: null, model: null, effort: null, instructions: 'secret', sessionId: options.companionChat ?? 'own', paused: false, folder: '/home/.seshboard/companions/c1', createdAt: 1, started: [], rules: [], agent: 'Claude Code', lookAvailable: true, look: { kind: 'off' }, work: defaultWork(), usage: { wakes: 0, tokens: 0 }, lastLookAt: null, nextLookAt: null, looking: false, looks: [], suggestions: [], questions: [], appearance: 'face', body: 'blob', color: 'violet', voice: 'calm', persona: '', reach: 'projects', folders: [], pinnedToRail: false, railOrder: null },
       ],
       start: async () => 'own',
       rename: () => {},

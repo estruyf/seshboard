@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { COMPANION_ASK_STATES, isCompanionReach, type CompanionAsk, type CompanionReach, type CompanionAskState, type CompanionRelay, firstUnusedBody, firstUnusedColor, isCompanionAppearance, isCompanionBody, isCompanionColor, isCompanionVoice, isRuleTool, readLookSchedule, type CompanionAppearance, type CompanionBody, type CompanionColor, type CompanionVoice, type CompanionRule, type CompanionSessionKind, type CompanionSuggestion, type CompanionQuestion, type CompanionQuestionState, type LookSchedule, type RuleChoice, type RuleTool, type SuggestionState } from '@seshboard/protocol';
+import { COMPANION_ASK_STATES, isCompanionReach, type CompanionAsk, type CompanionReach, type CompanionAskState, type CompanionRelay, firstUnusedBody, firstUnusedColor, isCompanionAppearance, isCompanionBody, isCompanionColor, isCompanionVoice, isRuleTool, readLookSchedule, readWork, workFromLook, briefSchedule, type CompanionWork, type WorkRun, type CompanionAppearance, type CompanionBody, type CompanionColor, type CompanionVoice, type CompanionRule, type CompanionSessionKind, type CompanionSuggestion, type CompanionQuestion, type CompanionQuestionState, type LookSchedule, type RuleChoice, type RuleTool, type SuggestionState } from '@seshboard/protocol';
 
 /** A companion as it is stored: `companions` and its rows in `companion_projects`. */
 export interface StoredCompanion {
@@ -14,11 +14,18 @@ export interface StoredCompanion {
   sessionId: string | null;
   /** Paused: it starts no sessions until you resume it. */
   paused: boolean;
-  /** Its background look's schedule, since when, and when it last looked. */
+  /** How it works for you (`companionWork.ts`): stored, or read from its background look until it is saved. */
+  work: CompanionWork;
+  /** Its brief's schedule on the look's scheduler (`briefSchedule`): off while it works On demand. */
   look: LookSchedule;
+  /** Its background look as it was stored before How it works for you (kept for the one-time move of an every-few-hours look). */
+  oldLook: LookSchedule;
+  /** Whether `work` is stored yet, or still read from the look. */
+  workStored: boolean;
+  /** Since when its brief's schedule counts, and when the brief last ran. */
   lookSince: number | null;
   lastLookAt: number | null;
-  /** The last time a due look couldn't run, and why; null once a look runs or the schedule changes. */
+  /** The last time a due brief couldn't run, and why; null once a look runs or the schedule changes. */
   lookSkipAt: number | null;
   lookSkipReason: string | null;
   createdAt: number;
@@ -40,7 +47,7 @@ export interface StoredCompanion {
 }
 
 /** What a companion's fields are when stored: how it looks may be left to the store (the first body and colour free). */
-export type CompanionFields = Omit<StoredCompanion, 'id' | 'instructionsAt' | 'sessionId' | 'createdAt' | 'paused' | 'railPin' | 'look' | 'lookSince' | 'lastLookAt' | 'lookSkipAt' | 'lookSkipReason' | 'appearance' | 'body' | 'color' | 'voice' | 'persona' | 'reach' | 'folders'> & {
+export type CompanionFields = Omit<StoredCompanion, 'id' | 'instructionsAt' | 'sessionId' | 'createdAt' | 'paused' | 'railPin' | 'work' | 'oldLook' | 'workStored' | 'look' | 'lookSince' | 'lastLookAt' | 'lookSkipAt' | 'lookSkipReason' | 'appearance' | 'body' | 'color' | 'voice' | 'persona' | 'reach' | 'folders'> & {
   persona?: string;
   /** Left out: as it is (Its projects for a new one). */
   reach?: CompanionReach;
@@ -115,7 +122,7 @@ export class CompanionStore {
     private readonly now: () => number = Date.now,
   ) {
     this.statements = {
-      companions: db.prepare('SELECT id, name, profile_id AS profileId, model, effort, instructions, instructions_at AS instructionsAt, session_id AS sessionId, paused, look_json AS lookJson, look_since AS lookSince, last_look_at AS lastLookAt, look_skip_at AS lookSkipAt, look_skip_reason AS lookSkipReason, created_at AS createdAt, appearance, body, color, voice, persona, reach, folders_json AS foldersJson, rail_pin AS railPin FROM companions ORDER BY created_at, rowid'),
+      companions: db.prepare('SELECT id, name, profile_id AS profileId, model, effort, instructions, instructions_at AS instructionsAt, session_id AS sessionId, paused, look_json AS lookJson, work_json AS workJson, look_since AS lookSince, last_look_at AS lastLookAt, look_skip_at AS lookSkipAt, look_skip_reason AS lookSkipReason, created_at AS createdAt, appearance, body, color, voice, persona, reach, folders_json AS foldersJson, rail_pin AS railPin FROM companions ORDER BY created_at, rowid'),
       clearRailPins: db.prepare('UPDATE companions SET rail_pin = NULL WHERE rail_pin IS NOT NULL'),
       setRailPin: db.prepare('UPDATE companions SET rail_pin = ? WHERE id = ?'),
       projects: db.prepare('SELECT companion_id AS companionId, project_root AS projectRoot FROM companion_projects ORDER BY rowid'),
@@ -131,7 +138,8 @@ export class CompanionStore {
       setLooks: db.prepare('UPDATE companions SET body = ?, color = ? WHERE id = ?'),
       setSession: db.prepare('UPDATE companions SET session_id = ? WHERE id = ?'),
       setPaused: db.prepare('UPDATE companions SET paused = ? WHERE id = ?'),
-      setLook: db.prepare('UPDATE companions SET look_json = ?, look_since = ?, look_skip_at = NULL, look_skip_reason = NULL WHERE id = ?'),
+      setWork: db.prepare('UPDATE companions SET work_json = ? WHERE id = ?'),
+      setWorkSince: db.prepare('UPDATE companions SET work_json = ?, look_since = ?, look_skip_at = NULL, look_skip_reason = NULL WHERE id = ?'),
       looked: db.prepare('UPDATE companions SET last_look_at = ?, look_skip_at = NULL, look_skip_reason = NULL WHERE id = ?'),
       lookSkipped: db.prepare('UPDATE companions SET look_skip_at = ?, look_skip_reason = ? WHERE id = ?'),
       suggestions: db.prepare('SELECT id, companion_id AS companionId, project_root AS projectRoot, text, state, created_at AS createdAt FROM companion_suggestions WHERE companion_id = ? ORDER BY created_at, rowid'),
@@ -143,8 +151,9 @@ export class CompanionStore {
       replaceQuestion: db.prepare('UPDATE companion_questions SET question = ?, choices_json = ? WHERE id = ?'),
       setQuestionState: db.prepare('UPDATE companion_questions SET state = ?, answered_at = ? WHERE id = ?'),
       removeQuestions: db.prepare('DELETE FROM companion_questions WHERE companion_id = ?'),
-      addLook: db.prepare('INSERT INTO companion_looks (companion_id, at, tokens, tokens_unknown, suggestions, error) VALUES (?, ?, ?, ?, ?, ?)'),
-      looks: db.prepare('SELECT at, tokens, tokens_unknown, suggestions, error FROM companion_looks WHERE companion_id = ? ORDER BY at DESC, id DESC LIMIT ?'),
+      addLook: db.prepare('INSERT INTO companion_looks (companion_id, at, tokens, tokens_unknown, suggestions, error, kind, ref, cards) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+      runsSince: db.prepare('SELECT at, kind, tokens, tokens_unknown FROM companion_looks WHERE companion_id = ? AND at >= ? ORDER BY at'),
+      looks: db.prepare("SELECT at, tokens, tokens_unknown, suggestions, error, cards FROM companion_looks WHERE companion_id = ? AND kind = 'brief' ORDER BY at DESC, id DESC LIMIT ?"),
       removeLooks: db.prepare('DELETE FROM companion_looks WHERE companion_id = ?'),
       rename: db.prepare('UPDATE companions SET name = ? WHERE id = ?'),
       remove: db.prepare('DELETE FROM companions WHERE id = ?'),
@@ -173,7 +182,7 @@ export class CompanionStore {
   private read() {
     if (this.cache) return this.cache;
     const projects = this.statements.projects.all() as unknown as Array<{ companionId: string; projectRoot: string }>;
-    type Row = Omit<StoredCompanion, 'projects' | 'paused' | 'look' | 'appearance' | 'body' | 'color' | 'voice' | 'reach' | 'folders'> & { paused: number; lookJson: string | null; appearance: string; body: string | null; color: string | null; voice: string; persona: string | null; reach: string | null; foldersJson: string | null };
+    type Row = Omit<StoredCompanion, 'projects' | 'paused' | 'work' | 'oldLook' | 'workStored' | 'look' | 'appearance' | 'body' | 'color' | 'voice' | 'reach' | 'folders'> & { paused: number; lookJson: string | null; workJson: string | null; appearance: string; body: string | null; color: string | null; voice: string; persona: string | null; reach: string | null; foldersJson: string | null };
     const rows = this.statements.companions.all() as unknown as Row[];
     // One stored before faces (or with a body or colour this version doesn't know) gets the first free ones, in the
     // order they were made, and keeps them.
@@ -189,15 +198,23 @@ export class CompanionStore {
       row.body = body;
       row.color = color;
     }
-    const companions = rows.map(({ lookJson, appearance, body, color, voice, persona, reach, foldersJson, ...c }) => {
+    const companions = rows.map(({ lookJson, workJson, appearance, body, color, voice, persona, reach, foldersJson, ...c }) => {
       const own = projects.filter((p) => p.companionId === c.id).map((p) => p.projectRoot);
-      let look: LookSchedule = { kind: 'off' };
+      let oldLook: LookSchedule = { kind: 'off' };
       try {
-        look = readLookSchedule(lookJson ? JSON.parse(lookJson) : null);
+        oldLook = readLookSchedule(lookJson ? JSON.parse(lookJson) : null);
       } catch {
         // A schedule this version can't read is off.
       }
-      return { ...c, paused: c.paused === 1, look, projects: own.length ? own : null, appearance: isCompanionAppearance(appearance) ? appearance : 'face', body: body as CompanionBody, color: color as CompanionColor, voice: isCompanionVoice(voice) ? voice : 'calm', persona: persona ?? '', reach: isCompanionReach(reach) ? reach : 'projects', folders: readFolders(foldersJson) };
+      let stored: CompanionWork | null = null;
+      try {
+        stored = readWork(workJson ? JSON.parse(workJson) : null);
+      } catch {
+        // A setting this version can't read comes from the look again.
+      }
+      // Until it is saved, how it works comes from its background look (`workFromLook`).
+      const work = stored ?? workFromLook(oldLook).work;
+      return { ...c, paused: c.paused === 1, work, oldLook, workStored: stored !== null, look: briefSchedule(work), projects: own.length ? own : null, appearance: isCompanionAppearance(appearance) ? appearance : 'face', body: body as CompanionBody, color: color as CompanionColor, voice: isCompanionVoice(voice) ? voice : 'calm', persona: persona ?? '', reach: isCompanionReach(reach) ? reach : 'projects', folders: readFolders(foldersJson) };
     });
     const rules = (this.statements.rules.all() as unknown as Array<Omit<CompanionRule, 'projectRoot' | 'tool' | 'choice'> & { projectRoot: string; tool: string; choice: string }>)
       .filter((r) => isRuleTool(r.tool) && (r.choice === 'ask' || r.choice === 'allow' || r.choice === 'block'))
@@ -301,18 +318,35 @@ export class CompanionStore {
     this.cache = null;
   }
 
-  /** Sets its look's schedule; the time from which `every` counts is now. */
-  setLook(id: string, look: LookSchedule): void {
-    this.statements.setLook.run(look.kind === 'off' ? null : JSON.stringify(look), this.now(), id);
+  /**
+   * Sets how it works for you. When the brief's schedule changes (the mode or its days and time), it counts from now and
+   * a kept skip goes, as setting a look's schedule did.
+   */
+  setWork(id: string, work: CompanionWork): void {
+    const current = this.get(id);
+    const schedule = (w: CompanionWork | undefined) => JSON.stringify(w ? briefSchedule(w) : null);
+    if (current && schedule(current.work) === schedule(work)) this.statements.setWork.run(JSON.stringify(work), id);
+    else this.statements.setWorkSince.run(JSON.stringify(work), this.now(), id);
     this.cache = null;
   }
 
-  /** A look ran: when, its tokens (null: its agent reported none), how many suggestions, and why it failed. */
-  looked(id: string, look: { tokens: number | null; suggestions: number; error: string | null }): void {
+  /** A brief ran: when, its tokens (null: its agent reported none), its suggestions and cards, and why it failed. */
+  looked(id: string, look: { tokens: number | null; suggestions: number; error: string | null; cards?: number }): void {
     const at = this.now();
     this.statements.looked.run(at, id);
-    this.statements.addLook.run(id, at, look.tokens ?? 0, look.tokens === null ? 1 : 0, look.suggestions, look.error);
+    this.statements.addLook.run(id, at, look.tokens ?? 0, look.tokens === null ? 1 : 0, look.suggestions, look.error, 'brief', null, look.cards ?? 0);
     this.cache = null;
+  }
+
+  /** An event, a duty or a try ran: kept with the briefs, so the day's wake-ups and tokens count it. */
+  ran(id: string, run: { kind: 'event' | 'duty' | 'try'; ref: string | null; tokens: number | null; error: string | null; cards?: number }): void {
+    this.statements.addLook.run(id, this.now(), run.tokens ?? 0, run.tokens === null ? 1 : 0, 0, run.error, run.kind, run.ref, run.cards ?? 0);
+  }
+
+  /** Its runs since `since` (all kinds), oldest first: what `usageToday` counts. */
+  runsSince(id: string, since: number): WorkRun[] {
+    const rows = this.statements.runsSince.all(id, since) as unknown as Array<{ at: number; kind: string; tokens: number; tokens_unknown: number }>;
+    return rows.map((r) => ({ at: r.at, kind: r.kind === 'event' || r.kind === 'duty' || r.kind === 'try' ? r.kind : 'brief', tokens: r.tokens_unknown ? null : r.tokens }));
   }
 
   /** A due look couldn't run: when it was due and why. */
@@ -321,8 +355,9 @@ export class CompanionStore {
     this.cache = null;
   }
 
-  looksOf(id: string, limit = 5): Array<{ at: number; tokens: number | null; suggestions: number; error: string | null }> {
-    const rows = this.statements.looks.all(id, limit) as unknown as Array<{ at: number; tokens: number; tokens_unknown: number; suggestions: number; error: string | null }>;
+  /** Its last briefs, newest first. */
+  looksOf(id: string, limit = 5): Array<{ at: number; tokens: number | null; suggestions: number; error: string | null; cards: number }> {
+    const rows = this.statements.looks.all(id, limit) as unknown as Array<{ at: number; tokens: number; tokens_unknown: number; suggestions: number; error: string | null; cards: number }>;
     return rows.map(({ tokens_unknown, tokens, ...look }) => ({ ...look, tokens: tokens_unknown ? null : tokens }));
   }
 

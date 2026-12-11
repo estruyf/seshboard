@@ -43,15 +43,20 @@ import {
   type CompanionDraft,
   type CompanionRule,
   type CompanionSuggestion,
-  type LookSchedule,
+  type CompanionWork,
   type SuggestionAction,
+  briefStep,
+  dayStart,
+  nextBrief,
+  QUIET_REASON,
+  readWork,
+  usageToday,
+  workHold,
   answerSuggestion,
   LOOK_TOOLS,
   lookHold,
   lookPrompt,
   MAX_SUGGESTION,
-  nextLook,
-  lookStep,
   RAIL_PIN_LIMIT,
   startedSuggestionMessage,
   SUGGESTIONS_PER_LOOK,
@@ -354,9 +359,11 @@ export class Companions {
       agent: this.agent(c.profileId).name,
       lookAvailable: this.agent(c.profileId).look,
       look: c.look,
+      work: c.work,
+      usage: this.usageOf(c.id),
       lastLookAt: c.lastLookAt,
-      nextLookAt: nextLook(c.look, c.lastLookAt, c.lookSince ?? c.createdAt, c.lookSkipAt),
-      lookSkip: c.lookSkipAt !== null && c.lookSkipReason ? { at: c.lookSkipAt, reason: c.lookSkipReason, waiting: c.look.kind === 'every' } : null,
+      nextLookAt: nextBrief(c.work, c.lastLookAt, c.lookSince ?? c.createdAt, this.skipOf(c)),
+      lookSkip: c.lookSkipAt !== null && c.lookSkipReason ? { at: c.lookSkipAt, reason: c.lookSkipReason, waiting: c.lookSkipReason === QUIET_REASON } : null,
       looking: this.looking.has(c.id),
       looks: this.deps.store.looksOf(c.id),
       suggestions: this.deps.store.suggestionsOf(c.id).filter((s) => s.state === 'new'),
@@ -426,7 +433,7 @@ export class Companions {
     if (checked.name !== companion.name && companion.sessionId) this.deps.retitle?.(companion.sessionId, companion.name, checked.name);
     if (checked.profileId !== companion.profileId) {
       if (companion.sessionId) this.deps.store.setSession(id, null);
-      if (!this.agent(checked.profileId).look && companion.look.kind !== 'off') this.deps.store.setLook(id, { kind: 'off' });
+      if (!this.agent(checked.profileId).look && companion.work.mode !== 'on-demand') this.deps.store.setWork(id, { ...companion.work, mode: 'on-demand' });
     }
     this.deps.changed();
   }
@@ -999,32 +1006,52 @@ export class Companions {
   /** Companions whose look runs now, and how many suggestions it made so far. */
   private readonly looking = new Map<string, number>();
 
-  /** Sets when it looks; off by default. */
-  setLook(id: string, look: LookSchedule): void {
+  /**
+   * Sets how it works for you (On demand by default). Check in and Proactive need an agent that can run the brief, as
+   * the look did: never quietly on Claude Code instead.
+   */
+  setWork(id: string, work: CompanionWork): void {
     const companion = this.deps.store.get(id);
     if (!companion) throw new Error('No such companion.');
+    const checked = readWork(work);
+    if (!checked) throw new Error('That is no setting for how it works.');
     const agent = this.agent(companion.profileId);
-    if (look.kind !== 'off' && !agent.look) throw new Error(`Background look is not available with ${agent.name} yet.`);
-    this.deps.store.setLook(id, look);
+    if (checked.mode !== 'on-demand' && !agent.look) throw new Error(`Check in and Proactive are not available with ${agent.name} yet.`);
+    this.deps.store.setWork(id, checked);
     this.deps.changed();
   }
 
-  /** Why its look can't run now, or null. */
+  /** A kept skip of its brief, or null. */
+  private skipOf(companion: StoredCompanion): { at: number; reason: string } | null {
+    return companion.lookSkipAt !== null && companion.lookSkipReason ? { at: companion.lookSkipAt, reason: companion.lookSkipReason } : null;
+  }
+
+  /** What today used of its limits: wake-ups and tokens. */
+  usageOf(id: string, now = this.deps.store.clock()): { wakes: number; tokens: number } {
+    return usageToday(this.deps.store.runsSince(id, dayStart(now)), now);
+  }
+
+  /** Why its brief (or a look) can't run now, or null: the look's holds only (Run it now goes past quiet hours and the limits). */
   lookHoldOf(companion: StoredCompanion): string | null {
     const agent = this.agent(companion.profileId);
-    // Never quietly on Claude Code instead: the look runs on the companion's own agent, or not at all.
-    if (!agent.look) return `Background look is not available with ${agent.name} yet.`;
+    // Never quietly on Claude Code instead: the brief runs on the companion's own agent, or not at all.
+    if (!agent.look) return `The brief is not available with ${agent.name} yet.`;
     const blocked = this.deps.lookBlocked?.(companion.profileId) ?? { dnd: false, limited: false };
     return lookHold({ paused: companion.paused, dnd: blocked.dnd, limited: blocked.limited, hasSession: companion.sessionId !== null, running: this.looking.has(companion.id) });
   }
 
-  /** Runs a look now (Look now, or its schedule): one read-only turn. The reason it didn't run, or null. */
+  /** Why a run of its own (the brief, an event, a duty) can't go now: the look's holds, quiet hours and the day's limits. */
+  workHoldOf(companion: StoredCompanion, kind: 'brief' | 'event' | 'duty', now = this.deps.store.clock()): string | null {
+    return workHold({ held: this.lookHoldOf(companion), limits: companion.work.limits, used: this.usageOf(companion.id, now), kind, now });
+  }
+
+  /** Runs the brief now (Run it now, or its schedule): one read-only turn. The reason it didn't run, or null. */
   async lookNow(id: string): Promise<string | null> {
     const companion = this.deps.store.get(id);
     if (!companion) return 'No such companion.';
     const held = this.lookHoldOf(companion);
     if (held) return held;
-    if (!this.deps.runLook) return 'Seshboard can’t run a look here.';
+    if (!this.deps.runLook) return 'Seshboard can’t run a brief here.';
     const all = this.deps.store.suggestionsOf(id);
     const prompt = lookPrompt({ name: companion.name, projects: this.projectsOf(companion).map((p) => p.name), never: all.filter((s) => s.state === 'never').map((s) => s.text), recent: all.filter((s) => s.state === 'new').map((s) => s.text) });
     this.looking.set(id, 0);
@@ -1038,31 +1065,31 @@ export class Companions {
     const made = this.looking.get(id) ?? 0;
     this.looking.delete(id);
     if (this.deps.store.get(id)) this.deps.store.looked(id, { tokens: result.tokens, suggestions: made, error: result.error });
-    this.deps.log(result.error ? 'warn' : 'info', `Companion ${companion.name}: a look ${result.error ? `failed: ${result.error}` : `made ${made} suggestions with ${result.tokens ?? 'unknown'} tokens`}`);
+    this.deps.log(result.error ? 'warn' : 'info', `Companion ${companion.name}: a brief ${result.error ? `failed: ${result.error}` : `made ${made} suggestions with ${result.tokens ?? 'unknown'} tokens`}`);
     this.deps.changed();
     return null;
   }
 
   /**
-   * Every minute: the looks that are due and may run, one at a time per companion. Never one whose schedule is off. A
-   * due look that can't run is never silent: its reason is kept for Settings and the Activity (and the log), and a look
-   * at a time is skipped to the rule's next time.
+   * Every minute: the briefs that are due and may run, one at a time per companion. None On demand. A due brief that
+   * can't run is never silent: its reason is kept for Settings and the Activity (and the log). Quiet hours hold it until
+   * they end; any other hold skips it to its next time. After sleep, only one late brief runs.
    */
   tick(now: number): void {
     for (const companion of this.deps.store.list()) {
       try {
-        const step = lookStep(companion.look, { last: companion.lastLookAt, since: companion.lookSince ?? companion.createdAt, skippedAt: companion.lookSkipAt, held: this.lookHoldOf(companion), running: this.looking.has(companion.id) }, now);
+        const step = briefStep(companion.work, { last: companion.lastLookAt, since: companion.lookSince ?? companion.createdAt, skip: this.skipOf(companion), held: this.workHoldOf(companion, 'brief', now), running: this.looking.has(companion.id) }, now);
         if (step.kind === 'run') void this.lookNow(companion.id);
         else if (step.kind === 'skip' || step.kind === 'wait') {
-          // Once per due look and reason: a look that waits is checked again every minute.
+          // Once per due brief and reason: a brief that waits is checked again every minute.
           if (companion.lookSkipAt === step.due && companion.lookSkipReason === step.reason) continue;
           this.deps.store.lookSkipped(companion.id, step.due, step.reason);
-          this.deps.log('info', `Companion ${companion.name}: the look due at ${new Date(step.due).toISOString()} ${step.kind === 'skip' ? 'was skipped' : 'waits'}: ${step.reason}`);
+          this.deps.log('info', `Companion ${companion.name}: the brief due at ${new Date(step.due).toISOString()} ${step.kind === 'skip' ? 'was skipped' : 'waits'}: ${step.reason}`);
           this.deps.changed();
         }
       } catch (error) {
         // One companion's schedule never stops the others'.
-        this.deps.log('warn', `Companion ${companion.name}: its look's schedule failed: ${(error as Error).message}`);
+        this.deps.log('warn', `Companion ${companion.name}: its brief's schedule failed: ${(error as Error).message}`);
       }
     }
   }

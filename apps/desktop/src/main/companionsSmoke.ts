@@ -358,7 +358,7 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     await js(win, `document.querySelector('[role=menu] [data-companion-edit]').click()`);
     const settingsCard = `document.querySelector('[data-settings-page="companions"] [data-companion-settings]')`;
     if (!(await waitInPage(win, `!!${settingsCard}`, 5_000))) return 'Edit… did not open Settings › Companions';
-    if (!(await js(win, `${settingsCard}.querySelector('[data-companion-look] [data-companion-look-kind]')?.dataset.companionLookKind === 'off'`))) return 'its background look is not off by default in Settings';
+    if (!(await js(win, `${settingsCard}.querySelector('[data-companion-work]')?.dataset.companionWork === 'on-demand' && ${settingsCard}.querySelector('[data-companion-work-details]')?.dataset.companionWorkDetails === 'off'`))) return 'a new companion does not work On demand, with what is below greyed out, in Settings';
     // Look: Plain initial and back, its header avatar following.
     await js(win, `${settingsCard}.querySelector('[data-companion-look-segments] [data-companion-appearance="initial"]').click()`);
     if (!(await waitInPage(win, `!!${settingsCard}.querySelector('[data-companion-avatar="initial"]') && !${settingsCard}.querySelector('[data-companion-body]')`, 3_000))) return 'Plain initial did not show the initial or still offers a body';
@@ -1369,7 +1369,7 @@ async function runVibeCompanion(win: BrowserWindow, deps: CompanionsSmoke, befor
       const seen = await js(win, `JSON.stringify({ cards: document.querySelectorAll('[data-companion-settings]').length, agent: ${card}?.querySelector('[data-companion-settings-profile]')?.dataset.value ?? null, text: ${card}?.innerText.slice(0, 200) ?? null })`);
       return `Settings does not show the Vibe profile as its agent (${String(seen)})`;
     }
-    if (!(await js(win, `!!${card}.querySelector('[data-companion-look-kind]') && !${card}.querySelector('[data-companion-look-unavailable]')`))) return 'Settings does not offer the background look on Vibe, which runs it';
+    if (!(await js(win, `!!${card}.querySelector('[data-companion-work-mode="check-in"]:not([disabled])') && !${card}.querySelector('[data-companion-work-unavailable]')`))) return 'Settings does not offer Check in on Vibe, which runs the brief';
     await js(win, `document.querySelector('[data-close-settings]')?.click()`);
     await waitInPage(win, `!document.querySelector('[data-settings]')`, 3_000);
     await js(win, `${row}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 120 }))`);
@@ -1378,7 +1378,7 @@ async function runVibeCompanion(win: BrowserWindow, deps: CompanionsSmoke, befor
     if (!(await waitInPage(win, `!!document.querySelector('[data-companion-delete-confirm]')`, 2_000))) return 'Delete… did not ask first';
     await js(win, `document.querySelector('[data-companion-delete-confirm] [data-confirm]').click()`);
     if (!(await waitInPage(win, `!document.querySelector('[data-sidebar-companions]')`, 5_000))) return 'the Vibe companion did not go after Delete';
-    return 'ok: Vibey on a Vibe profile (picked by its mark) started on it with its role, and Settings showed its agent and offered its look';
+    return 'ok: Vibey on a Vibe profile (picked by its mark) started on it with its role, and Settings showed its agent and offered Check in';
   } finally {
     await js(win, `document.querySelector('[data-close-settings]')?.click()`).catch(() => {});
     vibe.remove();

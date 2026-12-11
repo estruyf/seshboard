@@ -30,6 +30,7 @@ export * from "./companions.ts";
 export * from "./companionFaces.ts";
 export * from "./railRemoteCompanions.ts";
 export * from "./companionLook.ts";
+export * from "./companionWork.ts";
 export * from "./companionNotes.ts";
 export { channelOf } from "./appUpdate.ts";
 export * from "./notificationPause.ts";

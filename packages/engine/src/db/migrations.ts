@@ -1522,4 +1522,15 @@ export const migrations: readonly string[] = [
   `
   ALTER TABLE companions ADD COLUMN instructions_at INTEGER;
   `,
+  // v108: how a companion works for you (#424, boards 11, 12, 23): On demand, Check in or Proactive, its brief's days
+  // and time, the events it wakes on and its daily limits, as JSON (`companionWork.ts`). Null for one from before: it is
+  // read from its background look (`workFromLook`). The look's schedule columns become the brief's. Each row of
+  // `companion_looks` becomes one run (the brief, an event, a duty or a try) with its cards, so a day's wake-ups and
+  // tokens can be counted; rows from before are briefs. Your choices: kept with the rest of `companions`.
+  `
+  ALTER TABLE companions ADD COLUMN work_json TEXT;
+  ALTER TABLE companion_looks ADD COLUMN kind TEXT NOT NULL DEFAULT 'brief';
+  ALTER TABLE companion_looks ADD COLUMN ref TEXT;
+  ALTER TABLE companion_looks ADD COLUMN cards INTEGER NOT NULL DEFAULT 0;
+  `,
 ];

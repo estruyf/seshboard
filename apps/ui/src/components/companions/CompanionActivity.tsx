@@ -193,11 +193,11 @@ function Suggestions({ companion }: { companion: NamedCompanion }) {
   const lookNow = async () => {
     if (!client) return;
     const { held } = await client.call('companions.lookNow', { id: companion.id }).catch((e: Error) => ({ held: e.message }));
-    if (held) toast(`${companion.name} can’t look now. ${held}`);
+    if (held) toast(`${companion.name} can’t write its brief now. ${held}`);
   };
   const last = companion.looks[0];
   const lookLine = [
-    `Looks: ${lookScheduleLine(companion.look)}`,
+    `Brief: ${companion.work.mode === 'on-demand' ? 'off (on demand)' : lookScheduleLine(companion.look)}`,
     last ? `last ${shortAge(last.at) === 'now' ? 'just now' : `${shortAge(last.at)} ago`}, ${last.error ? 'failed' : `${last.tokens === null ? 'tokens unknown' : `${formatTokens(last.tokens)} tokens`}, ${last.suggestions} ${last.suggestions === 1 ? 'suggestion' : 'suggestions'}`}` : null,
     companion.lookSkip ? lookSkipLine(companion.lookSkip, (at) => new Date(at).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })) : null,
   ]
@@ -234,9 +234,9 @@ function Suggestions({ companion }: { companion: NamedCompanion }) {
         </>
       )}
       <p className="mt-1.5 flex flex-wrap items-center gap-x-2 text-meta text-muted" data-companion-look-line>
-        <span className="tabular-nums">{companion.looking ? 'Looking for work…' : lookLine}</span>
+        <span className="tabular-nums">{companion.looking ? 'Writing its brief…' : lookLine}</span>
         <button type="button" className="text-link hover:underline disabled:opacity-60" disabled={companion.looking || !client} onClick={() => void lookNow()} data-companion-look-now>
-          Look now
+          Brief now
         </button>
       </p>
     </div>

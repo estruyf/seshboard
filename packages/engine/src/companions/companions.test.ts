@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileS
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { COMPANION_GREETING, COMPANION_INSTRUCTIONS, COMPANION_TOOLS, isSessionUpdate, parseAgentMessage, queuedStartTitle, toolsFor, type CatchUp, type LaterDraft, type SessionStartAsk, type WorkerStatus } from '@seshboard/protocol';
+import { defaultWork, type BriefRule, type CompanionWork, COMPANION_GREETING, COMPANION_INSTRUCTIONS, COMPANION_TOOLS, isSessionUpdate, parseAgentMessage, queuedStartTitle, toolsFor, type CatchUp, type LaterDraft, type SessionStartAsk, type WorkerStatus } from '@seshboard/protocol';
 import { openCacheDatabase } from '../db/database.ts';
 import { OrchestratorBridge } from '../orchestrator/orchestratorBridge.ts';
 import { CompanionStore } from './companionStore.ts';
@@ -559,33 +559,46 @@ describe('Companions: on another agent', () => {
     expect(companions.infos()[0]!.looks).toMatchObject([{ tokens: null, suggestions: 0, error: null }]);
   });
 
-  it('never turns on a look its agent cannot run, turns one off when the agent changes, and never falls back to Claude Code', async () => {
+  it('never turns on a brief its agent cannot run, goes On demand when the agent changes, and never falls back to Claude Code', async () => {
     const { companions, looks } = setup({ agentOf });
     const { id } = await companions.create(DRAFT);
-    companions.setLook(id, { kind: 'every', hours: 1 });
+    companions.setWork(id, checkIn({ kind: 'daily', time: '08:30' }));
     companions.update(id, { ...DRAFT, profileId: 'vibe-1' });
+    expect(companions.infos()[0]!.work.mode).toBe('on-demand');
     expect(companions.infos()[0]!.look).toEqual({ kind: 'off' });
-    expect(() => companions.setLook(id, { kind: 'every', hours: 1 })).toThrow('Background look is not available with Mistral Vibe yet.');
-    expect(await companions.lookNow(id)).toBe('Background look is not available with Mistral Vibe yet.');
+    expect(() => companions.setWork(id, checkIn({ kind: 'daily', time: '08:30' }))).toThrow('Check in and Proactive are not available with Mistral Vibe yet.');
+    expect(await companions.lookNow(id)).toBe('The brief is not available with Mistral Vibe yet.');
     expect(looks).toHaveLength(0);
   });
 });
 
-describe('Companions: the background look and its suggestions', () => {
-  it('runs nothing while off, and a due look once on its schedule, never while paused or under Do not disturb', async () => {
-    const { companions, looks, block } = setup();
+/** Check in with the brief on `brief`, without quiet hours (so a test's time of day doesn't matter). */
+function checkIn(brief: BriefRule, patch: Partial<CompanionWork> = {}): CompanionWork {
+  const work = defaultWork('check-in');
+  return { ...work, brief, limits: { ...work.limits, quiet: null }, ...patch };
+}
+
+describe('Companions: the brief (how it works for you) and its suggestions', () => {
+  it('runs nothing On demand, and a due brief once on its schedule, never while paused or under Do not disturb', async () => {
+    const { companions, looks, block, store } = setup();
     const { id } = await companions.create(DRAFT);
     companions.tick(Date.now() + 365 * 86_400_000);
     expect(looks).toHaveLength(0);
-    companions.setLook(id, { kind: 'every', hours: 1 });
+    companions.setWork(id, checkIn({ kind: 'daily', time: '08:30' }));
+    const due = companions.infos()[0]!.nextLookAt!;
+    expect(due).toBeGreaterThan(store.get(id)!.lookSince!);
     block({ dnd: true, limited: false });
-    companions.tick(Date.now() + 2 * 3_600_000);
+    companions.tick(due + 60_000);
     expect(looks).toHaveLength(0);
+    expect(companions.infos()[0]!.lookSkip).toEqual({ at: due, reason: 'Do not disturb is on.', waiting: false });
     block({ dnd: false, limited: false });
     companions.setPaused(id, true);
     expect(await companions.lookNow(id)).toBe('It is paused.');
     companions.setPaused(id, false);
-    companions.tick(Date.now() + 2 * 3_600_000);
+    // Skipped: the next one is a day later, not this one late.
+    companions.tick(due + 3_600_000);
+    expect(looks).toHaveLength(0);
+    companions.tick(due + 86_400_000 + 60_000);
     await new Promise((r) => setTimeout(r, 0));
     expect(looks).toHaveLength(1);
     const info = companions.infos()[0]!;
@@ -593,14 +606,14 @@ describe('Companions: the background look and its suggestions', () => {
     expect(info.looks).toMatchObject([{ tokens: 500, suggestions: 1, error: null }]);
   });
 
-  it('fires a look at a time on the minute it is due, re-arms for the next ticked day, and skips one it can’t run with the reason', async () => {
+  it('fires the brief on the minute it is due, re-arms for the next ticked day, and skips one it can’t run with the reason', async () => {
     vi.useFakeTimers();
     cleanups.unshift(() => vi.useRealTimers());
-    // Fri 11 Dec 2026, 15:30: MrTime's schedule, Tue, Wed and Fri at 16:00, set half an hour before Friday's.
+    // Fri 11 Dec 2026, 15:30: MrTime's brief, Tue, Wed and Fri at 16:00, set half an hour before Friday's.
     vi.setSystemTime(new Date(2026, 11, 11, 15, 30));
     const { companions, looks, block } = setup({}, () => Date.now());
     const { id } = await companions.create(DRAFT);
-    companions.setLook(id, { kind: 'at', rule: { kind: 'weekly', days: [2, 3, 5], time: '16:00' } });
+    companions.setWork(id, checkIn({ kind: 'weekly', days: [2, 3, 5], time: '16:00' }));
     expect(companions.infos()[0]!.nextLookAt).toBe(new Date(2026, 11, 11, 16).getTime());
     // As the engine runs it: a check every minute.
     const timer = setInterval(() => companions.tick(Date.now()), 60_000);
@@ -633,28 +646,45 @@ describe('Companions: the background look and its suggestions', () => {
     expect(companions.infos()[0]!.lookSkip).toBeNull();
   });
 
-  it('keeps why a look every few hours waits, and runs it once it can', async () => {
-    const { companions, looks, store } = setup();
+  it('holds a brief due in quiet hours until they end, then runs it once, late', async () => {
+    vi.useFakeTimers();
+    cleanups.unshift(() => vi.useRealTimers());
+    vi.setSystemTime(new Date(2026, 11, 10, 6, 0));
+    const { companions, looks } = setup({}, () => Date.now());
     const { id } = await companions.create(DRAFT);
-    companions.setLook(id, { kind: 'every', hours: 1 });
-    companions.setPaused(id, true);
-    const since = store.get(id)!.lookSince!;
-    companions.tick(since + 2 * 3_600_000);
+    companions.setWork(id, checkIn({ kind: 'daily', time: '06:30' }, { limits: { quiet: { from: '22:00', to: '07:00', weekends: false }, wakes: 6, tokens: 200_000 } }));
+    // Shown at the end of quiet hours.
+    expect(companions.infos()[0]!.nextLookAt).toBe(new Date(2026, 11, 10, 7).getTime());
+    const timer = setInterval(() => companions.tick(Date.now()), 60_000);
+    cleanups.unshift(() => clearInterval(timer));
+    await vi.advanceTimersByTimeAsync(40 * 60_000);
     expect(looks).toHaveLength(0);
-    expect(companions.infos()[0]!.lookSkip).toEqual({ at: since + 3_600_000, reason: 'It is paused.', waiting: true });
-    companions.setPaused(id, false);
-    companions.tick(since + 3 * 3_600_000);
-    await new Promise((r) => setTimeout(r, 0));
+    expect(companions.infos()[0]!.lookSkip).toEqual({ at: new Date(2026, 11, 10, 6, 30).getTime(), reason: 'Quiet hours are on.', waiting: true });
+    await vi.advanceTimersByTimeAsync(25 * 60_000);
     expect(looks).toHaveLength(1);
-    expect(companions.infos()[0]!.lookSkip).toBeNull();
+    await vi.advanceTimersByTimeAsync(3 * 3_600_000);
+    expect(looks).toHaveLength(1);
   });
 
-  it('says a look waits for a chat when the companion has none yet', async () => {
+  it('skips the brief once the day’s tokens are used up, and counts what each run used', async () => {
+    const { companions, looks, store } = setup();
+    const { id } = await companions.create(DRAFT);
+    companions.setWork(id, checkIn({ kind: 'daily', time: '08:30' }, { limits: { quiet: null, wakes: 6, tokens: 10_000 } }));
+    store.ran(id, { kind: 'event', ref: 'follow-up', tokens: 6_000, error: null });
+    store.ran(id, { kind: 'duty', ref: 'd1', tokens: 4_500, error: null });
+    expect(companions.infos()[0]!.usage).toEqual({ wakes: 2, tokens: 10_500 });
+    const companion = store.get(id)!;
+    expect(companions.workHoldOf(companion, 'brief')).toBe('Its token limit for today is used up.');
+    expect(companions.workHoldOf(companion, 'event')).toBe('Its token limit for today is used up.');
+    expect(looks).toHaveLength(0);
+  });
+
+  it('says a brief waits for a chat when the companion has none yet', async () => {
     const { companions, store, looks } = setup();
     const { id } = await companions.create(DRAFT);
-    companions.setLook(id, { kind: 'every', hours: 1 });
+    companions.setWork(id, checkIn({ kind: 'daily', time: '08:30' }));
     store.setSession(id, null);
-    companions.tick(store.get(id)!.lookSince! + 2 * 3_600_000);
+    companions.tick(companions.infos()[0]!.nextLookAt! + 60_000);
     expect(looks).toHaveLength(0);
     expect(companions.infos()[0]!.lookSkip?.reason).toBe('It has no chat yet.');
   });

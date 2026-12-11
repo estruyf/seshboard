@@ -1,6 +1,7 @@
 import { voiceLine, type CompanionAppearance, type CompanionBody, type CompanionColor, type CompanionVoice } from './companionFaces.ts';
 import { MAX_WORKER_TITLE, type OrchestratorToolSpec } from './orchestrator.ts';
 import type { CompanionSuggestion, LookSchedule } from './companionLook.ts';
+import type { CompanionWork } from './companionWork.ts';
 import { MAX_CHOICE, MAX_CHOICES, MAX_QUESTION, type CompanionQuestion } from './companionQuestion.ts';
 import { NOTE_FILE_MAX, NOTE_FILES_MAX, NOTES_INDEX_MAX } from './companionNotes.ts';
 
@@ -85,8 +86,12 @@ export interface NamedCompanion {
   /** The agent its profile runs ("Claude Code", "Mistral Vibe"), and whether that agent can have a background look. */
   agent: string;
   lookAvailable: boolean;
-  /** Its background look's schedule, the last look and when the next is due (null: off). */
+  /** Its brief's schedule (off while it works On demand), the last brief and when the next is due (null: none). */
   look: LookSchedule;
+  /** How it works for you: On demand, Check in or Proactive, its brief, events and limits. */
+  work: CompanionWork;
+  /** What today used of its limits: wake-ups and tokens (the brief, wake-ups and duties together). */
+  usage: { wakes: number; tokens: number };
   lastLookAt: number | null;
   nextLookAt: number | null;
   /**
@@ -97,7 +102,7 @@ export interface NamedCompanion {
   /** A look runs now. */
   looking: boolean;
   /** Its last looks, newest first: when, their tokens (null: its agent reported none) and suggestions, and why one failed. */
-  looks: Array<{ at: number; tokens: number | null; suggestions: number; error: string | null }>;
+  looks: Array<{ at: number; tokens: number | null; suggestions: number; error: string | null; cards: number }>;
   /** The suggestions waiting for your answer, oldest first. */
   suggestions: CompanionSuggestion[];
   /** Its open questions (ask_user), oldest first: the cards under Needs you in its job tray, until you answer. */
