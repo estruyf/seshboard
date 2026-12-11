@@ -20125,7 +20125,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('remote app on a phone: what a trigger started has the bolt and says which trigger', () => runPhoneTriggerStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: an orchestrator’s bar opens its overview, a session in it opens, and the way back', () => runPhoneOrchestratorStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: companions in a strip on Home, a chat with Rename, Pause and Notes, Started by Nova', () => runPhoneCompanionsStep(shot), { timeoutMs: 75_000 });
-  await step("remote app on a phone: a finished session's catch-up shows the prompt's title without #", runPhoneCatchUpStep, { timeoutMs: 75_000 });
+  await step("remote app on a phone: a finished session's catch-up shows the prompt's title without #, and with Show catch-up first off opens on the conversation", runPhoneCatchUpStep, { timeoutMs: 75_000 });
   await step("remote app on a phone: a session's ⋯ has Ask about this session", runPhoneSessionMoreStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: Quote under a reply, over a selection and in Read', runPhoneQuoteStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: a path to a file Claude wrote opens in a sheet', runPhoneFileStep, { timeoutMs: 75_000 });

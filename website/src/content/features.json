@@ -2407,6 +2407,11 @@
       "page": "remote-access"
     },
     {
+      "id": "feature:remote-catch-up-first",
+      "name": "Remote app: Settings › Sessions › Show catch-up first, on this phone. Off, a finished session opens on the conversation with its catch-up in one line at the top, which opens the card",
+      "page": "remote-access"
+    },
+    {
       "id": "feature:remote-quote",
       "name": "Remote app: Quote under a reply, and the Quote pill over selected text (also in Read)",
       "page": "remote-access"

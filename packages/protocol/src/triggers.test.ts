@@ -17,6 +17,8 @@ import {
   runIsBusy,
   runWorkState,
   seedSeen,
+  seenMark,
+  isSeenValue,
   slots,
   stateLabelEdit,
   triggerContextBlock,
@@ -559,6 +561,75 @@ describe('reviews for you', () => {
     // Reviewed: the request is gone, so the pull request leaves the answer.
     const reviewed = newEvents(t, [], first).seen;
     expect(newEvents(t, [pr(7)], reviewed).events.map((e) => e.key)).toEqual(['#7']);
+  });
+
+  describe('asked again after a review, within one check', () => {
+    const t = reviews();
+    const at = (time: string) => Date.parse(`2026-12-10T${time}Z`);
+    // PR #2863: the session's review at 10:40:53, asked again at 10:44:35, never out of the answer at a check.
+    const asked = (reviewedAt: number | null, requested = true) => pr(7, { reviewer: { reviewedAt, requested } });
+
+    it('starts again when the reviewer reviewed after the last start and is asked again', () => {
+      const started = newEvents(t, [asked(null)], {});
+      expect(started.events.map((e) => e.key)).toEqual(['#7']);
+      expect(started.seen).toEqual({ '#7': { mark: 'match', reviewedAt: 0 } });
+      const again = newEvents(t, [asked(at('10:40:53'))], started.seen);
+      expect(again.events.map((e) => e.key)).toEqual(['#7']);
+      expect(again.seen['#7']).toEqual({ mark: 'match', reviewedAt: at('10:40:53') });
+      // The next check: the same review, still asked. Nothing new.
+      expect(newEvents(t, [asked(at('10:40:53'))], again.seen)).toMatchObject({ events: [], alreadySeen: ['#7'] });
+    });
+
+    it("doesn't start again while it asks without a newer review", () => {
+      const seen = { '#7': { mark: 'match', reviewedAt: at('09:00:00') } } as const;
+      expect(newEvents(t, [asked(at('09:00:00'))], seen).events).toEqual([]);
+      expect(newEvents(t, [asked(null)], { '#7': { mark: 'match', reviewedAt: 0 } }).events).toEqual([]);
+    });
+
+    it("doesn't start on the session's own review while the search still lists the request", () => {
+      const seen = { '#7': { mark: 'match', reviewedAt: 0 } } as const;
+      // The search lags: it still finds the pull request, but the pull request no longer asks the reviewer.
+      const own = newEvents(t, [asked(at('10:40:53'), false)], seen);
+      expect(own.events).toEqual([]);
+      // What it was based on stays, so the request that comes later still starts it.
+      expect(own.seen['#7']).toEqual({ mark: 'match', reviewedAt: 0 });
+      expect(newEvents(t, [asked(at('10:40:53'))], own.seen).events.map((e) => e.key)).toEqual(['#7']);
+    });
+
+    it('keeps one that a session reviews (working label) out, and keeps what it was based on', () => {
+      const working = pr(7, { labels: [{ name: 'seshboard: working' }], reviewer: { reviewedAt: at('10:40:53'), requested: true } });
+      const found = newEvents(t, [working], { '#7': { mark: 'match', reviewedAt: 0 } });
+      expect(found.events).toEqual([]);
+      expect(found.skipped).toEqual([]);
+      expect(found.seen['#7']).toEqual({ mark: 'match', reviewedAt: 0 });
+    });
+
+    it('reads a plain mark from before, and takes the review there is now without starting', () => {
+      const old = newEvents(t, [asked(at('10:40:53'))], { '#7': 'match' });
+      expect(old.events).toEqual([]);
+      expect(old.seen['#7']).toEqual({ mark: 'match', reviewedAt: at('10:40:53') });
+      expect(newEvents(t, [asked(at('11:30:00'))], old.seen).events.map((e) => e.key)).toEqual(['#7']);
+      // Released (its session archived): asked again after a newer review starts it as well.
+      expect(newEvents(t, [asked(at('11:30:00'))], { '#7': { mark: 'released', reviewedAt: at('10:40:53') } }).events.map((e) => e.key)).toEqual(['#7']);
+      expect(seenMark({ mark: 'released', reviewedAt: 1 })).toBe('released');
+      expect(isSeenValue('match')).toBe(true);
+      expect(isSeenValue({ mark: 'match', reviewedAt: 5 })).toBe(true);
+      expect(isSeenValue({ mark: 'match' })).toBe(false);
+      expect(isSeenValue('gone')).toBe(false);
+    });
+
+    it('works as before without the reviewer (a label alone, gh account unknown)', () => {
+      const seen = newEvents(t, [pr(7)], {}).seen;
+      expect(seen).toEqual({ '#7': 'match' });
+      expect(newEvents(t, [pr(7)], seen).events).toEqual([]);
+    });
+
+    it('skips an outsider asked again once, then sees it', () => {
+      const outsider = pr(8, { authorAssociation: 'NONE', reviewer: { reviewedAt: at('10:40:53'), requested: true } });
+      const found = newEvents(t, [outsider], { '#8': { mark: 'match', reviewedAt: 0 } });
+      expect(found.skipped.map((e) => e.key)).toEqual(['#8']);
+      expect(newEvents(t, [outsider], found.seen).skipped).toEqual([]);
+    });
   });
 
   it('names a review and says which pull request a session works on', () => {

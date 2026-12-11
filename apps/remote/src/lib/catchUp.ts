@@ -56,3 +56,22 @@ export function withHashes(line: string): Array<{ text: string; hash: boolean }>
   if (at < line.length) parts.push({ text: line.slice(at), hash: false });
   return parts;
 }
+
+/**
+ * Settings › Sessions › Show catch-up first, kept on this device: on (the default), a finished session opens on the
+ * catch-up card with the conversation folded under it; off, it opens on the conversation with a one-line strip.
+ */
+export const cleanCatchUpFirst = (value: unknown): boolean => value !== 'off';
+
+/**
+ * What a session shows of its catch-up: the card over a folded conversation, the one-line strip over the whole
+ * conversation (Show catch-up first off; tapping it opens the card over the conversation), or nothing.
+ */
+export function catchUpView(card: CatchUp | null, first: boolean, opened: boolean): { card: boolean; strip: boolean; folds: boolean } {
+  if (!card) return { card: false, strip: false, folds: false };
+  if (first) return { card: true, strip: false, folds: true };
+  return { card: opened, strip: true, folds: false };
+}
+
+/** The strip's line: "Finished 2m ago · Nothing to review". `ago` is the card's age, already worded. */
+export const stripLine = (card: CatchUp, ago: string, committed = false) => `${stateLabel(card, committed).label} ${ago} · ${reviewLabel(card)}`;

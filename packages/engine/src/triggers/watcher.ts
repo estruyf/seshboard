@@ -1,5 +1,6 @@
 import {
   assignsOnPickUp,
+  asksAgain,
   blockingStateLabel,
   capReason,
   capRoom,
@@ -22,6 +23,7 @@ import {
   runIsBusy,
   runWorkState,
   seedSeen,
+  seenMark,
   replacedFailures,
   replacedReason,
   stateLabelEdit,
@@ -134,7 +136,7 @@ export interface TriggerWatcherDeps {
   changed(): void;
   /** Things to tell you about: a session started, an issue picked up, a trigger paused. */
   notify(notices: TriggerNotice[]): void;
-  log(level: 'info' | 'warn', message: string): void;
+  log(level: 'debug' | 'info' | 'warn', message: string): void;
   now?(): number;
 }
 
@@ -1051,11 +1053,21 @@ export class TriggerWatcher {
       const existing = store.eventByKey(trigger.id, key)?.event;
       return !!existing && (existing.status === 'waiting' || existing.status === 'queued' || this.starting.has(existing.id) || this.eventBusy(existing));
     };
-    news.events = news.events.filter((e) => !inProgress(e.key));
+    const stored = store.seen(trigger.id);
+    news.events = news.events.filter((e) => {
+      if (!inProgress(e.key)) return true;
+      // A pull request that asks again while its session still works (or waits for you) keeps what it was based on,
+      // so it starts once that session is done, if it still asks then.
+      const before = stored[e.key];
+      if (typeof before === 'object') news.seen[e.key] = before;
+      this.deps.log('debug', `Triggers: “${trigger.name}” didn't start ${e.key}: its last event still waits or works`);
+      return false;
+    });
     news.skipped = news.skipped.filter((e) => !inProgress(e.key));
+    if (news.alreadySeen.length) this.deps.log('debug', `Triggers: “${trigger.name}” saw ${news.alreadySeen.join(', ')} already; not new`);
     if (full) {
       // Only both ends of a long list were read: what is in its middle stays seen, so it isn't new when it shows again.
-      for (const [key, state] of Object.entries(store.seen(trigger.id))) if (!(key in news.seen)) news.seen[key] = state;
+      for (const [key, state] of Object.entries(stored)) if (!(key in news.seen)) news.seen[key] = state;
     }
     for (const skip of news.skipped) store.addEvent(trigger.id, skip, 'skipped', skip.reason, undefined, (e) => this.eventBusy(e));
     // What is new is recorded by the line (`fill`) when it gets a slot or a place in the waiting list, and seen then.
@@ -1085,13 +1097,21 @@ export class TriggerWatcher {
         const at = changedAt(item);
         return at < skip.until && (skip.since === null || at >= skip.since);
       });
-      for (const [key, state] of Object.entries(seedSeen(trigger, meanwhile, branch))) if (!(key in seen)) seen[key] = state;
+      // A pull request seen before that asked again meanwhile is seen as it is now, so Skip skips that request too.
+      for (const [key, state] of Object.entries(seedSeen(trigger, meanwhile, branch))) {
+        if (!(key in seen)) seen[key] = state;
+        else if (typeof state === 'object') seen[key] = { mark: seenMark(seen[key]) ?? state.mark, reviewedAt: state.reviewedAt };
+      }
     }
     let list = items;
     if ((trigger.source.kind === 'issues' || trigger.source.kind === 'reviews') && trigger.source.collaboratorsOnly) {
       // Only items that may start are looked up: gh's lists don't say who opened them, to the repository.
       const listed = items as Array<IssueItem | PrItem>;
-      const candidates = listed.filter((i) => seen[eventKey(trigger.source, i)] !== 'match' && seen[eventKey(trigger.source, i)] !== 'released' && !blockingStateLabel(trigger, i));
+      const candidates = listed.filter((i) => {
+        const before = seen[eventKey(trigger.source, i)];
+        const mark = seenMark(before);
+        return (mark !== 'match' && mark !== 'released') || ('headRefName' in i && asksAgain(i, before)) ? !blockingStateLabel(trigger, i) : false;
+      });
       if (candidates.length) {
         const associations = await readAssociations(this.reads_gh, trigger.projectRoot, candidates, trigger.source.kind === 'reviews' ? 'pullRequest' : 'issue');
         if (!associations.ok) return associations;
@@ -1154,7 +1174,7 @@ export class TriggerWatcher {
       return runs.ok ? { ok: true, value: { items: runs.value, branch, full: false } } : runs;
     }
     if (trigger.source.kind === 'reviews') {
-      const prs = await readReviewRequests(this.reads_gh, root, trigger.source);
+      const prs = await readReviewRequests(this.reads_gh, root, trigger.source, await this.reviewerLogin(root, trigger.source.reviewer));
       return prs.ok ? { ok: true, value: { items: prs.value.items, branch: null, full: prs.value.full } } : prs;
     }
     const issues = await readIssues(this.reads_gh, root, trigger.source);
@@ -1170,6 +1190,19 @@ export class TriggerWatcher {
     if (result.code === 0 && !result.missing) this.reads.set(key, { at: this.now(), result });
     return result;
   };
+
+  /**
+   * The login a reviews trigger's reviewer stands for: gh's own account for `@me`, the name itself for a person, null
+   * for a team (`org/team`) or no reviewer. Null as well when gh's account can't be read: the check then works as before,
+   * without seeing a request again after a review.
+   */
+  private async reviewerLogin(root: string, reviewer: string | null | undefined): Promise<string | null> {
+    const name = reviewer?.trim();
+    if (!name || name.includes('/')) return null;
+    if (name !== '@me') return name.replace(/^@/, '');
+    const account = await this.account(root);
+    return account.ok ? account.value.login : null;
+  }
 
   /** The gh account and the project's default branch, kept for an hour. */
   private async account(root: string): Promise<SourceRead<{ login: string | null; defaultBranch: string | null }>> {

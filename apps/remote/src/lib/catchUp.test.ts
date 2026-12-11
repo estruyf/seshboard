@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CatchUp } from '@seshboard/protocol/remote-client';
-import { catchUpChips, commitTitle, reviewLabel, showsCatchUp, stateLabel, withHashes } from './catchUp.ts';
+import { catchUpChips, catchUpView, cleanCatchUpFirst, commitTitle, reviewLabel, showsCatchUp, stateLabel, stripLine, withHashes } from './catchUp.ts';
 
 const card = (change: Partial<CatchUp> = {}, signals: Partial<CatchUp['signals']> = {}): CatchUp => ({
   sessionId: 's',
@@ -61,5 +61,31 @@ describe('commit hashes in What it did', () => {
 
   it('leaves numbers and words alone', () => {
     expect(withHashes('Ran 1234567 tests on a decade-old facade')).toEqual([{ text: 'Ran 1234567 tests on a decade-old facade', hash: false }]);
+  });
+});
+
+describe('show catch-up first', () => {
+  it('is on unless it was turned off', () => {
+    expect(cleanCatchUpFirst(null)).toBe(true);
+    expect(cleanCatchUpFirst('on')).toBe(true);
+    expect(cleanCatchUpFirst('off')).toBe(false);
+  });
+
+  it('on: the card, the conversation folded under it', () => {
+    expect(catchUpView(card(), true, false)).toEqual({ card: true, strip: false, folds: true });
+  });
+
+  it('off: the strip over the whole conversation, the card only once opened', () => {
+    expect(catchUpView(card(), false, false)).toEqual({ card: false, strip: true, folds: false });
+    expect(catchUpView(card(), false, true)).toEqual({ card: true, strip: true, folds: false });
+  });
+
+  it('shows nothing without a catch-up, either way', () => {
+    for (const first of [true, false]) expect(catchUpView(null, first, true)).toEqual({ card: false, strip: false, folds: false });
+  });
+
+  it('words the strip as the card\'s top line', () => {
+    expect(stripLine(card({ need: { kind: 'none', title: '', text: '' } }), '2m ago')).toBe('Finished 2m ago · Nothing to review');
+    expect(stripLine(card({ state: 'error' }), 'just now')).toBe('Finished with errors just now · ~2 min to review');
   });
 });

@@ -1,10 +1,11 @@
 import { useState, useSyncExternalStore, type ReactNode } from 'react';
-import { Bell, Check, ChevronLeft, ChevronRight, Laptop, Moon, Plug, PlugZap, Plus, Type, Bot } from 'lucide-react';
+import { Bell, Check, ChevronLeft, ChevronRight, Laptop, Moon, Plug, PlugZap, Plus, Type, Bot, NotebookText } from 'lucide-react';
 import { nameOf, type Computer } from '../lib/computers.ts';
 import { computerRowLine, pairedAgo } from '../lib/computer.ts';
 import { currentSupport, outdated, update, type PushComputers } from '../lib/push.ts';
 import type { PushPrefs } from '../lib/pushSupport.ts';
 import { TEXT_SIZES } from '../lib/textSize.ts';
+import { chooseCatchUpFirst, useCatchUpFirst } from '../lib/catchUpChoice.ts';
 import { chooseTextSize, subscribeTextSize, textSizeChoice } from '../lib/themeApply.ts';
 import { TONE_DOT } from './ConnectionStatus.tsx';
 import { anyMoment, toggleCompanion } from '../lib/pushSupport.ts';
@@ -19,7 +20,7 @@ const BUILD: string = import.meta.env.VITE_APP_BUILD ?? '';
 const ISSUES = 'https://github.com/estruyf/seshboard/issues';
 
 /**
- * The Settings page: Appearance (Theme, its colours, Text size), Notifications, the paired computers (switch to
+ * The Settings page: Appearance (Theme, its colours, Text size), Sessions (Show catch-up first, on this device), Notifications, the paired computers (switch to
  * another, pair one more), Disconnect and Forget for the one on screen, and About. Opened from the drawer and from
  * Home's `⋯`; it is a route of its own, so the back gesture returns.
  */
@@ -58,6 +59,7 @@ export function SettingsView({
   companions?: ReadonlyArray<{ key: string; name: string; computer?: string }>;
 }) {
   const textSize = useSyncExternalStore(subscribeTextSize, textSizeChoice);
+  const catchUpFirst = useCatchUpFirst();
   const [busy, setBusy] = useState(false);
   const support = currentSupport();
   const connected = push.targets.length > 0;
@@ -120,6 +122,18 @@ export function SettingsView({
                 ))}
               </div>
             </Row>
+          </Group>
+
+          <Group id="settings-sessions" title="Sessions">
+            <SwitchRow
+              icon={<NotebookText />}
+              label="Show catch-up first"
+              detail={catchUpFirst ? 'A finished session opens on its catch-up, the conversation folded under it' : 'A finished session opens on the conversation, its catch-up in one line at the top'}
+              checked={catchUpFirst}
+              disabled={false}
+              onToggle={() => chooseCatchUpFirst(!catchUpFirst)}
+              hook="catch-up-first"
+            />
           </Group>
 
           <Group id="settings-notifications" title="Notifications" note={note}>

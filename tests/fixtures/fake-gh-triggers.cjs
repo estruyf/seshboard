@@ -12,7 +12,7 @@
  *   labels: [name], collaborators, workflows: [name], branches: [name] (the default branch when not set),
  *   prs: [{ number, title, body, labels: [name], reviewers: [login], author, association, headRefName, baseRefName,
  *     headRefOid, fork, headOwner, draft, closed, merged, teams: [slug], updatedAt, comments: [{ author, body }],
- *     reviews: [{ author, state, body }] }] }
+ *     reviews: [{ author, state, body, at }] }] } (`latestReviews` is each author's last review, at its `at` or the pull request's updatedAt)
  */
 const { appendFileSync, readFileSync, writeFileSync } = require('node:fs');
 
@@ -73,6 +73,7 @@ const prJson = (pr) => ({
   headRepositoryOwner: { login: pr.headOwner || repo.split('/')[0] },
   comments: (pr.comments || []).map((c) => ({ author: { login: c.author }, body: c.body })),
   reviews: (pr.reviews || []).map((r) => ({ author: { login: r.author }, state: r.state, body: r.body || '' })),
+  latestReviews: [...new Map((pr.reviews || []).map((r) => [r.author, r])).values()].map((r) => ({ author: { login: r.author }, state: r.state, body: r.body || '', submittedAt: r.at || pr.updatedAt || new Date().toISOString() })),
   state: pr.merged ? 'MERGED' : pr.closed ? 'CLOSED' : 'OPEN',
   isDraft: !!pr.draft,
   reviewRequests: [...(pr.reviewers || []).map((login) => ({ __typename: 'User', login })), ...(pr.teams || []).map((slug) => ({ __typename: 'Team', name: slug, slug }))],

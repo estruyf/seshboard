@@ -18,6 +18,7 @@ import {
   TriggerVersion,
   type FoundEvent,
   type SeenState,
+  isSeenValue,
   type TriggerEventStatus,
   type TriggerVersionBy,
 } from '@seshboard/protocol';
@@ -246,18 +247,24 @@ export class TriggerStore {
     return row ? toTrigger(row) : null;
   }
 
-  /** What a trigger's last check saw. */
+  /** What a trigger's last check saw: plain marks (rows from before), or marks with the review they were based on. */
   seen(id: string): SeenState {
     const row = this.statements.one.get(id) as unknown as Row | undefined;
     const value = row?.seen_json ? safeJson(row.seen_json) : null;
     if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
-    return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, SeenState[string]] => entry[1] === 'match' || entry[1] === 'held' || entry[1] === 'released'));
+    return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, SeenState[string]] => isSeenValue(entry[1])));
   }
 
-  /** Marks one key of what the trigger saw, without a check (a state label Seshboard took off). */
+  /**
+   * Marks one key of what the trigger saw, without a check (a state label Seshboard took off). A plain mark keeps the
+   * review the key was based on, so a pull request released this way still starts when it asks again after a review.
+   */
   setSeen(id: string, key: string, state: SeenState[string]): void {
     if (!this.get(id)) return;
-    this.statements.setSeen.run(JSON.stringify({ ...this.seen(id), [key]: state }), id);
+    const seen = this.seen(id);
+    const before = seen[key];
+    const value = typeof state === 'string' && typeof before === 'object' ? { mark: state, reviewedAt: before.reviewedAt } : state;
+    this.statements.setSeen.run(JSON.stringify({ ...seen, [key]: value }), id);
   }
 
   /**

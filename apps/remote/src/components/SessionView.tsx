@@ -8,7 +8,8 @@ import { RunBar, RunPipelineSheet, RunSheet } from './RunParts.tsx';
 import { AgentLinksBar, BackToOrchestrator, OrchestratorBar, OrchestratorSheet, overviewOf } from './OrchestratorParts.tsx';
 import { CompanionActivityBar, CompanionActivitySheet, CompanionAskView, CompanionNotesSheet, RenameCompanionSheet, StartedByCompanion, SuggestionCards } from './CompanionParts.tsx';
 import { companionOwning, companionPanelView, companionStarting, listCompanions, withCompanionAsks, type ListedCompanion } from '../lib/companions.ts';
-import { commitTitle, showsCatchUp } from '../lib/catchUp.ts';
+import { catchUpView, commitTitle, showsCatchUp } from '../lib/catchUp.ts';
+import { useCatchUpFirst } from '../lib/catchUpChoice.ts';
 import { clearDraft, loadDraft, saveDraft, type DraftKey } from '../lib/drafts.ts';
 import { transcriptItems } from '../lib/steps.ts';
 import { appendMessages, applyStream, applyUpdate, NOT_STREAMING, prependMessages, resultsByCall, type Streaming } from '../lib/transcript.ts';
@@ -25,7 +26,7 @@ import { StreamingMarkdown } from './Markdown.tsx';
 import { formatDuration, turnStart, workingLabel } from '../lib/working.ts';
 import { turnEnds, turnLine } from '../lib/turns.ts';
 import { answer } from './answer.ts';
-import { CatchUpCard } from './CatchUpCard.tsx';
+import { CatchUpCard, CatchUpStrip } from './CatchUpCard.tsx';
 import { ChangesSheet, CommitSheet, type ChangesState } from './ChangesSheet.tsx';
 import { FileOpenerContext } from './fileOpener.ts';
 import { FileSheet } from './FileSheet.tsx';
@@ -213,6 +214,9 @@ export function SessionView({
   const panelOpen = panelFits && panel && !ask.open;
   const [sheet, setSheet] = useState<'changes' | 'commit' | null>(() => (initialChanges && !(wide && window.matchMedia('(min-width: 1280px)').matches) ? 'changes' : null));
   const [unfolded, setUnfolded] = useState(false);
+  /** Settings › Sessions › Show catch-up first (this device); off, the strip opens the card. */
+  const catchUpFirst = useCatchUpFirst();
+  const [catchUpOpen, setCatchUpOpen] = useState(false);
   /** The turn committed from here, so its card says Committed. */
   const [committed, setCommitted] = useState<string | null>(null);
   const [fill, setFill] = useState<Fill | null>(null);
@@ -511,6 +515,7 @@ export function SessionView({
   const menu: MenuItem[] = [...others, archiveItem];
   const open = prompts[0];
   const card = showsCatchUp(catchUp, working || background, Boolean(open)) ? catchUp : null;
+  const shown = catchUpView(card, catchUpFirst, catchUpOpen);
   const files = changes?.files.length ?? 0;
   const send = (text: string, images: RemoteImage[] = [], files: RemoteFile[] = [], mode: SendMode = 'queue') => client!.call('session.send', { sessionId, text, mode, images, ...(files.length ? { files } : {}) }).then(() => setUnfolded(true));
   const askToFix = (path: string | null) => {
@@ -704,14 +709,16 @@ export function SessionView({
             retry={retry}
             hasMore={hasMore}
             onOlder={() => void loadOlder()}
-            folded={Boolean(card) && !unfolded}
+            folded={shown.folds && !unfolded}
             onUnfold={() => setUnfolded(true)}
             onQuote={quote}
             asks={companionAsks}
             companions={companionList}
             onOpenSession={onOpenSession ?? null}
             startJump={startJump}
-            header={card && <CatchUpCard card={card} prompt={asked} now={now} wide={wide} committed={committed === card.turnId} onChanges={() => (panelFits ? showPanel(true) : setSheet('changes'))} onCommit={() => (panelFits ? showPanel(true) : setSheet('commit'))} canCommit={Boolean(client) && files > 0} />}
+            strip={shown.strip && card && <CatchUpStrip card={card} now={now} committed={committed === card.turnId} open={catchUpOpen} onToggle={() => setCatchUpOpen(!catchUpOpen)} />}
+            toTop={shown.card && !catchUpFirst}
+            header={shown.card && card && <CatchUpCard card={card} prompt={asked} now={now} wide={wide} committed={committed === card.turnId} onChanges={() => (panelFits ? showPanel(true) : setSheet('changes'))} onCommit={() => (panelFits ? showPanel(true) : setSheet('commit'))} canCommit={Boolean(client) && files > 0} />}
           />
           {error && (
             <div className="px-3 pt-2 sm:px-6">
@@ -917,6 +924,8 @@ function Transcript({
   hasMore,
   onOlder,
   header,
+  strip = null,
+  toTop = false,
   folded,
   onUnfold,
   onQuote,
@@ -942,6 +951,10 @@ function Transcript({
   onOlder: () => void;
   /** The catch-up, over the conversation. */
   header: ReactNode;
+  /** The catch-up's one line, fixed over the conversation (Show catch-up first off). */
+  strip?: ReactNode;
+  /** Back to the top when it turns true: the strip opened the card there. */
+  toTop?: boolean;
   /** The conversation folds under the catch-up until you ask for it. */
   folded: boolean;
   onUnfold: () => void;
@@ -1077,6 +1090,13 @@ function Transcript({
     observer.observe(inner);
     return () => observer.disconnect();
   }, []);
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!toTop || !el) return;
+    atEnd.current = false;
+    el.scrollTop = 0;
+    setAway(el.scrollHeight - el.clientHeight >= 80);
+  }, [toTop]);
   const toEnd = () => {
     const el = scroller.current;
     if (!el) return;
@@ -1085,129 +1105,132 @@ function Transcript({
     else el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
   };
   return (
-    <div className="relative min-h-0 flex-1">
-      <div
-        ref={scroller}
-        onScroll={(event) => {
-          const el = event.currentTarget;
-          atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-          setAway(!atEnd.current);
-          if (atEnd.current) setMissed(false);
-        }}
-        className="h-full overflow-y-auto overscroll-contain px-4 py-3 sm:px-6"
-      >
-        <div ref={content} className="mx-auto w-full max-w-3xl">
-          {header && <div className="pb-4">{header}</div>}
-          {folded ? (
-            <div className="flex justify-center">
-              <button type="button" onClick={onUnfold} aria-label={`Show the conversation, ${items.length} ${items.length === 1 ? 'message' : 'messages'}`} className="flex min-h-10 items-center gap-1.5 rounded-full border border-border bg-card px-4 text-ui text-text hover:bg-border/45 active:bg-selected pointer-fine:min-h-8" data-remote-unfold>
-                <ChevronDown className="size-4 text-muted" aria-hidden />
-                Show the conversation · <span className="tabular-nums">{items.length}</span>
-              </button>
-            </div>
-          ) : (
-            <>
-              {hasMore && (
-                <div className="pb-3 text-center">
-                  <Button variant="quiet" size="md" onClick={onOlder}>
-                    Show earlier messages
-                  </Button>
-                </div>
-              )}
-              <div className="flex flex-col gap-4">
-                {/* A job's thread, full screen: back to the overview. */}
-                {chat?.filter && jobById.get(chat.filter) && <PhoneThreadHeader job={jobById.get(chat.filter)!} count={chat.counts.get(chat.filter) ?? 0} onBack={() => chat.onFilter(null)} />}
-                {(overview ?? rows.map((row) => ({ kind: 'row' as const, row, job: null, about: [] as readonly string[] }))).map((entry) => {
-                  if (entry.kind === 'job-card' || entry.kind === 'job-echo') {
-                    const job = jobById.get(entry.job);
-                    if (!job || !chat) return null;
-                    return entry.kind === 'job-card' ? (
-                      <PhoneJobCard key={entry.key} job={job} count={entry.count} line={phoneCardLine(job, entry.latest)} lastAt={entry.lastAt} fresh={entry.fresh} onOpen={() => chat.onFilter(entry.job)} onReply={chat.onJobReply ? () => chat.onJobReply!(entry.job) : undefined} />
-                    ) : (
-                      <PhoneJobEcho key={entry.key} job={job} line={entry.line} at={entry.at} onOpen={() => chat.onFilter(entry.job)} />
-                    );
-                  }
-                  const row = entry.row;
-                  if (row.kind === 'relay') return <PhoneRelayRow key={row.key} relay={row.relay} companion={chat?.companion ?? null} onJump={jump} onOpen={onOpenSession} />;
-                  if (row.kind === 'ask') {
-                    const companion = companions.find((c) => c.id === row.ask.companionId) ?? null;
-                    return <CompanionAskView key={row.key} ask={row.ask} companion={companion} onOpen={openChat(companion)} />;
-                  }
-                  const item = row.item;
-                  const end = item.kind === 'text' ? ends.get(item.key) : undefined;
-                  const replyable = chat && !(working && item.key === lastKey) ? phoneReplyTarget(item, null) !== null : false;
-                  const answer = chat?.answers.get(item.key);
-                  const job = chat?.tags.get(item.key);
-                  const view = (
-                    <ItemView
-                      item={item}
-                      results={results}
-                      live={working && item.key === lastKey}
-                      onRead={end ? () => setReading(item.key) : undefined}
-                      onQuote={onQuote}
-                      companionOf={companionOf}
-                      onOpenSession={onOpenSession}
-                      reply={chat ? { companion: chat.companion, onReply: replyable ? () => chat.onReply(item.key) : null, onJump: jump } : null}
-                    />
-                  );
-                  return (
-                    <Fragment key={item.key}>
-                      <div className={`rounded-xl ${flash === item.key ? 'reply-flash' : ''}`} data-remote-item={item.key} data-reply-job-of={job}>
-                        {/* The companion's answer to your reply: its name and the job, then a quote of what you wrote. */}
-                        {chat && answer && (
-                          <div className="mb-1.5" data-reply-answer={answer.replyKey}>
-                            <p className="mb-1 flex min-w-0 items-center gap-1.5 text-meta">
-                              <span className="shrink-0 font-semibold text-text">{chat.companion.name}</span>
-                              {job && <span className="min-w-0 truncate rounded bg-text/6 px-1.5 text-muted">{chat.titles.get(job) ?? 'A session'}</span>}
-                            </p>
-                            <PhoneQuote to={{ key: answer.replyKey, who: 'you', job: null, excerpt: replyExcerpt(answer.reply.text) }} companion={chat.companion} onJump={jump} />
-                          </div>
-                        )}
-                        {replyable ? <SwipeToReply onReply={() => chat!.onReply(item.key)}>{view}</SwipeToReply> : view}
-                      </div>
-                      {end && (
-                        <p className="-mt-3 text-meta whitespace-nowrap text-faint tabular-nums" data-turn-meta>
-                          {turnLine(end)}
-                        </p>
-                      )}
-                      {chat && entry.about.length > 0 && <PhoneAboutChips jobs={entry.about.flatMap((id) => (jobById.get(id) ? [jobById.get(id)!] : []))} onOpen={(id) => chat.onFilter(id)} />}
-                    </Fragment>
-                  );
-                })}
-                {streaming.kind === 'text' ? (
-                  <div data-remote-streaming>
-                    <StreamingMarkdown text={streaming.text} />
-                    <span className="mt-0.5 block h-3.5 w-1.5 animate-pulse bg-accent-ink" aria-hidden />
-                  </div>
-                ) : working || streaming.kind ? (
-                  <WorkingLine streaming={streaming} since={since} retry={retry} />
-                ) : (
-                  background && <BackgroundLine text={background} />
-                )}
-              </div>
-            </>
-          )}
-        </div>
-      </div>
-      <SelectionQuote root={scroller} onQuote={onQuote} />
-      {readingEnd && (
-        <ReadSheet
-          texts={readingEnd.texts}
-          onClose={() => setReading(null)}
-          onQuote={(text) => {
-            // The sheet covers the message box: it goes, so you see the quote land.
-            setReading(null);
-            onQuote(text);
+    <>
+      {strip}
+      <div className="relative min-h-0 flex-1">
+        <div
+          ref={scroller}
+          onScroll={(event) => {
+            const el = event.currentTarget;
+            atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+            setAway(!atEnd.current);
+            if (atEnd.current) setMissed(false);
           }}
-        />
-      )}
-      {away && (
-        <Button size="md" onClick={toEnd} data-remote-jump className={`absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full shadow-md ${missed ? 'border-accent-ink!' : ''}`}>
-          <ArrowDown className="size-4" aria-hidden />
-          {missed ? 'New messages' : 'Jump to latest'}
-        </Button>
-      )}
-    </div>
+          className="h-full overflow-y-auto overscroll-contain px-4 py-3 sm:px-6"
+        >
+          <div ref={content} className="mx-auto w-full max-w-3xl">
+            {header && <div className="pb-4">{header}</div>}
+            {folded ? (
+              <div className="flex justify-center">
+                <button type="button" onClick={onUnfold} aria-label={`Show the conversation, ${items.length} ${items.length === 1 ? 'message' : 'messages'}`} className="flex min-h-10 items-center gap-1.5 rounded-full border border-border bg-card px-4 text-ui text-text hover:bg-border/45 active:bg-selected pointer-fine:min-h-8" data-remote-unfold>
+                  <ChevronDown className="size-4 text-muted" aria-hidden />
+                  Show the conversation · <span className="tabular-nums">{items.length}</span>
+                </button>
+              </div>
+            ) : (
+              <>
+                {hasMore && (
+                  <div className="pb-3 text-center">
+                    <Button variant="quiet" size="md" onClick={onOlder}>
+                      Show earlier messages
+                    </Button>
+                  </div>
+                )}
+                <div className="flex flex-col gap-4">
+                  {/* A job's thread, full screen: back to the overview. */}
+                  {chat?.filter && jobById.get(chat.filter) && <PhoneThreadHeader job={jobById.get(chat.filter)!} count={chat.counts.get(chat.filter) ?? 0} onBack={() => chat.onFilter(null)} />}
+                  {(overview ?? rows.map((row) => ({ kind: 'row' as const, row, job: null, about: [] as readonly string[] }))).map((entry) => {
+                    if (entry.kind === 'job-card' || entry.kind === 'job-echo') {
+                      const job = jobById.get(entry.job);
+                      if (!job || !chat) return null;
+                      return entry.kind === 'job-card' ? (
+                        <PhoneJobCard key={entry.key} job={job} count={entry.count} line={phoneCardLine(job, entry.latest)} lastAt={entry.lastAt} fresh={entry.fresh} onOpen={() => chat.onFilter(entry.job)} onReply={chat.onJobReply ? () => chat.onJobReply!(entry.job) : undefined} />
+                      ) : (
+                        <PhoneJobEcho key={entry.key} job={job} line={entry.line} at={entry.at} onOpen={() => chat.onFilter(entry.job)} />
+                      );
+                    }
+                    const row = entry.row;
+                    if (row.kind === 'relay') return <PhoneRelayRow key={row.key} relay={row.relay} companion={chat?.companion ?? null} onJump={jump} onOpen={onOpenSession} />;
+                    if (row.kind === 'ask') {
+                      const companion = companions.find((c) => c.id === row.ask.companionId) ?? null;
+                      return <CompanionAskView key={row.key} ask={row.ask} companion={companion} onOpen={openChat(companion)} />;
+                    }
+                    const item = row.item;
+                    const end = item.kind === 'text' ? ends.get(item.key) : undefined;
+                    const replyable = chat && !(working && item.key === lastKey) ? phoneReplyTarget(item, null) !== null : false;
+                    const answer = chat?.answers.get(item.key);
+                    const job = chat?.tags.get(item.key);
+                    const view = (
+                      <ItemView
+                        item={item}
+                        results={results}
+                        live={working && item.key === lastKey}
+                        onRead={end ? () => setReading(item.key) : undefined}
+                        onQuote={onQuote}
+                        companionOf={companionOf}
+                        onOpenSession={onOpenSession}
+                        reply={chat ? { companion: chat.companion, onReply: replyable ? () => chat.onReply(item.key) : null, onJump: jump } : null}
+                      />
+                    );
+                    return (
+                      <Fragment key={item.key}>
+                        <div className={`rounded-xl ${flash === item.key ? 'reply-flash' : ''}`} data-remote-item={item.key} data-reply-job-of={job}>
+                          {/* The companion's answer to your reply: its name and the job, then a quote of what you wrote. */}
+                          {chat && answer && (
+                            <div className="mb-1.5" data-reply-answer={answer.replyKey}>
+                              <p className="mb-1 flex min-w-0 items-center gap-1.5 text-meta">
+                                <span className="shrink-0 font-semibold text-text">{chat.companion.name}</span>
+                                {job && <span className="min-w-0 truncate rounded bg-text/6 px-1.5 text-muted">{chat.titles.get(job) ?? 'A session'}</span>}
+                              </p>
+                              <PhoneQuote to={{ key: answer.replyKey, who: 'you', job: null, excerpt: replyExcerpt(answer.reply.text) }} companion={chat.companion} onJump={jump} />
+                            </div>
+                          )}
+                          {replyable ? <SwipeToReply onReply={() => chat!.onReply(item.key)}>{view}</SwipeToReply> : view}
+                        </div>
+                        {end && (
+                          <p className="-mt-3 text-meta whitespace-nowrap text-faint tabular-nums" data-turn-meta>
+                            {turnLine(end)}
+                          </p>
+                        )}
+                        {chat && entry.about.length > 0 && <PhoneAboutChips jobs={entry.about.flatMap((id) => (jobById.get(id) ? [jobById.get(id)!] : []))} onOpen={(id) => chat.onFilter(id)} />}
+                      </Fragment>
+                    );
+                  })}
+                  {streaming.kind === 'text' ? (
+                    <div data-remote-streaming>
+                      <StreamingMarkdown text={streaming.text} />
+                      <span className="mt-0.5 block h-3.5 w-1.5 animate-pulse bg-accent-ink" aria-hidden />
+                    </div>
+                  ) : working || streaming.kind ? (
+                    <WorkingLine streaming={streaming} since={since} retry={retry} />
+                  ) : (
+                    background && <BackgroundLine text={background} />
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+        <SelectionQuote root={scroller} onQuote={onQuote} />
+        {readingEnd && (
+          <ReadSheet
+            texts={readingEnd.texts}
+            onClose={() => setReading(null)}
+            onQuote={(text) => {
+              // The sheet covers the message box: it goes, so you see the quote land.
+              setReading(null);
+              onQuote(text);
+            }}
+          />
+        )}
+        {away && (
+          <Button size="md" onClick={toEnd} data-remote-jump className={`absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full shadow-md ${missed ? 'border-accent-ink!' : ''}`}>
+            <ArrowDown className="size-4" aria-hidden />
+            {missed ? 'New messages' : 'Jump to latest'}
+          </Button>
+        )}
+      </div>
+    </>
   );
 }
 
