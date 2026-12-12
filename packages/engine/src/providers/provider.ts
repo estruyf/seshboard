@@ -187,6 +187,11 @@ export interface DriverSession {
   /** Stops one of its background tasks (`DriverEvents.tasks`). */
   stopTask?(taskId: string): Promise<void>;
   respond(requestId: string, decision: PermissionDecision): void;
+  /**
+   * A pipeline's plan step keeps the plan you approved for its next step: the agent leaves Plan mode without building
+   * it, told `message`. Without it, the plan card is denied with `message`, as Claude Code's is.
+   */
+  keepPlan?(requestId: string, message: string): void;
   /** Lets go of the session (it stays on disk, to resume later). */
   close(): Promise<void>;
 }
