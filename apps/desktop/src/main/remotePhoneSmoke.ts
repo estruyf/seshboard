@@ -291,13 +291,15 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     }
     if (!found) return 'no state of the tray lists Move the login form';
     await shot?.(win, 'phone-companion-tray-sheet.png');
-    await js(`${loginCard}.querySelector('[data-job-tray-action="open"]').click()`);
+    // A tap anywhere on the card opens its thread: one button covers it, "Open thread: <title>".
+    if (!(await js(`${loginCard}.querySelector('[data-job-tray-open]')?.getAttribute('aria-label') === 'Open thread: ' + ${loginCard}.querySelector('[data-job-tray-open]').closest('li').querySelector('.font-semibold').innerText`))) return 'the tray card for Move the login form has no button over it labelled Open thread: <title>';
+    await js(`${loginCard}.querySelector('[data-job-tray-open]').click()`);
     // Its thread is the job's own chat, full screen (board 16): Started by Nova over it, and its box sends to the session
     // or, with the switch, to Nova.
     const box = `document.querySelector('[data-remote-session-view] textarea[data-remote-message]')`;
     const target = (which: string) => `document.querySelector('[data-remote-session-view] [data-job-thread-target="${which}"]')`;
     if (!(await waitInPage(win, `!document.querySelector('[data-remote-sheet="companion-tray"]') && !!document.querySelector('[data-remote-started-by-companion="Nova"]') && ${target('session')}?.getAttribute('aria-checked') === 'true' && ['Message the session', 'Add to Up next'].includes(${box}?.placeholder) && (document.querySelector('[data-remote-session-view] [data-job-thread-sees]')?.innerText ?? '') === 'Nova sees what you send here'`, 5_000)))
-      return `Open thread in the tray did not open the job's own chat with Started by Nova and the switch on The session (${await js(`JSON.stringify({ title: document.querySelector('[data-remote-session-view] h1')?.innerText ?? null, placeholder: ${box}?.placeholder ?? null, switch: !!${target('session')} })`)})`;
+      return `a tap on the job's card in the tray did not open the job's own chat with Started by Nova and the switch on The session (${await js(`JSON.stringify({ title: document.querySelector('[data-remote-session-view] h1')?.innerText ?? null, placeholder: ${box}?.placeholder ?? null, switch: !!${target('session')} })`)})`;
     await js(`${target('companion')}.click()`);
     if (!(await waitInPage(win, `${target('companion')}?.getAttribute('aria-checked') === 'true' && ${box}?.placeholder === 'Ask Nova about this job'`, 3_000))) return 'Ask Nova instead did not switch the box to Nova';
     await shot?.(win, 'phone-companion-thread.png');
@@ -325,7 +327,7 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     await js("history.replaceState({ kind: 'settings' }, ''); location.reload()");
     if (!(await waitInPage(win, `Boolean(document.querySelector('[data-remote-settings-switch="companion:Nova"]')) && Boolean(document.querySelector('[data-remote-settings-switch="companion:Atlas"]'))`, 15_000))) return 'Settings has no notifications switch per companion';
     await js("document.querySelector('[data-remote-settings-back]')?.click()");
-    return 'ok: Settings had a notifications switch per companion; the strip had Nova first with a badge for its question and suggestion and Atlas, Not now put its suggestion card away, its chat stayed out of the list, the card named Nova, its Activity bar and sheet listed what it started with its tokens, its job tray had its states with counts above the box (no job row, Since you looked or About rows), a state’s sheet listed a job whose Open thread opened its own chat, with Started by Nova and The session or Ask Nova instead over its box, its ⋯ had Rename, Pause and Notes, Notes showed its index and opened a file from it, and Started by Nova led back';
+    return 'ok: Settings had a notifications switch per companion; the strip had Nova first with a badge for its question and suggestion and Atlas, Not now put its suggestion card away, its chat stayed out of the list, the card named Nova, its Activity bar and sheet listed what it started with its tokens, its job tray had its states with counts above the box (no job row, Since you looked or About rows), a state’s sheet listed a job whose card opened its own chat, with Started by Nova and The session or Ask Nova instead over its box, its ⋯ had Rename, Pause and Notes, Notes showed its index and opened a file from it, and Started by Nova led back';
   });
 }
 

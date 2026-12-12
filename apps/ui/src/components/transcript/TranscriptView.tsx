@@ -142,6 +142,7 @@ import { itemAt, messageHeaders, overviewRows, threadBesideWidth, threadRoomOf }
 import { MessageJobHeader, CompanionOverviewContext, ThreadPane, threadBeside, type CompanionOverviewValue, type ThreadTarget } from '../companions/CompanionOverview.tsx';
 import { JobSessionThread } from '../companions/JobSessionThread.tsx';
 import { sessionReply, startedFrom, threadCall } from '../companions/jobThread.ts';
+import { threadSource } from '../companions/jobThreadSource.ts';
 import { useCompanionThread } from '../../state/companionThreadStore.ts';
 import { baselineCompanionSeen, markJobsSeen, setThreadTarget, useThreadTarget, useCompanionSeen } from '../../state/companionSeenStore.ts';
 import { seenNow, trackHalf, trayNews, SEEN_DWELL_MS, type HalfView } from '../../state/companionSeen.ts';
@@ -2534,6 +2535,12 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [threadShown, active, openThread]);
+  // A job on a paired computer that is away: the box can't reach its session, only the companion.
+  const pairedComputers = useComputers((s) => s.status?.computers);
+  const threadAway = useMemo(() => {
+    const source = openThreadJob ? threadSource(openThreadJob.id, pairedComputers) : null;
+    return source?.kind === 'blocked' ? source.line : null;
+  }, [openThreadJob, pairedComputers]);
   const threadPane = threadShown && chatCompanion && openThreadJob && (
     <CompanionOverviewContext.Provider value={overviewValue}>
       <ThreadPane
@@ -2563,7 +2570,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
             onEscape={escapeBox}
             onSubmit={sendThread}
             secondary={{ shortcut: 'companion.thread-send-other', onSubmit: sendThreadOther }}
-            disabledReason={!client ? 'Connecting to the engine…' : !cwd ? 'The folder for this session is unknown' : null}
+            disabledReason={!client ? 'Connecting to the engine…' : !cwd ? 'The folder for this session is unknown' : threadTarget === 'session' && threadAway ? threadAway : null}
           />
         }
         upNext={<ThreadUpNext job={openThreadJob.id} relays={relays} onEdit={editQueuedInThread} onError={setActionError} />}

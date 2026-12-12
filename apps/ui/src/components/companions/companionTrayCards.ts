@@ -6,7 +6,7 @@ import type { ChatJob } from './companionReplyState.ts';
  * outlined. Each has a full label for screen readers, naming the job. Pure, so tests import it.
  */
 
-export type TrayActionKind = 'allow' | 'answer' | 'open' | 'commit' | 'follow-up';
+export type TrayActionKind = 'allow' | 'answer' | 'commit' | 'follow-up';
 
 export interface TrayAction {
   kind: TrayActionKind;
@@ -28,29 +28,28 @@ const FOLLOW_UP_ARIA: Record<FollowUpAction, (title: string) => string> = {
   open: (title) => `Open the session ${title}`,
 };
 
-const openThread = (title: string, primary: boolean): TrayAction => ({ kind: 'open', label: 'Open thread', aria: `Open the thread of ${title}`, primary });
-
 /**
- * A job card's actions by its state:
- * - Needs you: what it needs (Allow, or Answer), then Open thread;
- * - Working and Done: Open thread;
- * - In review: Open thread, plus Commit when it has uncommitted changes;
- * - To follow up: its pending step (Commit…, Create PR…, Open session), then Open thread.
+ * A job card's own buttons by its state. The card itself opens the thread (a click anywhere on it, or Enter on it), so
+ * Open thread is no button of its own:
+ * - Needs you: what it needs (Allow, or Answer);
+ * - In review: Commit… when it has uncommitted changes;
+ * - To follow up: its pending step (Commit…, Create PR…, Open session);
+ * - else none.
  */
 export function trayJobActions(job: Pick<ChatJob, 'state' | 'title' | 'pending'>, ask: TrayAsk = null): TrayAction[] {
   const { title } = job;
   switch (job.state) {
     case 'needs-you':
-      if (ask === 'allow') return [{ kind: 'allow', label: 'Allow', aria: `Allow what ${title} asks`, primary: true }, openThread(title, false)];
-      if (ask === 'answer') return [{ kind: 'answer', label: 'Answer', aria: `Answer ${title}`, primary: true }, openThread(title, false)];
-      return [openThread(title, true)];
+      if (ask === 'allow') return [{ kind: 'allow', label: 'Allow', aria: `Allow what ${title} asks`, primary: true }];
+      if (ask === 'answer') return [{ kind: 'answer', label: 'Answer', aria: `Answer ${title}`, primary: true }];
+      return [];
     case 'review':
-      return job.pending?.kind === 'uncommitted' ? [openThread(title, true), { kind: 'commit', label: 'Commit…', aria: `Commit ${title}`, primary: false, followUp: 'commit' }] : [openThread(title, true)];
+      return job.pending?.kind === 'uncommitted' ? [{ kind: 'commit', label: 'Commit…', aria: `Commit ${title}`, primary: false, followUp: 'commit' }] : [];
     case 'follow-up':
-      if (!job.pending) return [openThread(title, true)];
-      return [{ kind: 'follow-up', label: job.pending.actionLabel, aria: FOLLOW_UP_ARIA[job.pending.action](title), primary: true, followUp: job.pending.action }, openThread(title, false)];
+      if (!job.pending) return [];
+      return [{ kind: 'follow-up', label: job.pending.actionLabel, aria: FOLLOW_UP_ARIA[job.pending.action](title), primary: true, followUp: job.pending.action }];
     default:
-      return [openThread(title, true)];
+      return [];
   }
 }
 

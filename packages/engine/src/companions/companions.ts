@@ -1197,6 +1197,14 @@ export class Companions {
     this.deps.changed();
   }
 
+  /**
+   * The smoke test only (`smokeCompanionJobs`): a session the companion started, kept as `adopt` keeps a start (one on
+   * another computer, `remote:<computer>:<session>`, has its link there already), in the companion's own folder.
+   */
+  smokeAdopt(companionId: string, sessionId: string, title: string): void {
+    this.adopt(companionId, sessionId, this.folderOf(companionId), title, false, true);
+  }
+
   /** A queued start began: when a companion asked for it, the session is that companion's. Its title, or null. */
   itemStarted(itemId: string, sessionId: string): string | null {
     const item = this.items.get(itemId);

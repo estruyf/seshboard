@@ -12,15 +12,18 @@ export interface TranscriptState {
   retry(): void;
 }
 
-/** Watches one session's transcript: a full load first, then live appends while the file changes. */
-export function useTranscript(sessionId: string): TranscriptState {
+/**
+ * Watches one session's transcript: a full load first, then live appends while the file changes. Null watches nothing
+ * (a job's thread whose session is on another computer reads it there, `useRemoteTranscript`).
+ */
+export function useTranscript(sessionId: string | null): TranscriptState {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const [state, setState] = useState<Omit<TranscriptState, 'retry'>>({ status: 'loading', messages: [], error: null });
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    if (!client) return;
+    if (!client || sessionId === null) return;
     const off = client.on('transcript.updated', (update) => {
       if (update.sessionId !== sessionId) return;
       setState((prev) =>

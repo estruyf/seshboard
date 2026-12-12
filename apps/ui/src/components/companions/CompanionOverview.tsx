@@ -27,6 +27,9 @@ import type { FollowUpAction } from '../../state/jobReview.ts';
 import { answersOnCard, jobAskLine } from './jobAsk.ts';
 import { useAnswerJobAsk, useJobAsk } from './JobQuestionCard.tsx';
 import { useQueuedCount } from './ThreadUpNext.tsx';
+import { opensFromFrame } from './TrayCardFrame.tsx';
+import { useRemoteJob } from './useRemoteJob.ts';
+import { useSteadyValue } from '../../lib/useSteadyValue.ts';
 
 /*
  * A companion's overview and a job's thread (#424, boards 14, 15 and 17): each job as one card where it started, a
@@ -91,10 +94,19 @@ function JobState({ job }: { job: ChatJob }) {
  * of its thread's "now" row), else its own end-of-turn summary.
  */
 export function useJobLine(job: ChatJob | undefined, overview: CompanionOverviewValue | null): string {
-  const step = useHosts((s) => (job ? s.hosts.get(job.id)?.step : undefined));
+  const localStep = useHosts((s) => (job ? s.hosts.get(job.id)?.step : undefined));
+  // A job on a paired computer: its step and note as that computer lists it, and the catch-up it wrote there.
+  const remote = useRemoteJob(job?.id);
+  const step = remote.session ? remote.session.step : localStep;
+  // What it does now, once it holds: a step of a few ms never flickers through the line.
+  const live = useSteadyValue(job?.state === 'running' ? liveLine({ step }) : null);
   if (!job || !overview) return '';
-  return jobCardLine({ state: job.state, status: job.status, live: job.state === 'running' ? liveLine({ step }) : null, card: overview.cardOf(job.id), fallback: overview.nowLine(job.id) });
+  const card = remote.session ? remote.card : overview.cardOf(job.id);
+  const fallback = overview.nowLine(job.id) ?? firstLine(remote.session?.note);
+  return jobCardLine({ state: job.state, status: job.status, live, card, fallback });
 }
+
+const firstLine = (text: string | undefined): string | null => text?.split('\n').find((l) => l.trim())?.trim() ?? null;
 
 /**
  * Under a job to review or to follow up (its card, its thread's header): the step still pending ("Not pushed") with the
@@ -169,7 +181,10 @@ export function JobCard({ row }: { row: JobCardRow }) {
     <div
       style={laneVars(job.lane)}
       data-lane={job.lane}
-      className={`group/job relative my-0.5 flex min-w-0 flex-col rounded-xl ${open ? 'bg-selected' : 'bg-text/6 hover:bg-text/10'}`}
+      className={`group/job relative my-0.5 flex min-w-0 cursor-pointer flex-col rounded-xl ${open ? 'bg-selected' : 'bg-text/6 hover:bg-text/10'}`}
+      // A click anywhere on the card opens its thread, the foot around its buttons too; its buttons do their own thing.
+      // The keyboard reaches the thread through the card's button.
+      onClick={(event) => opensFromFrame(event.target) && overview.open(row.job)}
       data-job-card-frame={row.job}
       data-companion-job-wrap={row.job}
       data-job-card-state={job.state}

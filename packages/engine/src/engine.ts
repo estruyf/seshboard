@@ -559,6 +559,12 @@ export interface Engine {
    * (the stand-in writes no transcript). Kept like a message held back, so the view shows them whenever it opens.
    */
   smokeLive(live: { sessionId: string; messages: Array<{ type: 'user' | 'assistant'; uuid: string; content: unknown; timestamp: string }> }): void;
+  /**
+   * With `stubQueueStarts` only: a companion named `name`, made now (or removed with `remove`), that started `jobs`, such
+   * as sessions on a paired computer (`remote:<computer>:<session>`), without starting anything, so a step can open
+   * their threads.
+   */
+  smokeCompanionJobs(call: { name: string; remove?: boolean; jobs?: Array<{ sessionId: string; title: string }> }): Promise<void>;
   /** The computer woke (`powerMonitor` `resume`, from main): scheduled runs due while it slept are dealt with now. */
   wake(): void;
   /**
@@ -5085,12 +5091,16 @@ export function createEngine(options: EngineOptions): Engine {
     } catch (error) {
       throw new RpcError('INVALID', (error as Error).message);
     }
+    // A job on a paired computer (`remote:<computer>:<session>`): your prompt there, through that computer's own send,
+    // as its page here sends it, so its Settings › Remote decides whether this computer may.
+    const there = parseRemoteKey(sessionId);
     // The smoke test's sessions are stand-ins: what they would get goes to its log instead.
     // A working stand-in also keeps it in its Up next, as a real session queues it.
     if (options.stubQueueStarts) {
       appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'send', sessionId, text, from: 'relay', attachments: attachments.length })}\n`);
-      standInEnqueue(sessionId, text, attachments);
+      if (!there) standInEnqueue(sessionId, text, attachments);
     }
+    else if (there) await requireComputers().call(there.computerId, 'session.send', { sessionId: there.sessionId, text, mode: 'queue', images: attachments, files: [] });
     else await sendAsYou({ sessionId, text, attachments, fork: false, mode: 'queue' });
     return companions.recordRelay(id, sessionId, text, quote);
   };
@@ -7256,6 +7266,16 @@ export function createEngine(options: EngineOptions): Engine {
     smokeLive: ({ sessionId, messages }) => {
       if (!options.stubQueueStarts) return;
       transcripts.pushLive(sessionId, messages.map((m) => ({ type: m.type, uuid: m.uuid, parent_tool_use_id: null, timestamp: m.timestamp, message: m.type === 'user' ? { role: 'user', content: m.content } : { role: 'assistant', model: 'claude-sonnet-4-5', content: m.content } })), true);
+    },
+    smokeCompanionJobs: async ({ name, remove, jobs = [] }) => {
+      if (!options.stubQueueStarts) return;
+      const existing = companionStore.list().find((c) => c.name === name);
+      if (remove) {
+        if (existing) companions.remove(existing.id);
+        return;
+      }
+      const id = existing?.id ?? (await companions.create({ name, projects: null, profileId: null, model: null, effort: null, instructions: '' })).id;
+      for (const job of jobs) companions.smokeAdopt(id, job.sessionId, job.title);
     },
     smokePipelineTurn: async ({ sessionId, outcome, reply }) => {
       if (!options.stubQueueStarts) return;

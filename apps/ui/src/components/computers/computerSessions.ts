@@ -283,7 +283,16 @@ export function awayBanner(computer: Pick<Computer, 'name' | 'state' | 'retryAt'
  * Its replies' items keep the keys the remote items use, so a turn's line and Read find their reply.
  */
 export function remoteDisplay(messages: readonly RemoteMessage[]): { items: DisplayItem[]; turns: Turn[] } {
-  const transcript: TranscriptMessage[] = messages.map((m) => ({
+  const items = buildDisplayItems(remoteTranscript(messages));
+  return { items, turns: buildTurns(items) };
+}
+
+/**
+ * Another computer's messages as this computer's transcript messages, so code that reads a local transcript (a job's
+ * thread, `buildDisplayItems`) reads them too. Its images are placeholders: the other computer sends none.
+ */
+export function remoteTranscript(messages: readonly RemoteMessage[]): TranscriptMessage[] {
+  return messages.map((m) => ({
     uuid: m.uuid,
     role: m.role,
     timestamp: m.timestamp,
@@ -292,8 +301,6 @@ export function remoteDisplay(messages: readonly RemoteMessage[]): { items: Disp
     usage: m.usage ? { id: m.usage.id, input: m.usage.input, output: m.usage.output, cacheRead: m.usage.cacheRead, cacheCreation: m.usage.cacheWrite } : null,
     blocks: m.blocks.map((b) => (b.type === 'tool_result' ? { ...b, images: [] } : b.type === 'image' ? { type: 'image' as const, mediaType: null, ref: null } : b)),
   }));
-  const items = buildDisplayItems(transcript);
-  return { items, turns: buildTurns(items) };
 }
 
 /** The turns of `remoteDisplay`. */

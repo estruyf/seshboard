@@ -125,6 +125,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Changed
 
+- **A whole job card opens its thread.** In a companion's job tray, a click anywhere on a job's card opens its thread, and so does Enter on it; a chevron shows it. The card's own buttons, such as Allow or Commit…, still do only their own thing. The overview's job cards and the phone's tray sheet work the same way.
 - **To follow up in a companion's panel.** A job you have read that still has work pending (changes not committed or pushed, a next step, a question back) now waits under To follow up, between To review and Running, instead of staying in To review. Its card says Follow up, and its chip, the Activity card, Since you looked and your phone show it the same way. Once the work clears, or you press Done, it moves to Done today. An unread job stays in To review until you read it.
 - **A shorter menu on your phone.** Triggers, Done and Settings sit side by side at the bottom of the menu, each as an icon with its name under it, so the list of sessions gets more room.
 - **Reminders get their own choice on your phone.** In the phone's Settings › Notifications, Reminders (a session's Remind me later coming back) now has its own Away, Always or Off, next to Needs you and Finished. Until you change it, it stays as Finished is, as before.
@@ -146,6 +147,8 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 ### Fixed
 
 - **GitHub Copilot sessions start again.** Newer Copilot CLI versions refused Seshboard with "SDK protocol version mismatch". Seshboard now speaks their version. If Copilot sessions stop starting with an older Copilot CLI, update it with `copilot update`.
+- A companion's job running on another computer now shows its conversation in the job's thread, live, and what you send from the thread reaches it there. While that computer is offline, or doesn't let this one read the session, the thread says so. The job's card shows that session's own line too. Reading it in the thread, Done and Review later now mark it read or unread on that computer, so it leaves In review.
+- What a companion's job does now, on its card and in its thread's working line, changes only once a step lasts a moment, so short steps no longer flicker through it.
 - **A companion's background look never stays quiet when it can't run.** When a look is due but the companion is paused, under Do not disturb, at a usage limit or has no chat yet, Settings and its Activity now say so, such as "Skipped Fri 04:00 PM: Do not disturb is on.". A look at a time that was skipped runs at its next time instead of hours late. Settings also shows when it last looked, and quick clicks on its days no longer undo each other.
 - **No stray scrollbars on the nav rail and tab strips.** The nav rail and the tab strips of a project page, the browser and the file viewer no longer show a scrollbar when they overflow.
 - **A cleaner fade in the job tray.** When a companion's job list scrolls, its last row now fades evenly into the tray, in light and dark, without a smear at its left edge or a scrollbar. "+n more" says how many jobs are left below, scrolls to them when you click it, and goes away at the end of the list.
