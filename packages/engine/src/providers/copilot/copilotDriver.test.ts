@@ -96,7 +96,8 @@ function fakeSdk(auth: { isAuthenticated: boolean; statusMessage?: string; login
   };
   const created: Array<{ cliPath: string }> = [];
   const createClient: CreateCopilotClient = async (o) => (created.push(o), client);
-  return { calls, created, createClient, emit: (event: CopilotEvent) => handler?.(event), options: () => options!, rewind, tasks, pages, reads, auto, permission, failing };
+  const noListTools = () => (session.rpc.mcp.listTools = async () => Promise.reject(new Error('Unhandled method session.mcp.listTools')));
+  return { calls, created, createClient, emit: (event: CopilotEvent) => handler?.(event), options: () => options!, rewind, tasks, pages, reads, auto, permission, failing, noListTools };
 }
 
 function recorder() {
@@ -526,6 +527,9 @@ describe('Copilot session actions', () => {
     await expect(apps.tools({ sessionId: id, server: 'charts' })).resolves.toEqual({ refresh: { name: 'refresh', annotations: { readOnlyHint: true } }, internal: { name: 'internal', _meta: { ui: { visibility: ['model'] } } } });
     await expect(apps.callTool({ sessionId: id, server: 'charts', tool: 'refresh', arguments: { range: 7 } })).resolves.toEqual({ content: [{ type: 'text', text: 'ok' }] });
     expect(sdk.calls.filter((c) => c.startsWith('app:') || c.startsWith('mcp:tools'))).toEqual(['app:read:charts:ui://charts/view', 'mcp:tools:charts', 'app:call:charts:refresh:{"range":7}:charts']);
+    // A runtime without `mcp.listTools`: the tools an app may call.
+    sdk.noListTools();
+    await expect(apps.tools({ sessionId: id, server: 'charts' })).resolves.toEqual({ refresh: { name: 'refresh', annotations: { readOnlyHint: true } } });
     await session.close();
     await expect(apps.tools({ sessionId: id, server: 'charts' })).rejects.toThrow('Continue the session');
   });

@@ -449,8 +449,10 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
       },
       async tools({ sessionId, server }) {
         // Every tool with its visibility, so a model-only one is refused as that (the apps list leaves them out).
-        const mcp = running.get(sessionId)?.rpc.mcp;
-        const { tools } = mcp?.listTools ? await mcp.listTools({ serverName: server }) : await appsOf(sessionId).listTools({ serverName: server, originServerName: server });
+        // A runtime without `mcp.listTools`: the apps list, where a model-only tool is simply not there.
+        const apps = appsOf(sessionId);
+        const all = await running.get(sessionId)?.rpc.mcp.listTools?.({ serverName: server }).catch(() => null);
+        const { tools } = all ?? (await apps.listTools({ serverName: server, originServerName: server }));
         return Object.fromEntries(tools.flatMap((tool) => (tool && typeof tool === 'object' && typeof (tool as { name?: unknown }).name === 'string' ? [[(tool as { name: string }).name, tool]] : [])));
       },
       callTool: ({ sessionId, server, tool, arguments: args }) =>
