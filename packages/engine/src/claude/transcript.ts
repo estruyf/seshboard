@@ -14,6 +14,11 @@ export interface RawSessionMessage {
   timestamp?: string;
   /** The summary Claude Code starts a conversation with after a compaction. */
   isCompactSummary?: boolean;
+  /**
+   * A provider's note that takes the place of the file's message with the same uuid on a read (Copilot's whole plan,
+   * which its file doesn't keep).
+   */
+  replaces?: boolean;
 }
 
 export const LIMITS = {

@@ -79,7 +79,9 @@ export class CopilotLive {
     if (!messages.length) return;
     // The complete message takes the place of what streamed.
     this.clear();
-    this.events.messages(messages);
+    if (!messages.some((m) => m.replaces)) return this.events.messages(messages);
+    // What Copilot's file doesn't keep (a whole plan) is kept as a note, in its place among the others.
+    for (const message of messages) this.events.messages([message], message.replaces ? { keep: true } : undefined);
   }
 
   private delta(kind: 'text' | 'thinking' | 'tool', text: string): void {

@@ -132,10 +132,11 @@ export class CopilotConverter {
   /** `ask_user` calls by id, with their question, whose results are reshaped as AskUserQuestion's. */
   private readonly questions = new Map<string, string>();
   /**
-   * MCP calls not shown yet, by id. Copilot names a call's MCP App (`ui://`) only when it starts: a call shows once it
-   * starts, and one with an app once it ends, with its result, as a message sent stays as it was.
+   * Calls not shown yet, by id. Copilot names an MCP call's App (`ui://`) only when it starts: a call shows once it
+   * starts, and one with an app once it ends, with its result, as a message sent stays as it was. A plan
+   * (`exit_plan_mode`) shows once it ends too: live, with the whole plan Copilot asked about, which its file doesn't keep.
    */
-  private readonly held = new Map<string, { message: RawSessionMessage; block: Record<string, unknown>; server: string; page: string | null }>();
+  private readonly held = new Map<string, { message: RawSessionMessage; block: Record<string, unknown>; server: string; page: string | null; plan?: true }>();
   private count = 0;
 
   /**
@@ -177,6 +178,10 @@ export class CopilotConverter {
           if (name === 'ask_user') this.questions.set(id, str(obj(r.arguments).question) ?? '');
           const block = { type: 'tool_use', id, name: tool.name, input: tool.input };
           const server = str(r.mcpServerName);
+          if (name === 'exit_plan_mode') {
+            this.held.set(id, { message: { ...base, uuid: `${uuid}-${id}`, type: 'assistant', message: { role: 'assistant', model: str(data.model) ?? undefined, content: [block] } }, block, server: '', page: null, plan: true });
+            continue;
+          }
           if (server) {
             this.held.set(id, { message: { ...base, uuid: `${uuid}-${id}`, type: 'assistant', message: { role: 'assistant', model: str(data.model) ?? undefined, content: [block] } }, block, server, page: null });
             continue;
@@ -188,7 +193,7 @@ export class CopilotConverter {
       case 'tool.execution_start': {
         const id = str(data.toolCallId) ?? '';
         const call = this.held.get(id);
-        if (!call) return [];
+        if (!call || call.plan) return [];
         const page = str(obj(obj(obj(data.toolDescription)._meta).ui).resourceUri);
         if (page?.startsWith('ui://')) {
           call.page = page;
@@ -196,6 +201,16 @@ export class CopilotConverter {
         }
         this.held.delete(id);
         return [call.message];
+      }
+      case 'exit_plan_mode.requested': {
+        // Live only: the whole plan, in place of the summary its call has. It is kept as a note, for a read.
+        const plan = str(data.planContent);
+        const call = [...this.held.values()].findLast((c) => c.plan);
+        if (plan?.trim() && call) {
+          call.block.input = { plan };
+          call.message.replaces = true;
+        }
+        return [];
       }
       case 'session.idle':
       case 'session.error':
