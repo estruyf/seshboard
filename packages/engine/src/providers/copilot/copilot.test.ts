@@ -119,6 +119,16 @@ describe('copilotMessages', () => {
     expect(copilotMessages([asked]).map((m) => normaliseMessage(m).blocks[0])).toEqual([expect.objectContaining({ type: 'tool_use', id: 'x' })]);
   });
 
+  it('shows a call cut off by a stop where it was made, and gives a page call still running at the end of a read an id of its own', () => {
+    const asked = (id: string, call: string) => ({ type: 'assistant.message', id, data: { content: '', toolRequests: [{ toolCallId: call, name: 'charts-show', mcpServerName: 'charts', mcpToolName: 'show', arguments: {} }] } });
+    const started = (call: string) => ({ type: 'tool.execution_start', data: { toolCallId: call, toolName: 'charts-show', toolDescription: { _meta: { ui: { resourceUri: 'ui://charts/view' } } } } });
+    // Idle isn't on disk: the stop ends the call, before the next prompt.
+    const read = copilotMessages([asked('a1', 'c1'), started('c1'), { type: 'abort', data: { reason: 'user_initiated' } }, { type: 'user.message', id: 'u2', data: { content: 'Next' } }, { type: 'assistant.message', id: 'a2', data: { content: 'Done.' } }]);
+    expect(read.map((m) => m.uuid)).toEqual(['a1-c1', 'u2', 'a2']);
+    // Still running when read: once it ends, the call with its page is a message the transcript doesn't have yet.
+    expect(copilotMessages([asked('a1', 'c1'), started('c1')]).map((m) => m.uuid)).toEqual(['a1-c1-open']);
+  });
+
   it('shows the reply of an autopilot turn, which Copilot writes in task_complete', () => {
     const messages = copilotMessages([
       { type: 'assistant.message', id: 'a1', data: { content: '', toolRequests: [{ toolCallId: 'done', name: 'task_complete', arguments: { summary: 'Yes, it is `sdk-ts`.' } }] } },
@@ -318,7 +328,8 @@ describe('copilotProvider', () => {
         },
       },
     };
-    const adapter = copilotProvider({ profileId: 'p', copilotHome: home, userHome: home, createClient: async () => client, binary: async () => ({ path: '/fake/copilot', version: '1.0.90' }) });
+    let runtimeEnv: Record<string, string | undefined> = {};
+    const adapter = copilotProvider({ profileId: 'p', copilotHome: home, userHome: home, createClient: async (o) => ((runtimeEnv = o.env), client), binary: async () => ({ path: '/fake/copilot', version: '1.0.90' }) });
     // Not running yet: the file, whole, and nothing open (no locks).
     const fromFile = (await adapter.source.messages(ID)).length;
     expect(fromFile).toBeGreaterThan(1);
@@ -326,6 +337,8 @@ describe('copilotProvider', () => {
     expect(asked).toEqual([]);
 
     await adapter.driver!.status();
+    // The profile's own login, and the runtime's switch for MCP Apps.
+    expect(runtimeEnv).toMatchObject({ COPILOT_HOME: home, COPILOT_MCP_APPS: 'true' });
     expect(await adapter.source.messages(ID)).toHaveLength(1);
     expect(asked).toEqual([ID]);
     expect(await adapter.inUse!(OTHER)).toBe(true);

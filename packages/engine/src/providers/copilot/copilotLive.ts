@@ -20,6 +20,10 @@ export class CopilotLive {
 
   handle(event: CopilotEvent): void {
     const data = (event.data ?? {}) as Record<string, unknown>;
+    const messages = this.converter.push(event);
+    // A turn's last messages (MCP calls it held) are in before it ends.
+    const ends = event.type === 'session.idle' || event.type === 'session.error';
+    if (ends) this.send(messages);
     // A subagent's own steps stay out of the conversation, as on disk.
     const sub = !!str(data.parentToolCallId);
     switch (event.type) {
@@ -68,12 +72,14 @@ export class CopilotLive {
       default:
         break;
     }
-    const messages = this.converter.push(event);
-    if (messages.length) {
-      // The complete message takes the place of what streamed.
-      this.clear();
-      this.events.messages(messages);
-    }
+    if (!ends) this.send(messages);
+  }
+
+  private send(messages: ReturnType<CopilotConverter['push']>): void {
+    if (!messages.length) return;
+    // The complete message takes the place of what streamed.
+    this.clear();
+    this.events.messages(messages);
   }
 
   private delta(kind: 'text' | 'thinking' | 'tool', text: string): void {
