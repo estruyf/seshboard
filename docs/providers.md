@@ -35,6 +35,9 @@ Read through the agent's own API where it has one that only reads. Parse its fil
 - **Last activity:** the last prompt, reply or tool result in the last 64 KB of `events.jsonl` (resuming or closing a session doesn't count), else `updated_at`.
 - **Origin:** `client_name` `github/cli` is the CLI, `vscode` an editor; anything else is unknown.
 - **Left out of the transcript:** `report_intent` (Copilot's own status line) and the steps of subagents (events with a `parentToolCallId`), as Claude Code's subagents are left out of the main conversation.
+- **The SDK:** `copilotSdk.ts` is the only file that touches `@microsoft/copilot-sdk`. It calls each method typed against the SDK and sends the session options in the SDK's groups, as one object literal, so a renamed option or method fails the typecheck.
+- **Questions and plans:** `ask_user` (`onUserInputRequest`) shows on the AskUserQuestion card and the plan at the end of Plan mode (`onExitPlanModeRequest`) on the ExitPlanMode card. In the transcript both tools take those names too.
+- **MCP Apps:** the runtime has them only with `COPILOT_MCP_APPS=true` in its environment (the provider sets it) and `mcp.enableApps` on the session. Copilot names a call's page (`toolDescription._meta.ui.resourceUri`) only on `tool.execution_start`, so `CopilotConverter` holds an MCP call's `tool_use` until then, and one with a page until it ends, with its result. Pages, tools and calls go through the running session's `mcp.apps` RPC. For a session not running here, a page comes from the `uiResource` Copilot kept with the call's result.
 - **Resume:** `copilot --resume=<id>`.
 
 ## OpenAI Codex CLI

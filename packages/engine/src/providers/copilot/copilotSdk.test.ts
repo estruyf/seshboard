@@ -16,6 +16,7 @@ describe('sdkSessionOptions', () => {
       systemMessage: { mode: 'append', content: 'Marks' },
       excludedTools: ['builtin:*'],
       skipCustomInstructions: true,
+      enableApps: true,
       onPermissionRequest: async (request) => (asked.push(request), { kind: 'approve-once' }),
     });
     expect(options).toMatchObject({
@@ -26,7 +27,7 @@ describe('sdkSessionOptions', () => {
       inference: { reasoningEffort: 'high' },
       events: { streaming: true },
       filesystem: { trackFileChanges: true },
-      mcp: { servers: { visualize: { command: 'node' } } },
+      mcp: { servers: { visualize: { command: 'node' } }, enableApps: true },
       systemMessage: { mode: 'append', content: 'Marks' },
       tools: { excludedTools: ['builtin:*'] },
       instructions: { skipCustomInstructions: true },
