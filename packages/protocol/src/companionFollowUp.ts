@@ -63,3 +63,18 @@ export const doneKey = (job: string): string => `done:${job}`;
 
 /** When you closed a job with Done, from its companion's seen map, or null. */
 export const doneAtOf = (seen: Readonly<Record<string, number>>, job: string): number | null => seen[doneKey(job)] ?? null;
+
+/** The key of when you last read a job (in its thread, its session or Done), in its companion's seen map. */
+export const readKey = (job: string): string => `read:${job}`;
+
+/** When you last read a job, from its companion's seen map, or null. */
+export const readAtOf = (seen: Readonly<Record<string, number>>, job: string): number | null => seen[readKey(job)] ?? null;
+
+/**
+ * When a finished job last changed for you: its last activity, or later, when you read it or closed it with Done. A job
+ * that finished yesterday and that you read today is in Done today, on this computer's sessions and other computers'.
+ */
+export const jobTouchedAt = (seen: Readonly<Record<string, number>>, job: string, updatedAt: number | null): number | null => {
+  const latest = Math.max(updatedAt ?? 0, readAtOf(seen, job) ?? 0, doneAtOf(seen, job) ?? 0);
+  return latest > 0 ? latest : null;
+};

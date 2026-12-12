@@ -143,6 +143,11 @@ import { MessageJobHeader, CompanionOverviewContext, ThreadPane, threadBeside, t
 import { JobSessionThread } from '../companions/JobSessionThread.tsx';
 import { sessionReply, startedFrom, threadCall } from '../companions/jobThread.ts';
 import { threadSource } from '../companions/jobThreadSource.ts';
+import { remoteRowId } from '../../state/remoteSelection.ts';
+import { jobTouchedAt } from '@seshboard/protocol/client';
+
+/** No paired computers' lists: what a chat that isn't a companion's reads, so their changes don't render it. */
+const NO_COMPUTER_LISTS: ReadonlyMap<string, { sessions: ReadonlyArray<{ id: string; updatedAt: number }> }> = new Map();
 import { useCompanionThread } from '../../state/companionThreadStore.ts';
 import { baselineCompanionSeen, markJobsSeen, setThreadTarget, useThreadTarget, useCompanionSeen } from '../../state/companionSeenStore.ts';
 import { seenNow, trackHalf, trayNews, SEEN_DWELL_MS, type HalfView } from '../../state/companionSeen.ts';
@@ -1504,11 +1509,15 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const jobReviews = useJobReviews(chatCompanion, statusOf);
   const rows = useRows((s) => s.rows);
   const projectsByRoot = useProjects((s) => s.projects);
+  // Its jobs on paired computers too: their last activity, from those computers' lists (only in a companion's chat).
+  const computerLists = useComputers((s) => (chatCompanion ? s.lists : NO_COMPUTER_LISTS));
   const filterJobs = useMemo(() => {
     if (!chatCompanion || !jobs) return [];
-    const at = new Map(rows.map((r) => [r.id, r.updatedAt]));
-    return chatJobs(chatCompanion.started.filter((s) => s.kind === 'worker' || s.kind === 'orchestrator'), statusOf, (id) => at.get(id) ?? null, (root) => projectsByRoot.get(root)?.name ?? basename(root), (id) => jobReviews.get(id), jobGroupEntries);
-  }, [chatCompanion, jobs, statusOf, rows, projectsByRoot, jobReviews]);
+    const at = new Map<string, number>(rows.map((r) => [r.id, r.updatedAt]));
+    for (const [computerId, list] of computerLists) for (const session of list.sessions) at.set(remoteRowId({ computerId, sessionId: session.id }), session.updatedAt);
+    // A job read today (or closed with Done) counts as touched today, so Done lists it today (`jobTouchedAt`).
+    return chatJobs(chatCompanion.started.filter((s) => s.kind === 'worker' || s.kind === 'orchestrator'), statusOf, (id) => jobTouchedAt(seen, id, at.get(id) ?? null), (root) => projectsByRoot.get(root)?.name ?? basename(root), (id) => jobReviews.get(id), jobGroupEntries);
+  }, [chatCompanion, jobs, statusOf, rows, computerLists, seen, projectsByRoot, jobReviews]);
   // A job's thread shows its session (board 16): reaching its end reads it there (`JobSessionThread`, the session view's
   // own rule). Read, it stays in To review while the thread shows it, and goes to Done today (or stays as a follow-up)
   // once you leave it for the overview, another job or another session.

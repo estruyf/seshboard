@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import { LogOut, MoreHorizontal, NotebookPen, Settings } from 'lucide-react';
-import type { NamedCompanion } from '@seshboard/protocol/client';
+import { jobTouchedAt, type NamedCompanion } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { basename, shortAge } from '../../lib/format.ts';
 import { companionPanel, needsCount, panelRows, panelStateLine, reachLine } from '../../state/companionPanel.ts';
@@ -113,9 +113,11 @@ function Panel({ companion }: { companion: NamedCompanion }) {
   const rowOf = useMemo(() => panelRows(companion.started, localRows, [...remoteSplit.shown, ...remoteSplit.hidden], computers, basename), [companion.started, localRows, remoteSplit, computers]);
   // A finished job waits in To review until read (held there while open); read with work pending, in To follow up.
   const reviews = useJobReviews(companion, statusOf);
+  const seen = useCompanionSeen(companion.id);
   const sections = useMemo(
-    () => companionPanel(companion, statusOf, (sid) => rowOf.get(sid)?.updatedAt ?? null, permissions.values(), now, (sid) => PANEL_REVIEW[reviews.get(sid)?.review ?? 'none'], jobGroupEntries),
-    [companion, statusOf, rowOf, permissions, now, reviews],
+    // A job read today (or closed with Done) counts as touched today: Done today lists it (`jobTouchedAt`).
+    () => companionPanel(companion, statusOf, (sid) => jobTouchedAt(seen, sid, rowOf.get(sid)?.updatedAt ?? null), permissions.values(), now, (sid) => PANEL_REVIEW[reviews.get(sid)?.review ?? 'none'], jobGroupEntries),
+    [companion, statusOf, rowOf, permissions, now, reviews, seen],
   );
   const order = useMemo(() => [...sections.needs, ...sections.toReview, ...sections.toFollowUp, ...sections.running, ...sections.doneToday].map((s) => s.sessionId), [sections]);
   const menus = useSessionMenu(order);
@@ -125,7 +127,6 @@ function Panel({ companion }: { companion: NamedCompanion }) {
   // A job's thread open beside the chat: its row is the selected one. NEW: something in it you haven't seen.
   const openJob = useCompanionThread((s) => (companion.sessionId && chatShown ? (s.open[companion.sessionId] ?? null) : null));
   const jobLastAt = useCompanionThread((s) => (companion.sessionId ? s.lastAt[companion.sessionId] : undefined));
-  const seen = useCompanionSeen(companion.id);
   const laneOf = useMemo(() => new Map(companion.started.map((s) => [s.sessionId, s.lane])), [companion.started]);
 
   const sessionRows = (list: typeof sections.needs, section: string) =>
