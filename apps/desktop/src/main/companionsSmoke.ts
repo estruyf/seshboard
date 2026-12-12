@@ -912,7 +912,10 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     };
     if (!(await openChat()) && !(await openChat())) return `the companion’s overview did not show three job cards (${String(await js(win, `JSON.stringify({ cards: [...(${chat}?.querySelectorAll('[data-companion-job-card]') ?? [])].map((c) => c.dataset.companionJobCard), want: [${JSON.stringify(first)}, ${JSON.stringify(second)}, ${JSON.stringify(third)}] })`))})`;
     // The cards stack under the message that started them, each in its own lane; their updates are not in the overview.
-    const lanes = (await js(win, `[${JSON.stringify(first)}, ${JSON.stringify(second)}, ${JSON.stringify(third)}].map((id) => ${chat}.querySelector('[data-transcript] [data-companion-job-card="' + id + '"]').dataset.lane)`)) as string[];
+    // A card can re-render between the wait above and this read (on a slow runner), so wait for all three lanes.
+    const lanesOf = `[${JSON.stringify(first)}, ${JSON.stringify(second)}, ${JSON.stringify(third)}].map((id) => ${chat}?.querySelector('[data-transcript] [data-companion-job-card="' + id + '"]')?.dataset.lane ?? '')`;
+    await waitInPage(win, `${lanesOf}.every(Boolean)`, 3_000);
+    const lanes = (await js(win, lanesOf)) as string[];
     if (new Set(lanes).size !== 3) return `the three job cards do not have three lanes (${lanes.join(', ')})`;
     if (await js(win, `!!${chat}.querySelector('[data-transcript] [data-session-update]')`)) return 'a job’s session update shows in the overview';
     // The overview keeps the companion's words now (board 16), so the start can be above what the list renders.
