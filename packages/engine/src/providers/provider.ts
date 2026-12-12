@@ -239,7 +239,7 @@ export interface ProviderDriver {
    */
   answerOnce?(params: { model: string | null; system: string; prompt: string; timeoutMs: number; onStart(sessionId: string): void }): Promise<{ answer: string | null; error?: string; usage: AskUsage[] | null }>;
   /**
-   * MCP Apps (pages an MCP server draws for its tool calls), when the provider shows them (Codex's). A page can be read
+   * MCP Apps (pages an MCP server draws for its tool calls), when the provider shows them (Codex's, Copilot's). A page can be read
    * for any of its sessions; a tool call needs the session running here.
    */
   mcpApps?: {
