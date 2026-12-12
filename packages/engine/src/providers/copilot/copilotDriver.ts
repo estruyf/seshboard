@@ -14,7 +14,7 @@ import { LOOK_REASON } from '../../companions/lookGuard.ts';
 import { sdkCopilotClient } from './copilotSdk.ts';
 import { commandList, commandOutcome, parseCommand, type CopilotCommand } from './copilotCommands.ts';
 import { copilotCapabilities, type CopilotMcpServer, type CopilotSkill } from './copilotCapabilities.ts';
-import { inPersonalMemory, NO_ANSWER, planAnswer, planRequest, questionAnswer, questionRequest, toCopilotDecision, toPermissionRequest, type CopilotPlan, type CopilotQuestion } from './copilotPermissions.ts';
+import { inPersonalMemory, NO_ANSWER, planAnswer, planKept, planRequest, questionAnswer, questionRequest, toCopilotDecision, toPermissionRequest, type CopilotPlan, type CopilotQuestion } from './copilotPermissions.ts';
 import { copilotModel, fusionModels, isTierModel, modelOfChange, withFusion, type CopilotAutoTier } from './copilotFusion.ts';
 
 /** The subset of the Copilot SDK's `CopilotSession` the driver uses (tests fake it). */
@@ -585,12 +585,15 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
       /** Requests waiting for an answer, with what they asked: a mode that asks less answers them. */
       const pending = new Map<string, { request: Record<string, unknown>; resolve: (answer: PermissionAnswer) => void }>();
       /** Questions and plans waiting on their card: no mode answers them, only you. */
-      const asks = new Map<string, (decision: PermissionDecision) => void>();
-      /** Shows a question or plan card, and waits for its answer (a deny when the turn stops first). */
-      const ask = <T>(sdkId: string | undefined, request: (id: string) => Omit<PermissionRequest, 'sessionId'>, answer: (decision: PermissionDecision) => T) =>
+      const asks = new Map<string, { answer(decision: PermissionDecision): void; keep?(message: string): void }>();
+      /**
+       * Shows a question or plan card, and waits for its answer (a deny when the turn stops first). `kept`: the answer
+       * when a pipeline keeps the plan for its next step.
+       */
+      const ask = <T>(sdkId: string | undefined, request: (id: string) => Omit<PermissionRequest, 'sessionId'>, answer: (decision: PermissionDecision) => T, kept?: (message: string) => T) =>
         new Promise<T>((resolve) => {
           const requestId = sdkId ?? `copilot-${randomUUID()}`;
-          asks.set(requestId, (decision) => resolve(answer(decision)));
+          asks.set(requestId, { answer: (decision) => resolve(answer(decision)), ...(kept ? { keep: (message: string) => resolve(kept(message)) } : {}) });
           events.permission(request(requestId));
         });
       let mode = config.permissionMode;
@@ -622,7 +625,7 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
                 events.permission(toPermissionRequest(requestId, request));
               }),
         onUserInputRequest: (request) => ask(request.requestId, (id) => questionRequest(id, request), (decision) => questionAnswer(request, decision)),
-        onExitPlanModeRequest: (request) => ask(request.requestId, (id) => planRequest(id, request), (decision) => planAnswer(request, decision)),
+        onExitPlanModeRequest: (request) => ask(request.requestId, (id) => planRequest(id, request), (decision) => planAnswer(request, decision), (message) => planKept(request, message)),
         enableApps: true,
       };
       const session = config.resume ? await sdk.resumeSession(config.resume, sessionOptions) : await sdk.createSession(sessionOptions);
@@ -661,7 +664,7 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
           events.permissionDone(requestId);
         }
         pending.clear();
-        for (const [requestId, answer] of asks) {
+        for (const [requestId, { answer }] of asks) {
           answer({ behavior: 'deny', message: NO_ANSWER });
           events.permissionDone(requestId);
         }
@@ -771,7 +774,7 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
           const asked = asks.get(requestId);
           if (asked) {
             asks.delete(requestId);
-            asked(decision);
+            asked.answer(decision);
             events.permissionDone(requestId);
             if (decision.behavior === 'deny' && decision.interrupt) void session.abort().catch(() => {});
             return;
@@ -782,6 +785,14 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
           open.resolve(toCopilotDecision(decision));
           events.permissionDone(requestId);
           if (decision.behavior === 'deny' && decision.interrupt) void session.abort().catch(() => {});
+        },
+        keepPlan(requestId: string, message: string) {
+          const asked = asks.get(requestId);
+          if (!asked) return;
+          asks.delete(requestId);
+          if (asked.keep) asked.keep(message);
+          else asked.answer({ behavior: 'deny', message, interrupt: false });
+          events.permissionDone(requestId);
         },
         async close() {
           dropAll();

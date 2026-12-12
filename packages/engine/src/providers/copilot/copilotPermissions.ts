@@ -132,6 +132,14 @@ export function planAnswer(plan: CopilotPlan, decision: PermissionDecision): { a
   return action ? { approved: true, selectedAction: action } : { approved: false, feedback: NO_SAFE_ACTION };
 }
 
+/**
+ * A pipeline keeps the plan you approved for its next step: Copilot leaves Plan mode without building it (`exit_only`),
+ * told why. Without that action, the plan goes back with the same words, as Claude Code's does.
+ */
+export function planKept(plan: CopilotPlan, message: string): { approved: boolean; selectedAction?: string; feedback?: string } {
+  return plan.actions.includes('exit_only') ? { approved: true, selectedAction: 'exit_only', feedback: message } : { approved: false, feedback: message };
+}
+
 /** What Copilot reads when its plan offered no way to go on that still asks before each tool. */
 const NO_SAFE_ACTION = 'Seshboard only goes on from a plan in a mode that asks before each tool, and this plan offered none. Stay in Plan mode.';
 

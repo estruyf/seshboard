@@ -374,6 +374,25 @@ describe('ProviderHosts session actions', () => {
     expect(plans).toEqual(['# Plan']);
   });
 
+  it("lets a driver that can keep a pipeline's approved plan leave Plan mode without building it", async () => {
+    const kept: Array<[string, string]> = [];
+    const { hosts, driver, decisions, events } = setup([], { autoAnswer: (request) => (request.toolName === 'ExitPlanMode' ? { behavior: 'allow' } : null), planApproved: () => 'The next step builds it.' });
+    const start = driver.start;
+    driver.start = async (config, e) => {
+      const session = await start(config, e);
+      session.keepPlan = (id, message) => void kept.push([id, message]);
+      return session;
+    };
+    await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'Plan it', attachments: [], model: null, permissionMode: 'plan' });
+    events().permission({ requestId: 'x1', toolName: 'ExitPlanMode', input: { plan: '# Plan' }, toolUseId: null, title: null, description: null, decisionReason: null, blockedPath: null, alwaysLabel: null, agentId: null, createdAt: 0 });
+    expect(kept).toEqual([['x1', 'The next step builds it.']]);
+    expect(decisions).toEqual([]);
+    // Without a plan to keep, an allow goes through as it is.
+    events().permission({ requestId: 'b1', toolName: 'Bash', input: { command: 'ls' }, toolUseId: null, title: null, description: null, decisionReason: null, blockedPath: null, alwaysLabel: null, agentId: null, createdAt: 0 });
+    hosts.respond('b1', { behavior: 'allow' });
+    expect(decisions).toEqual([['b1', { behavior: 'allow' }]]);
+  });
+
   it('keeps a session at needs-you for a card raised while it resumed', async () => {
     const { hosts, driver, last } = setup();
     const start = driver.start;

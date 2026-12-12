@@ -249,6 +249,26 @@ describe('copilotDriver', () => {
     expect(log.modes).toEqual([]);
   });
 
+  it('keeps a whole plan as a note, and leaves Plan mode without building when a pipeline keeps the plan', async () => {
+    const sdk = fakeSdk();
+    const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
+    const sent: Array<{ uuids: string[]; keep: boolean }> = [];
+    const { events } = recorder();
+    const session = await driver.start({ cwd: '/work/demo', model: null, permissionMode: 'plan' }, { ...events, messages: (m, o) => sent.push({ uuids: m.map((x) => x.uuid), keep: o?.keep === true }) });
+    sdk.emit({ type: 'assistant.message', id: 'a1', data: { content: 'Here it is.', toolRequests: [{ toolCallId: 'p', name: 'exit_plan_mode', arguments: { summary: 'Plan' } }] } });
+    const plan = { summary: 'Plan', planContent: '# Plan', actions: ['exit_only', 'interactive', 'autopilot'], recommendedAction: 'interactive' };
+    const kept = sdk.options().onExitPlanModeRequest!({ ...plan, requestId: 'x1' }, { sessionId: session.sessionId });
+    sdk.emit({ type: 'exit_plan_mode.requested', data: { ...plan, requestId: 'x1' } });
+    session.keepPlan!('x1', 'The next step builds it.');
+    await expect(kept).resolves.toEqual({ approved: true, selectedAction: 'exit_only', feedback: 'The next step builds it.' });
+    sdk.emit({ type: 'tool.execution_complete', id: 'r1', data: { toolCallId: 'p', success: true, result: { content: 'Exited plan mode.' } } });
+    expect(sent).toEqual([{ uuids: ['a1'], keep: false }, { uuids: ['a1-p'], keep: true }, { uuids: ['r1'], keep: false }]);
+    // Without exit_only, the plan goes back with the same words.
+    const back = sdk.options().onExitPlanModeRequest!({ ...plan, actions: ['interactive'], requestId: 'x2' }, { sessionId: session.sessionId });
+    session.keepPlan!('x2', 'The next step builds it.');
+    await expect(back).resolves.toEqual({ approved: false, feedback: 'The next step builds it.' });
+  });
+
   it('puts the MCP calls a turn held in the transcript before the turn ends', async () => {
     const sdk = fakeSdk();
     const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
