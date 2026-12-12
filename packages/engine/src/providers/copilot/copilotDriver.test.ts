@@ -17,15 +17,25 @@ function fakeSdk(auth: { isAuthenticated: boolean; statusMessage?: string; login
   const calls: string[] = [];
   let handler: ((event: CopilotEvent) => void) | undefined;
   let options: CopilotSessionOptions | undefined;
+  /** The approval mode the runtime says it applied: what was asked, unless a test says otherwise. */
+  const permission: { applied?: { success: boolean; mode: string } } = {};
+  /** A mode the runtime refuses at the start (`rpc.mode.set` throws once). */
+  const failing: { mode?: string } = {};
   const session: CopilotSdkSession = {
     sessionId: 'c0ffee00-0000-4000-8000-000000000001',
+    permissionMode: () => permission.applied ?? (options?.permissionMode ? { success: true, mode: options.permissionMode } : undefined),
     on: (h) => ((handler = h), () => (handler = undefined)),
     send: async ({ prompt, attachments }) => (calls.push(`send:${prompt}:${attachments?.length ?? 0}`), 'm1'),
     abort: async () => void calls.push('abort'),
     setModel: async (model, o) => void calls.push(`model:${model}${o?.reasoningEffort ? `:${o.reasoningEffort}` : ''}${o && 'autoTier' in o ? `:tier=${o.autoTier}` : ''}`),
     disconnect: async () => void calls.push('disconnect'),
     rpc: {
-      mode: { set: async ({ mode }) => void calls.push(`mode:${mode}`) },
+      mode: {
+        set: async ({ mode }) => {
+          if (failing.mode === mode) throw ((failing.mode = undefined), new Error('No such mode'));
+          calls.push(`mode:${mode}`);
+        },
+      },
       commands: {
         list: async () => ({ commands: [{ name: 'compact', description: 'Compact the conversation' }, { name: 'review', description: 'Review', input: { hint: '[path]' } }, { name: 'model', description: 'Pick a model' }] }),
         invoke: async ({ name, input }) => (calls.push(`invoke:${name}:${input ?? ''}`), name === 'review' ? { kind: 'agent-prompt', prompt: `Review ${input}`, displayPrompt: 'Review' } : { kind: 'completed', message: 'Compacted.' }),
@@ -83,7 +93,7 @@ function fakeSdk(auth: { isAuthenticated: boolean; statusMessage?: string; login
   };
   const created: Array<{ cliPath: string }> = [];
   const createClient: CreateCopilotClient = async (o) => (created.push(o), client);
-  return { calls, created, createClient, emit: (event: CopilotEvent) => handler?.(event), options: () => options!, rewind, tasks, pages, reads, auto };
+  return { calls, created, createClient, emit: (event: CopilotEvent) => handler?.(event), options: () => options!, rewind, tasks, pages, reads, auto, permission, failing };
 }
 
 function recorder() {
@@ -167,6 +177,33 @@ describe('copilotDriver', () => {
     session.respond(id, { behavior: 'allow', updatedInput: { answers: { 'Which database?': 'MySQL' } } });
     await expect(typed).resolves.toEqual({ answer: 'MySQL', wasFreeform: true });
     expect(log.done).toEqual(['q1', id]);
+    // Skipped: Copilot reads why (a pipeline without you says to decide).
+    const skipped = sdk.options().onUserInputRequest!({ ...question, requestId: 'q3' }, { sessionId: session.sessionId });
+    session.respond('q3', { behavior: 'deny', message: 'Decide yourself.' });
+    await expect(skipped).resolves.toEqual({ answer: 'Decide yourself.', wasFreeform: true });
+    // Stop on the card stops the turn too.
+    const stopped = sdk.options().onUserInputRequest!({ ...question, requestId: 'q4' }, { sessionId: session.sessionId });
+    session.respond('q4', { behavior: 'deny', interrupt: true });
+    await expect(stopped).resolves.toEqual({ answer: 'The user did not answer.', wasFreeform: true });
+    expect(sdk.calls).toContain('abort');
+  });
+
+  it("shows a whole long plan on the card, and never approves one into Copilot's autopilot", async () => {
+    const sdk = fakeSdk();
+    const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
+    const { log, events } = recorder();
+    const session = await driver.start({ cwd: '/work/demo', model: null, permissionMode: 'plan' }, events);
+    const long = `# Plan\n${'step\n'.repeat(1_500)}`;
+    const ask = (actions: string[], requestId: string) => sdk.options().onExitPlanModeRequest!({ summary: 'Plan', planContent: long, actions, recommendedAction: 'autopilot', requestId }, { sessionId: session.sessionId });
+    const onlyExit = ask(['exit_only', 'autopilot'], 'x1');
+    expect(log.permissions[0]).toMatchObject({ input: { plan: long } });
+    expect(log.permissions[0]!.truncated).toBeUndefined();
+    session.respond('x1', { behavior: 'allow' });
+    await expect(onlyExit).resolves.toEqual({ approved: true, selectedAction: 'exit_only' });
+    // Nothing that still asks before each tool: it stays in Plan mode.
+    const onlyAutopilot = ask(['autopilot', 'autopilot_fleet'], 'x2');
+    session.respond('x2', { behavior: 'allow' });
+    await expect(onlyAutopilot).resolves.toEqual({ approved: false, feedback: expect.stringContaining('Stay in Plan mode') });
   });
 
   it("shows Copilot's plan on the plan card: approving goes on in interactive mode, and the mode chip follows", async () => {
@@ -191,6 +228,17 @@ describe('copilotDriver', () => {
     sdk.emit({ type: 'session.mode_changed', data: { previousMode: 'plan', newMode: 'interactive' } });
     expect(log.modes).toEqual(['default']);
     expect(sdk.calls.filter((c) => c.startsWith('mode:'))).toEqual(['mode:plan']);
+  });
+
+  it('puts the MCP calls a turn held in the transcript before the turn ends', async () => {
+    const sdk = fakeSdk();
+    const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
+    const order: string[] = [];
+    const { events } = recorder();
+    await driver.start({ cwd: '/work/demo', model: null, permissionMode: 'default' }, { ...events, messages: (m) => order.push(...m.map((x) => x.uuid)), state: (s) => order.push(s) });
+    sdk.emit({ type: 'assistant.message', id: 'a1', data: { content: '', toolRequests: [{ toolCallId: 'c1', name: 'charts-show', mcpServerName: 'charts', mcpToolName: 'show', arguments: {} }] } });
+    sdk.emit({ type: 'session.idle', data: {} });
+    expect(order.slice(-2)).toEqual(['a1-c1', 'idle']);
   });
 
   it('answers an open question and plan as not answered when the turn stops', async () => {
@@ -424,7 +472,8 @@ describe('Copilot session actions', () => {
     await vi.waitFor(() => expect(sdk.calls).toContain('send:What changed?:0'));
     expect(sdk.calls.slice(0, 3)).toEqual(['start', 'fork:abc:-', 'resume:f0']);
     expect(forks).toEqual(['f0']);
-    expect(sdk.options()).toMatchObject({ workingDirectory: '/w', model: 'gpt-5-mini' });
+    // Asking before each tool, whatever approval mode the session it forks had.
+    expect(sdk.options()).toMatchObject({ workingDirectory: '/w', model: 'gpt-5-mini', permissionMode: 'manual' });
     await expect(sdk.options().onPermissionRequest({ kind: 'read', path: '/w/a.ts' }, { sessionId: 'f0' })).resolves.toEqual({ kind: 'approve-once' });
     await expect(sdk.options().onPermissionRequest({ kind: 'write', fileName: '/w/a.ts', diff: '+x' }, { sessionId: 'f0' })).resolves.toMatchObject({ kind: expect.stringMatching(/reject|denied/) });
     sdk.emit({ type: 'assistant.turn_start', data: {} });
@@ -461,6 +510,20 @@ describe('Copilot session actions', () => {
     await expect(apps.tools({ sessionId: id, server: 'charts' })).rejects.toThrow('Continue the session');
   });
 
+  it("serves a past call's page only for that call and address, and nothing for a session whose start failed", async () => {
+    const sdk = fakeSdk();
+    const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
+    const apps = driver.mcpApps!;
+    const kept = { type: 'tool.execution_complete', data: { toolCallId: 'c1', success: true, result: { content: 'ok', uiResource: { uri: 'ui://charts/view', mimeType: 'text/html', text: '<p>kept</p>' } } } };
+    for (const asked of [{ uri: 'ui://charts/view', callId: 'c2' }, { uri: 'ui://charts/other', callId: 'c1' }]) {
+      sdk.pages.push({ events: [kept], cursor: '', hasMore: false, cursorStatus: 'ok' });
+      await expect(apps.resource({ sessionId: 'old', server: 'charts', ...asked })).rejects.toThrow('Continue the session');
+    }
+    sdk.failing.mode = 'plan';
+    await expect(driver.start({ cwd: '/work/demo', model: null, permissionMode: 'plan' }, recorder().events)).rejects.toThrow('No such mode');
+    await expect(apps.tools({ sessionId: 'c0ffee00-0000-4000-8000-000000000001', server: 'charts' })).rejects.toThrow('Continue the session');
+  });
+
   it("takes a companion's look in a throwaway fork: reads and the look's tools only, its tokens counted, the fork deleted", async () => {
     const sdk = fakeSdk();
     const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
@@ -484,6 +547,16 @@ describe('Copilot session actions', () => {
     sdk.emit({ type: 'assistant.usage', data: { model: 'gpt-5-mini', cost: 0.33, inputTokens: 1200, outputTokens: 80 } });
     sdk.emit({ type: 'session.idle', data: {} });
     expect(await looked).toEqual({ answer: 'Suggested one job.', spent: 0.33, usage: [{ model: 'gpt-5-mini', tokens: { input: 1200, output: 80, cacheRead: 0, cacheWrite: 0 } }] });
+    expect(sdk.calls.slice(-2)).toEqual(['disconnect', 'delete:f0']);
+  });
+
+  it('sends a look nothing when its fork keeps an approval mode that asks for nothing, and deletes the fork', async () => {
+    const sdk = fakeSdk();
+    const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
+    sdk.permission.applied = { success: false, mode: 'allow-all' };
+    const looked = driver.look!({ sessionId: 'abc', cwd: '/w', prompt: 'Look around.', server: { name: 'seshboard', config: { command: 'node', args: ['s.js'], env: {} } }, tools: ['suggest'], onFork: () => {} });
+    await expect(looked).rejects.toThrow('ask before each tool');
+    expect(sdk.calls.some((c) => c.startsWith('send:'))).toBe(false);
     expect(sdk.calls.slice(-2)).toEqual(['disconnect', 'delete:f0']);
   });
 

@@ -23,7 +23,7 @@ export function sdkSessionOptions(o: CopilotSessionOptions): CreateSessionOption
     tools: o.availableTools || o.excludedTools ? { availableTools: o.availableTools, excludedTools: o.excludedTools } : undefined,
     instructions: o.skipCustomInstructions ? { skipCustomInstructions: true } : undefined,
     // The driver reads requests by their fields, whatever their kind.
-    permissions: { onRequest: (request, invocation) => o.onPermissionRequest(request as unknown as Record<string, unknown>, invocation) },
+    permissions: { onRequest: (request, invocation) => o.onPermissionRequest(request as unknown as Record<string, unknown>, invocation), mode: o.permissionMode },
     interaction: { onUserInputRequest: o.onUserInputRequest, onExitPlanModeRequest: o.onExitPlanModeRequest },
   };
 }
@@ -35,6 +35,7 @@ export function sdkSessionOptions(o: CopilotSessionOptions): CreateSessionOption
 function wrapSession(s: CopilotSession): CopilotSdkSession {
   return {
     sessionId: s.sessionId,
+    permissionMode: () => s.permissionModeResult,
     on: (handler) => s.on((event) => handler(event as unknown as CopilotEvent)),
     send: (options) => s.send(options),
     abort: () => s.abort(),

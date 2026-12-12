@@ -20,6 +20,8 @@ import { copilotModel, fusionModels, isTierModel, modelOfChange, withFusion, typ
 /** The subset of the Copilot SDK's `CopilotSession` the driver uses (tests fake it). */
 export interface CopilotSdkSession {
   readonly sessionId: string;
+  /** The approval mode the runtime applied for `permissionMode` (undefined: it didn't say). */
+  permissionMode?(): { success: boolean; mode: string } | undefined;
   on(handler: (event: CopilotEvent) => void): () => void;
   send(options: { prompt: string; attachments?: Array<{ type: 'blob'; data: string; mimeType: string; displayName?: string } | CopilotFileAttachment>; mode?: 'enqueue' | 'immediate' }): Promise<string>;
   abort(): Promise<void>;
@@ -84,6 +86,8 @@ export interface CopilotSessionOptions {
   skipCustomInstructions?: boolean;
   /** MCP Apps: servers draw pages (`ui://`) for their tool calls, which the transcript shows. */
   enableApps?: boolean;
+  /** Copilot's own approval mode from the start. Without it a resume keeps the mode it had, allow-all included. */
+  permissionMode?: 'manual';
   onPermissionRequest(request: Record<string, unknown>, invocation: { sessionId: string }): Promise<PermissionAnswer>;
   /** Copilot's `ask_user` tool asks you something (the tool is off without it). */
   onUserInputRequest?(request: CopilotQuestion & { requestId?: string }, invocation: { sessionId: string }): Promise<{ answer: string; wasFreeform: boolean }>;
@@ -305,6 +309,8 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
         streaming: true,
         clientName: SESHBOARD_CLIENT,
         ...(params.servers ? { mcpServers: params.servers } : {}),
+        // A fork keeps its source's approval mode: in allow-all, no request would reach `allows`.
+        permissionMode: 'manual',
         onPermissionRequest: async (request) => {
           const asked = toPermissionRequest('fork', request);
           const input = asked.input && typeof asked.input === 'object' && !Array.isArray(asked.input) ? (asked.input as Record<string, unknown>) : {};
@@ -312,6 +318,7 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
         },
       });
       try {
+        if (fork.permissionMode?.()?.mode !== 'manual') throw new Error("Copilot didn't let this fork ask before each tool");
         const finished = new Promise<void>((resolve) => {
           let turns = 0;
           off = fork.on((event) => {
@@ -609,9 +616,10 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
         enableApps: true,
       };
       const session = config.resume ? await sdk.resumeSession(config.resume, sessionOptions) : await sdk.createSession(sessionOptions);
-      running.set(session.sessionId, session);
       // Copilot starts interactive: another mode is set before the first message.
       if (agentModeOf(mode) !== 'interactive') await session.rpc.mode.set({ mode: agentModeOf(mode) });
+      // Only once it started: a start that failed leaves nothing for MCP Apps to call.
+      running.set(session.sessionId, session);
       const live = new CopilotLive(events);
       /** Reads the session's tasks again: the background ones show in the pill and the panel. */
       const refreshTasks = () => {
@@ -761,7 +769,7 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
         async close() {
           dropAll();
           off();
-          running.delete(session.sessionId);
+          if (running.get(session.sessionId) === session) running.delete(session.sessionId);
           await session.disconnect();
         },
       };
