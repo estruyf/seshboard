@@ -10,7 +10,7 @@ import { mentionAttachments, type CopilotFileAttachment } from './copilotAttachm
 import { ASK_TIMEOUT_MS, isReadOnlyTool, NO_TOOLS_REASON, READ_ONLY_REASON, sumByModel, type AskText, type AskUsage } from '../../host/sideQuestions.ts';
 import type { CopilotEvent } from './copilotEvents.ts';
 import { CopilotLive } from './copilotLive.ts';
-import { LOOK_REASON } from '../../companions/lookGuard.ts';
+import { LOOK_REASON, workAllows, WORK_REASON } from '../../companions/lookGuard.ts';
 import { sdkCopilotClient } from './copilotSdk.ts';
 import { commandList, commandOutcome, parseCommand, type CopilotCommand } from './copilotCommands.ts';
 import { copilotCapabilities, type CopilotMcpServer, type CopilotSkill } from './copilotCapabilities.ts';
@@ -472,10 +472,15 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
       return answered;
     },
 
-    // A companion's look (#424): the same throwaway fork, with the look's server for the fork alone and its tools allowed.
-    // Its tokens go to Usage under the companion's chat, as Claude Code's look's do.
-    look: ({ sessionId, cwd, prompt, server, tools, onFork }) =>
-      forkTurn({
+    // A companion's look and its runs of its own (#424: the brief, an event's Do it, a duty): the same throwaway fork,
+    // with the server for the fork alone. Copilot names its requests as Claude Code's tools (`Bash`, `WebFetch`,
+    // `mcp__<server>__<tool>`), so `workAllows` decides as it does for Claude Code: reading, and only the tools the run
+    // may use (`sourceTools`). Its tokens go to Usage under the companion's chat, as Claude Code's look's do.
+    look: ({ sessionId, cwd, prompt, server, tools, onFork }) => {
+      const allowed = workAllows(tools);
+      // A run of its own always has its own tools (report_action, brief_card); the older look has neither.
+      const reason = tools.includes('report_action') || tools.includes('brief_card') ? WORK_REASON : LOOK_REASON;
+      return forkTurn({
         sessionId,
         cwd,
         model: null,
@@ -484,10 +489,11 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
         onFork,
         timeoutMs: LOOK_TIMEOUT_MS,
         tooLate: 'The look took too long.',
-        reason: LOOK_REASON,
+        reason,
         servers: { [server.name]: { type: 'local', ...server.config, tools: ['*'] } },
-        allows: (request, card) => isReadOnlyTool(card.name, card.input) || (request.kind === 'mcp' && request.serverName === server.name && typeof request.toolName === 'string' && tools.includes(request.toolName)),
-      }),
+        allows: (request, card) => allowed(card.name, card.input) || (request.kind === 'mcp' && request.serverName === server.name && typeof request.toolName === 'string' && tools.includes(request.toolName)),
+      });
+    },
 
     async answerOnce({ model, system, prompt, timeoutMs, onStart }) {
       // Named here, so it is kept out of the sidebar before Copilot writes anything of it.

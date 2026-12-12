@@ -1,3 +1,4 @@
+import { sourceTools } from '@seshboard/protocol';
 import { describe, expect, it } from 'vitest';
 import { existsSync, readdirSync } from 'node:fs';
 import type { BackgroundTask, PermissionRequest, StreamDelta } from '@seshboard/protocol';
@@ -632,6 +633,50 @@ describe('Copilot session actions', () => {
     sdk.emit({ type: 'session.idle', data: {} });
     expect(await looked).toEqual({ answer: 'Suggested one job.', spent: 0.33, usage: [{ model: 'gpt-5-mini', tokens: { input: 1200, output: 80, cacheRead: 0, cacheWrite: 0 } }] });
     expect(sdk.calls.slice(-2)).toEqual(['disconnect', 'delete:f0']);
+  });
+
+  it("runs a companion's brief in the same fork with only the run's own tools: its sources at their levels", async () => {
+    const sdk = fakeSdk();
+    const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
+    // The brief's tools under Check in, as `sourceTools` gives them: Gmail at Read, GitHub at Read, web search.
+    const tools = sourceTools(
+      [
+        { id: 'g', kind: 'mcp', ref: 'gmail', on: true, level: 'act', notes: '' },
+        { id: 'h', kind: 'builtin', ref: 'github', on: true, level: 'read', notes: '' },
+        { id: 'w', kind: 'builtin', ref: 'web', on: true, level: 'read', notes: '' },
+      ],
+      'read',
+      (s) => (s.ref === 'gmail' ? [{ name: 'search_threads', description: null, group: 'read' }, { name: 'send_message', description: null, group: 'act' }] : []),
+    )
+      // As the engine's brief under Check in: it can't act, so no report_action.
+      .filter((t) => t !== 'report_action')
+      .concat('suggest', 'project_state');
+    const looked = driver.look!({ sessionId: 'abc', cwd: '/w', prompt: 'Brief (from Seshboard, not from the user): Nova, write the brief.', server: { name: 'seshboard', config: { command: 'node', args: ['s.js'], env: {} } }, tools, onFork: () => {} });
+    await vi.waitFor(() => expect(sdk.calls.some((c) => c.startsWith('send:Brief'))).toBe(true));
+    const ask = (request: Record<string, unknown>) => sdk.options().onPermissionRequest(request, { sessionId: 'f0' });
+    for (const request of [
+      { kind: 'mcp', serverName: 'seshboard', toolName: 'brief_card', args: {} },
+      { kind: 'mcp', serverName: 'seshboard', toolName: 'duty_result', args: {} },
+      { kind: 'mcp', serverName: 'gmail', toolName: 'search_threads', args: {} },
+      { kind: 'shell', fullCommandText: 'gh pr list --json number' },
+      { kind: 'url', url: 'https://example.com' },
+    ]) {
+      await expect(ask(request)).resolves.toEqual({ kind: 'approve-once' });
+    }
+    // What its sources don't give at Read, and what a brief under Check in can't do, is declined with the run's reason.
+    for (const request of [
+      { kind: 'mcp', serverName: 'gmail', toolName: 'send_message', args: {} },
+      { kind: 'mcp', serverName: 'seshboard', toolName: 'start_session', args: {} },
+      { kind: 'mcp', serverName: 'seshboard', toolName: 'report_action', args: {} },
+      { kind: 'shell', fullCommandText: 'gh pr merge 3' },
+      { kind: 'write', fileName: '/w/a.ts', diff: '+x' },
+    ]) {
+      await expect(ask(request)).resolves.toEqual({ kind: 'reject', feedback: expect.stringContaining('This run can only read') });
+    }
+    sdk.emit({ type: 'assistant.message', id: 'a1', data: { content: 'Morning. One thing needs you.' } });
+    sdk.emit({ type: 'session.idle', data: {} });
+    expect((await looked).answer).toBe('Morning. One thing needs you.');
+    expect(sdk.calls.at(-1)).toBe('delete:f0');
   });
 
   it('sends a look nothing when its fork keeps an approval mode that asks for nothing, and deletes the fork', async () => {
