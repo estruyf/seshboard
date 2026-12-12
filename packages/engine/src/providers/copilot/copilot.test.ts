@@ -84,6 +84,18 @@ describe('copilotMessages', () => {
     expect(messages[3]!.blocks).toEqual([{ type: 'text', text: 'It already exists.' }]);
   });
 
+  it("shows ask_user as the answered question and exit_plan_mode as the plan, as Claude Code's are", () => {
+    // As Copilot CLI 1.0.125 writes them.
+    const messages = copilotMessages([
+      { type: 'assistant.message', id: 'a1', data: { content: '', toolRequests: [{ toolCallId: 'q', name: 'ask_user', arguments: { question: 'Hello or Hi?', choices: ['Hello', 'Hi'] } }] } },
+      { type: 'tool.execution_complete', id: 'r1', data: { toolCallId: 'q', success: true, result: { content: 'User selected: Hello' } } },
+      { type: 'assistant.message', id: 'a2', data: { content: '', toolRequests: [{ toolCallId: 'p', name: 'exit_plan_mode', arguments: { summary: '- Add a greeting parameter' } }] } },
+    ]).map((m) => normaliseMessage(m));
+    expect(messages[0]!.blocks).toEqual([{ type: 'tool_use', id: 'q', name: 'AskUserQuestion', input: { questions: [{ question: 'Hello or Hi?', header: '', multiSelect: false, options: [{ label: 'Hello', description: '' }, { label: 'Hi', description: '' }] }] }, truncated: false }]);
+    expect(messages[1]!.blocks).toEqual([expect.objectContaining({ type: 'tool_result', toolUseId: 'q', text: 'User has answered your questions: "Hello or Hi?"="Hello".' })]);
+    expect(messages[2]!.blocks).toEqual([{ type: 'tool_use', id: 'p', name: 'ExitPlanMode', input: { plan: '- Add a greeting parameter' }, truncated: false }]);
+  });
+
   it('shows the reply of an autopilot turn, which Copilot writes in task_complete', () => {
     const messages = copilotMessages([
       { type: 'assistant.message', id: 'a1', data: { content: '', toolRequests: [{ toolCallId: 'done', name: 'task_complete', arguments: { summary: 'Yes, it is `sdk-ts`.' } }] } },
