@@ -189,10 +189,11 @@ export class ProviderHosts {
     host.session = session;
     host.info = { ...host.info, sessionId: session.sessionId };
     this.hosts.set(session.sessionId, host);
-    for (const handle of host.early.splice(0)) handle();
     this.deps.settings?.set(session.sessionId, { model: params.model, effort, permissionMode });
     this.deps.onCreated(session.sessionId, params.cwd);
     this.deps.onInfo(host.info);
+    // Once the session is known: a card for it never comes before it.
+    for (const handle of host.early.splice(0)) handle();
     // A new worktree's setup actions (installing its dependencies) run before the first message, as for Claude Code.
     await params.beforeFirstMessage?.(session.sessionId).catch((error: Error) => this.deps.log('warn', `Worktree setup for ${session.sessionId}: ${error.message}`));
     await this.deliver(host, params.prompt, params.attachments);
@@ -591,7 +592,6 @@ export class ProviderHosts {
     host.appendSystem = this.deps.appendSystemFor?.(sessionId) ?? null;
     try {
       host.session = await adapter.driver.start({ cwd, model, effort, permissionMode, resume: sessionId, readOnly: host.readOnly, ...(await this.ownServers(host)), ...this.appended(host), ...this.memoryFor(adapter) }, this.eventsFor(host));
-      for (const handle of host.early.splice(0)) handle();
     } catch (error) {
       this.hosts.delete(sessionId);
       this.update(host, { state: 'closed' });
@@ -601,6 +601,9 @@ export class ProviderHosts {
     const kept = this.deps.upNext?.list(sessionId) ?? [];
     host.queue = [...kept];
     this.update(host, { state: 'idle', queue: host.queue.map(summarise), queueHold: kept.length ? 'saved' : null });
+    // After idle, so a card raised while it started keeps the session at needs-you; outside the start's try, so a
+    // failing handler doesn't close a session that runs.
+    for (const handle of host.early.splice(0)) handle();
     this.deps.onContinued?.(sessionId);
     return host;
   }

@@ -374,6 +374,19 @@ describe('ProviderHosts session actions', () => {
     expect(plans).toEqual(['# Plan']);
   });
 
+  it('keeps a session at needs-you for a card raised while it resumed', async () => {
+    const { hosts, driver, last } = setup();
+    const start = driver.start;
+    driver.start = async (config, e) => {
+      const session = await start(config, e);
+      e.permission({ requestId: 'x1', toolName: 'ExitPlanMode', input: { plan: '# Plan' }, toolUseId: null, title: null, description: null, decisionReason: null, blockedPath: null, alwaysLabel: null, agentId: null, createdAt: 0 });
+      return session;
+    };
+    await hosts.rewind(ID, 'u1', true);
+    expect(hosts.list().permissions).toEqual([expect.objectContaining({ requestId: 'x1', sessionId: ID })]);
+    expect(last().state).toBe('needs-you');
+  });
+
   it('follows a mode the agent changed itself, and keeps it for the next resume', async () => {
     const { hosts, events, last, settings } = setup();
     await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'Plan it', attachments: [], model: null, permissionMode: 'plan' });
