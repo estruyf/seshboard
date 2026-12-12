@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Effort, PermissionMode, PermissionRequest, SessionHostInfo } from '@seshboard/protocol';
+import type { Effort, PermissionDecision, PermissionMode, PermissionRequest, SessionHostInfo } from '@seshboard/protocol';
 import type { TurnOutcome } from '../host/sessionHost.ts';
 import type { StoredUpNext } from '../host/upNextStore.ts';
 import type { DriverEvents, DriverSession, ProviderAdapter, ProviderDriver } from './provider.ts';
@@ -10,6 +10,7 @@ const ID = 'c0ffee00-0000-4000-8000-000000000002';
 /** A provider whose driver records what it is asked, and lets the test end turns. */
 function setup(stored: StoredUpNext[] = [], extra: Partial<ProviderHostsDeps> = {}) {
   const calls: string[] = [];
+  const decisions: Array<[string, PermissionDecision]> = [];
   let events: DriverEvents | undefined;
   const session: DriverSession = {
     sessionId: ID,
@@ -28,7 +29,7 @@ function setup(stored: StoredUpNext[] = [], extra: Partial<ProviderHostsDeps> = 
     rename: async (title) => void calls.push(`rename:${title}`),
     rewind: async (id, dryRun) => (calls.push(`rewind:${id}:${dryRun}`), { canRewind: true, error: null, files: [], insertions: 0, deletions: 0 }),
     stopTask: async (id) => void calls.push(`stop:${id}`),
-    respond: (id, decision) => void calls.push(`respond:${id}:${decision.behavior}`),
+    respond: (id, decision) => (decisions.push([id, decision]), void calls.push(`respond:${id}:${decision.behavior}`)),
     close: async () => void calls.push('close'),
   };
   const driver: ProviderDriver = {
@@ -67,7 +68,7 @@ function setup(stored: StoredUpNext[] = [], extra: Partial<ProviderHostsDeps> = 
   });
   const last = () => infos.at(-1)!;
   const turn = { start: () => events!.state('running'), end: () => events!.state('idle') };
-  return { hosts, driver, calls, saved, settings, last, turn, turns, events: () => events!, elsewhere: (on: boolean) => (busyElsewhere = on) };
+  return { hosts, driver, calls, decisions, saved, settings, last, turn, turns, events: () => events!, elsewhere: (on: boolean) => (busyElsewhere = on) };
 }
 
 const send = (hosts: ProviderHosts, text: string, mode?: 'queue' | 'steer' | 'now') => hosts.send({ sessionId: ID, text, attachments: [], ...(mode ? { mode } : {}) });
@@ -323,6 +324,33 @@ describe('ProviderHosts session actions', () => {
     // Nobody was asked.
     expect(last().state).not.toBe('needs-you');
     expect(hosts.list().permissions).toEqual([]);
+  });
+
+  it("lets a pipeline answer a step's cards, and tells a plan step's agent the next step builds its approved plan", async () => {
+    const plans: string[] = [];
+    const { hosts, decisions, events } = setup([], {
+      autoAnswer: (request) => (request.toolName === 'AskUserQuestion' ? { behavior: 'deny', message: 'Decide yourself.' } : null),
+      planApproved: (_id, plan) => (plans.push(plan), 'The next step builds it.'),
+    });
+    await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'Plan it', attachments: [], model: null, permissionMode: 'plan' });
+    const card = (requestId: string, toolName: string, input: PermissionRequest['input']) =>
+      events().permission({ requestId, toolName, input, toolUseId: null, title: null, description: null, decisionReason: null, blockedPath: null, alwaysLabel: null, agentId: null, createdAt: 0 });
+    card('q1', 'AskUserQuestion', { questions: [] });
+    expect(decisions).toEqual([['q1', { behavior: 'deny', message: 'Decide yourself.' }]]);
+    expect(hosts.list().permissions).toEqual([]);
+    card('x1', 'ExitPlanMode', { plan: '# Plan' });
+    expect(hosts.list().permissions).toEqual([expect.objectContaining({ requestId: 'x1' })]);
+    hosts.respond('x1', { behavior: 'allow' });
+    expect(decisions.at(-1)).toEqual(['x1', { behavior: 'deny', message: 'The next step builds it.', interrupt: false }]);
+    expect(plans).toEqual(['# Plan']);
+  });
+
+  it('follows a mode the agent changed itself, and keeps it for the next resume', async () => {
+    const { hosts, events, last, settings } = setup();
+    await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'Plan it', attachments: [], model: null, permissionMode: 'plan' });
+    events().mode!('default');
+    expect(last().permissionMode).toBe('default');
+    expect(settings.get(ID)?.permissionMode).toBe('default');
   });
 
   it('writes linked sessions\' briefs into what it sends, as for Claude Code, but not into a slash command', async () => {

@@ -79,6 +79,10 @@ export interface ProviderHostsDeps {
   ephemeral?: { add(sessionId: string): void };
   /** A session is a pipeline's read-only step: when it resumes, only tools that read run. */
   readOnly?(sessionId: string): boolean;
+  /** A pipeline's plan step had its plan approved: what its agent gets instead (the next step builds it), as Claude Code's. */
+  planApproved?(sessionId: string, plan: string): string | null;
+  /** A pipeline answers a step's card for you (its plan, a question in a run without you), as Claude Code's; null to ask. */
+  autoAnswer?(request: PermissionRequest): PermissionDecision | null;
   /** What each session last ran with (its mode, model and effort), so a resume picks up where it left off. */
   settings?: {
     get(sessionId: string): { model?: string | null; effort?: Effort | null; permissionMode?: PermissionMode | null } | null | undefined;
@@ -503,8 +507,17 @@ export class ProviderHosts {
       return true;
     }
     if (!host?.session) return false;
-    host.session.respond(requestId, decision);
+    const request = host.permissions.get(requestId);
+    host.session.respond(requestId, request ? this.planDecision(request, decision) : decision);
     return true;
+  }
+
+  /** A pipeline's plan step keeps an approved plan and isn't built here: its agent is told so, as Claude Code's is. */
+  private planDecision(request: PermissionRequest, decision: PermissionDecision): PermissionDecision {
+    if (decision.behavior !== 'allow' || request.toolName !== 'ExitPlanMode') return decision;
+    const input = (decision.updatedInput ?? request.input) as Record<string, unknown> | null | undefined;
+    const instead = this.deps.planApproved?.(request.sessionId, typeof input?.plan === 'string' ? input.plan : '') ?? null;
+    return instead ? { behavior: 'deny', message: instead, interrupt: false } : decision;
   }
 
   /** Takes a message out of Up next (to edit it in the box). */
@@ -731,6 +744,12 @@ export class ProviderHosts {
           return;
         }
         const full = { ...request, sessionId: id() };
+        // Answered for you, the way a click is: an approved plan goes through `planApproved` too.
+        const auto = this.deps.autoAnswer?.(full) ?? null;
+        if (auto && host.session) {
+          host.session.respond(request.requestId, this.planDecision(full, auto));
+          return;
+        }
         host.permissions.set(request.requestId, full);
         this.requests.set(request.requestId, id());
         this.update(host, { state: 'needs-you' });
