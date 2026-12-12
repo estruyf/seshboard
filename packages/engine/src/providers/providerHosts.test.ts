@@ -345,6 +345,19 @@ describe('ProviderHosts session actions', () => {
     expect(plans).toEqual(['# Plan']);
   });
 
+  it("approves a pipeline plan step's plan for you, without a card, and keeps it for the next step", async () => {
+    const plans: string[] = [];
+    const { hosts, decisions, events } = setup([], {
+      autoAnswer: (request) => (request.toolName === 'ExitPlanMode' ? { behavior: 'allow' } : null),
+      planApproved: (_id, plan) => (plans.push(plan), 'The next step builds it.'),
+    });
+    await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'Plan it', attachments: [], model: null, permissionMode: 'plan' });
+    events().permission({ requestId: 'x1', toolName: 'ExitPlanMode', input: { plan: '# Plan' }, toolUseId: null, title: null, description: null, decisionReason: null, blockedPath: null, alwaysLabel: null, agentId: null, createdAt: 0 });
+    expect(hosts.list().permissions).toEqual([]);
+    expect(decisions).toEqual([['x1', { behavior: 'deny', message: 'The next step builds it.', interrupt: false }]]);
+    expect(plans).toEqual(['# Plan']);
+  });
+
   it('follows a mode the agent changed itself, and keeps it for the next resume', async () => {
     const { hosts, events, last, settings } = setup();
     await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'Plan it', attachments: [], model: null, permissionMode: 'plan' });

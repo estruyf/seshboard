@@ -260,6 +260,8 @@ describe('copilotDriver', () => {
     const { log, events } = recorder();
     const session = await driver.start({ cwd: '/work/demo', model: null, resume: 'abc', permissionMode: 'default' }, events);
     expect(sdk.calls).toContain('resume:abc');
+    // Not the approval mode it had in a terminal (allow-all): Seshboard's mode answers.
+    expect(sdk.options().permissionMode).toBe('manual');
     const answer = sdk.options().onPermissionRequest({ requestId: 'p2', kind: 'write', fileName: '/work/demo/a.ts', diff: '+x' }, { sessionId: 'abc' });
     await session.interrupt();
     await expect(answer).resolves.toEqual({ kind: 'user-not-available' });

@@ -318,7 +318,7 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
         },
       });
       try {
-        if (fork.permissionMode?.()?.mode !== 'manual') throw new Error("Copilot didn't let this fork ask before each tool");
+        if (fork.permissionMode?.()?.mode !== 'manual') throw new Error("Copilot didn't let this fork ask before each tool. If Copilot CLI is out of date, run copilot update.");
         const finished = new Promise<void>((resolve) => {
           let turns = 0;
           off = fork.on((event) => {
@@ -598,6 +598,8 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
         ...(config.model && config.effort && !isTierModel(config.model) ? { reasoningEffort: config.effort } : {}),
         streaming: true,
         clientName: SESHBOARD_CLIENT,
+        // Seshboard's modes answer each request (Auto included): a resume never keeps an allow-all set in a terminal.
+        permissionMode: 'manual',
         ...(config.mcpServers ? { mcpServers: Object.fromEntries(Object.entries(config.mcpServers).map(([name, server]) => [name, { type: 'local' as const, ...server, tools: ['*'] }])) } : {}),
         // For Rewind. On a resume it starts only when the session still has a baseline: earlier turns can't be restored.
         enableFileChangeTracking: true,

@@ -125,6 +125,8 @@ describe('copilotMessages', () => {
     // Idle isn't on disk: the stop ends the call, before the next prompt.
     const read = copilotMessages([asked('a1', 'c1'), started('c1'), { type: 'abort', data: { reason: 'user_initiated' } }, { type: 'user.message', id: 'u2', data: { content: 'Next' } }, { type: 'assistant.message', id: 'a2', data: { content: 'Done.' } }]);
     expect(read.map((m) => m.uuid)).toEqual(['a1-c1', 'u2', 'a2']);
+    // A resume ends what the session before it left running, too.
+    expect(copilotMessages([asked('a1', 'c1'), started('c1'), { type: 'session.resume', data: {} }, { type: 'user.message', id: 'u2', data: { content: 'Next' } }]).map((m) => m.uuid)).toEqual(['a1-c1', 'u2']);
     // Still running when read: once it ends, the call with its page is a message the transcript doesn't have yet.
     expect(copilotMessages([asked('a1', 'c1'), started('c1')]).map((m) => m.uuid)).toEqual(['a1-c1-open']);
   });
