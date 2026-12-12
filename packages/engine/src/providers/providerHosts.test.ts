@@ -358,6 +358,22 @@ describe('ProviderHosts session actions', () => {
     expect(plans).toEqual(['# Plan']);
   });
 
+  it('answers a request the provider raised while it started, once it has the session', async () => {
+    const plans: string[] = [];
+    const { hosts, driver, decisions } = setup([], { autoAnswer: () => ({ behavior: 'allow' }), planApproved: (_id, plan) => (plans.push(plan), 'The next step builds it.') });
+    const start = driver.start;
+    driver.start = async (config, e) => {
+      const session = await start(config, e);
+      // A resume's pending plan, raised before start returns.
+      e.permission({ requestId: 'x1', toolName: 'ExitPlanMode', input: { plan: '# Plan' }, toolUseId: null, title: null, description: null, decisionReason: null, blockedPath: null, alwaysLabel: null, agentId: null, createdAt: 0 });
+      expect(decisions).toEqual([]);
+      return session;
+    };
+    await send(hosts, 'go on');
+    expect(decisions).toEqual([['x1', { behavior: 'deny', message: 'The next step builds it.', interrupt: false }]]);
+    expect(plans).toEqual(['# Plan']);
+  });
+
   it('follows a mode the agent changed itself, and keeps it for the next resume', async () => {
     const { hosts, events, last, settings } = setup();
     await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'Plan it', attachments: [], model: null, permissionMode: 'plan' });

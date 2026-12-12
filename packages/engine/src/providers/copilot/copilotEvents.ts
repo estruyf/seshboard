@@ -1,5 +1,6 @@
 import { claudeServerName } from '@seshboard/protocol';
 import type { RawSessionMessage } from '../../claude/transcript.ts';
+import { SKIPPED_ANSWERS } from './copilotPermissions.ts';
 
 /**
  * One line of Copilot CLI's `events.jsonl`. The records have the shape of the Copilot SDK's `SessionEvent`; only the
@@ -113,8 +114,11 @@ function resultText(data: Record<string, unknown>): string {
  * so the transcript shows the question with what you picked.
  */
 export function questionResult(question: string, text: string): string {
-  return `User has answered your questions: "${question}"="${text.replace(/^User [^:\n]*:\s*/, '').trim()}".`;
+  return `User has answered your questions: "${question}"="${answerOf(text)}".`;
 }
+
+/** What was answered, without Copilot's "User selected:" in front. */
+const answerOf = (text: string) => text.replace(/^User [^:\n]*:\s*/, '').trim();
 
 /**
  * Turns Copilot events into the messages Seshboard reads from Claude Code's transcripts, one event at a time: the same
@@ -208,8 +212,10 @@ export class CopilotConverter {
         this.held.delete(id);
         if (call?.page) call.block.app = { server: call.server, resourceUri: call.page, callId: id, result: callToolResult(data) };
         const question = this.questions.get(id);
-        const text = question !== undefined && data.success !== false ? questionResult(question, resultText(data)) : resultText(data);
-        const content = [{ type: 'tool_result', tool_use_id: id, is_error: data.success === false, content: text }];
+        // Skipped (or stopped) shows as Claude Code's does: not answered, with why.
+        const skipped = question !== undefined && SKIPPED_ANSWERS.has(answerOf(resultText(data)));
+        const text = skipped ? answerOf(resultText(data)) : question !== undefined && data.success !== false ? questionResult(question, resultText(data)) : resultText(data);
+        const content = [{ type: 'tool_result', tool_use_id: id, is_error: data.success === false || skipped, content: text }];
         return [...(call ? [call.message] : []), { ...base, type: 'user', message: { role: 'user', content } }];
       }
       default:
@@ -219,11 +225,11 @@ export class CopilotConverter {
 
   /**
    * The MCP calls still held, as they are (the end of what was read, or a turn that ended without them). At the end of
-   * a read, a call with a page may still run: it gets an id of its own, so the call with its page, once it ends, isn't
-   * taken for one the transcript already has. The next read has only that one.
+   * a read, a call with a page still runs: it is left out, and shows once it ends, with its page (shown now, the call
+   * with its page would be taken for one the transcript has, or show twice).
    */
   flush(endOfRead = false): RawSessionMessage[] {
-    const calls = [...this.held.values()].map((call) => (endOfRead && call.page ? { ...call.message, uuid: `${call.message.uuid}-open` } : call.message));
+    const calls = [...this.held.values()].filter((call) => !(endOfRead && call.page)).map((call) => call.message);
     this.held.clear();
     return calls;
   }

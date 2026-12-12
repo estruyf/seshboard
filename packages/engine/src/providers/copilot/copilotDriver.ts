@@ -34,6 +34,8 @@ export interface CopilotSdkSession {
       enable(params: { serverName: string }): Promise<unknown>;
       disable(params: { serverName: string }): Promise<unknown>;
       restartServer(params: { serverName: string }): Promise<unknown>;
+      /** A server's tools, each with its `_meta.ui.visibility` (whether an app may call it). */
+      listTools?(params: { serverName: string }): Promise<{ tools: unknown[] }>;
       /** MCP Apps: a server's page (`ui://`), the tools its page may call, and a call from the page. */
       apps?: {
         readResource(params: { serverName: string; uri: string }): Promise<{ contents: unknown[] }>;
@@ -232,7 +234,9 @@ export function copilotAskUsage(data: Record<string, unknown>): AskUsage | null 
 }
 
 /** An MCP App's page as Copilot kept it with its call's result (`uiResource`), for a session not running here. */
-export function keptPage(events: readonly CopilotEvent[] | null, callId: string, uri: string): Record<string, unknown> | null {
+export function keptPage(events: readonly CopilotEvent[] | null, callId: string, uri: string, server: string): Record<string, unknown> | null {
+  const asked = events?.flatMap((e) => (e.type === 'assistant.message' && Array.isArray(e.data?.toolRequests) ? (e.data.toolRequests as unknown[]) : [])).find((r) => (r as { toolCallId?: unknown } | null)?.toolCallId === callId);
+  if ((asked as { mcpServerName?: unknown } | undefined)?.mcpServerName !== server) return null;
   const done = events?.find((e) => e.type === 'tool.execution_complete' && e.data?.toolCallId === callId);
   const page = (done?.data?.result as { uiResource?: unknown } | undefined)?.uiResource;
   return page && typeof page === 'object' && (page as { uri?: unknown }).uri === uri ? (page as Record<string, unknown>) : null;
@@ -439,12 +443,14 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
         const apps = running.get(sessionId)?.rpc.mcp.apps;
         if (apps) return (await apps.readResource({ serverName: server, uri })).contents;
         // Not running here: the page as Copilot kept it with the call's result.
-        const page = callId ? keptPage(await connect().then(() => readEvents(sessionId)).catch(() => null), callId, uri) : null;
+        const page = callId ? keptPage(await connect().then(() => readEvents(sessionId)).catch(() => null), callId, uri, server) : null;
         if (!page) throw new RpcError('NOT_RUNNING', 'Continue the session to use this.');
         return [page];
       },
       async tools({ sessionId, server }) {
-        const { tools } = await appsOf(sessionId).listTools({ serverName: server, originServerName: server });
+        // Every tool with its visibility, so a model-only one is refused as that (the apps list leaves them out).
+        const mcp = running.get(sessionId)?.rpc.mcp;
+        const { tools } = mcp?.listTools ? await mcp.listTools({ serverName: server }) : await appsOf(sessionId).listTools({ serverName: server, originServerName: server });
         return Object.fromEntries(tools.flatMap((tool) => (tool && typeof tool === 'object' && typeof (tool as { name?: unknown }).name === 'string' ? [[(tool as { name: string }).name, tool]] : [])));
       },
       callTool: ({ sessionId, server, tool, arguments: args }) =>
@@ -708,8 +714,15 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
           return session.send({ prompt: text, ...(all.length ? { attachments: all } : {}), ...(steer ? { mode: 'immediate' as const } : {}) });
         },
         async setMode(next: PermissionMode) {
-          if (agentModeOf(next) !== agentModeOf(mode)) await session.rpc.mode.set({ mode: agentModeOf(next) });
+          // The new mode first: Copilot's `mode_changed` can come before its answer, and must not show the old one.
+          const before = mode;
           mode = next;
+          try {
+            if (agentModeOf(next) !== agentModeOf(before)) await session.rpc.mode.set({ mode: agentModeOf(next) });
+          } catch (error) {
+            mode = before;
+            throw error;
+          }
           // A request asked before the change waits on its card; the new mode answers the ones it approves.
           for (const [requestId, { request, resolve }] of pending) {
             if (!approves(request)) continue;

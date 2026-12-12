@@ -34,6 +34,8 @@ function fakeSdk(auth: { isAuthenticated: boolean; statusMessage?: string; login
         set: async ({ mode }) => {
           if (failing.mode === mode) throw ((failing.mode = undefined), new Error('No such mode'));
           calls.push(`mode:${mode}`);
+          // Copilot says the mode changed before it answers.
+          handler?.({ type: 'session.mode_changed', data: { newMode: mode } });
         },
       },
       commands: {
@@ -45,6 +47,7 @@ function fakeSdk(auth: { isAuthenticated: boolean; statusMessage?: string; login
         enable: async ({ serverName }) => void calls.push(`mcp:enable:${serverName}`),
         disable: async ({ serverName }) => void calls.push(`mcp:disable:${serverName}`),
         restartServer: async ({ serverName }) => void calls.push(`mcp:restart:${serverName}`),
+        listTools: async ({ serverName }) => (calls.push(`mcp:tools:${serverName}`), { tools: [{ name: 'refresh', annotations: { readOnlyHint: true } }, { name: 'internal', _meta: { ui: { visibility: ['model'] } } }, { title: 'no name' }] }),
         apps: {
           readResource: async ({ serverName, uri }) => (calls.push(`app:read:${serverName}:${uri}`), { contents: [{ uri, mimeType: 'text/html;profile=mcp-app', text: '<p>live</p>' }] }),
           listTools: async ({ serverName, originServerName }) => (calls.push(`app:tools:${serverName}:${originServerName}`), { tools: [{ name: 'refresh', annotations: { readOnlyHint: true } }, { title: 'no name' }] }),
@@ -228,6 +231,21 @@ describe('copilotDriver', () => {
     sdk.emit({ type: 'session.mode_changed', data: { previousMode: 'plan', newMode: 'interactive' } });
     expect(log.modes).toEqual(['default']);
     expect(sdk.calls.filter((c) => c.startsWith('mode:'))).toEqual(['mode:plan']);
+  });
+
+  it('never shows the old mode while Copilot changes to the new one', async () => {
+    const sdk = fakeSdk();
+    const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
+    const { log, events } = recorder();
+    const session = await driver.start({ cwd: '/work/demo', model: null, permissionMode: 'plan' }, events);
+    await session.setMode('acceptEdits');
+    await session.setMode('auto');
+    expect(log.modes).toEqual([]);
+    // Refused: it stays in the mode it had.
+    sdk.failing.mode = 'plan';
+    await expect(session.setMode('plan')).rejects.toThrow('No such mode');
+    sdk.emit({ type: 'session.mode_changed', data: { newMode: 'autopilot' } });
+    expect(log.modes).toEqual([]);
   });
 
   it('puts the MCP calls a turn held in the transcript before the turn ends', async () => {
@@ -497,17 +515,17 @@ describe('Copilot session actions', () => {
     await expect(apps.resource({ sessionId: 'old', server: 'charts', uri: 'ui://charts/view', callId: null })).rejects.toThrow('Continue the session');
     await expect(apps.tools({ sessionId: 'old', server: 'charts' })).rejects.toThrow('Continue the session');
     // A past call's page, as Copilot kept it with the result.
-    sdk.pages.push({ events: [{ type: 'tool.execution_complete', data: { toolCallId: 'c1', success: true, result: { content: 'ok', uiResource: { uri: 'ui://charts/view', mimeType: 'text/html', text: '<p>kept</p>' } } } }], cursor: '', hasMore: false, cursorStatus: 'ok' });
+    sdk.pages.push({ events: [{ type: 'assistant.message', id: 'a1', data: { content: '', toolRequests: [{ toolCallId: 'c1', name: 'charts-show', mcpServerName: 'charts', mcpToolName: 'show' }] } }, { type: 'tool.execution_complete', data: { toolCallId: 'c1', success: true, result: { content: 'ok', uiResource: { uri: 'ui://charts/view', mimeType: 'text/html', text: '<p>kept</p>' } } } }], cursor: '', hasMore: false, cursorStatus: 'ok' });
     await expect(apps.resource({ sessionId: 'old', server: 'charts', uri: 'ui://charts/view', callId: 'c1' })).resolves.toEqual([{ uri: 'ui://charts/view', mimeType: 'text/html', text: '<p>kept</p>' }]);
 
     const session = await driver.start({ cwd: '/work/demo', model: null, permissionMode: 'default' }, recorder().events);
     expect(sdk.options().enableApps).toBe(true);
     const id = session.sessionId;
     await expect(apps.resource({ sessionId: id, server: 'charts', uri: 'ui://charts/view', callId: 'c1' })).resolves.toEqual([{ uri: 'ui://charts/view', mimeType: 'text/html;profile=mcp-app', text: '<p>live</p>' }]);
-    // Tools by name; one without a name is left out.
-    await expect(apps.tools({ sessionId: id, server: 'charts' })).resolves.toEqual({ refresh: { name: 'refresh', annotations: { readOnlyHint: true } } });
+    // Every tool by name, with what an app may call; one without a name is left out.
+    await expect(apps.tools({ sessionId: id, server: 'charts' })).resolves.toEqual({ refresh: { name: 'refresh', annotations: { readOnlyHint: true } }, internal: { name: 'internal', _meta: { ui: { visibility: ['model'] } } } });
     await expect(apps.callTool({ sessionId: id, server: 'charts', tool: 'refresh', arguments: { range: 7 } })).resolves.toEqual({ content: [{ type: 'text', text: 'ok' }] });
-    expect(sdk.calls.filter((c) => c.startsWith('app:'))).toEqual(['app:read:charts:ui://charts/view', 'app:tools:charts:charts', 'app:call:charts:refresh:{"range":7}:charts']);
+    expect(sdk.calls.filter((c) => c.startsWith('app:') || c.startsWith('mcp:tools'))).toEqual(['app:read:charts:ui://charts/view', 'mcp:tools:charts', 'app:call:charts:refresh:{"range":7}:charts']);
     await session.close();
     await expect(apps.tools({ sessionId: id, server: 'charts' })).rejects.toThrow('Continue the session');
   });
@@ -516,10 +534,11 @@ describe('Copilot session actions', () => {
     const sdk = fakeSdk();
     const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
     const apps = driver.mcpApps!;
+    const request = { type: 'assistant.message', id: 'a1', data: { content: '', toolRequests: [{ toolCallId: 'c1', name: 'charts-show', mcpServerName: 'charts', mcpToolName: 'show' }] } };
     const kept = { type: 'tool.execution_complete', data: { toolCallId: 'c1', success: true, result: { content: 'ok', uiResource: { uri: 'ui://charts/view', mimeType: 'text/html', text: '<p>kept</p>' } } } };
-    for (const asked of [{ uri: 'ui://charts/view', callId: 'c2' }, { uri: 'ui://charts/other', callId: 'c1' }]) {
-      sdk.pages.push({ events: [kept], cursor: '', hasMore: false, cursorStatus: 'ok' });
-      await expect(apps.resource({ sessionId: 'old', server: 'charts', ...asked })).rejects.toThrow('Continue the session');
+    for (const asked of [{ server: 'charts', uri: 'ui://charts/view', callId: 'c2' }, { server: 'charts', uri: 'ui://charts/other', callId: 'c1' }, { server: 'maps', uri: 'ui://charts/view', callId: 'c1' }]) {
+      sdk.pages.push({ events: [request, kept], cursor: '', hasMore: false, cursorStatus: 'ok' });
+      await expect(apps.resource({ sessionId: 'old', ...asked })).rejects.toThrow('Continue the session');
     }
     sdk.failing.mode = 'plan';
     await expect(driver.start({ cwd: '/work/demo', model: null, permissionMode: 'plan' }, recorder().events)).rejects.toThrow('No such mode');

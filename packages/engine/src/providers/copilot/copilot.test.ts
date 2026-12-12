@@ -119,7 +119,7 @@ describe('copilotMessages', () => {
     expect(copilotMessages([asked]).map((m) => normaliseMessage(m).blocks[0])).toEqual([expect.objectContaining({ type: 'tool_use', id: 'x' })]);
   });
 
-  it('shows a call cut off by a stop where it was made, and gives a page call still running at the end of a read an id of its own', () => {
+  it('shows a call cut off by a stop where it was made, and a page call still running at the end of a read once it ends', () => {
     const asked = (id: string, call: string) => ({ type: 'assistant.message', id, data: { content: '', toolRequests: [{ toolCallId: call, name: 'charts-show', mcpServerName: 'charts', mcpToolName: 'show', arguments: {} }] } });
     const started = (call: string) => ({ type: 'tool.execution_start', data: { toolCallId: call, toolName: 'charts-show', toolDescription: { _meta: { ui: { resourceUri: 'ui://charts/view' } } } } });
     // Idle isn't on disk: the stop ends the call, before the next prompt.
@@ -127,8 +127,17 @@ describe('copilotMessages', () => {
     expect(read.map((m) => m.uuid)).toEqual(['a1-c1', 'u2', 'a2']);
     // A resume ends what the session before it left running, too.
     expect(copilotMessages([asked('a1', 'c1'), started('c1'), { type: 'session.resume', data: {} }, { type: 'user.message', id: 'u2', data: { content: 'Next' } }]).map((m) => m.uuid)).toEqual(['a1-c1', 'u2']);
-    // Still running when read: once it ends, the call with its page is a message the transcript doesn't have yet.
-    expect(copilotMessages([asked('a1', 'c1'), started('c1')]).map((m) => m.uuid)).toEqual(['a1-c1-open']);
+    // Still running when read: left out, so the call with its page, once it ends, isn't taken for one already shown.
+    expect(copilotMessages([asked('a1', 'c1'), started('c1')])).toEqual([]);
+  });
+
+  it('shows a skipped question as not answered, as Claude Code does', () => {
+    const asked = { type: 'assistant.message', id: 'a1', data: { content: '', toolRequests: [{ toolCallId: 'q', name: 'ask_user', arguments: { question: 'Which one?', choices: ['A', 'B'] } }] } };
+    const result = (text: string) => ({ type: 'tool.execution_complete', id: 'r1', data: { toolCallId: 'q', success: true, result: { content: text } } });
+    for (const text of ['User responded: The user declined this action.', 'User responded: The user did not answer.']) {
+      const [, answer] = copilotMessages([asked, result(text)]).map((m) => normaliseMessage(m));
+      expect(answer!.blocks).toEqual([expect.objectContaining({ type: 'tool_result', toolUseId: 'q', isError: true, text: text.replace('User responded: ', '') })]);
+    }
   });
 
   it('shows the reply of an autopilot turn, which Copilot writes in task_complete', () => {
