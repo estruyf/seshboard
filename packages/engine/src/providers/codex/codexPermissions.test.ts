@@ -143,6 +143,9 @@ describe('codexAnswer', () => {
     const answers = { 'Which database?': 'SQLite', 'What should the service be called?': 'health-api' };
     expect(codexAnswer(QUESTION, { behavior: 'allow', updatedInput: { answers } })).toEqual({ answers: { db: { answers: ['SQLite'] }, name: { answers: ['health-api'] } } });
     expect(codexAnswer(QUESTION, { behavior: 'deny' })).toEqual({ answers: {} });
+    // A pipeline's "decide yourself" is each question's answer; a stop answers nothing.
+    expect(codexAnswer(QUESTION, { behavior: 'deny', message: 'Decide yourself.', interrupt: false })).toEqual({ answers: { db: { answers: ['Decide yourself.'] }, name: { answers: ['Decide yourself.'] } } });
+    expect(codexAnswer(QUESTION, { behavior: 'deny', message: 'Stopped.', interrupt: true })).toEqual({ answers: {} });
     expect(codexAnswer({ id: 1, method: 'item/tool/call', params: {} }, { behavior: 'allow' })).toBeNull();
   });
 });

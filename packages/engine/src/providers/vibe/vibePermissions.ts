@@ -111,15 +111,17 @@ export function vibeAnswer(callback: Loose, decision: PermissionDecision): Callb
       return { type: 'approval', decision: { type: decision.always && offers(detail, 'approve_for_session') ? 'approve_for_session' : 'approve' } };
     }
     case 'user_input': {
-      if (decision.behavior === 'deny') return { type: 'user_input', result: { answers: [], cancelled: true } };
+      // A decline with words (a pipeline's "decide yourself") goes to Vibe as the answer to each question.
+      const told = decision.behavior === 'deny' && !decision.interrupt ? decision.message?.trim() : undefined;
+      if (decision.behavior === 'deny' && !told) return { type: 'user_input', result: { answers: [], cancelled: true } };
       // The card answers by question text: what you picked or typed, marked `isOther` when it is none of the options.
-      const given = obj(decision.updatedInput?.answers);
+      const given: Record<string, unknown> = decision.behavior === 'allow' ? obj(decision.updatedInput?.answers) : {};
       const answers = arr(obj(detail.request).questions)
         .map(obj)
         .filter((q) => str(q.question))
         .flatMap((q) => {
           const question = str(q.question)!;
-          const answer = str(given[question])?.trim();
+          const answer = told ?? str(given[question])?.trim();
           if (!answer) return [];
           const isOther = !arr(q.options).some((o) => obj(o).label === answer);
           return [{ question, answer, ...(isOther ? { isOther: true } : {}) }];

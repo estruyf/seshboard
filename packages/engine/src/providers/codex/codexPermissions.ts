@@ -143,15 +143,17 @@ export function codexAnswer(request: ServerRequest, decision: PermissionDecision
       return { decision: decision.always ? 'acceptForSession' : 'accept' };
     }
     case QUESTION: {
-      if (decision.behavior === 'deny') return { answers: {} };
+      // A decline with words (a pipeline's "decide yourself") goes to Codex as the answer to each question.
+      const told = decision.behavior === 'deny' && !decision.interrupt ? decision.message?.trim() : undefined;
+      if (decision.behavior === 'deny' && !told) return { answers: {} };
       // The card answers by question text, its picks and what you typed joined with `, `.
-      const given = obj(decision.updatedInput?.answers);
+      const given = decision.behavior === 'allow' ? obj(decision.updatedInput?.answers) : {};
       const answers: Record<string, { answers: string[] }> = {};
       for (const q of arr(params.questions).map(obj)) {
         const id = str(q.id);
         const question = str(q.question);
         if (!id || !question) continue;
-        const answer = str(given[question])?.trim();
+        const answer = told ?? str(given[question])?.trim();
         answers[id] = { answers: answer ? [answer] : [] };
       }
       return { answers };
