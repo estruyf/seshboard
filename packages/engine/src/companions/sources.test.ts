@@ -18,7 +18,7 @@ const BACKLOG = '---\nname: productive-backlog\ndescription: The backlog. Builds
 describe('skills', () => {
   it('reads a SKILL.md: name, description, key file and field', () => {
     const skill = readSkillFile(API, 'x', '/home/me');
-    expect(skill).toMatchObject({ name: 'productive-api', description: 'Base skill for Productive.io. Load first.', keyPath: '/home/me/Claude/productive/productive.json', keyField: 'api_token', keychain: null });
+    expect(skill).toMatchObject({ name: 'productive-api', description: 'Base skill for Productive.io. Load first.', keyPath: join('/home/me', 'Claude', 'productive', 'productive.json'), keyField: 'api_token', keychain: null });
     expect(readSkillFile('security find-generic-password -a me -s productive-key -w', 'k', '/h').keychain).toBe('productive-key');
   });
   it('scans a folder of skills, and finds what one builds on', () => {
@@ -64,7 +64,8 @@ describe('writeKey', () => {
     writeFileSync(file, JSON.stringify({ api_token: 'old', org: 7 }));
     writeKey(file, 'api_token', 'secret-key');
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ api_token: 'secret-key', org: 7 });
-    expect(statSync(file).mode & 0o777).toBe(0o600);
+    // Windows has no file modes (the file sits in the user's own folder).
+    if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600);
   });
   it('writes an env line, replacing the old one', () => {
     const file = join(temp(), '.env');
