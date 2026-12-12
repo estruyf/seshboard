@@ -6907,6 +6907,62 @@ async function remoteCompanionRailChecks(win: BrowserWindow, computerId: string)
   return null;
 }
 
+/**
+ * A companion's job on another computer (#424, board 16): a companion here that started one of Smoke Mac's sessions
+ * (the engine's `smokeCompanionJobs`, nothing starts) shows it in its job tray, a click on its card opens its thread,
+ * and the thread shows the session's messages, read on Smoke Mac over the paired channel. A job on a computer that isn't
+ * paired says so in place of its conversation. The companion goes again at the end. Null when it worked.
+ */
+async function remoteJobThreadCheck(win: BrowserWindow, computerId: string): Promise<string | null> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const name = 'Courier';
+  const job = (await js(`document.querySelector(${JSON.stringify(`[data-session-list] [data-remote-row=${JSON.stringify(computerId)}]`)})?.dataset.sessionId ?? ''`)) as string;
+  if (!job.startsWith('remote:')) return `no remote row to give the companion as a job (${job || 'none'})`;
+  const gone = 'remote:smoke-gone-computer:00000000-0000-4000-8000-0000000000aa';
+  engine.send({ type: 'smokeCompanionJobs', name, jobs: [{ sessionId: job, title: 'Smoke job on Smoke Mac' }, { sessionId: gone, title: 'Smoke job on a gone computer' }] });
+  const row = `document.querySelector('[data-companion-row="${name}"]')`;
+  const chat = `document.querySelector('[data-current-session] [data-job-tray]')?.closest('[data-current-session]')`;
+  const card = (id: string) => `${chat}?.querySelector('[data-job-tray-card=${JSON.stringify(id)}]')`;
+  const thread = (id: string) => `${chat}?.querySelector('[data-companion-thread=${JSON.stringify(id)}]')`;
+  // Its card is under the state its session is in: each state in turn until it shows.
+  const openCard = async (id: string): Promise<boolean> => {
+    if (!(await waitInPage(win, `!!${chat}?.querySelector('[data-job-tray-tab]')`, 5_000))) return false;
+    const tabs = (await js(`[...${chat}.querySelectorAll('[data-job-tray-tab]')].map((t) => t.dataset.jobTrayTab)`)) as string[];
+    for (const tab of tabs) {
+      await js(`(() => { const t = ${chat}.querySelector('[data-job-tray-tab="${tab}"]'); if (t.getAttribute('aria-selected') !== 'true' || t.getAttribute('aria-expanded') !== 'true') t.click(); })()`);
+      if (await waitInPage(win, `!!${card(id)}?.querySelector('[data-job-tray-open]')`, 1_000)) {
+        await js(`${card(id)}.querySelector('[data-job-tray-open]').click()`);
+        return waitInPage(win, `!!${thread(id)}`, 3_000);
+      }
+    }
+    return false;
+  };
+  const closeThread = async () => {
+    await js(`${chat}?.querySelector('[data-companion-thread] [data-companion-thread-close], [data-companion-thread] [data-companion-thread-back]')?.click()`);
+    return waitInPage(win, `!${chat}?.querySelector('[data-companion-thread]')`, 3_000);
+  };
+  try {
+    await showSessionsList(win);
+    if (!(await waitInPage(win, `!!${row}`, 8_000))) return `the companion ${name} with a job on Smoke Mac has no row in the sidebar`;
+    await js(`${row}.click()`);
+    if (!(await waitInPage(win, `!!${card(job)} || !!${chat}?.querySelector('[data-job-tray-tab]')`, 8_000))) return `${name}’s chat has no job tray with its job on Smoke Mac`;
+    if (!(await openCard(job))) return `a click on the card of ${name}’s job on Smoke Mac did not open its thread`;
+    const body = `${thread(job)}?.querySelector('[data-companion-thread-body]')`;
+    if (!(await waitInPage(win, `${body}?.dataset.jobThreadSource === 'remote' && ${body}.querySelectorAll('[data-job-thread-item]').length > 0`, 10_000))) {
+      return `the thread of a job on Smoke Mac shows none of its session’s messages (${String(await js(`JSON.stringify({ source: ${body}?.dataset.jobThreadSource ?? null, items: ${body}?.querySelectorAll('[data-job-thread-item]').length ?? 0, text: ${body}?.innerText.replace(/\s+/g, ' ').slice(0, 160) ?? null })`))})`;
+    }
+    if (!(await closeThread())) return 'the thread of the job on Smoke Mac did not close';
+    if (!(await openCard(gone))) return `a click on the card of ${name}’s job on a gone computer did not open its thread`;
+    const blocked = `${thread(gone)}?.querySelector('[data-job-thread-blocked="computer"]')`;
+    if (!(await waitInPage(win, `(${blocked}?.innerText ?? '').includes('isn’t paired')`, 3_000))) return `the thread of a job on a computer that isn’t paired does not say so (${String(await js(`${thread(gone)}?.innerText.replace(/\s+/g, ' ').slice(0, 160) ?? 'no thread'`))})`;
+    if (!(await closeThread())) return 'the thread of the job on a gone computer did not close';
+    return null;
+  } finally {
+    engine.send({ type: 'smokeCompanionJobs', name, remove: true });
+    await waitInPage(win, `!${row}`, 5_000);
+  }
+}
+
 async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   const linkFile = process.env.SESHBOARD_SMOKE_COMPUTER_LINK;
   if (!linkFile) return 'ok: skipped, no second computer (run through npm run smoke)';
@@ -7043,6 +7099,9 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   // 1b. It is in a session's @ list too, after this computer's companions, and picking it names its computer.
   const atList = await remoteCompanionAtListCheck(win);
   if (atList) return atList;
+  // 1c. A companion here with a job on that computer: its thread shows the session's messages from there.
+  const jobThread = await remoteJobThreadCheck(win, computerId);
+  if (jobThread) return jobThread;
 
   // 2. One opens in the session view, with the violet line and "on Smoke Mac".
   await js(`document.querySelector(${JSON.stringify(row)}).click()`);
@@ -7243,7 +7302,7 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   const removed = await waitInPage(win, "!document.querySelector('[data-computer]') && !document.querySelector('[data-remote-row]')", 5_000);
   pressKey(win, 'Escape');
   if (!removed) return 'the other computer and its rows did not go after Remove';
-  return `ok: paired, ${rows} remote rows with their chip, its companion Nova pinned to the rail with its badge, moved, opened and unpinned, and in a session's @ list as @Nova@Smoke-Mac, one opened with the line and "on Smoke Mac", its rail with Changes and Ask, a web link opened in its browser, a file Claude wrote there previewed, its run row opened and a pipeline run there, + on this computer with nothing typed and on Smoke Mac with a saved prompt picked with /, "${label}" started it there, removed again`;
+  return `ok: paired, ${rows} remote rows with their chip, its companion Nova pinned to the rail with its badge, moved, opened and unpinned, and in a session's @ list as @Nova@Smoke-Mac, a companion's job there opened its thread from its tray card with the session's messages read there (and one on a computer that isn't paired said so), one opened with the line and "on Smoke Mac", its rail with Changes and Ask, a web link opened in its browser, a file Claude wrote there previewed, its run row opened and a pipeline run there, + on this computer with nothing typed and on Smoke Mac with a saved prompt picked with /, "${label}" started it there, removed again`;
 }
 
 /**

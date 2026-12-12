@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ChevronDown, Search } from 'lucide-react';
+import { ChevronDown, ChevronRight, Search } from 'lucide-react';
 import { jobMatches, jobStatusWord, laneColor, trayButtons, trayCounts, trayGroups, TRAY_LABEL, type JobFilterState, type TrayCard } from '@seshboard/protocol/remote-client';
 import { phoneHeaderChips, type PhoneJob } from '../lib/companionReplies.ts';
 import { age } from '../lib/groups.ts';
@@ -127,13 +127,17 @@ export function PhoneTraySheet({
   );
 }
 
-/** A job's card in the sheet: its lane stripe, title, state and age, and Open thread. */
+/**
+ * A job's card in the sheet: its lane stripe, title, state and age, and a chevron. A tap anywhere on it opens its
+ * thread: one button covers the card, labelled "Open thread: <title>".
+ */
 function PhoneTrayJobCard({ job, fresh, now, onOpen }: { job: PhoneJob; fresh: boolean; now: number; onOpen: () => void }) {
   const dark = useDark();
   return (
-    <li className="relative flex min-h-14 items-center gap-2 rounded-xl bg-text/6 py-1.5 pr-1.5 pl-3.5" data-job-tray-card={job.id} data-job-tray-card-state={job.state}>
-      <span aria-hidden className="absolute inset-y-0 left-0 w-1 rounded-l-xl" style={{ background: laneColor(job.lane, dark) }} data-lane-stripe />
-      <span className="flex min-w-0 flex-1 flex-col">
+    <li className="relative flex min-h-14 items-center gap-2 rounded-xl bg-text/6 py-1.5 pr-2.5 pl-3.5" data-job-tray-card={job.id} data-job-tray-card-state={job.state}>
+      <button type="button" onClick={onOpen} aria-label={`Open thread: ${job.title}`} className="absolute inset-0 rounded-xl active:bg-selected" data-job-tray-open />
+      <span aria-hidden className="pointer-events-none absolute inset-y-0 left-0 w-1 rounded-l-xl" style={{ background: laneColor(job.lane, dark) }} data-lane-stripe />
+      <span className="pointer-events-none relative flex min-w-0 flex-1 flex-col">
         <span className="flex min-w-0 items-center gap-1.5">
           <span className="min-w-0 truncate text-body font-semibold text-text">{job.title}</span>
           {fresh && (
@@ -146,9 +150,7 @@ function PhoneTrayJobCard({ job, fresh, now, onOpen }: { job: PhoneJob; fresh: b
           {jobStatusWord(job)} · {job.project} · {age(job.at, now)}
         </span>
       </span>
-      <button type="button" onClick={onOpen} aria-label={`Open the thread of ${job.title}`} className="flex min-h-9 shrink-0 items-center rounded-lg bg-accent px-3 text-ui font-semibold text-on-accent active:opacity-80" data-job-tray-action="open">
-        Open thread
-      </button>
+      <ChevronRight aria-hidden className="pointer-events-none relative size-4 shrink-0 text-faint" data-job-tray-chevron />
     </li>
   );
 }

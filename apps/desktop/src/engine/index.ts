@@ -236,6 +236,13 @@ process.parentPort.on('message', (event) => {
     if (typeof sessionId === 'string' && Array.isArray(messages)) engine.smokeLive({ sessionId, messages: messages as Parameters<typeof engine.smokeLive>[0]['messages'] });
     return;
   }
+  // The smoke run's other computers step: a companion with jobs on a paired computer, or that companion removed.
+  if (data?.type === 'smokeCompanionJobs') {
+    const { name, remove, jobs } = data as { name?: unknown; remove?: unknown; jobs?: unknown };
+    const valid = (j: unknown): j is { sessionId: string; title: string } => !!j && typeof (j as { sessionId?: unknown }).sessionId === 'string' && typeof (j as { title?: unknown }).title === 'string';
+    if (typeof name === 'string') void engine.smokeCompanionJobs({ name, remove: remove === true, jobs: Array.isArray(jobs) ? jobs.filter(valid) : [] });
+    return;
+  }
   // The smoke run's pipeline step: a step's turn ends, with the reply its verdict is read from.
   if (data?.type === 'smokePipelineTurn') {
     const { sessionId, outcome, reply } = data as { sessionId?: unknown; outcome?: unknown; reply?: unknown };

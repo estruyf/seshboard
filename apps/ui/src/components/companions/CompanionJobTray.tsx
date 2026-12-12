@@ -16,6 +16,7 @@ import { CHIP_DOT, type ChatJob } from './companionReplyState.ts';
 import { trayFadeMask, trayJobActions, trayQuestionActions, trayScroll, TRAY_ROW, type TrayAction } from './companionTrayCards.ts';
 import { answersOnCard } from './jobAsk.ts';
 import { useAnswerJobAsk, useJobAsk } from './JobQuestionCard.tsx';
+import { TrayCardFrame } from './TrayCardFrame.tsx';
 
 /*
  * The job tray above a companion's message box (#424, board 17): one row of states with counts (a tablist), and the
@@ -308,7 +309,10 @@ function CardButtons({ actions, onAction, busy }: { actions: readonly TrayAction
   );
 }
 
-/** A job's compact card: its lane stripe and project icon, the title, one muted line, and its actions on the right. */
+/**
+ * A job's compact card: its lane stripe and project icon, the title, one muted line, its actions and a chevron on the
+ * right. The whole card opens its thread (`TrayCardFrame`).
+ */
 function TrayJobCard({ job, fresh, overview }: { job: ChatJob; fresh: boolean; overview: CompanionOverviewValue }) {
   const project = useProjects((s) => s.projects.get(job.root));
   const ask = useJobAsk(job.state === 'needs-you' ? job.id : null, job.status === 'needs-you');
@@ -318,7 +322,6 @@ function TrayJobCard({ job, fresh, overview }: { job: ChatJob; fresh: boolean; o
   const actions = trayJobActions(job, ask ? (answersOnCard(ask) ? 'allow' : 'answer') : null);
   const run = async (action: TrayAction) => {
     if (busy) return;
-    if (action.kind === 'open') return overview.open(job.id);
     if (action.kind === 'answer') return overview.openAtQuestion(job.id);
     if (action.kind === 'allow' && ask) {
       setBusy(true);
@@ -327,21 +330,21 @@ function TrayJobCard({ job, fresh, overview }: { job: ChatJob; fresh: boolean; o
     }
     if (action.followUp) overview.review?.followUp(job.id, action.followUp);
   };
+  const actionButtons = actions.length > 0 && <CardButtons actions={actions} onAction={(a) => void run(a)} busy={busy} />;
   return (
-    <li
+    <TrayCardFrame
+      title={job.title}
+      onOpen={() => overview.open(job.id)}
       style={laneVars(job.lane)}
-      data-lane={job.lane}
-      className="relative flex h-14 min-w-0 shrink-0 items-center gap-2 rounded-[10px] bg-bg py-1.5 pr-1.5 pl-3"
-      data-job-tray-card={job.id}
-      data-job-tray-card-state={job.state}
+      className="h-14"
+      stripe={<span aria-hidden className="lane-fill absolute inset-y-0 left-0 w-1 rounded-l-[10px]" data-lane-stripe />}
+      actions={actionButtons}
+      data={{ 'data-lane': job.lane, 'data-job-tray-card': job.id, 'data-job-tray-card-state': job.state }}
     >
-      <span aria-hidden className="lane-fill absolute inset-y-0 left-0 w-1 rounded-l-[10px]" data-lane-stripe />
       <ProjectIcon project={project} root={job.root} size={16} />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="flex min-w-0 items-center gap-1.5">
-          <span className="min-w-0 truncate text-ui font-semibold text-text" data-tooltip={job.title}>
-            {job.title}
-          </span>
+          <span className="min-w-0 truncate text-ui font-semibold text-text">{job.title}</span>
           {fresh && (
             <span className="size-1.5 shrink-0 rounded-full bg-warn" data-job-tray-new>
               <span className="sr-only">New</span>
@@ -352,8 +355,7 @@ function TrayJobCard({ job, fresh, overview }: { job: ChatJob; fresh: boolean; o
           {line}
         </span>
       </span>
-      <CardButtons actions={actions} onAction={(a) => void run(a)} busy={busy} />
-    </li>
+    </TrayCardFrame>
   );
 }
 
