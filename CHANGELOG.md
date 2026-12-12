@@ -6,6 +6,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Added
 
+- **Background looks for companions on GitHub Copilot.** A companion on a Copilot profile can now take its scheduled look. It looks in a copy of its chat that only reads and suggests, and the copy is deleted after. Its tokens show under the companion's chat in Usage.
 - **GitHub Copilot asks you questions and shows you its plan.** When Copilot needs a choice from you, its question shows on the same card as Claude's, with its options and a field to type your own answer. In Plan mode, its finished plan shows on the plan card: approve it, approve and accept edits, or keep planning with feedback. The mode chip leaves Plan mode once you approve.
 - A companion's overview is calmer: each message shows the job it's about in its header, and a job tray above the box lists what needs you, what's working, in review and done, including the companion's open questions.
 - **Up next in a companion's job thread.** What waits for a job's session shows above the thread's message box, as in the session view: what you queued from the thread, the session view or your phone. Edit, remove, reorder or send one now from there. What you queued in the thread says "from this thread", and the job's card says how many are queued, such as "2 queued". A sent message leaves the list and shows in the thread.

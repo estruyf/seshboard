@@ -433,6 +433,32 @@ describe('Copilot session actions', () => {
     expect(sdk.calls.slice(-2)).toEqual(['disconnect', 'delete:f0']);
   });
 
+  it("takes a companion's look in a throwaway fork: reads and the look's tools only, its tokens counted, the fork deleted", async () => {
+    const sdk = fakeSdk();
+    const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
+    const forks: string[] = [];
+    const looked = driver.look!({ sessionId: 'abc', cwd: '/w', prompt: 'Look around.', server: { name: 'seshboard', config: { command: 'node', args: ['s.js'], env: { TOKEN: 't' } } }, tools: ['suggest', 'notify_me'], onFork: (id) => forks.push(id) });
+    await vi.waitFor(() => expect(sdk.calls).toContain('send:Look around.:0'));
+    expect(sdk.calls.slice(0, 3)).toEqual(['start', 'fork:abc:-', 'resume:f0']);
+    expect(forks).toEqual(['f0']);
+    // The look's server is the fork's alone; the session keeps its own model.
+    expect(sdk.options()).toMatchObject({ workingDirectory: '/w', mcpServers: { seshboard: { type: 'local', command: 'node', args: ['s.js'], env: { TOKEN: 't' }, tools: ['*'] } } });
+    expect(sdk.options().model).toBeUndefined();
+    const ask = (request: Record<string, unknown>) => sdk.options().onPermissionRequest(request, { sessionId: 'f0' });
+    await expect(ask({ kind: 'read', path: '/w/a.ts' })).resolves.toEqual({ kind: 'approve-once' });
+    await expect(ask({ kind: 'shell', fullCommandText: 'git status' })).resolves.toEqual({ kind: 'approve-once' });
+    await expect(ask({ kind: 'mcp', serverName: 'seshboard', toolName: 'suggest', args: {} })).resolves.toEqual({ kind: 'approve-once' });
+    // Edits, the companion's tools that start or save, and other servers' tools are declined, saying what a look may do.
+    for (const request of [{ kind: 'write', fileName: '/w/a.ts', diff: '+x' }, { kind: 'mcp', serverName: 'seshboard', toolName: 'start_session', args: {} }, { kind: 'mcp', serverName: 'github', toolName: 'suggest', args: {} }]) {
+      await expect(ask(request)).resolves.toEqual({ kind: 'reject', feedback: expect.stringContaining('A background look can only read') });
+    }
+    sdk.emit({ type: 'assistant.message', id: 'a1', data: { content: 'Suggested one job.' } });
+    sdk.emit({ type: 'assistant.usage', data: { model: 'gpt-5-mini', cost: 0.33, inputTokens: 1200, outputTokens: 80 } });
+    sdk.emit({ type: 'session.idle', data: {} });
+    expect(await looked).toEqual({ answer: 'Suggested one job.', spent: 0.33, usage: [{ model: 'gpt-5-mini', tokens: { input: 1200, output: 80, cacheRead: 0, cacheWrite: 0 } }] });
+    expect(sdk.calls.slice(-2)).toEqual(['disconnect', 'delete:f0']);
+  });
+
   it('answers one question with no tools in an empty folder, refuses any tool, and deletes the session after (Fit with AI)', async () => {
     const sdk = fakeSdk();
     const driver = copilotDriver({ binary, env, createClient: sdk.createClient });

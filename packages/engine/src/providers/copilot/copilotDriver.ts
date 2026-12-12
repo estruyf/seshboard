@@ -6,9 +6,10 @@ import type { Effort, ImageAttachment, ModelOption, PermissionDecision, Permissi
 import type { DriverEvents, DriverSession, DriverSessionConfig, DriverStatus, ProviderDriver } from '../provider.ts';
 import { backgroundTasks, cannotRewind, effortsOf, rewindOutcome, rewindPreview, rewindProblem, type CopilotTask } from './copilotActions.ts';
 import { mentionAttachments, type CopilotFileAttachment } from './copilotAttachments.ts';
-import { ASK_TIMEOUT_MS, isReadOnlyTool, NO_TOOLS_REASON, READ_ONLY_REASON, sumByModel, type AskUsage } from '../../host/sideQuestions.ts';
+import { ASK_TIMEOUT_MS, isReadOnlyTool, NO_TOOLS_REASON, READ_ONLY_REASON, sumByModel, type AskText, type AskUsage } from '../../host/sideQuestions.ts';
 import type { CopilotEvent } from './copilotEvents.ts';
 import { CopilotLive } from './copilotLive.ts';
+import { LOOK_REASON } from '../../companions/lookGuard.ts';
 import { sdkCopilotClient } from './copilotSdk.ts';
 import { commandList, commandOutcome, parseCommand, type CopilotCommand } from './copilotCommands.ts';
 import { copilotCapabilities, type CopilotMcpServer, type CopilotSkill } from './copilotCapabilities.ts';
@@ -201,6 +202,9 @@ const modelOptions = (model: string | null | undefined): Pick<CopilotSessionOpti
   return { model: id, ...(autoTier ? { autoTier } : {}) };
 };
 
+/** How long a companion's look may run, as Claude Code's (`HostManager.lookAround`). */
+const LOOK_TIMEOUT_MS = 10 * 60_000;
+
 /** Every tool Copilot has, by the SDK's patterns: built-in, MCP servers' and custom ones (Fit with AI has none). */
 export const NO_TOOLS = ['builtin:*', 'mcp:*', 'custom:*'];
 
@@ -247,6 +251,86 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
       throw error;
     });
     return client;
+  };
+
+  /**
+   * One turn in a throwaway fork of a session (Ask about this session, a companion's look): the session itself and its
+   * conversation are left alone. `servers` go to the fork alone. `allows` says which requests go through, by Copilot's
+   * request and the card's name for it; the rest is declined with `reason`, without asking anyone. The fork is deleted
+   * after, as Claude Code's never stays on disk.
+   */
+  const forkTurn = async (params: {
+    sessionId: string;
+    cwd: string;
+    model: string | null;
+    prompt: string;
+    onText(text: AskText): void;
+    onFork(forkId: string): void;
+    timeoutMs: number;
+    tooLate: string;
+    reason: string;
+    servers?: CopilotSessionOptions['mcpServers'];
+    allows(request: Record<string, unknown>, card: { name: string; input: Record<string, unknown> }): boolean;
+  }): Promise<{ answer: string | null; error?: string; spent: number; usage: AskUsage[] | null }> => {
+    const sdk = await connect();
+    const sessions = sdk.rpc?.sessions;
+    if (!sessions) throw new Error("This version of Copilot CLI can't fork sessions");
+    const { sessionId: forkId } = await sessions.fork({ sessionId: params.sessionId });
+    params.onFork(forkId);
+    let answer: string | null = null;
+    let error: string | undefined;
+    let spent = 0;
+    const usage: AskUsage[] = [];
+    let off = () => {};
+    try {
+      const fork = await sdk.resumeSession(forkId, {
+        workingDirectory: params.cwd,
+        ...modelOptions(params.model),
+        streaming: true,
+        clientName: SESHBOARD_CLIENT,
+        ...(params.servers ? { mcpServers: params.servers } : {}),
+        onPermissionRequest: async (request) => {
+          const asked = toPermissionRequest('fork', request);
+          const input = asked.input && typeof asked.input === 'object' && !Array.isArray(asked.input) ? (asked.input as Record<string, unknown>) : {};
+          return params.allows(request, { name: asked.toolName, input }) ? { kind: 'approve-once' } : toCopilotDecision({ behavior: 'deny', message: params.reason });
+        },
+      });
+      try {
+        const finished = new Promise<void>((resolve) => {
+          let turns = 0;
+          off = fork.on((event) => {
+            const data = (event.data ?? {}) as Record<string, unknown>;
+            // Its own subagents' steps aren't the answer.
+            if (typeof data.parentToolCallId === 'string') return;
+            if (event.type === 'assistant.turn_start' && turns++ > 0) params.onText({ reset: true });
+            else if (event.type === 'assistant.message_delta' && typeof data.deltaContent === 'string') params.onText({ delta: data.deltaContent });
+            else if (event.type === 'assistant.message' && typeof data.content === 'string' && data.content.trim()) answer = data.content;
+            else if (event.type === 'assistant.usage') {
+              if (typeof data.cost === 'number') spent += data.cost;
+              const used = copilotAskUsage(data);
+              if (used) usage.push(used);
+            } else if (event.type === 'session.error') {
+              error = typeof data.message === 'string' ? data.message : 'GitHub Copilot stopped with an error';
+              resolve();
+            } else if (event.type === 'session.idle') resolve();
+          });
+        });
+        await fork.send({ prompt: params.prompt });
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const late = new Promise<'late'>((resolve) => (timer = setTimeout(() => resolve('late'), params.timeoutMs)));
+        if ((await Promise.race([finished, late])) === 'late') {
+          error = params.tooLate;
+          await fork.abort().catch(() => {});
+        }
+        clearTimeout(timer);
+      } finally {
+        off();
+        await fork.disconnect().catch(() => {});
+      }
+    } finally {
+      await sdk.deleteSession?.(forkId).catch(() => {});
+    }
+    return { answer, ...(error ? { error } : {}), spent, usage: usage.length ? sumByModel(usage) : null };
   };
 
   return {
@@ -317,64 +401,27 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
     },
 
     async ask({ sessionId, cwd, model, prompt, onText, onFork }) {
-      const sdk = await connect();
-      const sessions = sdk.rpc?.sessions;
-      if (!sessions) throw new Error("This version of Copilot CLI can't fork sessions");
-      // A fork of it answers: the session itself, and its conversation, are left alone.
-      const { sessionId: forkId } = await sessions.fork({ sessionId });
-      onFork(forkId);
-      let answer: string | null = null;
-      let error: string | undefined;
-      let spent = 0;
-      let off = () => {};
-      try {
-        const fork = await sdk.resumeSession(forkId, {
-          workingDirectory: cwd,
-          ...modelOptions(model),
-          streaming: true,
-          clientName: SESHBOARD_CLIENT,
-          // Only tools that read, by the rule of Claude Code's Ask; the rest is denied without asking anyone.
-          onPermissionRequest: async (request) => {
-            const asked = toPermissionRequest('ask', request);
-            const input = asked.input && typeof asked.input === 'object' && !Array.isArray(asked.input) ? (asked.input as Record<string, unknown>) : {};
-            return isReadOnlyTool(asked.toolName, input) ? { kind: 'approve-once' } : toCopilotDecision({ behavior: 'deny', message: READ_ONLY_REASON });
-          },
-        });
-        try {
-          const finished = new Promise<void>((resolve) => {
-            let turns = 0;
-            off = fork.on((event) => {
-              const data = (event.data ?? {}) as Record<string, unknown>;
-              // Its own subagents' steps aren't the answer.
-              if (typeof data.parentToolCallId === 'string') return;
-              if (event.type === 'assistant.turn_start' && turns++ > 0) onText({ reset: true });
-              else if (event.type === 'assistant.message_delta' && typeof data.deltaContent === 'string') onText({ delta: data.deltaContent });
-              else if (event.type === 'assistant.message' && typeof data.content === 'string' && data.content.trim()) answer = data.content;
-              else if (event.type === 'assistant.usage' && typeof data.cost === 'number') spent += data.cost;
-              else if (event.type === 'session.error') {
-                error = typeof data.message === 'string' ? data.message : 'GitHub Copilot stopped with an error';
-                resolve();
-              } else if (event.type === 'session.idle') resolve();
-            });
-          });
-          await fork.send({ prompt });
-          let timer: ReturnType<typeof setTimeout> | undefined;
-          const late = new Promise<'late'>((resolve) => (timer = setTimeout(() => resolve('late'), ASK_TIMEOUT_MS)));
-          if ((await Promise.race([finished, late])) === 'late') {
-            error = 'Copilot took too long to answer';
-            await fork.abort().catch(() => {});
-          }
-          clearTimeout(timer);
-        } finally {
-          off();
-          await fork.disconnect().catch(() => {});
-        }
-      } finally {
-        // The fork was only for this question: it goes, as Claude Code's never stays on disk.
-        await sdk.deleteSession?.(forkId).catch(() => {});
-      }
-      return { answer, ...(error ? { error } : {}), spent };
+      // Ask's tokens stay off your usage: the fork is Seshboard's own question.
+      const { usage: _usage, ...answered } = await forkTurn({ sessionId, cwd, model, prompt, onText, onFork, timeoutMs: ASK_TIMEOUT_MS, tooLate: 'Copilot took too long to answer', reason: READ_ONLY_REASON, allows: (_request, card) => isReadOnlyTool(card.name, card.input) });
+      return answered;
     },
+
+    // A companion's look (#424): the same throwaway fork, with the look's server for the fork alone and its tools allowed.
+    // Its tokens go to Usage under the companion's chat, as Claude Code's look's do.
+    look: ({ sessionId, cwd, prompt, server, tools, onFork }) =>
+      forkTurn({
+        sessionId,
+        cwd,
+        model: null,
+        prompt,
+        onText: () => {},
+        onFork,
+        timeoutMs: LOOK_TIMEOUT_MS,
+        tooLate: 'The look took too long.',
+        reason: LOOK_REASON,
+        servers: { [server.name]: { type: 'local', ...server.config, tools: ['*'] } },
+        allows: (request, card) => isReadOnlyTool(card.name, card.input) || (request.kind === 'mcp' && request.serverName === server.name && typeof request.toolName === 'string' && tools.includes(request.toolName)),
+      }),
 
     async answerOnce({ model, system, prompt, timeoutMs, onStart }) {
       // Named here, so it is kept out of the sidebar before Copilot writes anything of it.
