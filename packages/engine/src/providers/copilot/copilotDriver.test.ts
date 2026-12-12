@@ -5,12 +5,13 @@ import { vi } from 'vitest';
 import type { RawSessionMessage } from '../../claude/transcript.ts';
 import type { DriverEvents } from '../provider.ts';
 import { copilotCandidates, npmCopilot, parseCopilotVersion } from './copilotBinary.ts';
-import { copilotDriver, premiumQuota, sdkCopilotClient, SESHBOARD_CLIENT, startProblem, type CopilotSdkClient, type CopilotSdkSession, type CopilotSessionOptions, type CreateCopilotClient } from './copilotDriver.ts';
+import { copilotDriver, premiumQuota, SESHBOARD_CLIENT, startProblem, type CopilotSdkClient, type CopilotSdkSession, type CopilotSessionOptions, type CreateCopilotClient } from './copilotDriver.ts';
 import type { CopilotTask } from './copilotActions.ts';
 import type { CopilotEvent } from './copilotEvents.ts';
 import type { CopilotAutoTier } from './copilotFusion.ts';
 import { commandList, commandOutcome, parseCommand } from './copilotCommands.ts';
 import { toCopilotDecision, toPermissionRequest } from './copilotPermissions.ts';
+import { sdkCopilotClient } from './copilotSdk.ts';
 
 /** A Copilot SDK that plays back events as the real one would, and records what it was asked. */
 function fakeSdk(auth: { isAuthenticated: boolean; statusMessage?: string; login?: string } = { isAuthenticated: true, statusMessage: 'octocat (via gh)', login: 'octocat' }) {
