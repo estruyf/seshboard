@@ -1586,10 +1586,12 @@ async function companionWorkChecks(win: BrowserWindow, deps: CompanionsSmoke, ct
 
     // In its chat: the brief with its card and the duty's line, and the did-on-its-own card with Undo.
     await js(win, `${ctx.row}.click()`);
-    const brief = `${chat}?.querySelector('[data-companion-brief]')`;
-    // The list renders only what is near its view: the brief is looked for at the end, then from the top.
-    const briefOk = `!!${brief}?.querySelector('[data-companion-brief-item="pr"]') && ${brief}?.querySelector('[data-companion-brief-duties]')?.innerText === ${JSON.stringify(`Duties: ${dutyName}, nothing new`)} && !!${brief}?.querySelector('[data-companion-brief-header]')?.innerText.startsWith('Brief · ')`;
-    if (!(await waitInPage(win, `(${scrollExpr(chat, 'end')}, ${briefOk}) || ${atTop(chat, briefOk)}`, 8_000))) return `the brief is not in its chat with its card, header and duty line (${String(await js(win, `${brief}?.innerText.slice(0, 300) ?? 'none'`))})`;
+    // Proactive runs a brief at once when today's time has passed, before the duty exists: the one to check is the
+    // brief from Run it now, with the duty's line, so each brief in the chat is tried.
+    const brief = `[...(${chat}?.querySelectorAll('[data-companion-brief]') ?? [])].find((b) => !!b.querySelector('[data-companion-brief-item="pr"]') && b.querySelector('[data-companion-brief-duties]')?.innerText === ${JSON.stringify(`Duties: ${dutyName}, nothing new`)} && !!b.querySelector('[data-companion-brief-header]')?.innerText.startsWith('Brief · '))`;
+    // The list renders only what is near its view: the brief is looked for at the end (the latest), then from the top.
+    const briefFound = (await waitInPage(win, `(${scrollExpr(chat, 'end')}, !!${brief})`, 5_000)) || (await waitInPage(win, atTop(chat, `!!${brief}`), 3_000));
+    if (!briefFound) return `the brief is not in its chat with its card, header and duty line (${String(await js(win, `[...(${chat}?.querySelectorAll('[data-companion-brief]') ?? [])].map((b) => b.innerText.slice(0, 200)).join(' | ') || 'none'`))})`;
     await js(win, `${brief}?.scrollIntoView({ block: 'center' })`);
     await deps.shotBoth('companion-brief');
     const did = `${chat}?.querySelector('[data-companion-card="did"]')`;

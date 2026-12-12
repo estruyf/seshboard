@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createAppStateStore } from './appState.ts';
 import { isCorruptionError, openCacheDatabase, schemaVersion } from './database.ts';
 import { migrations } from './migrations.ts';
+import { CompanionStore } from '../companions/companionStore.ts';
 
 const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })));
@@ -206,6 +207,39 @@ describe('cache database', () => {
     const cache = openCacheDatabase(path);
     const after = cache.db.prepare('PRAGMA table_info(triggers)').all() as Array<{ name: string; dflt_value: string | null }>;
     expect(after.find((c) => c.name === 'watch_only')?.dflt_value).toBe('0');
+    cache.close();
+  });
+
+  it('upgrades a cache at v106 (1.6.0-beta.35) with companions, keeping them and reading how they work from their looks', () => {
+    const path = join(tempDir(), 'cache.sqlite');
+    const old = new DatabaseSync(path);
+    for (const migration of migrations.slice(0, 106)) old.exec(migration);
+    old.exec('PRAGMA user_version = 106');
+    old.exec(`INSERT INTO companions (id, name, instructions, session_id, look_json, look_since, last_look_at, created_at, look_skip_at, look_skip_reason) VALUES
+      ('every', 'Nova', 'Be brief', 's1', '{"kind":"every","hours":4}', 1, 2, 10, 3, 'usage'),
+      ('daily', 'Ada', '', 's2', '{"kind":"at","rule":{"kind":"weekly","days":[1,2,3,4,5],"time":"09:00"}}', 1, NULL, 20, NULL, NULL),
+      ('off', 'Bo', '', NULL, NULL, NULL, NULL, 30, NULL, NULL)`);
+    old.exec("INSERT INTO companion_looks (companion_id, at, tokens, suggestions) VALUES ('every', 5, 1200, 2)");
+    old.exec("INSERT INTO companion_rules (companion_id, project_root, tool, choice) VALUES ('every', '', 'Bash', 'ask')");
+    old.exec("INSERT INTO companion_suggestions (id, companion_id, text, created_at) VALUES ('sg', 'every', 'Look at #12', 6)");
+    old.close();
+    const cache = openCacheDatabase(path);
+    expect(cache.fallback).toBeNull();
+    expect(schemaVersion(cache.db)).toBe(migrations.length);
+    // The looks from before become briefs with no cards; the rest of what companions stored stays.
+    expect(cache.db.prepare('SELECT companion_id, tokens, suggestions, kind, ref, cards FROM companion_looks').all()).toEqual([{ companion_id: 'every', tokens: 1200, suggestions: 2, kind: 'brief', ref: null, cards: 0 }]);
+    expect(cache.db.prepare('SELECT COUNT(*) AS n FROM companion_rules').get()).toEqual({ n: 1 });
+    expect(cache.db.prepare('SELECT COUNT(*) AS n FROM companion_suggestions').get()).toEqual({ n: 1 });
+    for (const table of ['companion_cards', 'companion_event_fires', 'companion_sources', 'companion_duties']) expect(cache.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()).toEqual({ n: 0 });
+    const store = new CompanionStore(cache.db);
+    const byId = Object.fromEntries(store.list().map((c) => [c.id, c]));
+    expect(Object.keys(byId).sort()).toEqual(['daily', 'every', 'off']);
+    expect(byId.every!.instructions).toBe('Be brief');
+    expect(byId.every!.instructionsAt).toBeNull();
+    expect([byId.every!.work.mode, byId.every!.workStored]).toEqual(['check-in', false]);
+    expect(byId.daily!.work.mode).toBe('check-in');
+    expect(byId.daily!.work.brief).toEqual({ kind: 'weekdays', time: '09:00' });
+    expect(byId.off!.work.mode).toBe('on-demand');
     cache.close();
   });
 
