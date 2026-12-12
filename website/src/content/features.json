@@ -3668,7 +3668,7 @@
     },
     {
       "id": "feature:mcp-apps",
-      "name": "MCP Apps in Codex sessions: a tool's page drawn in the conversation, with its buttons and your theme",
+      "name": "MCP Apps in Codex and GitHub Copilot sessions: a tool's page drawn in the conversation, with its buttons and your theme",
       "page": "sessions/visuals"
     },
     {

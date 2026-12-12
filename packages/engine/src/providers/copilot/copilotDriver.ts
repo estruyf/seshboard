@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { RpcError } from '@seshboard/protocol';
 import type { Effort, ImageAttachment, ModelOption, PermissionDecision, PermissionMode, PermissionRequest, ProviderMode, ProviderQuota, RewindResult } from '@seshboard/protocol';
 import type { DriverEvents, DriverSession, DriverSessionConfig, DriverStatus, ProviderDriver } from '../provider.ts';
 import { backgroundTasks, cannotRewind, effortsOf, rewindOutcome, rewindPreview, rewindProblem, type CopilotTask } from './copilotActions.ts';
@@ -31,6 +32,12 @@ export interface CopilotSdkSession {
       enable(params: { serverName: string }): Promise<unknown>;
       disable(params: { serverName: string }): Promise<unknown>;
       restartServer(params: { serverName: string }): Promise<unknown>;
+      /** MCP Apps: a server's page (`ui://`), the tools its page may call, and a call from the page. */
+      apps?: {
+        readResource(params: { serverName: string; uri: string }): Promise<{ contents: unknown[] }>;
+        listTools(params: { serverName: string; originServerName: string }): Promise<{ tools: unknown[] }>;
+        callTool(params: { serverName: string; toolName: string; arguments?: Record<string, unknown>; originServerName: string }): Promise<unknown>;
+      };
     };
     skills: { list(): Promise<{ skills: CopilotSkill[] }> };
     agent: { list(): Promise<{ agents: Array<{ name: string; description?: string; model?: string }> }> };
@@ -75,6 +82,8 @@ export interface CopilotSessionOptions {
   excludedTools?: string[];
   /** Leaves out the folder's custom instructions (AGENTS.md, `.github/copilot-instructions.md`, CLAUDE.md). */
   skipCustomInstructions?: boolean;
+  /** MCP Apps: servers draw pages (`ui://`) for their tool calls, which the transcript shows. */
+  enableApps?: boolean;
   onPermissionRequest(request: Record<string, unknown>, invocation: { sessionId: string }): Promise<PermissionAnswer>;
   /** Copilot's `ask_user` tool asks you something (the tool is off without it). */
   onUserInputRequest?(request: CopilotQuestion & { requestId?: string }, invocation: { sessionId: string }): Promise<{ answer: string; wasFreeform: boolean }>;
@@ -218,6 +227,13 @@ export function copilotAskUsage(data: Record<string, unknown>): AskUsage | null 
   return { model: typeof data.model === 'string' && data.model ? data.model : 'copilot', tokens };
 }
 
+/** An MCP App's page as Copilot kept it with its call's result (`uiResource`), for a session not running here. */
+export function keptPage(events: readonly CopilotEvent[] | null, callId: string, uri: string): Record<string, unknown> | null {
+  const done = events?.find((e) => e.type === 'tool.execution_complete' && e.data?.toolCallId === callId);
+  const page = (done?.data?.result as { uiResource?: unknown } | undefined)?.uiResource;
+  return page && typeof page === 'object' && (page as { uri?: unknown }).uri === uri ? (page as Record<string, unknown>) : null;
+}
+
 /** Copilot takes names of 1 to 100 characters. */
 const sessionName = (title: string) => title.trim().slice(0, 100);
 
@@ -333,6 +349,31 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
     return { answer, ...(error ? { error } : {}), spent, usage: usage.length ? sumByModel(usage) : null };
   };
 
+  /** A session's events through Copilot's own API, while its runtime runs here (null otherwise: the file is read). */
+const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => {
+    const sessions = started?.rpc?.sessions;
+    if (!sessions) return null;
+    const events: CopilotEvent[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const read = await sessions.readPersistedEvents({ sessionId, max: 1000, ...(cursor ? { cursor } : {}) });
+      // An expired cursor is a read that didn't finish: the file has it whole.
+      if (read.cursorStatus !== 'ok') throw new Error(`Copilot couldn't read session ${sessionId} (${read.cursorStatus})`);
+      events.push(...read.events);
+      if (!read.hasMore) return events;
+      cursor = read.cursor;
+    }
+    throw new Error(`Session ${sessionId} has more events than Seshboard reads through Copilot`);
+  };
+
+  /** The sessions running here, by id: an MCP App talks to its server through its session. */
+  const running = new Map<string, CopilotSdkSession>();
+  const appsOf = (sessionId: string) => {
+    const apps = running.get(sessionId)?.rpc.mcp.apps;
+    if (!apps) throw new RpcError('NOT_RUNNING', 'Continue the session to use this.');
+    return apps;
+  };
+
   return {
     modes: COPILOT_MODES,
     runtimePid: () => started?.cliProcess?.pid ?? null,
@@ -370,21 +411,7 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
       return withFusion(options, fusionModels(listed?.auto?.tiers));
     },
 
-    async readEvents(sessionId) {
-      const sessions = started?.rpc?.sessions;
-      if (!sessions) return null;
-      const events: CopilotEvent[] = [];
-      let cursor: string | undefined;
-      for (let page = 0; page < MAX_PAGES; page++) {
-        const read = await sessions.readPersistedEvents({ sessionId, max: 1000, ...(cursor ? { cursor } : {}) });
-        // An expired cursor is a read that didn't finish: the file has it whole.
-        if (read.cursorStatus !== 'ok') throw new Error(`Copilot couldn't read session ${sessionId} (${read.cursorStatus})`);
-        events.push(...read.events);
-        if (!read.hasMore) return events;
-        cursor = read.cursor;
-      }
-      throw new Error(`Session ${sessionId} has more events than Seshboard reads through Copilot`);
-    },
+    readEvents,
 
     async inUse(sessionIds) {
       const sessions = started?.rpc?.sessions;
@@ -398,6 +425,23 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
       const sessions = (await connect()).rpc?.sessions;
       if (!sessions) throw new Error("This version of Copilot CLI can't fork sessions");
       return (await sessions.fork({ sessionId, ...(toEventId ? { toEventId } : {}) })).sessionId;
+    },
+
+    mcpApps: {
+      async resource({ sessionId, server, uri, callId }) {
+        const apps = running.get(sessionId)?.rpc.mcp.apps;
+        if (apps) return (await apps.readResource({ serverName: server, uri })).contents;
+        // Not running here: the page as Copilot kept it with the call's result.
+        const page = callId ? keptPage(await connect().then(() => readEvents(sessionId)).catch(() => null), callId, uri) : null;
+        if (!page) throw new RpcError('NOT_RUNNING', 'Continue the session to use this.');
+        return [page];
+      },
+      async tools({ sessionId, server }) {
+        const { tools } = await appsOf(sessionId).listTools({ serverName: server, originServerName: server });
+        return Object.fromEntries(tools.flatMap((tool) => (tool && typeof tool === 'object' && typeof (tool as { name?: unknown }).name === 'string' ? [[(tool as { name: string }).name, tool]] : [])));
+      },
+      callTool: ({ sessionId, server, tool, arguments: args }) =>
+        appsOf(sessionId).callTool({ serverName: server, toolName: tool, ...(args && typeof args === 'object' ? { arguments: args as Record<string, unknown> } : {}), originServerName: server }),
     },
 
     async ask({ sessionId, cwd, model, prompt, onText, onFork }) {
@@ -562,8 +606,10 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
               }),
         onUserInputRequest: (request) => ask(request.requestId, (id) => questionRequest(id, request), (decision) => questionAnswer(request, decision)),
         onExitPlanModeRequest: (request) => ask(request.requestId, (id) => planRequest(id, request), (decision) => planAnswer(request, decision)),
+        enableApps: true,
       };
       const session = config.resume ? await sdk.resumeSession(config.resume, sessionOptions) : await sdk.createSession(sessionOptions);
+      running.set(session.sessionId, session);
       // Copilot starts interactive: another mode is set before the first message.
       if (agentModeOf(mode) !== 'interactive') await session.rpc.mode.set({ mode: agentModeOf(mode) });
       const live = new CopilotLive(events);
@@ -715,6 +761,7 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
         async close() {
           dropAll();
           off();
+          running.delete(session.sessionId);
           await session.disconnect();
         },
       };

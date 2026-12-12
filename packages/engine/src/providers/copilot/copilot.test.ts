@@ -12,7 +12,7 @@ import { SessionIndex } from '../../sessions/sessionIndex.ts';
 import { removeDir } from '../../util/removeDir.ts';
 import { ProviderProfiles } from '../providerProfiles.ts';
 import { ProviderSources } from '../providerSources.ts';
-import { claudeTool, copilotMessages, copilotSubagent, userText, type CopilotEvent } from './copilotEvents.ts';
+import { claudeTool, CopilotConverter, copilotMessages, copilotSubagent, userText, type CopilotEvent } from './copilotEvents.ts';
 import { lockPids, liveStatusOf, openSessions } from './copilotInUse.ts';
 import type { CopilotSdkClient } from './copilotDriver.ts';
 import { copilotProvider } from './copilotProvider.ts';
@@ -94,6 +94,29 @@ describe('copilotMessages', () => {
     expect(messages[0]!.blocks).toEqual([{ type: 'tool_use', id: 'q', name: 'AskUserQuestion', input: { questions: [{ question: 'Hello or Hi?', header: '', multiSelect: false, options: [{ label: 'Hello', description: '' }, { label: 'Hi', description: '' }] }] }, truncated: false }]);
     expect(messages[1]!.blocks).toEqual([expect.objectContaining({ type: 'tool_result', toolUseId: 'q', text: 'User has answered your questions: "Hello or Hi?"="Hello".' })]);
     expect(messages[2]!.blocks).toEqual([{ type: 'tool_use', id: 'p', name: 'ExitPlanMode', input: { plan: '- Add a greeting parameter' }, truncated: false }]);
+  });
+
+  it('shows an MCP call once it starts, and one with an MCP App once it ends, with the app and its result', () => {
+    const request = (id: string, tool: string) => ({ toolCallId: id, name: `charts-${tool}`, mcpServerName: 'charts', mcpToolName: tool, arguments: { range: 7 } });
+    const converter = new CopilotConverter();
+    // One message with text and two calls: the text shows at once, the calls wait.
+    expect(converter.push({ type: 'assistant.message', id: 'a1', data: { content: 'Drawing it.', toolRequests: [request('plain', 'list'), request('drawn', 'show')] } }).map((m) => normaliseMessage(m).blocks)).toEqual([[{ type: 'text', text: 'Drawing it.' }]]);
+    const plain = converter.push({ type: 'tool.execution_start', data: { toolCallId: 'plain', toolName: 'charts-list' } }).map((m) => normaliseMessage(m));
+    expect(plain.map((m) => m.blocks)).toEqual([[{ type: 'tool_use', id: 'plain', name: 'mcp__charts__list', input: { range: 7 }, truncated: false }]]);
+    expect(converter.push({ type: 'tool.execution_start', data: { toolCallId: 'drawn', toolName: 'charts-show', toolDescription: { _meta: { ui: { resourceUri: 'ui://charts/view' } } } } })).toEqual([]);
+    const drawn = converter.push({ type: 'tool.execution_complete', id: 'r2', data: { toolCallId: 'drawn', success: true, result: { content: 'Shown.', contents: [{ type: 'text', text: 'Shown.' }], structuredContent: { points: [1, 2] }, mcpResultMeta: { theme: 'dark' } } } }).map((m) => normaliseMessage(m));
+    expect(drawn[0]!.blocks).toEqual([{ type: 'tool_use', id: 'drawn', name: 'mcp__charts__show', input: { range: 7 }, truncated: false, app: { server: 'charts', resourceUri: 'ui://charts/view', callId: 'drawn', result: { content: [{ type: 'text', text: 'Shown.' }], structuredContent: { points: [1, 2] }, _meta: { theme: 'dark' } } } }]);
+    expect(drawn[1]!.blocks).toEqual([expect.objectContaining({ type: 'tool_result', toolUseId: 'drawn', text: 'Shown.' })]);
+    // Their messages keep ids of their own.
+    expect(new Set([plain[0]!.uuid, drawn[0]!.uuid]).size).toBe(2);
+  });
+
+  it('still shows an MCP call that never started, at the end of the turn or of what was read', () => {
+    const asked = { type: 'assistant.message', id: 'a1', data: { content: '', toolRequests: [{ toolCallId: 'x', name: 'charts-show', mcpServerName: 'charts', mcpToolName: 'show', arguments: {} }] } };
+    const converter = new CopilotConverter();
+    converter.push(asked);
+    expect(converter.push({ type: 'session.idle', data: {} }).map((m) => normaliseMessage(m).blocks[0])).toEqual([expect.objectContaining({ type: 'tool_use', id: 'x', name: 'mcp__charts__show' })]);
+    expect(copilotMessages([asked]).map((m) => normaliseMessage(m).blocks[0])).toEqual([expect.objectContaining({ type: 'tool_use', id: 'x' })]);
   });
 
   it('shows the reply of an autopilot turn, which Copilot writes in task_complete', () => {

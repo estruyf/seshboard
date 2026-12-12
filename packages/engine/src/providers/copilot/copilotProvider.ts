@@ -44,7 +44,8 @@ export function copilotProvider({ profileId, copilotHome, userHome, shellEnv = a
     // Looked up each time until found: installing Copilot CLI works without restarting Seshboard.
     binary: binary ?? (async () => findCopilot(await shellEnv(), userHome)),
     // The profile's Copilot home: its login, and the folder read here, so what it writes is what the sidebar reads.
-    env: async () => ({ ...(await shellEnv()), COPILOT_HOME: copilotHome }),
+    // `COPILOT_MCP_APPS`: the runtime's switch for MCP Apps, which a session still turns on itself (`enableApps`).
+    env: async () => ({ ...(await shellEnv()), COPILOT_HOME: copilotHome, COPILOT_MCP_APPS: 'true' }),
     ...(createClient ? { createClient } : {}),
   });
   /** Seshboard's own `copilot`: its locks don't mean the session is open elsewhere. */

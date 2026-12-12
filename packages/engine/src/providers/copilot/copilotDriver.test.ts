@@ -35,6 +35,11 @@ function fakeSdk(auth: { isAuthenticated: boolean; statusMessage?: string; login
         enable: async ({ serverName }) => void calls.push(`mcp:enable:${serverName}`),
         disable: async ({ serverName }) => void calls.push(`mcp:disable:${serverName}`),
         restartServer: async ({ serverName }) => void calls.push(`mcp:restart:${serverName}`),
+        apps: {
+          readResource: async ({ serverName, uri }) => (calls.push(`app:read:${serverName}:${uri}`), { contents: [{ uri, mimeType: 'text/html;profile=mcp-app', text: '<p>live</p>' }] }),
+          listTools: async ({ serverName, originServerName }) => (calls.push(`app:tools:${serverName}:${originServerName}`), { tools: [{ name: 'refresh', annotations: { readOnlyHint: true } }, { title: 'no name' }] }),
+          callTool: async ({ serverName, toolName, arguments: args, originServerName }) => (calls.push(`app:call:${serverName}:${toolName}:${JSON.stringify(args)}:${originServerName}`), { content: [{ type: 'text', text: 'ok' }] }),
+        },
       },
       skills: { list: async () => ({ skills: [{ name: 'deploy', description: 'Ship it', source: 'project' }, { name: 'github-pr-media', source: 'builtin' }] }) },
       agent: { list: async () => ({ agents: [{ name: 'reviewer', description: 'Reviews code' }] }) },
@@ -431,6 +436,29 @@ describe('Copilot session actions', () => {
     expect(texts).toEqual([{ delta: 'Two files.' }]);
     // Let go, and gone: the fork was only for this question.
     expect(sdk.calls.slice(-2)).toEqual(['disconnect', 'delete:f0']);
+  });
+
+  it('turns on MCP Apps and talks to a running session\'s server for its pages; a page of a past call comes from its result', async () => {
+    const sdk = fakeSdk();
+    const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
+    const apps = driver.mcpApps!;
+    // Not running here, and no call to find its page by: it asks to continue the session.
+    await expect(apps.resource({ sessionId: 'old', server: 'charts', uri: 'ui://charts/view', callId: null })).rejects.toThrow('Continue the session');
+    await expect(apps.tools({ sessionId: 'old', server: 'charts' })).rejects.toThrow('Continue the session');
+    // A past call's page, as Copilot kept it with the result.
+    sdk.pages.push({ events: [{ type: 'tool.execution_complete', data: { toolCallId: 'c1', success: true, result: { content: 'ok', uiResource: { uri: 'ui://charts/view', mimeType: 'text/html', text: '<p>kept</p>' } } } }], cursor: '', hasMore: false, cursorStatus: 'ok' });
+    await expect(apps.resource({ sessionId: 'old', server: 'charts', uri: 'ui://charts/view', callId: 'c1' })).resolves.toEqual([{ uri: 'ui://charts/view', mimeType: 'text/html', text: '<p>kept</p>' }]);
+
+    const session = await driver.start({ cwd: '/work/demo', model: null, permissionMode: 'default' }, recorder().events);
+    expect(sdk.options().enableApps).toBe(true);
+    const id = session.sessionId;
+    await expect(apps.resource({ sessionId: id, server: 'charts', uri: 'ui://charts/view', callId: 'c1' })).resolves.toEqual([{ uri: 'ui://charts/view', mimeType: 'text/html;profile=mcp-app', text: '<p>live</p>' }]);
+    // Tools by name; one without a name is left out.
+    await expect(apps.tools({ sessionId: id, server: 'charts' })).resolves.toEqual({ refresh: { name: 'refresh', annotations: { readOnlyHint: true } } });
+    await expect(apps.callTool({ sessionId: id, server: 'charts', tool: 'refresh', arguments: { range: 7 } })).resolves.toEqual({ content: [{ type: 'text', text: 'ok' }] });
+    expect(sdk.calls.filter((c) => c.startsWith('app:'))).toEqual(['app:read:charts:ui://charts/view', 'app:tools:charts:charts', 'app:call:charts:refresh:{"range":7}:charts']);
+    await session.close();
+    await expect(apps.tools({ sessionId: id, server: 'charts' })).rejects.toThrow('Continue the session');
   });
 
   it("takes a companion's look in a throwaway fork: reads and the look's tools only, its tokens counted, the fork deleted", async () => {

@@ -127,6 +127,11 @@ export class CopilotConverter {
   private readonly hidden = new Set<string>();
   /** `ask_user` calls by id, with their question, whose results are reshaped as AskUserQuestion's. */
   private readonly questions = new Map<string, string>();
+  /**
+   * MCP calls not shown yet, by id. Copilot names a call's MCP App (`ui://`) only when it starts: a call shows once it
+   * starts, and one with an app once it ends, with its result, as a message sent stays as it was.
+   */
+  private readonly held = new Map<string, { message: RawSessionMessage; block: Record<string, unknown>; server: string; page: string | null }>();
   private count = 0;
 
   /**
@@ -166,28 +171,71 @@ export class CopilotConverter {
           }
           const tool = claudeTool(name, r.arguments, r);
           if (name === 'ask_user') this.questions.set(id, str(obj(r.arguments).question) ?? '');
-          content.push({ type: 'tool_use', id, name: tool.name, input: tool.input });
+          const block = { type: 'tool_use', id, name: tool.name, input: tool.input };
+          const server = str(r.mcpServerName);
+          if (server) {
+            this.held.set(id, { message: { ...base, uuid: `${uuid}-${id}`, type: 'assistant', message: { role: 'assistant', model: str(data.model) ?? undefined, content: [block] } }, block, server, page: null });
+            continue;
+          }
+          content.push(block);
         }
         return content.length ? [{ ...base, type: 'assistant', message: { role: 'assistant', model: str(data.model) ?? undefined, content } }] : [];
       }
+      case 'tool.execution_start': {
+        const id = str(data.toolCallId) ?? '';
+        const call = this.held.get(id);
+        if (!call) return [];
+        const page = str(obj(obj(obj(data.toolDescription)._meta).ui).resourceUri);
+        if (page?.startsWith('ui://')) {
+          call.page = page;
+          return [];
+        }
+        this.held.delete(id);
+        return [call.message];
+      }
+      case 'session.idle':
+      case 'session.error':
+        // A call that never started or ended (declined, stopped) still shows.
+        return this.flush();
       case 'tool.execution_complete': {
         const id = str(data.toolCallId) ?? '';
         if (this.hidden.has(id)) return [];
+        const call = this.held.get(id);
+        this.held.delete(id);
+        if (call?.page) call.block.app = { server: call.server, resourceUri: call.page, callId: id, result: callToolResult(data) };
         const question = this.questions.get(id);
         const text = question !== undefined && data.success !== false ? questionResult(question, resultText(data)) : resultText(data);
         const content = [{ type: 'tool_result', tool_use_id: id, is_error: data.success === false, content: text }];
-        return [{ ...base, type: 'user', message: { role: 'user', content } }];
+        return [...(call ? [call.message] : []), { ...base, type: 'user', message: { role: 'user', content } }];
       }
       default:
         return [];
     }
   }
+
+  /** The MCP calls still held, as they are (the end of what was read, or a turn that ended without them). */
+  flush(): RawSessionMessage[] {
+    const calls = [...this.held.values()].map((call) => call.message);
+    this.held.clear();
+    return calls;
+  }
+}
+
+/** An MCP call's result as the server returned it (MCP's `CallToolResult`), for its app. */
+function callToolResult(data: Record<string, unknown>): Record<string, unknown> {
+  const result = obj(data.result);
+  return {
+    content: Array.isArray(result.contents) ? result.contents : [{ type: 'text', text: str(result.content) ?? '' }],
+    ...(result.structuredContent !== undefined ? { structuredContent: result.structuredContent } : {}),
+    ...(result.mcpResultMeta !== undefined ? { _meta: result.mcpResultMeta } : {}),
+    ...(data.success === false ? { isError: true } : {}),
+  };
 }
 
 /** A whole session's events as transcript messages (`CopilotConverter`). */
 export function copilotMessages(events: readonly CopilotEvent[]): RawSessionMessage[] {
   const converter = new CopilotConverter();
-  return events.flatMap((event) => converter.push(event));
+  return [...events.flatMap((event) => converter.push(event)), ...converter.flush()];
 }
 
 /**
@@ -198,7 +246,7 @@ export function copilotSubagent(events: readonly CopilotEvent[], toolCallId: str
   const converter = new CopilotConverter(toolCallId);
   const started = events.find((e) => e.type === 'subagent.started' && e.data?.toolCallId === toolCallId)?.data ?? {};
   const agentType = str(started.agentDisplayName) ?? str(started.agentName) ?? str(started.agentType);
-  return { agentType, messages: events.flatMap((event) => converter.push(event)) };
+  return { agentType, messages: [...events.flatMap((event) => converter.push(event)), ...converter.flush()] };
 }
 
 /** Events that mean the session did something, for its last activity (not a resume or a shutdown). */
