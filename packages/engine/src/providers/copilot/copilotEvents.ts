@@ -195,7 +195,11 @@ export class CopilotConverter {
       }
       case 'session.idle':
       case 'session.error':
-        // A call that never started or ended (declined, stopped) still shows.
+      case 'abort':
+      case 'session.shutdown':
+      case 'session.resume':
+        // A call that never started or ended (declined, stopped) still shows, where it was made. Idle isn't written to
+        // disk, so a stop, a shutdown and a resume end them too.
         return this.flush();
       case 'tool.execution_complete': {
         const id = str(data.toolCallId) ?? '';
@@ -213,9 +217,13 @@ export class CopilotConverter {
     }
   }
 
-  /** The MCP calls still held, as they are (the end of what was read, or a turn that ended without them). */
-  flush(): RawSessionMessage[] {
-    const calls = [...this.held.values()].map((call) => call.message);
+  /**
+   * The MCP calls still held, as they are (the end of what was read, or a turn that ended without them). At the end of
+   * a read, a call with a page may still run: it gets an id of its own, so the call with its page, once it ends, isn't
+   * taken for one the transcript already has. The next read has only that one.
+   */
+  flush(endOfRead = false): RawSessionMessage[] {
+    const calls = [...this.held.values()].map((call) => (endOfRead && call.page ? { ...call.message, uuid: `${call.message.uuid}-open` } : call.message));
     this.held.clear();
     return calls;
   }
@@ -235,7 +243,7 @@ function callToolResult(data: Record<string, unknown>): Record<string, unknown> 
 /** A whole session's events as transcript messages (`CopilotConverter`). */
 export function copilotMessages(events: readonly CopilotEvent[]): RawSessionMessage[] {
   const converter = new CopilotConverter();
-  return [...events.flatMap((event) => converter.push(event)), ...converter.flush()];
+  return [...events.flatMap((event) => converter.push(event)), ...converter.flush(true)];
 }
 
 /**
@@ -246,7 +254,7 @@ export function copilotSubagent(events: readonly CopilotEvent[], toolCallId: str
   const converter = new CopilotConverter(toolCallId);
   const started = events.find((e) => e.type === 'subagent.started' && e.data?.toolCallId === toolCallId)?.data ?? {};
   const agentType = str(started.agentDisplayName) ?? str(started.agentName) ?? str(started.agentType);
-  return { agentType, messages: [...events.flatMap((event) => converter.push(event)), ...converter.flush()] };
+  return { agentType, messages: [...events.flatMap((event) => converter.push(event)), ...converter.flush(true)] };
 }
 
 /** Events that mean the session did something, for its last activity (not a resume or a shutdown). */
