@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { lookSkipLine, lookStep, nextLook, type LookSchedule } from './companionLook.ts';
 
 // Local time is the computer's: these run in a real zone with DST, and put back what was there.
@@ -79,7 +79,11 @@ describe('nextLook at a time (Europe/Brussels)', () => {
 });
 
 describe('lookStep', () => {
-  const free = { last: null, since: local(2026, 12, 11, 15, 30), skippedAt: null, held: null, running: false };
+  // Built in each test, not when the file loads: beforeAll sets the zone only after that.
+  let free: { last: null; since: number; skippedAt: number | null; held: string | null; running: boolean };
+  beforeEach(() => {
+    free = { last: null, since: local(2026, 12, 11, 15, 30), skippedAt: null, held: null, running: false };
+  });
 
   it('runs a due look, and does nothing before it is due or while one runs', () => {
     expect(lookStep(at([5]), free, local(2026, 12, 11, 15, 59))).toEqual({ kind: 'none' });
