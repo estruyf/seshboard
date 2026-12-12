@@ -86,6 +86,12 @@ export function claudeTool(name: string, args: unknown, mcp?: { mcpServerName?: 
       return { name: 'TodoWrite', input: { todos: Array.isArray(a.todos) ? a.todos : [] } };
     case 'skill':
       return { name: 'Skill', input: { skill: str(a.skill) ?? '' } };
+    case 'ask_user': {
+      const options = (Array.isArray(a.choices) ? a.choices : []).flatMap((c) => (str(c) ? [{ label: c, description: '' }] : []));
+      return { name: 'AskUserQuestion', input: { questions: [{ question: str(a.question) ?? '', header: '', multiSelect: false, options }] } };
+    }
+    case 'exit_plan_mode':
+      return { name: 'ExitPlanMode', input: { plan: str(a.summary) ?? '' } };
     default:
       // A custom tool (apply_patch) takes its input as one string.
       return { name, input: typeof args === 'string' ? { input: args } : a };
@@ -103,6 +109,14 @@ function resultText(data: Record<string, unknown>): string {
 }
 
 /**
+ * Copilot's answer to `ask_user` ("User selected: Hello") as Claude Code writes AskUserQuestion's (`"question"="answer"`),
+ * so the transcript shows the question with what you picked.
+ */
+export function questionResult(question: string, text: string): string {
+  return `User has answered your questions: "${question}"="${text.replace(/^User [^:\n]*:\s*/, '').trim()}".`;
+}
+
+/**
  * Turns Copilot events into the messages Seshboard reads from Claude Code's transcripts, one event at a time: the same
  * for a session read from disk and one running here. User prompts and replies become text, tool requests `tool_use`
  * blocks, and tool results `tool_result` blocks. Subagents' own steps (events with a `parentToolCallId`) are left
@@ -111,6 +125,8 @@ function resultText(data: Record<string, unknown>): string {
 export class CopilotConverter {
   /** Calls of hidden tools, whose results are left out too. */
   private readonly hidden = new Set<string>();
+  /** `ask_user` calls by id, with their question, whose results are reshaped as AskUserQuestion's. */
+  private readonly questions = new Map<string, string>();
   private count = 0;
 
   /**
@@ -149,6 +165,7 @@ export class CopilotConverter {
             continue;
           }
           const tool = claudeTool(name, r.arguments, r);
+          if (name === 'ask_user') this.questions.set(id, str(obj(r.arguments).question) ?? '');
           content.push({ type: 'tool_use', id, name: tool.name, input: tool.input });
         }
         return content.length ? [{ ...base, type: 'assistant', message: { role: 'assistant', model: str(data.model) ?? undefined, content } }] : [];
@@ -156,7 +173,9 @@ export class CopilotConverter {
       case 'tool.execution_complete': {
         const id = str(data.toolCallId) ?? '';
         if (this.hidden.has(id)) return [];
-        const content = [{ type: 'tool_result', tool_use_id: id, is_error: data.success === false, content: resultText(data) }];
+        const question = this.questions.get(id);
+        const text = question !== undefined && data.success !== false ? questionResult(question, resultText(data)) : resultText(data);
+        const content = [{ type: 'tool_result', tool_use_id: id, is_error: data.success === false, content: text }];
         return [{ ...base, type: 'user', message: { role: 'user', content } }];
       }
       default:
