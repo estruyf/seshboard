@@ -5,7 +5,7 @@ import { vi } from 'vitest';
 import type { RawSessionMessage } from '../../claude/transcript.ts';
 import type { DriverEvents } from '../provider.ts';
 import { copilotCandidates, npmCopilot, parseCopilotVersion } from './copilotBinary.ts';
-import { copilotDriver, premiumQuota, SESHBOARD_CLIENT, type CopilotSdkClient, type CopilotSdkSession, type CopilotSessionOptions, type CreateCopilotClient } from './copilotDriver.ts';
+import { copilotDriver, premiumQuota, sdkCopilotClient, SESHBOARD_CLIENT, startProblem, type CopilotSdkClient, type CopilotSdkSession, type CopilotSessionOptions, type CreateCopilotClient } from './copilotDriver.ts';
 import type { CopilotTask } from './copilotActions.ts';
 import type { CopilotEvent } from './copilotEvents.ts';
 import type { CopilotAutoTier } from './copilotFusion.ts';
@@ -263,6 +263,22 @@ describe('copilotDriver', () => {
     void sdk.options().onPermissionRequest({ kind: 'shell', fullCommandText: 'rm -rf x' }, { sessionId: 's' });
     void sdk.options().onPermissionRequest({ kind: 'write', fileName: '/w/a.ts' }, { sessionId: 's' });
     expect(log.permissions.map((p) => p.toolName)).toEqual(['Bash', 'Edit']);
+  });
+});
+
+describe('the real SDK client', () => {
+  it("builds with 2.0's options, without starting anything until start", async () => {
+    // A wrong or missing option (2.0 requires `mode`) throws here, before any CLI runs.
+    const client = await sdkCopilotClient({ cliPath: '/nonexistent/copilot', env: { A: '1', B: undefined } });
+    for (const method of ['start', 'stop', 'getAuthStatus', 'listModels', 'createSession', 'resumeSession', 'deleteSession'] as const) expect(typeof client[method]).toBe('function');
+    await expect(client.start()).rejects.toThrow();
+  });
+
+  it("says which side to update when the CLI and the SDK speak different protocols", () => {
+    expect(startProblem('SDK protocol version mismatch: SDK supports versions 4-4, but server reports version 3. Please update your SDK or server to ensure compatibility.')).toBe('Copilot CLI is out of date. Run copilot update.');
+    expect(startProblem('SDK protocol version mismatch: SDK supports versions 4-4, but server does not report a protocol version. Please update your server to ensure compatibility.')).toBe('Copilot CLI is out of date. Run copilot update.');
+    expect(startProblem('SDK protocol version mismatch: SDK supports versions 4-4, but server reports version 5. Please update your SDK or server to ensure compatibility.')).toBe('This Copilot CLI is newer than Seshboard supports. Update Seshboard.');
+    expect(startProblem('spawn ENOENT')).toBe('spawn ENOENT');
   });
 });
 

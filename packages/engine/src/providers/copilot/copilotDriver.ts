@@ -217,6 +217,13 @@ const sessionName = (title: string) => title.trim().slice(0, 100);
 const MAX_PAGES = 500;
 
 const INSTALL = 'Install GitHub Copilot CLI to start Copilot sessions here.';
+
+/** The SDK's protocol mismatch asks you to update the SDK or the server: say which one you can update. */
+export function startProblem(message: string): string {
+  const mismatch = /SDK supports versions (\d+)-(\d+), but server (?:reports version (\d+)|does not report)/.exec(message);
+  if (!mismatch) return message;
+  return mismatch[3] && Number(mismatch[3]) > Number(mismatch[2]) ? 'This Copilot CLI is newer than Seshboard supports. Update Seshboard.' : 'Copilot CLI is out of date. Run copilot update.';
+}
 const SIGN_IN = 'Not signed in to GitHub Copilot CLI. Use Sign in on this profile in Settings › Profiles, or run `copilot login`. Seshboard uses that login.';
 
 /**
@@ -256,7 +263,7 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
         const login = auth.isAuthenticated ? (auth.login ?? null) : null;
         return { binary: binary.path, version: binary.version, signedIn: auth.isAuthenticated, account: auth.statusMessage ?? auth.login ?? null, login, problem: auth.isAuthenticated ? null : SIGN_IN };
       } catch (error) {
-        return { binary: binary.path, version: binary.version, signedIn: false, account: null, login: null, problem: (error as Error).message };
+        return { binary: binary.path, version: binary.version, signedIn: false, account: null, login: null, problem: startProblem((error as Error).message) };
       }
     },
 
