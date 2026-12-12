@@ -52,6 +52,7 @@ function wrapSession(s: CopilotSession): CopilotSdkSession {
         enable: (params) => s.rpc.mcp.enable(params),
         disable: (params) => s.rpc.mcp.disable(params),
         restartServer: (params) => s.rpc.mcp.restartServer(params),
+        listTools: (params) => s.rpc.mcp.listTools(params),
         apps: {
           readResource: (params) => s.rpc.mcp.apps.readResource(params),
           listTools: (params) => s.rpc.mcp.apps.listTools(params),

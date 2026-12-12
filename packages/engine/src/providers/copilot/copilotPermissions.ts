@@ -81,6 +81,9 @@ const CARD_LIMIT = 20_000;
 /** What Copilot reads when a question or plan was skipped, or the turn stopped before an answer. */
 export const NO_ANSWER = 'The user did not answer.';
 
+/** Answers that mean nobody answered: ours, and the card's Skip (the UI's declined text). Shown as skipped. */
+export const SKIPPED_ANSWERS: ReadonlySet<string> = new Set([NO_ANSWER, 'The user declined this action.']);
+
 /**
  * A card's common fields, for the question and plan cards. Clipped as Claude Code's cards are (20,000): a whole plan
  * fits, and a question keeps the text its answer is keyed by.

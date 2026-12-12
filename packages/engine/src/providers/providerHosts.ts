@@ -122,6 +122,8 @@ interface Host {
   orchestrator: boolean;
   /** Text for after the provider's system prompt at each start: an orchestrator's role, a project's instructions. */
   appendSystem: string | null;
+  /** Requests the provider raised while it started, before `session` was set: handled once it is. */
+  early: Array<() => void>;
 }
 
 /**
@@ -187,6 +189,7 @@ export class ProviderHosts {
     host.session = session;
     host.info = { ...host.info, sessionId: session.sessionId };
     this.hosts.set(session.sessionId, host);
+    for (const handle of host.early.splice(0)) handle();
     this.deps.settings?.set(session.sessionId, { model: params.model, effort, permissionMode });
     this.deps.onCreated(session.sessionId, params.cwd);
     this.deps.onInfo(host.info);
@@ -588,6 +591,7 @@ export class ProviderHosts {
     host.appendSystem = this.deps.appendSystemFor?.(sessionId) ?? null;
     try {
       host.session = await adapter.driver.start({ cwd, model, effort, permissionMode, resume: sessionId, readOnly: host.readOnly, ...(await this.ownServers(host)), ...this.appended(host), ...this.memoryFor(adapter) }, this.eventsFor(host));
+      for (const handle of host.early.splice(0)) handle();
     } catch (error) {
       this.hosts.delete(sessionId);
       this.update(host, { state: 'closed' });
@@ -682,6 +686,7 @@ export class ProviderHosts {
       readOnly: false,
       orchestrator: false,
       appendSystem: null,
+      early: [],
       info: {
         sessionId,
         cwd,
@@ -708,7 +713,7 @@ export class ProviderHosts {
 
   private eventsFor(host: Host) {
     const id = () => host.info.sessionId;
-    return {
+    const events = {
       stream: (delta: Omit<StreamDelta, 'sessionId'>) => this.deps.onStream({ ...delta, sessionId: id() }),
       messages: (messages: RawSessionMessage[], options?: { keep?: boolean }) => {
         if (options?.keep) this.deps.keepNotes?.(id(), messages);
@@ -737,6 +742,11 @@ export class ProviderHosts {
         if (state === 'idle') void this.next(host);
       },
       permission: (request: Omit<PermissionRequest, 'sessionId'>) => {
+        // Raised while the provider started (a resume's pending plan): the answers below need the session, and its id.
+        if (!host.session) {
+          host.early.push(() => events.permission(request));
+          return;
+        }
         // A read-only step answers by itself, with the same rule as Claude Code's read-only hook: reads run, the rest not.
         if (host.readOnly && host.session) {
           const input = request.input && typeof request.input === 'object' && !Array.isArray(request.input) ? (request.input as Record<string, unknown>) : {};
@@ -746,7 +756,7 @@ export class ProviderHosts {
         const full = { ...request, sessionId: id() };
         // Answered for you, the way a click is: an approved plan goes through `planApproved` too.
         const auto = this.deps.autoAnswer?.(full) ?? null;
-        if (auto && host.session) {
+        if (auto) {
           host.session.respond(request.requestId, this.planDecision(full, auto));
           return;
         }
@@ -783,6 +793,7 @@ export class ProviderHosts {
         if (JSON.stringify(tasks) !== JSON.stringify(host.info.backgroundTasks)) this.update(host, { backgroundTasks: tasks });
       },
     };
+    return events;
   }
 
   private update(host: Host, change: Partial<SessionHostInfo>): void {
