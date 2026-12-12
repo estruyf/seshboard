@@ -9,6 +9,7 @@ import { mentionAttachments, type CopilotFileAttachment } from './copilotAttachm
 import { ASK_TIMEOUT_MS, isReadOnlyTool, NO_TOOLS_REASON, READ_ONLY_REASON, sumByModel, type AskUsage } from '../../host/sideQuestions.ts';
 import type { CopilotEvent } from './copilotEvents.ts';
 import { CopilotLive } from './copilotLive.ts';
+import { sdkCopilotClient } from './copilotSdk.ts';
 import { commandList, commandOutcome, parseCommand, type CopilotCommand } from './copilotCommands.ts';
 import { copilotCapabilities, type CopilotMcpServer, type CopilotSkill } from './copilotCapabilities.ts';
 import { inPersonalMemory, NO_ANSWER, planAnswer, planRequest, questionAnswer, questionRequest, toCopilotDecision, toPermissionRequest, type CopilotPlan, type CopilotQuestion } from './copilotPermissions.ts';
@@ -169,17 +170,6 @@ export function approvesItself(mode: PermissionMode, request: Record<string, unk
 
 /** The name Copilot records for sessions Seshboard starts (`client_name` in `workspace.yaml`). */
 export const SESHBOARD_CLIENT = 'seshboard';
-
-/**
- * The real client: the Copilot SDK (loaded on first use), running the user's own `copilot` in headless mode. No token
- * is passed: `copilot` uses its own login (`copilot` then `/login`, or the GitHub CLI's), which Seshboard never sees.
- */
-export const sdkCopilotClient: CreateCopilotClient = async ({ cliPath, cliArgs, env }) => {
-  const { CopilotClient, RuntimeConnection } = await import('@microsoft/copilot-sdk');
-  const clean = Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => typeof e[1] === 'string'));
-  // `coding-agent`: the CLI's own defaults (tools, instructions), as `copilot` has them in a terminal.
-  return new CopilotClient({ mode: 'coding-agent', runtime: RuntimeConnection.forSpawnedStdio({ path: cliPath, ...(cliArgs?.length ? { args: cliArgs } : {}), env: clean }), observability: { logLevel: 'error' } }) as unknown as CopilotSdkClient;
-};
 
 export interface CopilotDriverOptions {
   /** The user's `copilot` (null: not installed), looked up when first needed. */

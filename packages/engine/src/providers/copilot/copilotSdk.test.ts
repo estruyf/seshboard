@@ -1,0 +1,47 @@
+import { describe, expect, it } from 'vitest';
+import { sdkSessionOptions } from './copilotSdk.ts';
+
+describe('sdkSessionOptions', () => {
+  it("puts Seshboard's options in the SDK's groups, a Fusion tier under github.capi", async () => {
+    const asked: unknown[] = [];
+    const options = sdkSessionOptions({
+      workingDirectory: '/work/demo',
+      clientName: 'seshboard',
+      model: 'auto',
+      autoTier: 'hydrafusion',
+      reasoningEffort: 'high',
+      streaming: true,
+      enableFileChangeTracking: true,
+      mcpServers: { visualize: { type: 'local', command: 'node', args: ['v.js'], env: {}, tools: ['*'] } },
+      systemMessage: { mode: 'append', content: 'Marks' },
+      excludedTools: ['builtin:*'],
+      skipCustomInstructions: true,
+      onPermissionRequest: async (request) => (asked.push(request), { kind: 'approve-once' }),
+    });
+    expect(options).toMatchObject({
+      workingDirectory: '/work/demo',
+      clientName: 'seshboard',
+      model: 'auto',
+      github: { capi: { autoTier: 'hydrafusion' } },
+      inference: { reasoningEffort: 'high' },
+      events: { streaming: true },
+      filesystem: { trackFileChanges: true },
+      mcp: { servers: { visualize: { command: 'node' } } },
+      systemMessage: { mode: 'append', content: 'Marks' },
+      tools: { excludedTools: ['builtin:*'] },
+      instructions: { skipCustomInstructions: true },
+    });
+    // Nothing left at the top level that the SDK no longer reads there.
+    expect(Object.keys(options).filter((k) => options[k as keyof typeof options] !== undefined).sort()).toEqual(['clientName', 'events', 'filesystem', 'github', 'inference', 'instructions', 'interaction', 'mcp', 'model', 'permissions', 'systemMessage', 'tools', 'workingDirectory']);
+    await expect(options.permissions!.onRequest!({ kind: 'read', path: '/a' } as never, { sessionId: 's' } as never)).resolves.toEqual({ kind: 'approve-once' });
+    expect(asked).toEqual([{ kind: 'read', path: '/a' }]);
+  });
+
+  it('leaves out the groups a session does not use', () => {
+    const options = sdkSessionOptions({ workingDirectory: '/w', clientName: 'seshboard', streaming: false, onPermissionRequest: async () => ({ kind: 'reject' }) });
+    expect(options.github).toBeUndefined();
+    expect(options.tools).toBeUndefined();
+    expect(options.mcp).toBeUndefined();
+    expect(options.interaction).toEqual({ onUserInputRequest: undefined, onExitPlanModeRequest: undefined });
+  });
+});
