@@ -25,6 +25,14 @@ describe('mergeNotes', () => {
     expect(mergeNotes(file, [at('late', 20)]).map((m) => m.uuid).at(-1)).toBe('late');
     expect(mergeNotes(file, [])).toEqual(file);
   });
+
+  it("takes the place of the file's message when it replaces it (a whole plan for its summary)", () => {
+    const file = [at('u1', 1), at('a1', 2, 'assistant'), at('u2', 10)];
+    const whole = { ...at('a1', 2, 'assistant'), message: { role: 'assistant', content: [{ type: 'text', text: 'whole' }] }, replaces: true };
+    const merged = mergeNotes(file, [whole]);
+    expect(merged.map((m) => m.uuid)).toEqual(['u1', 'a1', 'u2']);
+    expect(merged[1]).toBe(whole);
+  });
 });
 
 describe('ProviderNotes', () => {

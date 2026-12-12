@@ -96,6 +96,22 @@ describe('copilotMessages', () => {
     expect(messages[2]!.blocks).toEqual([{ type: 'tool_use', id: 'p', name: 'ExitPlanMode', input: { plan: '- Add a greeting parameter' }, truncated: false }]);
   });
 
+  it('shows the whole plan Copilot asked about live, to keep in place of the summary its file has', () => {
+    const asked = { type: 'assistant.message', id: 'a1', data: { content: '', toolRequests: [{ toolCallId: 'p', name: 'exit_plan_mode', arguments: { summary: 'Add farewell' } }] } };
+    const ended = { type: 'tool.execution_complete', id: 'r1', data: { toolCallId: 'p', success: true, result: { content: 'Plan approved!' } } };
+    const converter = new CopilotConverter();
+    expect(converter.push(asked)).toEqual([]);
+    expect(converter.push({ type: 'tool.execution_start', data: { toolCallId: 'p', toolName: 'exit_plan_mode' } })).toEqual([]);
+    expect(converter.push({ type: 'exit_plan_mode.requested', data: { requestId: 'x', summary: 'Add farewell', planContent: '# Plan\n1. Add farewell', actions: ['interactive'], recommendedAction: 'interactive' } })).toEqual([]);
+    const [plan] = converter.push(ended);
+    expect(plan).toMatchObject({ uuid: 'a1-p', replaces: true });
+    expect(normaliseMessage(plan!).blocks).toEqual([expect.objectContaining({ name: 'ExitPlanMode', input: { plan: '# Plan\n1. Add farewell' } })]);
+    // From the file (no request in it): the summary, under the same id, which the kept note replaces.
+    const [read] = copilotMessages([asked, ended]);
+    expect(read).toMatchObject({ uuid: 'a1-p', message: { content: [expect.objectContaining({ input: { plan: 'Add farewell' } })] } });
+    expect(read!.replaces).toBeUndefined();
+  });
+
   it('shows an MCP call once it starts, and one with an MCP App once it ends, with the app and its result', () => {
     const request = (id: string, tool: string) => ({ toolCallId: id, name: `charts-${tool}`, mcpServerName: 'charts', mcpToolName: tool, arguments: { range: 7 } });
     const converter = new CopilotConverter();
