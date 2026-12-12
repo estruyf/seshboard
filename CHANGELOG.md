@@ -146,6 +146,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **GitHub Copilot sessions start again.** Newer Copilot CLI versions refused Seshboard with "SDK protocol version mismatch". Seshboard now speaks their version. If Copilot sessions stop starting with an older Copilot CLI, update it with `copilot update`.
 - A companion's job running on another computer now shows its conversation in the job's thread, live, and what you send from the thread reaches it there. While that computer is offline, or doesn't let this one read the session, the thread says so. The job's card shows that session's own line too. Reading it in the thread, Done and Review later now mark it read or unread on that computer, so it leaves In review.
 - What a companion's job does now, on its card and in its thread's working line, changes only once a step lasts a moment, so short steps no longer flicker through it.
 - **A companion's background look never stays quiet when it can't run.** When a look is due but the companion is paused, under Do not disturb, at a usage limit or has no chat yet, Settings and its Activity now say so, such as "Skipped Fri 04:00 PM: Do not disturb is on.". A look at a time that was skipped runs at its next time instead of hours late. Settings also shows when it last looked, and quick clicks on its days no longer undo each other.

@@ -4,7 +4,7 @@ Status: phases 1 to 5 of #382 and of #384 are built (2026-11-28). Sync with #59 
 
 A canvas is a web app from a project that Seshboard shows in a session's rail panel. The canvas does the work you see (a content dashboard, an editor, a media library), and the session beside it helps: the agent reads what you have open, runs the canvas's actions and edits the same files. Every agent Seshboard runs (Claude Code, Copilot, Codex) gets the same canvas.
 
-**Decision: Seshboard has its own canvas format and SDK** (`@seshboard/canvas`). It learns from GitHub Copilot's canvas extensions but takes nothing from them: no `@github/copilot-sdk`, no `.github/extensions`, no Copilot names. Seshboard decides when the API changes.
+**Decision: Seshboard has its own canvas format and SDK** (`@seshboard/canvas`). It learns from GitHub Copilot's canvas extensions but takes nothing from them: no `@microsoft/copilot-sdk`, no `.github/extensions`, no Copilot names. Seshboard decides when the API changes.
 
 ## What we learn from Copilot
 
