@@ -755,6 +755,11 @@ export class ProviderHosts {
       model: (model: string) => {
         if (host.info.model !== model) this.update(host, { model });
       },
+      mode: (mode: PermissionMode) => {
+        if (host.info.permissionMode === mode) return;
+        this.deps.settings?.set(id(), { permissionMode: mode });
+        this.update(host, { permissionMode: mode });
+      },
       tasks: (tasks: BackgroundTask[]) => {
         if (JSON.stringify(tasks) !== JSON.stringify(host.info.backgroundTasks)) this.update(host, { backgroundTasks: tasks });
       },

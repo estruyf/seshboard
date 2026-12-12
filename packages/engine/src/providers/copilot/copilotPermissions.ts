@@ -61,6 +61,62 @@ export function toCopilotDecision(decision: PermissionDecision): { kind: 'approv
   return decision.message ? { kind: 'reject', feedback: decision.message } : { kind: 'reject' };
 }
 
+/** Copilot's `ask_user` question, as the SDK's `onUserInputRequest` hands it. */
+export interface CopilotQuestion {
+  question: string;
+  choices?: string[];
+  allowFreeform?: boolean;
+}
+
+/** Copilot's plan at the end of Plan mode, as the SDK's `onExitPlanModeRequest` hands it. */
+export interface CopilotPlan {
+  summary: string;
+  planContent?: string;
+  actions: string[];
+  recommendedAction: string;
+}
+
+/** What Copilot reads when a question or plan was skipped, or the turn stopped before an answer. */
+export const NO_ANSWER = 'The user did not answer.';
+
+/** A card's common fields, for the question and plan cards. */
+function card(requestId: string, toolName: string, input: Record<string, unknown>, now: number): Omit<PermissionRequest, 'sessionId'> {
+  const { value, truncated } = clipJson(input, LIMITS.toolInputString);
+  return { requestId, toolName, toolUseId: null, input: value, ...(truncated ? { truncated } : {}), title: null, description: null, decisionReason: null, blockedPath: null, alwaysLabel: null, agentId: null, createdAt: now };
+}
+
+/**
+ * Copilot's question as Claude Code's AskUserQuestion card: one question, its choices as the options. The card always
+ * offers a typed answer too, so a question without free text can still get one (Copilot takes it as typed).
+ */
+export function questionRequest(requestId: string, question: CopilotQuestion, now = Date.now()): Omit<PermissionRequest, 'sessionId'> {
+  const options = (question.choices ?? []).filter((c) => str(c)).map((label) => ({ label, description: '' }));
+  return card(requestId, 'AskUserQuestion', { questions: [{ question: question.question, header: '', multiSelect: false, options }] }, now);
+}
+
+/** The card's answer as Copilot's: the picked choice, or what was typed (`wasFreeform`). Skipped: `NO_ANSWER`. */
+export function questionAnswer(question: CopilotQuestion, decision: PermissionDecision): { answer: string; wasFreeform: boolean } {
+  if (decision.behavior === 'deny') return { answer: NO_ANSWER, wasFreeform: true };
+  const answers = decision.updatedInput?.answers;
+  const given = answers && typeof answers === 'object' ? str((answers as Record<string, unknown>)[question.question])?.trim() : null;
+  if (!given) return { answer: NO_ANSWER, wasFreeform: true };
+  return { answer: given, wasFreeform: !(question.choices ?? []).includes(given) };
+}
+
+/** Copilot's plan as Claude Code's ExitPlanMode card: the whole plan when Copilot has it, else its summary. */
+export function planRequest(requestId: string, plan: CopilotPlan, now = Date.now()): Omit<PermissionRequest, 'sessionId'> {
+  return card(requestId, 'ExitPlanMode', { plan: str(plan.planContent) ?? plan.summary }, now);
+}
+
+/**
+ * The plan card's answer as Copilot's. Approving goes on in interactive mode (Copilot's own default): Approve and
+ * accept edits then sets Accept edits itself, as it does for Claude Code. Keep planning sends the feedback.
+ */
+export function planAnswer(plan: CopilotPlan, decision: PermissionDecision): { approved: boolean; selectedAction?: string; feedback?: string } {
+  if (decision.behavior === 'deny') return { approved: false, ...(decision.message ? { feedback: decision.message } : {}) };
+  return { approved: true, ...(plan.actions.includes('interactive') ? { selectedAction: 'interactive' } : {}) };
+}
+
 /**
  * Seshboard's own answer for the personal memory folder (docs/device-sync.md): Copilot may read files in it, and write
  * them unless the session only reads. Only a read or a write, and only of a path inside that folder; nothing else.

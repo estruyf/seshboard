@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Effort, ImageAttachment, ModelOption, PermissionDecision, PermissionMode, ProviderMode, ProviderQuota, RewindResult } from '@seshboard/protocol';
+import type { Effort, ImageAttachment, ModelOption, PermissionDecision, PermissionMode, PermissionRequest, ProviderMode, ProviderQuota, RewindResult } from '@seshboard/protocol';
 import type { DriverEvents, DriverSession, DriverSessionConfig, DriverStatus, ProviderDriver } from '../provider.ts';
 import { backgroundTasks, cannotRewind, effortsOf, rewindOutcome, rewindPreview, rewindProblem, type CopilotTask } from './copilotActions.ts';
 import { mentionAttachments, type CopilotFileAttachment } from './copilotAttachments.ts';
@@ -11,7 +11,7 @@ import type { CopilotEvent } from './copilotEvents.ts';
 import { CopilotLive } from './copilotLive.ts';
 import { commandList, commandOutcome, parseCommand, type CopilotCommand } from './copilotCommands.ts';
 import { copilotCapabilities, type CopilotMcpServer, type CopilotSkill } from './copilotCapabilities.ts';
-import { inPersonalMemory, toCopilotDecision, toPermissionRequest } from './copilotPermissions.ts';
+import { inPersonalMemory, NO_ANSWER, planAnswer, planRequest, questionAnswer, questionRequest, toCopilotDecision, toPermissionRequest, type CopilotPlan, type CopilotQuestion } from './copilotPermissions.ts';
 import { copilotModel, fusionModels, isTierModel, modelOfChange, withFusion, type CopilotAutoTier } from './copilotFusion.ts';
 
 /** The subset of the Copilot SDK's `CopilotSession` the driver uses (tests fake it). */
@@ -74,6 +74,10 @@ export interface CopilotSessionOptions {
   /** Leaves out the folder's custom instructions (AGENTS.md, `.github/copilot-instructions.md`, CLAUDE.md). */
   skipCustomInstructions?: boolean;
   onPermissionRequest(request: Record<string, unknown>, invocation: { sessionId: string }): Promise<PermissionAnswer>;
+  /** Copilot's `ask_user` tool asks you something (the tool is off without it). */
+  onUserInputRequest?(request: CopilotQuestion & { requestId?: string }, invocation: { sessionId: string }): Promise<{ answer: string; wasFreeform: boolean }>;
+  /** Copilot's plan is ready at the end of Plan mode (without it, Copilot can't hand you its plan). */
+  onExitPlanModeRequest?(request: CopilotPlan & { requestId?: string }, invocation: { sessionId: string }): Promise<{ approved: boolean; selectedAction?: string; feedback?: string }>;
 }
 
 /** The subset of the Copilot SDK's `CopilotClient` the driver uses (tests fake it). */
@@ -146,6 +150,16 @@ export const COPILOT_MODES: ProviderMode[] = [
 
 /** Copilot's agent mode for one of Seshboard's. */
 export const agentModeOf = (mode: PermissionMode): CopilotAgentMode => (mode === 'plan' ? 'plan' : mode === 'auto' ? 'autopilot' : 'interactive');
+
+/**
+ * Seshboard's mode after Copilot changed its agent mode by itself (an approved plan, a command): the current one while
+ * it still matches, so Accept edits stays Accept edits in interactive mode.
+ */
+export function modeOfAgent(agentMode: string, current: PermissionMode): PermissionMode {
+  if (agentMode !== 'interactive' && agentMode !== 'plan' && agentMode !== 'autopilot') return current;
+  if (agentModeOf(current) === agentMode) return current;
+  return agentMode === 'plan' ? 'plan' : agentMode === 'autopilot' ? 'auto' : 'default';
+}
 
 /** Requests Seshboard approves without asking in a mode: file reads and edits in Accept edits, everything in Auto mode. */
 export function approvesItself(mode: PermissionMode, request: Record<string, unknown>): boolean {
@@ -474,6 +488,15 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
       const sdk = await connect();
       /** Requests waiting for an answer, with what they asked: a mode that asks less answers them. */
       const pending = new Map<string, { request: Record<string, unknown>; resolve: (answer: PermissionAnswer) => void }>();
+      /** Questions and plans waiting on their card: no mode answers them, only you. */
+      const asks = new Map<string, (decision: PermissionDecision) => void>();
+      /** Shows a question or plan card, and waits for its answer (a deny when the turn stops first). */
+      const ask = <T>(sdkId: string | undefined, request: (id: string) => Omit<PermissionRequest, 'sessionId'>, answer: (decision: PermissionDecision) => T) =>
+        new Promise<T>((resolve) => {
+          const requestId = sdkId ?? `copilot-${randomUUID()}`;
+          asks.set(requestId, (decision) => resolve(answer(decision)));
+          events.permission(request(requestId));
+        });
       let mode = config.permissionMode;
       /** The model it runs on (null: Copilot's `auto` before it picks one), which an effort change keeps. */
       let model = config.model;
@@ -500,6 +523,8 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
                 pending.set(requestId, { request, resolve });
                 events.permission(toPermissionRequest(requestId, request));
               }),
+        onUserInputRequest: (request) => ask(request.requestId, (id) => questionRequest(id, request), (decision) => questionAnswer(request, decision)),
+        onExitPlanModeRequest: (request) => ask(request.requestId, (id) => planRequest(id, request), (decision) => planAnswer(request, decision)),
       };
       const session = config.resume ? await sdk.resumeSession(config.resume, sessionOptions) : await sdk.createSession(sessionOptions);
       // Copilot starts interactive: another mode is set before the first message.
@@ -517,6 +542,14 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
         live.handle(event);
         // A command, or Auto picking one: the model shown is the one an effort applies to.
         if (event.type === 'session.model_change') model = modelOfChange(event.data) ?? model;
+        // Copilot left Plan mode by itself (an approved plan) or a command changed it: the mode chip follows.
+        if (event.type === 'session.mode_changed') {
+          const next = modeOfAgent(String(event.data?.newMode), mode);
+          if (next !== mode) {
+            mode = next;
+            events.mode?.(next);
+          }
+        }
         // Copilot only says that its tasks changed; a turn's end settles the ones it waited for.
         if (event.type === 'session.background_tasks_changed' || event.type === 'session.idle') refreshTasks();
       });
@@ -527,6 +560,11 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
           events.permissionDone(requestId);
         }
         pending.clear();
+        for (const [requestId, answer] of asks) {
+          answer({ behavior: 'deny', message: NO_ANSWER });
+          events.permissionDone(requestId);
+        }
+        asks.clear();
       };
       /** The session's commands, read once (they change only with plugins and skills). */
       let commands: Promise<CopilotCommand[]> | undefined;
@@ -622,6 +660,14 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
           refreshTasks();
         },
         respond(requestId: string, decision: PermissionDecision) {
+          const asked = asks.get(requestId);
+          if (asked) {
+            asks.delete(requestId);
+            asked(decision);
+            events.permissionDone(requestId);
+            if (decision.behavior === 'deny' && decision.interrupt) void session.abort().catch(() => {});
+            return;
+          }
           const open = pending.get(requestId);
           if (!open) return;
           pending.delete(requestId);

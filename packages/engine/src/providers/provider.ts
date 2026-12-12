@@ -113,6 +113,8 @@ export interface DriverEvents {
   usage(usage: { contextTokens?: number; contextMax?: number; spent?: { amount: number; unit: string } }): void;
   /** The session's model changed (by a command, or the provider's Auto picking one). */
   model(model: string): void;
+  /** The session's mode changed by itself (Copilot leaving Plan mode once you approve its plan, or a command). */
+  mode?(mode: PermissionMode): void;
   /** The work it keeps running in the background now (shell commands, agents), for the pill and the panel. */
   tasks?(tasks: BackgroundTask[]): void;
 }
