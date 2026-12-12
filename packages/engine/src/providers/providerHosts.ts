@@ -512,21 +512,16 @@ export class ProviderHosts {
     }
     if (!host?.session) return false;
     const request = host.permissions.get(requestId);
-    if (request) this.answer(host.session, request, decision);
-    else host.session.respond(requestId, decision);
+    host.session.respond(requestId, request ? this.planDecision(request, decision) : decision);
     return true;
   }
 
-  /**
-   * Answers a card. A pipeline's plan step keeps an approved plan and isn't built here: its agent is told so, as Claude
-   * Code's is (`keepPlan` where the driver can leave Plan mode without building, else a denied plan).
-   */
-  private answer(session: DriverSession, request: PermissionRequest, decision: PermissionDecision): void {
-    const input = (decision.behavior === 'allow' ? (decision.updatedInput ?? request.input) : null) as Record<string, unknown> | null | undefined;
-    const instead = decision.behavior === 'allow' && request.toolName === 'ExitPlanMode' ? (this.deps.planApproved?.(request.sessionId, typeof input?.plan === 'string' ? input.plan : '') ?? null) : null;
-    if (!instead) session.respond(request.requestId, decision);
-    else if (session.keepPlan) session.keepPlan(request.requestId, instead);
-    else session.respond(request.requestId, { behavior: 'deny', message: instead, interrupt: false });
+  /** A pipeline's plan step keeps an approved plan and isn't built here: its agent is told so, as Claude Code's is. */
+  private planDecision(request: PermissionRequest, decision: PermissionDecision): PermissionDecision {
+    if (decision.behavior !== 'allow' || request.toolName !== 'ExitPlanMode') return decision;
+    const input = (decision.updatedInput ?? request.input) as Record<string, unknown> | null | undefined;
+    const instead = this.deps.planApproved?.(request.sessionId, typeof input?.plan === 'string' ? input.plan : '') ?? null;
+    return instead ? { behavior: 'deny', message: instead, interrupt: false } : decision;
   }
 
   /** Takes a message out of Up next (to edit it in the box). */
@@ -765,7 +760,7 @@ export class ProviderHosts {
         // Answered for you, the way a click is: an approved plan goes through `planApproved` too.
         const auto = this.deps.autoAnswer?.(full) ?? null;
         if (auto) {
-          this.answer(host.session, full, auto);
+          host.session.respond(request.requestId, this.planDecision(full, auto));
           return;
         }
         host.permissions.set(request.requestId, full);
