@@ -10,7 +10,7 @@ const timeOf = (message: RawSessionMessage): number => {
 /**
  * A provider's conversation with Seshboard's notes in their places: each after the last message from before it, in
  * the order they came. A note whose message the provider's file has (same uuid) isn't added twice: it takes that
- * message's place when it `replaces` it.
+ * message's place when it `replaces` it, and is dropped when the file no longer has that message (a rewind).
  */
 export function mergeNotes(messages: readonly RawSessionMessage[], notes: readonly RawSessionMessage[]): RawSessionMessage[] {
   if (!notes.length) return [...messages];
@@ -21,6 +21,8 @@ export function mergeNotes(messages: readonly RawSessionMessage[], notes: readon
       if (note.replaces) out[out.findIndex((m) => m.uuid === note.uuid)] = note;
       continue;
     }
+    // Nothing to stand in for: a rewind took its message away.
+    if (note.replaces) continue;
     const at = timeOf(note);
     let index = out.length;
     while (index > 0 && timeOf(out[index - 1]!) > at) index--;

@@ -190,6 +190,13 @@ export class TranscriptHub {
     }
     if (!set) return;
     this.remember(sessionId, messages);
+    // A message that takes the place of one a window already shows (Copilot's whole plan for the summary its file has)
+    // is not new to it: the window gets the list again, with the provider's note in that place.
+    const replacing = new Set(raw.filter((m) => m.replaces).map((m) => m.uuid));
+    if (replacing.size && [...set].some((watcher) => watcher.uuids?.some((uuid) => replacing.has(uuid)))) {
+      this.rebuilds.add(sessionId);
+      this.reload(sessionId).trigger();
+    }
     for (const watcher of set) {
       if (watcher.uuids === null) {
         watcher.early.push(...messages);

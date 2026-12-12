@@ -110,6 +110,13 @@ describe('copilotMessages', () => {
     const [read] = copilotMessages([asked, ended]);
     expect(read).toMatchObject({ uuid: 'a1-p', message: { content: [expect.objectContaining({ input: { plan: 'Add farewell' } })] } });
     expect(read!.replaces).toBeUndefined();
+    // An empty plan in the request leaves the summary, and nothing to keep.
+    const empty = new CopilotConverter();
+    empty.push(asked);
+    empty.push({ type: 'exit_plan_mode.requested', data: { requestId: 'y', summary: 'Add farewell', planContent: '  ', actions: ['interactive'] } });
+    const [kept] = empty.push(ended);
+    expect(kept!.replaces).toBeUndefined();
+    expect(kept).toMatchObject({ message: { content: [expect.objectContaining({ input: { plan: 'Add farewell' } })] } });
   });
 
   it('shows an MCP call once it starts, and one with an MCP App once it ends, with the app and its result', () => {

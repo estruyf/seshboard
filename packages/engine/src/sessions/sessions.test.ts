@@ -836,6 +836,28 @@ describe('TranscriptHub notices and retractions', () => {
   const at = (uuid: string, time: number): RawSessionMessage => ({ type: 'assistant', uuid, parent_tool_use_id: null, timestamp: new Date(time).toISOString(), message: { content: uuid } });
   const notice = (time: number): RawSessionMessage => ({ type: 'system', uuid: 'refusal', parent_tool_use_id: null, timestamp: new Date(time).toISOString(), message: { content: 'Claude switched this session to Sonnet after a refusal' } });
 
+  it('sends the list again when a live message takes the place of one the window shows (a whole plan for its summary)', async () => {
+    const { source, messages } = fakeSource([]);
+    const summary: RawSessionMessage = { ...at('p', 2000), message: { content: 'summary' } };
+    messages.set(ID_A, [at('1', 1000), summary]);
+    const hub = new TranscriptHub(source, () => {});
+    const updates: TranscriptUpdate[] = [];
+    hub.watch(ID_A, (u) => updates.push(u));
+    await until(() => updates.length === 1);
+    const whole: RawSessionMessage = { ...at('p', 2000), message: { content: 'whole plan' }, replaces: true };
+    // The provider keeps it as a note, which its reads put in that place.
+    messages.set(ID_A, [at('1', 1000), whole]);
+    hub.pushLive(ID_A, [whole]);
+    await until(() => updates.length === 2);
+    expect(updates[1]).toMatchObject({ mode: 'replace' });
+    expect(uuids(updates[1]!.messages)).toEqual(['1', 'p']);
+    expect(JSON.stringify(updates[1]!.messages[1])).toContain('whole plan');
+    // Nothing to replace: a plain live message is appended as before.
+    hub.pushLive(ID_A, [at('3', 3000)]);
+    expect(updates[2]).toMatchObject({ mode: 'append' });
+    hub.stop();
+  });
+
   it('keeps a notice in place across file reloads, a reopened session and a plain read', async () => {
     const { source, messages } = fakeSource([]);
     messages.set(ID_A, [at('1', 1000), at('2', 2000)]);

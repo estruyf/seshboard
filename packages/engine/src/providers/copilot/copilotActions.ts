@@ -9,7 +9,7 @@ import type { CopilotEvent } from './copilotEvents.ts';
  * Message ids are Copilot's event ids (`CopilotConverter`), or `copilot-<index>` for an event without one.
  */
 export function forkBoundary(events: readonly CopilotEvent[], upToMessageId: string): string | null | undefined {
-  // An MCP call the transcript held is its own message (`<eventId>-<callId>`, `-open` while it ran): its reply's event.
+  // An MCP call the transcript held is its own message (`<eventId>-<callId>`): its reply's event.
   const index = events.findIndex((event, i) => {
     const id = event.id ?? `copilot-${i}`;
     return id === upToMessageId || upToMessageId.startsWith(`${id}-`);

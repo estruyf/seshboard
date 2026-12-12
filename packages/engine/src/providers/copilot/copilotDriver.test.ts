@@ -20,8 +20,8 @@ function fakeSdk(auth: { isAuthenticated: boolean; statusMessage?: string; login
   let options: CopilotSessionOptions | undefined;
   /** The approval mode the runtime says it applied: what was asked, unless a test says otherwise. */
   const permission: { applied?: { success: boolean; mode: string } } = {};
-  /** A mode the runtime refuses at the start (`rpc.mode.set` throws once). */
-  const failing: { mode?: string } = {};
+  /** A mode the runtime refuses at the start (`rpc.mode.set` throws once), after moving to `moved` when set. */
+  const failing: { mode?: string; moved?: string } = {};
   const session: CopilotSdkSession = {
     sessionId: 'c0ffee00-0000-4000-8000-000000000001',
     permissionMode: () => permission.applied ?? (options?.permissionMode ? { success: true, mode: options.permissionMode } : undefined),
@@ -33,7 +33,11 @@ function fakeSdk(auth: { isAuthenticated: boolean; statusMessage?: string; login
     rpc: {
       mode: {
         set: async ({ mode }) => {
-          if (failing.mode === mode) throw ((failing.mode = undefined), new Error('No such mode'));
+          if (failing.mode === mode) {
+            failing.mode = undefined;
+            if (failing.moved) handler?.({ type: 'session.mode_changed', data: { newMode: failing.moved } });
+            throw new Error('No such mode');
+          }
           calls.push(`mode:${mode}`);
           // Copilot says the mode changed before it answers.
           handler?.({ type: 'session.mode_changed', data: { newMode: mode } });
@@ -248,6 +252,44 @@ describe('copilotDriver', () => {
     await expect(session.setMode('plan')).rejects.toThrow('No such mode');
     sdk.emit({ type: 'session.mode_changed', data: { newMode: 'autopilot' } });
     expect(log.modes).toEqual([]);
+  });
+
+  it("keeps a mode Copilot moved to while a refused change was on its way", async () => {
+    const sdk = fakeSdk();
+    const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
+    const { log, events } = recorder();
+    const session = await driver.start({ cwd: '/work/demo', model: null, permissionMode: 'plan' }, events);
+    // An approved plan takes Copilot to interactive while Auto mode is asked for, which Copilot then refuses.
+    Object.assign(sdk.failing, { mode: 'autopilot', moved: 'interactive' });
+    await expect(session.setMode('auto')).rejects.toThrow('No such mode');
+    expect(log.modes).toEqual(['default']);
+    // Still Default: Copilot saying so again changes nothing.
+    sdk.emit({ type: 'session.mode_changed', data: { newMode: 'interactive' } });
+    expect(log.modes).toEqual(['default']);
+  });
+
+  it("refuses to run a session whose tools wouldn't ask, when Copilot keeps an allow-all", async () => {
+    const sdk = fakeSdk();
+    sdk.permission.applied = { success: false, mode: 'allow-all' };
+    const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
+    await expect(driver.start({ cwd: '/work/demo', resume: 'c0ffee00-0000-4000-8000-000000000001', model: null, permissionMode: 'default' }, recorder().events)).rejects.toThrow(/ask before each tool/);
+    expect(sdk.calls).toContain('disconnect');
+  });
+
+  it('keeps the whole plan Copilot asked about as a note, in place of the summary its file has', async () => {
+    const sdk = fakeSdk();
+    const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
+    const sent: Array<{ uuids: string[]; keep: boolean }> = [];
+    const { events } = recorder();
+    const session = await driver.start({ cwd: '/work/demo', model: null, permissionMode: 'plan' }, { ...events, messages: (m, o) => sent.push({ uuids: m.map((x) => x.uuid), keep: o?.keep === true }) });
+    sdk.emit({ type: 'assistant.message', id: 'a1', data: { content: 'Here it is.', toolRequests: [{ toolCallId: 'p', name: 'exit_plan_mode', arguments: { summary: 'Plan' } }] } });
+    const plan = { summary: 'Plan', planContent: '# Plan', actions: ['exit_only', 'interactive', 'autopilot'], recommendedAction: 'interactive', requestId: 'x1' };
+    const answered = sdk.options().onExitPlanModeRequest!(plan, { sessionId: session.sessionId });
+    sdk.emit({ type: 'exit_plan_mode.requested', data: plan });
+    session.respond('x1', { behavior: 'allow' });
+    await expect(answered).resolves.toMatchObject({ approved: true, selectedAction: 'interactive' });
+    sdk.emit({ type: 'tool.execution_complete', id: 'r1', data: { toolCallId: 'p', success: true, result: { content: 'Plan approved!' } } });
+    expect(sent).toEqual([{ uuids: ['a1'], keep: false }, { uuids: ['a1-p'], keep: true }, { uuids: ['r1'], keep: false }]);
   });
 
   it('puts the MCP calls a turn held in the transcript before the turn ends', async () => {

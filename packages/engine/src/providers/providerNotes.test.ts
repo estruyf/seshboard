@@ -32,6 +32,8 @@ describe('mergeNotes', () => {
     const merged = mergeNotes(file, [whole]);
     expect(merged.map((m) => m.uuid)).toEqual(['u1', 'a1', 'u2']);
     expect(merged[1]).toBe(whole);
+    // A rewind took the message away: the note has nothing to stand in for, and doesn't come back.
+    expect(mergeNotes([at('u1', 1), at('u2', 10)], [whole]).map((m) => m.uuid)).toEqual(['u1', 'u2']);
   });
 });
 

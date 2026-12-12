@@ -633,6 +633,12 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
         enableApps: true,
       };
       const session = config.resume ? await sdk.resumeSession(config.resume, sessionOptions) : await sdk.createSession(sessionOptions);
+      // A mode the runtime refuses leaves the one it had: never run a session whose tools would go without a card.
+      const applied = session.permissionMode?.();
+      if (applied && applied.mode !== 'manual') {
+        await session.disconnect().catch(() => {});
+        throw new Error("Copilot didn't let this session ask before each tool. If Copilot CLI is out of date, run copilot update.");
+      }
       // Copilot starts interactive: another mode is set before the first message.
       if (agentModeOf(mode) !== 'interactive') await session.rpc.mode.set({ mode: agentModeOf(mode) });
       // Only once it started: a start that failed leaves nothing for MCP Apps to call.
@@ -729,7 +735,8 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
           try {
             if (agentModeOf(next) !== agentModeOf(before)) await session.rpc.mode.set({ mode: agentModeOf(next) });
           } catch (error) {
-            mode = before;
+            // Unless Copilot moved the mode itself meanwhile (an approved plan): that one stays.
+            if (mode === next) mode = before;
             throw error;
           }
           // A request asked before the change waits on its card; the new mode answers the ones it approves.
