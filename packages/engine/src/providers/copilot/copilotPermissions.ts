@@ -61,6 +61,88 @@ export function toCopilotDecision(decision: PermissionDecision): { kind: 'approv
   return decision.message ? { kind: 'reject', feedback: decision.message } : { kind: 'reject' };
 }
 
+/** Copilot's `ask_user` question, as the SDK's `onUserInputRequest` hands it. */
+export interface CopilotQuestion {
+  question: string;
+  choices?: string[];
+  allowFreeform?: boolean;
+}
+
+/** Copilot's plan at the end of Plan mode, as the SDK's `onExitPlanModeRequest` hands it. */
+export interface CopilotPlan {
+  summary: string;
+  planContent?: string;
+  actions: string[];
+  recommendedAction: string;
+}
+
+const CARD_LIMIT = 20_000;
+
+/** What Copilot reads when a question or plan was skipped, or the turn stopped before an answer. */
+export const NO_ANSWER = 'The user did not answer.';
+
+/** Answers that mean nobody answered: ours, and the card's Skip (the UI's declined text). Shown as skipped. */
+export const SKIPPED_ANSWERS: ReadonlySet<string> = new Set([NO_ANSWER, 'The user declined this action.']);
+
+/**
+ * A card's common fields, for the question and plan cards. Clipped as Claude Code's cards are (20,000): a whole plan
+ * fits, and a question keeps the text its answer is keyed by.
+ */
+function card(requestId: string, toolName: string, input: Record<string, unknown>, now: number): Omit<PermissionRequest, 'sessionId'> {
+  const { value, truncated } = clipJson(input, CARD_LIMIT);
+  return { requestId, toolName, toolUseId: null, input: value, ...(truncated ? { truncated } : {}), title: null, description: null, decisionReason: null, blockedPath: null, alwaysLabel: null, agentId: null, createdAt: now };
+}
+
+/**
+ * Copilot's question as Claude Code's AskUserQuestion card: one question, its choices as the options. The card always
+ * offers a typed answer too, so a question without free text can still get one (Copilot takes it as typed).
+ */
+export function questionRequest(requestId: string, question: CopilotQuestion, now = Date.now()): Omit<PermissionRequest, 'sessionId'> {
+  const options = (question.choices ?? []).filter((c) => str(c)).map((label) => ({ label, description: '' }));
+  return card(requestId, 'AskUserQuestion', { questions: [{ question: question.question, header: '', multiSelect: false, options }] }, now);
+}
+
+/**
+ * The card's answer as Copilot's: the picked choice, or what was typed (`wasFreeform`). Skipped: its message (a
+ * pipeline without you says to decide), else `NO_ANSWER`.
+ */
+export function questionAnswer(question: CopilotQuestion, decision: PermissionDecision): { answer: string; wasFreeform: boolean } {
+  if (decision.behavior === 'deny') return { answer: decision.message || NO_ANSWER, wasFreeform: true };
+  const answers = decision.updatedInput?.answers;
+  const given = answers && typeof answers === 'object' ? str((answers as Record<string, unknown>)[question.question])?.trim() : null;
+  if (!given) return { answer: NO_ANSWER, wasFreeform: true };
+  return { answer: given, wasFreeform: !(question.choices ?? []).includes(given) };
+}
+
+/** Copilot's plan as Claude Code's ExitPlanMode card: the whole plan when Copilot has it, else its summary. */
+export function planRequest(requestId: string, plan: CopilotPlan, now = Date.now()): Omit<PermissionRequest, 'sessionId'> {
+  return card(requestId, 'ExitPlanMode', { plan: str(plan.planContent) ?? plan.summary }, now);
+}
+
+/**
+ * The plan card's answer as Copilot's. Approving goes on in interactive mode (Copilot's own default): Approve and
+ * accept edits then sets Accept edits itself, as it does for Claude Code. Keep planning sends the feedback.
+ *
+ * Never an approval without an action: Copilot would apply its recommended one, which can be autopilot, and the
+ * session would land in Auto mode, which approves everything. Without interactive it leaves Plan mode only.
+ */
+export function planAnswer(plan: CopilotPlan, decision: PermissionDecision): { approved: boolean; selectedAction?: string; feedback?: string } {
+  if (decision.behavior === 'deny') return { approved: false, ...(decision.message ? { feedback: decision.message } : {}) };
+  const action = ['interactive', 'exit_only'].find((a) => plan.actions.includes(a));
+  return action ? { approved: true, selectedAction: action } : { approved: false, feedback: NO_SAFE_ACTION };
+}
+
+/**
+ * A pipeline keeps the plan you approved for its next step: Copilot leaves Plan mode without building it (`exit_only`),
+ * told why. Without that action, the plan goes back with the same words, as Claude Code's does.
+ */
+export function planKept(plan: CopilotPlan, message: string): { approved: boolean; selectedAction?: string; feedback?: string } {
+  return plan.actions.includes('exit_only') ? { approved: true, selectedAction: 'exit_only', feedback: message } : { approved: false, feedback: message };
+}
+
+/** What Copilot reads when its plan offered no way to go on that still asks before each tool. */
+const NO_SAFE_ACTION = 'Seshboard only goes on from a plan in a mode that asks before each tool, and this plan offered none. Stay in Plan mode.';
+
 /**
  * Seshboard's own answer for the personal memory folder (docs/device-sync.md): Copilot may read files in it, and write
  * them unless the session only reads. Only a read or a write, and only of a path inside that folder; nothing else.

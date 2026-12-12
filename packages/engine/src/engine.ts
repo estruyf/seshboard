@@ -2366,6 +2366,8 @@ export function createEngine(options: EngineOptions): Engine {
     sessionCwd: (id) => liveFolder(id, sessionFolders.get(id) ?? sessions.get(id)?.cwd ?? null),
     openElsewhere: async (adapter, id) => (await adapter.inUse?.(id)) ?? false,
     readOnly: (id) => runner?.isReadOnly(id) ?? false,
+    planApproved: (id, plan) => runner?.planApproved(id, plan) ?? null,
+    autoAnswer: (request) => runner?.autoAnswer(request) ?? null,
     links: hostLinks,
     ephemeral,
     keepNotes: (id, messages) => providerNotes.add(id, messages),

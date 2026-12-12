@@ -113,6 +113,8 @@ export interface DriverEvents {
   usage(usage: { contextTokens?: number; contextMax?: number; spent?: { amount: number; unit: string } }): void;
   /** The session's model changed (by a command, or the provider's Auto picking one). */
   model(model: string): void;
+  /** The session's mode changed by itself (Copilot leaving Plan mode once you approve its plan, or a command). */
+  mode?(mode: PermissionMode): void;
   /** The work it keeps running in the background now (shell commands, agents), for the pill and the panel. */
   tasks?(tasks: BackgroundTask[]): void;
 }
@@ -185,6 +187,11 @@ export interface DriverSession {
   /** Stops one of its background tasks (`DriverEvents.tasks`). */
   stopTask?(taskId: string): Promise<void>;
   respond(requestId: string, decision: PermissionDecision): void;
+  /**
+   * A pipeline's plan step keeps the plan you approved for its next step: the agent leaves Plan mode without building
+   * it, told `message`. Without it, the plan card is denied with `message`, as Claude Code's is.
+   */
+  keepPlan?(requestId: string, message: string): void;
   /** Lets go of the session (it stays on disk, to resume later). */
   close(): Promise<void>;
 }
@@ -237,7 +244,7 @@ export interface ProviderDriver {
    */
   answerOnce?(params: { model: string | null; system: string; prompt: string; timeoutMs: number; onStart(sessionId: string): void }): Promise<{ answer: string | null; error?: string; usage: AskUsage[] | null }>;
   /**
-   * MCP Apps (pages an MCP server draws for its tool calls), when the provider shows them (Codex's). A page can be read
+   * MCP Apps (pages an MCP server draws for its tool calls), when the provider shows them (Codex's, Copilot's). A page can be read
    * for any of its sessions; a tool call needs the session running here.
    */
   mcpApps?: {

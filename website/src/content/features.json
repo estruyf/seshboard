@@ -2238,7 +2238,7 @@
     },
     {
       "id": "feature:copilot-sessions",
-      "name": "GitHub Copilot sessions: Settings: Profiles offers Copilot CLI when it finds it (Add Copilot profile, Not now); Add profile asks which tool runs its sessions, uses Copilot CLI's own folder and skips sign in when it is signed in already, and ends on Copilot is ready (Start a Copilot session, Use Copilot for a project, Make it the default); New session groups profiles by tool, says what switching to Copilot turned off (Back to), offers Use Copilot for the project from now on and shows its premium requests; a Copilot session's ⋯ menu (Compact, Tools, Copy the last reply, Open in Copilot CLI, Done); its models, with Copilot Fusion's tiers (Standard, High, Max) after Auto; the same permission modes as Claude, Auto mode without asking; signed in with Copilot CLI's own login",
+      "name": "GitHub Copilot sessions: Settings: Profiles offers Copilot CLI when it finds it (Add Copilot profile, Not now); Add profile asks which tool runs its sessions, uses Copilot CLI's own folder and skips sign in when it is signed in already, and ends on Copilot is ready (Start a Copilot session, Use Copilot for a project, Make it the default); New session groups profiles by tool, says what switching to Copilot turned off (Back to), offers Use Copilot for the project from now on and shows its premium requests; a Copilot session's ⋯ menu (Compact, Tools, Copy the last reply, Open in Copilot CLI, Done); its models, with Copilot Fusion's tiers (Standard, High, Max) after Auto; the same permission modes as Claude, Auto mode without asking; its questions and its finished plan on the same question and plan cards as Claude's; signed in with Copilot CLI's own login",
       "page": "settings/other-agents"
     },
     {
@@ -3668,7 +3668,7 @@
     },
     {
       "id": "feature:mcp-apps",
-      "name": "MCP Apps in Codex sessions: a tool's page drawn in the conversation, with its buttons and your theme",
+      "name": "MCP Apps in Codex and GitHub Copilot sessions: a tool's page drawn in the conversation, with its buttons and your theme",
       "page": "sessions/visuals"
     },
     {
@@ -6163,7 +6163,7 @@
     },
     {
       "id": "feature:companion-agent",
-      "name": "A companion runs on the agent you pick: any profile that starts sessions (Claude Code, Mistral Vibe, GitHub Copilot, Codex), with its mark, models and effort; changing it starts a fresh chat on the new agent with its notes and a link to the old chat; the background look runs on its own agent where it can (Claude Code, Mistral Vibe) and Settings says when it can't",
+      "name": "A companion runs on the agent you pick: any profile that starts sessions (Claude Code, Mistral Vibe, GitHub Copilot, Codex), with its mark, models and effort; changing it starts a fresh chat on the new agent with its notes and a link to the old chat; the background look runs on its own agent where it can (Claude Code, Mistral Vibe, GitHub Copilot) and Settings says when it can't",
       "page": "sessions/orchestrator"
     },
     {

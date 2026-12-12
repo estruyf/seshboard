@@ -79,6 +79,10 @@ export interface ProviderHostsDeps {
   ephemeral?: { add(sessionId: string): void };
   /** A session is a pipeline's read-only step: when it resumes, only tools that read run. */
   readOnly?(sessionId: string): boolean;
+  /** A pipeline's plan step had its plan approved: what its agent gets instead (the next step builds it), as Claude Code's. */
+  planApproved?(sessionId: string, plan: string): string | null;
+  /** A pipeline answers a step's card for you (its plan, a question in a run without you), as Claude Code's; null to ask. */
+  autoAnswer?(request: PermissionRequest): PermissionDecision | null;
   /** What each session last ran with (its mode, model and effort), so a resume picks up where it left off. */
   settings?: {
     get(sessionId: string): { model?: string | null; effort?: Effort | null; permissionMode?: PermissionMode | null } | null | undefined;
@@ -118,6 +122,8 @@ interface Host {
   orchestrator: boolean;
   /** Text for after the provider's system prompt at each start: an orchestrator's role, a project's instructions. */
   appendSystem: string | null;
+  /** Requests the provider raised while it started, before `session` was set: handled once it is. */
+  early: Array<() => void>;
 }
 
 /**
@@ -186,6 +192,8 @@ export class ProviderHosts {
     this.deps.settings?.set(session.sessionId, { model: params.model, effort, permissionMode });
     this.deps.onCreated(session.sessionId, params.cwd);
     this.deps.onInfo(host.info);
+    // Once the session is known: a card for it never comes before it.
+    for (const handle of host.early.splice(0)) handle();
     // A new worktree's setup actions (installing its dependencies) run before the first message, as for Claude Code.
     await params.beforeFirstMessage?.(session.sessionId).catch((error: Error) => this.deps.log('warn', `Worktree setup for ${session.sessionId}: ${error.message}`));
     await this.deliver(host, params.prompt, params.attachments);
@@ -503,8 +511,22 @@ export class ProviderHosts {
       return true;
     }
     if (!host?.session) return false;
-    host.session.respond(requestId, decision);
+    const request = host.permissions.get(requestId);
+    if (request) this.answer(host.session, request, decision);
+    else host.session.respond(requestId, decision);
     return true;
+  }
+
+  /**
+   * Answers a card. A pipeline's plan step keeps an approved plan and isn't built here: its agent is told so, as Claude
+   * Code's is (`keepPlan` where the driver can leave Plan mode without building, else a denied plan).
+   */
+  private answer(session: DriverSession, request: PermissionRequest, decision: PermissionDecision): void {
+    const input = (decision.behavior === 'allow' ? (decision.updatedInput ?? request.input) : null) as Record<string, unknown> | null | undefined;
+    const instead = decision.behavior === 'allow' && request.toolName === 'ExitPlanMode' ? (this.deps.planApproved?.(request.sessionId, typeof input?.plan === 'string' ? input.plan : '') ?? null) : null;
+    if (!instead) session.respond(request.requestId, decision);
+    else if (session.keepPlan) session.keepPlan(request.requestId, instead);
+    else session.respond(request.requestId, { behavior: 'deny', message: instead, interrupt: false });
   }
 
   /** Takes a message out of Up next (to edit it in the box). */
@@ -584,6 +606,9 @@ export class ProviderHosts {
     const kept = this.deps.upNext?.list(sessionId) ?? [];
     host.queue = [...kept];
     this.update(host, { state: 'idle', queue: host.queue.map(summarise), queueHold: kept.length ? 'saved' : null });
+    // After idle, so a card raised while it started keeps the session at needs-you; outside the start's try, so a
+    // failing handler doesn't close a session that runs.
+    for (const handle of host.early.splice(0)) handle();
     this.deps.onContinued?.(sessionId);
     return host;
   }
@@ -669,6 +694,7 @@ export class ProviderHosts {
       readOnly: false,
       orchestrator: false,
       appendSystem: null,
+      early: [],
       info: {
         sessionId,
         cwd,
@@ -695,7 +721,7 @@ export class ProviderHosts {
 
   private eventsFor(host: Host) {
     const id = () => host.info.sessionId;
-    return {
+    const events = {
       stream: (delta: Omit<StreamDelta, 'sessionId'>) => this.deps.onStream({ ...delta, sessionId: id() }),
       messages: (messages: RawSessionMessage[], options?: { keep?: boolean }) => {
         if (options?.keep) this.deps.keepNotes?.(id(), messages);
@@ -724,6 +750,11 @@ export class ProviderHosts {
         if (state === 'idle') void this.next(host);
       },
       permission: (request: Omit<PermissionRequest, 'sessionId'>) => {
+        // Raised while the provider started (a resume's pending plan): the answers below need the session, and its id.
+        if (!host.session) {
+          host.early.push(() => events.permission(request));
+          return;
+        }
         // A read-only step answers by itself, with the same rule as Claude Code's read-only hook: reads run, the rest not.
         if (host.readOnly && host.session) {
           const input = request.input && typeof request.input === 'object' && !Array.isArray(request.input) ? (request.input as Record<string, unknown>) : {};
@@ -731,6 +762,12 @@ export class ProviderHosts {
           return;
         }
         const full = { ...request, sessionId: id() };
+        // Answered for you, the way a click is: an approved plan goes through `planApproved` too.
+        const auto = this.deps.autoAnswer?.(full) ?? null;
+        if (auto) {
+          this.answer(host.session, full, auto);
+          return;
+        }
         host.permissions.set(request.requestId, full);
         this.requests.set(request.requestId, id());
         this.update(host, { state: 'needs-you' });
@@ -755,10 +792,16 @@ export class ProviderHosts {
       model: (model: string) => {
         if (host.info.model !== model) this.update(host, { model });
       },
+      mode: (mode: PermissionMode) => {
+        if (host.info.permissionMode === mode) return;
+        this.deps.settings?.set(id(), { permissionMode: mode });
+        this.update(host, { permissionMode: mode });
+      },
       tasks: (tasks: BackgroundTask[]) => {
         if (JSON.stringify(tasks) !== JSON.stringify(host.info.backgroundTasks)) this.update(host, { backgroundTasks: tasks });
       },
     };
+    return events;
   }
 
   private update(host: Host, change: Partial<SessionHostInfo>): void {

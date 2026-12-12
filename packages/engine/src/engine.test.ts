@@ -2339,7 +2339,7 @@ describe('a companion on another agent (#424), end to end', () => {
     expect(own.options.systemMessage?.content).toContain('Keep pull requests small.');
     expect(own.options.mcpServers?.seshboard?.env.SESHBOARD_ORCHESTRATOR_ROLE).toBe('companion');
     const novaEnv = own.options.mcpServers!.seshboard!.env;
-    expect((await rpc.call('companions.list', {})).companions[0]).toMatchObject({ id, agent: 'GitHub Copilot', lookAvailable: false, sessionId });
+    expect((await rpc.call('companions.list', {})).companions[0]).toMatchObject({ id, agent: 'GitHub Copilot', lookAvailable: true, sessionId });
     idle(sessionId!);
 
     // @Nova from another session: it reaches Nova's chat, with that session linked.
