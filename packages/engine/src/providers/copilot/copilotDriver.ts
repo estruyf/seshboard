@@ -161,9 +161,10 @@ export const SESHBOARD_CLIENT = 'seshboard';
  * is passed: `copilot` uses its own login (`copilot` then `/login`, or the GitHub CLI's), which Seshboard never sees.
  */
 export const sdkCopilotClient: CreateCopilotClient = async ({ cliPath, cliArgs, env }) => {
-  const { CopilotClient, RuntimeConnection } = await import('@github/copilot-sdk');
+  const { CopilotClient, RuntimeConnection } = await import('@microsoft/copilot-sdk');
   const clean = Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => typeof e[1] === 'string'));
-  return new CopilotClient({ connection: RuntimeConnection.forStdio({ path: cliPath, ...(cliArgs?.length ? { args: cliArgs } : {}), env: clean }), logLevel: 'error' }) as unknown as CopilotSdkClient;
+  // `coding-agent`: the CLI's own defaults (tools, instructions), as `copilot` has them in a terminal.
+  return new CopilotClient({ mode: 'coding-agent', runtime: RuntimeConnection.forSpawnedStdio({ path: cliPath, ...(cliArgs?.length ? { args: cliArgs } : {}), env: clean }), observability: { logLevel: 'error' } }) as unknown as CopilotSdkClient;
 };
 
 export interface CopilotDriverOptions {

@@ -145,6 +145,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **GitHub Copilot sessions start again.** Newer Copilot CLI versions refused Seshboard with "SDK protocol version mismatch". Seshboard now speaks their version. If Copilot sessions stop starting with an older Copilot CLI, update it with `copilot update`.
 - **A companion's background look never stays quiet when it can't run.** When a look is due but the companion is paused, under Do not disturb, at a usage limit or has no chat yet, Settings and its Activity now say so, such as "Skipped Fri 04:00 PM: Do not disturb is on.". A look at a time that was skipped runs at its next time instead of hours late. Settings also shows when it last looked, and quick clicks on its days no longer undo each other.
 - **No stray scrollbars on the nav rail and tab strips.** The nav rail and the tab strips of a project page, the browser and the file viewer no longer show a scrollbar when they overflow.
 - **A cleaner fade in the job tray.** When a companion's job list scrolls, its last row now fades evenly into the tray, in light and dark, without a smear at its left edge or a scrollbar. "+n more" says how many jobs are left below, scrolls to them when you click it, and goes away at the end of the list.
