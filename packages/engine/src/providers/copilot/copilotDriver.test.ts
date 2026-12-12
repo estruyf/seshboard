@@ -82,7 +82,7 @@ function fakeSdk(auth: { isAuthenticated: boolean; statusMessage?: string; login
 }
 
 function recorder() {
-  const log = { stream: [] as Array<Omit<StreamDelta, 'sessionId'>>, messages: [] as RawSessionMessage[], states: [] as string[], permissions: [] as Array<Omit<PermissionRequest, 'sessionId'>>, done: [] as string[], usage: [] as unknown[], models: [] as string[], tasks: [] as BackgroundTask[][] };
+  const log = { stream: [] as Array<Omit<StreamDelta, 'sessionId'>>, messages: [] as RawSessionMessage[], states: [] as string[], permissions: [] as Array<Omit<PermissionRequest, 'sessionId'>>, done: [] as string[], usage: [] as unknown[], models: [] as string[], tasks: [] as BackgroundTask[][], modes: [] as string[] };
   const events: DriverEvents = {
     stream: (d) => log.stream.push(d),
     messages: (m) => log.messages.push(...m),
@@ -92,6 +92,7 @@ function recorder() {
     usage: (u) => log.usage.push(u),
     model: (m) => log.models.push(m),
     tasks: (t) => log.tasks.push(t),
+    mode: (m) => log.modes.push(m),
   };
   return { log, events };
 }
@@ -142,6 +143,62 @@ describe('copilotDriver', () => {
     expect(log.stream).toEqual([{ kind: 'text', text: 'Adding' }, { kind: 'clear', text: '' }, { kind: 'tool', text: 'Bash' }, { kind: 'clear', text: '' }]);
     expect(log.messages.map((m) => m.type)).toEqual(['assistant', 'user']);
     expect(log.done).toEqual(['p1']);
+  });
+
+  it("shows Copilot's question on the question card and answers with the pick or what was typed", async () => {
+    const sdk = fakeSdk();
+    const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
+    const { log, events } = recorder();
+    // Auto mode approves every permission, but never answers a question for you.
+    const session = await driver.start({ cwd: '/work/demo', model: null, permissionMode: 'auto' }, events);
+    const question = { question: 'Which database?', choices: ['Postgres', 'SQLite'] };
+    const picked = sdk.options().onUserInputRequest!({ ...question, requestId: 'q1' }, { sessionId: session.sessionId });
+    expect(log.permissions).toEqual([expect.objectContaining({ requestId: 'q1', toolName: 'AskUserQuestion', input: { questions: [{ question: 'Which database?', header: '', multiSelect: false, options: [{ label: 'Postgres', description: '' }, { label: 'SQLite', description: '' }] }] } })]);
+    await session.setMode('auto');
+    session.respond('q1', { behavior: 'allow', updatedInput: { answers: { 'Which database?': 'SQLite' } } });
+    await expect(picked).resolves.toEqual({ answer: 'SQLite', wasFreeform: false });
+    const typed = sdk.options().onUserInputRequest!(question, { sessionId: session.sessionId });
+    const id = log.permissions[1]!.requestId;
+    session.respond(id, { behavior: 'allow', updatedInput: { answers: { 'Which database?': 'MySQL' } } });
+    await expect(typed).resolves.toEqual({ answer: 'MySQL', wasFreeform: true });
+    expect(log.done).toEqual(['q1', id]);
+  });
+
+  it("shows Copilot's plan on the plan card: approving goes on in interactive mode, and the mode chip follows", async () => {
+    const sdk = fakeSdk();
+    const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
+    const { log, events } = recorder();
+    const session = await driver.start({ cwd: '/work/demo', model: null, permissionMode: 'plan' }, events);
+    const plan = { summary: 'Add a cache', planContent: '# Plan\n1. Add a cache', actions: ['exit_only', 'interactive', 'autopilot'], recommendedAction: 'autopilot' };
+    const kept = sdk.options().onExitPlanModeRequest!({ ...plan, requestId: 'x1' }, { sessionId: session.sessionId });
+    expect(log.permissions).toEqual([expect.objectContaining({ requestId: 'x1', toolName: 'ExitPlanMode', input: { plan: '# Plan\n1. Add a cache' } })]);
+    session.respond('x1', { behavior: 'deny', message: 'Keep it in memory' });
+    await expect(kept).resolves.toEqual({ approved: false, feedback: 'Keep it in memory' });
+
+    const approved = sdk.options().onExitPlanModeRequest!({ ...plan, planContent: undefined, requestId: 'x2' }, { sessionId: session.sessionId });
+    expect(log.permissions[1]!.input).toEqual({ plan: 'Add a cache' });
+    session.respond('x2', { behavior: 'allow' });
+    await expect(approved).resolves.toEqual({ approved: true, selectedAction: 'interactive' });
+    sdk.emit({ type: 'session.mode_changed', data: { previousMode: 'plan', newMode: 'interactive' } });
+    expect(log.modes).toEqual(['default']);
+    // Approve and accept edits sets Accept edits next: interactive already, so Copilot is not asked again.
+    await session.setMode('acceptEdits');
+    sdk.emit({ type: 'session.mode_changed', data: { previousMode: 'plan', newMode: 'interactive' } });
+    expect(log.modes).toEqual(['default']);
+    expect(sdk.calls.filter((c) => c.startsWith('mode:'))).toEqual(['mode:plan']);
+  });
+
+  it('answers an open question and plan as not answered when the turn stops', async () => {
+    const sdk = fakeSdk();
+    const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
+    const { log, events } = recorder();
+    const session = await driver.start({ cwd: '/work/demo', model: null, permissionMode: 'plan' }, events);
+    const question = sdk.options().onUserInputRequest!({ question: 'Which one?', requestId: 'q1' }, { sessionId: session.sessionId });
+    const plan = sdk.options().onExitPlanModeRequest!({ summary: 'Plan', actions: ['interactive'], recommendedAction: 'interactive', requestId: 'x1' }, { sessionId: session.sessionId });
+    await session.interrupt();
+    await expect(question).resolves.toEqual({ answer: 'The user did not answer.', wasFreeform: true });
+    await expect(plan).resolves.toEqual({ approved: false, feedback: 'The user did not answer.' });
+    expect(log.done).toEqual(['q1', 'x1']);
   });
 
   it('stops a turn, answering what is still open, and resumes by id', async () => {
