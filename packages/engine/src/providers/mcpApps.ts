@@ -16,8 +16,9 @@ export interface McpAppToolPolicy {
 /** A tool as the server lists it, or null when it isn't one of its tools. */
 export function mcpAppToolPolicy(name: string, tool: unknown): McpAppToolPolicy | null {
   if (!tool || typeof tool !== 'object') return null;
-  const t = tool as { title?: unknown; annotations?: { title?: unknown; readOnlyHint?: unknown } | null; _meta?: { ui?: { visibility?: unknown } | null } | null };
-  const visibility = t._meta?.ui?.visibility;
+  const t = tool as { title?: unknown; annotations?: { title?: unknown; readOnlyHint?: unknown } | null; _meta?: { ui?: { visibility?: unknown } | null } | null; ui?: { visibility?: unknown } | null };
+  // MCP's own `_meta.ui`, or Copilot's normalised copy of it (`ui`).
+  const visibility = t._meta?.ui?.visibility ?? t.ui?.visibility;
   const callable = !Array.isArray(visibility) || visibility.includes('app');
   const title = [t.annotations?.title, t.title].find((v): v is string => typeof v === 'string' && v.trim() !== '') ?? name;
   return { callable, readOnly: t.annotations?.readOnlyHint === true, title };

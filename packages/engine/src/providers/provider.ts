@@ -113,6 +113,8 @@ export interface DriverEvents {
   usage(usage: { contextTokens?: number; contextMax?: number; spent?: { amount: number; unit: string } }): void;
   /** The session's model changed (by a command, or the provider's Auto picking one). */
   model(model: string): void;
+  /** The session's mode changed by itself (Copilot leaving Plan mode once you approve its plan, or a command). */
+  mode?(mode: PermissionMode): void;
   /** The work it keeps running in the background now (shell commands, agents), for the pill and the panel. */
   tasks?(tasks: BackgroundTask[]): void;
 }
@@ -237,7 +239,7 @@ export interface ProviderDriver {
    */
   answerOnce?(params: { model: string | null; system: string; prompt: string; timeoutMs: number; onStart(sessionId: string): void }): Promise<{ answer: string | null; error?: string; usage: AskUsage[] | null }>;
   /**
-   * MCP Apps (pages an MCP server draws for its tool calls), when the provider shows them (Codex's). A page can be read
+   * MCP Apps (pages an MCP server draws for its tool calls), when the provider shows them (Codex's, Copilot's). A page can be read
    * for any of its sessions; a tool call needs the session running here.
    */
   mcpApps?: {
