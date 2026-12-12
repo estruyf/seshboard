@@ -4,6 +4,8 @@ import { sdkSessionOptions } from './copilotSdk.ts';
 describe('sdkSessionOptions', () => {
   it("puts Seshboard's options in the SDK's groups, a Fusion tier under github.capi", async () => {
     const asked: unknown[] = [];
+    const onUserInputRequest = async () => ({ answer: 'Yes', wasFreeform: false });
+    const onExitPlanModeRequest = async () => ({ approved: false });
     const options = sdkSessionOptions({
       workingDirectory: '/work/demo',
       clientName: 'seshboard',
@@ -17,7 +19,10 @@ describe('sdkSessionOptions', () => {
       excludedTools: ['builtin:*'],
       skipCustomInstructions: true,
       enableApps: true,
+      permissionMode: 'manual',
       onPermissionRequest: async (request) => (asked.push(request), { kind: 'approve-once' }),
+      onUserInputRequest,
+      onExitPlanModeRequest,
     });
     expect(options).toMatchObject({
       workingDirectory: '/work/demo',
@@ -34,6 +39,8 @@ describe('sdkSessionOptions', () => {
     });
     // Nothing left at the top level that the SDK no longer reads there.
     expect(Object.keys(options).filter((k) => options[k as keyof typeof options] !== undefined).sort()).toEqual(['clientName', 'events', 'filesystem', 'github', 'inference', 'instructions', 'interaction', 'mcp', 'model', 'permissions', 'systemMessage', 'tools', 'workingDirectory']);
+    expect(options.interaction).toEqual({ onUserInputRequest, onExitPlanModeRequest });
+    expect(options.permissions!.mode).toBe('manual');
     await expect(options.permissions!.onRequest!({ kind: 'read', path: '/a' } as never, { sessionId: 's' } as never)).resolves.toEqual({ kind: 'approve-once' });
     expect(asked).toEqual([{ kind: 'read', path: '/a' }]);
   });
