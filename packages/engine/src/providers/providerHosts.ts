@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   RpcError,
+  type ApiRetry,
   type BackgroundTask,
   type Capabilities,
   type Effort,
@@ -901,7 +902,7 @@ export class ProviderHosts {
         host.stopping = false;
         // Stop holds Up next, and so does a failed turn; Send now (`continue`) goes on with it.
         const queueHold = !host.queue.length ? null : state === 'error' ? 'error' : stopped === 'hold' ? 'stopped' : host.info.queueHold;
-        this.update(host, { ...(state === 'error' ? { state: 'error' as const, error: error ?? null, queueHold } : { state: 'idle' as const, queueHold }), ...(host.info.compacting ? { compacting: false } : {}) });
+        this.update(host, { ...(state === 'error' ? { state: 'error' as const, error: error ?? null, queueHold } : { state: 'idle' as const, queueHold }), ...(host.info.compacting ? { compacting: false } : {}), ...(host.info.apiRetry ? { apiRetry: undefined } : {}) });
         if (ended) {
           const outcome: TurnOutcome =
             state === 'error'
@@ -965,6 +966,9 @@ export class ProviderHosts {
       },
       compacting: (on: boolean) => {
         if ((host.info.compacting === true) !== on) this.update(host, { compacting: on });
+      },
+      apiRetry: (retry: ApiRetry | null) => {
+        if (retry || host.info.apiRetry) this.update(host, { apiRetry: retry ?? undefined });
       },
       tasks: (tasks: BackgroundTask[]) => {
         if (JSON.stringify(tasks) !== JSON.stringify(host.info.backgroundTasks)) this.update(host, { backgroundTasks: tasks });

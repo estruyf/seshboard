@@ -109,7 +109,7 @@ function fakeSdk(auth: { isAuthenticated: boolean; statusMessage?: string; login
 }
 
 function recorder() {
-  const log = { stream: [] as Array<Omit<StreamDelta, 'sessionId'>>, messages: [] as RawSessionMessage[], states: [] as string[], permissions: [] as Array<Omit<PermissionRequest, 'sessionId'>>, done: [] as string[], usage: [] as unknown[], models: [] as string[], tasks: [] as BackgroundTask[][], modes: [] as string[], compacting: [] as boolean[] };
+  const log = { stream: [] as Array<Omit<StreamDelta, 'sessionId'>>, messages: [] as RawSessionMessage[], states: [] as string[], permissions: [] as Array<Omit<PermissionRequest, 'sessionId'>>, done: [] as string[], usage: [] as unknown[], models: [] as string[], tasks: [] as BackgroundTask[][], modes: [] as string[], compacting: [] as boolean[], retries: [] as Array<unknown> };
   const events: DriverEvents = {
     stream: (d) => log.stream.push(d),
     messages: (m) => log.messages.push(...m),
@@ -121,6 +121,7 @@ function recorder() {
     tasks: (t) => log.tasks.push(t),
     mode: (m) => log.modes.push(m),
     compacting: (on) => log.compacting.push(on),
+    apiRetry: (r) => log.retries.push(r),
   };
   return { log, events };
 }
@@ -461,6 +462,28 @@ describe('copilotDriver', () => {
     expect(log.compacting).toEqual([true, false, true, false]);
     // Only the one that worked leaves the note.
     expect(log.messages.map((m) => [m.uuid, m.type, (m.message as { subtype?: string }).subtype])).toEqual([['c2', 'system', 'compact_boundary']]);
+  });
+
+  it('shows a failed model call as a retry until a call gets through, and a warning as a notice', async () => {
+    const sdk = fakeSdk();
+    const { log, events } = recorder();
+    await copilotDriver({ binary, env, createClient: sdk.createClient }).start({ cwd: '/work/demo', model: null, permissionMode: 'default' }, events);
+    sdk.emit({ type: 'assistant.turn_start', data: {} });
+    sdk.emit({ type: 'model.call_failure', data: { source: 'top_level', statusCode: 429, retryAttempt: 1, failureKind: 'api' } });
+    sdk.emit({ type: 'model.call_failure', data: { source: 'top_level', failureKind: 'transport' } });
+    // A sub-agent's failure is not this turn's.
+    sdk.emit({ type: 'model.call_failure', data: { source: 'subagent', statusCode: 500 } });
+    sdk.emit({ type: 'assistant.service_tier_wait', data: { attempt: 2, retryAfterSeconds: 30, remainingBudgetSeconds: 200, serviceTier: 'flex', turnId: 't' } });
+    sdk.emit({ type: 'assistant.message_delta', data: { deltaContent: 'Hi' } });
+    sdk.emit({ type: 'session.warning', id: 'w1', data: { warningType: 'rate_limit', message: 'You are close to your limit' } });
+    const now = expect.any(Number);
+    expect(log.retries).toEqual([
+      { attempt: 2, maxRetries: 0, delayMs: 0, status: 429, at: now },
+      { attempt: 1, maxRetries: 0, delayMs: 0, status: null, at: now, noResponse: true },
+      { attempt: 2, maxRetries: 0, delayMs: 30_000, status: 529, at: now },
+      null,
+    ]);
+    expect(log.messages.map((m) => [m.uuid, m.type, (m.message as { content: Array<{ text: string }> }).content[0]!.text])).toEqual([['w1', 'system', 'You are close to your limit']]);
   });
 
   it('offers Fusion tiers after Auto, starts and switches to them with the tier, and reports them back', async () => {

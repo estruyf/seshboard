@@ -227,6 +227,11 @@ export class CopilotConverter {
       case 'session.compaction_complete':
         // Claude Code's note for it. A compaction that failed changed nothing: no note.
         return data.success === false ? [] : [{ ...base, type: 'system', message: { subtype: 'compact_boundary' } }];
+      case 'session.warning': {
+        // Copilot's own warning for the timeline (a model's rate limit, a policy): a notice, as Claude Code's are.
+        const text = str(data.message)?.trim();
+        return text ? [{ ...base, type: 'system', message: { role: 'system', content: [{ type: 'text', text }] } }] : [];
+      }
       case 'tool.execution_complete': {
         const id = str(data.toolCallId) ?? '';
         if (this.hidden.has(id)) return [];

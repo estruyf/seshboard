@@ -652,6 +652,20 @@ describe('ProviderHosts move, context and retry', () => {
     expect(last().compacting).toBe(false);
   });
 
+  it('shows a retry while the provider retries, and drops it when the turn ends', async () => {
+    const { hosts, events, last, turn } = setup();
+    await send(hosts, 'go');
+    turn.start();
+    const retry = { attempt: 1, maxRetries: 0, delayMs: 0, status: 429, at: 1 };
+    events().apiRetry!(retry);
+    expect(last().apiRetry).toEqual(retry);
+    events().apiRetry!(null);
+    expect(last().apiRetry).toBeUndefined();
+    events().apiRetry!(retry);
+    events().state('error', 'boom');
+    expect(last().apiRetry).toBeUndefined();
+  });
+
   it('does not send a message again that the provider got, even when its turn failed', async () => {
     const { hosts, calls, turn, events } = setup();
     await send(hosts, 'fix it');

@@ -1,6 +1,10 @@
+import type { ApiRetry } from '@seshboard/protocol';
 import type { DriverEvents } from '../provider.ts';
 import { claudeTool, CopilotConverter, isHiddenTool, type CopilotEvent } from './copilotEvents.ts';
 import { modelOfChange } from './copilotFusion.ts';
+
+/** Events that show a model call got through, or the turn is over. */
+const PROGRESS = new Set(['assistant.message_delta', 'assistant.reasoning_delta', 'assistant.usage', 'assistant.message', 'tool.execution_start', 'session.idle', 'session.error', 'abort']);
 
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 
@@ -13,10 +17,12 @@ const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 export class CopilotLive {
   private readonly converter = new CopilotConverter();
   private streaming = false;
+  /** The retry line is up: the next sign of progress takes it down. */
+  private retrying = false;
   /** Premium requests this session has used while it ran here. */
   private spent = 0;
 
-  constructor(private readonly events: Pick<DriverEvents, 'stream' | 'messages' | 'state' | 'usage' | 'model' | 'compacting'>) {}
+  constructor(private readonly events: Pick<DriverEvents, 'stream' | 'messages' | 'state' | 'usage' | 'model' | 'compacting' | 'apiRetry'>) {}
 
   handle(event: CopilotEvent): void {
     const data = (event.data ?? {}) as Record<string, unknown>;
@@ -26,6 +32,8 @@ export class CopilotLive {
     if (ends) this.send(messages);
     // A subagent's own steps stay out of the conversation, as on disk.
     const sub = !!str(data.parentToolCallId);
+    // A reply, a tool or a call's cost means the call got through.
+    if (this.retrying && !sub && PROGRESS.has(event.type)) this.retry(null);
     switch (event.type) {
       case 'assistant.turn_start':
         if (!sub) this.events.state('running');
@@ -66,6 +74,20 @@ export class CopilotLive {
         if (model) this.events.model(model);
         break;
       }
+      case 'model.call_failure': {
+        // A failed call the runtime goes on with (the turn's own error follows when it doesn't). A sub-agent's isn't this turn's.
+        if (sub || (str(data.source) ?? 'top_level') !== 'top_level') break;
+        const status = typeof data.statusCode === 'number' ? data.statusCode : null;
+        // Copilot says how many tries it has left to no one: 0 leaves "(1 of 3)" out of the line.
+        this.retry({ attempt: (typeof data.retryAttempt === 'number' ? data.retryAttempt : 0) + 1, maxRetries: 0, delayMs: 0, status, at: Date.now(), ...(status === null && data.failureKind === 'transport' ? { noResponse: true } : {}) });
+        break;
+      }
+      case 'assistant.service_tier_wait': {
+        // The flex tier had no capacity: the runtime waits and asks again, like Claude Code's overloaded API.
+        const wait = typeof data.retryAfterSeconds === 'number' ? data.retryAfterSeconds : 0;
+        this.retry({ attempt: typeof data.attempt === 'number' ? data.attempt : 1, maxRetries: 0, delayMs: Math.max(0, wait) * 1000, status: 529, at: Date.now() });
+        break;
+      }
       case 'session.compaction_start':
         this.events.compacting?.(true);
         break;
@@ -84,6 +106,11 @@ export class CopilotLive {
         break;
     }
     if (!ends) this.send(messages);
+  }
+
+  private retry(retry: ApiRetry | null): void {
+    this.retrying = retry !== null;
+    this.events.apiRetry?.(retry);
   }
 
   private send(messages: ReturnType<CopilotConverter['push']>): void {
