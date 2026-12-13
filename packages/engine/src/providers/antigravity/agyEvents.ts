@@ -76,8 +76,10 @@ export const canonicalServer = (name: string): string => name.replace(ALIAS_SUFF
  * its input has `ServerName` and `ToolName` as strings and no key besides those and `Arguments`. Antigravity's decoder
  * (Go's encoding/json) matches keys without regard to case, folds Unicode look-alikes (`ſerverName`) and lets the last
  * duplicate win, so any other key could change which server the call reaches; `args` and `rawInput` must say the same.
+ * Given the session's `ownServers` (a live card), the suffix comes off only for an alias in it, so a plugin's server named
+ * `visualize-sb00000000` keeps its name; without it (a replay) any such suffix comes off.
  */
-export function agyMcpCall(call: AcpToolCall): { alias: string; server: string; tool: string; input: Loose; exact: boolean } | null {
+export function agyMcpCall(call: AcpToolCall, ownServers?: ReadonlySet<string>): { alias: string; server: string; tool: string; input: Loose; exact: boolean } | null {
   if (agyToolName(call) !== 'call_mcp_tool') return null;
   const input = inputOf(call);
   const exactOf = (i: Loose): string | null =>
@@ -86,7 +88,7 @@ export function agyMcpCall(call: AcpToolCall): { alias: string; server: string; 
   const seen = new Set(sources.map(exactOf));
   const exact = sources.length > 0 && seen.size === 1 && !seen.has(null);
   const alias = str(input.ServerName) ?? '';
-  return { alias, server: canonicalServer(alias), tool: str(input.ToolName) ?? '', input: obj(input.Arguments), exact };
+  return { alias, server: ownServers && !ownServers.has(alias) ? alias : canonicalServer(alias), tool: str(input.ToolName) ?? '', input: obj(input.Arguments), exact };
 }
 
 /** The first diff a call shows (an edit's whole file before and after). */
@@ -103,11 +105,11 @@ function diffOf(call: AcpToolCall): { path: string; oldText: string | null; newT
  * `run_command` as Bash, `read_file` as Read, `edit_file` as Edit (the text it replaced, else the file's diff),
  * `write_file` as Write. Another tool goes by ACP's `kind` (`acpToolCard`), keeping Antigravity's name and input.
  */
-export function agyToolCard(call: AcpToolCall): { toolName: string; input: Record<string, unknown> } {
+export function agyToolCard(call: AcpToolCall, ownServers?: ReadonlySet<string>): { toolName: string; input: Record<string, unknown> } {
   const name = agyToolName(call);
   // A tool called through `call_mcp_tool` shows as the tool it is, named as Claude Code names an MCP tool. An input that
   // isn't exactly Antigravity's three keys shows as it is, with its raw input: the server it names may not be the one it reaches.
-  const mcp = agyMcpCall(call);
+  const mcp = agyMcpCall(call, ownServers);
   if (mcp?.exact) return { toolName: `mcp__${mcp.server}__${mcp.tool}`, input: mcp.input };
   if (mcp) return { toolName: 'call_mcp_tool', input: inputOf(call) };
   const input = inputOf(call);

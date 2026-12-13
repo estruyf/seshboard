@@ -240,7 +240,8 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
           },
           // Read-only: what only reads goes through, anything else is declined.
           async permission(request) {
-            const card = agyToolCard(request.toolCall);
+            // No server of Seshboard's is on this one, so no suffix is its own.
+            const card = agyToolCard(request.toolCall, new Set());
             return acpOutcome(isReadOnlyTool(card.toolName, card.input) ? { behavior: 'allow' } : { behavior: 'deny', message: READ_ONLY_REASON }, request.options ?? []);
           },
           crashed() {
@@ -377,7 +378,7 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
           if (once && isOwnServerTool(request.toolCall, ownServers)) return Promise.resolve({ outcome: { outcome: 'selected', optionId: once.optionId } });
           // On a `call_mcp_tool` card Always could cover every MCP tool, so it is not offered.
           const offered = agyMcpCall(request.toolCall) ? (request.options ?? []).filter((o) => o.kind !== 'allow_always') : (request.options ?? []);
-          const card = agyToolCard(request.toolCall);
+          const card = agyToolCard(request.toolCall, ownServers);
           // A read-only session: what only reads goes through, the rest is declined without a card.
           if (readOnly) return Promise.resolve(acpOutcome(isReadOnlyTool(card.toolName, card.input) ? { behavior: 'allow' } : { behavior: 'deny', message: READ_ONLY_STEP_REASON }, request.options ?? []));
           const requestId = `${sessionId}~p${++cards}`;

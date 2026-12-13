@@ -92,6 +92,10 @@ describe('agyToolCard through call_mcp_tool', () => {
     // This session's names (`<name>-sb<8 hex>`): the UI renders `mcp__visualize__…` and the browser cards by the canonical name.
     expect(agyToolCard(named('visualize-sb1a2b3c4d')).toolName).toBe('mcp__visualize__show_widget');
     expect(agyToolCard(named('seshboard-browser-sb00ff00ff')).toolName).toBe('mcp__seshboard-browser__show_widget');
+    // A live card strips the suffix only for this session's own alias: a plugin's `visualize-sb00000000` stays as it is.
+    const own = new Set(['visualize-sb1a2b3c4d']);
+    expect(agyToolCard(named('visualize-sb1a2b3c4d'), own).toolName).toBe('mcp__visualize__show_widget');
+    expect(agyToolCard(named('visualize-sb00000000'), own).toolName).toBe('mcp__visualize-sb00000000__show_widget');
     // A session from before the names (its history has the canonical one), and a user's own server.
     expect(agyToolCard(named('visualize')).toolName).toBe('mcp__visualize__show_widget');
     expect(agyToolCard(named('github')).toolName).toBe('mcp__github__show_widget');
