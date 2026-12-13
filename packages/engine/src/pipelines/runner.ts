@@ -857,7 +857,8 @@ export class PipelineRunner {
     this.deps.runs.startStep(runId, run.step, round, step.name);
     this.emit(runId);
     try {
-      const text = commitMessage?.trim() || (await this.pushPreview(runId)).message;
+      // Nothing wrote one (no Claude login to ask): the run's title, as the pull request has.
+      const text = commitMessage?.trim() || (await this.pushPreview(runId)).message || linkLabel(run.title);
       const { title, body } = this.pullRequestText(runId);
       const pushed = await this.deps.push(this.deps.runs.get(runId)!, { message: text, title, body, draft: step.draft });
       this.deps.runs.updateStep(runId, run.step, round, { status: 'done', outcome: 'clean', reason: pushReason(pushed), endedAt: this.now() });

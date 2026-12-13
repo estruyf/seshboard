@@ -91,7 +91,7 @@ function world(options: { hold?: () => StepHold | null; actions?: StepActionResu
    * The checkout as Push sees it, how many previews were written, whether it has nothing to commit or push, and the
    * name Push gives the branch when the remote's rules refuse it.
    */
-  const checkout: { stamp: string; previews: number; nothing: boolean; renamed: { from: string; to: string } | null } = { stamp: 'a', previews: 0, nothing: false, renamed: null };
+  const checkout: { stamp: string; previews: number; nothing: boolean; renamed: { from: string; to: string } | null; message: string } = { stamp: 'a', previews: 0, nothing: false, renamed: null, message: 'feat(usage): add a toggle' };
   /** Sessions with a question or permission waiting for an answer. */
   const asking = new Set<string>();
   const titles = new Map<string, string>();
@@ -154,7 +154,7 @@ function world(options: { hold?: () => StepHold | null; actions?: StepActionResu
     checkoutStamp: async () => checkout.stamp,
     pushPreview: async () => {
       checkout.previews++;
-      return { message: 'feat(usage): add a toggle', files: 6, branch: 'worktree-run-1', base: 'main', problem: null };
+      return { message: checkout.message, files: 6, branch: 'worktree-run-1', base: 'main', problem: null };
     },
     push: async (_run, request) => {
       pushed.push(request);
@@ -883,6 +883,17 @@ describe('PipelineRunner', () => {
     await w.end(w.last().id);
     expect(w.pushed).toHaveLength(1);
     expect(w.state(run.id).run).toMatchObject({ status: 'done', pr: { number: 152 } });
+  });
+
+  it("commits with the run's title when nothing could write the message (no Claude login on a Copilot-only machine)", async () => {
+    const steps: PipelineStep[] = [builtInPipelines()[1]!.steps[0]!, { kind: 'push', name: 'Push', draft: false }];
+    const w = world({ pipelines: [{ ...builtInPipelines()[1]!, id: 'mine', name: 'Mine', builtIn: false, steps }] });
+    w.checkout.message = '';
+    await w.runner.start({ pipelineId: 'mine', task: 'Fix #7', projectRoot: ROOT, trigger: { title: '#7 Fix it', context: null, unattended: true, autoPush: true } });
+    await w.end(w.last().id);
+    expect(w.pushed).toHaveLength(1);
+    expect(w.pushed[0]!.message).toBe(w.pushed[0]!.title);
+    expect(w.pushed[0]!.message).not.toBe('');
   });
 
   it('keeps Push waiting in a run without stopping, unless the trigger opens the pull request', async () => {
