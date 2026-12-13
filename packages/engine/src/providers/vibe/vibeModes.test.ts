@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { VIBE_MODES, vibePolicy } from './vibeModes.ts';
 
 describe('VIBE_MODES', () => {
-  it('is Ask before edits, Accept edits and Bypass permissions, in that order (the first is the default)', () => {
-    expect(VIBE_MODES.map((mode) => mode.value)).toEqual(['default', 'acceptEdits', 'bypassPermissions']);
+  it('is Ask before edits, Accept edits, Auto mode and Bypass permissions, in that order (the first is the default)', () => {
+    expect(VIBE_MODES.map((mode) => mode.value)).toEqual(['default', 'acceptEdits', 'auto', 'bypassPermissions']);
     expect(VIBE_MODES[0]!.label).toBe('Ask before edits');
   });
 });
@@ -12,6 +12,7 @@ describe('vibePolicy', () => {
   it('maps the modes to Vibe\'s approval policies', () => {
     expect(vibePolicy('default')).toBe('ask');
     expect(vibePolicy('acceptEdits')).toBe('accept-edits');
+    expect(vibePolicy('auto')).toBe('smart-approve');
     expect(vibePolicy('bypassPermissions')).toBe('auto-approve');
   });
 

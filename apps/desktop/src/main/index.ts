@@ -4855,7 +4855,7 @@ async function runVibeStep(win: BrowserWindow): Promise<string> {
     const efforts = await menuChoices('effort');
     if (efforts.join(',') !== ',low,medium,high') return `New session's effort menu with Vibe lists ${JSON.stringify(efforts)}`;
     const modes = await menuChoices('mode');
-    if (modes.join(',') !== 'default,acceptEdits,bypassPermissions') return `New session's mode menu with Vibe lists ${JSON.stringify(modes)}`;
+    if (modes.join(',') !== 'default,acceptEdits,auto,bypassPermissions') return `New session's mode menu with Vibe lists ${JSON.stringify(modes)}`;
     await shot(win, 'new-session-vibe.png');
     const toggle = `document.querySelector('${nsv} [data-worktree-switch]')`;
     if (await js(`${toggle}?.getAttribute('aria-checked') === 'true'`)) await js(`${toggle}.click()`);

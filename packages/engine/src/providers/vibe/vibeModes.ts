@@ -8,17 +8,20 @@ import type { PermissionMode, ProviderMode } from '@seshboard/protocol';
 export const VIBE_MODES: ProviderMode[] = [
   { value: 'default', label: 'Ask before edits', description: 'Approve every edit and command' },
   { value: 'acceptEdits', label: 'Accept edits', description: 'Edits in the folder apply, commands still ask' },
+  { value: 'auto', label: 'Auto mode', description: "Vibe's Smart Approve runs what it finds safe and asks for the rest" },
   { value: 'bypassPermissions', label: 'Bypass permissions', description: 'Vibe keeps going, without asking' },
 ];
 
 /** One of Vibe's approval policies, as `agentConfig.approvalPolicy` takes it. */
-export type VibePolicy = 'ask' | 'accept-edits' | 'auto-approve';
+export type VibePolicy = 'ask' | 'accept-edits' | 'smart-approve' | 'auto-approve';
 
-const POLICIES: Partial<Record<PermissionMode, VibePolicy>> = { default: 'ask', acceptEdits: 'accept-edits', bypassPermissions: 'auto-approve' };
+const POLICIES: Partial<Record<PermissionMode, VibePolicy>> = { default: 'ask', acceptEdits: 'accept-edits', auto: 'smart-approve', bypassPermissions: 'auto-approve' };
 
 /**
  * Vibe's policy for one of Seshboard's modes. A read-only session (a pipeline's read-only step) asks before every
  * tool call, and the host answers what only reads itself. A mode Vibe has no policy for is Ask before edits.
+ * Smart Approve ships behind an experiment on Vibe's side, so a start that Vibe refuses for it falls back to Ask
+ * (`vibeDriver.ts`).
  */
 export function vibePolicy(mode: PermissionMode, readOnly = false): VibePolicy {
   if (readOnly) return 'ask';

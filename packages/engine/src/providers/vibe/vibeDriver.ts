@@ -459,14 +459,24 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
       const open = async (resume: string | null): Promise<SessionState> => {
         // The instructions and the servers go on a resume too: Vibe takes the session's config again as it opens it.
         const agentConfig = { cwd: config.cwd, approvalPolicy: policy(), ...(instructions ? { instructions } : {}), ...(servers.length ? { mcpServers: servers } : {}) };
-        const { state } = resume
-          ? await conn.request('session/resume', { sessionId: resume, agentConfig })
-          : await conn.request('session/start', {
-              agentConfig,
-              ...(model ? { model } : {}),
-              ...(effort ? { reasoningEffort: effort } : {}),
-              sessionOnly: true,
-            });
+        const begin = (approvalPolicy: string) => {
+          const withPolicy = { ...agentConfig, approvalPolicy };
+          return resume
+            ? conn.request('session/resume', { sessionId: resume, agentConfig: withPolicy })
+            : conn.request('session/start', {
+                agentConfig: withPolicy,
+                ...(model ? { model } : {}),
+                ...(effort ? { reasoningEffort: effort } : {}),
+                sessionOnly: true,
+              });
+        };
+        // Smart Approve is behind an experiment on Vibe's side: where it isn't on, Vibe refuses the policy and the
+        // session starts in Ask instead, which only asks more.
+        const { state } = await begin(agentConfig.approvalPolicy).catch((failed: Error) => {
+          if (agentConfig.approvalPolicy !== 'smart-approve' || !/approval policy|smart/i.test(failed.message)) throw failed;
+          log('warn', `Vibe's Smart Approve isn't on for this account (${failed.message}), so the session asks before edits`);
+          return begin(vibePolicy('default'));
+        });
         const session = obj(state.session);
         sessionId = str(session.id) ?? resume ?? '';
         sessionModel = str(session.model) ?? model;

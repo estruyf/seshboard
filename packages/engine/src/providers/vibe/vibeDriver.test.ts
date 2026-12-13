@@ -141,6 +141,20 @@ describe('vibeDriver', () => {
     expect(driver.sessions().size).toBe(0);
   });
 
+  it('starts Auto mode in Smart Approve, and in Ask where Vibe refuses that policy', async () => {
+    const { server, driver, calls } = setup();
+    const first = await driver.start({ cwd: CWD, model: null, permissionMode: 'auto' }, recorder().events);
+    expect(calls('session/start')[0]).toMatchObject({ agentConfig: { approvalPolicy: 'smart-approve' } });
+    await first.close();
+    server.setHandler('session/start', (params) => {
+      if ((params.agentConfig as { approvalPolicy?: string }).approvalPolicy === 'smart-approve') throw new Error("Approval policy 'smart-approve' is unavailable.");
+      return state(S) as never;
+    });
+    const second = await driver.start({ cwd: CWD, model: null, permissionMode: 'auto' }, recorder().events);
+    expect(calls('session/start').slice(-2).map((c) => (c.agentConfig as { approvalPolicy?: string }).approvalPolicy)).toEqual(['smart-approve', 'ask']);
+    await second.close();
+  });
+
   it('resumes the session named, with the folder and the policy, and its context as the meter starts', async () => {
     const { server, driver } = setup();
     const { events, usages } = recorder();
