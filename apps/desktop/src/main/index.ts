@@ -4134,9 +4134,13 @@ async function runProvidersStep(win: BrowserWindow): Promise<string> {
     const chip = `document.querySelector('${nsv} [data-profile-select]')`;
     if (!(await waitInPage(win, `${chip}?.dataset.value === ${JSON.stringify(profileId)}`, 5_000))) return 'Start a Copilot session did not open New session on the Copilot profile';
     // No project open yet (the throwaway profile has none): one with sessions is added and picked, which keeps the
-    // Copilot profile. It is removed again at the end.
+    // Copilot profile. It is removed again at the end. In the full run New session keeps the folder the profiles step
+    // left, which is no project any more (the projects step removes its own): that one is added the same way, or the
+    // link to make Copilot the project's is not offered.
     const folderOf = `document.querySelector('${nsv} [data-folder-select]')?.dataset.value`;
-    if (!(await js(`!!${folderOf}`))) {
+    const notProject = `!!document.querySelector('${nsv} [data-add-as-project]')`;
+    await waitInPage(win, `!${folderOf} || ${notProject}`, 2_000);
+    if (!(await js(`!!${folderOf} && !${notProject}`))) {
       await js(`document.querySelector('${nsv} [data-add-folder]')?.click()`);
       if (!(await waitInPage(win, "!!document.querySelector('[data-add-project-dialog] [data-known-project][data-added=\"false\"]')", 5_000))) return 'New session has no project to add';
       addedProject = (await js(
