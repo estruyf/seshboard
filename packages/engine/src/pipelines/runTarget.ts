@@ -13,3 +13,24 @@ export function triggerRunTarget(
   const provider = profiles.providerOf(id);
   return { profileId: id, provider: provider === 'claude' ? null : provider };
 }
+
+/**
+ * The profile a Claude Code step (or anything else a run asks Claude Code for: its commit message, its actions' environment)
+ * uses: always a Claude Code profile, never a provider's. The run's own when it is Claude Code's, else the project's
+ * when that is, else the built-in one.
+ */
+export function claudeProfileFor(runProfileId: string | null, projectProfileId: string, isClaudeProfile: (id: string) => boolean, builtIn: string): string {
+  for (const id of [runProfileId, projectProfileId]) if (id && isClaudeProfile(id)) return id;
+  return builtIn;
+}
+
+/**
+ * The provider an inferred run (no `runOn`: an agent's `run_pipeline`, the phone, another computer) moves its steps to.
+ * Normally none: the run stays on Claude Code, wherever its parent session runs. When there is no Claude Code login on
+ * this machine it would fail, so it uses the parent session's provider instead. `claudeSignedIn` reads the account
+ * Claude Code keeps in its config (`readAccount`), never a credential.
+ */
+export function inferredRunProvider(runOn: OptionalProvider | null, parentProvider: SessionProvider | null, claudeSignedIn: boolean): OptionalProvider | null {
+  if (runOn) return runOn;
+  return !claudeSignedIn && parentProvider && parentProvider !== 'claude' ? parentProvider : null;
+}

@@ -10,6 +10,7 @@ import {
   COMPANION_GREETING,
   companionMessageFrom,
   type AgentLevel,
+  type PipelineRun,
   COMPANIONS_FOLDER,
   writeStub,
   agentName,
@@ -294,7 +295,7 @@ import { SignIns } from './signIn/signIns.ts';
 import { PipelineStore } from './pipelines/pipelineStore.ts';
 import { isRunId, RunStore } from './pipelines/runStore.ts';
 import { PipelineRunner, type StepHold } from './pipelines/runner.ts';
-import { triggerRunTarget } from './pipelines/runTarget.ts';
+import { claudeProfileFor, inferredRunProvider, triggerRunTarget } from './pipelines/runTarget.ts';
 import { findNamed, runActionsFirst, runCommand } from './pipelines/actionsFirst.ts';
 import { checkoutStamp, commitAndOpen, nothingToPush, previewPush } from './pipelines/push.ts';
 import pkg from '../package.json' with { type: 'json' };
@@ -1167,6 +1168,7 @@ export function createEngine(options: EngineOptions): Engine {
     profiles.defaultId();
   /** The profile new sessions in a folder's project use. */
   const folderProfile = (cwd: string) => profiles.forProject(resolver.resolve(cwd).root);
+  const isClaudeProfile = (id: string) => profiles.has(id) && profiles.providerOf(id) === 'claude';
   const requireProfile = (id: string) => {
     if (!profiles.has(id)) throw new RpcError('NOT_FOUND', 'That Claude profile no longer exists');
     return id;
@@ -3751,10 +3753,15 @@ export function createEngine(options: EngineOptions): Engine {
       throw error instanceof RpcError ? error : new RpcError('PIPELINE_FAILED', (error as Error).message);
     }
   };
+  /** The Claude Code profile a run's Claude Code work uses: never a provider's profile, whatever its parent session runs. */
+  const claudeProfileOf = (run: { cwd: string; profileId: string | null }): string => claudeProfileFor(run.profileId, folderProfile(run.cwd), isClaudeProfile, BUILTIN_PROFILE_ID);
   /** What holds a run's next step: the focus limit (it never asks), or its profile's usage limit. */
-  const runHold = (run: { cwd: string; profileId: string | null }): StepHold | null => {
+  const runHold = (run: PipelineRun): StepHold | null => {
     if (queueFocus.limit !== null && focusCount() >= queueFocus.limit) return { kind: 'focus' };
-    const hit = limits.of(run.profileId && profiles.has(run.profileId) ? run.profileId : folderProfile(run.cwd));
+    // A step on another provider waits on that profile's limit; a Claude Code step on a Claude Code profile's.
+    const step = run.pipeline.steps[run.step];
+    const onProvider = step?.kind === 'claude' && !!step.provider;
+    const hit = limits.of(onProvider && run.profileId && profiles.has(run.profileId) ? run.profileId : claudeProfileOf(run));
     return hit && limitAhead(hit) ? { kind: 'limit', resetsAt: hit.resetsAt } : null;
   };
   /** The project's own setup actions (npm install and the like), in a run's new worktree, before its first step. */
@@ -3807,7 +3814,7 @@ export function createEngine(options: EngineOptions): Engine {
       if (options.stubQueueStarts) return smokeStep({ kind: 'fresh', cwd, text: prompt });
       // A step another provider runs starts with the run's profile when it is that provider's, else its first, with its own model and mode, in the run's folder.
       if (provider) return (await createProviderSession({ cwd, prompt, attachments, model, effort, permissionMode, readOnly, unattended: true, profileId: stepProviderProfile(provider, profileId) })).sessionId;
-      return hosts.create({ cwd, prompt, attachments, model, effort, permissionMode, readOnly, worktree: null, profileId: requireProfile(profileId && profiles.has(profileId) ? profileId : folderProfile(cwd)) });
+      return hosts.create({ cwd, prompt, attachments, model, effort, permissionMode, readOnly, worktree: null, profileId: requireProfile(claudeProfileFor(profileId, folderProfile(cwd), isClaudeProfile, BUILTIN_PROFILE_ID)) });
     },
     fork: async ({ from, prompt, model, effort, permissionMode, readOnly, provider }) => {
       if (options.stubQueueStarts) return smokeStep({ kind: 'fork', from, cwd: smokeHosts.get(from)?.cwd ?? options.dataDir, text: prompt });
@@ -3854,7 +3861,7 @@ export function createEngine(options: EngineOptions): Engine {
         expand: (action) => expandCommand(action.command, actionVars(sessionId, run.projectRoot, run.cwd), userShell),
         cwd: (action) => (action.cwd === 'project-root' ? run.projectRoot : run.cwd),
         shell: userShell,
-        env: { ...env, ...profileEnv(run.profileId && profiles.has(run.profileId) ? run.profileId : folderProfile(run.cwd)) },
+        env: { ...env, ...profileEnv(claudeProfileOf(run)) },
       });
     },
     lastReply: async (id) => smokeReplies.get(id) ?? lastTurn(await source.messages(id))?.finalText ?? null,
@@ -3872,7 +3879,7 @@ export function createEngine(options: EngineOptions): Engine {
     checkoutStamp: async (run) => (options.stubQueueStarts ? '' : checkoutStamp(run.cwd)),
     pushPreview: async (run) => {
       if (options.stubQueueStarts) return { message: stubCommitMessage(''), files: 0, branch: null, base: null, problem: null };
-      const profileId = run.profileId && profiles.has(run.profileId) ? run.profileId : folderProfile(run.cwd);
+      const profileId = claudeProfileOf(run);
       const about = run.parentSessionId ?? runStore.steps(run.id).findLast((s) => s.sessionId)?.sessionId ?? run.id;
       return previewPush(run.cwd, async (context) => parseCommitMessage(await commitWriter.ask(profileId, about, commitMessageInput(context), COMMIT_SYSTEM_PROMPT)), {
         env: (await shell.ready).env,
@@ -3908,7 +3915,7 @@ export function createEngine(options: EngineOptions): Engine {
     const { run } = state;
     // The brief of the run first, so Claude knows what the steps did.
     const prompt = `${text.trim()}\n\n${writeRunStub(run.pipeline.name, run.id)}`;
-    const profileId = requireProfile(run.profileId && profiles.has(run.profileId) ? run.profileId : folderProfile(run.cwd));
+    const profileId = requireProfile(claudeProfileOf(run));
     const sessionId = await hosts.create({ cwd: run.cwd, prompt, attachments: [], model: null, effort: null, permissionMode: 'default', worktree: null, profileId });
     runner!.adopt(runId, sessionId);
     pendingTitles.set(sessionId, run.title);
@@ -6715,7 +6722,10 @@ export function createEngine(options: EngineOptions): Engine {
       if (parentSessionId && isRunId(parentSessionId)) throw new RpcError('INVALID', 'Run a pipeline from a session.');
       if (!parentSessionId && project && !statSafe(project)?.isDirectory()) throw new RpcError('NOT_FOUND', `Folder not found: ${project}`);
       try {
-        const state = await runner!.start({ pipelineId, parentSessionId, task, attachments, ...(project ? { projectRoot: resolver.resolve(project).root ?? project } : {}), profileId, provider: runOn, choices });
+        // Without a pick the run stays on Claude Code, unless no Claude Code login exists here: then the parent session's provider runs it.
+        const parent = parentSessionId ? sessions.get(parentSessionId) : null;
+        const provider = inferredRunProvider(runOn, parent ? profiles.providerOf(parent.profileId) : null, profiles.accounts().some((p) => p.account));
+        const state = await runner!.start({ pipelineId, parentSessionId, task, attachments, ...(project ? { projectRoot: resolver.resolve(project).root ?? project } : {}), profileId, provider, choices });
         return { state };
       } catch (error) {
         throw new RpcError('PIPELINE_FAILED', (error as Error).message);
