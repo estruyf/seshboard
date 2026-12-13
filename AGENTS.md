@@ -22,7 +22,7 @@ The path of a feature is usually: add the request or event to `packages/protocol
 ### Claude Code
 
 - Sessions run through `@anthropic-ai/claude-agent-sdk` (pinned), using the user's own `claude` binary and login. Only `packages/engine/src/host/sessionHost.ts` and `hostManager.ts` drive `query()`, plus the helpers listed below in `host/usageMonitor.ts`, `autoModel/router.ts` and `catchUp/summary.ts`. Keep it that way.
-- Read transcripts through the SDK (`listSessions`, `getSessionMessages`, `forkSession`, …) in `packages/engine/src/claude/sessionSource.ts`. Parse Claude Code's on-disk formats only where the SDK has no answer (the live registry in `~/.claude/sessions`, `agent-*.meta.json`, `installed_plugins.json`), and degrade quietly when a format changes.
+- Read transcripts through the SDK (`listSessions`, `getSessionMessages`, `forkSession`, …) in `packages/engine/src/claude/sessionSource.ts`. Parse Claude Code's on-disk formats only where the SDK has no answer (the live registry in `~/.claude/sessions`, `agent-*.meta.json`, `installed_plugins.json`, `oauthAccount` in `~/.claude.json`, `enabledPlugins` in the settings files), and degrade quietly when a format changes.
 - Short-lived helper processes (command lists, Tools) never get a prompt, except these, each in its own place:
   - `/usage` (`host/usageMonitor.ts`): the local command, which uses no tokens.
   - Auto model (`autoModel/router.ts`) and the catch-up summaries, commit messages and day in short (`catchUp/summary.ts`): one Haiku question each, in the home folder with no tools, MCP servers or settings files.

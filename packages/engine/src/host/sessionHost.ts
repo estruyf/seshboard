@@ -1003,8 +1003,20 @@ export class SessionHost {
         }
         return;
       default:
+        this.logIgnored(message.type);
         return;
     }
+  }
+
+  /** Message kinds already named in the log this session. */
+  private readonly ignoredKinds = new Set<string>();
+
+  /** A message kind Seshboard doesn't use, said once per session at debug level, so a new one from the SDK shows in the log. */
+  private logIgnored(type: string, subtype?: unknown): void {
+    const kind = typeof subtype === 'string' ? `${type}/${subtype}` : type;
+    if (this.ignoredKinds.has(kind)) return;
+    this.ignoredKinds.add(kind);
+    this.events.log('debug', `Session ${this.sessionId}: ignored a ${kind} message from Claude Code`);
   }
 
   private trackToolCalls(message: SDKMessage): void {
@@ -1155,7 +1167,9 @@ export class SessionHost {
         if (this.pluginsReloadOwed) void this.reloadPlugins();
         this.drain();
       }
+      return;
     }
+    this.logIgnored(message.type, message.subtype);
   }
 
   private handleStreamEvent(event: { type: string; [key: string]: unknown }): void {

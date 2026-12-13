@@ -339,6 +339,7 @@ function setup(
   const turns: Array<{ sessionId: string; ok: boolean; error: string | null; stopped?: boolean; superseded?: boolean }> = [];
   const warmups: Array<{ options: Options; closed: boolean }> = [];
   const ephemeral = new Set<string>();
+  const logs: string[] = [];
   const sdk: SdkRuntime = {
     query: ({ prompt, options }) => {
       if (opts.startFails) throw new Error(opts.startFails);
@@ -413,9 +414,9 @@ function setup(
     onUpNext: (sessionId, queue) => upNextEvents.push({ sessionId, queue }),
     onModels: (m) => models.push(m),
     ephemeral,
-    log: () => {},
+    log: (level, message) => void logs.push(`${level}: ${message}`),
   });
-  return { manager, queries, infos, streams, messages, notices, retracted, permissions, resolved, created, models, warmups, ephemeral, upNextEvents, turns };
+  return { logs, manager, queries, infos, streams, messages, notices, retracted, permissions, resolved, created, models, warmups, ephemeral, upNextEvents, turns };
 }
 
 /** Up next kept in memory, as the engine keeps it in SQLite. */
@@ -936,6 +937,25 @@ describe('HostManager', () => {
     await t.manager.interrupt(id);
     await until(() => t.messages.some((m) => m.messages.some((x) => x.uuid === 'a-deny')));
     expect(t.queries[0]!.interrupts).toBe(1);
+    t.manager.closeAll();
+  });
+
+  it('names an SDK message it ignores once per kind, in the debug log', async () => {
+    const t = setup();
+    const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'hello' });
+    await until(() => lastState(t.infos, id) === 'idle');
+    const push = (m: object) => t.queries[0]!.out.push({ ...m, session_id: id });
+    push({ type: 'system', subtype: 'brand_new' });
+    push({ type: 'system', subtype: 'brand_new' });
+    push({ type: 'tool_progress' });
+    push({ type: 'tool_progress' });
+    // A kind Seshboard handles is not named.
+    push({ type: 'system', subtype: 'api_retry', attempt: 1 });
+    await until(() => t.logs.some((l) => l.includes('tool_progress')));
+    expect(t.logs.filter((l) => l.includes('ignored a'))).toEqual([
+      `debug: Session ${id}: ignored a system/brand_new message from Claude Code`,
+      `debug: Session ${id}: ignored a tool_progress message from Claude Code`,
+    ]);
     t.manager.closeAll();
   });
 
