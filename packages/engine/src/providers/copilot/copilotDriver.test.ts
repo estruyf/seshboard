@@ -523,6 +523,27 @@ describe('copilotDriver', () => {
     expect(log.steps).toEqual([{ tool: 'Bash', command: 'npm test' }, { tool: 'Read', file: '/work/demo/x.ts' }, { tool: 'Bash', command: 'npm test' }, null]);
   });
 
+  it('names calls that come without an id apart, and moves a call that starts again to the newest place', async () => {
+    const sdk = fakeSdk();
+    const { log, events } = recorder();
+    await copilotDriver({ binary, env, createClient: sdk.createClient }).start({ cwd: '/work/demo', model: null, permissionMode: 'default' }, events);
+    const start = (id: string | undefined, command: string) => sdk.emit({ type: 'tool.execution_start', data: { ...(id ? { toolCallId: id } : {}), toolName: 'bash', arguments: { command } } });
+    // Two calls with no id, with one that ended between them: the second doesn't take the first's place.
+    start('a', 'one');
+    start(undefined, 'two');
+    sdk.emit({ type: 'tool.execution_complete', data: { toolCallId: 'a', success: true } });
+    start(undefined, 'three');
+    sdk.emit({ type: 'session.idle', data: {} });
+    expect(log.steps).toEqual([{ tool: 'Bash', command: 'one' }, { tool: 'Bash', command: 'two' }, { tool: 'Bash', command: 'two' }, { tool: 'Bash', command: 'three' }, null]);
+    // A start of the same id again is the newest: when the call after it ends, it is the one shown.
+    start('x', 'x1');
+    start('y', 'y1');
+    start('z', 'z1');
+    start('x', 'x2');
+    sdk.emit({ type: 'tool.execution_complete', data: { toolCallId: 'z', success: true } });
+    expect(log.steps.at(-1)).toEqual({ tool: 'Bash', command: 'x2' });
+  });
+
   it("turns Copilot's next-action prediction on, and offers its reply once the turn is over", async () => {
     const sdk = fakeSdk();
     const { log, events } = recorder();

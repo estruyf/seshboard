@@ -24,6 +24,8 @@ export class CopilotLive {
   private reply: string | null = null;
   /** The calls that run, by id, in the order they started: the "now" line shows the newest and stays until none is left. */
   private readonly steps = new Map<string, LiveStep>();
+  /** Names calls that came without an id, so two of them never collide. */
+  private anonymous = 0;
   /** Premium requests this session has used while it ran here. */
   private spent = 0;
 
@@ -59,7 +61,10 @@ export class CopilotLive {
           const tool = claudeTool(name, data.arguments, data);
           this.delta('tool', tool.name);
           const step = liveStepOf(tool.name, tool.input);
-          this.steps.set(str(data.toolCallId) ?? `call-${this.steps.size}`, step);
+          const id = str(data.toolCallId) ?? `call-${this.anonymous++}`;
+          // A start of an id again is the newest: it moves to the end.
+          this.steps.delete(id);
+          this.steps.set(id, step);
           this.events.step?.(step);
         }
         break;
