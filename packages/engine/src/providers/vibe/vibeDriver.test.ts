@@ -391,6 +391,7 @@ describe('vibeDriver', () => {
       const { driver, calls } = setup();
       const seshboard = { command: '/app/node', args: [], env: {} };
       const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default', mcpServers: { seshboard } }, recorder().events);
+      expect((await session.capabilities()).mcp.map((m) => [m.name, m.switchable])).toEqual([['seshboard', false], ['seshboard_x', undefined]]);
       await session.mcp('echo', 'disable');
       await session.mcp('echo', 'enable');
       expect(calls('mcp/toggle')).toEqual([{ sessionId: S, name: 'echo', source: 'server', disabled: true }, { sessionId: S, name: 'echo', source: 'server', disabled: false }]);

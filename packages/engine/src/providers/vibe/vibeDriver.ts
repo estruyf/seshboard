@@ -113,10 +113,11 @@ export interface VibeDriverOptions {
   /** Vibe's callbacks as the permission card, and the card's answer back. `vibePermissions.ts` unless a test brings its own. */
   permissions?: { request: typeof vibePermissionRequest; answer: typeof vibeAnswer };
   /**
-   * A folder to open the throwaway session in that reads the account (`account/read` and `identity/read` need an open
-   * session; Vibe writes nothing for one that never takes a turn). The profile's own Vibe folder: no project, nothing in it to read.
+   * The profile's own Vibe folder (`VIBE_HOME`): where the throwaway session that reads the account opens (`account/read`
+   * and `identity/read` need an open session; Vibe writes nothing for one that never takes a turn; no project, nothing
+   * in it to read), and where an MCP switch is saved (its `config.toml`).
    */
-  accountCwd?: string;
+  home?: string;
   /** Moves one of the driver's throwaway sessions to the Trash (Ask's fork), by its id. */
   discard?: (sessionId: string) => Promise<void>;
   log?: (level: LogLevel, message: string) => void;
@@ -183,7 +184,7 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
     connections.add(conn);
     try {
       const work = (async () => {
-        const { state } = await conn.request('session/start', { agentConfig: { cwd: options.accountCwd ?? process.cwd() }, sessionOnly: true });
+        const { state } = await conn.request('session/start', { agentConfig: { cwd: options.home ?? process.cwd() }, sessionOnly: true });
         const sessionId = str(obj(state.session).id) ?? '';
         try {
           const [account, identity] = await Promise.all([conn.request('account/read', { sessionId }), conn.request('identity/read', { sessionId }).catch(() => null)]);
@@ -422,7 +423,7 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
     // A session not running here: its skills for the folder. Its MCP servers need the session open, so there are none.
     async capabilities(cwd: string): Promise<Capabilities> {
       const { skills } = await server.request('skills/list', { cwd });
-      return vibeCapabilities({ live: false, mcp: [], skills });
+      return vibeCapabilities({ live: false, mcp: [], skills, ...(options.home ? { home: options.home } : {}) });
     },
 
     async start(config: DriverSessionConfig, events: DriverEvents): Promise<DriverSession> {
@@ -641,7 +642,7 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
         // Without the session in the process (after a crash) only the skills of its folder are read, with no servers.
         capabilities: async (): Promise<Capabilities> => {
           const [mcp, skills] = await Promise.all([loaded ? conn.request('mcp/read', { sessionId }).then((read) => read.mcp.sources, () => []) : [], skillsOf()]);
-          return vibeCapabilities({ live: loaded, mcp, skills });
+          return vibeCapabilities({ live: loaded, mcp, skills, own: Object.keys(config.mcpServers ?? {}), ...(options.home ? { home: options.home } : {}) });
         },
         async send(text: string, attachments: readonly ImageAttachment[], steer?: boolean) {
           if (closed) throw new Error('This Vibe session was closed');

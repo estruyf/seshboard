@@ -18,7 +18,13 @@ describe('vibeCapabilities', () => {
     expect(caps.mcp[2]?.error).toBe('spawn failed');
     // The switch is there (no `mcpToggle: false`), and says it is saved in Vibe's config.
     expect(caps.mcpToggle).toBeUndefined();
-    expect(caps.reconnectNote).toMatch(/config/);
+    expect(caps.reconnectNote).toMatch(/config\.toml in Vibe's folder/);
+  });
+
+  it("names the profile's folder in the note, and gives Seshboard's own servers no switch", () => {
+    const caps = vibeCapabilities({ live: true, mcp: [{ name: 'seshboard', kind: 'server', status: 'enabled' }, { name: 'echo', kind: 'server', status: 'enabled' }], skills: [], home: '/home/me/.vibe', own: ['seshboard'] });
+    expect(caps.reconnectNote).toMatch(/config\.toml in \/home\/me\/\.vibe, which Vibe in a terminal uses too/);
+    expect(caps.mcp.map((s) => s.switchable)).toEqual([false, undefined]);
   });
 });
 

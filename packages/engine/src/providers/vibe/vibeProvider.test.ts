@@ -245,6 +245,37 @@ describe('vibeProvider files', () => {
   });
 });
 
+describe('vibeProvider requests of a session', () => {
+  it("passes a request's own timeout on to its app-server (a compaction answers only when it is done)", async () => {
+    const home = mkdtempSync(join(tmpdir(), 'vibe-timeout-'));
+    const servers: ReturnType<typeof fakeVibeServer>[] = [];
+    const provider = ownProvider(home, {
+      createAppServer: () => {
+        const server = fakeVibeServer({
+          'session/list': () => ({ items: [], nextCursor: null }),
+          'session/start': () => ({ state: { session: { id: A, title: null, preview: null, cwd: '/work', createdAt: 1, updatedAt: 2, model: 'mistral-large-latest', parentSessionId: null, rootSessionId: A, archivedAt: null, tokenUsage: null }, history: [], turns: [] } }),
+          'session/context/read': () => ({ breakdown: { contextWindow: 0, usedTokens: 0, measured: false } }),
+          'session/compact': () => ({}),
+          'session/stop': () => ({ closed: true }),
+        } as never);
+        servers.push(server);
+        return server;
+      },
+    });
+    try {
+      const events: DriverEvents = { stream: () => {}, messages: () => {}, state: () => {}, permission: () => {}, permissionDone: () => {}, usage: () => {}, model: () => {} };
+      const session = await provider.driver!.start({ cwd: '/work', model: 'mistral-large-latest', permissionMode: 'default' }, events);
+      await session.send('/compact', []);
+      const compact = servers.flatMap((server) => server.calls).find((call) => call.method === 'session/compact');
+      expect(compact?.options).toEqual({ timeoutMs: 300_000 });
+      await session.close();
+    } finally {
+      await provider.dispose?.();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('vibeProvider sessions open elsewhere', () => {
   const B = 'vibe-session-b';
   const C = 'vibe-session-c';

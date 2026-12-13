@@ -107,8 +107,8 @@ export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = a
   // starts nothing. Both reset `found` when Vibe isn't there, so installing it works without restarting Seshboard.
   let readingApp = create(serverOptions);
   const server: VibeAppServer = {
-    request: (method, params) =>
-      readingApp.request(method, params).catch((error: unknown) => {
+    request: (method, params, options) =>
+      readingApp.request(method, params, options).catch((error: unknown) => {
         if (error instanceof VibeServerError && error.code === 'notInstalled') found = null;
         throw error;
       }),
@@ -156,8 +156,8 @@ export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = a
   const connect = (): VibeAppServer => {
     const app = create({ ...serverOptions, capabilities: { callbackKinds: ['approval', 'user_input'] } });
     return {
-      request: (method, params) =>
-        app.request(method, params).catch((error: unknown) => {
+      request: (method, params, options) =>
+        app.request(method, params, options).catch((error: unknown) => {
           if (error instanceof VibeServerError && error.code === 'notInstalled') found = null;
           throw error;
         }),
@@ -169,7 +169,7 @@ export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = a
       dispose: () => app.dispose(),
     };
   };
-  const driver = vibeDriver({ server, connect, status, accountCwd: home, ...(discard ? { discard } : {}), log });
+  const driver = vibeDriver({ server, connect, status, home, ...(discard ? { discard } : {}), log });
   /**
    * The sessions another process holds (a Vibe CLI window, another app), by the pid of the holder: Vibe's own lease, not
    * a file. Seshboard's own sessions are left out, whichever of its processes holds them.

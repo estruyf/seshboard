@@ -15,7 +15,7 @@ const STATUS: Record<string, McpServerInfo['status']> = {
  * Vibe's MCP servers for Tools: the ones in its config and the session's own (`kind: 'server'`). Its connectors
  * (Mistral's hosted ones: Gmail, Notion, …) are left out, as they are signed in to in Vibe, not here.
  */
-export function vibeMcpServers(sources: readonly VibeMcpSource[]): McpServerInfo[] {
+export function vibeMcpServers(sources: readonly VibeMcpSource[], own: readonly string[] = []): McpServerInfo[] {
   return sources
     .filter((source) => source.kind === 'server')
     .map((source) => ({
@@ -27,6 +27,7 @@ export function vibeMcpServers(sources: readonly VibeMcpSource[]): McpServerInfo
       toolInfo: (source.tools ?? []).filter((tool) => tool.enabled !== false).map((tool) => ({ name: tool.name, description: tool.description ?? null })),
       error: source.error ?? null,
       version: null,
+      ...(own.includes(source.name) ? { switchable: false } : {}),
     }));
 }
 
@@ -44,15 +45,16 @@ export function compactInstructions(text: string): string | null {
   return match ? (match[1] ?? '').trim() : null;
 }
 
-export function vibeCapabilities(lists: { live: boolean; mcp: readonly VibeMcpSource[]; skills: readonly VibeSkill[] }): Capabilities {
+/** `home`: the profile's Vibe folder, where its switch is saved. `own`: the names of Seshboard's own servers in the session. */
+export function vibeCapabilities(lists: { live: boolean; mcp: readonly VibeMcpSource[]; skills: readonly VibeSkill[]; home?: string; own?: readonly string[] }): Capabilities {
   return {
     live: lists.live,
-    mcp: vibeMcpServers(lists.mcp),
+    mcp: vibeMcpServers(lists.mcp, lists.own),
     agents: [],
     commands: vibeSkills(lists.skills),
     plugins: [],
     // The switch writes `disabled` into Vibe's config.toml, so it holds for every session, which the note says.
-    reconnectNote: "Turning a server on or off is saved in Vibe's own config, so it holds for every Vibe session. Reconnect restarts every server of this session.",
+    reconnectNote: `A switch is saved in config.toml in ${lists.home ?? "Vibe's folder"}, which Vibe in a terminal uses too. Reconnect restarts every server of this session.`,
   };
 }
 
