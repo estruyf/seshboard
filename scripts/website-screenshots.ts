@@ -2707,6 +2707,8 @@ const modsSpec = { pluginDir: demoMods.join(':'), configDir: join(world.home, '.
 
 const electronPath = createRequire(join(appDir, 'package.json'))('electron') as unknown as string;
 const { ELECTRON_RUN_AS_NODE: _, ...env } = process.env;
+// The app's throwaway profile, named here so it can be removed once the app has exited.
+const profileDir = mkdtempSync(join(tmpdir(), 'seshboard-shots-profile-'));
 const app = await _electron.launch({
   executablePath: electronPath,
   args: [appDir, `--force-device-scale-factor=${SCALE}`],
@@ -2715,6 +2717,7 @@ const app = await _electron.launch({
     HOME: world.home,
     CLAUDE_CONFIG_DIR: join(world.home, '.claude'),
     SESHBOARD_DRIVEN: '1',
+    SESHBOARD_DRIVEN_PROFILE: profileDir,
     SESHBOARD_SMOKE_MODS: JSON.stringify(modsSpec),
     SESHBOARD_GH: fakeGh(world.home),
     SESHBOARD_DEMO_USAGE: demoUsage(world),
@@ -2764,6 +2767,7 @@ try {
   world.stop();
   rmSync(world.home, { recursive: true, force: true });
   rmSync(modsDir, { recursive: true, force: true });
+  rmSync(profileDir, { recursive: true, force: true, maxRetries: 5 });
 }
 if (failed) process.exit(1);
 console.log(`✓ screenshots written to ${outDir}`);

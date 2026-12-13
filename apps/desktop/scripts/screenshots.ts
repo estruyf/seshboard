@@ -5,8 +5,9 @@
  * Usage: npm run screenshots (builds first). The raw captures stay in .screenshots/ for a look.
  */
 import { spawn } from 'node:child_process';
-import { mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createDemoWorld, linkClaude } from './screenshot-demo.ts';
 
@@ -28,13 +29,16 @@ const world = createDemoWorld();
 linkClaude(world.home);
 console.log(`demo home: ${world.home}`);
 
+// The app's throwaway profile, named here so it can be removed once the app has exited.
+const profileDir = mkdtempSync(join(tmpdir(), 'seshboard-shots-profile-'));
 let code: number;
 try {
   // HOME and CLAUDE_CONFIG_DIR both point into the demo, so neither the app nor Claude Code sees real data.
-  const env: NodeJS.ProcessEnv = { ...process.env, HOME: world.home, CLAUDE_CONFIG_DIR: join(world.home, '.claude'), SESHBOARD_SCREENSHOTS_OUT: rawDir, ELECTRON_ENABLE_LOGGING: '0' };
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: world.home, CLAUDE_CONFIG_DIR: join(world.home, '.claude'), SESHBOARD_SCREENSHOTS_OUT: rawDir, SESHBOARD_DRIVEN_PROFILE: profileDir, ELECTRON_ENABLE_LOGGING: '0' };
   code = await run([appDir], env);
 } finally {
   world.stop();
+  rmSync(profileDir, { recursive: true, force: true, maxRetries: 5 });
 }
 if (code !== 0) {
   console.error(`✗ screenshot tour failed: app exited with code ${code}`);

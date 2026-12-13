@@ -117,11 +117,21 @@ ipcMain.on(IpcChannel.getAppInfo, (event) => {
   event.returnValue = appInfo;
 });
 
-// The smoke test and the screenshots run against a throwaway profile so they never touch real app data. A driven run
-// may name its own folder (SESHBOARD_DRIVEN_PROFILE), so a restart finds the same profile (scripts/chaos); never one
-// inside the app data folder, where the installed app keeps the user's real data.
-const drivenProfile = driven ? process.env.SESHBOARD_DRIVEN_PROFILE : undefined;
-if (drivenProfile && isAbsolutePath(drivenProfile) && !isSameOrInside(drivenProfile, app.getPath('appData'))) {
+// The smoke test and the screenshots run against a throwaway profile so they never touch real app data. A scripted run
+// may name its own folder (SESHBOARD_DRIVEN_PROFILE): a restart finds the same profile (scripts/chaos), and the runner
+// removes it once the app has exited (the smoke test, the screenshots). Never one inside the app data folder, where the
+// installed app keeps the user's real data.
+const drivenProfile = scripted ? process.env.SESHBOARD_DRIVEN_PROFILE : undefined;
+// Electron can't find the app data folder on Windows when USERPROFILE points at a made-up home (smoke:demo); APPDATA
+// still names the real one there. Neither known: the run gets a folder of its own.
+const realAppData = (() => {
+  try {
+    return app.getPath('appData');
+  } catch {
+    return process.env.APPDATA;
+  }
+})();
+if (drivenProfile && realAppData && isAbsolutePath(drivenProfile) && !isSameOrInside(drivenProfile, realAppData)) {
   mkdirSync(drivenProfile, { recursive: true });
   app.setPath('userData', drivenProfile);
 } else if (scripted) app.setPath('userData', mkdtempSync(join(tmpdir(), 'seshboard-smoke-')));

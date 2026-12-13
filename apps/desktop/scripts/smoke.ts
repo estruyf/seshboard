@@ -167,8 +167,10 @@ childEnv.SESHBOARD_SMOKE_MODS = JSON.stringify({ pluginDir: join(modsDir, 'smoke
 // Canvases: the fixture canvas the step copies into the demo session's folder (docs/canvases.md).
 childEnv.SESHBOARD_SMOKE_CANVAS = join(appDir, '..', '..', 'tests', 'fixtures', 'smoke-canvas', 'canvas.mjs');
 
+// The app's throwaway profile, named here so it can be removed once the app has exited.
+const profileDir = mkdtempSync(join(tmpdir(), 'seshboard-smoke-profile-'));
 const child = spawn(command, packaged ? [] : [appDir], {
-  env: { ...childEnv, SESHBOARD_SMOKE_OUT: outDir, ELECTRON_ENABLE_LOGGING: '0' },
+  env: { ...childEnv, SESHBOARD_SMOKE_OUT: outDir, SESHBOARD_DRIVEN_PROFILE: profileDir, ELECTRON_ENABLE_LOGGING: '0' },
   stdio: 'inherit',
 });
 
@@ -182,6 +184,7 @@ rmSync(computerDir, { recursive: true, force: true, maxRetries: 5 });
 for (const c of stripComputers) rmSync(c.dir, { recursive: true, force: true, maxRetries: 5 });
 rmSync(phoneDir, { recursive: true, force: true, maxRetries: 5 });
 rmSync(modsDir, { recursive: true, force: true, maxRetries: 5 });
+rmSync(profileDir, { recursive: true, force: true, maxRetries: 5 });
 if (world) {
   world.stop();
   rmSync(world.home, { recursive: true, force: true, maxRetries: 5 });
