@@ -57,14 +57,20 @@ export function copilotCapabilities(lists: {
   agents: ReadonlyArray<{ name: string; description?: string; model?: string }>;
   /** Each running server's tools, by its name. */
   tools?: ReadonlyMap<string, readonly unknown[]>;
+  /** Servers whose tools didn't come in time: shown without them, with a note. */
+  slow?: ReadonlySet<string>;
   plugins?: readonly CopilotPlugin[];
 }): Capabilities {
   return {
     live: true,
-    mcp: lists.mcp.map((s) => {
-      const toolInfo = mcpToolInfo(lists.tools?.get(s.name) ?? []);
-      return { name: s.displayName ?? s.name, status: STATUS[s.status] ?? 'pending', scope: s.source ?? null, tools: toolInfo.map((t) => t.name), ...(toolInfo.length ? { toolInfo } : {}), error: s.error ?? null, version: s.serverMetadata?.version ?? null };
-    }),
+    // A server named like another's display name is the ghost an older Seshboard made by switching a server under its
+    // display name (Copilot started an empty one of that name): the real one is the other row.
+    mcp: lists.mcp
+      .filter((s) => !lists.mcp.some((o) => o !== s && o.displayName === s.name))
+      .map((s) => {
+        const toolInfo = mcpToolInfo(lists.tools?.get(s.name) ?? []);
+        return { name: s.displayName ?? s.name, status: STATUS[s.status] ?? 'pending', scope: s.source ?? null, tools: toolInfo.map((t) => t.name), ...(toolInfo.length ? { toolInfo } : {}), error: s.error ?? (lists.slow?.has(s.name) ? 'Its tools did not load in time' : null), version: s.serverMetadata?.version ?? null };
+      }),
     agents: lists.agents.map((a) => ({ name: a.name, description: a.description ?? '', model: a.model ?? null })),
     commands: lists.skills.filter((s) => s.source !== 'builtin' && s.enabled !== false).map((s) => ({ name: s.commandName ?? s.name, description: s.description ?? '', argumentHint: '' })),
     plugins: (lists.plugins ?? []).filter((p) => p.source !== 'builtin' && p.enabled !== false).map((p) => ({ name: p.name, version: p.version ?? null, scope: p.marketplace ?? null, path: p.rootPath ?? null })),

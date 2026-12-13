@@ -67,6 +67,16 @@ export interface CopilotSdkSession {
 }
 
 
+/** How long Tools waits for one server's tools: a server that hangs shows without them and doesn't hold the list. */
+export const MCP_TOOLS_TIMEOUT_MS = 5_000;
+
+/** The promise's value, or null when it took longer than `ms` (or there was no promise). */
+function withinTime<T>(promise: Promise<T> | undefined, ms: number): Promise<T | null> {
+  if (!promise) return Promise.resolve(null);
+  let timer: ReturnType<typeof setTimeout>;
+  return Promise.race([promise, new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), ms)))]).finally(() => clearTimeout(timer));
+}
+
 type PermissionAnswer = ReturnType<typeof toCopilotDecision> | { kind: 'user-not-available' };
 
 export interface CopilotSessionOptions {
@@ -779,8 +789,9 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
           ]);
           // The tools of the servers that run: one that can't say leaves its server without them.
           const tools = new Map<string, readonly unknown[]>();
-          await Promise.all(mcp.filter((s) => s.status === 'connected').map((s) => session.rpc.mcp.listTools?.({ serverName: s.name }).then((r) => void tools.set(s.name, r.tools), () => {})));
-          return copilotCapabilities({ mcp, skills, agents, tools, plugins });
+          const slow = new Set<string>();
+          await Promise.all(mcp.filter((s) => s.status === 'connected').map((s) => withinTime(session.rpc.mcp.listTools?.({ serverName: s.name }), MCP_TOOLS_TIMEOUT_MS).then((r) => (r ? void tools.set(s.name, r.tools) : void slow.add(s.name)), () => {})));
+          return copilotCapabilities({ mcp, skills, agents, tools, slow, plugins });
         },
         async mcp(server, action) {
           // Tools shows a server by its display name ("GitHub MCP Server"); Copilot takes its own name, and starts a server of the other name that isn't there.

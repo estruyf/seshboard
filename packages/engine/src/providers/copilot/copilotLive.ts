@@ -1,4 +1,4 @@
-import { liveStepOf, type ApiRetry } from '@seshboard/protocol';
+import { liveStepOf, type ApiRetry, type LiveStep } from '@seshboard/protocol';
 import type { DriverEvents } from '../provider.ts';
 import { claudeTool, CopilotConverter, isHiddenTool, type CopilotEvent } from './copilotEvents.ts';
 import { modelOfChange } from './copilotFusion.ts';
@@ -22,8 +22,8 @@ export class CopilotLive {
   /** The newest snapshot of Copilot's predictions (`epoch`, `revision`), and the reply in it. */
   private prediction: { epoch: number; revision: number } | null = null;
   private reply: string | null = null;
-  /** The call the "now" line shows. */
-  private stepId: string | null = null;
+  /** The calls that run, by id, in the order they started: the "now" line shows the newest and stays until none is left. */
+  private readonly steps = new Map<string, LiveStep>();
   /** Premium requests this session has used while it ran here. */
   private spent = 0;
 
@@ -58,14 +58,17 @@ export class CopilotLive {
         if (!sub && name && !isHiddenTool(name)) {
           const tool = claudeTool(name, data.arguments, data);
           this.delta('tool', tool.name);
-          this.stepId = str(data.toolCallId);
-          this.events.step?.(liveStepOf(tool.name, tool.input));
+          const step = liveStepOf(tool.name, tool.input);
+          this.steps.set(str(data.toolCallId) ?? `call-${this.steps.size}`, step);
+          this.events.step?.(step);
         }
         break;
       }
-      case 'tool.execution_complete':
-        if (this.stepId !== null && str(data.toolCallId) === this.stepId) this.endStep();
+      case 'tool.execution_complete': {
+        const id = str(data.toolCallId);
+        if (id && this.steps.delete(id)) this.events.step?.([...this.steps.values()].at(-1) ?? null);
         break;
+      }
       case 'session.usage_info': {
         // How full the context is: what the next request sends, of what the model takes.
         const tokens = data.currentTokens;
@@ -147,8 +150,8 @@ export class CopilotLive {
   }
 
   private endStep(): void {
-    if (this.stepId === null) return;
-    this.stepId = null;
+    if (!this.steps.size) return;
+    this.steps.clear();
     this.events.step?.(null);
   }
 

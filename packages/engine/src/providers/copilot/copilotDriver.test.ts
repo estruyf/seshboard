@@ -6,7 +6,7 @@ import { vi } from 'vitest';
 import type { RawSessionMessage } from '../../claude/transcript.ts';
 import type { DriverEvents } from '../provider.ts';
 import { copilotCandidates, npmCopilot, parseCopilotVersion } from './copilotBinary.ts';
-import { copilotDriver, premiumQuota, SESHBOARD_CLIENT, startProblem, type CopilotSdkClient, type CopilotSdkSession, type CopilotSessionOptions, type CreateCopilotClient } from './copilotDriver.ts';
+import { copilotDriver, MCP_TOOLS_TIMEOUT_MS, premiumQuota, SESHBOARD_CLIENT, startProblem, type CopilotSdkClient, type CopilotSdkSession, type CopilotSessionOptions, type CreateCopilotClient } from './copilotDriver.ts';
 import type { CopilotTask } from './copilotActions.ts';
 import type { CopilotEvent } from './copilotEvents.ts';
 import type { CopilotAutoTier } from './copilotFusion.ts';
@@ -49,11 +49,11 @@ function fakeSdk(auth: { isAuthenticated: boolean; statusMessage?: string; login
         invoke: async ({ name, input }) => (calls.push(`invoke:${name}:${input ?? ''}`), name === 'review' ? { kind: 'agent-prompt', prompt: `Review ${input}`, displayPrompt: 'Review' } : { kind: 'completed', message: 'Compacted.' }),
       },
       mcp: {
-        list: async () => ({ servers: [{ name: 'github', displayName: 'GitHub MCP Server', status: 'connected', source: 'user' }, { name: 'docs', status: 'stopped', error: 'Exited' }] }),
+        list: async () => ({ servers: mcpServers }),
         enable: async ({ serverName }) => void calls.push(`mcp:enable:${serverName}`),
         disable: async ({ serverName }) => void calls.push(`mcp:disable:${serverName}`),
         restartServer: async ({ serverName }) => void calls.push(`mcp:restart:${serverName}`),
-        listTools: async ({ serverName }) => (calls.push(`mcp:tools:${serverName}`), { tools: [{ name: 'refresh', annotations: { readOnlyHint: true } }, { name: 'internal', _meta: { ui: { visibility: ['model'] } } }, { title: 'no name' }] }),
+        listTools: async ({ serverName }) => (calls.push(`mcp:tools:${serverName}`), hang.has(serverName) ? new Promise<never>(() => {}) : { tools: [{ name: 'refresh', annotations: { readOnlyHint: true } }, { name: 'internal', _meta: { ui: { visibility: ['model'] } } }, { title: 'no name' }] }),
         apps: {
           readResource: async ({ serverName, uri }) => (calls.push(`app:read:${serverName}:${uri}`), { contents: [{ uri, mimeType: 'text/html;profile=mcp-app', text: '<p>live</p>' }] }),
           listTools: async ({ serverName, originServerName }) => (calls.push(`app:tools:${serverName}:${originServerName}`), { tools: [{ name: 'refresh', annotations: { readOnlyHint: true } }, { title: 'no name' }] }),
@@ -80,6 +80,9 @@ function fakeSdk(auth: { isAuthenticated: boolean; statusMessage?: string; login
     points: { fileChangeTrackingEnabled: true, points: [{ eventId: 'u1' }] },
     outcome: { outcome: 'success', restoredFiles: ['/work/demo/a.ts'] },
   };
+  const mcpServers: Array<{ name: string; displayName?: string; status: string; source?: string; error?: string }> = [{ name: 'github', displayName: 'GitHub MCP Server', status: 'connected', source: 'user' }, { name: 'docs', status: 'stopped', error: 'Exited' }];
+  /** MCP servers whose `listTools` never answers. */
+  const hang = new Set<string>();
   const tasks: { list: CopilotTask[] } = { list: [] };
   /** Commands the runtime has beyond its built-in ones: a skill or plugin installed during the session. */
   const extraCommands: Array<{ name: string; description: string }> = [];
@@ -107,7 +110,7 @@ function fakeSdk(auth: { isAuthenticated: boolean; statusMessage?: string; login
   const created: Array<{ cliPath: string }> = [];
   const createClient: CreateCopilotClient = async (o) => (created.push(o), client);
   const noListTools = () => (session.rpc.mcp.listTools = async () => Promise.reject(new Error('Unhandled method session.mcp.listTools')));
-  return { calls, created, createClient, emit: (event: CopilotEvent) => handler?.(event), options: () => options!, rewind, tasks, extraCommands, pages, reads, auto, permission, failing, noListTools };
+  return { calls, created, createClient, emit: (event: CopilotEvent) => handler?.(event), mcpServers, hang, options: () => options!, rewind, tasks, extraCommands, pages, reads, auto, permission, failing, noListTools };
 }
 
 function recorder() {
@@ -504,6 +507,18 @@ describe('copilotDriver', () => {
     sdk.emit({ type: 'tool.execution_start', data: { toolCallId: 't2', toolName: 'bash', arguments: { command: 'npm test' } } });
     sdk.emit({ type: 'session.idle', data: {} });
     expect(log.steps).toEqual([{ tool: 'Edit', file: '/work/demo/src/a.ts' }, null, { tool: 'Bash', command: 'npm test' }, null]);
+  });
+
+  it('keeps the now line while any call still runs, on the newest of them', async () => {
+    const sdk = fakeSdk();
+    const { log, events } = recorder();
+    await copilotDriver({ binary, env, createClient: sdk.createClient }).start({ cwd: '/work/demo', model: null, permissionMode: 'default' }, events);
+    sdk.emit({ type: 'tool.execution_start', data: { toolCallId: 'a', toolName: 'bash', arguments: { command: 'npm test' } } });
+    sdk.emit({ type: 'tool.execution_start', data: { toolCallId: 'b', toolName: 'view', arguments: { path: '/work/demo/x.ts' } } });
+    sdk.emit({ type: 'tool.execution_complete', data: { toolCallId: 'b', success: true } });
+    // The shorter call ended: the long one is still the step.
+    sdk.emit({ type: 'tool.execution_complete', data: { toolCallId: 'a', success: true } });
+    expect(log.steps).toEqual([{ tool: 'Bash', command: 'npm test' }, { tool: 'Read', file: '/work/demo/x.ts' }, { tool: 'Bash', command: 'npm test' }, null]);
   });
 
   it("turns Copilot's next-action prediction on, and offers its reply once the turn is over", async () => {
@@ -1011,6 +1026,23 @@ describe('Copilot slash commands', () => {
     // The name Tools shows is the display name: it is Copilot's own name that goes back.
     await session.mcp('GitHub MCP Server', 'reconnect');
     expect(sdk.calls.slice(-2)).toEqual(['mcp:enable:docs', 'mcp:restart:github']);
+  });
+
+  it('leaves out a ghost server a display-name switch made, and shows a server whose tools hang without them', async () => {
+    vi.useFakeTimers();
+    try {
+      const sdk = fakeSdk();
+      // "GitHub MCP Server" as a server of its own (what the old switch made) next to the real one it is the display name of, and one that never answers.
+      sdk.mcpServers.push({ name: 'GitHub MCP Server', status: 'disabled' }, { name: 'slow', status: 'connected' });
+      sdk.hang.add('slow');
+      const session = await copilotDriver({ binary, env, createClient: sdk.createClient }).start({ cwd: '/w', model: null, permissionMode: 'default' }, recorder().events);
+      const caps = session.capabilities();
+      await vi.advanceTimersByTimeAsync(MCP_TOOLS_TIMEOUT_MS);
+      const { mcp } = await caps;
+      expect(mcp.map((m) => [m.name, m.tools.length, m.error])).toEqual([['GitHub MCP Server', 2, null], ['docs', 0, 'Exited'], ['slow', 0, 'Its tools did not load in time']]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('turns each kind of result into a prompt, words or a model', () => {

@@ -196,7 +196,6 @@ function TriggerEditor({ request, onClose }: { request: TriggerEditorRequest; on
   const runWithInfo = useProvider(runWith);
   const readiness = useProviderReadiness(runWith ? (form.profileId ?? project?.profileId ?? defaultProfile) : null);
   const lacks = (feature: ProviderFeature) => runWith !== null && !(runWithInfo?.supports.includes(feature) ?? false);
-  /** The form as it can run: another provider's in the project's folder, as one session, until it has worktrees and pipelines. */
   // A review starts a session on the pull request's code; a pipeline's run would start from the default branch.
   const runnable = (f: TriggerForm): TriggerForm => ({ ...f, ...(lacks('worktree') ? { workspace: 'current' as const } : {}), ...(lacks('pipeline') || f.kind === 'reviews' ? { start: 'session' as const } : {}) });
   const shown = runnable(form);
