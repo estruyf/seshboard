@@ -10,6 +10,7 @@ import { VIBE_MODES, vibePolicy } from './vibeModes.ts';
 import { vibeAnswer, vibePermissionRequest } from './vibePermissions.ts';
 import { vibePlanUsage, type VibeAccountRead } from './vibeAccount.ts';
 import type { CallbackOutput, ContentBlock, HistoryItem, ModelConfigView, SessionState, VibeTurn } from './vibeProtocol.ts';
+import { COMPACT_BUSY, COMPACT_COMMAND, compactInstructions, MCP_OWN_SERVER, vibeCapabilities, vibeSkills } from './vibeTools.ts';
 
 type Loose = Record<string, unknown>;
 
@@ -416,6 +417,12 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
 
     commands: async () => [],
 
+    // A session not running here: its skills for the folder. Its MCP servers need the session open, so there are none.
+    async capabilities(cwd: string): Promise<Capabilities> {
+      const { skills } = await server.request('skills/list', { cwd });
+      return vibeCapabilities({ live: false, mcp: [], skills });
+    },
+
     async start(config: DriverSessionConfig, events: DriverEvents): Promise<DriverSession> {
       let mode: PermissionMode = config.permissionMode;
       let model = config.model;
@@ -594,6 +601,8 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
         }
       };
 
+      const skillsOf = () => (loaded ? conn.request('skills/list', { sessionId }) : server.request('skills/list', { cwd: config.cwd })).then((read) => read.skills, () => []);
+
       /** Gone with a crashed process: the session is resumed in the next one first, read by a new `VibeLive`. */
       const ensureLoaded = async () => {
         if (loaded) return;
@@ -606,12 +615,27 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
 
       return {
         sessionId,
-        commands: async () => [],
-        // Vibe's own tools are its own: Tools lists nothing of theirs until a capability of theirs is read (phase 3).
-        capabilities: async (): Promise<Capabilities> => ({ live: loaded, mcp: [], agents: [], commands: [], plugins: [] }),
+        commands: async () => [COMPACT_COMMAND, ...vibeSkills(await skillsOf())],
+        // Without the session in the process (after a crash) only the skills of its folder are read, with no servers.
+        capabilities: async (): Promise<Capabilities> => {
+          const [mcp, skills] = await Promise.all([loaded ? conn.request('mcp/read', { sessionId }).then((read) => read.mcp.sources, () => []) : [], skillsOf()]);
+          return vibeCapabilities({ live: loaded, mcp, skills });
+        },
         async send(text: string, attachments: readonly ImageAttachment[], steer?: boolean) {
           if (closed) throw new Error('This Vibe session was closed');
           await ensureLoaded();
+          const instructions = compactInstructions(text);
+          if (instructions !== null) {
+            if (turnId || starting) throw new Error(COMPACT_BUSY);
+            // A summary is a turn's worth of waiting, so the session shows as running until it is done.
+            events.state('running');
+            try {
+              await conn.request('session/compact', { sessionId, ...(instructions ? { extraInstructions: instructions } : {}) });
+            } finally {
+              events.state('idle');
+            }
+            return `vibe-compact-${randomUUID()}`;
+          }
           const input = vibeInput(text, attachments);
           const clientId = randomUUID();
           if (steer && turnId) {
@@ -685,8 +709,14 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
           if (!done) return { canRewind: false, error: BACKGROUND_RUNNING, files: [], insertions: 0, deletions: 0 };
           return { canRewind: true, error: done.restoreErrors.length ? done.restoreErrors.join('\n') : null, files: done.restoredPaths, insertions: 0, deletions: 0 };
         },
-        async mcp() {
-          throw new Error('Managing MCP servers is not supported for Vibe sessions yet');
+        async mcp(name: string, action: 'enable' | 'disable' | 'reconnect') {
+          if (!loaded) throw new Error('This session is not open in Vibe right now. Send a message first.');
+          if (action === 'reconnect') {
+            await conn.request('mcp/refresh', { sessionId });
+            return;
+          }
+          if (config.mcpServers && name in config.mcpServers) throw new Error(MCP_OWN_SERVER);
+          await conn.request('mcp/toggle', { sessionId, name, source: 'server', disabled: action === 'disable' });
         },
         async close() {
           if (closed) return;

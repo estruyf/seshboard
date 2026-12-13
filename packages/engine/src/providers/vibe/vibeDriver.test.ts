@@ -51,6 +51,10 @@ function setup(extra: { start?: Record<string, unknown>; failStart?: Error } = {
     'callback/result': () => ({}),
     'session/rename': ({ title }) => ({ title, updatedAt: '2025-12-01T10:00:00Z' }),
     'mcp/read': () => ({ mcp: { sources: [{ name: 'seshboard', kind: 'server', tools: [{ name: 'list_sessions' }] }, { name: 'seshboard_x', kind: 'server', tools: [{ name: 'drop_tables' }] }] } }),
+    'skills/list': () => ({ skills: [{ name: 'greet', description: 'Say hi', userInvocable: true, enabled: true }] }),
+    'mcp/toggle': () => ({}),
+    'mcp/refresh': () => ({}),
+    'session/compact': () => ({ summary: 's', state: state(S).state, sessionLog: {} }),
     'session/rewind/read': () => ({ hasFileChanges: true, paths: ['/work/app/a.ts'] }),
     'session/rewind': () => ({ message: 'prompt two', restoreErrors: [], restoredPaths: ['/work/app/a.ts'], state: state(S).state, sessionLog: {} }),
   });
@@ -312,11 +316,58 @@ describe('vibeDriver', () => {
     await session.close();
   });
 
-  it('lists the models from the catalogue, and no commands', async () => {
+  it('lists the models from the catalogue, and no commands before a session runs', async () => {
     const { driver } = setup();
     const models = await driver.models();
     expect(models.map((m) => m.value)).toEqual(['mistral-large-latest', 'quick']);
     expect(await driver.commands()).toEqual([]);
+  });
+
+  describe('tools', () => {
+    it('shows the session\'s servers and skills, and /compact in its commands', async () => {
+      const { driver } = setup();
+      const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+      const caps = await session.capabilities();
+      expect(caps.live).toBe(true);
+      expect(caps.mcp.map((m) => m.name)).toEqual(['seshboard', 'seshboard_x']);
+      expect(caps.commands.map((c) => c.name)).toEqual(['greet']);
+      expect((await session.commands()).map((c) => c.name)).toEqual(['compact', 'greet']);
+      await session.close();
+    });
+
+    it('reads a folder\'s skills without a session', async () => {
+      const { driver, calls } = setup();
+      expect(await driver.capabilities?.(CWD)).toMatchObject({ live: false, mcp: [], commands: [{ name: 'greet' }] });
+      expect(calls('skills/list')).toEqual([{ cwd: CWD }]);
+    });
+
+    it('turns a server on or off in Vibe\'s config, reconnects, and refuses Seshboard\'s own', async () => {
+      const { driver, calls } = setup();
+      const seshboard = { command: '/app/node', args: [], env: {} };
+      const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default', mcpServers: { seshboard } }, recorder().events);
+      await session.mcp('echo', 'disable');
+      await session.mcp('echo', 'enable');
+      expect(calls('mcp/toggle')).toEqual([{ sessionId: S, name: 'echo', source: 'server', disabled: true }, { sessionId: S, name: 'echo', source: 'server', disabled: false }]);
+      await expect(session.mcp('seshboard', 'disable')).rejects.toThrow(/Seshboard's own/);
+      await session.mcp('echo', 'reconnect');
+      expect(calls('mcp/refresh')).toEqual([{ sessionId: S }]);
+      await session.close();
+    });
+
+    it('runs /compact as session/compact with the instructions, showing running then idle, and not in a turn', async () => {
+      const { driver, calls } = setup();
+      const { events, states } = recorder();
+      const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, events);
+      await session.send('/compact keep the API notes', []);
+      expect(calls('session/compact')).toEqual([{ sessionId: S, extraInstructions: 'keep the API notes' }]);
+      expect(calls('turn/start')).toEqual([]);
+      expect(states).toEqual(['running', 'idle']);
+      await session.send('/compact', []);
+      expect(calls('session/compact')[1]).toEqual({ sessionId: S });
+      await session.send('hello', []);
+      await expect(session.send('/compact', [])).rejects.toThrow(/Wait until/);
+      await session.close();
+    });
   });
 
   describe('ask', () => {

@@ -92,6 +92,24 @@ export interface HistoryItem {
   state?: { status?: string; outputText?: string; error?: { message?: string }; reason?: string };
 }
 
+/** One of a session's MCP sources: a server (config's or the session's own) or one of Mistral's connectors. */
+export interface VibeMcpSource {
+  name: string;
+  kind?: string;
+  status?: string;
+  tools?: Array<{ name: string; description?: string | null; enabled?: boolean }>;
+  error?: string | null;
+  pluginName?: string | null;
+}
+
+/** A skill as `skills/list` has it (its text left out). */
+export interface VibeSkill {
+  name: string;
+  description?: string;
+  userInvocable?: boolean;
+  enabled?: boolean;
+}
+
 export interface Methods {
   'setup/status': { params: Record<string, never>; result: SetupStatus };
   'session/list': { params: { cursor?: string | null; limit?: number; cwd?: string; includeArchived?: boolean; sessionIds?: string[] }; result: { items: VibeSessionItem[]; nextCursor: string | null } };
@@ -122,7 +140,15 @@ export interface Methods {
    */
   'session/fork': { params: { sourceSessionId: string; entryId?: string; afterTurnId?: string; attach?: boolean; agentConfig?: { cwd?: string; approvalPolicy?: string } }; result: { sourceSessionId: string; state: SessionState } };
   /** What a session's MCP servers publish: each source's `name` is the alias, its tools' `name` the server's own (Vibe publishes `<alias>_<name>`). */
-  'mcp/read': { params: { sessionId: string }; result: { mcp: { sources: Array<{ name: string; kind?: string; tools?: Array<{ name: string }> }> } } };
+  'mcp/read': { params: { sessionId: string }; result: { mcp: { sources: VibeMcpSource[] } } };
+  /** Turns one of the config's servers on or off: Vibe saves `disabled` into its config.toml, so it is not for this session alone. */
+  'mcp/toggle': { params: { sessionId: string; name: string; source: 'server'; disabled: boolean }; result: Record<string, unknown> };
+  /** Starts the session's MCP servers again. */
+  'mcp/refresh': { params: { sessionId: string }; result: Record<string, unknown> };
+  /** The skills a session (or, with `cwd`, a folder) has. */
+  'skills/list': { params: { sessionId?: string; cwd?: string }; result: { skills: VibeSkill[] } };
+  /** Summarises the conversation in place: the session keeps its id and gets a compaction checkpoint. */
+  'session/compact': { params: { sessionId: string; extraInstructions?: string }; result: Record<string, unknown> };
   /** What rewinding to one of your messages would restore (`hasFileChanges` and which paths). */
   'session/rewind/read': { params: { sessionId: string; entryId: string }; result: { hasFileChanges: boolean; paths: string[] } };
   /**
