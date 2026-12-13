@@ -65,6 +65,8 @@ const NOTICE_LABELS: Record<string, string> = {
   compact_boundary: 'Conversation compacted',
   compact_boundary_idle: 'Compacted while idle',
   informational: 'Information',
+  // Copilot's shell command asked for a password, which Seshboard never types (copilotDriver.ts).
+  shell_password: 'A command asked for a password. Seshboard never types one: run the command in a terminal.',
 };
 
 const AGENT_MESSAGE = /<agent-message from="([^"]+)">([\s\S]*?)<\/agent-message>/;

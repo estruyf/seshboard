@@ -15,7 +15,7 @@ import { LOOK_REASON, workAllows, WORK_REASON } from '../../companions/lookGuard
 import { sdkCopilotClient } from './copilotSdk.ts';
 import { commandList, commandOutcome, parseCommand, type CopilotCommand } from './copilotCommands.ts';
 import { copilotCapabilities, type CopilotMcpServer, type CopilotSkill } from './copilotCapabilities.ts';
-import { elicitationAnswer, elicitationRequest, inPersonalMemory, NO_ANSWER, planAnswer, planRequest, questionAnswer, questionRequest, toCopilotDecision, toPermissionRequest, type CopilotElicitation, type CopilotPlan, type CopilotQuestion } from './copilotPermissions.ts';
+import { elicitationAnswer, elicitationRequest, inPersonalMemory, shellAnswer, shellAsksSecret, shellRequest, SHELL_PASSWORD_NOTE, type CopilotShellAsk, NO_ANSWER, planAnswer, planRequest, questionAnswer, questionRequest, toCopilotDecision, toPermissionRequest, type CopilotElicitation, type CopilotPlan, type CopilotQuestion } from './copilotPermissions.ts';
 import { copilotModel, fusionModels, isTierModel, modelOfChange, withFusion, type CopilotAutoTier } from './copilotFusion.ts';
 
 /** The subset of the Copilot SDK's `CopilotSession` the driver uses (tests fake it). */
@@ -100,6 +100,8 @@ export interface CopilotSessionOptions {
   onExitPlanModeRequest?(request: CopilotPlan & { requestId?: string }, invocation: { sessionId: string }): Promise<{ approved: boolean; selectedAction?: string; feedback?: string }>;
   /** An MCP server asks you something mid-call: its form or page (without it, Copilot has no elicitations). */
   onElicitationRequest?(request: CopilotElicitation & { sessionId: string }): Promise<ElicitationReply>;
+  /** A shell command asks for an answer (sudo, ssh, git): without it, the command fails for lack of a terminal. */
+  onShellAuthenticationRequest?(request: CopilotShellAsk, invocation: { sessionId: string; signal: AbortSignal }): Promise<{ action: 'accept'; value: string } | { action: 'cancel' }>;
 }
 
 /** A model the account can pick. `policy.state` is `disabled` for one its plan or organisation turned off. */
@@ -615,13 +617,25 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
       const pending = new Map<string, { request: Record<string, unknown>; resolve: (answer: PermissionAnswer) => void }>();
       /** Questions and plans waiting on their card: no mode answers them, only you. */
       const asks = new Map<string, (decision: PermissionDecision) => void>();
-      /** Shows a question or plan card, and waits for its answer (a deny when the turn stops first). */
-      const ask = <T>(sdkId: string | undefined, request: (id: string) => Omit<PermissionRequest, 'sessionId'>, answer: (decision: PermissionDecision) => T) =>
+      /**
+       * Shows a question, plan or elicitation card, and waits for its answer (a deny when the turn stops first). `signal`:
+       * Copilot no longer needs the answer (the command ended), so the card goes.
+       */
+      const ask = <T>(sdkId: string | undefined, request: (id: string) => Omit<PermissionRequest, 'sessionId'>, answer: (decision: PermissionDecision) => T, signal?: AbortSignal) =>
         new Promise<T>((resolve) => {
           const requestId = sdkId ?? `copilot-${randomUUID()}`;
           asks.set(requestId, (decision) => resolve(answer(decision)));
+          signal?.addEventListener('abort', () => withdraw(requestId), { once: true });
           events.permission(request(requestId));
         });
+      /** Takes a card away that Copilot answered or dropped elsewhere: cancelled, never accepted. */
+      const withdraw = (requestId: string) => {
+        const open = asks.get(requestId);
+        if (!open) return;
+        asks.delete(requestId);
+        open({ behavior: 'deny', message: NO_ANSWER, interrupt: true });
+        events.permissionDone(requestId);
+      };
       let mode = config.permissionMode;
       /** The model it runs on (null: Copilot's `auto` before it picks one), which an effort change keeps. */
       let model = config.model;
@@ -653,6 +667,15 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
         onUserInputRequest: (request) => ask(request.requestId, (id) => questionRequest(id, request), (decision) => questionAnswer(request, decision)),
         onExitPlanModeRequest: (request) => ask(request.requestId, (id) => planRequest(id, request), (decision) => planAnswer(request, decision)),
         onElicitationRequest: (request) => ask(request.requestId, (id) => elicitationRequest(id, request), (decision) => elicitationAnswer(request, decision)),
+        // sudo, ssh or git asks mid-command. A password is never shown: cancelled at once, with a note to run it in a
+        // terminal. A host-key check or a user name gets a card.
+        onShellAuthenticationRequest: (request, { signal }) => {
+          if (shellAsksSecret(request)) {
+            events.messages([{ type: 'system', uuid: `copilot-note-${randomUUID()}`, parent_tool_use_id: null, timestamp: new Date().toISOString(), message: { subtype: SHELL_PASSWORD_NOTE } }], { keep: true });
+            return Promise.resolve({ action: 'cancel' as const });
+          }
+          return ask(request.requestId, (id) => shellRequest(id, request), (decision) => shellAnswer(request, decision), signal);
+        },
         enableApps: true,
       };
       const session = config.resume ? await sdk.resumeSession(config.resume, sessionOptions) : await sdk.createSession(sessionOptions);
@@ -690,15 +713,7 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
         // A skill or MCP prompt installed meanwhile may send only the last two: the next `commands()` asks Copilot again.
         if (event.type === 'commands.changed' || event.type === 'session.skills_loaded' || event.type === 'mcp.prompts.list_changed') commands = undefined;
         // An elicitation answered or withdrawn elsewhere (it timed out, another client answered): its card goes.
-        if (event.type === 'elicitation.completed') {
-          const requestId = String(event.data?.requestId ?? '');
-          const open = asks.get(requestId);
-          if (open) {
-            asks.delete(requestId);
-            open({ behavior: 'deny', message: NO_ANSWER, interrupt: true });
-            events.permissionDone(requestId);
-          }
-        }
+        if (event.type === 'elicitation.completed') withdraw(String(event.data?.requestId ?? ''));
         // Copilot only says that its tasks changed; a turn's end settles the ones it waited for.
         if (event.type === 'session.background_tasks_changed' || event.type === 'session.idle') refreshTasks();
       });

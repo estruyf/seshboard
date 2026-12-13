@@ -216,6 +216,39 @@ describe('copilotDriver', () => {
     expect(log.done).toEqual(['e1', 'e2']);
   });
 
+  it('asks on a card when ssh checks a host key or git wants a user name, and never shows a password prompt', async () => {
+    const sdk = fakeSdk();
+    const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
+    const { log, events } = recorder();
+    const session = await driver.start({ cwd: '/work/demo', model: null, permissionMode: 'default' }, events);
+    const shell = sdk.options().onShellAuthenticationRequest!;
+    const signal = () => new AbortController().signal;
+    const hostKey = { requestId: 's1', program: 'ssh', prompt: 'Are you sure you want to continue connecting (yes/no)?', inputKind: 'confirm' as const, command: 'git push', cwd: '/work/demo' };
+    const confirmed = shell(hostKey, { sessionId: session.sessionId, signal: signal() });
+    expect(log.permissions[0]).toMatchObject({ requestId: 's1', toolName: 'McpElicitation', title: 'ssh asks you to confirm', description: 'From a command GitHub Copilot runs: git push', elicitation: { message: hostKey.prompt, fields: [] } });
+    session.respond('s1', { behavior: 'allow' });
+    await expect(confirmed).resolves.toEqual({ action: 'accept', value: 'yes' });
+    const user = { ...hostKey, requestId: 's2', program: 'git', prompt: "Username for 'https://github.com': ", inputKind: 'text' as const };
+    const typed = shell(user, { sessionId: session.sessionId, signal: signal() });
+    session.respond('s2', { behavior: 'allow', updatedInput: { answer: 'octocat' } });
+    await expect(typed).resolves.toEqual({ action: 'accept', value: 'octocat' });
+    const declined = shell({ ...user, requestId: 's3' }, { sessionId: session.sessionId, signal: signal() });
+    session.respond('s3', { behavior: 'deny' });
+    await expect(declined).resolves.toEqual({ action: 'cancel' });
+    // The command ended: the card goes.
+    const aborted = new AbortController();
+    const gone = shell({ ...hostKey, requestId: 's4' }, { sessionId: session.sessionId, signal: aborted.signal });
+    aborted.abort();
+    await expect(gone).resolves.toEqual({ action: 'cancel' });
+    expect(log.done).toEqual(['s1', 's2', 's3', 's4']);
+    // A password (or a visible answer that asks for one): cancelled at once, no card, a note in the session.
+    const before = log.permissions.length;
+    await expect(shell({ ...hostKey, requestId: 's5', program: 'sudo', prompt: '[sudo] password for me: ', inputKind: 'secret' }, { sessionId: session.sessionId, signal: signal() })).resolves.toEqual({ action: 'cancel' });
+    await expect(shell({ ...user, requestId: 's6', prompt: "Password for 'https://github.com': " }, { sessionId: session.sessionId, signal: signal() })).resolves.toEqual({ action: 'cancel' });
+    expect(log.permissions.length).toBe(before);
+    expect(log.messages.filter((m) => m.type === 'system').map((m) => (m.message as { subtype?: string }).subtype)).toEqual(['shell_password', 'shell_password']);
+  });
+
   it("shows a whole long plan on the card, and never approves one into Copilot's autopilot", async () => {
     const sdk = fakeSdk();
     const driver = copilotDriver({ binary, env, createClient: sdk.createClient });

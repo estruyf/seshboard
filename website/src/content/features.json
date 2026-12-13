@@ -32,6 +32,11 @@
       "page": "permissions"
     },
     {
+      "id": "feature:copilot-shell-prompts",
+      "name": "A command Copilot runs asks to confirm or for a user name: a card; a password: a note to use a terminal",
+      "page": "permissions"
+    },
+    {
       "id": "feature:note-panel",
       "name": "Note in the session header and the Note panel",
       "page": "sessions/sidebar"
