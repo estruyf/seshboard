@@ -100,6 +100,27 @@ describe('VibeLive', () => {
     expect(v.messages).toHaveLength(1);
   });
 
+  it('streams thinking as it grows, then the complete thinking message', () => {
+    const v = live();
+    const session = new VibeLive(v.events);
+    const reasoning = (text: string, generationStatus: string) => ({ id: 'r1', sessionId: 's1', turnId: 't1', createdAt: 1000, type: 'reasoning', text, summary: [], generationStatus });
+    session.handle({ method: 'history/entryAdded', params: { entry: reasoning('Let me', 'in_progress') } });
+    session.handle({ method: 'history/entryUpdated', params: { entryId: 'r1', patch: [{ op: 'append', path: '/text', value: ' think' }] } });
+    expect(v.deltas.map((d) => [d.kind, d.text])).toEqual([['thinking', 'Let me'], ['thinking', ' think']]);
+    session.handle({ method: 'history/entryUpdated', params: { entryId: 'r1', patch: [{ op: 'replace', path: '/generationStatus', value: 'completed' }] } });
+    expect(v.deltas.at(-1)).toMatchObject({ kind: 'clear' });
+    expect(v.messages.at(-1)![0]).toMatchObject({ uuid: 't1~r1', message: { content: [{ type: 'thinking', thinking: 'Let me think' }] } });
+  });
+
+  it("sends a subagent's report to the card that spawned it, as it arrives", () => {
+    const v = live();
+    const session = new VibeLive(v.events);
+    session.handle({ method: 'history/entryAdded', params: { entry: { id: 'a1', turnId: 't1', createdAt: 1, type: 'effect', generationStatus: 'completed', detail: { toolName: 'agents.spawn', kind: 'subagent', input: { task: 'x', agent: 'generic' }, childSessionId: 'c1' }, state: { status: 'completed' } } } });
+    session.handle({ method: 'history/entryAdded', params: { entry: { id: 'r1', turnId: 't1', createdAt: 2, type: 'agent_result', generationStatus: 'completed', agentPath: '/root/x', childSessionId: 'c1', outcome: 'completed', output: 'done' } } });
+    const report = v.messages.at(-1)![0]!;
+    expect(report.message).toMatchObject({ content: [{ type: 'tool_result', tool_use_id: 't1~a1', content: 'done' }] });
+  });
+
   it('says the turn is running and idle, and fails with Vibe\'s message', () => {
     const v = live();
     const session = new VibeLive(v.events);

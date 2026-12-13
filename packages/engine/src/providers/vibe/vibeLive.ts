@@ -1,6 +1,6 @@
 import type { RawSessionMessage } from '../../claude/transcript.ts';
 import type { DriverEvents } from '../provider.ts';
-import { vibeMessages } from './vibeEvents.ts';
+import { vibeContext, vibeMessages, type VibeContext } from './vibeEvents.ts';
 import type { HistoryItem } from './vibeProtocol.ts';
 
 type Loose = Record<string, unknown>;
@@ -107,6 +107,8 @@ export class VibeLive {
   /** The session as `session/updated`'s patches last left it (its model is the one reported). */
   private session: Loose | null = null;
   private streaming = false;
+  /** What entries need of the ones before them (a subagent's report goes to the card that spawned it). */
+  private readonly context: VibeContext = vibeContext();
 
   constructor(
     private readonly events: VibeLiveEvents,
@@ -159,7 +161,7 @@ export class VibeLive {
         // The turn's whole conversation goes out once more, in order: what a later read gives, however the patches
         // arrived. The transcript replaces by id, so the messages it already has stay as they are.
         if (turnId) {
-          const messages = [...this.entries.values()].filter((entry) => str(entry.turnId) === turnId).flatMap((entry) => vibeMessages([entry as unknown as HistoryItem], this.model));
+          const messages = [...this.entries.values()].filter((entry) => str(entry.turnId) === turnId).flatMap((entry) => vibeMessages([entry as unknown as HistoryItem], this.model, this.context));
           this.emit(messages);
         }
         if (turn.status === 'failed') this.events.state('error', str(obj(turn.error).message) ?? 'Vibe stopped with an error');
@@ -190,29 +192,33 @@ export class VibeLive {
     }
   }
 
-  /** An entry changed: a reply still being written streams, everything else goes out complete. */
+  /** An entry changed: a reply or thinking still being written streams, everything else goes out complete. */
   private changed(id: string): void {
     const entry = this.entries.get(id);
     if (!entry) return;
-    const writing = str(entry.type) === 'message' && str(entry.role) === 'assistant' && str(entry.generationStatus) === 'in_progress';
+    const kind = str(entry.type) === 'reasoning' ? 'thinking' : str(entry.type) === 'message' && str(entry.role) === 'assistant' ? 'text' : null;
+    const writing = kind !== null && str(entry.generationStatus) === 'in_progress';
     if (!writing) {
       this.texts.delete(id);
-      this.emit(vibeMessages([entry as unknown as HistoryItem], this.model));
+      this.emit(vibeMessages([entry as unknown as HistoryItem], this.model, this.context));
       return;
     }
-    const text = arr(entry.content)
-      .map(obj)
-      .filter((block) => str(block.type) === 'text')
-      .map((block) => str(block.text) ?? '')
-      .join('\n\n');
+    const text =
+      kind === 'thinking'
+        ? (str(entry.text) ?? '')
+        : arr(entry.content)
+            .map(obj)
+            .filter((block) => str(block.type) === 'text')
+            .map((block) => str(block.text) ?? '')
+            .join('\n\n');
     const before = this.texts.get(id) ?? '';
     this.texts.set(id, text);
     if (text === before) return;
-    if (text.startsWith(before)) this.delta('text', text.slice(before.length));
+    if (text.startsWith(before)) this.delta(kind, text.slice(before.length));
     else {
       // Text replaced from the start (a retry): the next complete message takes the streamed one's place.
       this.clear();
-      this.delta('text', text);
+      this.delta(kind, text);
     }
   }
 
@@ -223,7 +229,7 @@ export class VibeLive {
     this.events.messages(messages);
   }
 
-  private delta(kind: 'text', text: string): void {
+  private delta(kind: 'text' | 'thinking', text: string): void {
     if (!text) return;
     this.streaming = true;
     this.events.stream({ kind, text });

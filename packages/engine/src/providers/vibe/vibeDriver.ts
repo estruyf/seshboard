@@ -274,7 +274,7 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
             let output: CallbackOutput | null = null;
             if (detail.kind === 'approval') {
               const effect = obj(detail.effect);
-              const card = vibeToolCard(str(effect.toolName)?.trim() ?? '', obj(effect.input));
+              const card = vibeToolCard(str(effect.toolName)?.trim() ?? '', obj(effect.input), { kind: str(effect.kind) });
               output = { type: 'approval', decision: { type: allows(str(effect.toolName)?.trim() ?? '', card) ? 'approve' : 'deny' } };
             } else if (detail.kind === 'user_input') {
               output = { type: 'user_input', result: { answers: [], cancelled: true } };
@@ -328,7 +328,7 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
     // A companion's look: the same throwaway fork, with the look's server for the fork alone, and its tools allowed.
     // What it spent is recorded under the companion's chat, as Claude Code's look is.
     look: ({ sessionId, cwd, prompt, server, tools, onFork }) =>
-      forkTurn({ sessionId, cwd, prompt, onText: () => {}, onFork, servers: vibeServers({ [server.name]: server.config }), allows: (tool, card) => isReadOnlyTool(card.name, card.input) || tools.some((t) => tool === `${server.name}_${t}`) }),
+      forkTurn({ sessionId, cwd, prompt, onText: () => {}, onFork, servers: vibeServers({ [server.name]: server.config }), allows: (tool, card) => isReadOnlyTool(card.name, card.input) || tools.some((t) => toolNames(server.name, t).includes(tool)) }),
 
     status: () => options.status(),
 

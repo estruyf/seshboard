@@ -423,8 +423,11 @@ describe('vibeDriver', () => {
       await call(41, 'cb-suggest', 'seshboard_suggest');
       await call(42, 'cb-start', 'seshboard_start_session');
       await call(43, 'cb-bash', 'bash');
+      // Vibe 3.2.3 names an MCP tool `mcp_<alias>.<tool>` in an approval: the same rule.
+      await call(44, 'cb-suggest-3-2', 'mcp_seshboard.suggest');
+      await call(45, 'cb-start-3-2', 'mcp_seshboard.start_session');
       const decisions = server.calls.filter((c) => c.method === 'callback/result').map((c) => { const r = (c.params as { result: { callbackId: string; output: { decision: { type: string } } } }).result; return [r.callbackId, r.output.decision.type]; });
-      expect(decisions).toEqual([['cb-suggest', 'approve'], ['cb-start', 'deny'], ['cb-bash', 'deny']]);
+      expect(decisions).toEqual([['cb-suggest', 'approve'], ['cb-start', 'deny'], ['cb-bash', 'deny'], ['cb-suggest-3-2', 'approve'], ['cb-start-3-2', 'deny']]);
       server.notify({ method: 'history/entryAdded', params: { sessionId: 'fork-1', entry: reply('Two suggestions left.') } });
       // Its totals in the stats, less those it was forked with (forkState's are 1,000 in, 200 cached, 100 out).
       server.notify({ method: 'session/statsUpdated', params: { sessionId: 'fork-1', contextWindow: 128_000, stats: { contextTokens: 5_000, sessionPromptTokens: 4_000, sessionCompletionTokens: 400, sessionCachedTokens: 2_200 } } });
