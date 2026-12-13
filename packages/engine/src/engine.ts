@@ -1190,6 +1190,8 @@ export function createEngine(options: EngineOptions): Engine {
 
   // Found again by the Claude Code updater (after an update, and on each check), so new sessions use the version installed now.
   let claude = shell.forLookup().then((env) => findClaude(env, options.claudeBinary));
+  /** A session put away (Done) keeps no background tasks (agents, commands) running where no session shows them. */
+  const endBackgroundWork = (sessionId: string) => void hosts.stopBackground(sessionId).catch(() => {});
   const TOO_OLD_CACHE_MS = 5_000;
   let tooOldAnswer: { at: number; problem: string | null } | null = null;
   const findClaudeAgain = () => (claude = shell.forLookup().then((env) => findClaude(env, options.claudeBinary)));
@@ -3484,6 +3486,7 @@ export function createEngine(options: EngineOptions): Engine {
         const states = 'runId' in target && runner ? runner.archive(target.runId, true) : [];
         const ids = 'sessionId' in target ? (sessions.setFlags(target.sessionId, { archived: true }), [target.sessionId]) : states.map((s) => s.run.id);
         for (const id of ids) {
+          endBackgroundWork(id);
           triggerWatcher?.released(id);
           checksWatcher.release(id);
         }
@@ -3752,7 +3755,7 @@ export function createEngine(options: EngineOptions): Engine {
     republishSessions: (sessionIds) => sessions.republishMany(sessionIds),
     archiveSessions: (sessionIds, archived) => {
       sessions.setArchivedMany(sessionIds, archived);
-      if (archived) for (const sessionId of sessionIds) checksWatcher.release(sessionId);
+      if (archived) for (const sessionId of sessionIds) (endBackgroundWork(sessionId), checksWatcher.release(sessionId));
     },
     hideSessions: (sessionIds) => sessions.hide(sessionIds),
     removed: (runId) => broadcast('runs.removed', { runId }),
@@ -4919,6 +4922,7 @@ export function createEngine(options: EngineOptions): Engine {
         title = runner?.state(sessionId)?.run.title ?? title;
       }
       // As Done by hand: a trigger's issue loses its labels, and the checks stop being followed.
+      endBackgroundWork(sessionId);
       triggerWatcher?.released(sessionId);
       checksWatcher.release(sessionId);
       mergedPending.push({ id: sessionId, title, pr });
@@ -5290,6 +5294,7 @@ export function createEngine(options: EngineOptions): Engine {
       });
       // Archived: a trigger's issue loses its working or needs input label, and its checks stop being followed.
       if (archived === true) {
+        endBackgroundWork(sessionId);
         triggerWatcher?.released(sessionId);
         checksWatcher.release(sessionId);
       }

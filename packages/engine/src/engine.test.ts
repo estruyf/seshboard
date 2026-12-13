@@ -744,6 +744,38 @@ describe('engine over a MessagePort', () => {
     expect(usage.totals.tokens.input).toBe(1_000);
   });
 
+  it('stops the background tasks of a session that is archived, so none keeps running where no session shows it', async () => {
+    const stopped: string[] = [];
+    const base = fakeSdk([]);
+    const sdk: SdkRuntime = {
+      ...base,
+      query: (args) => {
+        if (args.options.persistSession === false) return base.query(args);
+        return {
+          async *[Symbol.asyncIterator]() {
+            yield { type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'b1', task_type: 'local_bash', description: 'sleep 30' }], session_id: 's' };
+            await new Promise(() => {});
+          },
+          interrupt: async () => {},
+          stopTask: async (taskId: string) => void stopped.push(taskId),
+          close: () => {},
+          setPermissionMode: async () => {},
+          setModel: async () => {},
+          supportedCommands: async () => [],
+          supportedModels: async () => [],
+        } as never;
+      },
+    };
+    const { client, dataDir } = connect({ sdk });
+    const { item } = await client.call('later.add', { draft: { cwd: dataDir, prompt: 'Start the dev server' } });
+    const { sessionId } = await client.call('later.start', { id: item.id });
+    await vi.waitFor(async () => expect((await client.call('hosts.list', {})).hosts.find((h) => h.sessionId === sessionId)?.backgroundTasks).toHaveLength(1));
+    await client.call('sessions.setFlags', { sessionId, pinned: true });
+    expect(stopped).toEqual([]);
+    await client.call('sessions.setFlags', { sessionId, archived: true });
+    await vi.waitFor(() => expect(stopped).toEqual(['b1']));
+  });
+
   it('keeps the computer awake while a flagged session works, and lets go when it stops', async () => {
     const awake: boolean[] = [];
     const { client, dataDir } = connect({ sdk: fakeSdk([]), onKeepAwake: (on) => awake.push(on) });
