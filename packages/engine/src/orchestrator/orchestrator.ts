@@ -293,8 +293,12 @@ export class Orchestrator {
   sessionIdChanged(from: string, to: string): void {
     this.deps.store.refresh();
     this.waits.moved(from, to);
-    this.deps.links.moveSession(from, to);
     this.deps.changed();
+  }
+
+  /** The links' rows follow the session, for the caller's transaction (`sessionIdChanged` comes after it). */
+  moveLinks(from: string, to: string): void {
+    this.deps.links.moveSession(from, to);
   }
 
   unlink(id: number): void {

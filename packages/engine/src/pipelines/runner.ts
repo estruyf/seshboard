@@ -187,9 +187,16 @@ export class PipelineRunner {
     return hold ? { ...state, run: { ...state.run, hold: hold.kind } } : state;
   }
 
-  /** A session went on under another id (/clear): the runs that follow it now follow the new one, and show it. */
-  sessionMoved(from: string, to: string): void {
-    const runIds = this.deps.runs.moveSession(from, to);
+  /**
+   * A session went on under another id (/clear): the runs that follow it follow the new one. Only the rows, for the
+   * caller's transaction; the ids of the runs it touched go to `sessionMoved` once that has committed.
+   */
+  moveSession(from: string, to: string): string[] {
+    return this.deps.runs.moveSession(from, to);
+  }
+
+  /** The runs `moveSession` touched show the new id. */
+  sessionMoved(from: string, to: string, runIds: readonly string[]): void {
     if (runIds.length === 0) return;
     this.deps.republishSessions([from, to]);
     for (const runId of runIds) this.emit(runId);

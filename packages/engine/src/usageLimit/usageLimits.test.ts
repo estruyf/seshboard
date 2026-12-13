@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LimitsState, ResumeAtLimit } from '@seshboard/protocol';
 import { openCacheDatabase, type CacheDatabase } from '../db/database.ts';
+import { moveSessionRows } from '../sessions/sessionIdMove.ts';
 import { LimitStore } from './limitStore.ts';
 import { MAX_RESUME_ATTEMPTS, RESUME_GRACE_MS } from './usageLimit.ts';
 import { UsageLimits } from './usageLimits.ts';
@@ -88,6 +89,19 @@ describe('UsageLimits', () => {
     expect(t.limits.state()).toEqual({ limits: [], resumes: [], gaveUp: [] });
     await vi.advanceTimersByTimeAsync(10 * HOUR);
     expect(t.resumed).toEqual(['s1']);
+  });
+
+  it('resumes a session that went on under another id (/clear) as the new one, also after a restart', async () => {
+    const t = open();
+    t.limits.hit('default', 's1', stop());
+    t.limits.arm('s1', true);
+    moveSessionRows(t.cache.db, 's1', 's2');
+    t.limits.sessionMoved('s1', 's2');
+    expect(t.limits.state().resumes.map((r) => r.sessionId)).toEqual(['s2']);
+    expect(t.limits.of('default')!.sessionIds).toEqual(['s2']);
+    expect(open().limits.state().resumes.map((r) => r.sessionId)).toEqual(['s2']);
+    await vi.advanceTimersByTimeAsync(HOUR + RESUME_GRACE_MS);
+    expect(t.resumed).toEqual(['s2']);
   });
 
   it('keeps an armed resume when the app restarts, and sends it once, shortly after start when it was missed', async () => {

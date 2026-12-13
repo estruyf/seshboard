@@ -57,6 +57,15 @@ export class SignIns {
     return signedOut.sessionIds;
   }
 
+  /** A session went on under another id (/clear): what the login stopped is continued under the new one. */
+  moved(from: string, to: string): void {
+    for (const signedOut of this.profiles.values()) {
+      if (!signedOut.sessionIds.includes(from)) continue;
+      this.profiles.set(signedOut.profileId, { ...signedOut, sessionIds: signedOut.sessionIds.map((id) => (id === from ? to : id)) });
+      this.emit();
+    }
+  }
+
   /** The session moved to the Trash: nothing to continue. */
   forget(sessionId: string): void {
     for (const signedOut of this.profiles.values()) {

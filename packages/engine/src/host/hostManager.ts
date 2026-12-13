@@ -1618,7 +1618,25 @@ export class HostManager {
         this.hosts.set(info.sessionId, host);
         this.rekeyed(key, info.sessionId);
         // The old id has no process now: one closing update lets everything that tracks it (running turns, streams, the phone) let go.
-        this.deps.onInfo({ ...info, sessionId: key, state: 'closed' });
+        this.deps.onInfo({
+          sessionId: key,
+          cwd: info.cwd,
+          state: 'closed',
+          model: info.model,
+          permissionMode: info.permissionMode,
+          effort: info.effort,
+          costUsd: 0,
+          contextPercent: null,
+          contextTokens: null,
+          contextMax: null,
+          error: null,
+          startedAt: info.startedAt,
+          promptedAt: null,
+          queue: [],
+          queueHold: null,
+          profileId: info.profileId,
+          backgroundTasks: [],
+        });
       }
     }
     if (host.commands.length) {

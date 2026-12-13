@@ -37,7 +37,10 @@ describe('moveSessionRows', () => {
     db.prepare("INSERT INTO remote_session_origins (session_id, device_id, device_name, started_at) VALUES ('old', 'd', 'Phone', 1)").run();
     db.prepare("INSERT INTO browser_tabs (id, owner, url, title, position, pinned_at) VALUES ('tab', 'old', 'https://a.test/', 'A', 0, 1), ('shared', 'browser', 'https://b.test/', 'B', 0, 1)").run();
 
-    moveSessionRows(db, 'old', 'new');
+    db.prepare("INSERT INTO limit_resumes (session_id, profile_id, at, attempts) VALUES ('old', 'p', 5, 0)").run();
+    db.prepare("INSERT INTO agent_outbox (computer_id, title, params_json, created_at) VALUES ('c', 'T', ?, 1)").run(JSON.stringify({ sessionId: 'there', text: 'hi', agent: { sessionId: 'old', title: 'Old' } }));
+
+    expect(moveSessionRows(db, 'old', 'new')).toEqual([]);
     orchestrators.refresh();
     companions.refresh();
 
@@ -53,6 +56,16 @@ describe('moveSessionRows', () => {
       expect(count(`SELECT COUNT(*) AS n FROM ${table} WHERE session_id = 'new'`), table).toBe(1);
       expect(count(`SELECT COUNT(*) AS n FROM ${table} WHERE session_id = 'old'`), table).toBe(0);
     }
+    expect(db.prepare('SELECT session_id FROM limit_resumes').all()).toEqual([{ session_id: 'new' }]);
+    expect(JSON.parse((db.prepare('SELECT params_json FROM agent_outbox').get() as { params_json: string }).params_json)).toMatchObject({ sessionId: 'there', agent: { sessionId: 'new' } });
     expect(db.prepare('SELECT id, owner FROM browser_tabs ORDER BY id').all()).toEqual([{ id: 'shared', owner: 'browser' }, { id: 'tab', owner: 'new' }]);
+  });
+
+  it('does nothing for the same id, and leaves what the new id already has alone', () => {
+    const db = open();
+    db.prepare("INSERT INTO trigger_sessions (session_id, trigger_id, event_id, trigger_name, kind, ref, url, at) VALUES ('a', 't', 'e', 'T', 'issue', '#1', 'u', 1), ('b', 't', 'e2', 'T', 'issue', '#2', 'u', 1)").run();
+    expect(moveSessionRows(db, 'a', 'a')).toEqual([]);
+    expect(moveSessionRows(db, 'a', 'b')).toEqual(['trigger_sessions.session_id']);
+    expect(db.prepare('SELECT session_id, ref FROM trigger_sessions ORDER BY ref').all()).toEqual([{ session_id: 'a', ref: '#1' }, { session_id: 'b', ref: '#2' }]);
   });
 });

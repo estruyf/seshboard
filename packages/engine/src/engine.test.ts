@@ -815,6 +815,47 @@ describe('engine over a MessagePort', () => {
     await expect(client.call('session.keepAwake', { sessionId, on: true })).rejects.toThrow("isn't running here");
   });
 
+  it('still goes on under the new id and tells the windows when moving what the database keeps fails', async () => {
+    let clear: () => void = () => {};
+    const cleared = new Promise<void>((resolve) => (clear = resolve));
+    const base = fakeSdk([]);
+    const sdk: SdkRuntime = {
+      ...base,
+      query: (args) => {
+        if (args.options.persistSession === false) return base.query(args);
+        return {
+          async *[Symbol.asyncIterator]() {
+            await cleared;
+            yield { type: 'conversation_reset', new_conversation_id: 'not-the-session', trigger: 'clear', session_id: 'x' };
+            yield { type: 'system', subtype: 'init', session_id: 'after-clear', cwd: '/w', model: 'opus', permissionMode: 'default' };
+            await new Promise(() => {});
+          },
+          interrupt: async () => {},
+          close: () => {},
+          setPermissionMode: async () => {},
+          setModel: async () => {},
+          supportedCommands: async () => [],
+          supportedModels: async () => [],
+        } as never;
+      },
+    };
+    const { client, dataDir } = connect({ sdk, onKeepAwake: () => {} });
+    const moved: Array<{ from: string; to: string }> = [];
+    client.on('session.idChanged', (event) => void moved.push(event));
+    const { item } = await client.call('later.add', { draft: { cwd: dataDir, prompt: 'Work' } });
+    const { sessionId } = await client.call('later.start', { id: item.id });
+    // Something the move touches refuses: the database says no.
+    const other = new DatabaseSync(join(dataDir, 'cache.sqlite'));
+    other.exec(`INSERT INTO trigger_sessions (session_id, trigger_id, event_id, trigger_name, kind, ref, url, at) VALUES ('${sessionId}', 't', 'e', 'T', 'issue', '#1', 'u', 1); CREATE TRIGGER refuse BEFORE UPDATE ON trigger_sessions BEGIN SELECT RAISE(ABORT, 'refused'); END;`);
+    other.close();
+    clear();
+    await vi.waitFor(() => expect(moved).toEqual([{ from: sessionId, to: 'after-clear' }]));
+    const hosts = (await client.call('hosts.list', {})).hosts;
+    expect(hosts.map((h) => h.sessionId)).toEqual(['after-clear']);
+    // The old id has no process, so the flag can't be set there any more.
+    await expect(client.call('session.keepAwake', { sessionId, on: true })).rejects.toThrow("isn't running here");
+  });
+
   it('keeps the computer awake while a flagged session works, and lets go when it stops', async () => {
     const awake: boolean[] = [];
     const { client, dataDir } = connect({ sdk: fakeSdk([]), onKeepAwake: (on) => awake.push(on) });
@@ -1755,6 +1796,79 @@ describe('engine over a MessagePort', () => {
     ptys[1]!.exit({ exitCode: 1 });
     expect(await reached(`I ran \`npm test\` in the terminal (${shellName(shell)}). It failed with exit code 1.\n\nThe output:\n\`\`\`text\n1 failed\n\`\`\``)).toBe(true);
     expect(await reached('echo quiet')).toBe(false);
+  });
+
+  it('sends the output of a run that reports back to the session\'s new id when /clear started a new transcript meanwhile', async () => {
+    const ptys: Array<{ emit: (data: string) => void; exit: (event: { exitCode: number }) => void }> = [];
+    const prompts: string[] = [];
+    const resumed: string[] = [];
+    const project = mkdtempSync(join(tmpdir(), 'seshboard-project-'));
+    const sdk: SdkRuntime = {
+      query: ({ prompt, options }) => {
+        if (options.resume) resumed.push(options.resume);
+        return {
+          async *[Symbol.asyncIterator]() {
+            for await (const message of prompt as AsyncIterable<SDKUserMessage>) {
+              const text = (message.message.content as Array<{ text?: string }>).map((c) => c.text ?? '').join('');
+              if (text === '/clear') {
+                yield { type: 'conversation_reset', new_conversation_id: 'not-the-session', trigger: 'clear', session_id: SESSION_ID };
+                yield { type: 'system', subtype: 'init', session_id: 'after-clear', cwd: project, model: 'opus', permissionMode: 'default' };
+              } else prompts.push(text);
+            }
+          },
+          interrupt: async () => {},
+          close: () => {},
+          setPermissionMode: async () => {},
+          setModel: async () => {},
+          supportedCommands: async () => [],
+          supportedModels: async () => [],
+        } as never;
+      },
+      startup: async () => ({ query: () => ({}) as never, close: () => {} }) as never,
+    };
+    const dataDir = mkdtempSync(join(tmpdir(), 'seshboard-engine-'));
+    const projectDir = join(dataDir, 'claude', 'projects', '-work-parser');
+    mkdirSync(projectDir, { recursive: true });
+    writeFileSync(join(projectDir, `${SESSION_ID}.jsonl`), '{"entrypoint":"cli"}\n');
+    const engine = createEngine({
+      dataDir,
+      claudeConfigDir: join(dataDir, 'claude'),
+      shellEnv: Promise.resolve({ shell: '/bin/zsh', env: { PATH: '', SHELL: '/bin/zsh' }, resolved: false, durationMs: 0 }),
+      claudeBinary: '/nonexistent/claude',
+      sessionSource: fakeSource,
+      sdk: async () => sdk,
+      spawnPty: async () => () => {
+        const entry: (typeof ptys)[number] = { emit: () => {}, exit: () => {} };
+        ptys.push(entry);
+        return { pid: 999_997_000 + ptys.length, onData: (l) => ((entry.emit = l), { dispose() {} }), onExit: (l) => ((entry.exit = l), { dispose() {} }), write() {}, resize() {}, kill() {} };
+      },
+    });
+    const { port1, port2 } = new MessageChannel();
+    const detach = engine.attach(messagePortTransport(asDomPort(port1)));
+    const client = createRpcClient<Contract>(messagePortTransport(asDomPort(port2)));
+    cleanups.push(() => {
+      client.dispose();
+      detach();
+      engine.close();
+      port1.close();
+      port2.close();
+      rmSync(dataDir, { recursive: true, force: true });
+      rmSync(project, { recursive: true, force: true });
+    });
+    await new Promise((resolve) => client.on('sessions.changed', resolve));
+    await client.call('session.send', { sessionId: SESSION_ID, text: 'hello', attachments: [], fork: false });
+    await vi.waitFor(() => expect(prompts).toEqual(['hello']));
+    await client.call('terminal.run', { sessionId: SESSION_ID, cwd: project, command: 'npm test', sendOutput: true });
+    await client.call('session.send', { sessionId: SESSION_ID, text: '/clear', attachments: [], fork: false });
+    await vi.waitFor(async () => expect((await client.call('hosts.list', {})).hosts.map((h) => h.sessionId)).toEqual(['after-clear']));
+    // The terminal belongs to the new id now.
+    expect((await client.call('terminal.list', {})).terminals[0]).toMatchObject({ sessionId: 'after-clear' });
+    ptys[0]!.emit('1 failed\r\n');
+    ptys[0]!.exit({ exitCode: 1 });
+    await vi.waitFor(() => expect(prompts.some((p) => p.includes('npm test'))).toBe(true));
+    // It went to the running session, not to a second process resuming the old transcript.
+    expect(resumed).toEqual([SESSION_ID]);
+    expect((await client.call('hosts.list', {})).hosts.map((h) => h.sessionId)).toEqual(['after-clear']);
   });
 
   it('stops an action terminal and restarts it in the same tab, checking the action again', async () => {

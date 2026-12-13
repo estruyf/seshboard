@@ -127,6 +127,8 @@ const VAPID_KEY = 'remote.vapid';
 /** Each paired device's push subscription and the moments it wants, by device id. */
 const PUSH_KEY = 'remote.push';
 const CATCH_UP_WAIT_MS = 8_000;
+/** How long a phone waits for a cleared session's new transcript to be listed before it stays on the old one. */
+const MOVE_WAIT_MS = 60_000;
 
 type PushEntry = {
   deviceId: string;
@@ -490,6 +492,8 @@ export class RemoteHub {
   private readonly askedBy = new Map<string, Set<HandlerContext<RemoteContract>>>();
   /** Messages sent from a phone, by session, for the label (kept while the engine runs). */
   private readonly sentFrom = new Map<string, Map<string, string>>();
+  /** Sessions that went on under another id (/clear), by the old id, until the new one is listed for the phones. */
+  private readonly moved = new Map<string, { to: string; at: number }>();
   /**
    * Sessions and runs a phone archived, by which phone and when: that phone may take it back (Undo) for a while,
    * although an archived session has left its list and nothing else may touch it. Another phone may not.
@@ -700,6 +704,7 @@ export class RemoteHub {
       // A session that left the list (archived, out of scope) is no longer a phone's to follow: its watch ends, so
       // nothing more of it is sent.
       const listed = new Set(snapshot.sessions.map((s) => s.id));
+      this.announceMoves(listed);
       for (const [phone, watch] of this.watches) {
         if (listed.has(watch.sessionId)) continue;
         watch.stop();
@@ -732,7 +737,23 @@ export class RemoteHub {
       this.sentFrom.delete(from);
       this.sentFrom.set(to, labels);
     }
-    for (const [phone, watch] of this.watches) if (watch.sessionId === from) phone.emit('session.idChanged', { from, to });
+    this.moved.set(from, { to, at: Date.now() });
+    this.announceMoves(new Set(this.list().sessions.map((s) => s.id)));
+    // The new transcript is listed a moment later: the phones hear then.
+    this.sessionsChanged();
+  }
+
+  /**
+   * Tells the phones watching a session that went on under another id, once the new one is in their list: before that
+   * they would ask for a session they can't see yet (NOT_FOUND). One that doesn't show up in a minute is dropped.
+   */
+  private announceMoves(listed: ReadonlySet<string>): void {
+    for (const [from, { to, at }] of this.moved) {
+      if (listed.has(to)) {
+        for (const [phone, watch] of this.watches) if (watch.sessionId === from) phone.emit('session.idChanged', { from, to });
+        this.moved.delete(from);
+      } else if (Date.now() - at > MOVE_WAIT_MS) this.moved.delete(from);
+    }
   }
 
   /** An answer to Ask about this session: to phones watching the session, and to the one that asked. */

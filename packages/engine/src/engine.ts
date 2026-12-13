@@ -1574,36 +1574,57 @@ export function createEngine(options: EngineOptions): Engine {
    * session follows it, and the windows move from the old id to the new one.
    */
   const sessionContinuedAs = (from: string, to: string) => {
-    // Read before anything moves. A second /clear comes before the first one's transcript is listed, so the name may
-    // still wait in `pendingTitles` and the pin only in the flags.
-    const pinned = sessions.isPinned(from);
-    const title = pendingTitles.get(from) ?? sessions.get(from)?.customTitle ?? null;
-    cache.db.exec('BEGIN');
     try {
-      moveSessionRows(cache.db, from, to);
-      runner?.sessionMoved(from, to);
-      cache.db.exec('COMMIT');
-    } catch (error) {
-      cache.db.exec('ROLLBACK');
-      throw error;
+      // Read before anything moves. A second /clear comes before the first one's transcript is listed, so the name may
+      // still wait in `pendingTitles` and the pin only in the flags.
+      const pinned = sessions.isPinned(from);
+      const title = pendingTitles.get(from) ?? sessions.get(from)?.customTitle ?? null;
+      // What the database keeps moves in one transaction, or not at all; the session goes on either way.
+      let moved = false;
+      let runIds: string[] = [];
+      cache.db.exec('BEGIN');
+      try {
+        const skipped = moveSessionRows(cache.db, from, to);
+        runIds = runner?.moveSession(from, to) ?? [];
+        orchestrator.moveLinks(from, to);
+        cache.db.exec('COMMIT');
+        moved = true;
+        if (skipped.length > 0) log('warn', `Session ${from} went on as ${to}, which already had ${skipped.join(', ')}: those stay where they were`);
+      } catch (error) {
+        try {
+          cache.db.exec('ROLLBACK');
+        } catch {
+          // No transaction left to undo.
+        }
+        log('warn', `Moving what is kept for ${from} to ${to} failed: ${(error as Error).message}`);
+      }
+      if (owned.has(from)) hostEvents.onCreated(to);
+      else if (continued.has(from)) hostEvents.onContinued(to);
+      // The pin and the name go with the conversation: the old transcript stays listed without them, so the sidebar has no twin.
+      pendingTitles.delete(from);
+      if (title) pendingTitles.set(to, title);
+      if (pinned) {
+        sessions.setFlags(to, { pinned: true });
+        sessions.setFlags(from, { pinned: false });
+      }
+      // Keep awake until done: the flag moves, and the old id's ends with the closing update that follows.
+      const host = hosts.list().hosts.find((h) => h.sessionId === to);
+      if (awake.has(from) && host) awake.set(to, true, host);
+      terminals.moveSession(from, to);
+      // What a terminal reports back to, and what Restart looks up, is the new id's.
+      for (const [id, report] of runReports) if (report.sessionId === from) runReports.set(id, { ...report, sessionId: to });
+      for (const [id, run] of actionRuns) if (run.sessionId === from) actionRuns.set(id, { ...run, sessionId: to });
+      orchestrator.sessionIdChanged(from, to);
+      companions.sessionIdChanged(from, to);
+      if (moved) {
+        runner?.sessionMoved(from, to, runIds);
+        limits.sessionMoved(from, to);
+      }
+      signIns.moved(from, to);
+      log('info', `Session ${from} went on as ${to}`);
+    } finally {
+      broadcast('session.idChanged', { from, to });
     }
-    if (owned.has(from)) hostEvents.onCreated(to);
-    else if (continued.has(from)) hostEvents.onContinued(to);
-    // The pin and the name go with the conversation: the old transcript stays listed without them, so the sidebar has no twin.
-    pendingTitles.delete(from);
-    if (title) pendingTitles.set(to, title);
-    if (pinned) {
-      sessions.setFlags(to, { pinned: true });
-      sessions.setFlags(from, { pinned: false });
-    }
-    // Keep awake until done: the flag moves, and the old id's ends with the closing update that follows.
-    const host = hosts.list().hosts.find((h) => h.sessionId === to);
-    if (awake.has(from) && host) awake.set(to, true, host);
-    terminals.moveSession(from, to);
-    orchestrator.sessionIdChanged(from, to);
-    companions.sessionIdChanged(from, to);
-    log('info', `Session ${from} went on as ${to}`);
-    broadcast('session.idChanged', { from, to });
   };
   /** What each session last ran with: Claude Code's and other providers' alike. */
   const sessionSettings = createSessionSettingsStore(cache.db);

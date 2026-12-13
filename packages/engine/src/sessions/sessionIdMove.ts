@@ -21,11 +21,23 @@ const SESSION_COLUMNS: ReadonlyArray<readonly [table: string, column: string]> =
   ['session_github', 'session_id'],
   ['remote_session_origins', 'session_id'],
   ['remote_started_sessions', 'session_id'],
+  ['limit_resumes', 'session_id'],
   // A pinned browser tab's owner is a session id (or the shared owner, which no session has).
   ['browser_tabs', 'owner'],
 ];
 
-/** Moves what those tables hold for `from` to `to`. The caller wraps it in the move's transaction and refreshes what it cached. */
-export function moveSessionRows(db: DatabaseSync, from: string, to: string): void {
-  for (const [table, column] of SESSION_COLUMNS) db.prepare(`UPDATE OR REPLACE ${table} SET ${column} = ? WHERE ${column} = ?`).run(to, from);
+/**
+ * Moves what those tables hold for `from` to `to`, and the sender of the agent messages waiting for a computer that is
+ * away (`agent_outbox`). The caller wraps it in the move's transaction and refreshes what it cached. A column the new id
+ * already has rows in is left alone, never overwritten: the `table.column` names it skipped.
+ */
+export function moveSessionRows(db: DatabaseSync, from: string, to: string): string[] {
+  const skipped: string[] = [];
+  if (from === to) return skipped;
+  for (const [table, column] of SESSION_COLUMNS) {
+    if (db.prepare(`SELECT 1 FROM ${table} WHERE ${column} = ? LIMIT 1`).get(to)) skipped.push(`${table}.${column}`);
+    else db.prepare(`UPDATE ${table} SET ${column} = ? WHERE ${column} = ?`).run(to, from);
+  }
+  db.prepare("UPDATE agent_outbox SET params_json = json_set(params_json, '$.agent.sessionId', ?) WHERE json_extract(params_json, '$.agent.sessionId') = ?").run(to, from);
+  return skipped;
 }

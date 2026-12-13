@@ -19,6 +19,14 @@ describe('SignIns', () => {
     expect(changes).toHaveLength(3);
   });
 
+  it('continues a session that went on under another id (/clear) as the new one', () => {
+    const { signIns } = make();
+    signIns.hit('default', 'a', null);
+    signIns.hit('default', 'b', null);
+    signIns.moved('a', 'a2');
+    expect(signIns.signedIn('default')).toEqual(['a2', 'b']);
+  });
+
   it('follows the Sign in terminal', () => {
     const { signIns } = make();
     signIns.signingIn('default', 't1');

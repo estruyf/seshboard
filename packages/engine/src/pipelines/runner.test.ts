@@ -827,7 +827,10 @@ describe('PipelineRunner', () => {
     const w = world();
     const { run } = await w.runner.start({ pipelineId: executeValidate, parentSessionId: 'parent' });
     const execute = w.last();
-    w.runner.sessionMoved(execute.id, 'cleared');
+    // The rows move first (the engine's transaction), the windows hear once that committed.
+    const touched = w.runner.moveSession(execute.id, 'cleared');
+    expect(w.republished.at(-1)).not.toEqual([execute.id, 'cleared']);
+    w.runner.sessionMoved(execute.id, 'cleared', touched);
     expect(w.runs.stepOf('cleared')).toMatchObject({ runId: run.id, step: 'Execute' });
     expect(w.runs.stepOf(execute.id)).toBeNull();
     expect(w.runs.parentOf('cleared')).toBe('parent');
@@ -837,7 +840,7 @@ describe('PipelineRunner', () => {
     expect(w.state(run.id).steps.find((s) => s.step === 'Execute')?.status).toBe('done');
     // Not a session of any run: nothing moves.
     const count = w.republished.length;
-    w.runner.sessionMoved('stranger', 'other');
+    w.runner.sessionMoved('stranger', 'other', w.runner.moveSession('stranger', 'other'));
     expect(w.republished).toHaveLength(count);
   });
 

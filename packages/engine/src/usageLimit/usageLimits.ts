@@ -165,6 +165,30 @@ export class UsageLimits {
     return false;
   }
 
+  /**
+   * A session went on under another id (/clear): its armed resume, its place among the sessions a limit stopped and a
+   * resume that gave up follow it. The `limit_resumes` row moved with the engine's transaction; this is the rest.
+   */
+  sessionMoved(from: string, to: string): void {
+    clearTimeout(this.timers.get(from));
+    this.timers.delete(from);
+    const resume = this.resumes.get(from);
+    if (resume) {
+      this.resumes.delete(from);
+      const next = { ...resume, sessionId: to };
+      this.resumes.set(to, next);
+      this.schedule(next);
+    }
+    if (this.gaveUp.delete(from)) this.gaveUp.add(to);
+    for (const limit of this.limits.values()) {
+      if (!limit.sessionIds.includes(from)) continue;
+      const next = { ...limit, sessionIds: limit.sessionIds.map((id) => (id === from ? to : id)) };
+      this.limits.set(limit.profileId, next);
+      this.deps.store.saveLimit(next);
+    }
+    this.emit();
+  }
+
   private setResume(resume: LimitResume): void {
     this.resumes.set(resume.sessionId, resume);
     this.deps.store.saveResume(resume);
