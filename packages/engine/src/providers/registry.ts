@@ -42,6 +42,8 @@ export interface ProviderOptions {
   vibe?: { binary?: () => Promise<VibeBinary | null>; createAppServer?: (options: VibeAppServerOptions) => VibeAppServer; latestVersion?: VibeLatestVersion };
   /** Moves a provider's own throwaway files to the Trash (Antigravity's Ask session), checked by main with its folder. */
   discard?: (provider: OptionalProvider, home: string, paths: string[]) => Promise<void>;
+  /** Ids of throwaway sessions a provider opens for itself (Vibe's account read), kept out of every list. */
+  ephemeral?: { add(sessionId: string): void; delete(sessionId: string): void };
   /** Where a provider says what went wrong while it reads (a Codex that won't start). */
   log?: (level: LogLevel, message: string) => void;
   /** Where each profile's forks made here are kept (`provider_forks`); in memory when left out. */
@@ -220,7 +222,7 @@ function refuseOldCli(adapter: ProviderAdapter): ProviderAdapter {
   return adapter;
 }
 
-function createAdapter(profile: ProviderProfile, { env, home, shellEnv, copilot = {}, codex = {}, antigravity = {}, vibe = {}, log, forks, onSessionChanged, discard }: ProviderOptions): ProviderAdapter {
+function createAdapter(profile: ProviderProfile, { env, home, shellEnv, copilot = {}, codex = {}, antigravity = {}, vibe = {}, log, forks, onSessionChanged, discard, ephemeral }: ProviderOptions): ProviderAdapter {
   const kind: OptionalProvider = profile.provider;
   switch (kind) {
     case 'copilot':
@@ -247,6 +249,7 @@ function createAdapter(profile: ProviderProfile, { env, home, shellEnv, copilot 
         env,
         ...vibe,
         ...(log ? { log } : {}),
+        ...(ephemeral ? { ephemeral } : {}),
         // Ask about this session's throwaway fork is a session of its own on disk: to the Trash after.
         ...(discard ? { discard: (sessionId: string) => discard('vibe', profile.home, vibeTrashPaths(profile.home, sessionId)) } : {}),
       });

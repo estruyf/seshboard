@@ -210,7 +210,7 @@ export interface ProviderDriver {
    * them: `usage.get` answers with it for the profile, `error` saying why there are none (signed out, an API key) or
    * why the last read failed. `refresh` reads now instead of reusing a read from the last minute.
    */
-  planUsage?(refresh: boolean): Promise<{ usage: UsageSnapshot | null; error: string | null }>;
+  planUsage?(refresh: boolean, maxAgeMs?: number): Promise<{ usage: UsageSnapshot | null; error: string | null }>;
   /** Hears every change of `planUsage` the provider reports by itself, for `usage.changed`. Returns the function that stops. */
   onPlanUsage?(listener: (usage: UsageSnapshot | null) => void): () => void;
   models(): Promise<ModelOption[]>;

@@ -352,9 +352,10 @@ describe('vibeProvider account', () => {
   const account = { account: { status: 'ready', plan: { kind: 'chat', name: 'FREE', title: 'Free' }, budget: { usagePercentage: 12.5, resetAt: '2027-01-01T00:00:00Z', paygEnabled: false } } };
   const identity = { identity: { id: 'i1', email: 'ada@example.com', firstName: 'Ada', lastName: 'Lovelace' } };
 
-  const withAccount = (home: string, fail = false) => {
+  const withAccount = (home: string, fail = false, extra: Partial<VibeProviderOptions> = {}) => {
     const calls: Array<{ method: string; params: unknown }> = [];
     const provider = ownProvider(home, {
+      ...extra,
       createAppServer: (serverOptions) => {
         const server = fakeVibeServer({
           ...recordEnv(serverOptions),
@@ -382,6 +383,24 @@ describe('vibeProvider account', () => {
       // Kept: one session for both, opened in the profile's own folder (no project), and stopped.
       expect(calls.filter((c) => c.method === 'session/start')).toEqual([{ method: 'session/start', params: { agentConfig: { cwd: home }, sessionOnly: true } }]);
       expect(calls.filter((c) => c.method === 'session/stop')).toHaveLength(1);
+    } finally {
+      await provider.dispose?.();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("names the account read's throwaway session as ephemeral, and reads again only when the caller's age says so", async () => {
+    const home = mkdtempSync(join(tmpdir(), 'vibe-account-eph-'));
+    const named: string[] = [];
+    const { provider, calls } = withAccount(home, false, { ephemeral: { add: (id) => void named.push(id), delete: () => {} } });
+    try {
+      await provider.driver!.planUsage!(true, 10 * 60_000);
+      await provider.driver!.planUsage!(true, 10 * 60_000);
+      expect(named).toEqual(['acct-1']);
+      expect(calls.filter((c) => c.method === 'session/start')).toHaveLength(1);
+      // A caller that takes nothing older than 0 ms reads again.
+      await provider.driver!.planUsage!(true, 0);
+      expect(calls.filter((c) => c.method === 'session/start')).toHaveLength(2);
     } finally {
       await provider.dispose?.();
       rmSync(home, { recursive: true, force: true });

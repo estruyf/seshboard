@@ -47,6 +47,8 @@ export interface VibeProviderOptions {
   createAppServer?: (options: VibeAppServerOptions) => VibeAppServer;
   /** Moves one of the driver's throwaway sessions to the Trash, by its id (Ask about this session's fork). */
   discard?: (sessionId: string) => Promise<void>;
+  /** Ids of the throwaway sessions the account read opens, so no list shows them. */
+  ephemeral?: { add(sessionId: string): void; delete(sessionId: string): void };
   log?: (level: LogLevel, message: string) => void;
 }
 
@@ -76,7 +78,7 @@ function journalChanges(files: ProviderFiles): string {
  * its journal files (`logs/session/unified/<id>/journal/`) watched for changes. Its driver runs sessions, each on an
  * app-server connection of its own (`vibeDriver.ts`).
  */
-export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = async () => process.env, env = process.env, binary, createAppServer: create = createVibeAppServer, discard, log = () => {} }: VibeProviderOptions): ProviderAdapter {
+export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = async () => process.env, env = process.env, binary, createAppServer: create = createVibeAppServer, discard, ephemeral, log = () => {} }: VibeProviderOptions): ProviderAdapter {
   const lookup = binary ?? (async () => findVibe(await shellEnv(), userHome));
   // Kept once found (`vibe --version` is a process of its own), and looked up again when it isn't there any more:
   // until found, each time, so installing Vibe works without restarting Seshboard. Also while it is older than Seshboard
@@ -169,7 +171,7 @@ export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = a
       dispose: () => app.dispose(),
     };
   };
-  const driver = vibeDriver({ server, connect, status, home, ...(discard ? { discard } : {}), log });
+  const driver = vibeDriver({ server, connect, status, home, ...(discard ? { discard } : {}), ...(ephemeral ? { ephemeral } : {}), log });
   /**
    * The sessions another process holds (a Vibe CLI window, another app), by the pid of the holder: Vibe's own lease, not
    * a file. Seshboard's own sessions are left out, whichever of its processes holds them.

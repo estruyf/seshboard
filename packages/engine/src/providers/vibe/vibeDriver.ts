@@ -120,6 +120,8 @@ export interface VibeDriverOptions {
   home?: string;
   /** Moves one of the driver's throwaway sessions to the Trash (Ask's fork), by its id. */
   discard?: (sessionId: string) => Promise<void>;
+  /** The account read's throwaway session is named here as it starts, until a moment after it stops. */
+  ephemeral?: { add(sessionId: string): void; delete(sessionId: string): void };
   log?: (level: LogLevel, message: string) => void;
 }
 
@@ -186,11 +188,14 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
       const work = (async () => {
         const { state } = await conn.request('session/start', { agentConfig: { cwd: options.home ?? process.cwd() }, sessionOnly: true });
         const sessionId = str(obj(state.session).id) ?? '';
+        options.ephemeral?.add(sessionId);
         try {
           const [account, identity] = await Promise.all([conn.request('account/read', { sessionId }), conn.request('identity/read', { sessionId }).catch(() => null)]);
           return { account, identity };
         } finally {
           await conn.request('session/stop', { sessionId }).catch(() => {});
+          // A moment longer: a list read just now may still have it.
+          setTimeout(() => options.ephemeral?.delete(sessionId), 5_000).unref?.();
         }
       })();
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -403,9 +408,10 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
 
     // Vibe's monthly budget as one plan meter (`vibeAccount.ts`). A read that fails keeps the last numbers, as Claude
     // Code's plan usage does after a miss, and says why.
-    planUsage: async (refresh) => {
+    // `maxAgeMs`: how old a read the caller takes (each read opens a process and a session), else a minute-scale default.
+    planUsage: async (refresh, maxAgeMs) => {
       try {
-        return vibePlanUsage(await accountOf(refresh ? ACCOUNT_REFRESH_MS : ACCOUNT_MAX_AGE_MS));
+        return vibePlanUsage(await accountOf(maxAgeMs ?? (refresh ? ACCOUNT_REFRESH_MS : ACCOUNT_MAX_AGE_MS)));
       } catch (error) {
         return { usage: account ? vibePlanUsage(account.read).usage : null, error: (error as Error).message };
       }

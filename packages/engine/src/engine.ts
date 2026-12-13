@@ -851,6 +851,8 @@ export function createEngine(options: EngineOptions): Engine {
     ...(options.codex ? { codex: options.codex } : {}),
     ...(options.antigravity ? { antigravity: options.antigravity } : {}),
     ...(options.vibe ? { vibe: options.vibe } : {}),
+    // Vibe's account read opens a throwaway session: it is no session of the person's.
+    ephemeral: { add: (id) => void ephemeral.add(id), delete: (id) => void ephemeral.delete(id) },
     // Antigravity has no fork and Vibe's fork is a session on disk: Ask's throwaway goes to the Trash after, in main,
     // behind the guard for that provider. Without a Trash (tests), it stays.
     discard: async (provider, home, paths) => {
@@ -1327,7 +1329,7 @@ export function createEngine(options: EngineOptions): Engine {
       providerUsageWatch.set(profileId, { driver, off });
     }
     return driver
-      .planUsage(refresh)
+      .planUsage(refresh, maxAgeMs)
       .then((result) => {
         if (result.usage) providerSnapshots.set(profileId, result.usage);
         return result;
