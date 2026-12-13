@@ -173,10 +173,11 @@ const child = spawn(command, packaged ? [] : [appDir], {
 });
 
 const code: number = await new Promise((resolve) => child.on('exit', (c) => resolve(c ?? 1)));
-otherComputer.kill();
-for (const c of stripComputers) c.proc.kill();
-phoneComputer.kill();
-remoteApp.kill();
+// On Windows a process keeps its files (the made-up computers' caches) locked until it has exited, and kill() returns
+// before that: wait for each to exit before their folders are removed.
+const helpers = [otherComputer, ...stripComputers.map((c) => c.proc), phoneComputer, remoteApp];
+for (const p of helpers) p.kill();
+await Promise.all(helpers.map((p) => (p.pid === undefined || p.exitCode !== null || p.signalCode !== null ? null : new Promise((resolve) => p.once('exit', resolve)))));
 rmSync(computerDir, { recursive: true, force: true, maxRetries: 5 });
 for (const c of stripComputers) rmSync(c.dir, { recursive: true, force: true, maxRetries: 5 });
 rmSync(phoneDir, { recursive: true, force: true, maxRetries: 5 });
