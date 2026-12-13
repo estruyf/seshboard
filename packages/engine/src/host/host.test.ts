@@ -2360,6 +2360,19 @@ describe('HostManager', () => {
     t.manager.closeAll();
   });
 
+  it('keeps what Claude Code says as informational and local command output in the conversation, except the info level', async () => {
+    const t = setup();
+    const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'hello' });
+    await until(() => lastState(t.infos, id) === 'idle');
+    const out = t.queries[0]!.out;
+    out.push({ type: 'system', subtype: 'informational', level: 'info', content: 'quiet', uuid: randomUUID(), session_id: id });
+    out.push({ type: 'system', subtype: 'informational', level: 'warning', content: 'Context is nearly full', uuid: randomUUID(), session_id: id });
+    out.push({ type: 'system', subtype: 'local_command_output', content: 'Done', uuid: randomUUID(), session_id: id });
+    await until(() => t.notices.length === 2);
+    expect(t.notices.map((m) => (m.message as { content?: string }).content)).toEqual(['Context is nearly full', 'Done']);
+    t.manager.closeAll();
+  });
+
   it('does not show the overload fallback for the model a refusal moved the session to', async () => {
     const t = setup({ fallbackModel: () => 'sonnet', onQuery: (q) => void (q.replyModel = 'claude-sonnet-5-5') });
     const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'hello', model: 'opus' });

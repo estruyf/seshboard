@@ -20,6 +20,7 @@ import type {
 import type { RawSessionMessage } from '../claude/transcript.ts';
 import { pluginsFromInit, readCapabilities } from './capabilities.ts';
 import { apiRetryOf, refusalOf, supersededBy } from './apiRetry.ts';
+import { systemNoticeOf } from './systemNotice.ts';
 import { commandEcho } from './commandEcho.ts';
 import { FAST_CREDITS_NOTIFICATION, FAST_CREDITS_OUT, fastModeReport } from './fastMode.ts';
 import { isReadOnlyTool, READ_ONLY_STEP_REASON } from './sideQuestions.ts';
@@ -1224,6 +1225,11 @@ export class SessionHost {
         this.mainModel = refusal.model;
         if (this.info.fallbackRan) this.update({ fallbackRan: null });
       }
+      return;
+    }
+    if (message.subtype === 'informational' || message.subtype === 'local_command_output') {
+      const notice = systemNoticeOf(message as { subtype?: unknown }, Date.now());
+      if (notice && !this.closing) this.events.notice?.(this.sessionId, notice);
       return;
     }
     if (message.subtype === 'notification') {
