@@ -6,6 +6,7 @@ import type { DriverEvents, DriverSession, DriverSessionConfig, DriverStatus, Mc
 import { AcpError, AUTH_REQUIRED, type AcpConnection } from '../acp/acpConnection.ts';
 import { acpOutcome, acpPermissionRequest, acpPrompt } from '../acp/acpCards.ts';
 import type { AcpContentBlock, AcpPermissionOutcome, AcpPermissionRequest, AcpPromptResponse, AcpToolCall } from '../acp/acpTypes.ts';
+import { agyUnsafeSettingIn } from './agySettings.ts';
 import { unaskedGuard } from './agyUnasked.ts';
 import { agyMcpCall, agyPromptId, agyReplayInfo, agyToolCard } from './agyEvents.ts';
 import { agyAbilities } from './agyInit.ts';
@@ -354,6 +355,9 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
     // Ask's tokens stay off your usage: the fork is Seshboard's own question.
     async ask({ sessionId, cwd, model, prompt, onText, onFork }) {
       if (askOff) throw new Error(ASK_OFF);
+      // Read on each Ask: a change in agy's settings takes effect without a restart.
+      const unsafe = agyUnsafeSettingIn(geminiDir);
+      if (unsafe) throw new Error(`Antigravity's own settings let tools run without asking, so Ask is off for this profile (${unsafe}).`);
       const { usage: _usage, ...answered } = await forkTurn({ sessionId, cwd, model, prompt, onText, onFork, timeoutMs: ASK_TIMEOUT_MS, reason: READ_ONLY_REASON, allows: (_call, card) => isReadOnlyTool(card.toolName, card.input) });
       return answered;
     },

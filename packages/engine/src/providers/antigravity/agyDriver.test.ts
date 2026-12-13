@@ -388,9 +388,10 @@ describe('agyDriver', () => {
       },
       { agentInfo: { version: '1.5.30' }, agentCapabilities: { sessionCapabilities: { fork: {} } } },
     );
-    const driver = agyDriver({ connection: fake.connection, geminiDir: mkdtempSync(join(tmpdir(), 'seshboard-agy-fork-')), binary: async () => null, has: async () => true, discard: async () => {} });
+    const geminiDir = mkdtempSync(join(tmpdir(), 'seshboard-agy-fork-'));
+    const driver = agyDriver({ connection: fake.connection, geminiDir, binary: async () => null, has: async () => true, discard: async () => {} });
     const ask = () => driver.ask({ sessionId: ID, cwd: '/w', model: null, prompt: 'Did it work?', onFork: () => {}, onText: () => {} });
-    return { fake, driver, ask };
+    return { fake, driver, ask, geminiDir };
   }
 
   it('lets what cannot change anything run unasked in Ask: reads, the task list, a page, fetch', async () => {
@@ -428,6 +429,20 @@ describe('agyDriver', () => {
     const first = await ask();
     expect(first.error).toMatch(/ran .* without asking/);
     await expect(ask()).rejects.toThrow("Antigravity's own settings let tools run without asking, so Ask is off for this profile until Seshboard restarts.");
+  });
+
+  it("refuses Ask up front when the profile's own settings let tools that change something run unasked, reading them on each Ask", async () => {
+    const { fake, ask, geminiDir } = scriptedFork((update) => update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Fine.' } }));
+    mkdirSync(join(geminiDir, 'antigravity-cli'));
+    const file = join(geminiDir, 'antigravity-cli', 'settings.json');
+    writeFileSync(file, '{"permissions":{"allow":["command(*)"]}}');
+    await expect(ask()).rejects.toThrow('Antigravity\'s own settings let tools run without asking, so Ask is off for this profile (the allow rule "command(*)").');
+    expect(fake.requests).toEqual([]);
+    // Changed in agy: no restart needed. A broken file never blocks Ask.
+    writeFileSync(file, '{"toolPermission":"request-review"}');
+    expect((await ask()).answer).toBe('Fine.');
+    writeFileSync(file, '{ broken');
+    expect((await ask()).answer).toBe('Fine.');
   });
 
   it('stops a read-only step whose tool that can change something ran with no request, and lets reads and the task list run', async () => {
