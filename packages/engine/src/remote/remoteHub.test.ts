@@ -1403,6 +1403,23 @@ describe('Remote hub', () => {
     expect(calls).toContain(`dequeue ${SESSION} gone`);
   });
 
+  it('tells a phone that watches a session that /clear moved it to a new id, and no other phone', async () => {
+    const { hub, port, on } = await setup();
+    await on();
+    const { remote } = await pair(hub, port);
+    const heard: string[] = [];
+    remote.on('session.idChanged', (event) => heard.push(`${event.from}>${event.to}`));
+    hub.sessionIdChanged(SESSION, 'after-clear');
+    // Not watching yet: nothing comes.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(heard).toEqual([]);
+    await remote.call('transcript.watch', { sessionId: SESSION });
+    hub.sessionIdChanged('somebody-else', 'x');
+    hub.sessionIdChanged(SESSION, 'after-clear');
+    await until(() => heard.length >= 1);
+    expect(heard).toEqual([`${SESSION}>after-clear`]);
+  });
+
   it('sends a message from Up next now, only for a session in the list', async () => {
     const { hub, port, on, calls } = await setup();
     await on();

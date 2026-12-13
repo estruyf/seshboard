@@ -49,6 +49,11 @@ export class OrchestratorStore {
     return this.cache;
   }
 
+  /** The tables changed under it (a session went on under another id, `moveSessionRows`): read them again. */
+  refresh(): void {
+    this.cache = null;
+  }
+
   list(): StoredOrchestrator[] {
     return [...this.read().orchestrators.values()];
   }

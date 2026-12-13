@@ -74,6 +74,7 @@ import { IdlePanel, PANEL_IDLE_MS } from './idlePanel.ts';
 import { QuickStartPress } from './quickStartPress.ts';
 import { QuickStartActions } from './quickStartActions.ts';
 import { QuickStartUse, shouldPrewarm } from './quickStartUse.ts';
+import { keyOf, rekey } from './rekey.ts';
 import { fitsWhereSaved, placePopout, placeWindow, POPOUT_MIN, POPOUT_SIZE, WindowStateStore } from './windowState.ts';
 import { MOD_KEY_PROPERTY, MOD_MODIFIER, platformModifiers } from './smokeKeys.ts';
 import { emulateFocus, focusWindow, keepInBackground, presentWindow, stealAppFocus } from './windowFront.ts';
@@ -711,6 +712,16 @@ const WINDOW_BUTTONS = { main: { x: 16, y: 13 }, popout: { x: 16, y: 18 } } as c
 
 ipcMain.on(IpcChannel.focusSession, (event, sessionId: unknown) => {
   focusedSessions.set(event.sender.id, typeof sessionId === 'string' ? sessionId : null);
+});
+
+// A session went on under another id (/clear): its pop-out and its browser window are the new id's, and so are their panels.
+ipcMain.on(IpcChannel.sessionMoved, (_event, from: unknown, to: unknown) => {
+  if (typeof from !== 'string' || typeof to !== 'string' || !from || !to) return;
+  if (rekey(popouts, from, to)) broadcastPopouts();
+  rekey(popoutViews, from, to);
+  if (rekey(browserPopouts, from, to)) broadcastBrowserPopouts();
+  rekey(browserPopoutTabs, from, to);
+  for (const [windowId, id] of focusedSessions) if (id === from) focusedSessions.set(windowId, to);
 });
 
 // A companion's view came on, switched or went (#424): the notifier holds what comes from outside its world.
@@ -1959,12 +1970,14 @@ function popOut(sessionId: string, view: unknown = null): void {
   // Looking at a pop-out is looking at Seshboard: the main window's taskbar button stops flashing (Notifier).
   if (process.platform !== 'darwin') win.on('focus', () => mainWindow?.flashFrame(false));
   win.on('closed', () => {
-    if (popouts.get(sessionId) !== win) return;
-    popouts.delete(sessionId);
+    // Its session may have gone on under another id since (/clear).
+    const id = keyOf(popouts, win);
+    if (!id) return;
+    popouts.delete(id);
     broadcastPopouts();
     // Closed with the window's button, the header's ×, or by archiving: the main window gets the panels as they were left
     // (it has none to get when it is closing, which is why the pop-outs close: `mainWindow` is null by then).
-    if (!quitting) returnView(sessionId, false);
+    if (!quitting) returnView(id, false);
   });
   loadRenderer(win, sessionId);
   broadcastPopouts();
@@ -2109,11 +2122,12 @@ function popOutBrowser(sessionId: string, tabs: unknown = null, url: unknown = n
   // Looking at a browser window is looking at Seshboard: the main window's taskbar button stops flashing (Notifier).
   if (process.platform !== 'darwin') win.on('focus', () => mainWindow?.flashFrame(false));
   win.on('closed', () => {
-    if (browserPopouts.get(sessionId) !== win) return;
-    browserPopouts.delete(sessionId);
+    const id = keyOf(browserPopouts, win);
+    if (!id) return;
+    browserPopouts.delete(id);
     broadcastBrowserPopouts();
     // Closed with the window's button or its last tab: the session's window gets the tabs back, for the next open.
-    if (!quitting) returnBrowser(sessionId, false);
+    if (!quitting) returnBrowser(id, false);
   });
   loadRenderer(win, undefined, null, sessionId);
   if (typeof url === 'string' && url) sendToWindow(win, IpcChannel.browserOpenUrl, url);

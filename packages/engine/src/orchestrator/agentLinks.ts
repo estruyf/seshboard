@@ -136,20 +136,13 @@ export class AgentLinks {
     return true;
   }
 
-  /** A session went on under another id (/clear): its links, and the links to it on this computer, follow. True when one did. */
+  /** A session went on under another id (/clear): its links, and the links to it on this computer, follow. True when one did. The caller runs it in the move's transaction. */
   moveSession(from: string, to: string): boolean {
     const moved = this.all().some((l) => l.sessionId === from || (l.peerComputerId === null && l.peerRawId === from));
     if (!moved) return false;
-    this.db.exec('BEGIN');
-    try {
-      this.statements.moveOwn.run(to, from);
-      this.statements.movePeer.run(to, from);
-      this.db.exec('COMMIT');
-    } catch (error) {
-      this.db.exec('ROLLBACK');
-      throw error;
-    }
     this.cache = null;
+    this.statements.moveOwn.run(to, from);
+    this.statements.movePeer.run(to, from);
     return true;
   }
 

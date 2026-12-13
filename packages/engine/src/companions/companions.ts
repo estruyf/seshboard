@@ -2622,6 +2622,13 @@ export class Companions {
     void this.deps.send(companion.sessionId, this.withRelayNote(companion.sessionId, update)).catch((error: Error) => this.deps.log('warn', `Companion ${companion.name}: the update about ${sessionId} did not go: ${error.message}`));
   }
 
+  /** A session went on under another id (/clear): a companion's chat, what it started and its asks follow it (the tables are moved already). */
+  sessionIdChanged(from: string, to: string): void {
+    this.deps.store.refresh();
+    this.waits.moved(from, to);
+    this.deps.changed();
+  }
+
   /** A session was deleted: a companion's own one leaves it (the next message starts a new one), a started one its list. */
   sessionRemoved(sessionId: string): void {
     // The asks sent from it go with it; the ones its companion's chat still had fail.

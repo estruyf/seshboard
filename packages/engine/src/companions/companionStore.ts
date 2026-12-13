@@ -437,6 +437,11 @@ export class CompanionStore {
     return row ? this.readCard(row, row.companionId) : null;
   }
 
+  /** The tables changed under it (a session went on under another id, `moveSessionRows`): read them again. */
+  refresh(): void {
+    this.cache = null;
+  }
+
   /** Adds a card; the oldest go past `MAX_CARDS`. */
   addCard(card: CompanionCard): void {
     const { id, companionId, at, kind, state, ref, ...rest } = card;

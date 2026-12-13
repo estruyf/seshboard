@@ -1191,6 +1191,8 @@ export const remoteContract = {
     'transcript.updated': RemoteTranscriptUpdate,
     'session.stream': StreamDelta,
     'upNext.changed': z.object({ sessionId: z.string(), queue: z.array(QueuedMessage) }),
+    /** The session the phone watches went on under another id (/clear starts a new transcript): the phone shows the new one, which is listed. */
+    'session.idChanged': z.object({ from: z.string(), to: z.string() }),
     /** An answer to Ask about this session coming in, and its end: for the session the phone watches, and for questions it asked. */
     'session.ask': AskEvent,
     /** The asks from the session the phone watches changed (`companion.asks`). */

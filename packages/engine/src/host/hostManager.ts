@@ -1594,7 +1594,20 @@ export class HostManager {
       this.saveQueue(to, queue);
       this.saveQueue(from, []);
     }
-    this.deps.onIdChanged?.(from, to);
+    if (this.moveWhenIdle.delete(from)) this.moveWhenIdle.add(to);
+    const starting = this.starting.get(from);
+    if (starting) {
+      // Its own cleanup deletes the old key; this one is for the new.
+      this.starting.delete(from);
+      this.starting.set(to, starting);
+      void starting.finally(() => this.starting.delete(to)).catch(() => undefined);
+    }
+    // The engine moves what it keeps. A failure there must not stop the session from going on under its new id.
+    try {
+      this.deps.onIdChanged?.(from, to);
+    } catch (error) {
+      this.deps.log('warn', `Moving what is kept for ${from} to ${to} failed: ${(error as Error).message}`);
+    }
   }
 
   private onInfo(host: SessionHost, info: SessionHostInfo): void {
@@ -1604,6 +1617,8 @@ export class HostManager {
         this.hosts.delete(key);
         this.hosts.set(info.sessionId, host);
         this.rekeyed(key, info.sessionId);
+        // The old id has no process now: one closing update lets everything that tracks it (running turns, streams, the phone) let go.
+        this.deps.onInfo({ ...info, sessionId: key, state: 'closed' });
       }
     }
     if (host.commands.length) {

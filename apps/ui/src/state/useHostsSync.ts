@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useEngineConnection } from '../engine/useEngine.ts';
 import { useHosts } from './hostsStore.ts';
+import { moveSessionState } from './sessionMoved.ts';
 import { useSessions } from './sessionsStore.ts';
 import { clearStreaming, queueStream, resetStreaming } from './streamingStore.ts';
 import { watchesStream } from './streamWatch.ts';
@@ -26,6 +27,7 @@ export function useHostsSync(): void {
         useSessions.getState().followSession(from, to);
         store().removeHost(from);
         clearStreaming(from);
+        moveSessionState(from, to);
       }),
       // Applied once per frame, in a store of its own: only what shows the streaming text renders again. Only for the
       // sessions this window watches: one in flight from before an unwatch is dropped.

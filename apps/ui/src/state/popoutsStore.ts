@@ -1,11 +1,17 @@
 import type { MainWindowRequest, SessionView } from '@seshboard/protocol/bridge';
 import { create } from 'zustand';
 
-/** The session this window shows on its own when it is a pop-out; null in the main window. */
-export const popoutSession: string | null = typeof window === 'undefined' ? null : (window.seshboard?.popout ?? null);
+/** The session this window shows on its own when it is a pop-out; null in the main window. It follows the session when it goes on under another id (`sessionMoved`). */
+export let popoutSession: string | null = typeof window === 'undefined' ? null : (window.seshboard?.popout ?? null);
 
 /** The session whose browser this window shows on its own when it is a browser window (`?browserpopout=<id>`); null elsewhere. */
-export const browserPopoutSession: string | null = typeof window === 'undefined' ? null : (window.seshboard?.browserPopout ?? null);
+export let browserPopoutSession: string | null = typeof window === 'undefined' ? null : (window.seshboard?.browserPopout ?? null);
+
+/** A session went on under another id (/clear): a pop-out or browser window for it shows the new one. */
+export function popoutSessionMoved(from: string, to: string): void {
+  if (popoutSession === from) popoutSession = to;
+  if (browserPopoutSession === from) browserPopoutSession = to;
+}
 
 /** This window is the menu bar's panel (`?menubar=1`). */
 export const menuBarWindow: boolean = typeof window === 'undefined' ? false : (window.seshboard?.menuBar ?? false);

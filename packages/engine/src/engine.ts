@@ -245,6 +245,7 @@ import { BrowserVisits } from './browser/visits.ts';
 import { BrowserBookmarks } from './browser/bookmarks.ts';
 import { BrowserProfileError, BrowserProfiles } from './browser/profiles.ts';
 import { PinnedTabs } from './browser/pinnedTabs.ts';
+import { moveSessionRows } from './sessions/sessionIdMove.ts';
 import { BrowserBridge } from './browser/browserBridge.ts';
 import { RoutedHostManager } from './providers/routedHosts.ts';
 import { ProviderSources } from './providers/providerSources.ts';
@@ -756,6 +757,7 @@ export function createEngine(options: EngineOptions): Engine {
     // Phones only hear these for the session they watch.
     if (name === 'session.stream') remote?.stream(payload as StreamDelta);
     if (name === 'limits.changed') remote?.limitsChanged();
+    if (name === 'session.idChanged') remote?.sessionIdChanged((payload as { from: string }).from, (payload as { to: string }).to);
     if (name === 'upNext.changed') {
       const { sessionId, queue } = payload as { sessionId: string; queue: QueuedMessage[] };
       remote?.upNextChanged(sessionId, queue);
@@ -1572,14 +1574,34 @@ export function createEngine(options: EngineOptions): Engine {
    * session follows it, and the windows move from the old id to the new one.
    */
   const sessionContinuedAs = (from: string, to: string) => {
-    const before = sessions.get(from);
+    // Read before anything moves. A second /clear comes before the first one's transcript is listed, so the name may
+    // still wait in `pendingTitles` and the pin only in the flags.
+    const pinned = sessions.isPinned(from);
+    const title = pendingTitles.get(from) ?? sessions.get(from)?.customTitle ?? null;
+    cache.db.exec('BEGIN');
+    try {
+      moveSessionRows(cache.db, from, to);
+      runner?.sessionMoved(from, to);
+      cache.db.exec('COMMIT');
+    } catch (error) {
+      cache.db.exec('ROLLBACK');
+      throw error;
+    }
     if (owned.has(from)) hostEvents.onCreated(to);
     else if (continued.has(from)) hostEvents.onContinued(to);
-    if (before?.pinned) sessions.setFlags(to, { pinned: true });
-    // A name you gave it goes to the new transcript once that is listed (`applyTitles`).
-    if (before?.customTitle) pendingTitles.set(to, before.customTitle);
-    runner?.sessionMoved(from, to);
+    // The pin and the name go with the conversation: the old transcript stays listed without them, so the sidebar has no twin.
+    pendingTitles.delete(from);
+    if (title) pendingTitles.set(to, title);
+    if (pinned) {
+      sessions.setFlags(to, { pinned: true });
+      sessions.setFlags(from, { pinned: false });
+    }
+    // Keep awake until done: the flag moves, and the old id's ends with the closing update that follows.
+    const host = hosts.list().hosts.find((h) => h.sessionId === to);
+    if (awake.has(from) && host) awake.set(to, true, host);
+    terminals.moveSession(from, to);
     orchestrator.sessionIdChanged(from, to);
+    companions.sessionIdChanged(from, to);
     log('info', `Session ${from} went on as ${to}`);
     broadcast('session.idChanged', { from, to });
   };

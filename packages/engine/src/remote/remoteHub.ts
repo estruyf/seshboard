@@ -722,6 +722,19 @@ export class RemoteHub {
     for (const [phone, watch] of this.watches) if (watch.sessionId === sessionId) phone.emit('upNext.changed', { sessionId, queue });
   }
 
+  /**
+   * A session went on under another id (/clear): phones watching it are told, so they show the new one (and watch it) and
+   * never send to the old transcript. What the hub keeps for it moves.
+   */
+  sessionIdChanged(from: string, to: string): void {
+    const labels = this.sentFrom.get(from);
+    if (labels) {
+      this.sentFrom.delete(from);
+      this.sentFrom.set(to, labels);
+    }
+    for (const [phone, watch] of this.watches) if (watch.sessionId === from) phone.emit('session.idChanged', { from, to });
+  }
+
   /** An answer to Ask about this session: to phones watching the session, and to the one that asked. */
   askEvent(event: AskEvent): void {
     const phones = new Set(this.askedBy.get(event.id));

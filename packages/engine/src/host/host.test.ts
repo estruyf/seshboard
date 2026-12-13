@@ -2448,6 +2448,26 @@ describe('HostManager', () => {
       // A message to the new id reaches the running session, not a second process on the old transcript.
       expect(t.manager.has('cleared')).toBe(true);
       expect(t.manager.has(id)).toBe(false);
+      // One closing update for the old id, so what tracks it (running turns, streams, the phone) lets go.
+      const closing = t.infos.filter((i) => i.sessionId === id).at(-1)!;
+      expect(closing.state).toBe('closed');
+      expect(t.infos.at(-1)).toMatchObject({ sessionId: 'cleared' });
+      t.manager.closeAll();
+    });
+
+    it('still goes on when moving what is kept for the old id fails', async () => {
+      const t = setup({
+        onIdChanged: () => {
+          throw new Error('disk full');
+        },
+      });
+      const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'hello' });
+      await until(() => lastState(t.infos, id) === 'idle');
+      const out = t.queries[0]!.out;
+      out.push({ type: 'system', subtype: 'init', session_id: 'cleared', cwd: '/w', model: 'opus', permissionMode: 'default' });
+      await until(() => t.manager.has('cleared'));
+      // The windows still hear of the host under its new id.
+      await until(() => t.infos.some((i) => i.sessionId === 'cleared'));
       t.manager.closeAll();
     });
   });

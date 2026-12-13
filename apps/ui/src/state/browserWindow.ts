@@ -1,7 +1,8 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { handoffOf, parseHandoff, type BrowserHandoff } from '../components/webPreview/browserHandoff.ts';
 import { addElementToMessage, quoteInMessage } from './browserActions.ts';
 import { browserElsewhere, browserPopoutSession, useBrowserPopouts } from './popoutsStore.ts';
+import { useSessionIdChanged } from './sessionMoved.ts';
 import { useWebPreview } from './webPreviewStore.ts';
 
 /*
@@ -58,19 +59,24 @@ const sameHandoff = (a: BrowserHandoff, b: BrowserHandoff) =>
  * kept), shows addresses sent from the session's window, and closes the window when its last tab closes.
  */
 export function useBrowserWindowTabs(sessionId: string): void {
+  // The owner of the tabs now: /clear moves them to a new id, and this hears of it before the window's other handlers move the tabs.
+  const owner = useRef(sessionId);
+  useSessionIdChanged((from, to) => {
+    if (owner.current === from) owner.current = to;
+  });
   useEffect(() => {
     const bridge = window.seshboard;
     if (!bridge) return;
-    const handoff = parseHandoff(bridge.browserPopoutTabs, sessionId);
-    if (handoff) useWebPreview.getState().adopt(sessionId, handoff, true);
+    const handoff = parseHandoff(bridge.browserPopoutTabs, owner.current);
+    if (handoff) useWebPreview.getState().adopt(owner.current, handoff, true);
     // With none handed over (a session's Browser button before it had a tab), an empty tab.
-    useWebPreview.getState().open(sessionId);
+    useWebPreview.getState().open(owner.current);
 
     let sent: BrowserHandoff | null = null;
     let queued = false;
     const send = () => {
       queued = false;
-      const now = handoffOf(useWebPreview.getState(), sessionId);
+      const now = handoffOf(useWebPreview.getState(), owner.current);
       if (sent && sameHandoff(sent, now)) return;
       sent = now;
       bridge.reportBrowserTabs({ ...now });
@@ -78,7 +84,7 @@ export function useBrowserWindowTabs(sessionId: string): void {
     const off = useWebPreview.subscribe((state, previous) => {
       if (state.tabs === previous.tabs && state.active === previous.active) return;
       // The last tab closed: main hears there are none (so none come back), then the window goes.
-      if (!state.tabs.some((t) => t.owner === sessionId)) {
+      if (!state.tabs.some((t) => t.owner === owner.current)) {
         send();
         window.close();
         return;
@@ -88,10 +94,10 @@ export function useBrowserWindowTabs(sessionId: string): void {
       queueMicrotask(send);
     });
     send();
-    const offUrl = bridge.onBrowserOpenUrl((url) => useWebPreview.getState().open(sessionId, url));
+    const offUrl = bridge.onBrowserOpenUrl((url) => useWebPreview.getState().open(owner.current, url));
     return () => {
       off();
       offUrl();
     };
-  }, [sessionId]);
+  }, []);
 }

@@ -776,6 +776,45 @@ describe('engine over a MessagePort', () => {
     await vi.waitFor(() => expect(stopped).toEqual(['b1']));
   });
 
+  it('goes on under the new id after /clear: the windows are told, Keep awake moves, and the old id has no host', async () => {
+    let clear: () => void = () => {};
+    const cleared = new Promise<void>((resolve) => (clear = resolve));
+    const base = fakeSdk([]);
+    const sdk: SdkRuntime = {
+      ...base,
+      query: (args) => {
+        if (args.options.persistSession === false) return base.query(args);
+        return {
+          async *[Symbol.asyncIterator]() {
+            await cleared;
+            yield { type: 'conversation_reset', new_conversation_id: 'not-the-session', trigger: 'clear', session_id: 'x' };
+            yield { type: 'system', subtype: 'init', session_id: 'after-clear', cwd: '/w', model: 'opus', permissionMode: 'default' };
+            await new Promise(() => {});
+          },
+          interrupt: async () => {},
+          close: () => {},
+          setPermissionMode: async () => {},
+          setModel: async () => {},
+          supportedCommands: async () => [],
+          supportedModels: async () => [],
+        } as never;
+      },
+    };
+    const { client, dataDir } = connect({ sdk, onKeepAwake: () => {} });
+    const moved: Array<{ from: string; to: string }> = [];
+    client.on('session.idChanged', (event) => void moved.push(event));
+    const { item } = await client.call('later.add', { draft: { cwd: dataDir, prompt: 'Work' } });
+    const { sessionId } = await client.call('later.start', { id: item.id });
+    await client.call('session.keepAwake', { sessionId, on: true });
+    clear();
+    await vi.waitFor(() => expect(moved).toEqual([{ from: sessionId, to: 'after-clear' }]));
+    const hosts = (await client.call('hosts.list', {})).hosts;
+    expect(hosts.map((h) => h.sessionId)).toEqual(['after-clear']);
+    expect(hosts[0]?.keepAwake).toBe(true);
+    // The old id has no process, so the flag can't be set there any more.
+    await expect(client.call('session.keepAwake', { sessionId, on: true })).rejects.toThrow("isn't running here");
+  });
+
   it('keeps the computer awake while a flagged session works, and lets go when it stops', async () => {
     const awake: boolean[] = [];
     const { client, dataDir } = connect({ sdk: fakeSdk([]), onKeepAwake: (on) => awake.push(on) });

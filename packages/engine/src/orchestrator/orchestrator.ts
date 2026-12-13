@@ -289,9 +289,12 @@ export class Orchestrator {
     this.deps.changed();
   }
 
-  /** A session went on under another id (/clear): its links follow it, and the windows show them. */
+  /** A session went on under another id (/clear): its orchestrator row, its workers and its links follow it (the tables are moved already), and the windows show them. */
   sessionIdChanged(from: string, to: string): void {
-    if (this.deps.links.moveSession(from, to)) this.deps.changed();
+    this.deps.store.refresh();
+    this.waits.moved(from, to);
+    this.deps.links.moveSession(from, to);
+    this.deps.changed();
   }
 
   unlink(id: number): void {
