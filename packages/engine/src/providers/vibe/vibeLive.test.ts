@@ -1,6 +1,8 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { StreamDelta } from '@seshboard/protocol';
 import type { RawSessionMessage } from '../../claude/transcript.ts';
+import { vibeMessages } from './vibeEvents.ts';
 import { VibeLive, applyPatch } from './vibeLive.ts';
 
 function live() {
@@ -139,5 +141,23 @@ describe('VibeLive', () => {
     const session = new VibeLive(live().events);
     expect(() => session.handle({ method: 'future/event', params: { anything: { deep: [1, 2] } } })).not.toThrow();
     expect(() => session.handle({ method: 'history/entryAdded' })).not.toThrow();
+  });
+
+  it("gives a real turn's messages the ids a later read gives (recorded live: a prompt, a shell call, a streamed reply)", () => {
+    // The notifications as Vibe sent them, and `session/history/list`'s items for the same session afterwards.
+    const { notes, items } = JSON.parse(readFileSync(new URL('./fixtures/liveTurn.json', import.meta.url), 'utf8'));
+    const v = live();
+    const session = new VibeLive(v.events);
+    for (const note of notes) session.handle(note);
+    const read = vibeMessages(items, null);
+    const sent = v.messages.flat();
+    // The turn's end sends the whole turn once more, so an id comes twice. The transcript keeps the first of each (it
+    // ignores an id it has), so that list, in that order, is what must be the read's.
+    const kept = new Map<string, RawSessionMessage>();
+    for (const m of sent) if (!kept.has(m.uuid)) kept.set(m.uuid, m);
+    expect([...kept.keys()]).toEqual(read.map((m) => m.uuid));
+    expect([...kept.values()].map((m) => m.message)).toEqual(read.map((m) => m.message));
+    expect(sent.length).toBeGreaterThan(read.length);
+    expect(sent.slice(-read.length).map((m) => m.uuid)).toEqual(read.map((m) => m.uuid));
   });
 });
