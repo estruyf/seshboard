@@ -14,11 +14,14 @@ import { Switch } from '../ui/Toggle.tsx';
 import { DiffRows } from './DiffRows.tsx';
 import { sharedMemoryOffers } from './sharedMemoryOffer.ts';
 
-const TOOL_NAME = { claude: 'Claude Code', codex: 'Codex', copilot: 'GitHub Copilot' } as const;
+type SharedTool = Exclude<SharedMemoryStatus['tools'][number]['tool'], 'claude'>;
+
+const TOOL_NAME = { claude: 'Claude Code', codex: 'Codex', copilot: 'GitHub Copilot', antigravity: 'Antigravity' } as const;
 const HOW = {
   claude: 'One import line in each profile’s CLAUDE.md.',
   codex: 'Sessions Seshboard starts get it in their instructions; in a terminal, from a block in each profile’s AGENTS.md.',
   copilot: 'Sessions Seshboard starts get it in their instructions; in a terminal, from Seshboard’s own instructions file in each profile.',
+  antigravity: 'New sessions Seshboard starts get it in their instructions; in a terminal, from a block in each profile’s GEMINI.md, which Gemini CLI reads too (in ~/.gemini).',
 } as const;
 
 /**
@@ -30,13 +33,13 @@ export function SharedMemoryTools({ indexBytes, revision, onClaude }: { indexByt
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const [status, setStatus] = useState<SharedMemoryStatus | null>(null);
-  const [preview, setPreview] = useState<'codex' | 'copilot' | null>(null);
+  const [preview, setPreview] = useState<SharedTool | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   useEffect(() => {
     void client?.call('memory.shared', {}).then(setStatus, () => {});
   }, [client, revision]);
   if (!status) return null;
-  const turnOff = async (tool: 'codex' | 'copilot') => {
+  const turnOff = async (tool: SharedTool) => {
     if (!client || busy) return;
     setBusy(tool);
     try {
@@ -98,7 +101,7 @@ export function SharedMemoryTools({ indexBytes, revision, onClaude }: { indexByt
  * The one-time card for a tool with a profile here ("Use your personal memory in Codex too"): what turning it on
  * changes, shown before anything is written, with Turn on and Not now (which hides it for good on this device).
  */
-function SharedMemoryOffer({ tool, onChanged }: { tool: 'codex' | 'copilot'; onChanged(status: SharedMemoryStatus): void }) {
+function SharedMemoryOffer({ tool, onChanged }: { tool: SharedTool; onChanged(status: SharedMemoryStatus): void }) {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const home = useHomeFolder();
@@ -157,7 +160,7 @@ function SharedMemoryOffer({ tool, onChanged }: { tool: 'codex' | 'copilot'; onC
 }
 
 /** What turning Codex or Copilot on writes in each profile, before anything is written. */
-function SharedPreviewDialog({ tool, onClose, onDone }: { tool: 'codex' | 'copilot'; onClose(): void; onDone(status: SharedMemoryStatus): void }) {
+function SharedPreviewDialog({ tool, onClose, onDone }: { tool: SharedTool; onClose(): void; onDone(status: SharedMemoryStatus): void }) {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const profiles = useProfiles((s) => s.profiles);
@@ -186,7 +189,7 @@ function SharedPreviewDialog({ tool, onClose, onDone }: { tool: 'codex' | 'copil
   return (
     <Dialog
       title={`Use your personal memory in ${TOOL_NAME[tool]}`}
-      subtitle={tool === 'codex' ? 'A block Seshboard owns in each profile’s AGENTS.md, with your memory’s index. The rest of the file stays as it is.' : 'Seshboard’s own instructions file in each profile, with your memory’s index.'}
+      subtitle={tool === 'codex' || tool === 'antigravity' ? `A block Seshboard owns in each profile’s ${tool === 'codex' ? 'AGENTS.md' : 'GEMINI.md'}, with your memory’s index. The rest of the file stays as it is.${tool === 'antigravity' ? ' Gemini CLI also reads ~/.gemini/GEMINI.md.' : ''}` : 'Seshboard’s own instructions file in each profile, with your memory’s index.'}
       width="lg"
       placement="top"
       onClose={onClose}

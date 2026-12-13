@@ -65,14 +65,14 @@ const aliased = (servers: Record<string, McpStdioServer> | undefined): Record<st
   Object.fromEntries(Object.entries(servers ?? {}).map(([name, server]) => [`${name}-sb${randomBytes(4).toString('hex')}`, server]));
 
 /**
- * Text that goes after Antigravity's own system prompt (`_meta.antigravity.systemPrompt.append`): the instructions and
- * the appended system text. Sent on `session/new` only. Checked live (agy 1.5.30): Antigravity saves it with the
+ * Text that goes after Antigravity's own system prompt (`_meta.antigravity.systemPrompt.append`): the instructions, the
+ * appended system text and the personal memory. Sent on `session/new` only. Checked live (agy 1.5.30): Antigravity saves it with the
  * conversation, so a resume has it without being told. A text sent on `session/load` or `session/resume` is added after
  * the saved one for that run only, so it would repeat what is unchanged and still not replace what changed. A text that
- * changes later (a companion's projects) does not reach a session that exists; `keepsSystemText` says so to the host.
+ * changes later (a companion's projects, the personal memory) does not reach a session that exists; `keepsSystemText` says so to the host.
  */
-const systemAppend = (config: Pick<DriverSessionConfig, 'appendSystem' | 'instructions'>) => {
-  const text = [config.instructions, config.appendSystem].filter((t): t is string => !!t?.trim()).join('\n\n');
+const systemAppend = (config: Pick<DriverSessionConfig, 'appendSystem' | 'instructions' | 'personalMemory'>) => {
+  const text = [config.instructions, config.appendSystem, config.personalMemory?.text].filter((t): t is string => !!t?.trim()).join('\n\n');
   return text ? { _meta: { antigravity: { systemPrompt: { append: text } } } } : {};
 };
 

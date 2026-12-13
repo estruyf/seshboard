@@ -25,6 +25,9 @@ function setup() {
   writeFileSync(join(personal, 'MEMORY.md'), '- [Prefs](~/memory/prefs.md) — how I like answers\n');
   const codex = join(home, '.codex');
   const copilot = join(home, '.copilot');
+  const gemini = join(home, '.gemini');
+  mkdirSync(gemini, { recursive: true });
+  writeFileSync(join(gemini, 'GEMINI.md'), '# My Antigravity rules\n');
   mkdirSync(codex, { recursive: true });
   writeFileSync(join(codex, 'AGENTS.md'), '# My Codex rules\n');
   const cache = openCacheDatabase(join(home, 'cache.sqlite'));
@@ -34,10 +37,10 @@ function setup() {
     appState: createAppStateStore(cache.db),
     personalDir: () => personal,
     home,
-    homes: (tool) => [{ profileId: tool, name: tool, home: tool === 'codex' ? codex : copilot }],
+    homes: (tool) => [{ profileId: tool, name: tool, home: tool === 'codex' ? codex : tool === 'antigravity' ? gemini : copilot }],
     trashCopilotFile: async (path) => void (trashed.push(path), rmSync(path)),
   });
-  return { home, personal, codex, copilot, shared, trashed };
+  return { home, personal, codex, copilot, gemini, shared, trashed };
 }
 
 describe('shared memory', () => {
@@ -75,6 +78,19 @@ describe('shared memory', () => {
     expect(agents()).toBe('# My Codex rules\n');
   });
 
+  it('gives Antigravity a block in GEMINI.md, for its sessions too, and takes it out again leaving the file as it was', async () => {
+    const t = setup();
+    expect(t.shared.forDriver('antigravity')).toBeNull();
+    await t.shared.set('antigravity', true);
+    const rules = () => readFileSync(join(t.gemini, 'GEMINI.md'), 'utf8');
+    expect(rules()).toContain('# My Antigravity rules\n\n' + CODEX_MARKERS.start);
+    expect(t.shared.files('antigravity')[0]).toMatchObject({ installed: true, upToDate: true });
+    expect(t.shared.forDriver('antigravity')).toMatchObject({ dir: t.personal });
+    await t.shared.set('antigravity', false);
+    expect(rules()).toBe('# My Antigravity rules\n');
+    expect(t.shared.forDriver('antigravity')).toBeNull();
+  });
+
   it('gives Copilot a file of its own, and takes it to the Trash when it stops', async () => {
     const t = setup();
     await t.shared.set('copilot', true);
@@ -105,5 +121,16 @@ describe('shared memory', () => {
     expect(limit.by).toBe('Codex');
     expect(limit.lines).toBeNull();
     expect(limit.bytes).toBeLessThan(4096);
+  });
+
+  it("counts Antigravity's 24 KB cut of a rule file, less the rest of its GEMINI.md, where the block goes last", async () => {
+    const t = setup();
+    writeFileSync(join(t.gemini, 'GEMINI.md'), `# Rules\n${'x'.repeat(20 * 1024)}\n`);
+    await t.shared.set('antigravity', true);
+    const limit = t.shared.limit(true)!;
+    expect(limit.by).toBe('Antigravity');
+    expect(limit.lines).toBeNull();
+    expect(limit.bytes).toBeLessThan(4 * 1024);
+    expect(limit.bytes).toBeGreaterThan(0);
   });
 });

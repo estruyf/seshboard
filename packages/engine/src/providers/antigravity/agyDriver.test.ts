@@ -118,14 +118,14 @@ describe('agyDriver', () => {
 
   it('sends the system text on a start only: Antigravity saves it, and a load or resume would stack it again', async () => {
     const { fake, driver } = fakeAgy({ 'session/load': { sessionId: ID, configOptions: AGY_DEMO_CONFIG }, 'session/resume': { sessionId: ID } });
-    const config = { cwd: '/w', model: null, permissionMode: 'default' as const, instructions: 'You are Nova.', appendSystem: 'Orchestrate.' };
+    const config = { cwd: '/w', model: null, permissionMode: 'default' as const, instructions: 'You are Nova.', appendSystem: 'Orchestrate.', personalMemory: { text: '## Personal memory', dir: '/m' } };
     const loaded = await driver.start({ ...config, resume: ID }, recorder().events);
     expect(fake.requests.find((q) => q.method === 'session/load')!.params).not.toHaveProperty('_meta');
     fake.exit();
     await loaded.send('Again', []);
     expect(fake.requests.find((q) => q.method === 'session/resume')!.params).not.toHaveProperty('_meta');
     await driver.start(config, recorder().events);
-    expect(fake.requests.find((q) => q.method === 'session/new' && q.params.cwd === '/w')!.params).toMatchObject({ _meta: { antigravity: { systemPrompt: { append: 'You are Nova.\n\nOrchestrate.' } } } });
+    expect(fake.requests.find((q) => q.method === 'session/new' && q.params.cwd === '/w')!.params).toMatchObject({ _meta: { antigravity: { systemPrompt: { append: 'You are Nova.\n\nOrchestrate.\n\n## Personal memory' } } } });
     expect(driver.keepsSystemText).toBe(true);
   });
 

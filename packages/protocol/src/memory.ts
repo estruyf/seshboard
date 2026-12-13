@@ -78,7 +78,7 @@ export type PersonalMemory = z.infer<typeof PersonalMemory>;
 export const SharedMemoryStatus = z.object({
   tools: z.array(
     z.object({
-      tool: z.enum(['claude', 'codex', 'copilot']),
+      tool: z.enum(['claude', 'codex', 'copilot', 'antigravity']),
       enabled: z.boolean(),
       /** It has a profile here. */
       available: z.boolean(),

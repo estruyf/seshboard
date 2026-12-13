@@ -3899,7 +3899,7 @@ export function createEngine(options: EngineOptions): Engine {
     clearTimeout(memorySyncTimer);
     memorySyncTimer = setTimeout(() => {
       syncMemorySearch();
-      // What Codex and Copilot read of the personal memory follows its index.
+      // What Codex, Copilot and Antigravity read of the personal memory follows its index.
       sharedMemory.refresh();
     }, 500);
     memorySyncTimer.unref?.();
@@ -3907,7 +3907,7 @@ export function createEngine(options: EngineOptions): Engine {
   const startupMemorySync = setTimeout(() => syncMemorySearch(), 2_000);
   startupMemorySync.unref?.();
   /** Claude writes memory during sessions, and sync tools bring in other Macs': follow the folders that are on screen. */
-  // --- Shared memory for every tool (docs/device-sync.md): the personal folder in Codex and Copilot too ---------------
+  // --- Shared memory for every tool (docs/device-sync.md): the personal folder in Codex, Copilot and Antigravity too ---------------
   const sharedMemory = new SharedMemory({
     appState,
     personalDir: () => memory.personal().dir,
@@ -3915,8 +3915,8 @@ export function createEngine(options: EngineOptions): Engine {
     homes: (tool) => profiles.exportEntries().flatMap((e) => (e.provider === tool && e.dir ? [{ profileId: e.id, name: e.name, home: e.dir }] : [])),
     trashCopilotFile: (path, copilotHome) => trash([path], { copilotMemoryFile: copilotHome }),
   });
-  personalMemoryFor = (provider) => (provider === 'codex' || provider === 'copilot' ? sharedMemory.forDriver(provider) : null);
-  // The index changed (a memory written, by Seshboard, Claude or a sync): what Codex and Copilot read follows it.
+  personalMemoryFor = (provider) => (provider === 'codex' || provider === 'copilot' || provider === 'antigravity' ? sharedMemory.forDriver(provider) : null);
+  // The index changed (a memory written, by Seshboard, Claude or a sync): what Codex, Copilot and Antigravity read follows it.
   const sharedRefresh = setTimeout(() => sharedMemory.refresh(), 2_500);
   sharedRefresh.unref?.();
   /** Settings › Memory's switches: each tool, whether it uses the personal memory, and the smallest limit on the index. */
@@ -3926,7 +3926,7 @@ export function createEngine(options: EngineOptions): Engine {
     return {
       tools: [
         { tool: 'claude' as const, enabled: claudeOn, available: true, offerDismissed: true, files: claude.map((p) => ({ profileId: p.profileId, name: profiles.exportEntries().find((e) => e.id === p.profileId)?.name ?? p.profileId, path: p.claudeMd, installed: p.installed, upToDate: p.upToDate })) },
-        ...(['codex', 'copilot'] as const).map((tool) => {
+        ...(['codex', 'copilot', 'antigravity'] as const).map((tool) => {
           const files = sharedMemory.files(tool);
           return { tool, enabled: sharedMemory.enabled(tool), available: files.length > 0, offerDismissed: sharedMemory.offerDismissed(tool), files };
         }),
