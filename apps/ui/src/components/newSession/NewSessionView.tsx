@@ -1130,7 +1130,7 @@ function LocalNewSession() {
   /** Starts the run; a failure is thrown, so the message box keeps the text and says why. */
   const runPipelineWith = async (pipelineId: string, text: string, attachments: ImageAttachment[]): Promise<void | false> => {
     if (!pipelineRoot || !text.trim()) return false;
-    const state = await startRun({ pipelineId, task: text, attachments, project: pipelineRoot, profileId, choices: runChoices() });
+    const state = await startRun({ pipelineId, task: text, attachments, project: pipelineRoot, profileId, runOn: runWith, choices: runChoices() });
     rememberPipeline(pipelineRoot, pipelineId);
     setRunAsId(null);
     useDrafts.getState().removeDraft(newDraftKey(cwd));

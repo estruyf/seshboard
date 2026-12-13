@@ -120,7 +120,6 @@ function world(options: { hold?: () => StepHold | null; actions?: StepActionResu
     pipeline: (id) => pipelines.get(id),
     session: (id) => sessions.get(id) ?? null,
     workspace: async () => WORKTREE,
-    providerOf: (profileId) => (profileId === 'work-copilot' ? 'copilot' : profileId === 'work-codex' ? 'codex' : null),
     create: async ({ cwd, prompt, attachments, profileId: _p, ...settings }) => {
       const id = add({ kind: 'fresh', cwd, prompt, settings });
       images.set(id, attachments);
@@ -237,18 +236,31 @@ describe('PipelineRunner', () => {
     expect(w.last()).toMatchObject({ kind: 'fresh', settings: { provider: 'copilot' } });
   });
 
-  it("runs the steps on the provider of the profile New session picked, and the parent session's, except a step that names another", async () => {
+  it("runs the steps on the provider the user put the run on, except a step that names another, and drops their Claude models", async () => {
     const [plan, execute, ...rest] = builtInPipelines()[0]!.steps;
-    const steps = [plan!, { ...execute!, provider: 'codex' as const, start: 'fresh' as const }, ...rest];
-    const w = world({ pipelines: [{ ...builtInPipelines()[0]!, id: 'mixed', name: 'Mixed', builtIn: false, steps }] });
-    await w.runner.start({ pipelineId: 'mixed', task: 'Add dark mode', projectRoot: ROOT, profileId: 'work-copilot', choices: { model: 'gpt-5-mini', effort: null, permissionMode: null } });
-    expect(w.last()).toMatchObject({ kind: 'fresh', settings: { provider: 'copilot' } });
+    const steps = [plan!, { ...execute!, provider: 'codex' as const, model: 'gpt-5', start: 'fresh' as const }, ...rest];
+    const pipelines = [{ ...builtInPipelines()[0]!, id: 'mixed', name: 'Mixed', builtIn: false, steps }];
+    const w = world({ pipelines });
+    await w.runner.start({ pipelineId: 'mixed', task: 'Add dark mode', projectRoot: ROOT, profileId: 'work-copilot', provider: 'copilot', choices: { model: 'gpt-5-mini', effort: null, permissionMode: null } });
+    // The built-in Plan step set Opus: that is Claude's, so the box's choice takes its place.
+    expect(w.last()).toMatchObject({ kind: 'fresh', settings: { provider: 'copilot', model: 'gpt-5-mini', effort: null } });
     await w.end(w.last().id);
-    expect(w.last()).toMatchObject({ settings: { provider: 'codex' } });
-    // A Claude profile (or none) leaves the steps as they are.
-    const claude = world({ pipelines: [{ ...builtInPipelines()[0]!, id: 'mixed', name: 'Mixed', builtIn: false, steps }] });
-    await claude.runner.start({ pipelineId: 'mixed', task: 'Add dark mode', projectRoot: ROOT, profileId: 'work' });
-    expect(claude.last().settings).not.toHaveProperty('provider');
+    expect(w.last()).toMatchObject({ settings: { provider: 'codex', model: 'gpt-5' } });
+    // Without choices the provider's own default goes.
+    const bare = world({ pipelines });
+    await bare.runner.start({ pipelineId: 'mixed', task: 'Add dark mode', projectRoot: ROOT, provider: 'copilot' });
+    expect(bare.last()).toMatchObject({ settings: { provider: 'copilot', model: null, effort: null } });
+  });
+
+  it("leaves the steps on Claude Code when the user didn't put the run on a provider, whatever the parent or profile is", async () => {
+    const w = world();
+    // A Copilot parent session (run_pipeline, the phone, another computer) and a Copilot profile alone.
+    w.sessions.set('copilot-parent', { ...w.sessions.get('parent')!, id: 'copilot-parent', profileId: 'work-copilot' });
+    await w.runner.start({ pipelineId: executeValidate, parentSessionId: 'copilot-parent' });
+    expect(w.last().settings).not.toHaveProperty('provider');
+    const alone = world();
+    await alone.runner.start({ pipelineId: executeValidate, task: 'Add dark mode', projectRoot: ROOT, profileId: 'work-copilot' });
+    expect(alone.last().settings).not.toHaveProperty('provider');
   });
 
   it('links @parent and @<step> as sessions, with the labels in the text', async () => {

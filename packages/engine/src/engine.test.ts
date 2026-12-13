@@ -617,11 +617,19 @@ describe('engine over a MessagePort', () => {
     const first = await rpc.call('pipelines.run', { pipelineId: pipeline.id, task: 'the parser', project: dataDir });
     await vi.waitFor(async () => expect((await rpc.call('runs.get', { runId: first.state.run.id })).state?.run.reason).toMatch(/Add a GitHub Copilot profile/));
 
-    await rpc.call('profiles.add', { name: 'Copilot', color: 'purple', configDir: join(dataDir, 'copilot'), provider: 'copilot' });
+    const { id: copilotId } = await rpc.call('profiles.add', { name: 'Copilot', color: 'purple', configDir: join(dataDir, 'copilot'), provider: 'copilot' });
     await rpc.call('pipelines.run', { pipelineId: pipeline.id, task: 'the parser', project: dataDir });
     await vi.waitFor(() => expect(prompts).toHaveLength(1));
     expect(created[0]).toMatchObject({ workingDirectory: dataDir });
     expect(prompts[0]).toContain('Review this: the parser');
+
+    // A step that names no tool runs on Copilot when the user put the run there (New session on the Copilot profile), with the profile's model default.
+    const plain = { kind: 'claude' as const, name: 'Look', model: 'opus', readOnly: true, prompt: 'Look at this: {{task}}' };
+    const { pipeline: plainPipeline } = await rpc.call('pipelines.save', { pipeline: { name: 'Plain', scope: { kind: 'all' }, steps: [plain] } });
+    await rpc.call('pipelines.run', { pipelineId: plainPipeline.id, task: 'the lexer', project: dataDir, profileId: copilotId, runOn: 'copilot' });
+    await vi.waitFor(() => expect(prompts).toHaveLength(2));
+    expect(prompts[1]).toContain('Look at this: the lexer');
+    expect(created[1]?.model).toBeUndefined();
   });
 
   it('keeps a Copilot slash command and its answer, which Copilot doesn\'t write, for the next read', async () => {

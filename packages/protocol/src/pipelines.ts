@@ -117,20 +117,23 @@ export function stepsTakingChoices(pipeline: Pick<Pipeline, 'steps'>): string[] 
 }
 
 /**
- * A run's copy of its pipeline, with the box's choices in what each step leaves open. A run on another provider's
- * profile (`provider`, New session with a Copilot profile) runs every step that names no tool of its own on it: a step
- * can't say "Claude Code" apart from leaving it open, so those go along.
+ * A run's copy of its pipeline, with the box's choices in what each step leaves open. A run the user put on another
+ * provider (`provider`: New session with a Copilot profile, a trigger whose profile is one's) runs every step that names
+ * no tool of its own on it: a step can't say "Claude Code" apart from leaving it open, so those go along. Their model
+ * and effort were Claude Code's (the built-in steps set Opus and Sonnet), so they count as open: the box's choice, else
+ * the provider's own default.
  */
 export function withRunChoices<P extends Pick<Pipeline, 'steps'>>(pipeline: P, choices: RunChoices | null, provider: OptionalProvider | null = null): P {
   if (!choices && !provider) return pipeline;
   const steps = pipeline.steps.map((step): PipelineStep => {
     if (step.kind !== 'claude') return step;
+    const moved = !!provider && !step.provider;
     const open = choices ? choicesLeftOpen(step) : [];
     return {
       ...step,
-      ...(provider && !step.provider ? { provider } : {}),
-      model: choices && open.includes('model') ? choices.model : step.model,
-      effort: choices && open.includes('effort') ? choices.effort : step.effort,
+      ...(moved ? { provider } : {}),
+      model: choices && (moved || open.includes('model')) ? choices.model : moved ? null : step.model,
+      effort: choices && (moved || open.includes('effort')) ? choices.effort : moved ? null : step.effort,
       permissionMode: choices && open.includes('permissionMode') ? choices.permissionMode : step.permissionMode,
     };
   });

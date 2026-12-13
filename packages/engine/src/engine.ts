@@ -294,6 +294,7 @@ import { SignIns } from './signIn/signIns.ts';
 import { PipelineStore } from './pipelines/pipelineStore.ts';
 import { isRunId, RunStore } from './pipelines/runStore.ts';
 import { PipelineRunner, type StepHold } from './pipelines/runner.ts';
+import { triggerRunTarget } from './pipelines/runTarget.ts';
 import { findNamed, runActionsFirst, runCommand } from './pipelines/actionsFirst.ts';
 import { checkoutStamp, commitAndOpen, nothingToPush, previewPush } from './pipelines/push.ts';
 import pkg from '../package.json' with { type: 'json' };
@@ -3596,7 +3597,9 @@ export function createEngine(options: EngineOptions): Engine {
     // A run row is the parent, as for a pipeline started from New session (#185).
     startRun: async ({ pipelineId, projectRoot, profileId, task, title, context, unattended, autoPush }) => {
       if (!runner) throw new Error('Pipelines aren’t ready yet');
-      const state = await runner.start({ pipelineId, task, projectRoot, profileId, trigger: { title, context, unattended, autoPush } });
+      // The profile its editor shows (its own, else the project's): a Copilot one runs the steps on Copilot.
+      const target = triggerRunTarget(profileId, projectRoot, profiles);
+      const state = await runner.start({ pipelineId, task, projectRoot, profileId: target.profileId, provider: target.provider, trigger: { title, context, unattended, autoPush } });
       return state.run.id;
     },
     projectName: (root) => listProjects().find((p) => p.root === root)?.name ?? basename(root),
@@ -3800,7 +3803,6 @@ export function createEngine(options: EngineOptions): Engine {
         throw new Error(error instanceof WorktreeFromError ? error.message : (error as Error).message);
       }
     },
-    providerOf: (profileId) => profiles.providerProfiles().find((p) => p.id === profileId)?.provider ?? null,
     create: async ({ cwd, prompt, attachments, profileId, model, effort, permissionMode, readOnly, provider }) => {
       if (options.stubQueueStarts) return smokeStep({ kind: 'fresh', cwd, text: prompt });
       // A step another provider runs starts with the run's profile when it is that provider's, else its first, with its own model and mode, in the run's folder.
@@ -6709,11 +6711,11 @@ export function createEngine(options: EngineOptions): Engine {
       pipelinesBroadcast();
       return { pipeline: pipelineStore.get(pipeline.id) ?? pipeline };
     },
-    'pipelines.run': async ({ pipelineId, parentSessionId, task, attachments, project, profileId, choices }) => {
+    'pipelines.run': async ({ pipelineId, parentSessionId, task, attachments, project, profileId, runOn, choices }) => {
       if (parentSessionId && isRunId(parentSessionId)) throw new RpcError('INVALID', 'Run a pipeline from a session.');
       if (!parentSessionId && project && !statSafe(project)?.isDirectory()) throw new RpcError('NOT_FOUND', `Folder not found: ${project}`);
       try {
-        const state = await runner!.start({ pipelineId, parentSessionId, task, attachments, ...(project ? { projectRoot: resolver.resolve(project).root ?? project } : {}), profileId, choices });
+        const state = await runner!.start({ pipelineId, parentSessionId, task, attachments, ...(project ? { projectRoot: resolver.resolve(project).root ?? project } : {}), profileId, provider: runOn, choices });
         return { state };
       } catch (error) {
         throw new RpcError('PIPELINE_FAILED', (error as Error).message);

@@ -1844,6 +1844,12 @@ export const contract = {
         attachments: z.array(ImageAttachment).max(20).default([]),
         project: AbsolutePath.nullable().default(null),
         profileId: z.string().min(1).max(100).nullable().default(null),
+        /**
+         * The provider the user put the run on (New session on a Copilot profile, Run pipeline in a Copilot session): the
+         * steps that name no tool of their own run there. Null: they stay as the pipeline has them (Claude Code), whatever
+         * the parent session or profile is.
+         */
+        runOn: OptionalProviderSchema.nullable().default(null),
         /** New session's model, effort and mode: the steps that don't set their own take them. Null: none. */
         choices: z.object({ model: z.string().max(200).nullable(), effort: Effort.nullable(), permissionMode: PermissionMode.nullable() }).nullable().default(null),
       }),
