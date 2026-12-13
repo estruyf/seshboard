@@ -630,4 +630,22 @@ describe('ProviderHosts move, context and retry', () => {
     turn.end();
     await vi.waitFor(() => expect(started).toEqual(['/w', '/elsewhere']));
   });
+
+  it('ends in the last folder when it is moved twice during its start', async () => {
+    const { hosts, driver, turn } = setup();
+    const started = folders(driver);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const start = driver.start.bind(driver);
+    driver.start = async (config, events) => (await gate, start(config, events));
+    const sent = send(hosts, 'go');
+    await vi.waitFor(() => expect(started).toEqual([]));
+    expect(await hosts.move(ID, '/first')).toBe('after-turn');
+    expect(await hosts.move(ID, '/second')).toBe('after-turn');
+    release();
+    await sent;
+    turn.end();
+    await vi.waitFor(() => expect(started.at(-1)).toBe('/second'));
+    expect(started).not.toContain('/first');
+  });
 });

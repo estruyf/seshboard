@@ -109,7 +109,8 @@ export class RoutedHostManager extends HostManager {
 
   /** Another provider's session starts again in its new folder, as Claude Code's process does. */
   override async move(sessionId: string, cwd: string): Promise<'now' | 'after-turn' | 'not-running'> {
-    const other = this.providerRunning(sessionId);
+    // Not `providerRunning`: between the close and the resume of a move the session is in no host list, but it is still theirs.
+    const other = this.providerFor(sessionId);
     return other ? other.move(sessionId, cwd) : super.move(sessionId, cwd);
   }
 

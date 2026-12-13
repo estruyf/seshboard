@@ -153,6 +153,8 @@ export class ProviderHosts {
   private readonly undelivered = new Map<string, { text: string; attachments: ImageAttachment[] }>();
   /** Sessions being started (a resume, or a move's restart): everything that needs the session waits for the same start. */
   private readonly starting = new Map<string, Promise<Host>>();
+  /** The folder the last move asked for while the session was starting. */
+  private readonly wantedCwd = new Map<string, string>();
 
   constructor(private readonly deps: ProviderHostsDeps) {}
 
@@ -296,9 +298,15 @@ export class ProviderHosts {
     const starting = this.starting.get(sessionId);
     if (starting) {
       // It started in the old folder: restart it in the new one once it runs.
+      // Two moves during one start go to the last folder: the first to find the wish takes it.
+      this.wantedCwd.set(sessionId, cwd);
       void starting
-        .then((started) => (started.startedIn !== cwd && this.hosts.get(sessionId) === started ? this.move(sessionId, cwd) : undefined))
-        .catch(() => {});
+        .then((started) => {
+          const wanted = this.wantedCwd.get(sessionId);
+          this.wantedCwd.delete(sessionId);
+          return wanted !== undefined && started.startedIn !== wanted && this.hosts.get(sessionId) === started ? this.move(sessionId, wanted) : undefined;
+        })
+        .catch(() => void this.wantedCwd.delete(sessionId));
       return 'after-turn';
     }
     if (!host?.session) return 'not-running';
