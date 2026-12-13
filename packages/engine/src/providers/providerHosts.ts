@@ -964,6 +964,8 @@ export class ProviderHosts {
       },
       tasks: (tasks: BackgroundTask[]) => {
         if (JSON.stringify(tasks) !== JSON.stringify(host.info.backgroundTasks)) this.update(host, { backgroundTasks: tasks });
+        // A move that waited for the last task to end (a task keeps the session from moving, and nothing else wakes it).
+        if (this.moveWhenIdle.has(id()) && this.hosts.get(id()) === host && this.movable(host)) void this.moveNow(host);
       },
     };
     return events;

@@ -3744,8 +3744,7 @@ export function createEngine(options: EngineOptions): Engine {
     },
     // Also for a session with no turn: a task Claude is told was stopped could wake it. Only a turn that works makes its end yours.
     interrupt: async (sessionId) => {
-      const state = hosts.list().hosts.find((h) => h.sessionId === sessionId)?.state;
-      if (state === 'starting' || state === 'running' || state === 'needs-you') catchUp.interrupt(sessionId);
+      if (hosts.inTurn(sessionId)) catchUp.interrupt(sessionId);
       await hosts.interrupt(sessionId);
     },
     stopBackground: (sessionId) => hosts.stopBackground(sessionId),
@@ -5774,7 +5773,8 @@ export function createEngine(options: EngineOptions): Engine {
       return result;
     },
     'session.interrupt': async ({ sessionId, stopTasks }) => {
-      catchUp.interrupt(sessionId);
+      // With no turn to stop, nothing ends: the next turn of Claude's own would otherwise end with no catch-up card.
+      if (hosts.inTurn(sessionId)) catchUp.interrupt(sessionId);
       await hosts.interrupt(sessionId, 'hold', stopTasks ? 'stop' : 'spare');
       return {};
     },

@@ -646,6 +646,11 @@ export class HostManager {
     await this.require(sessionId).interrupt(upNext, background);
   }
 
+  /** Whether a Stop would stop a turn of this session (see `SessionHost.inTurn`); false for a session that doesn't run here. */
+  inTurn(sessionId: string): boolean {
+    return this.hosts.get(sessionId)?.inTurn ?? false;
+  }
+
   /** Stops the background tasks of a session that runs here, if any (a run that ends or redoes its step). */
   async stopBackground(sessionId: string): Promise<void> {
     await this.hosts.get(sessionId)?.stopBackground();

@@ -2513,6 +2513,28 @@ describe('HostManager', () => {
       t.manager.closeAll();
     }, 10_000);
 
+    it('says there is a turn to stop only while one is open: a turn of Claude’s own after a task ended counts, and so does a message sent to a host that shows idle', async () => {
+      const { t, id, out } = await working();
+      expect(t.manager.inTurn(id)).toBe(true);
+      out.push({ type: 'result', subtype: 'success', is_error: false, total_cost_usd: 0.01, session_id: id });
+      await until(() => !t.manager.inTurn(id));
+      expect(lastState(t.infos, id)).toBe('running');
+      // Claude answers by itself (no `running` first): that is a turn.
+      out.push({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'the task ended' }] }, parent_tool_use_id: null, uuid: randomUUID(), session_id: id });
+      await until(() => t.manager.inTurn(id));
+      out.push({ type: 'result', subtype: 'success', is_error: false, total_cost_usd: 0.02, session_id: id });
+      await until(() => !t.manager.inTurn(id));
+      await t.manager.interrupt(id);
+      await until(() => lastState(t.infos, id) === 'idle');
+      expect(t.manager.inTurn(id)).toBe(false);
+      // A message to the idle host starts a turn, so it shows as working at once.
+      await t.manager.send({ sessionId: id, text: 'go on', attachments: [], fork: false });
+      await until(() => lastState(t.infos, id) === 'running');
+      expect(t.manager.inTurn(id)).toBe(true);
+      expect(t.manager.inTurn('not-hosted')).toBe(false);
+      t.manager.closeAll();
+    });
+
     it('does not call a turn that ended on its own idle before Claude Code says so', async () => {
       const { t, id, out } = await working();
       out.push({ type: 'result', subtype: 'success', is_error: false, total_cost_usd: 0.01, session_id: id });

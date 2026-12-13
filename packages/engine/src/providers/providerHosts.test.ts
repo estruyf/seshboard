@@ -674,6 +674,19 @@ describe('ProviderHosts move, context and retry', () => {
     expect(calls.at(-1)).toBe('send:hi');
   });
 
+  it('moves an idle session once its last background task ends, as nothing else wakes the move', async () => {
+    const { hosts, driver, events, turn } = setup();
+    const started = folders(driver);
+    await send(hosts, 'go');
+    turn.end();
+    const task = { taskId: 't1', type: 'local_bash', description: 'npm run dev', startedAt: 1 };
+    events().tasks!([task]);
+    expect(await hosts.move(ID, '/elsewhere')).toBe('after-turn');
+    expect(started).toEqual(['/w']);
+    events().tasks!([]);
+    await vi.waitFor(() => expect(started).toEqual(['/w', '/elsewhere']));
+  });
+
   it('moves a session that is still starting once it runs, and says after-turn', async () => {
     const { hosts, driver, turn } = setup();
     const started = folders(driver);

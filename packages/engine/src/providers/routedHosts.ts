@@ -42,6 +42,13 @@ export class RoutedHostManager extends HostManager {
     return other.interrupt(sessionId, upNext);
   }
 
+  override inTurn(sessionId: string): boolean {
+    const other = this.providerRunning(sessionId);
+    if (!other) return super.inTurn(sessionId);
+    const state = other.list().hosts.find((h) => h.sessionId === sessionId)?.state;
+    return state === 'starting' || state === 'running' || state === 'needs-you';
+  }
+
   override stopBackground(sessionId: string): Promise<void> {
     const other = this.providerRunning(sessionId);
     return other ? other.stopBackground(sessionId) : super.stopBackground(sessionId);

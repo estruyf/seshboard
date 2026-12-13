@@ -512,6 +512,14 @@ export class SessionHost {
   }
 
   /**
+   * Whether a Stop would stop a turn: one is starting or working. A turn that ended on its own while background tasks run
+   * (Claude Code says no `idle` then) is not one, so a Stop there has no end to report.
+   */
+  get inTurn(): boolean {
+    return this.info.state === 'starting' || (this.busy && (this.turnOpen || this.info.backgroundTasks.length === 0));
+  }
+
+  /**
    * Hands a user message to Claude Code. It shows up in the transcript immediately, with the uuid Claude Code will store.
    * `after`: Claude Code only gets it once that has settled (Auto choosing the model of a new session).
    * While Claude works, Claude reads it at its next step (a steer); `sendNow` stops the turn first instead.
@@ -563,6 +571,8 @@ export class SessionHost {
   private push(typed: string, attachments: readonly ImageAttachment[], after?: Promise<unknown>, uuid: UUID = randomUUID()): string {
     this.early?.push({ uuid, text: typed, attachments });
     this.turnOpen = true;
+    // Idle only because a stopped turn's tasks still run (Claude Code says no `idle` then): the message starts a turn.
+    if (this.info.state === 'idle' && this.info.backgroundTasks.length > 0) this.update({ state: 'running' });
     // A new turn: what the last one ended with is old news if the process fails now.
     this.uncheckedError = null;
     const text = this.events.expand ? this.expandSafely(typed) : typed;
@@ -736,8 +746,10 @@ export class SessionHost {
   async interrupt(upNext: 'hold' | 'continue' = 'hold', background: 'spare' | 'stop' = 'spare'): Promise<void> {
     // A turn that ended on its own while tasks run (Claude Code says no `idle` then): there is no turn to stop, so no
     // result will come for this interrupt, and the session is idle as far as you are concerned.
-    const noTurn = this.busy && !this.turnOpen && this.info.backgroundTasks.length > 0;
+    const hadTasks = this.info.backgroundTasks.length > 0;
     if (background === 'stop') await this.stopBackground();
+    // Worked out after the tasks are stopped: one that ended meanwhile may have started a turn of Claude's own.
+    const noTurn = hadTasks && this.busy && !this.turnOpen;
     if (this.busy) {
       // With no turn to stop, a flag set here would make Claude's next turn of its own end as stopped.
       if (!noTurn) this.stopRequested = true;
@@ -748,7 +760,7 @@ export class SessionHost {
       }
     }
     await (await this.query)?.interrupt();
-    if (noTurn && this.info.state === 'running') {
+    if (noTurn && !this.turnOpen && this.info.state === 'running') {
       this.update({ state: 'idle' });
       this.becameIdle();
     }
@@ -977,6 +989,7 @@ export class SessionHost {
       case 'stream_event':
         // Tokens are coming (from Claude or a subagent: `api_retry` doesn't say which one retried): it got through.
         this.clearApiRetry();
+        if (message.parent_tool_use_id === null) this.turnOpen = true;
         if (message.parent_tool_use_id === null) this.handleStreamEvent(message.event as { type: string; [key: string]: unknown });
         return;
       // Subagent messages live in their own transcript file (shown inside the Task card),
@@ -984,6 +997,8 @@ export class SessionHost {
       case 'assistant':
         this.clearApiRetry();
         if (message.parent_tool_use_id !== null) return;
+        // Claude answering is a turn, also one of its own after a task ended.
+        this.turnOpen = true;
         // A reply that replaces what a refusal took back.
         this.retract(supersededBy(message));
         // Claude answering after Send now's message went means its turn has started (Claude Code doesn't always say `running` in between).
@@ -1006,7 +1021,8 @@ export class SessionHost {
         this.events.messages(this.sessionId, [toRaw(message)]);
         return;
       case 'result': {
-        this.turnOpen = false;
+        // While Send now's message waits for its turn, this result is the stopped turn's: that turn is not open.
+        if (this.nowPhase !== 'sent') this.turnOpen = false;
         const outcome = resultOutcome(message);
         // Claude Code may then end the process with an error (0.3.337): the turn's own words say why, not its exit code.
         this.uncheckedError = !outcome.ok && uncheckedTools(message).length > 0 ? outcome.error : null;
