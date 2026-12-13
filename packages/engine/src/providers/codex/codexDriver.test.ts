@@ -475,6 +475,13 @@ describe('codexDriver', () => {
     expect(server.calls.filter((c) => c.method === 'model/list')).toHaveLength(2);
   });
 
+  it('sends Codex\'s minimal effort as it is', async () => {
+    const { driver, turnStarts } = setup();
+    const session = await driver.start({ cwd: CWD, model: 'gpt-5-mini', effort: 'minimal', permissionMode: 'default' }, recorder().events);
+    await session.send('a', []);
+    expect(turnStarts()[0]).toMatchObject({ model: 'gpt-5-mini', effort: 'minimal' });
+  });
+
   it('sends a model or effort change with the next turn, and Codex\'s default when set back', async () => {
     const { driver, turnStarts } = setup();
     const session = await driver.start({ cwd: CWD, model: 'gpt-5-mini', effort: 'high', permissionMode: 'default' }, recorder().events);
@@ -493,8 +500,8 @@ describe('codexDriver', () => {
   it("lists Codex's visible models, with the effort levels Seshboard names", async () => {
     const { driver } = setup();
     expect(await driver.models()).toEqual([
-      { value: 'gpt-5.5', displayName: 'GPT-5.5', description: 'About gpt-5.5', supportsEffort: true, efforts: ['low', 'high'] },
-      { value: 'gpt-5-mini', displayName: 'GPT-5-MINI', description: 'About gpt-5-mini', supportsEffort: true, efforts: ['low', 'high'] },
+      { value: 'gpt-5.5', displayName: 'GPT-5.5', description: 'About gpt-5.5', supportsEffort: true, efforts: ['minimal', 'low', 'high'] },
+      { value: 'gpt-5-mini', displayName: 'GPT-5-MINI', description: 'About gpt-5-mini', supportsEffort: true, efforts: ['minimal', 'low', 'high'] },
     ]);
     expect(codexModelOption(model('plain', { supportedReasoningEfforts: [] }))).toEqual({ value: 'plain', displayName: 'PLAIN', description: 'About plain', supportsEffort: false });
     // Only Compact: Codex's other slash commands are its TUI's.

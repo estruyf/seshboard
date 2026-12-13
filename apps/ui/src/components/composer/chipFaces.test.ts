@@ -62,6 +62,7 @@ describe('chip faces', () => {
 
   it('fills the effort bars by level', () => {
     expect(effortBars('')).toEqual({ filled: 0, strong: false });
+    expect(effortBars('minimal')).toEqual({ filled: 0, strong: false });
     expect(effortBars('low')).toEqual({ filled: 1, strong: false });
     expect(effortBars('medium')).toEqual({ filled: 2, strong: false });
     expect(effortBars('high')).toEqual({ filled: 3, strong: false });

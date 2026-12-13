@@ -9,7 +9,7 @@ import { isWorktreeBase, type WorktreeBase } from './worktreeBase.ts';
 export const PermissionMode = z.enum(['default', 'acceptEdits', 'plan', 'auto', 'dontAsk', 'bypassPermissions']);
 export type PermissionMode = z.infer<typeof PermissionMode>;
 
-export const Effort = z.enum(['low', 'medium', 'high', 'xhigh', 'max']);
+export const Effort = z.enum(['minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
 export type Effort = z.infer<typeof Effort>;
 
 /** One of the models Auto can pick. */

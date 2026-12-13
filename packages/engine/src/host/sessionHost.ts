@@ -158,6 +158,9 @@ export const systemPromptFor = (skimMarks: boolean | undefined, extra?: string |
   return append ? { type: 'preset', preset: 'claude_code', append } : { type: 'preset', preset: 'claude_code' };
 };
 
+/** A level Claude Code has: its own list never has `minimal` (Codex's), so a stray one runs as low. */
+export const claudeEffort = (effort: Effort): Exclude<Effort, 'minimal'> => (effort === 'minimal' ? 'low' : effort);
+
 /** Said instead of the SDK's own error when no `claude` was found, so the fix is clear. */
 export const CLAUDE_MISSING_MESSAGE = 'Claude Code isn’t installed, or Seshboard can’t find it. Install it, then try again.';
 
@@ -250,7 +253,7 @@ export function buildOptions(config: HostConfig, log: HostEvents['log']): Option
     stderr: (data) => log('debug', `[claude] ${data.trimEnd()}`),
   };
   if (config.model) options.model = config.model;
-  if (config.effort) options.effort = config.effort;
+  if (config.effort) options.effort = claudeEffort(config.effort);
   const fallback = usableFallback(config.fallbackModel, config.model);
   if (fallback) options.fallbackModel = fallback;
   if (config.planModeInstructions?.trim()) options.planModeInstructions = config.planModeInstructions.trim();
@@ -788,7 +791,7 @@ export class SessionHost {
   }
 
   async setEffort(effort: Effort | null): Promise<void> {
-    await (await this.query)?.applyFlagSettings({ effortLevel: effort });
+    await (await this.query)?.applyFlagSettings({ effortLevel: effort && claudeEffort(effort) });
     this.update({ effort });
   }
 

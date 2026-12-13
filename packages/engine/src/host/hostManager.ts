@@ -47,7 +47,7 @@ import { describeSuggestions, RECHECK_MESSAGE, recheckAfterModeChange } from './
 import { readCapabilities } from './capabilities.ts';
 import { declineElicitation, elicitationCard, elicitationReply, elicitationText, type ElicitationReply } from './elicitation.ts';
 import type { ModsEvents, ModsSurface } from './modsSurface.ts';
-import { buildOptions, SessionHost, systemPromptFor, toModelOption, usableFallback, type HostConfig, type StartQuery, type TurnOutcome } from './sessionHost.ts';
+import { buildOptions, claudeEffort, SessionHost, systemPromptFor, toModelOption, usableFallback, type HostConfig, type StartQuery, type TurnOutcome } from './sessionHost.ts';
 import { ASK_MAX_TURNS, ASK_TIMEOUT_MS, isReadOnlyTool, NO_TOOLS_REASON, readUsage, READ_ONLY_REASON, sumByModel, type AskResult, type AskText, type AskUsage } from './sideQuestions.ts';
 import { createMemorySessionSettings, type SessionSettingsStore } from './sessionSettings.ts';
 import { summarise, type StoredUpNext } from './upNextStore.ts';
@@ -1039,7 +1039,7 @@ export class HostManager {
         // The hook already allowed or denied; this only answers what it let through that would otherwise prompt.
         canUseTool: async (name, toolInput) => (isReadOnlyTool(name, toolInput) ? { behavior: 'allow', updatedInput: toolInput } : { behavior: 'deny', message: READ_ONLY_REASON }),
         ...(model ? { model } : {}),
-        ...(effort ? { effort } : {}),
+        ...(effort ? { effort: claudeEffort(effort) } : {}),
         // So the question is answered while the main model is overloaded.
         ...(fallback ? { fallbackModel: fallback } : {}),
         stderr: (data) => this.deps.log('debug', `[claude ask] ${data.trimEnd()}`),

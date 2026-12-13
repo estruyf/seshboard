@@ -1,8 +1,10 @@
 import type { Effort, PermissionMode } from '@seshboard/protocol/client';
 
-export const EFFORTS: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+/** The levels Claude Code has; `minimal` is Codex's, shown only where a model lists it. */
+export const EFFORTS: Array<Exclude<Effort, 'minimal'>> = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 export const EFFORT_LABEL: Record<Effort, string> = {
+  minimal: 'Minimal',
   low: 'Low',
   medium: 'Medium',
   high: 'High',
