@@ -36,13 +36,14 @@ export function agyMcpServers(geminiDir: string): McpServerInfo[] {
 
 /**
  * Whether a call is to one of the MCP servers Seshboard gave the session. Since agy 1.5.26 their tools load lazily
- * through `call_mcp_tool` (checked live with 1.5.30: Seshboard's servers never show up eagerly, as `mcp_<server>_<tool>`,
- * and a prefix of that would match a user's `seshboard_admin` server too), which names the server and the tool: only an
- * exact `ServerName` of one of `servers` counts, read from keys no other key can shadow (`agyMcpCall`'s `exact`).
+ * through `call_mcp_tool` (checked live with 1.5.30: never eagerly, as `mcp_<server>_<tool>`), which names the server
+ * and the tool. `aliases` are the names this session's servers were given (`aliased` in `agyDriver.ts`: a name nothing else has,
+ * so no plugin's or config's server can be one of them): only an exact `ServerName` of one of them counts, read from an
+ * input with no other key than Antigravity's own (`agyMcpCall`'s `exact`).
  */
-export function isOwnServerTool(call: AcpToolCall, servers: readonly string[]): boolean {
+export function isOwnServerTool(call: AcpToolCall, aliases: ReadonlySet<string>): boolean {
   const mcp = agyMcpCall(call);
-  return !!mcp && mcp.exact && servers.includes(mcp.server);
+  return !!mcp && mcp.exact && aliases.has(mcp.alias);
 }
 
 /** Turning a server on or off, or connecting it again, is Antigravity's own: `agy mcp` writes its config. */

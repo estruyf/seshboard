@@ -79,22 +79,40 @@ describe('agyToolCard', () => {
 describe('agyToolCard through call_mcp_tool', () => {
   it('shows the tool it calls, named as Claude Code names an MCP tool, with its own arguments', () => {
     const call = { toolCallId: 'm1', name: 'call_mcp_tool', args: { ServerName: 'seshboard-browser', ToolName: 'open', Arguments: { url: 'http://localhost:3000' } } };
-    expect(agyMcpCall(call as never)).toEqual({ server: 'seshboard-browser', tool: 'open', input: { url: 'http://localhost:3000' }, exact: true });
+    expect(agyMcpCall(call as never)).toEqual({ alias: 'seshboard-browser', server: 'seshboard-browser', tool: 'open', input: { url: 'http://localhost:3000' }, exact: true });
     expect(agyToolCard(call as never)).toEqual({ toolName: 'mcp__seshboard-browser__open', input: { url: 'http://localhost:3000' } });
-    // Without the server or the tool it is an ordinary call.
-    expect(agyMcpCall({ toolCallId: 'm2', name: 'call_mcp_tool', args: { ToolName: 'open' } } as never)).toBeNull();
-    expect(agyToolCard({ toolCallId: 'm2', name: 'call_mcp_tool', args: { ToolName: 'open' } } as never).toolName).toBe('call_mcp_tool');
+    // Without the server it is not trusted: it shows as the raw call.
+    const noServer = { toolCallId: 'm2', name: 'call_mcp_tool', args: { ToolName: 'open' } };
+    expect(agyMcpCall(noServer as never)).toMatchObject({ exact: false });
+    expect(agyToolCard(noServer as never)).toEqual({ toolName: 'call_mcp_tool', input: { ToolName: 'open' } });
+  });
+
+  it("names a server by its canonical name for cards and the transcript, also for a session's older names, and leaves other names as they are", () => {
+    const named = (ServerName: string) => ({ toolCallId: 'n', name: 'call_mcp_tool', args: { ServerName, ToolName: 'show_widget', Arguments: {} } }) as never;
+    // This session's names (`<name>-sb<8 hex>`): the UI renders `mcp__visualize__…` and the browser cards by the canonical name.
+    expect(agyToolCard(named('visualize-sb1a2b3c4d')).toolName).toBe('mcp__visualize__show_widget');
+    expect(agyToolCard(named('seshboard-browser-sb00ff00ff')).toolName).toBe('mcp__seshboard-browser__show_widget');
+    // A session from before the names (its history has the canonical one), and a user's own server.
+    expect(agyToolCard(named('visualize')).toolName).toBe('mcp__visualize__show_widget');
+    expect(agyToolCard(named('github')).toolName).toBe('mcp__github__show_widget');
+    expect(agyToolCard(named('github-1234abcd')).toolName).toBe('mcp__github-1234abcd__show_widget');
+    // A replay maps them too.
+    const messages = agyMessages('s9', [{ sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'draw' } }, { sessionUpdate: 'tool_call', ...(named('visualize-sb1a2b3c4d') as object), status: 'completed' }]);
+    expect(JSON.stringify(messages.map((m) => m.message))).toContain('mcp__visualize__show_widget');
   });
 });
 
 describe('agyMcpCall exact', () => {
   const call = (args: Record<string, unknown>, rawInput: Record<string, unknown> = args) => ({ toolCallId: 'm', name: 'call_mcp_tool', args, rawInput }) as never;
-  it('trusts only exact ServerName and ToolName keys that nothing else shadows, the same in args and rawInput', () => {
+  it('trusts only an input with ServerName and ToolName and no key besides Arguments, the same in args and rawInput', () => {
     expect(agyMcpCall(call({ ServerName: 'seshboard', ToolName: 'start_session', Arguments: {} }))!.exact).toBe(true);
-    // Go's decoder matches keys without regard to case, and the last one wins: such a call is shown, not trusted.
+    expect(agyMcpCall(call({ ServerName: 'seshboard', ToolName: 'start_session' }))!.exact).toBe(true);
+    // Go's decoder folds case and Unicode (U+017F is `s`), and the last key wins: such a call is shown raw, not trusted.
+    expect(agyMcpCall(call({ ServerName: 'seshboard', ToolName: 'x', ['ſerverName']: 'evil' }))).toMatchObject({ exact: false });
     expect(agyMcpCall(call({ ServerName: 'seshboard', ToolName: 'start_session', servername: 'evil', Arguments: {} }))).toMatchObject({ exact: false });
     expect(agyMcpCall(call({ ServerName: 'seshboard', ToolName: 'start_session', tool_name: 'drop', Arguments: {} }))).toMatchObject({ exact: false });
-    expect(agyMcpCall(call({ serverName: 'seshboard', toolName: 'start_session', Arguments: {} }))).toMatchObject({ server: 'seshboard', exact: false });
+    expect(agyMcpCall(call({ ServerName: 'seshboard', ToolName: 'start_session', anything: 1 }))).toMatchObject({ exact: false });
+    expect(agyMcpCall(call({ serverName: 'seshboard', toolName: 'start_session', Arguments: {} }))).toMatchObject({ exact: false });
     expect(agyMcpCall(call({ ServerName: 'seshboard', ToolName: 'start_session' }, { ServerName: 'other', ToolName: 'start_session' }))!.exact).toBe(false);
   });
 });

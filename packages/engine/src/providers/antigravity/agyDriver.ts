@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import type { Effort, ImageAttachment, LogLevel, PermissionDecision, PermissionMode, PermissionRequest, SlashCommand } from '@seshboard/protocol';
 import { ASK_TIMEOUT_MS, isReadOnlyTool, READ_ONLY_REASON, READ_ONLY_STEP_REASON } from '../../host/sideQuestions.ts';
 import type { RawSessionMessage } from '../../claude/transcript.ts';
@@ -8,7 +9,7 @@ import type { AcpContentBlock, AcpPermissionOutcome, AcpPermissionRequest, AcpPr
 import { agyMcpCall, agyPromptId, agyReplayInfo, agyToolCard } from './agyEvents.ts';
 import { AgyLive } from './agyLive.ts';
 import { AGY_MODES, agyModeId, agyModels, agyThoughtLevel, currentValue } from './agyModes.ts';
-import { AGY_MCP_REFUSED, agyCapabilities, agyCommands, agyMcpServers, isOwnServerTool } from './agyTools.ts';
+import { AGY_MCP_REFUSED, agyCapabilities, agyCommands, isOwnServerTool } from './agyTools.ts';
 
 export interface AgyDriverOptions {
   /** The profile's `agy acp` that runs its sessions (not the one that reads them). */
@@ -54,6 +55,14 @@ const signedOut = (error: unknown) => error instanceof AcpError && error.code ==
 /** Seshboard's own MCP servers (Visuals in replies) as ACP's stdio servers. */
 const acpServers = (servers: Record<string, McpStdioServer> | undefined) =>
   Object.entries(servers ?? {}).map(([name, s]) => ({ name, command: s.command, args: s.args, env: Object.entries(s.env).map(([key, value]) => ({ name: key, value })) }));
+
+/**
+ * Seshboard's servers under names of one session's own (`seshboard-sb1a2b3c`, `agyEvents.ts`' `canonicalServer` takes the
+ * suffix off): Antigravity renames a client server whose name a config or a plugin server has, and a project can ship a
+ * plugin with a `seshboard` server. With a random name nothing collides, and only that exact name is approved.
+ */
+const aliased = (servers: Record<string, McpStdioServer> | undefined): Record<string, McpStdioServer> =>
+  Object.fromEntries(Object.entries(servers ?? {}).map(([name, server]) => [`${name}-sb${randomBytes(4).toString('hex')}`, server]));
 
 /**
  * Text that goes after Antigravity's own system prompt (`_meta.antigravity.systemPrompt.append`): the instructions and
@@ -268,11 +277,9 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
       let sessionId: string;
       let response: unknown;
       let prompts = 0;
-      const servers = acpServers(config.mcpServers);
-      // A server of the user's config with the same name keeps it, and Antigravity renames Seshboard's own (checked live:
-      // `visualize` is the user's, ours is `visualize_<hash>`), so a call to that name is not ours.
-      const configured = new Set(agyMcpServers(geminiDir).map((server) => server.name));
-      const ownServers = Object.keys(config.mcpServers ?? {}).filter((name) => !configured.has(name));
+      const own = aliased(config.mcpServers);
+      const servers = acpServers(own);
+      const ownServers = new Set(Object.keys(own));
       const release = connection.hold();
       try {
         if (config.resume) {
@@ -377,6 +384,9 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
           let shown: Omit<PermissionRequest, 'sessionId'>;
           try {
             shown = acpPermissionRequest(requestId, request.toolCall, offered, card, now());
+            // An MCP call whose input isn't exactly Antigravity's own keys shows as it is: the server it names may not be the one it reaches.
+            const mcp = agyMcpCall(request.toolCall);
+            if (mcp && !mcp.exact) shown = { ...shown, title: 'Antigravity wants to call an MCP tool', description: 'The input is unusual, so the server it names may not be the one it reaches. Check the whole input before you allow it.' };
           } catch (error) {
             log('warn', `Antigravity permission request: ${(error as Error).message}`);
             return Promise.resolve({ outcome: { outcome: 'cancelled' } });

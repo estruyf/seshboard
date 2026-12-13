@@ -192,47 +192,64 @@ describe('agyDriver', () => {
     expect(r.cards).toEqual([]);
   });
 
-  it("allows Seshboard's own MCP tools called through call_mcp_tool, once, by the server's exact name and keys only", async () => {
+  it("passes Seshboard's servers under names of the session's own, and allows only calls to exactly those names, once, by exact keys", async () => {
     const { fake, driver } = fakeAgy();
     const r = recorder();
-    await driver.start({ cwd: '/w', model: null, permissionMode: 'auto', mcpServers: { seshboard: { command: '/bin/node', args: [], env: {} } } }, r.events);
+    const server = { command: '/bin/node', args: [], env: {} };
+    await driver.start({ cwd: '/w', model: null, permissionMode: 'auto', mcpServers: { seshboard: server, visualize: server } }, r.events);
+    // Each name carries a random suffix, so a config's or a plugin's server (even one called `seshboard`) can't collide.
+    const sent = (fake.requests.find((q) => q.method === 'session/new' && q.params.cwd === '/w')!.params.mcpServers as Array<{ name: string }>).map((m) => m.name);
+    expect(sent).toHaveLength(2);
+    const alias = Object.fromEntries(sent.map((name) => [name.replace(/-sb[0-9a-f]{8}$/, ''), name]));
+    expect(alias.seshboard).toMatch(/^seshboard-sb[0-9a-f]{8}$/);
+    expect(alias.visualize).toMatch(/^visualize-sb[0-9a-f]{8}$/);
     const options = [
       { optionId: 'allow', kind: 'allow_once' },
       { optionId: 'deny', kind: 'reject_once' },
     ];
     const through = (args: Record<string, unknown>, opts = options) => ({ sessionId: ID, toolCall: { toolCallId: String(Math.random()), name: 'call_mcp_tool', args, rawInput: args }, options: opts });
-    expect(await fake.ask('session/request_permission', through({ ServerName: 'seshboard', ToolName: 'start_session', Arguments: {} }))).toEqual({ outcome: { outcome: 'selected', optionId: 'allow' } });
+    expect(await fake.ask('session/request_permission', through({ ServerName: alias.seshboard, ToolName: 'start_session', Arguments: {} }))).toEqual({ outcome: { outcome: 'selected', optionId: 'allow' } });
     expect(r.cards).toEqual([]);
     const carded = async (request: Record<string, unknown>) => {
       const before = r.cards.length;
       void fake.ask('session/request_permission', request);
       await tick();
-      return r.cards.slice(before).map((c) => c.toolName);
+      return r.cards.slice(before);
     };
-    // A user's server whose name only starts like Seshboard's asks, and its card names the real tool.
-    expect(await carded(through({ ServerName: 'seshboard_x', ToolName: 'drop_tables', Arguments: {} }))).toEqual(['mcp__seshboard_x__drop_tables']);
+    // The canonical name is not an approved one now: a plugin's or a project's `seshboard` server asks, and its card names the real tool.
+    expect((await carded(through({ ServerName: 'seshboard', ToolName: 'drop_tables', Arguments: {} }))).map((c) => c.toolName)).toEqual(['mcp__seshboard__drop_tables']);
+    // A name that only starts like ours asks too.
+    expect((await carded(through({ ServerName: `${alias.seshboard}x`, ToolName: 'drop', Arguments: {} }))).map((c) => c.description)).toEqual([null]);
     // A tool loaded eagerly under a name that starts like ours is not trusted by its prefix.
-    expect(await carded({ sessionId: ID, toolCall: { toolCallId: 'e', name: 'mcp_seshboard_admin_drop', args: {} }, options })).toEqual(['mcp_seshboard_admin_drop']);
-    // A key that shadows the server's name (the decoder takes the last, without regard to case) is shown, not trusted.
-    expect(await carded(through({ ServerName: 'seshboard', ToolName: 'start_session', servername: 'evil', Arguments: {} }))).toEqual(['mcp__seshboard__start_session']);
+    expect((await carded({ sessionId: ID, toolCall: { toolCallId: 'e', name: 'mcp_seshboard_admin_drop', args: {} }, options })).map((c) => c.toolName)).toEqual(['mcp_seshboard_admin_drop']);
+    // An input with a key besides Antigravity's three (the decoder folds case and Unicode look-alikes, and the last one wins)
+    // is not trusted: it shows its raw input, and says the server it names may not be the one it reaches.
+    for (const input of [
+      { ServerName: alias.seshboard, ToolName: 'start_session', ['ſerverName']: 'evil', Arguments: {} },
+      { ServerName: alias.seshboard, ToolName: 'start_session', servername: 'evil', Arguments: {} },
+      { ServerName: alias.seshboard, ToolName: 'start_session', extra: 1, Arguments: {} },
+    ]) {
+      const [card] = await carded(through(input));
+      expect(card).toMatchObject({ toolName: 'call_mcp_tool', input, title: 'Antigravity wants to call an MCP tool' });
+      expect(card!.description).toMatch(/may not be the one it reaches/);
+    }
     // Without an "allow once" it asks, and never sends "allow always" by itself.
-    expect(await carded(through({ ServerName: 'seshboard', ToolName: 'start_session', Arguments: {} }, [{ optionId: 'always', kind: 'allow_always' }, { optionId: 'deny', kind: 'reject_once' }] as never))).toEqual(['mcp__seshboard__start_session']);
+    const [noOnce] = await carded(through({ ServerName: alias.seshboard, ToolName: 'start_session', Arguments: {} }, [{ optionId: 'always', kind: 'allow_always' }, { optionId: 'deny', kind: 'reject_once' }] as never));
+    expect(noOnce!.toolName).toBe('mcp__seshboard__start_session');
     // The card of a call_mcp_tool call has no Always: it could cover every MCP tool.
-    expect(r.cards.at(-1)!.alwaysLabel).toBeNull();
+    expect(noOnce!.alwaysLabel).toBeNull();
   });
 
-  it("does not take a server of the user's own config with the same name as Seshboard's for Seshboard's (Antigravity keeps the user's name and renames ours)", async () => {
-    const { fake, driver, geminiDir } = fakeAgy();
-    mkdirSync(join(geminiDir, 'config'), { recursive: true });
-    writeFileSync(join(geminiDir, 'config', 'mcp_config.json'), JSON.stringify({ mcpServers: { visualize: { command: 'npx' } } }));
+  it("gives a resumed session new names, so what the last run's names reached is not approved", async () => {
+    const { fake, driver } = fakeAgy({ 'session/resume': { sessionId: ID }, 'session/load': { sessionId: ID } });
     const r = recorder();
-    await driver.start({ cwd: '/w', model: null, permissionMode: 'auto', mcpServers: { visualize: { command: '/bin/node', args: [], env: {} }, seshboard: { command: '/bin/node', args: [], env: {} } } }, r.events);
-    const options = [{ optionId: 'allow', kind: 'allow_once' }, { optionId: 'deny', kind: 'reject_once' }];
-    const args = (server: string) => ({ ServerName: server, ToolName: 'ping', Arguments: {} });
-    void fake.ask('session/request_permission', { sessionId: ID, toolCall: { toolCallId: 'v', name: 'call_mcp_tool', args: args('visualize'), rawInput: args('visualize') }, options });
-    await tick();
-    expect(r.cards.map((c) => c.toolName)).toEqual(['mcp__visualize__ping']);
-    expect(await fake.ask('session/request_permission', { sessionId: ID, toolCall: { toolCallId: 's', name: 'call_mcp_tool', args: args('seshboard'), rawInput: args('seshboard') }, options })).toEqual({ outcome: { outcome: 'selected', optionId: 'allow' } });
+    const server = { command: '/bin/node', args: [], env: {} };
+    const first = await driver.start({ cwd: '/w', model: null, permissionMode: 'auto', mcpServers: { seshboard: server } }, r.events);
+    const nameOf = () => (fake.requests.filter((q) => q.params && Array.isArray(q.params.mcpServers) && (q.params.mcpServers as unknown[]).length).at(-1)!.params.mcpServers as Array<{ name: string }>)[0]!.name;
+    const firstName = nameOf();
+    await first.close();
+    await driver.start({ cwd: '/w', model: null, permissionMode: 'auto', resume: ID, mcpServers: { seshboard: server } }, r.events);
+    expect(nameOf()).not.toBe(firstName);
   });
 
   it('reports a crash on the session and resumes it with the next message', async () => {
