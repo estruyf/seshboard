@@ -9,7 +9,7 @@ import { codexInput } from './codexInput.ts';
 import { codexItemId } from './codexEvents.ts';
 import { codexCardId, CodexLive } from './codexLive.ts';
 import { CODEX_MODES, codexModeOf, codexModeSettings, modeOfSettings, sandboxPolicy } from './codexModes.ts';
-import { COMPACT_COMMAND, codexCapabilities, configuredMcp, isCompact, isCompactWithMore, MCP_RECONNECT_BUSY, MCP_RECONNECT_NOT_LOADED, MCP_TOGGLE_REFUSED, COMPACT_NO_INSTRUCTIONS, COMPACT_NOT_STEERED } from './codexTools.ts';
+import { COMPACT_COMMAND, codexCapabilities, configuredMcp, isCompact, isCompactWithMore, MCP_RECONNECT_BUSY, MCP_RECONNECT_NOT_LOADED, MCP_TOGGLE_REFUSED, COMPACT_NO_INSTRUCTIONS, COMPACT_NOT_STEERED, REVIEW_COMMAND, REVIEW_NO_IMAGES, REVIEW_NOT_STEERED, reviewTarget } from './codexTools.ts';
 import { codexAnswer, codexPermissionRequest, codexPlanCard } from './codexPermissions.ts';
 import { CodexUsage } from './codexUsage.ts';
 import type { CollaborationMode, HookMetadata, McpServerStatus, Methods, Model, ServerNotification, ServerRequest, SkillMetadata, ThreadItem, ThreadStartResponse, TurnStartParams, UserInput } from './protocol.ts';
@@ -494,8 +494,8 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
       return (await listModels()).filter((m) => !m.hidden).map(codexModelOption);
     },
 
-    // Codex's slash commands are its TUI's: only Compact goes through the app-server (`thread/compact/start`).
-    commands: async () => [COMPACT_COMMAND],
+    // Codex's slash commands are its TUI's: Compact (`thread/compact/start`) and Review (`review/start`) go through the app-server.
+    commands: async () => [COMPACT_COMMAND, REVIEW_COMMAND],
 
     capabilities: (cwd: string) => folderCapabilities(cwd),
 
@@ -847,7 +847,7 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
 
       const handle: DriverSession = {
         sessionId: threadId,
-        commands: async () => [COMPACT_COMMAND],
+        commands: async () => [COMPACT_COMMAND, REVIEW_COMMAND],
         async capabilities() {
           // Each list on its own: one Codex can't give leaves the others. A thread loaded here lists its own connections;
           // otherwise (it crashed) what the folder has, without starting anything.
@@ -899,6 +899,19 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
               throw error;
             }
             return `codex-compact-${randomUUID()}`;
+          }
+          // Review: a turn of its own, in the thread, on what the thread was last set to. It starts as any turn does.
+          const review = reviewTarget(text);
+          if (review) {
+            if (attachments.length) throw new Error(REVIEW_NO_IMAGES);
+            if (steer && session.busy()) throw new Error(REVIEW_NOT_STEERED);
+            starting = true;
+            try {
+              turnKnown((await server.request('review/start', { threadId, target: review, delivery: 'inline' })).turn.id);
+            } finally {
+              starting = false;
+            }
+            return `codex-review-${randomUUID()}`;
           }
           const input = codexInput(text, attachments, config.cwd);
           const clientId = randomUUID();

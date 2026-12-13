@@ -576,7 +576,7 @@ describe('codexDriver', () => {
     ]);
     expect(codexModelOption(model('plain', { supportedReasoningEfforts: [] }))).toEqual({ value: 'plain', displayName: 'PLAIN', description: 'About plain', supportsEffort: false });
     // Only Compact: Codex's other slash commands are its TUI's.
-    expect((await driver.commands()).map((c) => c.name)).toEqual(['compact']);
+    expect((await driver.commands()).map((c) => c.name)).toEqual(['compact', 'review']);
     expect(await driver.status()).toMatchObject({ signedIn: true, login: 'me@example.com' });
   });
 

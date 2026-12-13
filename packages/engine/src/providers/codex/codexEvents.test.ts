@@ -219,3 +219,19 @@ describe('diffEdits', () => {
     expect(diffEdits('@@ -1,3 +1,3 @@\r\n a\r\n\r\n-b\r\n+c\r\n')).toEqual([{ old_string: 'a\n\nb', new_string: 'a\n\nc' }]);
   });
 });
+
+describe('a review in the thread', () => {
+  const turn = (items: unknown[]) => ({ id: 'r1', items, itemsView: 'full', status: 'completed', error: null, startedAt: 1, completedAt: 2, durationMs: 1 }) as unknown as Turn;
+  const texts = (turns: Turn[]) => codexMessages(turns).flatMap((m) => normaliseMessage(m).blocks).filter((b) => b.type === 'text').map((b) => (b as { text: string }).text);
+
+  it("shows the review's findings once, though Codex gives them as the review's end and as its message", () => {
+    const findings = 'Review comment:\n\n- [P2] Replace the placeholder';
+    const items = [{ type: 'enteredReviewMode', id: 'a', review: 'current changes' }, { type: 'exitedReviewMode', id: 'b', review: findings }, { type: 'agentMessage', id: 'c', text: findings }, { type: 'agentMessage', id: 'd', text: 'Anything else?' }];
+    expect(texts([turn(items)])).toEqual(['Review started: current changes', 'Review finished', findings, 'Anything else?']);
+  });
+
+  it('keeps a message that is not the findings', () => {
+    const items = [{ type: 'exitedReviewMode', id: 'b', review: 'Found two things.' }, { type: 'agentMessage', id: 'c', text: 'Different words.' }];
+    expect(texts([turn(items)])).toEqual(['Review finished', 'Found two things.', 'Different words.']);
+  });
+});

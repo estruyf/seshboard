@@ -323,6 +323,9 @@ export interface TurnStartParams {
   collaborationMode?: CollaborationMode | null;
 }
 
+/** What `review/start` reviews (the stable shape of codex-cli 0.177's schema). */
+export type ReviewTarget = { type: 'uncommittedChanges' } | { type: 'baseBranch'; branch: string } | { type: 'commit'; sha: string; title?: string | null } | { type: 'custom'; instructions: string };
+
 export interface TurnStartResponse {
   turn: Turn;
 }
@@ -354,6 +357,8 @@ export interface DriveMethods {
   /** Stops listening to a thread's events (the session closed here); Codex unloads it when nobody listens. */
   'thread/unsubscribe': { params: { threadId: string }; result: unknown };
   'turn/start': { params: TurnStartParams; result: TurnStartResponse };
+  /** A review of the changes, inline in the thread: a turn of its own (`enteredReviewMode` ... `exitedReviewMode`). */
+  'review/start': { params: { threadId: string; target: ReviewTarget; delivery?: 'inline' | null }; result: { turn: Turn; reviewThreadId: string } };
   'turn/steer': { params: TurnSteerParams; result: { turnId: string } };
   'turn/interrupt': { params: { threadId: string; turnId: string }; result: unknown };
   /** The MCP servers Codex would start, with the plugin each comes from. */
