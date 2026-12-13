@@ -9,6 +9,7 @@ import { useHosts } from '../../state/hostsStore.ts';
 import { useProfiles } from '../../state/profilesStore.ts';
 import { useSavedSettings, type SavedSettings } from '../../state/savedSettingsStore.ts';
 import { useUltrathink } from '../../state/ultrathinkStore.ts';
+import { toast } from '../../state/toastStore.ts';
 import { ComposerChipRow } from '../composer/ComposerChips.tsx';
 import { offersUltrathink } from '../composer/ultrathink.ts';
 
@@ -83,7 +84,7 @@ export function SessionControls({ host }: { host: SessionHostInfo }) {
         effort={supportsEffort ? { value: host.effort ?? '', onChange: (effort) => void client?.call('session.setEffort', { sessionId: host.sessionId, effort: effort || null }), ultrathink } : null}
         // Unlike effort, an unknown model gets no toggle: fast mode costs more, so only offer it when the model says it has it.
         fast={modelOption?.supportsFastMode ? { face: fastModeFace(host), onToggle: (on) => void client?.call('session.setFastMode', { sessionId: host.sessionId, on }) } : null}
-        mode={{ value: host.permissionMode, onChange: (mode) => void client?.call('session.setPermissionMode', { sessionId: host.sessionId, mode }) }}
+        mode={{ value: host.permissionMode, onChange: (mode) => void client?.call('session.setPermissionMode', { sessionId: host.sessionId, mode }).catch((error: Error) => toast(`Couldn't change the mode: ${error.message}`)) }}
       />
     </div>
   );

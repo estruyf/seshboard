@@ -2,6 +2,7 @@ import type { ModelOption, OptionalProvider, SessionHostInfo } from '@seshboard/
 import { menuChoices, PROVIDER_NAMES } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { useProvider } from '../../state/providersStore.ts';
+import { toast } from '../../state/toastStore.ts';
 import { ComposerChipRow } from '../composer/ComposerChips.tsx';
 
 /**
@@ -44,7 +45,7 @@ export function ProviderSessionControls({ provider, profileId, sessionId, host, 
             }
           : null
       }
-      mode={modes.length ? { value: host.permissionMode, onChange: (mode) => void client?.call('session.setPermissionMode', { sessionId, mode }), choices: modes } : null}
+      mode={modes.length ? { value: host.permissionMode, onChange: (mode) => void client?.call('session.setPermissionMode', { sessionId, mode }).catch((error: Error) => toast(`Couldn't change the mode: ${error.message}`)), choices: modes } : null}
     />
   );
 }

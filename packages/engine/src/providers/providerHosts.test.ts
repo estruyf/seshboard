@@ -478,6 +478,21 @@ describe('ProviderHosts session actions', () => {
   });
 });
 
+describe('a new session whose driver corrects the mode while it starts', () => {
+  it('saves the corrected mode under the new id, and nothing under an empty one', async () => {
+    const { hosts, driver, settings } = setup();
+    const start = driver.start;
+    driver.start = async (config, e) => {
+      const session = await start(config, e);
+      e.mode?.('default');
+      return session;
+    };
+    await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null, permissionMode: 'plan' });
+    expect(settings.get(ID)?.permissionMode).toBe('default');
+    expect(settings.has('')).toBe(false);
+  });
+});
+
 describe('ProviderHosts Up next', () => {
   it('puts a steer in Up next while the turn takes no message (a compaction)', async () => {
     const { hosts, calls, last, turn, canSteer } = setup();

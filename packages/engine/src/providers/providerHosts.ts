@@ -208,7 +208,7 @@ export class ProviderHosts {
     host.session = session;
     host.info = { ...host.info, sessionId: session.sessionId };
     this.hosts.set(session.sessionId, host);
-    this.deps.settings?.set(session.sessionId, { model: params.model, effort, permissionMode });
+    this.deps.settings?.set(session.sessionId, { model: params.model, effort, permissionMode: host.info.permissionMode });
     this.deps.onCreated(session.sessionId, params.cwd);
     this.deps.onInfo(host.info);
     // Once the session is known: a card for it never comes before it.
@@ -959,7 +959,8 @@ export class ProviderHosts {
       },
       mode: (mode: PermissionMode) => {
         if (host.info.permissionMode === mode) return;
-        this.deps.settings?.set(id(), { permissionMode: mode });
+        // A new session has no id yet while its driver starts: `create` saves the mode it ends up with.
+        if (id()) this.deps.settings?.set(id(), { permissionMode: mode });
         this.update(host, { permissionMode: mode });
       },
       tasks: (tasks: BackgroundTask[]) => {
