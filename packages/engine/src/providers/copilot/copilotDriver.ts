@@ -683,6 +683,8 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
             events.mode?.(next);
           }
         }
+        // A skill or MCP prompt installed meanwhile may send only the last two: the next `commands()` asks Copilot again.
+        if (event.type === 'commands.changed' || event.type === 'session.skills_loaded' || event.type === 'mcp.prompts.list_changed') commands = undefined;
         // Copilot only says that its tasks changed; a turn's end settles the ones it waited for.
         if (event.type === 'session.background_tasks_changed' || event.type === 'session.idle') refreshTasks();
       });
@@ -699,7 +701,7 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
         }
         asks.clear();
       };
-      /** The session's commands, read once (they change only with plugins and skills). */
+      /** The session's commands, read again after Copilot says they or its skills or MCP prompts changed. */
       let commands: Promise<CopilotCommand[]> | undefined;
       const sessionCommands = () => (commands ??= session.rpc.commands.list({}).then((r) => r.commands, () => []));
       /** A line in the conversation that isn't Copilot's reply: what you typed, or what a command answered. */

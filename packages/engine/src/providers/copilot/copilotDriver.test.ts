@@ -45,7 +45,7 @@ function fakeSdk(auth: { isAuthenticated: boolean; statusMessage?: string; login
         },
       },
       commands: {
-        list: async () => ({ commands: [{ name: 'compact', description: 'Compact the conversation' }, { name: 'review', description: 'Review', input: { hint: '[path]' } }, { name: 'model', description: 'Pick a model' }] }),
+        list: async () => (calls.push('commands:list'), { commands: [{ name: 'compact', description: 'Compact the conversation' }, { name: 'review', description: 'Review', input: { hint: '[path]' } }, { name: 'model', description: 'Pick a model' }, ...extraCommands] }),
         invoke: async ({ name, input }) => (calls.push(`invoke:${name}:${input ?? ''}`), name === 'review' ? { kind: 'agent-prompt', prompt: `Review ${input}`, displayPrompt: 'Review' } : { kind: 'completed', message: 'Compacted.' }),
       },
       mcp: {
@@ -79,6 +79,8 @@ function fakeSdk(auth: { isAuthenticated: boolean; statusMessage?: string; login
     outcome: { outcome: 'success', restoredFiles: ['/work/demo/a.ts'] },
   };
   const tasks: { list: CopilotTask[] } = { list: [] };
+  /** Commands the runtime has beyond its built-in ones: a skill or plugin installed during the session. */
+  const extraCommands: Array<{ name: string; description: string }> = [];
   const pages: Array<{ events: CopilotEvent[]; cursor: string; hasMore: boolean; cursorStatus: string }> = [];
   const reads: Array<string | undefined> = [];
   /** Auto's routing preferences the runtime lists (none: a runtime without them). */
@@ -103,7 +105,7 @@ function fakeSdk(auth: { isAuthenticated: boolean; statusMessage?: string; login
   const created: Array<{ cliPath: string }> = [];
   const createClient: CreateCopilotClient = async (o) => (created.push(o), client);
   const noListTools = () => (session.rpc.mcp.listTools = async () => Promise.reject(new Error('Unhandled method session.mcp.listTools')));
-  return { calls, created, createClient, emit: (event: CopilotEvent) => handler?.(event), options: () => options!, rewind, tasks, pages, reads, auto, permission, failing, noListTools };
+  return { calls, created, createClient, emit: (event: CopilotEvent) => handler?.(event), options: () => options!, rewind, tasks, extraCommands, pages, reads, auto, permission, failing, noListTools };
 }
 
 function recorder() {
@@ -786,6 +788,23 @@ describe('Copilot session actions', () => {
 });
 
 describe('Copilot slash commands', () => {
+  it('reads its commands once, and again after Copilot says they, its skills or its MCP prompts changed', async () => {
+    const sdk = fakeSdk();
+    const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
+    const session = await driver.start({ cwd: '/w', model: null, permissionMode: 'default' }, recorder().events);
+    const names = async () => (await session.commands()).map((c) => c.name);
+    const lists = () => sdk.calls.filter((c) => c === 'commands:list').length;
+    expect(await names()).toEqual(['compact', 'review']);
+    await names();
+    expect(lists()).toBe(1);
+    for (const [i, type] of ['commands.changed', 'session.skills_loaded', 'mcp.prompts.list_changed'].entries()) {
+      sdk.extraCommands.push({ name: `new${i}`, description: '' });
+      sdk.emit({ type, data: {} } as never);
+      expect(await names()).toContain(`new${i}`);
+      expect(lists()).toBe(i + 2);
+    }
+  });
+
   it('lists its commands without the ones Seshboard has, and runs a message that starts with one', async () => {
     const sdk = fakeSdk();
     const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
