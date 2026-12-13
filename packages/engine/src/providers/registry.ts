@@ -131,10 +131,11 @@ export function providerCatalog({ env, home }: Pick<ProviderOptions, 'env' | 'ho
       canStart: true,
       modes: AGY_MODES,
       installCommand: agyInstall(),
-      // Its folder to the Trash for delete; the thinking level as effort; Ask in a session of its own that reads the
-      // conversation; the queue, schedules and triggers start it like New session does, in a worktree or on a branch
-      // Seshboard makes. `agy acp` has no rename or rewind, and Seshboard doesn't use its fork yet.
-      supports: ['delete', 'effort', 'ask', 'worktree', 'branch', 'later', 'schedule', 'trigger'],
+      // Its folder to the Trash for delete; the thinking level as effort; Fork (also Edit and resend) through
+      // `session/fork` after a turn (agy 1.5.28 and later); Ask in a throwaway fork; the queue, schedules and
+      // triggers start it like New session does, in a worktree or on a branch Seshboard makes. `agy acp` has no rename
+      // or rewind.
+      supports: ['fork', 'delete', 'effort', 'ask', 'worktree', 'branch', 'later', 'schedule', 'trigger'],
     },
     {
       id: 'vibe',

@@ -9,6 +9,7 @@ import { agyFiles, agyLogFile, agyPromptTimes, agyTrashPaths } from './agyFiles.
 import { agyModeId, agyThoughtLevel } from './agyModes.ts';
 import { agySessionSource } from './agySource.ts';
 import { AGY_DEMO_CONFIG } from './agyDemo.ts';
+import { agyTurnOf, agyTurnSteps } from './agyEvents.ts';
 
 const A = '7a1c0e52-4b3d-4e8f-9a10-00000000000a';
 const B = '7a1c0e52-4b3d-4e8f-9a10-00000000000b';
@@ -119,3 +120,59 @@ describe('agySessionSource', () => {
     expect(logs).toEqual(['Antigravity: listing sessions failed: gone']);
   });
 });
+
+describe('Antigravity fork', () => {
+  const INIT = (version: string) => ({ agentInfo: { version }, agentCapabilities: { sessionCapabilities: { fork: {} } } });
+  const replayed = [
+    { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'One' } },
+    { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'hm' }, messageId: 'step-2' },
+    { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'First' }, messageId: 'step-3' },
+    { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'Two' } },
+    { sessionUpdate: 'tool_call', toolCallId: 'c', name: 'run_command', args: {} },
+    { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'Three' } },
+    { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Third' }, messageId: 'step-9' },
+  ];
+
+  it('names the turn of a message, and the step each turn forks at', () => {
+    expect([agyTurnOf(A, `${A}~u2`), agyTurnOf(A, `${A}~u2~3`), agyTurnOf(A, `${B}~u2`), agyTurnOf(A, `${A}~u2~x`), agyTurnOf(A, 'note')]).toEqual([2, 2, null, null, null]);
+    // The last reply of a turn, and none for a turn of a tool call only.
+    expect([...agyTurnSteps(replayed)]).toEqual([[1, 'step-3'], [3, 'step-9']]);
+  });
+
+  function forking(version = '1.5.30') {
+    const fake = fakeAcpConnection(
+      {
+        'session/list': { sessions: [{ sessionId: A, cwd: '/w/shop', title: 'Fix', updatedAt: '2026-11-19T16:31:00Z' }] },
+        'session/load': () => {
+          for (const update of replayed) fake.update(A, update);
+          return { sessionId: A };
+        },
+        'session/fork': { sessionId: B },
+        'session/close': {},
+      },
+      INIT(version),
+    );
+    return { fake, source: agySessionSource(fake.connection, { geminiDir: geminiDir() }) };
+  }
+
+  it('forks after the turn of a message, for Edit and resend the turn before the prompt, and lists the fork', async () => {
+    const { fake, source } = forking();
+    expect(await source.fork!(A, `${A}~u1~2`)).toBe(B);
+    expect(fake.requests.find((r) => r.method === 'session/fork')!.params).toEqual({ sessionId: A, cwd: '/w/shop', mcpServers: [], _meta: { jetbrains: { air: { fork: { messageId: 'step-3' } } } } });
+    expect(fake.requests.at(-1)).toMatchObject({ method: 'session/close', params: { sessionId: B } });
+    // Edit and resend of the third prompt would keep the second turn, which has no reply to fork at.
+    await expect(source.fork!(A, `${A}~u2`, { editing: `${A}~u3` })).rejects.toThrow(/after a turn that has a reply/);
+    // Nothing before the first prompt.
+    await expect(source.fork!(A, `${A}~u1`, { editing: `${A}~u1` })).rejects.toThrow(/nothing before the first message/);
+    await expect(source.fork!(A, 'a-note')).rejects.toThrow(/own messages/);
+    // The list is asked again, so the fork shows although it has no step log yet.
+    const lists = fake.requests.filter((r) => r.method === 'session/list').length;
+    await source.list();
+    expect(fake.requests.filter((r) => r.method === 'session/list').length).toBeGreaterThan(lists);
+  });
+
+  it('asks for a newer agy when it cannot fork at a turn', async () => {
+    await expect(forking('1.5.25').source.fork!(A, `${A}~u1`)).rejects.toThrow(/1\.5\.28/);
+  });
+});
+

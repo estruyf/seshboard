@@ -8,7 +8,8 @@ import type { AcpContentBlock, AcpToolCall } from '../acp/acpTypes.ts';
  * text, then one per file link it had (images are left out), each reply and each thought as one chunk, and each tool
  * call complete, with its output. Text has no ids, so Seshboard names each message by its place: the prompt's number
  * and the part's in its turn. Seshboard doesn't rewind an Antigravity session (its CLI has `/rewind`, `agy acp` has no
- * method for it), so a message keeps its id from one read to the next unless the CLI rewound it. Every update is read loosely: a field of another shape leaves the message with less, never an error.
+ * method for it), so a message keeps its id from one read to the next unless the CLI rewound it. Fork goes by the turn
+ * a message is in (`agyTurnOf`, `agyTurnSteps`). Every update is read loosely: a field of another shape leaves the message with less, never an error.
  */
 
 type Loose = Record<string, unknown>;
@@ -24,6 +25,39 @@ export const AGY_ID_JOIN = '~';
 
 /** The id of a session's `n`th prompt (from 1), as the transcript gives it: the driver names a message it sends the same way. */
 export const agyPromptId = (sessionId: string, n: number) => `${sessionId}${AGY_ID_JOIN}u${n}`;
+
+/** The prompt number in a message's id (`<session>~u2~1`, `<session>~u2`): the turn the message is in; null for any other id. */
+export function agyTurnOf(sessionId: string, messageId: string): number | null {
+  const prefix = `${sessionId}${AGY_ID_JOIN}u`;
+  if (!messageId.startsWith(prefix)) return null;
+  const match = /^(\d+)(?:~\d+)?$/.exec(messageId.slice(prefix.length));
+  return match ? Number(match[1]) : null;
+}
+
+/**
+ * The step each turn of a replay can be forked at (`session/fork`'s `messageId`): the last `messageId` one of the
+ * turn's reply or thought chunks has, by the prompt's number as `agyMessages` counts it. A turn that has no such chunk
+ * (a prompt stopped at once, a turn of tool calls only) has none: Antigravity can't fork there.
+ */
+export function agyTurnSteps(updates: readonly unknown[]): Map<number, string> {
+  const steps = new Map<number, string>();
+  let turn = 0;
+  let inPrompt = false;
+  for (const raw of updates) {
+    const update = obj(raw);
+    const kind = str(update.sessionUpdate);
+    if (kind === 'user_message_chunk') {
+      // The same rule as `agyMessages`: a text starts a prompt, a link or an image belongs to the one before it.
+      if (obj(update.content).type === 'text' || !inPrompt) turn++;
+      inPrompt = true;
+    } else if (kind === 'agent_message_chunk' || kind === 'agent_thought_chunk') {
+      inPrompt = false;
+      const id = str(update.messageId);
+      if (id && turn > 0) steps.set(turn, id);
+    } else if (kind === 'tool_call') inPrompt = false;
+  }
+  return steps;
+}
 
 /** What Antigravity's shell tool puts before a command's output (`run_command`'s `output`). */
 const COMMAND_HEADER = /^(?:Created At: [^\n]*\n)?(?:Completed At: [^\n]*\n)?(?:Command exited with code -?\d+\.\n)?\n?(?:Command output:\n)?/;
