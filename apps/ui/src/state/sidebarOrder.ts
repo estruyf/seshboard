@@ -12,7 +12,7 @@ export interface WaitingRequest {
   input: unknown;
   createdAt: number;
   /** An MCP server's card: worded by its kind, never by the server's text. */
-  elicitation?: { mode: 'form' | 'url' } | null;
+  elicitation?: { mode: 'form' | 'url'; source?: 'mcp' | 'command' | undefined; fields?: readonly unknown[] } | null;
 }
 
 /**

@@ -689,7 +689,7 @@ function ElicitationPermission({ request, card, titleId, cardRef }: CardProps & 
   useCardShortcuts(cardRef, card.mode === 'form' && !card.refused ? 'question' : 'tool', 0, busy, { allow: accept, deny: decline });
   return (
     <div className={CARD_GRID} data-elicitation-card={card.mode}>
-      <Header request={request} icon={<Plug size={15} />} title={request.title ?? `${card.server} has a question`} titleId={titleId} createdAt={request.createdAt} sub={request.description} />
+      <Header request={request} icon={card.source === 'command' ? <SquareTerminal size={15} /> : <Plug size={15} />} title={request.title ?? `${card.server} has a question`} titleId={titleId} createdAt={request.createdAt} sub={request.description} />
       <ElicitationBody
         card={card}
         values={values}

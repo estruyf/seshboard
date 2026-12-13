@@ -175,7 +175,9 @@ export const ELICITATION_TOOL = "McpElicitation";
  * What an MCP server's card asks, in a few words for a notification, the phone, the list and the catch-up. Never the
  * server's own text: it is untrusted, and could pass for Seshboard's.
  */
-export function elicitationWords(card: Pick<ElicitationCard, "mode"> | null | undefined): string {
+export function elicitationWords(card: Pick<ElicitationCard, "mode" | "source"> & { fields?: readonly unknown[] } | null | undefined): string {
+  // A command's prompt is never in the words either: a confirm has no field, an answer has one.
+  if (card?.source === "command") return card.fields?.length ? "A command asks for an answer" : "A command asks you to confirm";
   return card?.mode === "url" ? "An MCP server asks you to open a page" : "An MCP server has a question";
 }
 

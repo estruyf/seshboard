@@ -260,5 +260,9 @@ describe('askWords', () => {
     expect(askWords({ toolName: 'McpElicitation', elicitation: card })).toBe('An MCP server has a question');
     expect(askWords({ toolName: 'McpElicitation', elicitation: { ...card, mode: 'url' } })).toBe('An MCP server asks you to open a page');
     expect(askWords({ toolName: 'AskUserQuestion' }, 'Codex')).toBe('Codex has a question');
+    // A command's prompt (git, ssh) by its kind too: its own words stay out of the notification.
+    const command = { ...card, server: 'git', message: "Username for 'https://github.com': ", source: 'command' as const };
+    expect(askWords({ toolName: 'McpElicitation', elicitation: command })).toBe('A command asks you to confirm');
+    expect(askWords({ toolName: 'McpElicitation', elicitation: { ...command, fields: [{ key: 'answer', label: 'Answer', description: null, kind: 'text' as const, required: true, default: null }] } })).toBe('A command asks for an answer');
   });
 });

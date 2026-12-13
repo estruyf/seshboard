@@ -354,6 +354,8 @@ export const ElicitationCard = z.object({
   url: z.string().max(4096).nullable(),
   host: z.string().max(300).nullable(),
   refused: z.string().max(300).nullable(),
+  /** Who asks: an MCP server (the default), or a command the agent runs (a Copilot shell prompt: `server` is the program). */
+  source: z.enum(['mcp', 'command']).optional(),
 });
 export type ElicitationCard = z.infer<typeof ElicitationCard>;
 

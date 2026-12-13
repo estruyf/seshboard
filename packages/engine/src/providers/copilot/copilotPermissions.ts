@@ -164,6 +164,7 @@ const shellCard = (ask: CopilotShellAsk): ElicitationCard => ({
   url: null,
   host: null,
   refused: null,
+  source: 'command',
 });
 
 /** The card for a confirm or a text a shell command asks for. */
