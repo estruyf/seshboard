@@ -289,6 +289,11 @@ export class Orchestrator {
     this.deps.changed();
   }
 
+  /** A session went on under another id (/clear): its links follow it, and the windows show them. */
+  sessionIdChanged(from: string, to: string): void {
+    if (this.deps.links.moveSession(from, to)) this.deps.changed();
+  }
+
   unlink(id: number): void {
     const link = this.deps.links.all().find((l) => l.id === id);
     if (!link || !this.deps.links.remove(id)) return;

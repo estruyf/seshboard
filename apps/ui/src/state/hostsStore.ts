@@ -29,6 +29,8 @@ interface HostsState {
 
   reset(hosts: SessionHostInfo[], permissions: PermissionRequest[]): void;
   upsertHost(info: SessionHostInfo): void;
+  /** A session went on under another id (/clear): the old id is no running session any more. */
+  removeHost(sessionId: string): void;
   addPermission(request: PermissionRequest): void;
   removePermission(requestId: string): void;
   setModels(models: ModelOption[]): void;
@@ -56,6 +58,13 @@ export const useHosts = create<HostsState>()((set) => ({
       permissions: new Map(permissions.map((p) => [p.requestId, p])),
     }),
   upsertHost: (info) => set((state) => ({ hosts: new Map(state.hosts).set(info.sessionId, info) })),
+  removeHost: (sessionId) =>
+    set((state) => {
+      if (!state.hosts.has(sessionId)) return state;
+      const hosts = new Map(state.hosts);
+      hosts.delete(sessionId);
+      return { hosts };
+    }),
   addPermission: (request) => set((state) => ({ permissions: new Map(state.permissions).set(request.requestId, request) })),
   removePermission: (requestId) =>
     set((state) => {

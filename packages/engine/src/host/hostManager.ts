@@ -103,6 +103,8 @@ export interface HostManagerDeps {
   onCreated: (sessionId: string) => void;
   /** You sent a message to an existing session from this app (it now counts as a Seshboard session). */
   onContinued?: (sessionId: string) => void;
+  /** A session went on under another id (/clear starts a new transcript): what was kept for `from` moves to `to`. */
+  onIdChanged?: (from: string, to: string) => void;
   log: (level: LogLevel, message: string) => void;
   /** Close processes idle for longer than this (default 30 min). The transcript stays; sending resumes. */
   idleTimeoutMs?: number;
@@ -1574,12 +1576,34 @@ export class HostManager {
     return host;
   }
 
+  /**
+   * The session went on under a new id (/clear): what this manager kept for the old one (its settings, Up next and the
+   * rest) follows, and the engine moves what it keeps (pipelines, links, flags). The old id stays a session of its own.
+   */
+  private rekeyed(from: string, to: string): void {
+    const settings = this.settings.get(from);
+    if (settings) this.settings.set(to, settings);
+    for (const map of [this.startedSystem, this.lastMode, this.picks, this.callsBeforeMode] as Array<Map<string, unknown>>) {
+      if (map.has(from)) {
+        map.set(to, map.get(from));
+        map.delete(from);
+      }
+    }
+    const queue = this.deps.upNext?.list(from) ?? [];
+    if (queue.length > 0) {
+      this.saveQueue(to, queue);
+      this.saveQueue(from, []);
+    }
+    this.deps.onIdChanged?.(from, to);
+  }
+
   private onInfo(host: SessionHost, info: SessionHostInfo): void {
     // Re-key when Claude Code reports a different id (forks get a new one at startup).
     for (const [key, value] of this.hosts) {
       if (value === host && key !== info.sessionId) {
         this.hosts.delete(key);
         this.hosts.set(info.sessionId, host);
+        this.rekeyed(key, info.sessionId);
       }
     }
     if (host.commands.length) {

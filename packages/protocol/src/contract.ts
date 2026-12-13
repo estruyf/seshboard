@@ -2474,6 +2474,11 @@ export const contract = {
     /** A watched checkout's changes (`git.watch`), for the cwd and base it was watched with; null and `error` outside git. */
     'git.changed': z.object({ cwd: z.string(), base: ChangesBase, changes: GitChanges.nullable(), error: z.string().nullable() }),
     'session.host': SessionHostInfo,
+    /**
+     * A running session went on under another id: /clear (and leaving plan mode with a clean context) starts a new
+     * transcript. Its windows follow it from `from` to `to`; `from` stays listed as a session of its own.
+     */
+    'session.idChanged': z.object({ from: SessionId, to: SessionId }),
     /** Claude Code reported a new model list (replaces the one from `models.list`). */
     'models.changed': z.object({ models: z.array(ModelOption) }),
     'session.stream': StreamDelta,

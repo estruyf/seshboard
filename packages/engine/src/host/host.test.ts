@@ -324,6 +324,7 @@ function setup(
     fallbackModel?: HostManagerDeps['fallbackModel'];
     planModeInstructionsFor?: HostManagerDeps['planModeInstructionsFor'];
     claudeProblem?: HostManagerDeps['claudeProblem'];
+    onIdChanged?: HostManagerDeps['onIdChanged'];
   } = {},
 ) {
   const upNextEvents: Array<{ sessionId: string; queue: QueuedMessage[] }> = [];
@@ -412,6 +413,7 @@ function setup(
     fallbackModel: opts.fallbackModel,
     planModeInstructionsFor: opts.planModeInstructionsFor,
     claudeProblem: opts.claudeProblem,
+    onIdChanged: opts.onIdChanged,
     upNext: opts.upNext,
     onUpNext: (sessionId, queue) => upNextEvents.push({ sessionId, queue }),
     onModels: (m) => models.push(m),
@@ -2422,6 +2424,32 @@ describe('HostManager', () => {
     t.manager.reapIdle(Date.now() + 2 * 60 * 60_000);
     expect(lastState(t.infos, id)).toBe('closed');
     t.manager.closeAll();
+  });
+
+  describe('/clear', () => {
+    it('goes on under the new id: the host, its settings and its Up next follow, and the engine is told once', async () => {
+      const changes: Array<[string, string]> = [];
+      const store = memoryUpNext();
+      const settings = createMemorySessionSettings();
+      const t = setup({ upNext: store, settings, onIdChanged: (from, to) => void changes.push([from, to]) });
+      const id = await t.manager.create({ ...base, cwd: '/w', model: 'opus', prompt: 'hello' });
+      await until(() => lastState(t.infos, id) === 'idle');
+      store.save(id, [{ id: 'q1', text: 'next', attachments: [], createdAt: 1 }]);
+      // Claude Code's /clear: the reset, then everything after it under a new session id.
+      const out = t.queries[0]!.out;
+      out.push({ type: 'conversation_reset', new_conversation_id: 'not-the-session', trigger: 'clear', session_id: id });
+      out.push({ type: 'system', subtype: 'init', session_id: 'cleared', cwd: '/w', model: 'opus', permissionMode: 'default' });
+      await until(() => changes.length === 1);
+      expect(changes).toEqual([[id, 'cleared']]);
+      expect(settings.get('cleared')).toMatchObject({ model: 'opus' });
+      expect(store.list('cleared').map((m) => m.text)).toEqual(['next']);
+      expect(store.list(id)).toEqual([]);
+      expect(t.manager.list().hosts.map((h) => h.sessionId)).toEqual(['cleared']);
+      // A message to the new id reaches the running session, not a second process on the old transcript.
+      expect(t.manager.has('cleared')).toBe(true);
+      expect(t.manager.has(id)).toBe(false);
+      t.manager.closeAll();
+    });
   });
 
   describe('Stop with background tasks', () => {

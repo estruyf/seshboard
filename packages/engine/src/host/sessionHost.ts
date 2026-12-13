@@ -1062,6 +1062,11 @@ export class SessionHost {
         if (this.info.state === 'running' || this.info.state === 'needs-you' || !message.suggestion.trim()) return;
         this.update({ suggestion: message.suggestion.trim().slice(0, SUGGESTION_MAX) });
         return;
+      // /clear (and leaving plan mode with a clean context) starts a new transcript under a new session id. Its
+      // `new_conversation_id` is not that id (live-checked): the messages and the next init name it, and the init
+      // moves the host (`HostManager.onInfo`). Nothing to do here.
+      case 'conversation_reset':
+        return;
       case 'rate_limit_event':
         {
           const info = message.rate_limit_info;

@@ -823,6 +823,24 @@ describe('PipelineRunner', () => {
     expect(w.backgroundStopped.at(-1)).toBe(next.id);
   });
 
+  it('follows a step’s session that went on under another id (/clear): the run waits on the new one', async () => {
+    const w = world();
+    const { run } = await w.runner.start({ pipelineId: executeValidate, parentSessionId: 'parent' });
+    const execute = w.last();
+    w.runner.sessionMoved(execute.id, 'cleared');
+    expect(w.runs.stepOf('cleared')).toMatchObject({ runId: run.id, step: 'Execute' });
+    expect(w.runs.stepOf(execute.id)).toBeNull();
+    expect(w.runs.parentOf('cleared')).toBe('parent');
+    expect(w.republished.at(-1)).toEqual([execute.id, 'cleared']);
+    // The turn that ends is the new session's: the run goes on to the next step.
+    await w.end('cleared');
+    expect(w.state(run.id).steps.find((s) => s.step === 'Execute')?.status).toBe('done');
+    // Not a session of any run: nothing moves.
+    const count = w.republished.length;
+    w.runner.sessionMoved('stranger', 'other');
+    expect(w.republished).toHaveLength(count);
+  });
+
   it('stops when a step’s session is closed in the middle of a turn', async () => {
     const w = world();
     const { run } = await w.runner.start({ pipelineId: executeValidate, parentSessionId: 'parent' });

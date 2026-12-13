@@ -187,6 +187,14 @@ export class PipelineRunner {
     return hold ? { ...state, run: { ...state.run, hold: hold.kind } } : state;
   }
 
+  /** A session went on under another id (/clear): the runs that follow it now follow the new one, and show it. */
+  sessionMoved(from: string, to: string): void {
+    const runIds = this.deps.runs.moveSession(from, to);
+    if (runIds.length === 0) return;
+    this.deps.republishSessions([from, to]);
+    for (const runId of runIds) this.emit(runId);
+  }
+
   private emit(runId: string): void {
     const state = this.state(runId);
     if (state) this.deps.changed(state);

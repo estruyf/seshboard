@@ -38,7 +38,7 @@ const peerKey = (link: Pick<AgentLink, 'peerComputerId' | 'peerSessionId'>) => (
  * kept in memory: every message, turn end and window update asks.
  */
 export class AgentLinks {
-  private readonly statements: Record<'all' | 'add' | 'paused' | 'remove', StatementSync>;
+  private readonly statements: Record<'all' | 'add' | 'paused' | 'remove' | 'moveOwn' | 'movePeer', StatementSync>;
   private cache: AgentLink[] | null = null;
 
   constructor(
@@ -50,6 +50,8 @@ export class AgentLinks {
       add: db.prepare('INSERT INTO agent_links (session_id, peer_computer_id, peer_device_id, peer_session_id, peer_title, kind, direction, report_back, paused, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)'),
       paused: db.prepare('UPDATE agent_links SET paused = ? WHERE id = ?'),
       remove: db.prepare('DELETE FROM agent_links WHERE id = ?'),
+      moveOwn: db.prepare('UPDATE agent_links SET session_id = ? WHERE session_id = ?'),
+      movePeer: db.prepare('UPDATE agent_links SET peer_session_id = ? WHERE peer_session_id = ? AND peer_computer_id IS NULL'),
     };
   }
 
@@ -130,6 +132,23 @@ export class AgentLinks {
   remove(id: number): boolean {
     if (!this.all().some((l) => l.id === id)) return false;
     this.statements.remove.run(id);
+    this.cache = null;
+    return true;
+  }
+
+  /** A session went on under another id (/clear): its links, and the links to it on this computer, follow. True when one did. */
+  moveSession(from: string, to: string): boolean {
+    const moved = this.all().some((l) => l.sessionId === from || (l.peerComputerId === null && l.peerRawId === from));
+    if (!moved) return false;
+    this.db.exec('BEGIN');
+    try {
+      this.statements.moveOwn.run(to, from);
+      this.statements.movePeer.run(to, from);
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
     this.cache = null;
     return true;
   }

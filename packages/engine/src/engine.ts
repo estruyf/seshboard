@@ -1566,6 +1566,23 @@ export function createEngine(options: EngineOptions): Engine {
       sessions.republish(id);
     },
   };
+  /**
+   * A session went on under another id: /clear starts a new transcript, and Claude Code keeps the old one as a session of
+   * its own (it stays listed and can be resumed, as with `/resume` in a terminal). What Seshboard kept for the running
+   * session follows it, and the windows move from the old id to the new one.
+   */
+  const sessionContinuedAs = (from: string, to: string) => {
+    const before = sessions.get(from);
+    if (owned.has(from)) hostEvents.onCreated(to);
+    else if (continued.has(from)) hostEvents.onContinued(to);
+    if (before?.pinned) sessions.setFlags(to, { pinned: true });
+    // A name you gave it goes to the new transcript once that is listed (`applyTitles`).
+    if (before?.customTitle) pendingTitles.set(to, before.customTitle);
+    runner?.sessionMoved(from, to);
+    orchestrator.sessionIdChanged(from, to);
+    log('info', `Session ${from} went on as ${to}`);
+    broadcast('session.idChanged', { from, to });
+  };
   /** What each session last ran with: Claude Code's and other providers' alike. */
   const sessionSettings = createSessionSettingsStore(cache.db);
   /** Session linking for every host: briefs (and attached issues) written into a message as it goes to the agent. */
@@ -2418,6 +2435,7 @@ export function createEngine(options: EngineOptions): Engine {
     },
     sessionProfile,
     ...hostEvents,
+    onIdChanged: (from, to) => sessionContinuedAs(from, to),
     installedPlugins: (profileId) => installedPlugins(profiles.runtime(profileId).configDir),
     // Mods draw only in this app's windows: none of these reach paired phones or the companion.
     mods: {
