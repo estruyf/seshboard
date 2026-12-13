@@ -25,6 +25,7 @@ function setup(stored: StoredUpNext[] = [], extra: Partial<ProviderHostsDeps> = 
     commands: async () => [{ name: 'review', description: 'Review the changes', argumentHint: '' }],
     capabilities: async () => ({ live: true, mcp: [], agents: [], commands: [], plugins: [] }),
     mcp: async (server, action) => void calls.push(`mcp:${action}:${server}`),
+    reloadSkills: async () => void calls.push('reloadSkills'),
     setEffort: async (e) => void calls.push(`effort:${e}`),
     rename: async (title) => void calls.push(`rename:${title}`),
     rewind: async (id, dryRun) => (calls.push(`rewind:${id}:${dryRun}`), { canRewind: true, error: null, files: [], insertions: 0, deletions: 0 }),
@@ -285,6 +286,19 @@ describe('ProviderHosts session actions', () => {
     // Once it runs here, its own lists.
     await send(hosts, 'hi');
     expect((await hosts.capabilities(ID, '/work')).live).toBe(true);
+  });
+
+  it("has a running session's provider read its skills again on Reload skills, and on Tools' refresh", async () => {
+    const { hosts, calls } = setup();
+    await hosts.reloadSkills();
+    expect(calls).not.toContain('reloadSkills');
+    await send(hosts, 'hi');
+    await hosts.reloadSkills();
+    expect(calls.filter((c) => c === 'reloadSkills')).toHaveLength(1);
+    await hosts.capabilities(ID, '/work');
+    expect(calls.filter((c) => c === 'reloadSkills')).toHaveLength(1);
+    await hosts.capabilities(ID, '/work', true);
+    expect(calls.filter((c) => c === 'reloadSkills')).toHaveLength(2);
   });
 
   it('renames a running session through it, and leaves a stopped one to the source', async () => {

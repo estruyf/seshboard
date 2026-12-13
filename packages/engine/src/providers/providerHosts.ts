@@ -475,8 +475,9 @@ export class ProviderHosts {
    * What a session can use (Tools): its own lists once it runs here; before that, what its driver reads for the folder
    * without starting anything (Codex's), else only its commands. Read-only either way.
    */
-  async capabilities(sessionId: string, cwd?: string): Promise<Capabilities> {
+  async capabilities(sessionId: string, cwd?: string, reload = false): Promise<Capabilities> {
     const host = this.hosts.get(sessionId);
+    if (host?.session && reload) await this.reloadSkillsOf(sessionId, host.session);
     if (host?.session) return host.session.capabilities();
     const driver = this.adapterOf(this.deps.profileOf(sessionId))?.driver;
     if (driver?.capabilities && cwd) {
@@ -484,6 +485,15 @@ export class ProviderHosts {
       if (read) return { ...read, live: false };
     }
     return { live: false, mcp: [], agents: [], commands: await this.commands(sessionId), plugins: [] };
+  }
+
+  /** Reload skills: every session running here has its provider read its skills again. One that can't doesn't stop the rest. */
+  async reloadSkills(): Promise<void> {
+    await Promise.all([...this.hosts].map(([id, host]) => (host.session ? this.reloadSkillsOf(id, host.session) : undefined)));
+  }
+
+  private async reloadSkillsOf(sessionId: string, session: DriverSession): Promise<void> {
+    await session.reloadSkills?.().catch((error: Error) => this.deps.log('warn', `Reload skills for ${sessionId}: ${error.message}`));
   }
 
   async mcp(sessionId: string, server: string, action: 'enable' | 'disable' | 'reconnect'): Promise<void> {

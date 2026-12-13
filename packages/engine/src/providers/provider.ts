@@ -173,6 +173,8 @@ export interface DriverSession {
   commands(): Promise<SlashCommand[]>;
   /** What the session can use (Tools): its MCP servers, agents and skills. */
   capabilities(): Promise<Capabilities>;
+  /** Has the provider read the session's skills again (Reload skills), so a skill added meanwhile shows in `commands()`. */
+  reloadSkills?(): Promise<void>;
   /** Turns one of its MCP servers on or off, or connects it again. */
   mcp(server: string, action: 'enable' | 'disable' | 'reconnect'): Promise<void>;
   /** Stops the current turn. */

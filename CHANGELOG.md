@@ -156,7 +156,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 ### Fixed
 
 - **Moving, context and Try again work for other agents' sessions.** A Copilot, Codex, Antigravity or Vibe session now goes on in the new folder when you move it (once its turn is over), shows what fills its context window, and has a Try again button when your message did not reach it. Context and Try again notices name the agent instead of Claude Code. Sending from VS Code now reaches these sessions too.
-- **A Copilot session's `/` list catches up.** A skill or MCP server added while the session runs now shows in the list after the next turn.
+- **Reload skills now works for Copilot sessions.** A skill added while the session runs shows in the `/` list and in Tools after Reload skills (the palette) or the refresh button in Tools.
 - **GitHub Copilot sessions start again.** Newer Copilot CLI versions refused Seshboard with "SDK protocol version mismatch". Seshboard now speaks their version. If Copilot sessions stop starting with an older Copilot CLI, update it with `copilot update`.
 - A companion's job running on another computer now shows its conversation in the job's thread, live, and what you send from the thread reaches it there. While that computer is offline, or doesn't let this one read the session, the thread says so. The job's card shows that session's own line too. Reading it in the thread, Done and Review later now mark it read or unread on that computer, so it leaves In review.
 - A companion's job that finished yesterday and that you read today now shows under Done today, in its panel and its job tray, also for a job on another computer. Before, it vanished from both.

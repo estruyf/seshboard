@@ -43,7 +43,7 @@ export interface CopilotSdkSession {
         callTool(params: { serverName: string; toolName: string; arguments?: Record<string, unknown>; originServerName: string }): Promise<unknown>;
       };
     };
-    skills: { list(): Promise<{ skills: CopilotSkill[] }> };
+    skills: { list(): Promise<{ skills: CopilotSkill[] }>; reload?(): Promise<unknown> };
     agent: { list(): Promise<{ agents: Array<{ name: string; description?: string; model?: string }> }> };
     /** Its name, as Copilot CLI shows it too. */
     name: { set(params: { name: string }): Promise<unknown> };
@@ -727,6 +727,11 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
       return {
         sessionId: session.sessionId,
         commands: async () => commandList(await sessionCommands()),
+        // Copilot finds a skill added mid-session only when asked: `skills_loaded` follows, and the lists include it.
+        async reloadSkills() {
+          await session.rpc.skills.reload?.();
+          commands = undefined;
+        },
         async capabilities() {
           // Each list on its own: one Copilot can't give leaves the others.
           const [mcp, skills, agents] = await Promise.all([

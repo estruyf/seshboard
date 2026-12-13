@@ -59,7 +59,7 @@ function wrapSession(s: CopilotSession): CopilotSdkSession {
           callTool: (params) => s.rpc.mcp.apps.callTool(params as Parameters<CopilotSession['rpc']['mcp']['apps']['callTool']>[0]),
         },
       },
-      skills: { list: () => s.rpc.skills.list() },
+      skills: { list: () => s.rpc.skills.list(), reload: () => s.rpc.skills.reload() },
       agent: { list: () => s.rpc.agent.list() },
       name: { set: (params) => s.rpc.name.set(params) },
       history: {

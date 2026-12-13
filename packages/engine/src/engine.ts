@@ -5870,8 +5870,10 @@ export function createEngine(options: EngineOptions): Engine {
     }),
     'session.capabilities': ({ sessionId, cwd, refresh, reload, profileId }) =>
       hosts.capabilities(sessionId, cwd, refresh, profileId ?? (sessionId ? sessionProfile(sessionId) : folderProfile(cwd)), reload),
-    'skills.reload': () => {
+    'skills.reload': async () => {
       hosts.reloadSkills(profiles.runtimes().map((p) => p.id));
+      // Running sessions of other agents (Copilot) read their skills again too, before the windows ask for the lists.
+      await providerHosts.reloadSkills();
       broadcast('commands.changed', {});
       return {};
     },

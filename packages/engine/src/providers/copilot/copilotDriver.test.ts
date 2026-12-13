@@ -60,7 +60,7 @@ function fakeSdk(auth: { isAuthenticated: boolean; statusMessage?: string; login
           callTool: async ({ serverName, toolName, arguments: args, originServerName }) => (calls.push(`app:call:${serverName}:${toolName}:${JSON.stringify(args)}:${originServerName}`), { content: [{ type: 'text', text: 'ok' }] }),
         },
       },
-      skills: { list: async () => ({ skills: [{ name: 'deploy', description: 'Ship it', source: 'project' }, { name: 'github-pr-media', source: 'builtin' }] }) },
+      skills: { reload: async () => (calls.push('skills:reload'), {}), list: async () => ({ skills: [{ name: 'deploy', description: 'Ship it', source: 'project' }, { name: 'github-pr-media', source: 'builtin' }] }) },
       agent: { list: async () => ({ agents: [{ name: 'reviewer', description: 'Reviews code' }] }) },
       name: { set: async ({ name }) => void calls.push(`name:${name}`) },
       history: {
@@ -803,6 +803,19 @@ describe('Copilot slash commands', () => {
       expect(await names()).toContain(`new${i}`);
       expect(lists()).toBe(i + 2);
     }
+  });
+
+  it('Reload skills calls skills.reload on the session and reads its commands again', async () => {
+    const sdk = fakeSdk();
+    const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
+    const session = await driver.start({ cwd: '/w', model: null, permissionMode: 'default' }, recorder().events);
+    expect((await session.commands()).map((c) => c.name)).toEqual(['compact', 'review']);
+    // Copilot lists a skill added mid-session only after a reload.
+    sdk.extraCommands.push({ name: 'deploy', description: 'Ship it' });
+    expect((await session.commands()).map((c) => c.name)).toEqual(['compact', 'review']);
+    await session.reloadSkills!();
+    expect(sdk.calls).toContain('skills:reload');
+    expect((await session.commands()).map((c) => c.name)).toEqual(['compact', 'review', 'deploy']);
   });
 
   it('lists its commands without the ones Seshboard has, and runs a message that starts with one', async () => {
