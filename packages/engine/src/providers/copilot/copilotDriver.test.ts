@@ -49,7 +49,7 @@ function fakeSdk(auth: { isAuthenticated: boolean; statusMessage?: string; login
         invoke: async ({ name, input }) => (calls.push(`invoke:${name}:${input ?? ''}`), name === 'review' ? { kind: 'agent-prompt', prompt: `Review ${input}`, displayPrompt: 'Review' } : { kind: 'completed', message: 'Compacted.' }),
       },
       mcp: {
-        list: async () => ({ servers: [{ name: 'github', status: 'connected', source: 'user' }, { name: 'docs', status: 'stopped', error: 'Exited' }] }),
+        list: async () => ({ servers: [{ name: 'github', displayName: 'GitHub MCP Server', status: 'connected', source: 'user' }, { name: 'docs', status: 'stopped', error: 'Exited' }] }),
         enable: async ({ serverName }) => void calls.push(`mcp:enable:${serverName}`),
         disable: async ({ serverName }) => void calls.push(`mcp:disable:${serverName}`),
         restartServer: async ({ serverName }) => void calls.push(`mcp:restart:${serverName}`),
@@ -62,6 +62,7 @@ function fakeSdk(auth: { isAuthenticated: boolean; statusMessage?: string; login
       },
       skills: { reload: async () => (calls.push('skills:reload'), {}), list: async () => ({ skills: [{ name: 'deploy', description: 'Ship it', source: 'project' }, { name: 'github-pr-media', source: 'builtin' }] }) },
       agent: { list: async () => ({ agents: [{ name: 'reviewer', description: 'Reviews code' }] }) },
+      plugins: { list: async () => ({ plugins: [{ name: 'docs-helper', marketplace: 'acme', version: '1.2.0', enabled: true, rootPath: '/p/docs-helper' }, { name: 'off', marketplace: 'acme', enabled: false }, { name: 'core', source: 'builtin', enabled: true }] }) },
       options: { update: async (params) => void calls.push(`options:${JSON.stringify(params)}`) },
       name: { set: async ({ name }) => void calls.push(`name:${name}`) },
       history: {
@@ -979,22 +980,34 @@ describe('Copilot slash commands', () => {
     expect(log.models).toEqual(['gpt-5-mini']);
   });
 
-  it('shows its MCP servers, agents and own skills in Tools, and turns servers on and off', async () => {
+  it("shows its MCP servers with their tools, agents, own skills and plugins in Tools, and turns servers on and off", async () => {
     const sdk = fakeSdk();
     const session = await copilotDriver({ binary, env, createClient: sdk.createClient }).start({ cwd: '/w', model: null, permissionMode: 'default' }, recorder().events);
     expect(await session.capabilities()).toEqual({
       live: true,
       mcp: [
-        { name: 'github', status: 'connected', scope: 'user', tools: [], error: null, version: null },
+        {
+          name: 'GitHub MCP Server',
+          status: 'connected',
+          scope: 'user',
+          tools: ['refresh', 'internal'],
+          toolInfo: [{ name: 'refresh', description: null, readOnly: true }, { name: 'internal', description: null }],
+          error: null,
+          version: null,
+        },
         { name: 'docs', status: 'disabled', scope: null, tools: [], error: 'Exited', version: null },
       ],
       agents: [{ name: 'reviewer', description: 'Reviews code', model: null }],
       // Copilot's built-in skills are left out, as Claude Code's built-in commands are.
       commands: [{ name: 'deploy', description: 'Ship it', argumentHint: '' }],
-      plugins: [],
+      // Its own and its disabled ones are left out.
+      plugins: [{ name: 'docs-helper', version: '1.2.0', scope: 'acme', path: '/p/docs-helper' }],
     });
+    // Tools of the server that runs only: the stopped one has none to ask for.
+    expect(sdk.calls.filter((c) => c.startsWith('mcp:tools:'))).toEqual(['mcp:tools:github']);
     await session.mcp('docs', 'enable');
-    await session.mcp('github', 'reconnect');
+    // The name Tools shows is the display name: it is Copilot's own name that goes back.
+    await session.mcp('GitHub MCP Server', 'reconnect');
     expect(sdk.calls.slice(-2)).toEqual(['mcp:enable:docs', 'mcp:restart:github']);
   });
 

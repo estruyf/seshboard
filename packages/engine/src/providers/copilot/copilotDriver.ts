@@ -14,7 +14,7 @@ import { CopilotLive } from './copilotLive.ts';
 import { LOOK_REASON, workAllows, WORK_REASON } from '../../companions/lookGuard.ts';
 import { sdkCopilotClient } from './copilotSdk.ts';
 import { commandList, commandOutcome, parseCommand, type CopilotCommand } from './copilotCommands.ts';
-import { copilotCapabilities, type CopilotMcpServer, type CopilotSkill } from './copilotCapabilities.ts';
+import { copilotCapabilities, type CopilotMcpServer, type CopilotPlugin, type CopilotSkill } from './copilotCapabilities.ts';
 import { elicitationAnswer, elicitationRequest, inPersonalMemory, shellAnswer, shellAsksSecret, shellRequest, SHELL_PASSWORD_NOTE, type CopilotShellAsk, NO_ANSWER, planAnswer, planRequest, questionAnswer, questionRequest, toCopilotDecision, toPermissionRequest, type CopilotElicitation, type CopilotPlan, type CopilotQuestion } from './copilotPermissions.ts';
 import { copilotModel, fusionModels, isTierModel, modelOfChange, withFusion, type CopilotAutoTier } from './copilotFusion.ts';
 
@@ -54,6 +54,8 @@ export interface CopilotSdkSession {
       previewRewind(params: { eventId: string }): Promise<{ available: boolean; reason?: string; files: Array<{ path: string; linesAdded: number; linesRemoved: number }> }>;
       rewind(params: { eventId: string; mode: 'conversation' | 'conversation-and-files' }): Promise<{ outcome: string; restoredFiles: string[]; error?: string }>;
     };
+    /** The plugins installed for it. */
+    plugins?: { list(): Promise<{ plugins: CopilotPlugin[] }> };
     /** Session options that can change while it runs: Next Action Prediction (the suggested reply) is turned on here. */
     options?: { update(params: { execution?: { nextActionPrediction?: { enabled: boolean } } }): Promise<unknown> };
     /** Its shell commands and agents, the ones running in the background among them. */
@@ -769,15 +771,21 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
         },
         async capabilities() {
           // Each list on its own: one Copilot can't give leaves the others.
-          const [mcp, skills, agents] = await Promise.all([
+          const [mcp, skills, agents, plugins] = await Promise.all([
             session.rpc.mcp.list().then((r) => r.servers, () => []),
             session.rpc.skills.list().then((r) => r.skills, () => []),
             session.rpc.agent.list().then((r) => r.agents, () => []),
+            session.rpc.plugins?.list().then((r) => r.plugins, () => []) ?? [],
           ]);
-          return copilotCapabilities({ mcp, skills, agents });
+          // The tools of the servers that run: one that can't say leaves its server without them.
+          const tools = new Map<string, readonly unknown[]>();
+          await Promise.all(mcp.filter((s) => s.status === 'connected').map((s) => session.rpc.mcp.listTools?.({ serverName: s.name }).then((r) => void tools.set(s.name, r.tools), () => {})));
+          return copilotCapabilities({ mcp, skills, agents, tools, plugins });
         },
         async mcp(server, action) {
-          const params = { serverName: server };
+          // Tools shows a server by its display name ("GitHub MCP Server"); Copilot takes its own name, and starts a server of the other name that isn't there.
+          const servers = await session.rpc.mcp.list().then((r) => r.servers, () => []);
+          const params = { serverName: servers.find((s) => s.displayName === server && s.name !== server)?.name ?? server };
           await (action === 'enable' ? session.rpc.mcp.enable(params) : action === 'disable' ? session.rpc.mcp.disable(params) : session.rpc.mcp.restartServer(params));
         },
         async send(text: string, attachments: readonly ImageAttachment[], steer?: boolean) {

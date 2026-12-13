@@ -103,7 +103,7 @@ describe.skipIf(!cwd)('live GitHub Copilot session', () => {
       await driver.dispose();
     }
   }, 180_000);
-  it('says what it does, shows a compaction, and offers a reply to what it said', async () => {
+  it('says what it does, lists and switches its MCP tools, shows a compaction and offers a reply', async () => {
     const provider = copilotProvider({ profileId: 'live', copilotHome: copilotHome(process.env, homedir()), userHome: homedir() });
     const driver = provider.driver as CopilotDriver;
     try {
@@ -129,6 +129,15 @@ describe.skipIf(!cwd)('live GitHub Copilot session', () => {
       await done;
       expect(seen.steps.some((s) => s && (s as { tool: string }).tool === 'Bash')).toBe(true);
       expect(seen.steps.at(-1)).toBeNull();
+      // Tools: its MCP server and the server's tools, and the switch turns it off and on (by the name Tools shows each time).
+      const server = async () => (await session.capabilities!()).mcp[0]!;
+      const first = await server();
+      expect(first).toMatchObject({ status: 'connected' });
+      expect(first.tools.length).toBeGreaterThan(0);
+      await session.mcp!(first.name, 'disable');
+      await vi.waitFor(async () => expect((await server()).status).toBe('disabled'), { timeout: 10_000 });
+      await session.mcp!((await server()).name, 'enable');
+      await vi.waitFor(async () => expect((await server()).status).toBe('connected'), { timeout: 20_000 });
       // Copilot's guess (a newer CLI than 1.0.125 sends one) isn't asserted: a plan or a rollout may leave it out.
 
       done = new Promise<void>((resolve) => (idle = resolve));

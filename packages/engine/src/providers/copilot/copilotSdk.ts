@@ -67,6 +67,7 @@ function wrapSession(s: CopilotSession): CopilotSdkSession {
         previewRewind: (params) => s.rpc.history.previewRewind(params),
         rewind: (params) => s.rpc.history.rewind(params),
       },
+      plugins: { list: () => s.rpc.plugins.list() },
       options: { update: (params) => s.rpc.options.update(params) },
       tasks: {
         list: () => s.rpc.tasks.list() as Promise<Awaited<ReturnType<CopilotSdkSession['rpc']['tasks']['list']>>>,
