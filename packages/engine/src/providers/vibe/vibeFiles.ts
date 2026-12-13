@@ -22,7 +22,8 @@ export function vibeTrashPaths(vibeHomeDir: string, sessionId: string): string[]
  * apart; Vibe's `listing-summary.json` beside the session's journal (the app-server's own file, written for each
  * session, a subagent's too, which has no `meta.json`) does: `entry.metadata.subagent_spawn_key` is set on a subagent
  * only (checked live, Vibe 3.2.3). A file that is missing or unreadable says nothing: the session stays listed and is
- * read again next time. What was read is kept per session, since a session never becomes a subagent or stops being one.
+ * read again next time. A subagent is kept per session (it never stops being one); a session that is not one is read
+ * again each time, as Vibe may write its summary after the first list (only sessions with a parent are asked).
  */
 export function vibeSubagentCheck(sessionsDir: string): (sessionId: string) => boolean {
   const known = new Map<string, boolean>();
@@ -37,7 +38,7 @@ export function vibeSubagentCheck(sessionsDir: string): (sessionId: string) => b
       if (!metadata || typeof metadata !== 'object') return false;
       const key = metadata.subagent_spawn_key;
       const subagent = key !== null && key !== undefined && key !== '';
-      known.set(sessionId, subagent);
+      if (subagent) known.set(sessionId, true);
       return subagent;
     } catch {
       return false;

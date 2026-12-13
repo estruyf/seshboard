@@ -89,6 +89,23 @@ describe('vibeSubagentCheck', () => {
     }
   });
 
+  it('remembers a subagent, but reads a session that is not one again', () => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), 'vibe-files-')));
+    try {
+      const dir = vibeSessionsDir(home);
+      mkdirSync(join(dir, 'late-1'), { recursive: true });
+      const file = join(dir, 'late-1', 'listing-summary.json');
+      const check = vibeSubagentCheck(dir);
+      writeFileSync(file, summary('late-1', 'main-1', null));
+      expect(check('late-1')).toBe(false);
+      // Vibe wrote the key after the first read.
+      writeFileSync(file, summary('late-1', 'main-1', 'key'));
+      expect(check('late-1')).toBe(true);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it('remembers what it read, but not a file that was missing', () => {
     const home = realpathSync(mkdtempSync(join(tmpdir(), 'vibe-files-')));
     try {
