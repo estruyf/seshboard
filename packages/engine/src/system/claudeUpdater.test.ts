@@ -79,6 +79,16 @@ describe.skipIf(process.platform === 'win32')('ClaudeUpdater', () => {
     expect(states.some((s) => s.status === 'updating')).toBe(true);
   });
 
+  it('refresh reads the version installed now (a terminal update) without asking for the newest', async () => {
+    const install = fakeNativeInstall('2.1.0', {});
+    const { instance } = updater(install, { registryUrl: 'http://127.0.0.1:1/never' });
+    await instance.refresh();
+    expect(instance.state).toMatchObject({ installedVersion: '2.1.0' });
+    writeFileSync(join(install.home, '.local', 'share', 'claude', 'versions', 'version.txt'), '2.1.9');
+    await instance.refresh();
+    expect(instance.state).toMatchObject({ installedVersion: '2.1.9' });
+  });
+
   it('follows autoUpdatesChannel from Claude settings', async () => {
     const install = fakeNativeInstall('2.1.5');
     writeFileSync(join(install.configDir, 'settings.json'), JSON.stringify({ autoUpdatesChannel: 'stable' }));

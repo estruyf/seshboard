@@ -1190,6 +1190,8 @@ export function createEngine(options: EngineOptions): Engine {
 
   // Found again by the Claude Code updater (after an update, and on each check), so new sessions use the version installed now.
   let claude = shell.forLookup().then((env) => findClaude(env, options.claudeBinary));
+  const TOO_OLD_CACHE_MS = 5_000;
+  let tooOldAnswer: { at: number; problem: string | null } | null = null;
   const findClaudeAgain = () => (claude = shell.forLookup().then((env) => findClaude(env, options.claudeBinary)));
   const claudeUpdater = new ClaudeUpdater({
     store: appState,
@@ -2382,8 +2384,16 @@ export function createEngine(options: EngineOptions): Engine {
     onRateLimit: (profileId, sessionId, info) => insights.recordRateLimit(profileId, sessionId, info),
     env: envFor,
     claudePath: async () => (await claude)?.path,
-    // Claude Code may have been updated in a terminal since it was found (up to the updater's next check): look again once.
-    claudeProblem: async () => (tooOldProblem('claude', (await claude)?.version) ? tooOldProblem('claude', (await findClaudeAgain())?.version) : null),
+    // Claude Code may have been updated in a terminal since it was found (up to the updater's next check): look again,
+    // through the updater so Settings shows the version too. A too old answer stands for a few seconds, so a start
+    // that checks twice doesn't run `claude --version` twice.
+    claudeProblem: async () => {
+      if (!tooOldProblem('claude', (await claude)?.version)) return null;
+      if (tooOldAnswer && Date.now() - tooOldAnswer.at < TOO_OLD_CACHE_MS) return tooOldAnswer.problem;
+      await claudeUpdater.refresh();
+      tooOldAnswer = { at: Date.now(), problem: tooOldProblem('claude', (await claude)?.version) };
+      return tooOldAnswer.problem;
+    },
     isOpenElsewhere: (id) => !hosts.has(id) && liveList().some((l) => l.sessionId === id),
     stopLeftover: (id) => {
       const leftover = liveList().find((l) => l.sessionId === id && l.leftover);

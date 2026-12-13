@@ -44,6 +44,32 @@ describe('vibeHome', () => {
   });
 });
 
+describe('vibeProvider after an update', () => {
+  it('stops the reading server of the old version when the CLI is found again as another one, and asks a new one', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'vibe-provider-'));
+    try {
+      const servers: Array<ReturnType<typeof fakeVibeServer>> = [];
+      let installed = '2.25.0';
+      const adapter = ownProvider(home, {
+        binary: async () => binary({ version: installed }),
+        createAppServer: (serverOptions) => {
+          const server = fakeVibeServer({ ...recordEnv(serverOptions) } as never);
+          servers.push(server);
+          return server;
+        },
+      });
+      expect(await adapter.driver!.status()).toMatchObject({ version: '2.25.0' });
+      expect(servers).toHaveLength(1);
+      installed = '2.26.0';
+      expect(await adapter.driver!.status()).toMatchObject({ version: '2.26.0', problem: null });
+      expect(servers[0]!.disposed).toBe(1);
+      expect(servers).toHaveLength(2);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('vibeProvider', () => {
   it('has the resume command, the Sign in command, a driver, and its sessions watched in logs/session/unified', () => {
     const home = mkdtempSync(join(tmpdir(), 'vibe-provider-'));

@@ -111,6 +111,11 @@ export class ToolUpdater<S extends reduce.UpdateState> {
     if (this.flushTimer) clearTimeout(this.flushTimer);
   }
 
+  /** Looks at the installed CLI again, for what is installed now (a terminal update), without asking for the newest version. */
+  async refresh(): Promise<void> {
+    if (!reduce.isBusy(this.current)) await this.refreshInstall();
+  }
+
   /** Looks at the installed CLI again and asks for the newest version. Failures end up in the state. */
   async check(): Promise<void> {
     if (reduce.isBusy(this.current)) return;

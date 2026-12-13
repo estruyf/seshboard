@@ -156,7 +156,14 @@ export function codexProvider({ profileId, codexHome, userHome, shellEnv = async
   };
   /** Whether `codex` is there, and who it is signed in as (`account/read`). */
   const status = async (): Promise<DriverStatus> => {
+    const before = found;
     const codex = await findBinary().catch(() => null);
+    // Found again after an update: the process still running is the old one's, so the next request starts the new one.
+    if (before && codex && codex.version !== before.version) {
+      const old = made;
+      made = undefined;
+      await old?.dispose();
+    }
     if (!codex) return { binary: null, version: null, signedIn: false, account: null, login: null, problem: INSTALL };
     try {
       return codexAccountStatus(codex, await server.request('account/read', {}));

@@ -100,7 +100,7 @@ export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = a
   // The reading server (no callback kinds: it only reads) and the running sessions' one, separate so a read never
   // blocks a turn. Made here: no process starts until its first request, and a profile whose sessions are never read
   // starts nothing. Both reset `found` when Vibe isn't there, so installing it works without restarting Seshboard.
-  const readingApp = create(serverOptions);
+  let readingApp = create(serverOptions);
   const server: VibeAppServer = {
     request: (method, params) =>
       readingApp.request(method, params).catch((error: unknown) => {
@@ -116,7 +116,14 @@ export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = a
   };
   /** Whether `vibe` is there, and whether it is signed in (`setup/status`, which needs no open session). */
   const status = async (): Promise<DriverStatus> => {
+    const before = found;
     const vibe = await findBinary().catch(() => null);
+    // Found again after an update: the reading process still running is the old one's (a session's own starts fresh).
+    if (before && vibe && vibe.version !== before.version) {
+      const old = readingApp;
+      readingApp = create(serverOptions);
+      await old.dispose();
+    }
     if (!vibe) return { binary: null, version: null, signedIn: false, account: null, login: null, problem: INSTALL };
     if (!vibe.appServer) return { binary: vibe.path, version: vibe.version, signedIn: false, account: null, login: null, problem: NO_APP_SERVER };
     try {

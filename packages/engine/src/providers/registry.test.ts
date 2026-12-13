@@ -92,15 +92,25 @@ describe('a CLI older than Seshboard needs', () => {
     expect(server.calls.some((c) => c.method === 'thread/start')).toBe(false);
   });
 
-  it('looks the CLI up again after an update, without a restart', async () => {
+  it('looks the CLI up again after an update, without a restart, and starts its server again', async () => {
     const userHome = home();
-    const server = fakeAppServer({ 'account/read': () => ({ account: { type: 'chatgpt', email: 'me@example.com', planType: 'plus', workspaceName: null }, requiresOpenaiAuth: true }) });
+    const servers: Array<ReturnType<typeof fakeAppServer>> = [];
+    const make = () => {
+      const server = fakeAppServer({ 'account/read': () => ({ account: { type: 'chatgpt', email: 'me@example.com', planType: 'plus', workspaceName: null }, requiresOpenaiAuth: true }) });
+      servers.push(server);
+      return server;
+    };
     let installed = '0.150.0';
-    const options = { env: {}, home: userHome, shellEnv, codex: { binary: async () => ({ path: '/fake/codex', version: installed }), createAppServer: () => server } };
+    const options = { env: {}, home: userHome, shellEnv, codex: { binary: async () => ({ path: '/fake/codex', version: installed }), createAppServer: make } };
     const adapter = createProvider({ id: 'work-codex', provider: 'codex', home: join(userHome, '.codex') } as never, options);
     expect((await adapter.driver!.status()).problem).toContain('0.150.0');
+    expect(servers).toHaveLength(1);
     installed = '0.151.0';
     expect(await adapter.driver!.status()).toMatchObject({ version: '0.151.0', problem: null });
+    // The process of the old version is stopped and the new one asked.
+    expect(servers[0]!.disposed).toBe(1);
+    expect(servers).toHaveLength(2);
+    expect(servers[1]!.calls.some((c) => c.method === 'account/read')).toBe(true);
   });
 
   it('never blocks a version at the minimum or newer, or one that cannot be read', async () => {
