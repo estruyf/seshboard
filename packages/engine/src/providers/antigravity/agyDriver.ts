@@ -6,6 +6,7 @@ import type { DriverEvents, DriverSession, DriverSessionConfig, DriverStatus, Mc
 import { AcpError, AUTH_REQUIRED, type AcpConnection } from '../acp/acpConnection.ts';
 import { acpOutcome, acpPermissionRequest, acpPrompt } from '../acp/acpCards.ts';
 import type { AcpContentBlock, AcpPermissionOutcome, AcpPermissionRequest, AcpPromptResponse, AcpToolCall } from '../acp/acpTypes.ts';
+import { unaskedGuard } from './agyUnasked.ts';
 import { agyMcpCall, agyPromptId, agyReplayInfo, agyToolCard } from './agyEvents.ts';
 import { agyAbilities } from './agyInit.ts';
 import { AgyLive } from './agyLive.ts';
@@ -57,6 +58,7 @@ export const AGY_SIGN_IN = 'Not signed in to Antigravity CLI. Use Sign in on thi
 const CRASHED = 'Antigravity stopped. Send a message to continue the session.';
 /** How long a status found by a probe session holds, when it was signed out (signing in should show soon). */
 const SIGNED_OUT_RETRY_MS = 10_000;
+export const ASK_OFF = "Antigravity's own settings let tools run without asking, so Ask is off for this profile until Seshboard restarts.";
 /** How long a cancelled Ask turn gets to end before its session is closed and trashed. */
 const CANCEL_SETTLE_MS = 3000;
 
@@ -213,6 +215,8 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
    * the Trash after. A copy of the whole session, so what the session knows and did is there as it was. With an agy
    * that has no fork, Ask (`canFallBack`) reads the conversation as text in a session of its own instead.
    */
+  /** Set once a tool ran with no request: Antigravity's own settings allow it, so Ask can't be kept read-only. Until Seshboard restarts. */
+  let askOff = false;
   const forkTurn = async (p: {
     sessionId: string;
     cwd: string;
@@ -253,11 +257,7 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
       });
       if (p.model) await connection.request('session/set_config_option', { sessionId: id, configId: 'model', value: p.model }).catch(() => {});
       let writing = false;
-      // Antigravity's own permission settings (Tool Permission always-proceed, `permissions.allow`, `--dangerously-skip-permissions`)
-      // let a tool run with no request, so `allows` never sees it. Checked live (agy 1.5.30). A tool that ended without a request
-      // and that `allows` would have declined stops the turn.
-      const asked = new Set<string>();
-      const called = new Map<string, AcpToolCall>();
+      // A tool agy lets through on its own settings never reaches `allows`: see `unaskedGuard`.
       const stop = (message: string) => {
         if (cancelled) return;
         cancelled = true;
@@ -265,16 +265,22 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
         answer = '';
         connection.notify('session/cancel', { sessionId: id });
       };
+      const guard = unaskedGuard(
+        (call) => {
+          const card = agyToolCard(call, noServers);
+          return { toolName: card.toolName, allowed: p.allows(call, card) };
+        },
+        (toolName) => {
+          askOff = true;
+          stop(`Antigravity ran ${toolName} without asking (its own permission settings allow it)`);
+        },
+      );
       running.set(id, {
         update(raw) {
+          if (cancelled) return;
           const update = obj(raw);
-          const callId = str(update.toolCallId);
-          if (update.sessionUpdate === 'tool_call' && callId) called.set(callId, update as unknown as AcpToolCall);
-          if (update.sessionUpdate === 'tool_call_update' && callId && (update.status === 'completed' || update.status === 'failed') && !asked.has(callId)) {
-            const call = called.get(callId);
-            const card = call && agyToolCard(call, noServers);
-            if (call && card && !p.allows(call, card)) stop(`Antigravity ran ${card.toolName} without asking (its own permission settings allow it)`);
-          }
+          guard.update(update);
+          if (cancelled) return;
           if (update.sessionUpdate === 'agent_message_chunk') {
             const text = str(obj(update.content).text);
             if (!text) return;
@@ -288,9 +294,9 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
             p.onText({ reset: true });
           }
         },
-        // Read-only: what only reads (and the look's own tools) goes through, anything else is declined.
+        // Read-only: what only reads goes through, anything else is declined.
         async permission(request) {
-          asked.add(request.toolCall.toolCallId);
+          guard.asked(request.toolCall.toolCallId);
           const card = agyToolCard(request.toolCall, noServers);
           return acpOutcome(p.allows(request.toolCall, card) ? { behavior: 'allow' } : { behavior: 'deny', message: p.reason }, request.options ?? []);
         },
@@ -347,6 +353,7 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
 
     // Ask's tokens stay off your usage: the fork is Seshboard's own question.
     async ask({ sessionId, cwd, model, prompt, onText, onFork }) {
+      if (askOff) throw new Error(ASK_OFF);
       const { usage: _usage, ...answered } = await forkTurn({ sessionId, cwd, model, prompt, onText, onFork, timeoutMs: ASK_TIMEOUT_MS, reason: READ_ONLY_REASON, allows: (_call, card) => isReadOnlyTool(card.toolName, card.input) });
       return answered;
     },
@@ -447,8 +454,24 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
         pending.clear();
       };
 
+      // A read-only step: a tool that can change something and ran with no request (Antigravity's own settings let it) fails the step.
+      let unasked: string | null = null;
+      const guard = unaskedGuard(
+        (call) => {
+          const card = agyToolCard(call, ownServers);
+          return { toolName: card.toolName, allowed: isOwnServerTool(call, ownServers) || isReadOnlyTool(card.toolName, card.input) };
+        },
+        (toolName) => {
+          unasked = `Antigravity ran ${toolName} without asking (its own permission settings allow it), so this read-only step was stopped.`;
+          dropAll();
+          if (loaded && inFlight > 0) connection.notify('session/cancel', { sessionId });
+        },
+      );
       running.set(sessionId, {
-        update: (update) => live.handle(update),
+        update: (update) => {
+          live.handle(update);
+          if (readOnly && unasked === null) guard.update(obj(update));
+        },
         permission(request, signal) {
           // Seshboard's own tools (the browser, the orchestrator) go on in every mode, as for Claude Code and Copilot:
           // Antigravity asks for every MCP call, even in Auto. The browser asks for a site that isn't on this computer itself.
@@ -457,6 +480,7 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
           if (once && isOwnServerTool(request.toolCall, ownServers)) return Promise.resolve({ outcome: { outcome: 'selected', optionId: once.optionId } });
           // On a `call_mcp_tool` card Always could cover every MCP tool, so it is not offered.
           const offered = agyMcpCall(request.toolCall) ? (request.options ?? []).filter((o) => o.kind !== 'allow_always') : (request.options ?? []);
+          guard.asked(request.toolCall.toolCallId);
           const card = agyToolCard(request.toolCall, ownServers);
           // A read-only session: what only reads goes through, the rest is declined without a card.
           if (readOnly) return Promise.resolve(acpOutcome(isReadOnlyTool(card.toolName, card.input) ? { behavior: 'allow' } : { behavior: 'deny', message: READ_ONLY_STEP_REASON }, request.options ?? []));
@@ -527,7 +551,11 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
               if (--inFlight > 0 || closed) return;
               live.turnEnded();
               const reason = obj(answer).stopReason;
-              if (reason === 'refusal') events.state('error', 'Antigravity refused to go on with this request.');
+              if (unasked !== null) {
+                const failed = unasked;
+                unasked = null;
+                events.state('error', failed);
+              } else if (reason === 'refusal') events.state('error', 'Antigravity refused to go on with this request.');
               else events.state('idle');
             },
             (error: unknown) => {
@@ -536,7 +564,9 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
               live.turnEnded();
               // A crash says so on its own (`crashed`).
               if (error instanceof AcpError && (error.code === 'exited' || error.code === 'disposed')) return;
-              events.state('error', startError(error).message);
+              const failed = unasked;
+              unasked = null;
+              events.state('error', failed ?? startError(error).message);
             },
           );
       };

@@ -144,6 +144,7 @@ import {
   type CompanionAsk,
   type CompanionRelay,
   replyExcerpt,
+  noLookLine,
   type LaterDraft,
   type OrchestratorToolResult,
   type SessionStartAsk,
@@ -1199,7 +1200,7 @@ export class Companions {
     const checked = readWork(work);
     if (!checked) throw new Error('That is no setting for how it works.');
     const agent = this.agent(companion.profileId);
-    if (checked.mode !== 'on-demand' && !agent.look) throw new Error(`Check in and Proactive are not available with ${agent.name} yet.`);
+    if (checked.mode !== 'on-demand' && !agent.look) throw new Error(noLookLine(agent.name));
     this.deps.store.setWork(id, withEventSince(companion.work, checked, this.deps.store.clock()));
     this.deps.changed();
   }

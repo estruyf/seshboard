@@ -373,6 +373,79 @@ describe('agyDriver', () => {
     expect(order).toEqual(['turn ended', 'close', 'discard']);
   });
 
+  /** An `agy acp` whose fork runs `script` in its turn, and answers the prompt when it returns. */
+  function scriptedFork(script: (update: (u: Record<string, unknown>) => void) => void) {
+    const FORK = '7a1c0e52-4b3d-4e8f-9a10-00000000bbbb';
+    const fake = fakeAcpConnection(
+      {
+        'session/fork': { sessionId: FORK, configOptions: AGY_DEMO_CONFIG },
+        'session/set_mode': {},
+        'session/close': {},
+        'session/prompt': async () => {
+          script((u) => fake.update(FORK, u));
+          return { stopReason: 'end_turn' };
+        },
+      },
+      { agentInfo: { version: '1.5.30' }, agentCapabilities: { sessionCapabilities: { fork: {} } } },
+    );
+    const driver = agyDriver({ connection: fake.connection, geminiDir: mkdtempSync(join(tmpdir(), 'seshboard-agy-fork-')), binary: async () => null, has: async () => true, discard: async () => {} });
+    const ask = () => driver.ask({ sessionId: ID, cwd: '/w', model: null, prompt: 'Did it work?', onFork: () => {}, onText: () => {} });
+    return { fake, driver, ask };
+  }
+
+  it('lets what cannot change anything run unasked in Ask: reads, the task list, a page, fetch', async () => {
+    const { fake, ask } = scriptedFork((update) => {
+      update({ sessionUpdate: 'tool_call', toolCallId: 'a', name: 'update_steps', kind: 'other', status: 'in_progress' });
+      update({ sessionUpdate: 'tool_call_update', toolCallId: 'a', status: 'completed' });
+      update({ sessionUpdate: 'tool_call', toolCallId: 'b', name: 'browser_open', kind: 'other', status: 'in_progress' });
+      update({ sessionUpdate: 'tool_call_update', toolCallId: 'b', status: 'completed' });
+      update({ sessionUpdate: 'tool_call', toolCallId: 'c', name: 'read_url_content', kind: 'fetch', status: 'in_progress' });
+      update({ sessionUpdate: 'tool_call_update', toolCallId: 'c', status: 'completed' });
+      update({ sessionUpdate: 'tool_call', toolCallId: 'd', name: 'run_command', kind: 'execute', status: 'in_progress', rawInput: { CommandLine: 'git status' } });
+      update({ sessionUpdate: 'tool_call_update', toolCallId: 'd', status: 'completed' });
+      update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Fine.' } });
+    });
+    expect(await ask()).toEqual({ answer: 'Fine.', spent: 0 });
+    expect(fake.notified).toEqual([]);
+  });
+
+  it('does not stop Ask for a tool that began before its request, and names a tool that ran unasked from its later input', async () => {
+    const { fake, ask } = scriptedFork((update) => {
+      update({ sessionUpdate: 'tool_call', toolCallId: 'a', name: 'run_command', kind: 'execute', status: 'in_progress' });
+      void fake.ask('session/request_permission', { sessionId: '7a1c0e52-4b3d-4e8f-9a10-00000000bbbb', toolCall: { toolCallId: 'a', name: 'run_command', args: { CommandLine: 'rm -rf x' } }, options: [{ optionId: 'no', kind: 'reject_once' }] });
+      update({ sessionUpdate: 'tool_call_update', toolCallId: 'a', status: 'failed' });
+      update({ sessionUpdate: 'tool_call', toolCallId: 'b', name: 'edit_file', kind: 'edit', status: 'in_progress' });
+      update({ sessionUpdate: 'tool_call_update', toolCallId: 'b', status: 'in_progress', rawInput: { Path: '/w/y', Target: 'a', Replacement: 'b' } });
+      update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'After the stop.' } });
+    });
+    // No answer from after the stop, and the error names the tool from the merged call.
+    expect(await ask()).toEqual({ answer: null, error: 'Antigravity ran Edit without asking (its own permission settings allow it)', spent: 0 });
+    expect(fake.notified.map((n) => n.method)).toEqual(['session/cancel']);
+  });
+
+  it('counts an update for a call it never saw as run unasked, and turns Ask off for the profile after', async () => {
+    const { ask } = scriptedFork((update) => update({ sessionUpdate: 'tool_call_update', toolCallId: 'ghost', status: 'completed' }));
+    const first = await ask();
+    expect(first.error).toMatch(/ran .* without asking/);
+    await expect(ask()).rejects.toThrow("Antigravity's own settings let tools run without asking, so Ask is off for this profile until Seshboard restarts.");
+  });
+
+  it('stops a read-only step whose tool that can change something ran with no request, and lets reads and the task list run', async () => {
+    const { fake, driver, prompts } = fakeAgy();
+    const r = recorder();
+    const session = await driver.start({ cwd: '/w', model: null, permissionMode: 'default', readOnly: true }, r.events);
+    await session.send('Review', []);
+    fake.update(ID, { sessionUpdate: 'tool_call', toolCallId: 'a', name: 'update_steps', kind: 'other', status: 'completed' });
+    fake.update(ID, { sessionUpdate: 'tool_call', toolCallId: 'b', name: 'view_file', kind: 'read', status: 'completed' });
+    expect(fake.notified).toEqual([]);
+    fake.update(ID, { sessionUpdate: 'tool_call', toolCallId: 'c', name: 'edit_file', kind: 'edit', status: 'in_progress', rawInput: { Path: '/w/a.txt' } });
+    fake.update(ID, { sessionUpdate: 'tool_call_update', toolCallId: 'c', status: 'completed' });
+    expect(fake.notified.map((n) => n.method)).toEqual(['session/cancel']);
+    prompts[0]!.resolve({ stopReason: 'cancelled' });
+    await tick();
+    expect(r.states.at(-1)).toMatch(/^error: Antigravity ran .* without asking .*read-only step was stopped\./);
+  });
+
   it('lists the MCP servers of its config for Tools, and leaves turning them on or off to Antigravity', async () => {
     const { driver, geminiDir } = fakeAgy();
     mkdirSync(join(geminiDir, 'config'), { recursive: true });

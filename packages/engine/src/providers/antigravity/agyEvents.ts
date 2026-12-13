@@ -197,7 +197,7 @@ export interface AgyTimes {
 const iso = (ms: number | null) => (ms === null || !Number.isFinite(ms) ? undefined : new Date(ms).toISOString());
 
 /** A call's state as the replay or the stream left it, merged from its `tool_call` and every `tool_call_update`. */
-function merge(previous: AcpToolCall | undefined, update: AcpToolCall): AcpToolCall {
+export function mergeCall(previous: AcpToolCall | undefined, update: AcpToolCall): AcpToolCall {
   if (!previous) return update;
   const next: AcpToolCall = { ...previous };
   for (const [key, value] of Object.entries(update)) if (value !== undefined && value !== null && key !== 'sessionUpdate') (next as unknown as Loose)[key] = value;
@@ -311,7 +311,7 @@ export function agyMessages(sessionId: string, updates: readonly unknown[], time
           flush();
           order.push(callId);
           calls.set(callId, { call: update as unknown as AcpToolCall, id: nextId() });
-        } else known.call = merge(known.call, update as unknown as AcpToolCall);
+        } else known.call = mergeCall(known.call, update as unknown as AcpToolCall);
         break;
       }
       default:
