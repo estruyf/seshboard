@@ -46,7 +46,7 @@ export interface VibeSourceOptions {
   /**
    * Whether a session that has a parent is a subagent's (it opens from its parent, and stays out of the list). A fork
    * has a parent too, so `parentSessionId` alone says nothing: Vibe marks a subagent with `subagent_spawn_key` in its
-   * `meta.json`. Without it, or when it can't tell, a session stays in the list.
+   * `listing-summary.json` (`vibeSubagentCheck`). Without it, or when it can't tell, a session stays in the list.
    */
   subagent?: (sessionId: string) => boolean;
   now?: () => number;

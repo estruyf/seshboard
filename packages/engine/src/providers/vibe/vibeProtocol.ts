@@ -38,7 +38,7 @@ export interface VibeSessionItem {
   updatedAt: number;
   /** The session's own model, which can differ from `setup/status`'s `activeModel`. */
   model: string | null;
-  /** Set on a subagent's session: it opens from its parent, and stays out of the list. */
+  /** Set on a subagent's session and on a fork of one: a subagent is told by `subagent_spawn_key` in its `listing-summary.json` (`vibeSubagentCheck`). */
   parentSessionId: string | null;
   rootSessionId: string | null;
   /** Set once Vibe archived it: left out of the list. */

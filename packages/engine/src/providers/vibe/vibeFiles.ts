@@ -18,18 +18,31 @@ export function vibeTrashPaths(vibeHomeDir: string, sessionId: string): string[]
 }
 
 /**
- * Whether a session is a subagent's: Vibe marks one with `subagent_spawn_key` in its `meta.json` (a fork has a parent
- * session too, without it). False when the file is missing or unreadable, so such a session stays listed.
+ * Whether a session is a subagent's. A subagent and a fork both have a parent, so `parentSessionId` can't tell them
+ * apart; Vibe's `listing-summary.json` beside the session's journal (the app-server's own file, written for each
+ * session, a subagent's too, which has no `meta.json`) does: `entry.metadata.subagent_spawn_key` is set on a subagent
+ * only (checked live, Vibe 3.2.3). A file that is missing or unreadable says nothing: the session stays listed and is
+ * read again next time. What was read is kept per session, since a session never becomes a subagent or stops being one.
  */
-export function vibeIsSubagent(sessionsDir: string, sessionId: string): boolean {
-  if (!SESSION_DIR.test(sessionId)) return false;
-  try {
-    const meta: unknown = JSON.parse(readFileSync(join(sessionsDir, sessionId, 'meta.json'), 'utf8'));
-    const key = meta && typeof meta === 'object' ? (meta as Record<string, unknown>).subagent_spawn_key : null;
-    return key !== null && key !== undefined && key !== '';
-  } catch {
-    return false;
-  }
+export function vibeSubagentCheck(sessionsDir: string): (sessionId: string) => boolean {
+  const known = new Map<string, boolean>();
+  return (sessionId) => {
+    const cached = known.get(sessionId);
+    if (cached !== undefined) return cached;
+    if (!SESSION_DIR.test(sessionId)) return false;
+    try {
+      const summary: unknown = JSON.parse(readFileSync(join(sessionsDir, sessionId, 'listing-summary.json'), 'utf8'));
+      const metadata = ((summary as { entry?: { metadata?: unknown } } | null)?.entry?.metadata ?? null) as Record<string, unknown> | null;
+      // No `metadata` is a file of a shape not known: unknown, not "not a subagent".
+      if (!metadata || typeof metadata !== 'object') return false;
+      const key = metadata.subagent_spawn_key;
+      const subagent = key !== null && key !== undefined && key !== '';
+      known.set(sessionId, subagent);
+      return subagent;
+    } catch {
+      return false;
+    }
+  };
 }
 
 /** Where a session's journal (its `.jsonl` files, with chunk files beside them) is. */

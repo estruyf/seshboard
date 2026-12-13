@@ -156,7 +156,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 ### Fixed
 
 - **Mistral Vibe sessions start with the login from `vibe --setup`.** A Vibe signed in through the Keychain or the new Mistral sign-in no longer fails with "Missing MISTRAL_API_KEY" when Seshboard starts a session.
-- **Forked Mistral Vibe sessions show in the sidebar.** A session you fork, here or in Vibe's own CLI, was left out of the list as if it were a subagent's.
+- **Forked Mistral Vibe sessions show in the sidebar.** A session you fork, here or in Vibe's own CLI, was left out of the list as if it were a subagent's. Subagents stay out.
 - **Moving, context and Try again work for other agents' sessions.** A Copilot, Codex, Antigravity or Vibe session now goes on in the new folder when you move it (once its turn is over), shows what fills its context window, and has a Try again button when your message did not reach it. Context and Try again notices name the agent instead of Claude Code. Sending from VS Code now reaches these sessions too.
 - **Reload skills now works for Copilot sessions.** A skill added while the session runs shows in the `/` list at once after Reload skills in the palette, and after the next turn when you use the refresh button in Tools.
 - **Codex sessions keep skim marks and use your own MCP tools.** Skim marks now reach Codex sessions. Outside Auto mode, a call to one of your own MCP servers now asks on a card, as Codex's other approvals do, instead of failing. Usage now counts the tokens of rollouts Codex compressed.
