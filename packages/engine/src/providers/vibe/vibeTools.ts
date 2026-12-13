@@ -54,7 +54,7 @@ export function vibeCapabilities(lists: { live: boolean; mcp: readonly VibeMcpSo
     commands: vibeSkills(lists.skills),
     plugins: [],
     // The switch writes `disabled` into Vibe's config.toml, so it holds for every session, which the note says.
-    reconnectNote: `A switch is saved in config.toml in ${lists.home ?? "Vibe's folder"}, which Vibe in a terminal uses too. Reconnect restarts every server of this session.`,
+    reconnectNote: `A switch is saved in config.toml in ${lists.home ?? "Vibe's folder"}, which Vibe in a terminal uses too. Vibe rewrites config.toml, so its comments are lost. Reconnect restarts every server of this session.`,
   };
 }
 
