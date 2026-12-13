@@ -1,4 +1,4 @@
-import { lstatSync, readdirSync, statSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ProviderFiles } from '../provider.ts';
 
@@ -15,6 +15,21 @@ export function vibeTrashPaths(vibeHomeDir: string, sessionId: string): string[]
   const path = join(vibeSessionsDir(vibeHomeDir), sessionId);
   const stat = lstatSync(path, { throwIfNoEntry: false });
   return stat && !stat.isSymbolicLink() && stat.isDirectory() ? [path] : [];
+}
+
+/**
+ * Whether a session is a subagent's: Vibe marks one with `subagent_spawn_key` in its `meta.json` (a fork has a parent
+ * session too, without it). False when the file is missing or unreadable, so such a session stays listed.
+ */
+export function vibeIsSubagent(sessionsDir: string, sessionId: string): boolean {
+  if (!SESSION_DIR.test(sessionId)) return false;
+  try {
+    const meta: unknown = JSON.parse(readFileSync(join(sessionsDir, sessionId, 'meta.json'), 'utf8'));
+    const key = meta && typeof meta === 'object' ? (meta as Record<string, unknown>).subagent_spawn_key : null;
+    return key !== null && key !== undefined && key !== '';
+  } catch {
+    return false;
+  }
 }
 
 /** Where a session's journal (its `.jsonl` files, with chunk files beside them) is. */

@@ -4,7 +4,7 @@ import type { LogLevel } from '@seshboard/protocol';
 import type { DriverStatus, ProviderAdapter, ProviderFiles } from '../provider.ts';
 import { createVibeAppServer, VibeServerError, type VibeAppServer, type VibeAppServerOptions } from './vibeAppServer.ts';
 import { findVibe, type VibeBinary } from './vibeBinary.ts';
-import { vibeSessionFiles, vibeSessionsDir, vibeTrashPaths } from './vibeFiles.ts';
+import { vibeIsSubagent, vibeSessionFiles, vibeSessionsDir, vibeTrashPaths } from './vibeFiles.ts';
 import { vibeDriver } from './vibeDriver.ts';
 import { vibeSessionSource } from './vibeSource.ts';
 
@@ -123,7 +123,7 @@ export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = a
     }
   };
   const files = vibeSessionFiles(folder);
-  const source = vibeSessionSource(server, { log, changes: () => journalChanges(files) });
+  const source = vibeSessionSource(server, { log, changes: () => journalChanges(files), subagent: (id) => vibeIsSubagent(folder, id) });
   // The running sessions' app-servers, separate from the reading one so a read never blocks a turn: one connection
   // (one process) per running session and per Ask, because Vibe attaches a single session to a connection and starting
   // another shuts the first down. Each declares both callback kinds: without them Vibe refuses to deliver its approval

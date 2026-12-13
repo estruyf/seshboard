@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { rmSync, realpathSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { vibeSessionsDir, vibeTrashPaths } from './vibeFiles.ts';
+import { vibeIsSubagent, vibeSessionsDir, vibeTrashPaths } from './vibeFiles.ts';
 
 const id = '9f1d5a4e-2b3c-4d5e-8f70-1a2b3c4d5e6f';
 
@@ -48,6 +48,28 @@ describe('vibeTrashPaths', () => {
       mkdirSync(vibeSessionsDir(home), { recursive: true });
       writeFileSync(join(vibeSessionsDir(home), id), '');
       expect(vibeTrashPaths(home, id)).toEqual([]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('vibeIsSubagent', () => {
+  it("is true only for a session whose meta.json has a subagent_spawn_key; a missing or broken file keeps the session listed", () => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), 'vibe-files-')));
+    try {
+      const dir = vibeSessionsDir(home);
+      const meta = (name: string, text: string) => {
+        mkdirSync(join(dir, name), { recursive: true });
+        writeFileSync(join(dir, name, 'meta.json'), text);
+      };
+      meta('sub', JSON.stringify({ parent_session_id: 'p', subagent_spawn_key: 'task-1' }));
+      meta('fork', JSON.stringify({ parent_session_id: 'p', subagent_spawn_key: null }));
+      meta('plain', JSON.stringify({ parent_session_id: null }));
+      meta('broken', '{not json');
+      mkdirSync(join(dir, 'nometa'), { recursive: true });
+      expect(vibeIsSubagent(dir, 'sub')).toBe(true);
+      for (const name of ['fork', 'plain', 'broken', 'nometa', 'absent', '../x']) expect(vibeIsSubagent(dir, name)).toBe(false);
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
