@@ -89,6 +89,19 @@ describe('ProviderHosts visuals', () => {
   });
 });
 
+describe('ProviderHosts unattended runs', () => {
+  it('keeps a scheduled run unattended when it is resumed after a close', async () => {
+    const started: Array<boolean | undefined> = [];
+    const { hosts, driver } = setup();
+    const start = driver.start.bind(driver);
+    driver.start = (config, events) => (started.push(config.unattended), start(config, events));
+    await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'Nightly', attachments: [], model: null, unattended: true });
+    await hosts.close(ID);
+    await send(hosts, 'go on');
+    expect(started).toEqual([true, true]);
+  });
+});
+
 describe('ProviderHosts orchestrator', () => {
   it('starts and resumes an orchestrator with the orchestrator server and its role, and other sessions without', async () => {
     const started: Array<{ servers: unknown; instructions: unknown }> = [];

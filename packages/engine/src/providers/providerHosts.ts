@@ -210,6 +210,7 @@ export class ProviderHosts {
     host.session = session;
     host.info = { ...host.info, sessionId: session.sessionId };
     this.hosts.set(session.sessionId, host);
+    if (params.unattended) this.unattended.add(session.sessionId);
     this.deps.settings?.set(session.sessionId, { model: params.model, effort, permissionMode: host.info.permissionMode });
     this.deps.onCreated(session.sessionId, params.cwd);
     this.deps.onInfo(host.info);
@@ -505,6 +506,9 @@ export class ProviderHosts {
     await Promise.all([...this.hosts].map(([id, host]) => (host.session ? this.reloadSkillsOf(id, host.session) : undefined)));
   }
 
+  /** Sessions a scheduled run started with nobody to watch (no next-action prediction), so a resume after a close stays that way. */
+  private readonly unattended = new Set<string>();
+
   /** Sessions whose reload already failed once: a CLI without `skills.reload` is logged once, not on every reload. */
   private readonly reloadFailed = new Set<string>();
 
@@ -753,7 +757,7 @@ export class ProviderHosts {
     host.orchestrator = this.deps.isOrchestrator?.(sessionId) ?? false;
     host.appendSystem = this.deps.appendSystemFor?.(sessionId) ?? null;
     try {
-      host.session = await adapter.driver.start({ cwd, model, effort, permissionMode, resume: sessionId, readOnly: host.readOnly, ...(await this.ownServers(host)), ...this.appended(host), ...this.memoryFor(adapter) }, this.eventsFor(host));
+      host.session = await adapter.driver.start({ cwd, model, effort, permissionMode, resume: sessionId, readOnly: host.readOnly, ...(this.unattended.has(sessionId) ? { unattended: true } : {}), ...(await this.ownServers(host)), ...this.appended(host), ...this.memoryFor(adapter) }, this.eventsFor(host));
     } catch (error) {
       this.hosts.delete(sessionId);
       this.reloadFailed.delete(sessionId);
