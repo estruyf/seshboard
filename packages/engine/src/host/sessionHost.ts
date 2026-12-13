@@ -220,7 +220,7 @@ export function uncheckedTools(message: Extract<SDKMessage, { type: 'result' }>)
 const STREAM_FLUSH_MS = 30;
 
 /** The longest suggested reply kept: a predicted next message is short, and a long one is no quick reply. */
-const SUGGESTION_MAX = 500;
+export const SUGGESTION_MAX = 500;
 
 /** The tools of Seshboard's `visualize` server, as Claude Code names them: allowed without asking. */
 const VISUALIZE_TOOLS = ['mcp__visualize__read_me', 'mcp__visualize__show_widget'];

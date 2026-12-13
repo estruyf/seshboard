@@ -126,6 +126,8 @@ export interface DriverEvents {
   apiRetry?(retry: ApiRetry | null): void;
   /** The call it is in now (null: between calls), for the session's "now" line. */
   step?(step: LiveStep | null): void;
+  /** The provider's guess at your next message, after a turn (null: none); the message box offers it as a quick reply. */
+  suggestion?(text: string | null): void;
 }
 
 /** An MCP server an agent starts as a process and talks to over stdio (Seshboard's `visualize`). */

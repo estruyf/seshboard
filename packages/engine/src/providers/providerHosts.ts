@@ -37,7 +37,7 @@ import {
   type ContextUsage,
 } from '@seshboard/protocol';
 import type { RawSessionMessage } from '../claude/transcript.ts';
-import type { TurnOutcome } from '../host/sessionHost.ts';
+import { SUGGESTION_MAX, type TurnOutcome } from '../host/sessionHost.ts';
 import { summarise, type StoredUpNext } from '../host/upNextStore.ts';
 import { settledForMove } from '../host/hostManager.ts';
 import { isReadOnlyTool, READ_ONLY_REASON, type AskResult, type AskText } from '../host/sideQuestions.ts';
@@ -778,7 +778,7 @@ export class ProviderHosts {
       host.stopping = false;
       this.undelivered.set(host.info.sessionId, { text, attachments: [...attachments] });
     }
-    this.update(host, { state: host.permissions.size ? 'needs-you' : 'running', promptedAt: Date.now(), error: null, unsent: undefined });
+    this.update(host, { state: host.permissions.size ? 'needs-you' : 'running', promptedAt: Date.now(), error: null, unsent: undefined, suggestion: undefined });
     try {
       const sent = await host.session!.send(this.expand(host.info.sessionId, text), attachments, steer);
       if (!steer) this.undelivered.delete(host.info.sessionId);
@@ -894,7 +894,8 @@ export class ProviderHosts {
       state: (state: 'running' | 'idle' | 'error', error?: string) => {
         if (state === 'running') {
           host.inTurn = true;
-          this.update(host, { state: host.permissions.size ? 'needs-you' : 'running' });
+          // A suggestion answers the turn before: a new one leaves nothing to answer.
+          this.update(host, { state: host.permissions.size ? 'needs-you' : 'running', ...(host.info.suggestion ? { suggestion: undefined } : {}) });
           return;
         }
         const ended = host.inTurn;
@@ -903,7 +904,7 @@ export class ProviderHosts {
         host.stopping = false;
         // Stop holds Up next, and so does a failed turn; Send now (`continue`) goes on with it.
         const queueHold = !host.queue.length ? null : state === 'error' ? 'error' : stopped === 'hold' ? 'stopped' : host.info.queueHold;
-        this.update(host, { ...(state === 'error' ? { state: 'error' as const, error: error ?? null, queueHold } : { state: 'idle' as const, queueHold }), ...(host.info.compacting ? { compacting: false } : {}), ...(host.info.apiRetry ? { apiRetry: undefined } : {}), ...(host.info.step ? { step: undefined } : {}) });
+        this.update(host, { ...(state === 'error' ? { state: 'error' as const, error: error ?? null, queueHold } : { state: 'idle' as const, queueHold }), ...(host.info.compacting ? { compacting: false } : {}), ...(host.info.apiRetry ? { apiRetry: undefined } : {}), ...(host.info.step ? { step: undefined } : {}), ...(state === 'error' && host.info.suggestion ? { suggestion: undefined } : {}) });
         if (ended) {
           const outcome: TurnOutcome =
             state === 'error'
@@ -970,6 +971,11 @@ export class ProviderHosts {
       },
       apiRetry: (retry: ApiRetry | null) => {
         if (retry || host.info.apiRetry) this.update(host, { apiRetry: retry ?? undefined });
+      },
+      suggestion: (text: string | null) => {
+        // One that comes while a turn runs answers nothing yet.
+        const suggestion = host.inTurn ? undefined : text?.trim().slice(0, SUGGESTION_MAX) || undefined;
+        if (suggestion !== host.info.suggestion) this.update(host, { suggestion });
       },
       step: (step: LiveStep | null) => {
         if (step || host.info.step) this.update(host, { step: step ?? undefined });

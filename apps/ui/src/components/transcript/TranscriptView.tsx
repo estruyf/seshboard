@@ -3276,7 +3276,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                   onInterrupt={interrupt}
                   onBackground={canBackground(activeHost) ? background : undefined}
                   agent={agentName}
-                  reply={activeHost && !otherProvider ? activeHost.suggestion : null}
+                  reply={activeHost ? activeHost.suggestion : null}
                   ask={boxAsk}
                   onEscape={escapeBox}
                   onCycleMode={canCycleMode ? cycleMode : undefined}

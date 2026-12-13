@@ -19,12 +19,15 @@ export class CopilotLive {
   private streaming = false;
   /** The retry line is up: the next sign of progress takes it down. */
   private retrying = false;
+  /** The newest snapshot of Copilot's predictions (`epoch`, `revision`), and the reply in it. */
+  private prediction: { epoch: number; revision: number } | null = null;
+  private reply: string | null = null;
   /** The call the "now" line shows. */
   private stepId: string | null = null;
   /** Premium requests this session has used while it ran here. */
   private spent = 0;
 
-  constructor(private readonly events: Pick<DriverEvents, 'stream' | 'messages' | 'state' | 'usage' | 'model' | 'compacting' | 'apiRetry' | 'step'>) {}
+  constructor(private readonly events: Pick<DriverEvents, 'stream' | 'messages' | 'state' | 'usage' | 'model' | 'compacting' | 'apiRetry' | 'step' | 'suggestion'>) {}
 
   handle(event: CopilotEvent): void {
     const data = (event.data ?? {}) as Record<string, unknown>;
@@ -38,7 +41,11 @@ export class CopilotLive {
     if (this.retrying && !sub && PROGRESS.has(event.type)) this.retry(null);
     switch (event.type) {
       case 'assistant.turn_start':
-        if (!sub) this.events.state('running');
+        if (!sub) {
+          // What it guessed answered the turn before.
+          this.reply = null;
+          this.events.state('running');
+        }
         break;
       case 'assistant.message_delta':
         if (!sub && str(data.deltaContent)) this.delta('text', str(data.deltaContent)!);
@@ -98,6 +105,9 @@ export class CopilotLive {
         this.retry({ attempt: typeof data.attempt === 'number' ? data.attempt : 1, maxRetries: 0, delayMs: Math.max(0, wait) * 1000, status: 529, at: Date.now() });
         break;
       }
+      case 'next_action_prediction.changed':
+        if (!sub) this.predicted(data);
+        break;
       case 'session.compaction_start':
         this.events.compacting?.(true);
         break;
@@ -108,6 +118,8 @@ export class CopilotLive {
         this.endStep();
         this.clear();
         this.events.state('idle');
+        // A guess that came before the turn ended is offered now.
+        if (this.reply) this.events.suggestion?.(this.reply);
         break;
       case 'session.error':
         this.endStep();
@@ -118,6 +130,20 @@ export class CopilotLive {
         break;
     }
     if (!ends) this.send(messages);
+  }
+
+  /**
+   * Copilot's guess at your next message. Snapshots can arrive out of order: the highest (epoch, revision) is the
+   * current one. A steer is for the turn that runs, not a reply; one already applied (autopilot) leaves nothing to take.
+   */
+  private predicted(data: Record<string, unknown>): void {
+    const { epoch, revision } = data;
+    if (typeof epoch !== 'number' || typeof revision !== 'number') return;
+    if (this.prediction && (epoch < this.prediction.epoch || (epoch === this.prediction.epoch && revision <= this.prediction.revision))) return;
+    this.prediction = { epoch, revision };
+    const reply = (Array.isArray(data.suggestions) ? data.suggestions : []).find((s: Record<string, unknown>) => s?.kind === 'reply' && s.applied !== true && typeof s.text === 'string' && s.text.trim());
+    this.reply = reply ? String(reply.text) : null;
+    this.events.suggestion?.(this.reply);
   }
 
   private endStep(): void {

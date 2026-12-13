@@ -62,6 +62,7 @@ function fakeSdk(auth: { isAuthenticated: boolean; statusMessage?: string; login
       },
       skills: { reload: async () => (calls.push('skills:reload'), {}), list: async () => ({ skills: [{ name: 'deploy', description: 'Ship it', source: 'project' }, { name: 'github-pr-media', source: 'builtin' }] }) },
       agent: { list: async () => ({ agents: [{ name: 'reviewer', description: 'Reviews code' }] }) },
+      options: { update: async (params) => void calls.push(`options:${JSON.stringify(params)}`) },
       name: { set: async ({ name }) => void calls.push(`name:${name}`) },
       history: {
         listRewindPoints: async () => rewind.points,
@@ -109,7 +110,7 @@ function fakeSdk(auth: { isAuthenticated: boolean; statusMessage?: string; login
 }
 
 function recorder() {
-  const log = { stream: [] as Array<Omit<StreamDelta, 'sessionId'>>, messages: [] as RawSessionMessage[], states: [] as string[], permissions: [] as Array<Omit<PermissionRequest, 'sessionId'>>, done: [] as string[], usage: [] as unknown[], models: [] as string[], tasks: [] as BackgroundTask[][], modes: [] as string[], compacting: [] as boolean[], retries: [] as Array<unknown>, steps: [] as Array<unknown> };
+  const log = { stream: [] as Array<Omit<StreamDelta, 'sessionId'>>, messages: [] as RawSessionMessage[], states: [] as string[], permissions: [] as Array<Omit<PermissionRequest, 'sessionId'>>, done: [] as string[], usage: [] as unknown[], models: [] as string[], tasks: [] as BackgroundTask[][], modes: [] as string[], compacting: [] as boolean[], retries: [] as Array<unknown>, steps: [] as Array<unknown>, suggestions: [] as Array<string | null> };
   const events: DriverEvents = {
     stream: (d) => log.stream.push(d),
     messages: (m) => log.messages.push(...m),
@@ -123,6 +124,7 @@ function recorder() {
     compacting: (on) => log.compacting.push(on),
     apiRetry: (r) => log.retries.push(r),
     step: (s) => log.steps.push(s),
+    suggestion: (t) => log.suggestions.push(t),
   };
   return { log, events };
 }
@@ -501,6 +503,33 @@ describe('copilotDriver', () => {
     sdk.emit({ type: 'tool.execution_start', data: { toolCallId: 't2', toolName: 'bash', arguments: { command: 'npm test' } } });
     sdk.emit({ type: 'session.idle', data: {} });
     expect(log.steps).toEqual([{ tool: 'Edit', file: '/work/demo/src/a.ts' }, null, { tool: 'Bash', command: 'npm test' }, null]);
+  });
+
+  it("turns Copilot's next-action prediction on, and offers its reply once the turn is over", async () => {
+    const sdk = fakeSdk();
+    const { log, events } = recorder();
+    await copilotDriver({ binary, env, createClient: sdk.createClient }).start({ cwd: '/work/demo', model: null, permissionMode: 'default' }, events);
+    expect(sdk.calls).toContain('options:{"execution":{"nextActionPrediction":{"enabled":true}}}');
+    const snapshot = (revision: number, suggestions: unknown[]) => sdk.emit({ type: 'next_action_prediction.changed', data: { epoch: 1, revision, suggestions } });
+    sdk.emit({ type: 'assistant.turn_start', data: {} });
+    // It arrives while the turn runs (a steer is for the turn, not a reply), and is offered when the turn ends.
+    snapshot(1, [{ id: 's1', kind: 'steer', text: 'Use the cache' }, { id: 's2', kind: 'reply', text: 'yes, run the tests' }]);
+    sdk.emit({ type: 'session.idle', data: {} });
+    // An older snapshot, and one already applied (autopilot), change nothing.
+    snapshot(1, []);
+    expect(log.suggestions).toEqual(['yes, run the tests', 'yes, run the tests']);
+    snapshot(2, [{ id: 's3', kind: 'reply', text: 'go', applied: true }]);
+    expect(log.suggestions.at(-1)).toBeNull();
+    // A new turn answers it: nothing is offered from the one before.
+    sdk.emit({ type: 'assistant.turn_start', data: {} });
+    sdk.emit({ type: 'session.idle', data: {} });
+    expect(log.suggestions).toHaveLength(3);
+  });
+
+  it('does not ask Copilot for a suggested reply in a read-only session', async () => {
+    const sdk = fakeSdk();
+    await copilotDriver({ binary, env, createClient: sdk.createClient }).start({ cwd: '/work/demo', model: null, permissionMode: 'default', readOnly: true }, recorder().events);
+    expect(sdk.calls.some((c) => c.startsWith('options:'))).toBe(false);
   });
 
   it('offers Fusion tiers after Auto, starts and switches to them with the tier, and reports them back', async () => {

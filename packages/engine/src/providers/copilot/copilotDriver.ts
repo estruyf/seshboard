@@ -54,6 +54,8 @@ export interface CopilotSdkSession {
       previewRewind(params: { eventId: string }): Promise<{ available: boolean; reason?: string; files: Array<{ path: string; linesAdded: number; linesRemoved: number }> }>;
       rewind(params: { eventId: string; mode: 'conversation' | 'conversation-and-files' }): Promise<{ outcome: string; restoredFiles: string[]; error?: string }>;
     };
+    /** Session options that can change while it runs: Next Action Prediction (the suggested reply) is turned on here. */
+    options?: { update(params: { execution?: { nextActionPrediction?: { enabled: boolean } } }): Promise<unknown> };
     /** Its shell commands and agents, the ones running in the background among them. */
     tasks: { list(): Promise<{ tasks: CopilotTask[] }>; cancel(params: { id: string }): Promise<{ cancelled: boolean }> };
   };
@@ -692,6 +694,8 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
       // Only once it started: a start that failed leaves nothing for MCP Apps to call.
       running.set(session.sessionId, session);
       const live = new CopilotLive(events);
+      // Copilot's guess at your next message, as Claude Code's prompt suggestions are on for every session that can reply. A Copilot without it says so here: no suggestion.
+      if (events.suggestion && !config.readOnly) void session.rpc.options?.update({ execution: { nextActionPrediction: { enabled: true } } }).catch(() => {});
       /** Reads the session's tasks again: the background ones show in the pill and the panel. */
       const refreshTasks = () => {
         if (!events.tasks) return;

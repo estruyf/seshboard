@@ -103,4 +103,43 @@ describe.skipIf(!cwd)('live GitHub Copilot session', () => {
       await driver.dispose();
     }
   }, 180_000);
+  it('says what it does, shows a compaction, and offers a reply to what it said', async () => {
+    const provider = copilotProvider({ profileId: 'live', copilotHome: copilotHome(process.env, homedir()), userHome: homedir() });
+    const driver = provider.driver as CopilotDriver;
+    try {
+      const messages: RawSessionMessage[] = [];
+      const seen = { steps: [] as unknown[], compacting: [] as boolean[], suggestions: [] as Array<string | null> };
+      let idle: () => void = () => {};
+      let done = new Promise<void>((resolve) => (idle = resolve));
+      const events: DriverEvents = {
+        stream: () => {},
+        messages: (m) => messages.push(...m),
+        state: (s) => s !== 'running' && idle(),
+        // A command in the throwaway repository: allowed, so a step shows.
+        permission: (r) => session.respond(r.requestId, { behavior: 'allow' }),
+        permissionDone: () => {},
+        usage: () => {},
+        model: () => {},
+        step: (step) => seen.steps.push(step),
+        compacting: (on) => seen.compacting.push(on),
+        suggestion: (text) => seen.suggestions.push(text),
+      };
+      const session = await driver.start({ cwd: cwd!, model: process.env.SESHBOARD_LIVE_COPILOT_MODEL ?? null, permissionMode: 'default' }, events);
+      await session.send('Run the shell command `echo seshboard` and tell me what it printed, in one short sentence.', []);
+      await done;
+      expect(seen.steps.some((s) => s && (s as { tool: string }).tool === 'Bash')).toBe(true);
+      expect(seen.steps.at(-1)).toBeNull();
+      // Copilot's guess (a newer CLI than 1.0.125 sends one) isn't asserted: a plan or a rollout may leave it out.
+
+      done = new Promise<void>((resolve) => (idle = resolve));
+      await session.send('/compact', []);
+      await done;
+      await vi.waitFor(() => expect(seen.compacting).toContain(false), { timeout: 60_000 });
+      expect(seen.compacting).toEqual([true, false]);
+      expect(messages.some((m) => m.type === 'system' && (m.message as { subtype?: string }).subtype === 'compact_boundary')).toBe(true);
+      await session.close();
+    } finally {
+      await driver.dispose();
+    }
+  }, 240_000);
 });

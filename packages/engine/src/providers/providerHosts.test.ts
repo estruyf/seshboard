@@ -679,6 +679,22 @@ describe('ProviderHosts move, context and retry', () => {
     expect(last().step).toBeUndefined();
   });
 
+  it('offers the provider\'s suggested reply between turns, and takes it back when a turn starts', async () => {
+    const { hosts, events, last, turn } = setup();
+    await send(hosts, 'go');
+    // While the turn runs, a guess answers nothing yet.
+    events().suggestion!('yes');
+    expect(last().suggestion).toBeUndefined();
+    turn.end();
+    events().suggestion!(' yes, run the tests ');
+    expect(last().suggestion).toBe('yes, run the tests');
+    events().suggestion!(null);
+    expect(last().suggestion).toBeUndefined();
+    events().suggestion!('go');
+    await send(hosts, 'next');
+    expect(last().suggestion).toBeUndefined();
+  });
+
   it('does not send a message again that the provider got, even when its turn failed', async () => {
     const { hosts, calls, turn, events } = setup();
     await send(hosts, 'fix it');

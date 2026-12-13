@@ -34,4 +34,4 @@ export function quickReplyLabel(reply: string): string {
 }
 
 /** Settings › Conversation's "Suggested replies", in the settings and in their search. */
-export const QUICK_REPLY_DETAIL = 'After Claude finishes, the message box offers the reply Claude Code expects from you, such as "go". Click it to send it, or press Tab to put it in the box. Only for Claude Code sessions.';
+export const QUICK_REPLY_DETAIL = 'After Claude finishes, the message box offers the reply Claude Code expects from you, such as "go". Click it to send it, or press Tab to put it in the box. Only for Claude Code and GitHub Copilot sessions.';

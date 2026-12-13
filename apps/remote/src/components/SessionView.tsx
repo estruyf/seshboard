@@ -812,7 +812,7 @@ export function SessionView({
               working={working}
               elsewhere={jobThread && threadTarget === 'companion'}
               answering={Boolean(open)}
-              reply={session?.provider ? null : (session?.suggestion ?? null)}
+              reply={session?.suggestion ?? null}
               idle={replyDraft?.to.job ? `Reply about ${replyDraft.to.job.title}` : jobFilter && chat ? `Reply about ${chat.titles.get(jobFilter) ?? 'this job'}` : jobThread && starter ? (threadTarget === 'session' ? 'Message the session' : `Ask ${starter.name} about this job`) : idlePlaceholder}
               who={ownCompanion?.name ?? 'Claude'}
               focus={replyFocus}
