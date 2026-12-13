@@ -223,6 +223,11 @@ export interface ProviderDriver {
   capabilities?(cwd: string): Promise<Capabilities>;
   start(config: DriverSessionConfig, events: DriverEvents): Promise<DriverSession>;
   /**
+   * The provider saves the system text with the session when it starts and takes no other on a resume (Antigravity's),
+   * so a restart can't bring a text that changed since: `systemOutdated` doesn't close an idle session for it.
+   */
+  keepsSystemText?: boolean;
+  /**
    * Ask about this session: a throwaway fork of it answers `prompt` with tools that only read, beside whatever the
    * session does, and nothing reaches its conversation. `onFork` names the fork as soon as it exists (to keep it out of
    * the sidebar); it is gone when this resolves. `spent`: what the answer cost in the provider's unit.

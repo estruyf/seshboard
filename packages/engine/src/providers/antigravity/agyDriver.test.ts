@@ -116,18 +116,17 @@ describe('agyDriver', () => {
     await expect(driver.start({ cwd: '/w', resume: '7a1c0e52-4b3d-4e8f-9a10-00000000ffff', model: null, permissionMode: 'default' }, recorder().events)).rejects.toThrow(/doesn't have this session/);
   });
 
-  it('sends the system text on a load and on a resume after a crash, as on a start', async () => {
+  it('sends the system text on a start only: Antigravity saves it, and a load or resume would stack it again', async () => {
     const { fake, driver } = fakeAgy({ 'session/load': { sessionId: ID, configOptions: AGY_DEMO_CONFIG }, 'session/resume': { sessionId: ID } });
-    const append = (text: string) => ({ _meta: { antigravity: { systemPrompt: { append: text } } } });
     const config = { cwd: '/w', model: null, permissionMode: 'default' as const, instructions: 'You are Nova.', appendSystem: 'Orchestrate.' };
-    const text = 'You are Nova.\n\nOrchestrate.';
     const loaded = await driver.start({ ...config, resume: ID }, recorder().events);
-    expect(fake.requests.find((q) => q.method === 'session/load')!.params).toMatchObject(append(text));
+    expect(fake.requests.find((q) => q.method === 'session/load')!.params).not.toHaveProperty('_meta');
     fake.exit();
     await loaded.send('Again', []);
-    expect(fake.requests.find((q) => q.method === 'session/resume')!.params).toMatchObject(append(text));
+    expect(fake.requests.find((q) => q.method === 'session/resume')!.params).not.toHaveProperty('_meta');
     await driver.start(config, recorder().events);
-    expect(fake.requests.find((q) => q.method === 'session/new' && q.params.cwd === '/w')!.params).toMatchObject(append(text));
+    expect(fake.requests.find((q) => q.method === 'session/new' && q.params.cwd === '/w')!.params).toMatchObject({ _meta: { antigravity: { systemPrompt: { append: 'You are Nova.\n\nOrchestrate.' } } } });
+    expect(driver.keepsSystemText).toBe(true);
   });
 
   it('follows a mode Antigravity changes itself, but not its echo of one set here, and keeps a read-only session in Ask before edits', async () => {

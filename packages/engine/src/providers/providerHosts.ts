@@ -228,7 +228,7 @@ export class ProviderHosts {
     // changed), an idle session closes here and resumes below with the text as it is now.
     const running = this.hosts.get(params.sessionId);
     if (!running?.inTurn) this.undelivered.set(params.sessionId, { text: params.text, attachments: params.attachments });
-    if (running && !running.inTurn && this.deps.systemOutdated?.(params.sessionId, running.appendSystem)) await this.close(params.sessionId);
+    if (running && !running.inTurn && !this.adapterOf(this.deps.profileOf(params.sessionId))?.driver?.keepsSystemText && this.deps.systemOutdated?.(params.sessionId, running.appendSystem)) await this.close(params.sessionId);
     const [host] = await Promise.all([this.hostFor(params.sessionId), this.warm(params.text)]);
     const mode = params.mode ?? 'queue';
     if (host.inTurn && mode !== 'steer') {

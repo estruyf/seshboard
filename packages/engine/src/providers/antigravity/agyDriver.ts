@@ -57,10 +57,10 @@ const acpServers = (servers: Record<string, McpStdioServer> | undefined) =>
 
 /**
  * Text that goes after Antigravity's own system prompt (`_meta.antigravity.systemPrompt.append`): the instructions and
- * the appended system text. Checked live (agy 1.5.30): the text of `session/new` is saved with the conversation, and a
- * text sent on `session/load` or `session/resume` is added after it for that run only (it stacks, it replaces nothing).
- * So a resume sends it again for the sake of text that changed since (`systemOutdated`), at the cost of the unchanged
- * part being there twice.
+ * the appended system text. Sent on `session/new` only. Checked live (agy 1.5.30): Antigravity saves it with the
+ * conversation, so a resume has it without being told. A text sent on `session/load` or `session/resume` is added after
+ * the saved one for that run only, so it would repeat what is unchanged and still not replace what changed. A text that
+ * changes later (a companion's projects) does not reach a session that exists; `keepsSystemText` says so to the host.
  */
 const systemAppend = (config: Pick<DriverSessionConfig, 'appendSystem' | 'instructions'>) => {
   const text = [config.instructions, config.appendSystem].filter((t): t is string => !!t?.trim()).join('\n\n');
@@ -180,6 +180,7 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
 
   return {
     modes: AGY_MODES,
+    keepsSystemText: true,
     status: () => probe(),
     async models() {
       if (!configOptions) await probe().catch(() => null);
@@ -280,7 +281,7 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
           collecting.add(id);
           early.delete(id);
           try {
-            response = await connection.request('session/load', { sessionId: id, cwd: config.cwd, mcpServers: servers, ...systemAppend(config) }, { timeoutMs: 120_000 });
+            response = await connection.request('session/load', { sessionId: id, cwd: config.cwd, mcpServers: servers }, { timeoutMs: 120_000 });
           } finally {
             collecting.delete(id);
           }
@@ -415,7 +416,7 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
         if (loaded) return;
         holding = connection.hold();
         try {
-          const resumed = await connection.request('session/resume', { sessionId, cwd: config.cwd, mcpServers: servers, ...systemAppend(config) });
+          const resumed = await connection.request('session/resume', { sessionId, cwd: config.cwd, mcpServers: servers });
           sessionOptions = obj(resumed).configOptions ?? sessionOptions;
           loaded = true;
           await applyMode().catch(() => {});

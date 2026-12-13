@@ -158,6 +158,20 @@ describe('ProviderHosts companions (#424)', () => {
     ]);
   });
 
+  it('does not restart an idle session for a changed scope when its provider keeps the system text', async () => {
+    let scope = 'You are Nova. Projects you reach: app, other.';
+    const { hosts, driver, turn } = setup([], { sessionCwd: () => '/home/.seshboard/companions/nova', appendSystemFor: (id) => (id === ID ? scope : null), systemOutdated: (id, startedWith) => id === ID && startedWith !== scope });
+    driver.keepsSystemText = true;
+    const started: unknown[] = [];
+    const start = driver.start.bind(driver);
+    driver.start = (config, events) => (started.push(config.resume ?? null), start(config, events));
+    await hosts.create({ profileId: 'work-copilot', cwd: '/home/.seshboard/companions/nova', prompt: 'Hello', attachments: [], model: null, appendSystem: scope });
+    turn.end();
+    scope = 'You are Nova. Projects you reach: app.';
+    await send(hosts, 'Check the open issues');
+    expect(started).toEqual([null]);
+  });
+
   it("looks around only where the driver can, in a fork with the look's server, with the tokens it reports", async () => {
     const { hosts, driver } = setup([], { sessionCwd: () => '/home/.seshboard/companions/nova' });
     expect(hosts.canLook('work-copilot')).toBe(false);
