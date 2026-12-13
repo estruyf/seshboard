@@ -288,6 +288,84 @@ describe('agyDriver', () => {
     expect(askContext(transcript)).toBe('User: Fix the cart');
   });
 
+  /** An `agy acp` that forks: its fork answers the prompt, and asks first for each tool the test names. */
+  function forkingAgy(calls: Array<Record<string, unknown>> = []) {
+    const FORK = '7a1c0e52-4b3d-4e8f-9a10-00000000bbbb';
+    const discarded: string[] = [];
+    const outcomes: unknown[] = [];
+    const fake = fakeAcpConnection(
+      {
+        'session/fork': { sessionId: FORK, configOptions: AGY_DEMO_CONFIG },
+        'session/set_mode': {},
+        'session/set_config_option': {},
+        'session/close': {},
+        'session/prompt': async () => {
+          for (const toolCall of calls) outcomes.push(await fake.ask('session/request_permission', { sessionId: FORK, toolCall, options: [{ optionId: 'once', kind: 'allow_once' }, { optionId: 'no', kind: 'reject_once' }] }));
+          fake.update(FORK, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Looked.' } });
+          return { stopReason: 'end_turn', usage: { inputTokens: 2129, outputTokens: 40, cachedReadTokens: 14292, cachedWriteTokens: 0, thoughtTokens: 10, totalTokens: 16461 } };
+        },
+      },
+      { agentInfo: { version: '1.5.30' }, agentCapabilities: { sessionCapabilities: { fork: {} }, _meta: { antigravity: { turnUsage: true } } } },
+    );
+    const dir = mkdtempSync(join(tmpdir(), 'seshboard-agy-fork-'));
+    const driver = agyDriver({ connection: fake.connection, geminiDir: dir, binary: async () => null, has: async () => true, discard: async (id) => void discarded.push(id) });
+    return { fake, driver, FORK, discarded, outcomes };
+  }
+
+  it('answers Ask about this session in a fork of it that asks before it acts, and goes to the Trash after', async () => {
+    const { fake, driver, FORK, discarded, outcomes } = forkingAgy([
+      { toolCallId: 'a', name: 'run_command', args: { CommandLine: 'git status' } },
+      { toolCallId: 'b', name: 'run_command', args: { CommandLine: 'rm -rf x' } },
+    ]);
+    const forks: string[] = [];
+    const result = await driver.ask({ sessionId: ID, cwd: '/w', model: 'gemini-3.8-flash', prompt: 'Did it work?', onFork: (id) => forks.push(id), onText: () => {} });
+    // A fork of the session itself: no conversation as text, and no tokens of Ask's on your usage.
+    expect(result).toEqual({ answer: 'Looked.', spent: 0 });
+    expect(fake.requests.map((r) => r.method)).toEqual(['session/fork', 'session/set_mode', 'session/set_config_option', 'session/prompt', 'session/close']);
+    expect(fake.requests[0]!.params).toEqual({ sessionId: ID, cwd: '/w', mcpServers: [] });
+    expect(fake.requests[1]!.params.modeId).toBe('default');
+    expect((fake.requests[3]!.params.prompt as Array<{ text: string }>)[0]!.text).toBe('Did it work?');
+    expect(outcomes).toEqual([{ outcome: { outcome: 'selected', optionId: 'once' } }, { outcome: { outcome: 'selected', optionId: 'no' } }]);
+    expect(forks).toEqual([FORK]);
+    expect(discarded).toEqual([FORK]);
+  });
+
+  it("runs a companion's look in a fork with its server for the fork alone, its tools allowed and its tokens counted", async () => {
+    const calls = [
+      { toolCallId: 'a', name: 'call_mcp_tool', args: { ServerName: 'PLACEHOLDER', ToolName: 'suggest', Arguments: {} }, rawInput: { ServerName: 'PLACEHOLDER', ToolName: 'suggest', Arguments: {} } },
+      { toolCallId: 'b', name: 'call_mcp_tool', args: { ServerName: 'PLACEHOLDER', ToolName: 'start_session', Arguments: {} }, rawInput: { ServerName: 'PLACEHOLDER', ToolName: 'start_session', Arguments: {} } },
+      { toolCallId: 'c', name: 'call_mcp_tool', args: { ServerName: 'gmail', ToolName: 'suggest', Arguments: {} }, rawInput: { ServerName: 'gmail', ToolName: 'suggest', Arguments: {} } },
+      { toolCallId: 'd', name: 'edit_file', args: { Path: '/w/a.txt', Target: 'a', Replacement: 'b' } },
+    ];
+    const { fake, driver, discarded, outcomes } = forkingAgy(calls);
+    // The server goes to the fork under a name of its own: the calls name it.
+    const original = fake.connection.request;
+    fake.connection.request = (async (method: string, params: unknown) => {
+      if (method === 'session/fork') {
+        const alias = ((params as { mcpServers: Array<{ name: string }> }).mcpServers[0]!).name;
+        for (const call of calls.slice(0, 2)) for (const key of ['args', 'rawInput'] as const) (call[key] as { ServerName: string }).ServerName = alias;
+      }
+      return original(method, params);
+    }) as typeof original;
+    const result = await driver.look!({ sessionId: ID, cwd: '/w', prompt: 'Look around', server: { name: 'seshboard', config: { command: '/bin/node', args: ['s.js'], env: { A: 'b' } } }, tools: ['suggest'], onFork: () => {} });
+    expect(result).toEqual({ answer: 'Looked.', spent: 0, usage: [{ model: 'gemini-4-neon', tokens: { input: 2129, output: 40, cacheRead: 14292, cacheWrite: 0 } }] });
+    const servers = fake.requests[0]!.params.mcpServers as Array<{ name: string; command: string; env: Array<{ name: string; value: string }> }>;
+    expect(servers).toHaveLength(1);
+    expect(servers[0]).toMatchObject({ command: '/bin/node', env: [{ name: 'A', value: 'b' }] });
+    expect(servers[0]!.name).toMatch(/^seshboard-sb[0-9a-f]{8}$/);
+    // Its own suggest goes through; any other tool of the server, another server's tool of the same name and an edit are declined.
+    expect(outcomes).toEqual([{ outcome: { outcome: 'selected', optionId: 'once' } }, { outcome: { outcome: 'selected', optionId: 'no' } }, { outcome: { outcome: 'selected', optionId: 'no' } }, { outcome: { outcome: 'selected', optionId: 'no' } }]);
+    expect(discarded).toHaveLength(1);
+  });
+
+  it('has no look on an agy that cannot fork, and tokens only when agy counts them', async () => {
+    const { fake, driver } = fakeAgy();
+    const result = await driver.look!({ sessionId: ID, cwd: '/w', prompt: 'Look', server: { name: 'seshboard', config: { command: 'x', args: [], env: {} } }, tools: [], onFork: () => {} });
+    expect(result.error).toMatch(/1\.5\.23/);
+    expect(result.usage).toBeNull();
+    expect(fake.requests.map((r) => r.method)).toEqual([]);
+  });
+
   it('lists the MCP servers of its config for Tools, and leaves turning them on or off to Antigravity', async () => {
     const { driver, geminiDir } = fakeAgy();
     mkdirSync(join(geminiDir, 'config'), { recursive: true });
