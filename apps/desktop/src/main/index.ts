@@ -12716,6 +12716,75 @@ async function runRunAsStep(win: BrowserWindow): Promise<string> {
  * every session it starts. No prompt reaches an agent: starts and messages are recorded, not sent.
  */
 /**
+ * MCP elicitations (docs/providers.md#mcp-elicitations): an MCP server asks a stand-in session something, as Claude Code's
+ * `onElicitation` passes it on (the engine's `smokeElicitation`). A form shows its fields and the server's markup as text,
+ * and Accept sends what was typed; a page shows its host, and Decline declines (Open would open the system browser);
+ * a form that asks for a password shows why it won't and offers Decline only. The answers come back in a file.
+ */
+async function runElicitationStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-elicitation-')));
+  const standIn = `smoke-elicit-${randomUUID()}`;
+  const host = (state: 'running' | 'closed') => engine.send({ type: 'smokeQueueHost', sessionId: standIn, cwd: folder, state });
+  const logFile = join(app.getPath('userData'), 'smoke-elicitations.jsonl');
+  const replies = (): Array<{ action: string; content?: Record<string, unknown> }> => {
+    try {
+      return readFileSync(logFile, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as { sessionId: string; reply: { action: string; content?: Record<string, unknown> } }).filter((a) => a.sessionId === standIn).map((a) => a.reply);
+    } catch {
+      return [];
+    }
+  };
+  const card = (mode: string) => `document.querySelector('[data-current-session="${standIn}"] [data-elicitation-card="${mode}"]')`;
+  const ask = (request: Record<string, unknown>) => engine.send({ type: 'smokeElicitation', sessionId: standIn, request });
+  try {
+    if (!smokeSessionId) return 'no session to switch to';
+    host('running');
+    if (!(await waitInPage(win, `!!document.querySelector('[data-session-list] [data-session-id="${standIn}"]')`, 5_000))) return 'the stand-in session did not show';
+    await js(`document.querySelector('[data-session-list] [data-session-id="${standIn}"]').click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-current-session="${standIn}"]')`, 5_000))) return 'the stand-in session did not open';
+    ask({ serverName: 'tickets', message: 'Which <b>project</b>?', mode: 'form', requestedSchema: { type: 'object', properties: { project: { type: 'string', title: 'Project' }, urgent: { type: 'boolean', title: 'Urgent' } }, required: ['project'] } });
+    if (!(await waitInPage(win, `!!${card('form')}`, 8_000))) return 'the form raised no card';
+    const look = (await js(`(() => { const c = ${card('form')}; return { message: c.querySelector('[data-elicitation-message]')?.innerHTML ?? '', fields: c.querySelectorAll('[data-elicitation-field]').length }; })()`)) as { message: string; fields: number };
+    if (!look.message.includes('&lt;b&gt;')) return `the server's message was not shown as text: ${look.message}`;
+    if (look.fields !== 2) return `the form showed ${look.fields} fields, not 2`;
+    // Accept with Project empty says what is missing and sends nothing.
+    await js(`${card('form')}.querySelector('[data-elicitation-accept]').click()`);
+    if (!(await waitInPage(win, `${card('form')}?.innerText.includes('Fill in Project')`, 3_000))) return 'Accept with an empty required field did not say so';
+    await js(`(() => { const input = ${card('form')}.querySelector('[data-elicitation-field="project"] input'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(input, 'seshboard'); input.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await js(`${card('form')}.querySelector('[data-elicitation-field="urgent"] [role=checkbox]').click()`);
+    await shot(win, 'mcp-elicitation-form.png');
+    await js(`${card('form')}.querySelector('[data-elicitation-accept]').click()`);
+    if (!(await until(() => replies().length === 1, 8_000))) return 'Accept did not answer the server';
+    const accepted = replies()[0]!;
+    if (accepted.action !== 'accept' || accepted.content?.project !== 'seshboard' || accepted.content?.urgent !== true) return `Accept sent ${JSON.stringify(accepted)}`;
+    if (!(await waitInPage(win, `!${card('form')}`, 3_000))) return 'the form card stayed after Accept';
+    ask({ serverName: 'docs', message: 'Sign in to Docs', mode: 'url', url: 'https://login.example.com/auth?state=1', elicitationId: 'e1' });
+    if (!(await waitInPage(win, `!!${card('url')}`, 8_000))) return 'the page raised no card';
+    const pageHost = (await js(`${card('url')}.querySelector('[data-elicitation-host]')?.innerText ?? ''`)) as string;
+    if (pageHost !== 'login.example.com') return `the page card showed host ${JSON.stringify(pageHost)}`;
+    await js(`${card('url')}.querySelector('[data-permission-deny]').click()`);
+    if (!(await until(() => replies().length === 2, 8_000))) return 'Decline on the page did not answer the server';
+    if (replies()[1]!.action !== 'decline') return `Decline on the page sent ${JSON.stringify(replies()[1])}`;
+    ask({ serverName: 'vault', message: 'Unlock', mode: 'form', requestedSchema: { type: 'object', properties: { password: { type: 'string', title: 'Password' } } } });
+    if (!(await waitInPage(win, `!!${card('form')}?.querySelector('[data-elicitation-refused]')`, 8_000))) return 'a form asking for a password was not refused';
+    if (await js(`!!${card('form')}.querySelector('[data-elicitation-accept], [data-elicitation-field]')`)) return 'the refused form still showed a field or Accept';
+    await js(`${card('form')}.querySelector('[data-permission-deny]').click()`);
+    if (!(await until(() => replies().length === 3, 8_000))) return 'Decline on the refused form did not answer the server';
+    if (replies()[2]!.action !== 'decline') return `the refused form sent ${JSON.stringify(replies()[2])}`;
+    return 'ok: the form showed its fields and the server’s markup as text, said what was missing, and Accept sent project and urgent; the page showed login.example.com and Decline declined; a password form offered Decline only';
+  } finally {
+    host('closed');
+    await js(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
+    await waitInPage(win, `document.querySelector('[data-current-session="${smokeSessionId}"]')`, 5_000);
+    try {
+      rmSync(folder, { recursive: true, force: true });
+    } catch {
+      // A temp folder left behind is harmless.
+    }
+  }
+}
+
+/**
  * The `seshboard` tools (docs/seshboard-tools.md): a stand-in session asks to save a demo pipeline, as its MCP server
  * would (the engine's `smokeSessionTool`). The approval card shows the steps and the risky choice unticked; Save saves
  * it. Then it asks to delete it, and Deny keeps it. The answers come back in `smoke-session-tools.jsonl`.
@@ -19988,6 +20057,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('orchestrator: instructions saved in a project, Run as › Orchestrator, three sessions in the overview and under its row, the groups follow, the way back', () => runOrchestratorStep(win), { timeoutMs: 60_000 });
   await step('claude app sub-sessions: a session the Claude app spawned and a fork nest under their parent, the row counts them, Started by and Forked from lead back', () => runClaudeAppSubSessionsStep(win));
   await step('seshboard tools: an approval card for a pipeline a session drafted, Save saves it, Open in editor saves it from there, Deny keeps it', () => runSeshboardToolsStep(win));
+  await step('mcp elicitation: an MCP server’s form, page and secret on one card, as text, Accept sends the values, a secret offers Decline only', () => runElicitationStep(win));
   await step('agent links: Link with a session… links two sessions, the header chip, Pause and Unlink', () => runAgentLinksStep(win));
   await step('companions: New companion from the palette, its row opens its session, start_session asks on a card, Started by on the new session, Delete', () =>
     runCompanionsStep(win, {

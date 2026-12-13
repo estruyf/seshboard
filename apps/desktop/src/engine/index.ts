@@ -230,6 +230,12 @@ process.parentPort.on('message', (event) => {
     if (typeof sessionId === 'string' && typeof tool === 'string') void engine.smokeSessionTool({ sessionId, tool, args: args && typeof args === 'object' ? (args as Record<string, unknown>) : {} });
     return;
   }
+  // The smoke run's MCP elicitation step: an MCP server asks a stand-in session something; the answer goes to a file.
+  if (data?.type === 'smokeElicitation') {
+    const { sessionId, request } = data as { sessionId?: unknown; request?: unknown };
+    if (typeof sessionId === 'string' && request && typeof request === 'object') void engine.smokeElicitation({ sessionId, request: request as Record<string, unknown> });
+    return;
+  }
   // The smoke run's companions step: one event a companion wakes on happens now (Wakes on).
   if (data?.type === 'smokeCompanionEvent') {
     const { companionId, event } = data as { companionId?: unknown; event?: unknown };
