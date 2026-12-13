@@ -8,6 +8,9 @@ describe('rekey', () => {
     expect([...map]).toEqual([['b', 2], ['c', 1]]);
     expect(rekey(map, 'a', 'd')).toBe(false);
     expect(rekey(map, 'b', 'b')).toBe(false);
+    // A window already under the new key stays.
+    expect(rekey(map, 'b', 'c')).toBe(false);
+    expect([...map]).toEqual([['b', 2], ['c', 1]]);
   });
 
   it('finds the key a value is under now', () => {

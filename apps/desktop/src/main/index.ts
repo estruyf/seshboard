@@ -714,15 +714,14 @@ ipcMain.on(IpcChannel.focusSession, (event, sessionId: unknown) => {
   focusedSessions.set(event.sender.id, typeof sessionId === 'string' ? sessionId : null);
 });
 
-// A session went on under another id (/clear): its pop-out and its browser window are the new id's, and so are their panels.
-ipcMain.on(IpcChannel.sessionMoved, (_event, from: unknown, to: unknown) => {
-  if (typeof from !== 'string' || typeof to !== 'string' || !from || !to) return;
+/** A session went on under another id (/clear): its pop-out and its browser window are the new id's, and so are their panels. */
+function sessionMoved(from: string, to: string): void {
   if (rekey(popouts, from, to)) broadcastPopouts();
   rekey(popoutViews, from, to);
   if (rekey(browserPopouts, from, to)) broadcastBrowserPopouts();
   rekey(browserPopoutTabs, from, to);
   for (const [windowId, id] of focusedSessions) if (id === from) focusedSessions.set(windowId, to);
-});
+}
 
 // A companion's view came on, switched or went (#424): the notifier holds what comes from outside its world.
 ipcMain.on(IpcChannel.companionView, (_event, view: unknown) => {
@@ -1642,7 +1641,7 @@ function selectAllInFocused(from?: unknown): void {
 function reloadInFocused(from: unknown, hard: boolean): void {
   const win = from instanceof BrowserWindow ? from : BrowserWindow.getFocusedWindow();
   if (!win) return;
-  const reloadWindow = () => (hard ? win.webContents.reloadIgnoringCache() : win.webContents.reload());
+  const reloadWindow = () => reloadPage(win, hard);
   win.webContents
     .executeJavaScript(`(() => { const detail = { hard: ${hard}, handled: false }; window.dispatchEvent(new CustomEvent('seshboard:reload-page', { detail })); return detail.handled; })()`)
     .then((handled: boolean) => !handled && reloadWindow(), reloadWindow);
@@ -1882,6 +1881,18 @@ function createWindow(): BrowserWindow {
 }
 
 /** What every window's page needs: ready tracking, a reload after a crash, links in the browser, and the page itself. */
+/**
+ * Reloads a window's page. A pop-out or browser window loads its session's address again as the session is now: it may
+ * have gone on under another id since (/clear), which the address it was opened with doesn't say.
+ */
+function reloadPage(win: BrowserWindow, hard = false): void {
+  const popout = keyOf(popouts, win);
+  const browser = keyOf(browserPopouts, win);
+  if (popout || browser) return loadRendererPage(win, popout, null, browser);
+  if (hard) win.webContents.reloadIgnoringCache();
+  else win.webContents.reload();
+}
+
 function loadRenderer(win: BrowserWindow, popout?: string, panelPage: 'menubar' | 'quickstart' | null = null, browserPopout?: string): void {
   const contentsId = win.webContents.id;
   // Only a new page in the window itself: `did-start-loading` also fires for frames inside it (a previewed HTML file),
@@ -1900,7 +1911,7 @@ function loadRenderer(win: BrowserWindow, popout?: string, panelPage: 'menubar' 
     if (win.isDestroyed()) return;
     if (reloads.shouldReload(details.reason)) {
       console.error(`[main] renderer gone (${details.reason}); reloading`);
-      win.webContents.reload();
+      reloadPage(win);
     } else if (details.reason !== 'clean-exit') {
       console.error(`[main] renderer gone (${details.reason}); not reloading, it crashed too often`);
     }
@@ -1923,6 +1934,11 @@ function loadRenderer(win: BrowserWindow, popout?: string, panelPage: 'menubar' 
     if (!details.isMainFrame && isVisualFrameUrl(details.frame?.url) && !isVisualFrameUrl(details.url)) details.preventDefault();
   });
 
+  loadRendererPage(win, popout, panelPage, browserPopout);
+}
+
+/** Loads the renderer into a window: the app, or the page a pop-out, a browser window or a panel shows. */
+function loadRendererPage(win: BrowserWindow, popout?: string, panelPage: 'menubar' | 'quickstart' | null = null, browserPopout?: string): void {
   const devUrl = process.env.ELECTRON_RENDERER_URL;
   if (devUrl) {
     const url = new URL(devUrl);
@@ -20353,6 +20369,7 @@ app.whenReady().then(() => {
       return !!win && !win.isMinimized();
     },
     focusedSession: sessionOnScreen,
+    sessionMoved,
     openSession,
     openUpcoming: (scheduleId) => sendToWindow(showWindow(), IpcChannel.mainRequested, { kind: 'upcoming', filter: null, scheduleId } satisfies MainWindowRequest),
     openSyncSettings: () => openSettings('sync'),

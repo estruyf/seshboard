@@ -6,14 +6,13 @@ import { useWebPreview } from './webPreviewStore.ts';
 
 /**
  * A session went on under another id (/clear): what this window keeps for it by id (its panels, its terminal panel, its
- * browser tabs) is the new id's. The pane, the hosts and the streams follow in `useHostsSync`; main is told so it keeps
- * its pop-out and browser window under the new id.
+ * browser tabs) is the new id's. The pane, the hosts and the streams follow in `useHostsSync`; main hears of it from
+ * the engine and keeps its pop-out and browser window under the new id.
  */
 export function moveSessionState(from: string, to: string): void {
   popoutSessionMoved(from, to);
   useWebPreview.getState().moveOwner(from, to);
   writeSessionView(to, readSessionView(from));
-  window.seshboard?.reportSessionMoved(from, to);
 }
 
 /** Calls `onMoved` when a session goes on under another id (/clear). */

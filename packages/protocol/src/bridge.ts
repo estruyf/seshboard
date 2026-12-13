@@ -71,7 +71,6 @@ export const IpcChannel = {
   engineStalled: "seshboard:engine-stalled",
   showLogs: "seshboard:show-logs",
   focusSession: "seshboard:focus-session",
-  sessionMoved: "seshboard:session-moved",
   companionView: "seshboard:companion-view",
   selectSession: "seshboard:select-session",
   quitRequested: "seshboard:quit-requested",
@@ -1547,8 +1546,6 @@ export interface SeshboardBridge {
   pickFolder(defaultPath?: string): Promise<string | null>;
   /** Tells main which session is on screen, so it doesn't notify about what you're already watching. */
   reportFocus(sessionId: string | null): void;
-  /** A session went on under another id (/clear): main keeps its pop-out and browser window under the new one. Every window that hears of it says so; main moves it once. */
-  reportSessionMoved(from: string, to: string): void;
   /**
    * Tells main whose companion's view is on (#424): its name and the sessions of its world, or null when you leave it.
    * Main holds notifications from outside that world (`companionViewHold`) and sums them up when you leave.

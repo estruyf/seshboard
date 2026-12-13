@@ -3,9 +3,9 @@ export function keyOf<V>(map: ReadonlyMap<string, V>, value: V): string | undefi
   return [...map].find(([, v]) => v === value)?.[0];
 }
 
-/** Moves an entry to another key (a session went on under a new id, /clear). True when there was one. */
+/** Moves an entry to another key (a session went on under a new id, /clear). True when there was one. Never over an entry that is there. */
 export function rekey<V>(map: Map<string, V>, from: string, to: string): boolean {
-  if (from === to || !map.has(from)) return false;
+  if (from === to || !map.has(from) || map.has(to)) return false;
   map.set(to, map.get(from)!);
   map.delete(from);
   return true;

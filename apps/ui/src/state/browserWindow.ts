@@ -2,7 +2,8 @@ import { useEffect, useRef } from 'react';
 import { handoffOf, parseHandoff, type BrowserHandoff } from '../components/webPreview/browserHandoff.ts';
 import { addElementToMessage, quoteInMessage } from './browserActions.ts';
 import { browserElsewhere, browserPopoutSession, useBrowserPopouts } from './popoutsStore.ts';
-import { useSessionIdChanged } from './sessionMoved.ts';
+import { followOwner } from './followOwner.ts';
+import { moveSessionState, useSessionIdChanged } from './sessionMoved.ts';
 import { useWebPreview } from './webPreviewStore.ts';
 
 /*
@@ -59,11 +60,9 @@ const sameHandoff = (a: BrowserHandoff, b: BrowserHandoff) =>
  * kept), shows addresses sent from the session's window, and closes the window when its last tab closes.
  */
 export function useBrowserWindowTabs(sessionId: string): void {
-  // The owner of the tabs now: /clear moves them to a new id, and this hears of it before the window's other handlers move the tabs.
+  // The owner of the tabs now. /clear moves them to a new id: the owner is updated first, so the move is not taken for the last tab closing.
   const owner = useRef(sessionId);
-  useSessionIdChanged((from, to) => {
-    if (owner.current === from) owner.current = to;
-  });
+  useSessionIdChanged((from, to) => followOwner(owner, from, to, moveSessionState));
   useEffect(() => {
     const bridge = window.seshboard;
     if (!bridge) return;

@@ -11,7 +11,7 @@ import { useBrowserTabsSync } from '../../state/browserTabsSync.ts';
 import { useBrowserWindowTabs } from '../../state/browserWindow.ts';
 import { usePreferencesSync } from '../../state/preferencesStore.ts';
 import { useProjectsSync } from '../../state/projectsStore.ts';
-import { moveSessionState, useFollowedSessionId, useSessionIdChanged } from '../../state/sessionMoved.ts';
+import { useFollowedSessionId } from '../../state/sessionMoved.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { useTerminals, useTerminalsSync } from '../../state/terminalsStore.ts';
 import { useThemesSync } from '../../state/themeStore.ts';
@@ -33,7 +33,6 @@ import { WebPreviewHost } from '../webPreview/WebPreviewHost.tsx';
 export function BrowserPopoutApp({ sessionId: opened }: { sessionId: string }) {
   // /clear starts a new transcript under a new id: the tabs and this window go on with it.
   const sessionId = useFollowedSessionId(opened);
-  useSessionIdChanged(moveSessionState);
   // The tabs first: the pinned tabs' sync starts from what was handed over.
   useBrowserWindowTabs(sessionId);
   useSessionsSync();
