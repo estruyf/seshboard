@@ -1,10 +1,12 @@
-import { Check, ChevronRight, Copy, FolderOpen, LogIn, Plus, X } from 'lucide-react';
+import { Check, ChevronRight, CircleAlert, Copy, FolderOpen, LogIn, Plus, X } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { expandHome, isAbsolutePath, PROFILE_COLORS, PROVIDER_NAMES, PROVIDER_SHORT_NAMES, separatorOf, type ClaudeProfile, type ProfileColor, type ProjectDefaults, type SessionProvider } from '@seshboard/protocol/client';
+import { expandHome, isAbsolutePath, PROFILE_COLORS, PROVIDER_NAMES, PROVIDER_SHORT_NAMES, separatorOf, tooOldNotice, type ClaudeProfile, type ProfileColor, type ProjectDefaults, type SessionProvider } from '@seshboard/protocol/client';
 import type { EngineClient } from '../../engine/connection.ts';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { tildify } from '../../lib/format.ts';
+import { useClaudeUpdate } from '../../state/claudeUpdateStore.ts';
 import { useHomeFolder } from '../../state/homeStore.ts';
+import { useSessions } from '../../state/sessionsStore.ts';
 import { useProfiles } from '../../state/profilesStore.ts';
 import { useProviderCanStart, useProviderDetections, useProviders } from '../../state/providersStore.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
@@ -15,6 +17,7 @@ import { describeDefaults, ProjectDefaultsEditor, useProviderChoices } from '../
 import { APP_TERMINAL } from '../terminal/appTerminal.ts';
 import { Button } from '../ui/Button.tsx';
 import { Checkbox } from '../ui/Checkbox.tsx';
+import { Notice } from '../ui/Notice.tsx';
 import { Radio, RadioGroup, RadioMark } from '../ui/Radio.tsx';
 import { PROVIDER_ICONS } from '../providers/ProviderMark.tsx';
 import { ProviderOffer, ProviderReady } from './ProviderSetup.tsx';
@@ -51,6 +54,34 @@ export async function signInProvider(client: EngineClient, profileId: string): P
   const terminals = useTerminals.getState();
   terminals.togglePanel(APP_TERMINAL, true);
   terminals.setActive(APP_TERMINAL, info.id);
+}
+
+/** An agent's CLI is older than Seshboard needs: says so, and where to update it (Settings › About has the update). */
+function OldCliNotice({ agent, version, onCheckAgain }: { agent: SessionProvider; version: string | null | undefined; onCheckAgain?(): void }) {
+  const openSettings = useSessions((s) => s.openSettings);
+  const notice = tooOldNotice(agent, version);
+  if (!notice) return null;
+  return (
+    <Notice
+      tone="error"
+      icon={<CircleAlert size={14} aria-hidden />}
+      data-profile-too-old={agent}
+      actions={
+        <>
+          {onCheckAgain && (
+            <Button variant="quiet" size="sm" onClick={onCheckAgain}>
+              Check again
+            </Button>
+          )}
+          <Button variant="secondary" size="sm" onClick={() => openSettings('about')} data-profile-update>
+            Update in About
+          </Button>
+        </>
+      }
+    >
+      {notice}
+    </Notice>
+  );
 }
 
 /**
@@ -92,6 +123,8 @@ function ProviderAccount({ profile }: { profile: ClaudeProfile }) {
       </p>
     );
   }
+  // Before a plain problem: an old CLI needs updating, not signing in.
+  if (tooOldNotice(profile.provider, status.version)) return <OldCliNotice agent={profile.provider} version={status.version} onCheckAgain={() => setVersion((v) => v + 1)} />;
   if (!status.problem) {
     return (
       <p className="text-ui text-muted" data-profile-account={profile.id}>
@@ -224,6 +257,12 @@ function ProfileDefaultsSection({ profile, onError }: { profile: ClaudeProfile; 
   );
 }
 
+/** The Claude Code found is older than Seshboard needs: shown on the built-in profile, as every Claude profile runs that one CLI. */
+function ClaudeOldCli() {
+  const version = useClaudeUpdate((s) => s.state?.installedVersion);
+  return <OldCliNotice agent="claude" version={version} />;
+}
+
 function ProfileRow({ profile, home, onRemove }: { profile: ClaudeProfile; home: string | null; onRemove(): void }) {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
@@ -290,6 +329,7 @@ function ProfileRow({ profile, home, onRemove }: { profile: ClaudeProfile; home:
         {profile.builtin && <span> · Claude Code’s own folder</span>}
         {!profile.exists && <span className="text-warn"> · folder not found</span>}
       </p>
+      {profile.provider === 'claude' && profile.builtin && <ClaudeOldCli />}
       {profile.provider !== 'claude' ? (
         <ProviderAccount profile={profile} />
       ) : profile.account ? (

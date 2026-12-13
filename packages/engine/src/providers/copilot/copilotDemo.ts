@@ -40,8 +40,8 @@ export function demoCopilot(): { createClient: CreateCopilotClient; binary: () =
   };
   return {
     createClient: async () => client,
-    binary: async () => ({ path: '/usr/local/bin/copilot', version: '1.0.4' }),
+    binary: async () => ({ path: '/usr/local/bin/copilot', version: '1.0.125' }),
     // Up to date: Settings › About shows the check without a toast over the other steps.
-    version: async () => 'GitHub Copilot CLI 1.0.4\n',
+    version: async () => 'GitHub Copilot CLI 1.0.125\n',
   };
 }

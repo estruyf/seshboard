@@ -323,6 +323,7 @@ function setup(
     allowFolder?: HostManagerDeps['allowFolder'];
     fallbackModel?: HostManagerDeps['fallbackModel'];
     planModeInstructionsFor?: HostManagerDeps['planModeInstructionsFor'];
+    claudeProblem?: HostManagerDeps['claudeProblem'];
   } = {},
 ) {
   const upNextEvents: Array<{ sessionId: string; queue: QueuedMessage[] }> = [];
@@ -410,6 +411,7 @@ function setup(
     allowFolder: opts.allowFolder,
     fallbackModel: opts.fallbackModel,
     planModeInstructionsFor: opts.planModeInstructionsFor,
+    claudeProblem: opts.claudeProblem,
     upNext: opts.upNext,
     onUpNext: (sessionId, queue) => upNextEvents.push({ sessionId, queue }),
     onModels: (m) => models.push(m),
@@ -2466,6 +2468,13 @@ describe('buildOptions', () => {
     t.manager.respond(t.permissions[0]!.requestId, { behavior: 'allow' });
     await expect(card).resolves.toMatchObject({ behavior: 'allow' });
     t.manager.closeAll();
+  });
+
+  it('refuses to start a session with a Claude Code that is older than Seshboard needs', async () => {
+    const problem = 'Seshboard needs Claude Code 2.1.326 or newer. You have 2.1.300. Update it in Settings › About.';
+    const t = setup({ claudeProblem: async () => problem });
+    await expect(t.manager.create({ ...base, cwd: '/w', prompt: 'hello' })).rejects.toMatchObject({ code: 'CLAUDE_TOO_OLD', message: problem });
+    expect(t.queries).toHaveLength(0);
   });
 
   it("starts with the title it was given (a companion's name), so Claude Code makes none from the first message", () => {

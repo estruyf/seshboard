@@ -70,6 +70,8 @@ export interface HostManagerDeps {
   /** The full login-shell environment for Claude Code processes, pointed at a profile's config folder. */
   env: (profileId: string) => Promise<Record<string, string>>;
   claudePath: () => Promise<string | undefined>;
+  /** What stops a session from starting with the Claude Code found: it is older than Seshboard needs (`MIN_AGENT_VERSIONS`). Null to go on. */
+  claudeProblem?: () => Promise<string | null>;
   /** True when a Claude Code process outside this app has the session open. */
   isOpenElsewhere: (sessionId: string) => boolean;
   /** Stops the process an earlier run of the engine left holding the session, when that is what has it open. True when it did. */
@@ -1471,6 +1473,8 @@ export class HostManager {
   private async spawn({ orchestrate, ...config }: Omit<HostConfig, 'env' | 'claudePath' | 'canUseTool' | 'orchestrator'> & { orchestrate?: boolean }, warm?: Warm): Promise<SessionHost> {
     this.deps.assertTrusted?.(config.cwd);
     const [env, claudePath, sdk] = await Promise.all([this.deps.env(config.profileId), this.deps.claudePath(), this.deps.sdk()]);
+    const tooOld = await this.deps.claudeProblem?.();
+    if (tooOld) throw new RpcError('CLAUDE_TOO_OLD', tooOld);
     // The session id can change (forks), so permission prompts look it up through the host.
     let hostRef: SessionHost | undefined;
     const canUseTool: CanUseTool = (toolName, input, options) => this.ask(hostRef!.sessionId, toolName, input, options);

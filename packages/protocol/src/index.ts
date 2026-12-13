@@ -22,6 +22,7 @@ export * from './usage.ts';
 export * from './profiles.ts';
 export * from './providers.ts';
 export * from './claudeUpdate.ts';
+export * from './agentVersions.ts';
 export * from './backup.ts';
 export * from './later.ts';
 export * from './projectConstants.ts';

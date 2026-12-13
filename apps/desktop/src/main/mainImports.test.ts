@@ -74,6 +74,7 @@ const PROTOCOL_FILES_MAIN_REACHES = [
   'activityConstants.ts',
   'agentMessage.ts',
   'agentPolicy.ts',
+  'agentVersions.ts',
   'apiRetry.ts',
   'appIcons.ts',
   'appUpdate.ts',

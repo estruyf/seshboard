@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import {
   SKIM_MARKS_PROMPT,
+  tooOldProblem,
   capMode,
   ORCHESTRATOR_TOKEN_ENV,
   COMPANION_GREETING,
@@ -2381,6 +2382,7 @@ export function createEngine(options: EngineOptions): Engine {
     onRateLimit: (profileId, sessionId, info) => insights.recordRateLimit(profileId, sessionId, info),
     env: envFor,
     claudePath: async () => (await claude)?.path,
+    claudeProblem: async () => tooOldProblem('claude', (await claude)?.version),
     isOpenElsewhere: (id) => !hosts.has(id) && liveList().some((l) => l.sessionId === id),
     stopLeftover: (id) => {
       const leftover = liveList().find((l) => l.sessionId === id && l.leftover);

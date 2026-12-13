@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
-import { PROVIDER_NAMES, type LogLevel, type OptionalProvider, type ProviderDetection, type ProviderInfo } from '@seshboard/protocol';
+import { PROVIDER_NAMES, tooOldNotice, tooOldProblem, type LogLevel, type OptionalProvider, type ProviderDetection, type ProviderInfo } from '@seshboard/protocol';
 import type { ProviderProfile } from '../profiles/profileStore.ts';
-import { disposeProvider, providerStatus, type ProviderAdapter } from './provider.ts';
+import { disposeProvider, providerStatus, type DriverStatus, type ProviderAdapter } from './provider.ts';
 import { COPILOT_MODES, type CreateCopilotClient } from './copilot/copilotDriver.ts';
 import { COPILOT_INSTALL, COPILOT_RESUME, copilotProvider } from './copilot/copilotProvider.ts';
 import { copilotHome } from './copilot/copilotSource.ts';
@@ -182,8 +182,44 @@ export async function detectProvider(info: ProviderInfo, options: ProviderOption
   }
 }
 
-/** The adapter for one provider profile: its folder, its runtime and its login. */
-export function createProvider(profile: ProviderProfile, { env, home, shellEnv, copilot = {}, codex = {}, antigravity = {}, vibe = {}, log, forks, onSessionChanged, discard }: ProviderOptions): ProviderAdapter {
+/**
+ * The adapter for one provider profile: its folder, its runtime and its login. Its CLI is the user's own, so a version
+ * older than Seshboard needs (`MIN_AGENT_VERSIONS`) shows as the status's `problem`, and a session start is refused with it.
+ */
+export function createProvider(profile: ProviderProfile, options: ProviderOptions): ProviderAdapter {
+  return refuseOldCli(createAdapter(profile, options));
+}
+
+/** The status with a too old CLI as its problem (before a sign in, which wouldn't help), and starts refused while it is. */
+function refuseOldCli(adapter: ProviderAdapter): ProviderAdapter {
+  const checked = (status: DriverStatus): DriverStatus => {
+    const problem = tooOldProblem(adapter.id, status.version);
+    return problem ? { ...status, problem } : status;
+  };
+  const { driver } = adapter;
+  if (driver) {
+    const status = driver.status.bind(driver);
+    const start = driver.start.bind(driver);
+    // What the last status said, so a start doesn't ask the CLI again; a CLI found too old is asked again (it may have been updated).
+    let known: DriverStatus | null = null;
+    const read = async () => (known = checked(await status()));
+    driver.status = read;
+    driver.start = async (config, events) => {
+      const found = known ?? (await read().catch(() => null));
+      const current = found && tooOldNotice(adapter.id, found.version) ? await read().catch(() => found) : found;
+      const notice = current && tooOldProblem(adapter.id, current.version);
+      if (notice) throw new Error(notice);
+      return start(config, events);
+    };
+  }
+  if (adapter.status) {
+    const status = adapter.status.bind(adapter);
+    adapter.status = async () => checked(await status());
+  }
+  return adapter;
+}
+
+function createAdapter(profile: ProviderProfile, { env, home, shellEnv, copilot = {}, codex = {}, antigravity = {}, vibe = {}, log, forks, onSessionChanged, discard }: ProviderOptions): ProviderAdapter {
   const kind: OptionalProvider = profile.provider;
   switch (kind) {
     case 'copilot':

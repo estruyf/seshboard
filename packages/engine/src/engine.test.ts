@@ -313,12 +313,12 @@ describe('engine over a MessagePort', () => {
       createSession: async (o) => ((options = o), session),
       resumeSession: async (_id, o) => ((options = o), session),
     };
-    const { client: rpc, dataDir } = connect({ copilot: { createClient: async () => client, binary: async () => ({ path: '/fake/copilot', version: '1.0.90' }) } });
+    const { client: rpc, dataDir } = connect({ copilot: { createClient: async () => client, binary: async () => ({ path: '/fake/copilot', version: '1.0.125' }) } });
     const hostStates: string[] = [];
     rpc.on('session.host', (info) => info.sessionId === COPILOT_ID && hostStates.push(info.state));
 
     const { id: profileId } = await rpc.call('profiles.add', { name: 'Copilot', color: 'purple', configDir: join(dataDir, 'copilot'), provider: 'copilot' });
-    expect(await rpc.call('providers.status', { profileId })).toEqual({ binary: '/fake/copilot', version: '1.0.90', signedIn: true, account: 'octocat (via gh)', login: null, problem: null });
+    expect(await rpc.call('providers.status', { profileId })).toEqual({ binary: '/fake/copilot', version: '1.0.125', signedIn: true, account: 'octocat (via gh)', login: null, problem: null });
     // A Copilot without the quota call says nothing about premium requests, rather than failing.
     expect(await rpc.call('providers.quota', { profileId })).toEqual({ quota: null });
     expect((await rpc.call('providers.models', { profileId })).models).toEqual([{ value: 'gpt-5-mini', displayName: 'GPT-5 mini', description: '', supportsEffort: true, efforts: ['low', 'medium', 'high'] }]);
@@ -382,7 +382,7 @@ describe('engine over a MessagePort', () => {
         },
       },
     };
-    const { client: rpc, dataDir } = connect({ copilot: { createClient: async () => client, binary: async () => ({ path: '/fake/copilot', version: '1.0.90' }) } });
+    const { client: rpc, dataDir } = connect({ copilot: { createClient: async () => client, binary: async () => ({ path: '/fake/copilot', version: '1.0.125' }) } });
     const copilotHome = join(dataDir, 'copilot');
     mkdirSync(join(copilotHome, 'session-state', id), { recursive: true });
     const events = [
@@ -437,7 +437,7 @@ describe('engine over a MessagePort', () => {
       createSession: async (o) => (calls.push(`create:${o.model ?? '-'}:${o.reasoningEffort ?? '-'}`), sessionFor(ids[made++]!)),
       resumeSession: async (id) => (calls.push(`resume:${id}`), sessionFor(id)),
     };
-    const { client: rpc, dataDir } = connect({ copilot: { createClient: async () => client, binary: async () => ({ path: '/fake/copilot', version: '1.0.90' }) } });
+    const { client: rpc, dataDir } = connect({ copilot: { createClient: async () => client, binary: async () => ({ path: '/fake/copilot', version: '1.0.125' }) } });
     const copilotHome = join(dataDir, 'copilot');
     const { id: profileId } = await rpc.call('profiles.add', { name: 'Copilot', color: 'purple', configDir: copilotHome, provider: 'copilot' });
 
@@ -493,7 +493,7 @@ describe('engine over a MessagePort', () => {
       resumeSession: () => Promise.reject(new Error('not here')),
     };
     // git runs with the login shell's PATH: this machine's here.
-    const { client: rpc, dataDir } = connect({ path: process.env.PATH ?? '', copilot: { createClient: async () => client, binary: async () => ({ path: '/fake/copilot', version: '1.0.90' }) } });
+    const { client: rpc, dataDir } = connect({ path: process.env.PATH ?? '', copilot: { createClient: async () => client, binary: async () => ({ path: '/fake/copilot', version: '1.0.125' }) } });
     const repo = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-copilot-git-')));
     cleanups.push(() => rmSync(repo, { recursive: true, force: true }));
     await git(repo, ['init', '-q', '-b', 'main']);
@@ -607,7 +607,7 @@ describe('engine over a MessagePort', () => {
       },
       resumeSession: () => Promise.reject(new Error('not here')),
     };
-    const { client: rpc, dataDir } = connect({ copilot: { createClient: async () => client, binary: async () => ({ path: '/fake/copilot', version: '1.0.90' }) } });
+    const { client: rpc, dataDir } = connect({ copilot: { createClient: async () => client, binary: async () => ({ path: '/fake/copilot', version: '1.0.125' }) } });
     const step = { kind: 'claude' as const, name: 'Review', provider: 'copilot' as const, readOnly: true, prompt: 'Review this: {{task}}' };
     const { pipeline } = await rpc.call('pipelines.save', { pipeline: { name: 'Copilot review', scope: { kind: 'all' }, steps: [step] } });
 
@@ -650,7 +650,7 @@ describe('engine over a MessagePort', () => {
       }),
       resumeSession: () => Promise.reject(new Error('not here')),
     };
-    const { client: rpc, dataDir } = connect({ copilot: { createClient: async () => client, binary: async () => ({ path: '/fake/copilot', version: '1.0.90' }) } });
+    const { client: rpc, dataDir } = connect({ copilot: { createClient: async () => client, binary: async () => ({ path: '/fake/copilot', version: '1.0.125' }) } });
     const copilotHome = join(dataDir, 'copilot');
     const { id: profileId } = await rpc.call('profiles.add', { name: 'Copilot', color: 'purple', configDir: copilotHome, provider: 'copilot' });
     await rpc.call('session.create', { cwd: dataDir, prompt: 'Hi', profileId });
@@ -1375,7 +1375,7 @@ describe('engine over a MessagePort', () => {
       deleteSession: async (id: string) => void calls.push(`delete:${id}`),
     } as unknown as CopilotSdkClient;
     const created: Array<{ cwd?: string; model?: string }> = [];
-    const { client, dataDir } = connect({ sdk: fakeSdk(created), copilot: { createClient: async () => copilotClient, binary: async () => ({ path: '/fake/copilot', version: '1.0.105' }) } });
+    const { client, dataDir } = connect({ sdk: fakeSdk(created), copilot: { createClient: async () => copilotClient, binary: async () => ({ path: '/fake/copilot', version: '1.0.125' }) } });
     const target = join(dataDir, 'api');
     mkdirSync(target);
     const copilotHome = join(dataDir, 'copilot');
@@ -1413,7 +1413,7 @@ describe('engine over a MessagePort', () => {
       getAuthStatus: async () => ({ isAuthenticated: true }),
       listModels: () => new Promise(() => {}),
     } as unknown as CopilotSdkClient;
-    const { client, dataDir } = connect({ fitModelsWaitMs: 20, copilot: { createClient: async () => copilotClient, binary: async () => ({ path: '/fake/copilot', version: '1.0.105' }) } });
+    const { client, dataDir } = connect({ fitModelsWaitMs: 20, copilot: { createClient: async () => copilotClient, binary: async () => ({ path: '/fake/copilot', version: '1.0.125' }) } });
     const copilotHome = join(dataDir, 'copilot');
     mkdirSync(copilotHome);
     const { id: profileId } = await client.call('profiles.add', { name: 'Copilot', color: 'purple', configDir: copilotHome, provider: 'copilot' });
@@ -2317,7 +2317,7 @@ function bridgeCall(env: Record<string, string>, tool: string, args: Record<stri
 describe('a companion on another agent (#424), end to end', () => {
   it('runs on Copilot: its role and server, @Nova, a message behind a card, start_session under its rules, Activity, Pause and the phone', async () => {
     const copilot = copilotSessions();
-    const { engine, client: rpc, dataDir } = connect({ path: process.env.PATH ?? '', sdk: fakeSdk([]), copilot: { createClient: async () => copilot.client, binary: async () => ({ path: '/fake/copilot', version: '1.0.90' }) } });
+    const { engine, client: rpc, dataDir } = connect({ path: process.env.PATH ?? '', sdk: fakeSdk([]), copilot: { createClient: async () => copilot.client, binary: async () => ({ path: '/fake/copilot', version: '1.0.125' }) } });
     engine.setOrchestratorServer({ command: '/Apps/Seshboard', args: ['/Apps/orchestrator-mcp.js'], env: {} });
     const repo = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-companion-')));
     cleanups.push(() => rmSync(repo, { recursive: true, force: true }));
