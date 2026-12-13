@@ -4401,8 +4401,8 @@ export function createEngine(options: EngineOptions): Engine {
       infoDir: join(options.dataDir, COMPANION_DIR),
       appVersion: options.companion.appVersion,
       ...(options.companion.socketParent ? { socketParent: options.companion.socketParent } : {}),
-      // Another provider's sessions (Copilot) take no context from the editor: Seshboard can't send to them.
-      sources: () => ({ summaries: sessions.snapshot().sessions.filter((s) => !isOtherProviderSession(s)), live: liveList(), ...hosts.list(), kept: keptSessions() }),
+      // A provider's session without a driver (it can't run here) takes no context from the editor: Seshboard can't send to it.
+      sources: () => ({ summaries: sessions.snapshot().sessions.filter((s) => !isOtherProviderSession(s) || providerHosts.handles(s.id)), live: liveList(), ...hosts.list(), kept: keptSessions() }),
       archiveAfterDays: () => retention.archiveAfterDays,
       windows: () => servers.size,
       // The browser extension's list of projects: the ones on disk, most recently active first.

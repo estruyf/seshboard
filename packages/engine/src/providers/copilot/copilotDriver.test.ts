@@ -387,9 +387,10 @@ describe('copilotDriver', () => {
     expect(sdk.calls).toContain('send:Steer:0');
 
     sdk.emit({ type: 'session.usage_info', data: { currentTokens: 13_289, tokenLimit: 128_000 } });
+    sdk.emit({ type: 'session.usage_info', data: { currentTokens: 14_000, tokenLimit: 128_000, systemTokens: 3000, conversationTokens: 10_000, toolDefinitionsTokens: 1000 } });
     sdk.emit({ type: 'assistant.usage', data: { cost: 0.33 } });
     sdk.emit({ type: 'assistant.usage', data: { cost: 0.33 } });
-    expect(log.usage).toEqual([{ contextTokens: 13_289, contextMax: 128_000 }, { spent: { amount: 0.33, unit: 'premium requests' } }, { spent: { amount: 0.66, unit: 'premium requests' } }]);
+    expect(log.usage).toEqual([{ contextTokens: 13_289, contextMax: 128_000 }, { contextTokens: 14_000, contextMax: 128_000, categories: [{ name: 'System prompt', tokens: 3000 }, { name: 'Messages', tokens: 10_000 }, { name: 'Tool definitions', tokens: 1000 }] }, { spent: { amount: 0.33, unit: 'premium requests' } }, { spent: { amount: 0.66, unit: 'premium requests' } }]);
     expect(driver.modes.map((m) => m.value)).toEqual(['default', 'acceptEdits', 'plan', 'auto']);
   });
 

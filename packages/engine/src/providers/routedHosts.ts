@@ -1,4 +1,4 @@
-import { LOOK_TOOLS, RpcError, type ApprovalAnswer, type ApprovalAsk, type BrowserAnswer, type BrowserAsk, type Capabilities, type SessionStartAsk, type Effort, type ImageAttachment, type PermissionDecision, type PermissionMode, type PermissionRequest, type QueuedMessage, type RewindResult, type SendMode, type SessionHostInfo, type SlashCommand } from '@seshboard/protocol';
+import { LOOK_TOOLS, RpcError, type ContextUsage, type ApprovalAnswer, type ApprovalAsk, type BrowserAnswer, type BrowserAsk, type Capabilities, type SessionStartAsk, type Effort, type ImageAttachment, type PermissionDecision, type PermissionMode, type PermissionRequest, type QueuedMessage, type RewindResult, type SendMode, type SessionHostInfo, type SlashCommand } from '@seshboard/protocol';
 import { HostManager } from '../host/hostManager.ts';
 import type { AskResult, AskText } from '../host/sideQuestions.ts';
 import type { ProviderHosts } from './providerHosts.ts';
@@ -105,6 +105,23 @@ export class RoutedHostManager extends HostManager {
     const other = this.providerRunning(sessionId);
     if (other) return other.close(sessionId);
     return super.restart(sessionId);
+  }
+
+  /** Another provider's session starts again in its new folder, as Claude Code's process does. */
+  override async move(sessionId: string, cwd: string): Promise<'now' | 'after-turn' | 'not-running'> {
+    const other = this.providerRunning(sessionId);
+    return other ? other.move(sessionId, cwd) : super.move(sessionId, cwd);
+  }
+
+  override async context(sessionId: string): Promise<ContextUsage> {
+    const other = this.providerRunning(sessionId);
+    return other ? other.context(sessionId) : super.context(sessionId);
+  }
+
+  /** Sends a provider's failed message again; a session that isn't running has no failed message of its own (`lastPrompt`). */
+  override async retry(sessionId: string): Promise<void> {
+    const other = this.providerFor(sessionId);
+    return other ? other.retry(sessionId) : super.retry(sessionId);
   }
 
   override async release(sessionId: string): Promise<void> {

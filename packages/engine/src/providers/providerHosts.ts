@@ -32,10 +32,12 @@ import {
   browserPromptText,
   type BrowserAnswer,
   type BrowserAsk,
+  type ContextUsage,
 } from '@seshboard/protocol';
 import type { RawSessionMessage } from '../claude/transcript.ts';
 import type { TurnOutcome } from '../host/sessionHost.ts';
 import { summarise, type StoredUpNext } from '../host/upNextStore.ts';
+import { settledForMove } from '../host/hostManager.ts';
 import { isReadOnlyTool, READ_ONLY_REASON, type AskResult, type AskText } from '../host/sideQuestions.ts';
 import type { DriverSession, DriverSessionConfig, McpStdioServer, ProviderAdapter, ProviderDriver } from './provider.ts';
 import { mcpAppToolPolicy } from './mcpApps.ts';
@@ -124,6 +126,8 @@ interface Host {
   appendSystem: string | null;
   /** Requests the provider raised while it started, before `session` was set: handled once it is. */
   early: Array<() => void>;
+  /** What the provider last said fills the context, by category (Copilot's `session.usage_info`); empty when it only gives a total. */
+  contextCategories: Array<{ name: string; tokens: number }>;
 }
 
 /**
@@ -140,6 +144,11 @@ export class ProviderHosts {
   private readonly requests = new Map<string, string>();
   /** Prompts Seshboard raised itself (a browser site, a session to start), not the provider: where their answer goes. */
   private readonly ownPrompts = new Map<string, { resolve(decision: PermissionDecision): void }>();
+
+  /** Sessions that start again in their new folder once their turn is over (`move`). */
+  private readonly moveWhenIdle = new Set<string>();
+  /** The last message sent to a session that has not finished a turn since (failed, or never delivered): `retry` sends it again. */
+  private readonly lastPrompt = new Map<string, { text: string; attachments: ImageAttachment[] }>();
 
   constructor(private readonly deps: ProviderHostsDeps) {}
 
@@ -208,6 +217,7 @@ export class ProviderHosts {
     // The provider reads its instructions only when the session starts: when they are out of date (a companion's projects
     // changed), an idle session closes here and resumes below with the text as it is now.
     const running = this.hosts.get(params.sessionId);
+    if (!running?.inTurn) this.lastPrompt.set(params.sessionId, { text: params.text, attachments: params.attachments });
     if (running && !running.inTurn && this.deps.systemOutdated?.(params.sessionId, running.appendSystem)) await this.close(params.sessionId);
     const [host] = await Promise.all([this.hosts.get(params.sessionId) ?? this.resume(params.sessionId), this.warm(params.text)]);
     const mode = params.mode ?? 'queue';
@@ -253,6 +263,59 @@ export class ProviderHosts {
       this.update(host, { effort });
     }
     this.deps.settings?.set(sessionId, { effort });
+  }
+
+  /**
+   * How full a running session's context is, from what its driver reported (`DriverEvents.usage`), with the categories
+   * when the provider splits it (Copilot's system prompt, conversation and tool definitions). Not before it has reported.
+   */
+  async context(sessionId: string): Promise<ContextUsage> {
+    const host = this.hosts.get(sessionId);
+    if (!host?.session) throw new RpcError('NOT_RUNNING', 'This session is not running in Seshboard');
+    const { contextTokens, contextMax, contextPercent, model } = host.info;
+    if (contextTokens == null || !contextMax) throw new RpcError('CONTEXT_FAILED', 'The provider has not reported the context yet. Send a message first.');
+    // No colour: the UI picks one from its palette when a colour isn't one it can use.
+    const categories = host.contextCategories.filter((c) => c.tokens > 0).map((c) => ({ ...c, color: '', kind: 'used' }));
+    return { totalTokens: contextTokens, maxTokens: contextMax, percentage: contextPercent ?? Math.round((contextTokens / contextMax) * 100), model: model ?? '', categories };
+  }
+
+  /**
+   * Moves a session to another folder, as `HostManager.move` does: the folder it reports changes at once, and the
+   * provider starts again there (same session, resumed) now when it is idle, else once its turn is over. A session not
+   * running here starts in the new folder with its next message (`deps.sessionCwd` says where).
+   */
+  async move(sessionId: string, cwd: string): Promise<'now' | 'after-turn' | 'not-running'> {
+    const host = this.hosts.get(sessionId);
+    if (!host) return 'not-running';
+    if (cwd !== host.info.cwd) this.update(host, { cwd });
+    if (!host.session) return 'not-running';
+    if (!settledForMove(host.info)) {
+      this.moveWhenIdle.add(sessionId);
+      return 'after-turn';
+    }
+    await this.moveNow(host);
+    return 'now';
+  }
+
+  /** Closes the session and resumes it in the folder its info now has. A resume that fails leaves it closed: the next message tries again. */
+  private async moveNow(host: Host): Promise<void> {
+    const id = host.info.sessionId;
+    this.moveWhenIdle.delete(id);
+    this.deps.log('info', `Restarting ${id} in ${host.info.cwd}: its folder moved`);
+    await this.close(id);
+    await this.resume(id, host.info.cwd ?? undefined).catch((error: Error) => this.deps.log('warn', `Restarting ${id} in its new folder failed: ${error.message}`));
+  }
+
+  /**
+   * After a message failed to reach the provider, or its turn failed: starts the session again and sends that message
+   * again, the way `send` does.
+   */
+  async retry(sessionId: string): Promise<void> {
+    const prompt = this.lastPrompt.get(sessionId);
+    const host = this.hosts.get(sessionId);
+    if (!prompt || (host && host.info.state !== 'error')) throw new RpcError('NOT_RUNNING', 'Nothing to send again. Send a message to start the session.');
+    await this.close(sessionId);
+    await this.send({ sessionId, ...prompt });
   }
 
   /** Renames a session running here, through it. False when it isn't running here (the provider's source renames it). */
@@ -566,6 +629,7 @@ export class ProviderHosts {
     const host = this.hosts.get(sessionId);
     if (!host) return;
     this.hosts.delete(sessionId);
+    this.moveWhenIdle.delete(sessionId);
     await host.session?.close().catch((error: Error) => this.deps.log('warn', `Closing ${sessionId}: ${error.message}`));
     this.update(host, { state: 'closed' });
   }
@@ -574,13 +638,13 @@ export class ProviderHosts {
     await Promise.all([...this.hosts.keys()].map((id) => this.close(id)));
   }
 
-  private async resume(sessionId: string): Promise<Host> {
+  private async resume(sessionId: string, folder?: string): Promise<Host> {
     const adapter = this.adapterOf(this.deps.profileOf(sessionId));
     if (!adapter?.driver) throw new RpcError('READ_ONLY_SESSION', 'Sending is only available for Claude Code sessions');
     if (await this.deps.openElsewhere?.(adapter, sessionId)) {
       throw new RpcError('SESSION_BUSY_ELSEWHERE', 'This session is open in its own app right now. Close it there first.');
     }
-    const cwd = this.deps.sessionCwd(sessionId);
+    const cwd = folder ?? this.deps.sessionCwd(sessionId);
     if (!cwd) throw new RpcError('NOT_FOUND', 'Unknown session, or its folder is not recorded');
     const saved = this.deps.settings?.get(sessionId);
     const model = saved?.model ?? null;
@@ -613,13 +677,15 @@ export class ProviderHosts {
     if (!steer) {
       host.inTurn = true;
       host.stopping = false;
+      this.lastPrompt.set(host.info.sessionId, { text, attachments: [...attachments] });
     }
-    this.update(host, { state: host.permissions.size ? 'needs-you' : 'running', promptedAt: Date.now(), error: null });
+    this.update(host, { state: host.permissions.size ? 'needs-you' : 'running', promptedAt: Date.now(), error: null, unsent: undefined });
     try {
       return await host.session!.send(this.expand(host.info.sessionId, text), attachments, steer);
     } catch (error) {
       if (!steer) host.inTurn = false;
-      this.update(host, { state: 'error', error: (error as Error).message });
+      // `unsent` shows Try again: the message never reached the provider.
+      this.update(host, { state: 'error', error: (error as Error).message, ...(steer ? {} : { unsent: 1 }) });
       throw new RpcError('PROVIDER_FAILED', (error as Error).message);
     }
   }
@@ -690,6 +756,7 @@ export class ProviderHosts {
       orchestrator: false,
       appendSystem: null,
       early: [],
+      contextCategories: [],
       info: {
         sessionId,
         cwd,
@@ -730,6 +797,7 @@ export class ProviderHosts {
         }
         const ended = host.inTurn;
         const stopped = host.stopping;
+        if (state === 'idle') this.lastPrompt.delete(id());
         host.inTurn = false;
         host.stopping = false;
         // Stop holds Up next, and so does a failed turn; Send now (`continue`) goes on with it.
@@ -743,6 +811,8 @@ export class ProviderHosts {
           this.deps.onTurnEnd?.(id(), outcome);
         }
         if (state === 'idle') void this.next(host);
+        // A move that waited for the turn: after Up next had its say (it sends the next message as the session goes idle; a held queue waits for you).
+        if (this.moveWhenIdle.has(id()) && this.hosts.get(id()) === host && (host.info.state === 'error' || settledForMove(host.info))) void this.moveNow(host);
       },
       permission: (request: Omit<PermissionRequest, 'sessionId'>) => {
         // Raised while the provider started (a resume's pending plan): the answers below need the session, and its id.
@@ -774,12 +844,13 @@ export class ProviderHosts {
         this.deps.onPermissionResolved(requestId, id());
         if (host.info.state === 'needs-you' && host.permissions.size === 0) this.update(host, { state: host.inTurn ? 'running' : 'idle' });
       },
-      usage: (usage: { contextTokens?: number; contextMax?: number; spent?: { amount: number; unit: string } }) => {
+      usage: (usage: { contextTokens?: number; contextMax?: number; categories?: Array<{ name: string; tokens: number }>; spent?: { amount: number; unit: string } }) => {
         const change: Partial<SessionHostInfo> = {};
         if (usage.contextTokens !== undefined && usage.contextMax) {
           change.contextTokens = usage.contextTokens;
           change.contextMax = usage.contextMax;
           change.contextPercent = Math.round((usage.contextTokens / usage.contextMax) * 100);
+          host.contextCategories = usage.categories ?? [];
         }
         if (usage.spent) change.providerUsage = usage.spent;
         this.update(host, change);

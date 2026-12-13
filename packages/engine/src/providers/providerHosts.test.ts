@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Effort, PermissionDecision, PermissionMode, PermissionRequest, SessionHostInfo } from '@seshboard/protocol';
 import type { TurnOutcome } from '../host/sessionHost.ts';
 import type { StoredUpNext } from '../host/upNextStore.ts';
@@ -483,5 +483,95 @@ describe('ProviderHosts Up next', () => {
     expect((await hosts.commands(ID)).map((c) => c.name)).toEqual(['review']);
     await hosts.setPermissionMode(ID, 'default');
     expect(calls.at(-1)).toBe('mode:default');
+  });
+});
+
+describe('ProviderHosts move, context and retry', () => {
+  /** The folders the driver was started in. */
+  const folders = (driver: ProviderDriver) => {
+    const started: Array<string | undefined> = [];
+    const start = driver.start.bind(driver);
+    driver.start = (config, events) => (started.push(config.cwd), start(config, events));
+    return started;
+  };
+
+  it('moves an idle session now: it closes and resumes in the new folder', async () => {
+    const { hosts, driver, calls, last, turn } = setup();
+    const started = folders(driver);
+    await send(hosts, 'go');
+    turn.end();
+    expect(await hosts.move(ID, '/elsewhere')).toBe('now');
+    expect(calls.filter((c) => c === 'close' || c.startsWith('start'))).toEqual([`start:${ID}:default`, 'close', `start:${ID}:default`]);
+    expect(started).toEqual(['/w', '/elsewhere']);
+    expect(last()).toMatchObject({ state: 'idle', cwd: '/elsewhere' });
+  });
+
+  it('moves a session in a turn once the turn is over, and the header has the new folder at once', async () => {
+    const { hosts, driver, calls, last, turn } = setup();
+    const started = folders(driver);
+    await send(hosts, 'go');
+    turn.start();
+    expect(await hosts.move(ID, '/elsewhere')).toBe('after-turn');
+    expect(last().cwd).toBe('/elsewhere');
+    expect(calls).not.toContain('close');
+    turn.end();
+    await vi.waitFor(() => expect(started).toEqual(['/w', '/elsewhere']));
+    expect(calls).toContain('close');
+  });
+
+  it('does not move a session that is not running here', async () => {
+    const { hosts, calls } = setup();
+    expect(await hosts.move(ID, '/elsewhere')).toBe('not-running');
+    expect(calls).toEqual([]);
+  });
+
+  it('answers the context from what the driver reported, with its categories', async () => {
+    const { hosts, events } = setup();
+    await expect(hosts.context(ID)).rejects.toMatchObject({ code: 'NOT_RUNNING' });
+    await send(hosts, 'go');
+    await expect(hosts.context(ID)).rejects.toMatchObject({ code: 'CONTEXT_FAILED' });
+    events().model('gpt-5');
+    events().usage({ contextTokens: 13_000, contextMax: 128_000, categories: [{ name: 'System prompt', tokens: 3000 }, { name: 'Messages', tokens: 10_000 }, { name: 'Tool definitions', tokens: 0 }] });
+    expect(await hosts.context(ID)).toEqual({
+      totalTokens: 13_000,
+      maxTokens: 128_000,
+      percentage: 10,
+      model: 'gpt-5',
+      categories: [
+        { name: 'System prompt', tokens: 3000, color: '', kind: 'used' },
+        { name: 'Messages', tokens: 10_000, color: '', kind: 'used' },
+      ],
+    });
+    // A provider that gives only a total has no categories.
+    events().usage({ contextTokens: 20_000, contextMax: 128_000 });
+    expect((await hosts.context(ID)).categories).toEqual([]);
+  });
+
+  it('retries a failed turn by closing, resuming and sending the same message again', async () => {
+    const { hosts, calls, turn, events } = setup();
+    await send(hosts, 'fix it');
+    turn.start();
+    events().state('error', 'boom');
+    calls.length = 0;
+    await hosts.retry(ID);
+    expect(calls).toEqual(['close', `start:${ID}:default`, 'send:fix it']);
+    // The turn is not over, so there is nothing to retry.
+    await expect(hosts.retry(ID)).rejects.toMatchObject({ code: 'NOT_RUNNING' });
+    turn.end();
+    await expect(hosts.retry(ID)).rejects.toMatchObject({ code: 'NOT_RUNNING' });
+  });
+
+  it('shows Try again for a message that never reached the provider', async () => {
+    const { hosts, last, calls, turn } = setup();
+    await send(hosts, 'hello');
+    turn.end();
+    const start = calls.length;
+    const failing = hosts as unknown as { hosts: Map<string, { session: { send: () => Promise<string> } }> };
+    failing.hosts.get(ID)!.session.send = async () => {
+      throw new Error('socket closed');
+    };
+    await expect(send(hosts, 'again')).rejects.toMatchObject({ code: 'PROVIDER_FAILED' });
+    expect(last()).toMatchObject({ state: 'error', unsent: 1 });
+    expect(calls.length).toBe(start);
   });
 });

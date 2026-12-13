@@ -109,8 +109,11 @@ export interface DriverEvents {
   permission(request: Omit<PermissionRequest, 'sessionId'>): void;
   /** A request was answered or dropped (the turn was stopped). */
   permissionDone(requestId: string): void;
-  /** How full the context is, and what the session has spent in the provider's own unit (Copilot's premium requests). */
-  usage(usage: { contextTokens?: number; contextMax?: number; spent?: { amount: number; unit: string } }): void;
+  /**
+   * How full the context is (`categories`: what fills it, when the provider says), and what the session has spent in
+   * the provider's own unit (Copilot's premium requests).
+   */
+  usage(usage: { contextTokens?: number; contextMax?: number; categories?: Array<{ name: string; tokens: number }>; spent?: { amount: number; unit: string } }): void;
   /** The session's model changed (by a command, or the provider's Auto picking one). */
   model(model: string): void;
   /** The session's mode changed by itself (Copilot leaving Plan mode once you approve its plan, or a command). */

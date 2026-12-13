@@ -45,7 +45,12 @@ export class CopilotLive {
         // How full the context is: what the next request sends, of what the model takes.
         const tokens = data.currentTokens;
         const limit = data.tokenLimit;
-        if (typeof tokens === 'number' && typeof limit === 'number' && limit > 0) this.events.usage({ contextTokens: tokens, contextMax: limit });
+        const categories = [
+          { name: 'System prompt', tokens: data.systemTokens },
+          { name: 'Messages', tokens: data.conversationTokens },
+          { name: 'Tool definitions', tokens: data.toolDefinitionsTokens },
+        ].flatMap((c) => (typeof c.tokens === 'number' ? [{ name: c.name, tokens: c.tokens }] : []));
+        if (typeof tokens === 'number' && typeof limit === 'number' && limit > 0) this.events.usage({ contextTokens: tokens, contextMax: limit, ...(categories.length ? { categories } : {}) });
         break;
       }
       case 'assistant.usage':
