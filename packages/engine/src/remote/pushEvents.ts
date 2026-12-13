@@ -1,4 +1,4 @@
-import type { CatchUp, HostState, PermissionRequest } from '@seshboard/protocol';
+import { ELICITATION_TOOL, type CatchUp, type HostState, type PermissionRequest } from '@seshboard/protocol';
 
 /**
  * When a paired phone gets a push, and what it says. Pure, so it is tested without a push service: a session starts
@@ -31,9 +31,9 @@ export interface PushPayload {
  * there is room to read it. So does a tool prompt whose line doesn't show all of what it asks (a command over more
  * than one line, or too long for it): Allow would approve what the notification left out.
  */
-export function promptAnswers(request: Pick<PermissionRequest, 'requestId' | 'toolName' | 'input' | 'truncated' | 'approval'>): { requestId: string; answers: boolean } {
-  // An approval card is answered on the computer only, for now (docs/seshboard-tools.md).
-  if (request.toolName === 'AskUserQuestion' || request.toolName === 'ExitPlanMode' || request.truncated || request.approval) return { requestId: request.requestId, answers: false };
+export function promptAnswers(request: Pick<PermissionRequest, 'requestId' | 'toolName' | 'input' | 'truncated' | 'approval' | 'elicitation'>): { requestId: string; answers: boolean } {
+  // An approval card, and an MCP server's form or page, are answered on the computer only (docs/seshboard-tools.md, docs/providers.md).
+  if (request.toolName === 'AskUserQuestion' || request.toolName === 'ExitPlanMode' || request.truncated || request.approval || request.elicitation) return { requestId: request.requestId, answers: false };
   const line = toolLine(request);
   return { requestId: request.requestId, answers: short(line) === line.trim() };
 }
@@ -58,6 +58,7 @@ export function needsYouLine(request: Pick<PermissionRequest, 'toolName' | 'inpu
     return typeof first === 'string' ? short(`Question: ${first}`) : `${agent} has a question`;
   }
   if (request.toolName === 'ExitPlanMode') return `${agent} has a plan. Ready to start?`;
+  if (request.toolName === ELICITATION_TOOL) return 'An MCP server has a question';
   return short(toolLine(request));
 }
 

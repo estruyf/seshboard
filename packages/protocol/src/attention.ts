@@ -168,8 +168,11 @@ export const ATTENTION_LABEL: Record<AttentionState, string> = { question: "Ques
 /** The mode's name. */
 export const ATTENTION_MODE_LABEL: Record<AttentionMode, string> = { all: "All", push: "Push", quiet: "Quiet", pull: "Pull", custom: "Custom" };
 
-/** A waiting request's state: a question (AskUserQuestion), else an OK (a permission, or a plan to approve). */
-export const requestAttention = (toolName: string | null | undefined): "question" | "permission" => (toolName === "AskUserQuestion" ? "question" : "permission");
+/** The tool name of an MCP server's question (an elicitation, `ElicitationCard`) on the permission card it rides on. */
+export const ELICITATION_TOOL = "McpElicitation";
+
+/** A waiting request's state: a question (AskUserQuestion, an MCP server's), else an OK (a permission, or a plan to approve). */
+export const requestAttention = (toolName: string | null | undefined): "question" | "permission" => (toolName === "AskUserQuestion" || toolName === ELICITATION_TOOL ? "question" : "permission");
 
 /**
  * The state of a session with open requests: the oldest decides. No request (a Terminal session waiting, say): an OK.

@@ -1,4 +1,4 @@
-import { agentName, badgeCount, isSameOrInside, PROVIDER_NAMES, requestAttention, sessionAttentions, type AttentionPrefs, type AttentionState, type SessionAttention, type SessionSummary, type ChecksFinished, type HostState, type LiveSession, type OptionalProvider, type PermissionRequest, type SessionHostInfo, type TerminalInfo } from '@seshboard/protocol/client';
+import { agentName, badgeCount, ELICITATION_TOOL, isSameOrInside, PROVIDER_NAMES, requestAttention, sessionAttentions, type AttentionPrefs, type AttentionState, type SessionAttention, type SessionSummary, type ChecksFinished, type HostState, type LiveSession, type OptionalProvider, type PermissionRequest, type SessionHostInfo, type TerminalInfo } from '@seshboard/protocol/client';
 
 export interface AttentionEvent {
   kind: 'sync-issue' | 'needs-you' | 'finished' | 'failed' | 'action-done' | 'resumed' | 'checks-failed' | 'checks-passed' | 'cache-expiring' | 'queue-started' | 'queue-skipped' | 'schedule-started' | 'schedule-queued' | 'schedule-skipped' | 'trigger-started' | 'trigger-paused' | 'pipeline-stopped' | 'pipeline-done' | 'reminder' | 'canvas' | 'nudge';
@@ -22,7 +22,7 @@ export interface AttentionEvent {
  * who asks (`agentName`).
  */
 export const askWords = (toolName: string, agent = 'Claude') =>
-  toolName === 'AskUserQuestion' ? `${agent} has a question` : toolName === 'ExitPlanMode' ? `${agent} has a plan for you` : `${agent} wants to use ${toolName}`;
+  toolName === ELICITATION_TOOL ? 'An MCP server has a question' : toolName === 'AskUserQuestion' ? `${agent} has a question` : toolName === 'ExitPlanMode' ? `${agent} has a plan for you` : `${agent} wants to use ${toolName}`;
 
 /** A failed turn's title: "Claude Code stopped with an error", "OpenAI Codex stopped with an error". */
 export function stoppedWords(provider: string | null | undefined): string {

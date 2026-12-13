@@ -1,5 +1,5 @@
 import { randomUUID, type UUID } from 'node:crypto';
-import type { CanUseTool, HookCallback, ModelInfo, Options, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { CanUseTool, HookCallback, ModelInfo, OnElicitation, Options, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { BROWSER_SERVER, BROWSER_TOOL_NAMES, cacheTtlOf, liveStepOf, ORCHESTRATOR_SERVER, ORCHESTRATOR_TOOL_NAMES, SESHBOARD_TOOL_NAMES, SESSIONS_SERVER, SKIM_MARKS_PROMPT, type CacheTtl } from '@seshboard/protocol';
 import type {
   Effort,
@@ -33,6 +33,7 @@ import { isSignInError } from '../signIn/signInError.ts';
 import type { McpStdioServer } from '../providers/provider.ts';
 import { applyTaskMessage, endWorkflows } from './workflowRuns.ts';
 import { SDK_DELIVERY } from './sdkDelivery.ts';
+import { declineElicitation } from './elicitation.ts';
 
 /** Starts the Claude Code process for a host. Real hosts use the SDK's `query()` (or a pre-warmed one). */
 export type StartQuery = (args: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => Query | Promise<Query>;
@@ -112,6 +113,8 @@ export interface HostConfig {
   env: Record<string, string>;
   claudePath: string | undefined;
   canUseTool: CanUseTool;
+  /** An MCP server asks you something mid-call (docs/providers.md#mcp-elicitations): a card. Without it, declined. */
+  onElicitation?: OnElicitation;
   /** The SDK's messages for a usage limit that was reached (`limitPrefixes`); empty when this SDK has none. */
   limitPrefixes?: readonly string[];
   /** Show mods (Settings › Mods): attach when Claude Code can draw mods. On unless said otherwise. */
@@ -235,6 +238,8 @@ export function buildOptions(config: HostConfig, log: HostEvents['log']): Option
     ...(config.readOnly ? {} : { promptSuggestions: true }),
     permissionMode: config.permissionMode,
     canUseTool: config.canUseTool,
+    // A read-only step has nobody to answer an MCP server's question.
+    onElicitation: !config.readOnly && config.onElicitation ? config.onElicitation : declineElicitation,
     // Where auto mode can't check an action (behind a gateway that drops its check), the call comes to canUseTool as a
     // card instead of being refused: a person answers every session's cards, and a pipeline's autoAnswer stands in.
     askWhenAutoModeCannotCheck: true,

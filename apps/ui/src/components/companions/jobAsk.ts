@@ -54,7 +54,7 @@ export function jobAsk(
 }
 
 /** The request behind an ask, for what both kinds share. */
-const askedOf = (ask: JobAsk): Pick<PermissionRequest, 'toolName' | 'input' | 'title'> & { approval?: unknown } | null =>
+const askedOf = (ask: JobAsk): Pick<PermissionRequest, 'toolName' | 'input' | 'title'> & { approval?: unknown; elicitation?: unknown } | null =>
   ask.kind === 'local' ? ask.request : ask.kind === 'remote' ? ask.prompt : null;
 
 /** A question, a plan to start, or a tool to allow. */
@@ -70,7 +70,7 @@ export function jobAskKind(ask: JobAsk): JobAskKind | null {
  * Whether the job card can answer it itself, with Allow and Not now: a plain tool permission, not a question, a plan or
  * one of Seshboard's own approval cards (those have their own fields).
  */
-export const answersOnCard = (ask: JobAsk): boolean => jobAskKind(ask) === 'tool' && !(ask.kind === 'local' && ask.request.approval);
+export const answersOnCard = (ask: JobAsk): boolean => jobAskKind(ask) === 'tool' && !(ask.kind === 'local' && (ask.request.approval || ask.request.elicitation));
 
 /** The first question's text of an AskUserQuestion input, if it has one. */
 function firstQuestion(input: unknown): string | null {

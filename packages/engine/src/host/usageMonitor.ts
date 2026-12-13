@@ -4,6 +4,7 @@ import type { SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { LogLevel, UsageSnapshot } from '@seshboard/protocol';
 import type { SdkRuntime } from './hostManager.ts';
 import { SDK_DELIVERY } from './sdkDelivery.ts';
+import { declineElicitation } from './elicitation.ts';
 
 /** The usage report attached to the assistant message that answers `/usage` (SDKUsageReport). */
 interface RawUsageReport {
@@ -199,7 +200,7 @@ export class UsageMonitor {
         prompt,
         // The user's settings stay (their `env`, a proxy or `apiKeyHelper` decide whether and where /usage is asked), but
         // no hook runs (a SessionStart hook, a git pull, would run on every one of these starts) and no MCP server starts.
-        options: { cwd: homedir(), env, pathToClaudeCodeExecutable: claudePath, ...SDK_DELIVERY, sessionId, persistSession: false, settingSources: ['user'], settings: { disableAllHooks: true }, strictMcpConfig: true },
+        options: { cwd: homedir(), env, pathToClaudeCodeExecutable: claudePath, ...SDK_DELIVERY, sessionId, persistSession: false, onElicitation: declineElicitation, settingSources: ['user'], settings: { disableAllHooks: true }, strictMcpConfig: true },
       });
       let report: RawUsageReport | undefined;
       deadline = setTimeout(() => {

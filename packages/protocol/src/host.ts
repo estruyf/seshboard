@@ -328,6 +328,35 @@ export function approvalReplyOf(input: unknown): ApprovalReply {
   return { options, ...(saved && typeof saved.id === 'string' ? { saved: { id: saved.id, name: typeof saved.name === 'string' ? saved.name : saved.id } } : {}) };
 }
 
+/** One field of an MCP server's form: flat values only, as the MCP spec allows. Every text is the server's, untrusted. */
+export const ElicitationField = z.object({
+  key: z.string().max(200),
+  label: z.string().max(200),
+  description: z.string().max(1000).nullable(),
+  kind: z.enum(['text', 'number', 'integer', 'boolean', 'choice']),
+  required: z.boolean(),
+  /** A choice's values and their labels. */
+  options: z.array(z.object({ value: z.string().max(500), label: z.string().max(200) })).max(100).optional(),
+  default: z.union([z.string().max(2000), z.number(), z.boolean()]).nullable(),
+});
+export type ElicitationField = z.infer<typeof ElicitationField>;
+
+/**
+ * An MCP server asks you something in the middle of a tool call (an elicitation): a form to fill in, or a page to open
+ * (`url`, `host`: its full host, shown before Open). Accept sends the form's values as the decision's `updatedInput`;
+ * Deny declines. `refused`: why Seshboard won't show it (a secret, a field it can't show), so Decline is the only answer.
+ */
+export const ElicitationCard = z.object({
+  server: z.string().max(200),
+  message: z.string().max(4000),
+  mode: z.enum(['form', 'url']),
+  fields: z.array(ElicitationField).max(30),
+  url: z.string().max(4096).nullable(),
+  host: z.string().max(300).nullable(),
+  refused: z.string().max(300).nullable(),
+});
+export type ElicitationCard = z.infer<typeof ElicitationCard>;
+
 export const PermissionRequest = z.object({
   requestId: z.string(),
   sessionId: z.string(),
@@ -359,6 +388,8 @@ export const PermissionRequest = z.object({
   createdAt: z.number(),
   /** Seshboard's approval card for one of its own tools: the card shows this instead of the tool's input. */
   approval: ApprovalCard.optional(),
+  /** An MCP server's question (`ELICITATION_TOOL` in attention.ts): the card shows its form or link instead of a tool's input. */
+  elicitation: ElicitationCard.optional(),
 });
 export type PermissionRequest = z.infer<typeof PermissionRequest>;
 

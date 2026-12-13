@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
-import type { CanUseTool, HookCallback, Options, PermissionResult, PermissionUpdate, Query, SDKUserMessage, WarmQuery } from '@anthropic-ai/claude-agent-sdk';
+import type { CanUseTool, ElicitationRequest, HookCallback, OnElicitation, Options, PermissionResult, PermissionUpdate, Query, SDKUserMessage, WarmQuery } from '@anthropic-ai/claude-agent-sdk';
 import {
   RpcError,
   type Capabilities,
@@ -37,12 +37,15 @@ import {
   type ApprovalAnswer,
   type ApprovalAsk,
   type ApprovalCard,
+  ELICITATION_TOOL,
+  type ElicitationCard,
   type SessionStartAsk,
 } from '@seshboard/protocol';
 import { clipJson } from '../claude/transcript.ts';
 import type { RawSessionMessage } from '../claude/transcript.ts';
 import { describeSuggestions, RECHECK_MESSAGE, recheckAfterModeChange } from './permissions.ts';
 import { readCapabilities } from './capabilities.ts';
+import { declineElicitation, elicitationCard, elicitationReply, elicitationText, type ElicitationReply } from './elicitation.ts';
 import type { ModsEvents, ModsSurface } from './modsSurface.ts';
 import { buildOptions, SessionHost, systemPromptFor, toModelOption, usableFallback, type HostConfig, type StartQuery, type TurnOutcome } from './sessionHost.ts';
 import { ASK_MAX_TURNS, ASK_TIMEOUT_MS, isReadOnlyTool, NO_TOOLS_REASON, readUsage, READ_ONLY_REASON, sumByModel, type AskResult, type AskText, type AskUsage } from './sideQuestions.ts';
@@ -250,6 +253,8 @@ interface OwnCard {
   answer?: (picked: BrowserAnswer) => void;
   /** An approval card of one of Seshboard's own tools: what it shows instead of the input. */
   approval?: ApprovalCard;
+  /** An MCP server's question: its form or page instead of the input. */
+  elicitation?: ElicitationCard;
 }
 
 interface Pending {
@@ -275,7 +280,7 @@ interface Warm {
   sessionId: string;
   warm: Promise<WarmQuery>;
   /** canUseTool is fixed at startup, so it forwards to whichever host adopts this process, as do the browser tools. */
-  route: { canUseTool: CanUseTool | null; sessionId: (() => string) | null };
+  route: { canUseTool: CanUseTool | null; onElicitation?: OnElicitation | null; sessionId: (() => string) | null };
   timer: ReturnType<typeof setTimeout>;
 }
 
@@ -1019,6 +1024,8 @@ export class HostManager {
         // Claude Code takes a custom id with --resume only together with --fork-session; the engine hides it by this id.
         sessionId: helperId,
         persistSession: false,
+        // Nobody answers a helper's MCP server questions.
+        onElicitation: declineElicitation,
         cwd,
         env,
         pathToClaudeCodeExecutable: claudePath,
@@ -1110,6 +1117,8 @@ export class HostManager {
         forkSession: true,
         sessionId: helperId,
         persistSession: false,
+        // Nobody answers a helper's MCP server questions.
+        onElicitation: declineElicitation,
         cwd,
         env,
         pathToClaudeCodeExecutable: claudePath,
@@ -1171,6 +1180,8 @@ export class HostManager {
       options: {
         sessionId: helperId,
         persistSession: false,
+        // Nobody answers a helper's MCP server questions.
+        onElicitation: declineElicitation,
         cwd: homedir(),
         env,
         pathToClaudeCodeExecutable: claudePath,
@@ -1239,6 +1250,8 @@ export class HostManager {
       options: {
         sessionId: helperId,
         persistSession: false,
+        // Nobody answers a helper's MCP server questions.
+        onElicitation: declineElicitation,
         cwd,
         env,
         pathToClaudeCodeExecutable: claudePath,
@@ -1394,7 +1407,7 @@ export class HostManager {
     const sessionId = randomUUID();
     // Until a new session takes it over, the waiting process is no session: keep its registry entry out of the list.
     this.deps.ephemeral?.add(sessionId);
-    const route: Warm['route'] = { canUseTool: null, sessionId: null };
+    const route: Warm['route'] = { canUseTool: null, onElicitation: null, sessionId: null };
     const browser = (await this.deps.browserServer?.(() => route.sessionId?.() ?? null)) ?? null;
     const sessions = (await this.deps.sessionsServer?.(() => route.sessionId?.() ?? null, cwd)) ?? null;
     // Settings changed while the server started: this process would start with the old ones.
@@ -1419,6 +1432,7 @@ export class HostManager {
         env,
         claudePath,
         canUseTool: (...args) => (route.canUseTool ? route.canUseTool(...args) : Promise.resolve({ behavior: 'deny', message: 'Not ready' })),
+        onElicitation: (...args) => (route.onElicitation ? route.onElicitation(...args) : declineElicitation()),
       },
       this.deps.log,
     );
@@ -1505,9 +1519,11 @@ export class HostManager {
     // The session id can change (forks), so permission prompts look it up through the host.
     let hostRef: SessionHost | undefined;
     const canUseTool: CanUseTool = (toolName, input, options) => this.ask(hostRef!.sessionId, toolName, input, options);
+    const onElicitation: OnElicitation = (request, options) => this.elicit(hostRef!.sessionId, request, options.signal);
     const startQuery: StartQuery = warm
       ? async (args) => {
           warm.route.canUseTool = canUseTool;
+          warm.route.onElicitation = onElicitation;
           warm.route.sessionId = () => hostRef!.sessionId;
           // It failed after this session took it: start a fresh process, which fails with its own reason if Claude Code can't run.
           const started = await warm.warm.catch((error: Error) => {
@@ -1525,6 +1541,7 @@ export class HostManager {
         env,
         claudePath,
         canUseTool,
+        onElicitation,
         limitPrefixes: limitPrefixes(sdk),
         showMods: this.showMods,
         chrome: this.chrome,
@@ -1696,6 +1713,16 @@ export class HostManager {
     return result.behavior === 'allow' ? { allowed: true, message: null, reply: approvalReplyOf(result.updatedInput) } : { allowed: false, message: result.message || null, reply: {} };
   }
 
+  /**
+   * An MCP server asks you something mid-call (an elicitation): its form or page on the session's card. The card goes
+   * when Claude Code withdraws it (`signal`) or the session stops. Never answered for you, except a pipeline's decline.
+   */
+  async elicit(sessionId: string, request: ElicitationRequest, signal: AbortSignal): Promise<ElicitationReply> {
+    const card = elicitationCard({ server: request.serverName, message: request.message, mode: request.mode, url: request.url, schema: request.requestedSchema });
+    const result = await this.askOwnResult(sessionId, ELICITATION_TOOL, {}, { ...elicitationText(this.asker(sessionId), card), alwaysLabel: null, sessionAllow: false, elicitation: card }, signal);
+    return elicitationReply(card, result.behavior === 'allow' ? { behavior: 'allow', updatedInput: result.updatedInput } : { behavior: 'deny', interrupt: result.interrupt ?? false });
+  }
+
   /** Who its own cards say asks: Claude Code, or the companion whose chat this is. */
   private asker(sessionId: string): string {
     return this.deps.askerFor?.(sessionId) ?? 'Claude Code';
@@ -1706,11 +1733,11 @@ export class HostManager {
     return (await this.askOwnResult(sessionId, toolName, input, own)).behavior === 'allow';
   }
 
-  private async askOwnResult(sessionId: string, toolName: string, input: Record<string, unknown>, own: OwnCard): Promise<PermissionResult> {
+  private async askOwnResult(sessionId: string, toolName: string, input: Record<string, unknown>, own: OwnCard, signal = new AbortController().signal): Promise<PermissionResult> {
     const host = this.hosts.get(sessionId);
     host?.waitingOnYou(true);
     try {
-      return await this.prompt(sessionId, toolName, input, { signal: new AbortController().signal, toolUseID: randomUUID() } as Parameters<CanUseTool>[2], own);
+      return await this.prompt(sessionId, toolName, input, { signal, toolUseID: randomUUID() } as Parameters<CanUseTool>[2], own);
     } finally {
       host?.waitingOnYou(false);
     }
@@ -1768,7 +1795,7 @@ export class HostManager {
         agentId: str(options.agentID),
         createdAt: Date.now(),
         // Seshboard's own card (a browser site, a session to start): its words, and Allow for this session when it has one.
-        ...(own ? { title: own.title, description: own.description, alwaysLabel: own.alwaysLabel, ...(own.sessionAllow ? { sessionAllow: true } : {}), ...(own.detail ? { detail: own.detail } : {}), ...(own.approval ? { approval: own.approval } : {}) } : {}),
+        ...(own ? { title: own.title, description: own.description, alwaysLabel: own.alwaysLabel, ...(own.sessionAllow ? { sessionAllow: true } : {}), ...(own.detail ? { detail: own.detail } : {}), ...(own.approval ? { approval: own.approval } : {}), ...(own.elicitation ? { elicitation: own.elicitation } : {}) } : {}),
       };
       this.pending.set(requestId, { request, input, suggestions: options.suggestions, matchedAskRule: Boolean(options.matchedAskRule), ...(own ? { own: own.answer ?? (() => {}) } : {}), resolve });
       options.signal.addEventListener('abort', () => this.settle(requestId, { behavior: 'deny', message: 'Cancelled.' }), { once: true });

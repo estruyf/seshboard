@@ -6,6 +6,7 @@ import { AUTO_TIERS, estimateVsOpus, isAutoEffort, isAutoTier, type AutoEffort, 
 import type { SdkRuntime } from '../host/hostManager.ts';
 import { SDK_DELIVERY } from '../host/sdkDelivery.ts';
 import { routingSystemPrompt, routingUserMessage } from './routingRules.ts';
+import { declineElicitation } from '../host/elicitation.ts';
 
 /** Why picking failed, as the first-turn line says it: "Auto couldn't pick a model (<reason>)". */
 export const ROUTE_FAILURES = {
@@ -204,6 +205,7 @@ export class ModelRouter {
           ...SDK_DELIVERY,
           sessionId,
           persistSession: false,
+          onElicitation: declineElicitation,
           model: 'haiku',
           systemPrompt: routingSystemPrompt(allowed, lean),
           // Only the prompt: no tools, no MCP servers, no settings files (and so no CLAUDE.md or memory).

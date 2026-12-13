@@ -22,6 +22,7 @@ import {
   type PipelineRunState,
   type PipelineRunStep,
   type PermissionDecision,
+  ELICITATION_TOOL,
   type PushPreview,
   type RunChoices,
   type SessionOutcome,
@@ -367,7 +368,8 @@ export class PipelineRunner {
   /**
    * Answers a step's permission request for you, before it is shown; null to ask you as usual. A plan step set to
    * approve its plan (or any plan step of a run that goes on without you) gets its plan approved, which `planApproved`
-   * then keeps. In a run without you, a question gets "decide yourself". Tool permissions always ask.
+   * then keeps. In a run without you, a question gets "decide yourself" and an MCP server's question is declined. Tool
+   * permissions always ask.
    */
   autoAnswer(request: { sessionId: string; toolName: string }): PermissionDecision | null {
     const row = this.deps.runs.stepOf(request.sessionId);
@@ -379,6 +381,11 @@ export class PipelineRunner {
       this.deps.log('info', `Pipelines: approved the plan of ${step.name} for “${run.title}”`);
       this.approvedForYou.add(request.sessionId);
       return { behavior: 'allow' };
+    }
+    // An MCP server's form or page waits for you; a run without you declines it, never accepts.
+    if (request.toolName === ELICITATION_TOOL && run.unattended) {
+      this.deps.log('info', `Pipelines: an MCP server asked ${step.name} something in “${run.title}”; declined`);
+      return { behavior: 'deny', message: 'Declined: nobody is there to answer.', interrupt: false };
     }
     if (request.toolName === 'AskUserQuestion' && run.unattended) {
       this.deps.log('info', `Pipelines: ${step.name} asked a question in “${run.title}”; told to decide`);

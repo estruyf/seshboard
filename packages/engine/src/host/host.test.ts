@@ -752,6 +752,35 @@ describe('HostManager', () => {
     t.manager.closeAll();
   });
 
+  it('shows an MCP server’s form on the session’s card through onElicitation, and takes it away when Claude Code withdraws it', async () => {
+    const t = setup();
+    const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'Say hi' });
+    await until(() => lastState(t.infos, id) === 'idle');
+    const onElicitation = t.queries[0]!.options.onElicitation!;
+    const schema = { type: 'object', properties: { project: { type: 'string', title: 'Project' } }, required: ['project'] };
+    const accepted = onElicitation({ serverName: 'tickets', message: 'Which project?', mode: 'form', requestedSchema: schema }, { signal: new AbortController().signal, requestId: 'r1' });
+    await until(() => t.permissions.length === 1);
+    expect(t.permissions[0]).toMatchObject({ sessionId: id, toolName: 'McpElicitation', title: 'tickets asks for some details', elicitation: { server: 'tickets', message: 'Which project?', mode: 'form', refused: null } });
+    t.manager.respond(t.permissions[0]!.requestId, { behavior: 'allow', updatedInput: { project: 'seshboard' } });
+    await expect(accepted).resolves.toEqual({ action: 'accept', content: { project: 'seshboard' } });
+    // Claude Code withdrew it (the call timed out): the card goes.
+    const withdraw = new AbortController();
+    const withdrawn = onElicitation({ serverName: 'tickets', message: 'Which project?', requestedSchema: schema }, { signal: withdraw.signal, requestId: 'r2' });
+    await until(() => t.permissions.length === 2);
+    withdraw.abort();
+    await expect(withdrawn).resolves.toEqual({ action: 'decline' });
+    expect(t.manager.list().permissions).toEqual([]);
+    t.manager.closeAll();
+  });
+
+  it('declines an MCP server’s question at once in a read-only step', async () => {
+    const t = setup();
+    await t.manager.create({ ...base, cwd: '/w', prompt: 'Say hi', readOnly: true });
+    await expect(t.queries[0]!.options.onElicitation!({ serverName: 'tickets', message: 'Which project?' }, { signal: new AbortController().signal, requestId: 'r1' })).resolves.toEqual({ action: 'decline' });
+    expect(t.permissions).toEqual([]);
+    t.manager.closeAll();
+  });
+
   it('gives every other session the seshboard server, with start_session allowed, and none to an orchestrator', async () => {
     const owners: Array<() => string | null> = [];
     const server = { command: '/app/Seshboard', args: ['orchestrator-mcp.js'], env: { SESHBOARD_ORCHESTRATOR_ROLE: 'session' } };

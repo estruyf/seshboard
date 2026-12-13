@@ -214,8 +214,9 @@ export function sessionsFor(all: readonly CompanionSession[], folders: readonly 
 export function promptsFor(permissions: readonly PermissionRequest[], sessions: readonly Pick<CompanionSession, 'id'>[]): PermissionRequest[] {
   const ids = new Set(sessions.map((s) => s.id));
   // An approval card (docs/seshboard-tools.md) is answered in the session's own card on the computer only, for now:
-  // elsewhere there is no room for every prompt in full, Open in editor or the ticks.
-  return permissions.filter((p) => ids.has(p.sessionId) && !p.approval).sort((a, b) => a.createdAt - b.createdAt);
+  // elsewhere there is no room for every prompt in full, Open in editor or the ticks. So is an MCP server's form or page:
+  // its Allow would accept with no values, or open a page on another device.
+  return permissions.filter((p) => ids.has(p.sessionId) && !p.approval && !p.elicitation).sort((a, b) => a.createdAt - b.createdAt);
 }
 
 /** GitHub's own pages under `github.com/<first>/…` that are not a repository's owner. */

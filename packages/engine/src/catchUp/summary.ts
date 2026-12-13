@@ -8,6 +8,7 @@ import { SDK_DELIVERY } from '../host/sdkDelivery.ts';
 import { needKind, needOf, type Summary } from './fallback.ts';
 import type { Signals } from './signals.ts';
 import { oneLine, type Turn } from './turn.ts';
+import { declineElicitation } from '../host/elicitation.ts';
 
 /**
  * What Haiku is told. It sees your prompt, Claude's last reply, a list of the tool calls (tool, file or command, exit
@@ -229,6 +230,7 @@ export class Summarizer {
           ...SDK_DELIVERY,
           sessionId: helperId,
           persistSession: false,
+          onElicitation: declineElicitation,
           model: 'haiku',
           systemPrompt: system,
           // Only what summaryInput gives it: no tools, no MCP servers, no settings files (so no CLAUDE.md or memory).
