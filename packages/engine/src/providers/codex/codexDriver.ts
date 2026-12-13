@@ -10,7 +10,7 @@ import { codexItemId } from './codexEvents.ts';
 import { codexCardId, CodexLive } from './codexLive.ts';
 import { CODEX_MODES, codexModeOf, codexModeSettings, modeOfSettings, sandboxPolicy } from './codexModes.ts';
 import { COMPACT_COMMAND, codexCapabilities, configuredMcp, isCompact, isCompactWithMore, MCP_RECONNECT_BUSY, MCP_RECONNECT_NOT_LOADED, MCP_TOGGLE_REFUSED, COMPACT_NO_INSTRUCTIONS, COMPACT_NOT_STEERED } from './codexTools.ts';
-import { codexAnswer, codexPermissionRequest } from './codexPermissions.ts';
+import { codexAnswer, codexPermissionRequest, codexPlanCard } from './codexPermissions.ts';
 import { CodexUsage } from './codexUsage.ts';
 import type { CollaborationMode, HookMetadata, McpServerStatus, Methods, Model, ServerNotification, ServerRequest, SkillMetadata, ThreadItem, ThreadStartResponse, TurnStartParams, UserInput } from './protocol.ts';
 
@@ -98,6 +98,18 @@ export function ownToolApproval(request: ServerRequest, servers: Record<string, 
 
 /** How long a call to one of Seshboard's own MCP servers may take in Codex: it can wait on a card until you answer. */
 export const OWN_TOOL_TIMEOUT_SEC = 3600;
+
+/** What Codex's own client sends to carry out an approved plan. */
+export const IMPLEMENT_PLAN = 'Implement the plan.';
+
+/**
+ * How long an approved plan waits before its turn starts: the card's "Approve and accept edits" sets the mode right
+ * after the approval, and the turn takes the mode it finds (the sandbox goes with each turn). A mode change cuts it short.
+ */
+const IMPLEMENT_GRACE_MS = 400;
+
+/** The card's words for a decline without feedback (the UI's, `DECLINED`): nothing to tell Codex. */
+const DECLINED = 'The user declined this action.';
 
 /** Codex's answer to resuming a thread it is still unloading (codex-cli 0.167). */
 const CLOSING = /\bthread \S+ is closing; retry thread\/resume after the thread is closed\b/;
@@ -444,6 +456,11 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
        * that differ are another client's or Codex's own change, which the session follows. None before the first turn.
        */
       let sent: { model: string | null; mode: PermissionMode } | null = null;
+      /** The plan item a Plan mode turn wrote, until the turn ends and its card goes up. */
+      let plan: string | null = null;
+      /** The plan card on screen (its id), and the approved plan's turn waiting for the mode to settle. */
+      let planCard: string | null = null;
+      let implementTimer: ReturnType<typeof setTimeout> | null = null;
       /** The turn under way, which steering and Stop name. */
       let turnId: string | null = null;
       /** A `turn/start` waits for its answer: Stop pressed meanwhile waits for the turn's id (`stopAsked`). */
@@ -522,8 +539,19 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
         void server.request('turn/interrupt', { threadId, turnId: id }).catch((error: Error) => log('warn', `Stopping ${threadId}: ${error.message}`));
       };
 
+      /** The plan card goes (a turn started, Stop, the session closed), unanswered. */
+      const dropPlan = () => {
+        if (implementTimer) clearTimeout(implementTimer);
+        implementTimer = null;
+        if (!planCard) return;
+        const id = planCard;
+        planCard = null;
+        events.permissionDone(id);
+      };
+
       /** Answers every open request as declined (a stopped turn, a closed session, a crash) and takes its card away. */
       const dropAll = () => {
+        dropPlan();
         for (const [requestId, open] of pending) {
           answer(open, { behavior: 'deny', message: 'The turn was stopped.' });
           events.permissionDone(requestId);
@@ -554,6 +582,42 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
         }
       };
 
+      /** A Plan mode turn ended with a plan: its card, after the turn's end (the session is idle, waiting for you). */
+      const planReady = (turn: Record<string, unknown>) => {
+        const text = plan;
+        plan = null;
+        if (!text || turn.status !== 'completed' || sent?.mode !== 'plan' || closed) return;
+        dropPlan();
+        planCard = codexCardId(threadId, `plan-${str(turn.id) ?? randomUUID()}`);
+        events.permission(codexPlanCard(planCard, text));
+      };
+
+      /** Starts the approved plan's turn, in the mode it has now. */
+      const implement = () => {
+        if (implementTimer) clearTimeout(implementTimer);
+        implementTimer = null;
+        void handle.send(IMPLEMENT_PLAN, []).catch((error: Error) => events.state('error', error.message));
+      };
+
+      /**
+       * Your answer to the plan card. Approve leaves Plan mode and does the plan's work in a turn of its own, as Codex's
+       * own client does (it sends `Implement the plan.`); Keep planning stays, and its feedback is the next message.
+       */
+      const answerPlan = (decision: PermissionDecision) => {
+        const id = planCard;
+        planCard = null;
+        if (id) events.permissionDone(id);
+        if (decision.behavior === 'allow') {
+          if (mode === 'plan') {
+            mode = 'default';
+            events.mode?.('default');
+          }
+          implementTimer = setTimeout(implement, IMPLEMENT_GRACE_MS);
+        } else if (!decision.interrupt && decision.message?.trim() && decision.message !== DECLINED) {
+          void handle.send(decision.message, []).catch((error: Error) => events.state('error', error.message));
+        }
+      };
+
       const session: Running = {
         threadId,
         notify(notification) {
@@ -562,6 +626,11 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
             const id = str(obj(params.turn).id);
             if (id) turnKnown(id);
             compacting = false;
+            plan = null;
+            // A turn that starts meanwhile (Up next, a message you typed) leaves the plan behind.
+            dropPlan();
+          } else if (notification.method === 'item/completed' && obj(params.item).type === 'plan') {
+            plan = str(obj(params.item).text)?.trim() || null;
           } else if (notification.method === 'turn/completed') {
             if (str(obj(params.turn).id) === turnId) turnId = null;
             stopAsked = false;
@@ -579,6 +648,7 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
           } catch (error) {
             log('warn', `Codex ${notification.method} for ${threadId}: ${(error as Error).message}`);
           }
+          if (notification.method === 'turn/completed') planReady(obj(params.turn));
         },
         request(request, signal) {
           const requestId = codexCardId(threadId, request.id);
@@ -700,7 +770,7 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
         crashed = false;
       };
 
-      return {
+      const handle: DriverSession = {
         sessionId: threadId,
         commands: async () => [COMPACT_COMMAND],
         async capabilities() {
@@ -777,6 +847,8 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
         async setMode(next: PermissionMode) {
           // The sandbox and approval policy go with each turn: the next message runs in the new mode.
           mode = next;
+          // The approved plan's turn was waiting for this (Approve and accept edits).
+          if (implementTimer) implement();
         },
         async interrupt() {
           dropAll();
@@ -796,6 +868,7 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
           effortChanged = true;
         },
         respond(requestId: string, decision: PermissionDecision) {
+          if (requestId === planCard) return answerPlan(decision);
           const open = pending.get(requestId);
           if (!open) return;
           pending.delete(requestId);
@@ -820,6 +893,7 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
           }
         },
       };
+      return handle;
     },
 
     async dispose() {

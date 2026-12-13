@@ -149,6 +149,16 @@ export function codexPermissionRequest(requestId: string, request: ServerRequest
   };
 }
 
+/**
+ * The plan Codex finished in Plan mode, as Claude Code's ExitPlanMode card. Codex doesn't ask to leave Plan mode (its own
+ * client shows "Implement this plan?" itself), so the card is Seshboard's: Approve starts the plan's work, Keep planning
+ * stays in Plan mode.
+ */
+export function codexPlanCard(requestId: string, plan: string, now = Date.now()): Omit<PermissionRequest, 'sessionId'> {
+  const { value, truncated } = clipJson({ plan }, LIMITS.toolInputString);
+  return { requestId, toolName: 'ExitPlanMode', toolUseId: null, input: value, ...(truncated ? { truncated } : {}), title: null, description: null, decisionReason: null, blockedPath: null, alwaysLabel: null, agentId: null, createdAt: now };
+}
+
 /** Codex's answer to a question: each question's answers, by its id. */
 export interface CodexUserInputAnswer {
   answers: Record<string, { answers: string[] }>;

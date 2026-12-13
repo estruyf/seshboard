@@ -187,6 +187,77 @@ describe('codexDriver', () => {
     expect(log).toHaveLength(2);
   });
 
+  describe("a plan Codex finishes in Plan mode", () => {
+    /** A Plan mode turn that wrote a plan and ended. */
+    const planTurn = async (setupExtra: Parameters<typeof setup>[0] = {}) => {
+      const s = setup(setupExtra);
+      const rec = recorder();
+      const session = await s.driver.start({ cwd: CWD, model: 'gpt-5-mini', permissionMode: 'plan' }, rec.events);
+      await session.send('plan it', []);
+      s.server.notify('turn/started', { threadId: T, turn: turn('turn-1') });
+      s.server.notify('item/completed', { threadId: T, turnId: 'turn-1', item: { type: 'plan', id: 'p', text: '# Plan\n\n- do it' }, completedAtMs: 1 });
+      s.server.notify('turn/completed', { threadId: T, turn: { ...turn('turn-1'), status: 'completed' } });
+      return { ...s, rec, session };
+    };
+
+    it('asks to approve it on the plan card', async () => {
+      const { rec } = await planTurn();
+      expect(rec.permissions).toHaveLength(1);
+      expect(rec.permissions[0]).toMatchObject({ toolName: 'ExitPlanMode', input: { plan: '# Plan\n\n- do it' } });
+    });
+
+    it('asks nothing for a turn that was not in Plan mode, or that did not complete', async () => {
+      const s = setup();
+      const rec = recorder();
+      const session = await s.driver.start({ cwd: CWD, model: 'gpt-5-mini', permissionMode: 'default' }, rec.events);
+      await session.send('do it', []);
+      s.server.notify('item/completed', { threadId: T, turnId: 'turn-1', item: { type: 'plan', id: 'p', text: 'x' }, completedAtMs: 1 });
+      s.server.notify('turn/completed', { threadId: T, turn: { ...turn('turn-1'), status: 'completed' } });
+      await session.setMode('plan');
+      await session.send('plan', []);
+      s.server.notify('item/completed', { threadId: T, turnId: 'turn-2', item: { type: 'plan', id: 'q', text: 'y' }, completedAtMs: 1 });
+      s.server.notify('turn/completed', { threadId: T, turn: { ...turn('turn-2'), status: 'interrupted' } });
+      expect(rec.permissions).toHaveLength(0);
+    });
+
+    it('leaves Plan mode on approval and carries the plan out in the mode you pick, in a turn of its own', async () => {
+      const { rec, session, turnStarts } = await planTurn();
+      session.respond(rec.permissions[0]!.requestId, { behavior: 'allow' });
+      expect(rec.log).toContain('mode default');
+      expect(rec.log).toContain(`done ${rec.permissions[0]!.requestId}`);
+      // "Approve and accept edits": the mode comes right after the approval, and the turn takes it.
+      await session.setMode('acceptEdits');
+      await vi.waitFor(() => expect(turnStarts()).toHaveLength(2));
+      expect(turnStarts()[1]).toMatchObject({ input: [{ type: 'text', text: 'Implement the plan.' }], collaborationMode: { mode: 'default' }, sandboxPolicy: { type: 'workspaceWrite' } });
+    });
+
+    it('carries it out in Ask before edits when no other mode follows the approval', async () => {
+      const { rec, session, turnStarts } = await planTurn();
+      session.respond(rec.permissions[0]!.requestId, { behavior: 'allow' });
+      expect(turnStarts()).toHaveLength(1);
+      await vi.waitFor(() => expect(turnStarts()).toHaveLength(2));
+      expect(turnStarts()[1]).toMatchObject({ input: [{ text: 'Implement the plan.' }], sandboxPolicy: { type: 'readOnly' } });
+    });
+
+    it('stays in Plan mode on Keep planning, and sends what you wrote as the next message', async () => {
+      const { rec, session, turnStarts } = await planTurn();
+      session.respond(rec.permissions[0]!.requestId, { behavior: 'deny', message: 'Also cover Windows.' });
+      await vi.waitFor(() => expect(turnStarts()).toHaveLength(2));
+      expect(turnStarts()[1]).toMatchObject({ input: [{ text: 'Also cover Windows.' }], collaborationMode: { mode: 'plan' } });
+      expect(rec.log).not.toContain('mode default');
+    });
+
+    it('says nothing to Codex for a plain Keep planning, and drops the card when another turn starts', async () => {
+      const first = await planTurn();
+      first.session.respond(first.rec.permissions[0]!.requestId, { behavior: 'deny', message: 'The user declined this action.' });
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(first.turnStarts()).toHaveLength(1);
+      const second = await planTurn();
+      second.server.notify('turn/started', { threadId: T, turn: turn('turn-2') });
+      expect(second.rec.log).toContain(`done ${second.rec.permissions[0]!.requestId}`);
+    });
+  });
+
   it("sends each message with the mode's sandbox and approval policy, the model and the effort", async () => {
     const { driver, turnStarts } = setup();
     const session = await driver.start({ cwd: CWD, model: 'gpt-5-mini', effort: 'high', permissionMode: 'default' }, recorder().events);
