@@ -45,7 +45,35 @@ const QUESTION: ServerRequest = {
   },
 };
 
+/** Codex asking before a user's own MCP tool (`mcp_tool_call`), outside Auto mode; a form elicitation has no such kind. */
+const MCP_TOOL: ServerRequest = {
+  id: 6,
+  method: 'mcpServer/elicitation/request',
+  params: {
+    threadId: 'th',
+    turnId: 'tu',
+    serverName: 'github',
+    mode: 'form',
+    message: 'Allow the github MCP server to run tool "create_issue"?',
+    requestedSchema: { type: 'object', properties: {} },
+    _meta: { codex_approval_kind: 'mcp_tool_call', tool_description: 'Open an issue', tool_params: { title: 'Bug', repo: 'a/b' } },
+  },
+};
+const MCP_FORM: ServerRequest = { id: 7, method: 'mcpServer/elicitation/request', params: { threadId: 'th', turnId: 'tu', serverName: 'github', mode: 'form', message: 'Which repo?', requestedSchema: {}, _meta: null } };
+
 describe('codexPermissionRequest', () => {
+  it("shows a call to the user's own MCP tool as mcp__<server>__<tool> with its arguments, and refuses other elicitations", () => {
+    expect(codexPermissionRequest('6', MCP_TOOL, null, NOW)).toMatchObject({
+      requestId: '6',
+      toolName: 'mcp__github__create_issue',
+      input: { title: 'Bug', repo: 'a/b' },
+      title: 'Codex wants to use create_issue from github',
+      description: 'Open an issue',
+      alwaysLabel: null,
+    });
+    expect(codexPermissionRequest('7', MCP_FORM, null, NOW)).toBeNull();
+  });
+
   it('shows a command as Bash, without the shell around it, with its reason', () => {
     expect(codexPermissionRequest('3', COMMAND, null, NOW)).toEqual({
       requestId: '3',
@@ -132,6 +160,12 @@ describe('codexAnswer', () => {
     expect(codexAnswer(COMMAND, { behavior: 'allow', always: true })).toEqual({ decision: 'acceptForSession' });
     expect(codexAnswer(FILE_CHANGE, { behavior: 'deny' })).toEqual({ decision: 'decline' });
     expect(codexAnswer(FILE_CHANGE, { behavior: 'deny', interrupt: true })).toEqual({ decision: 'cancel' });
+  });
+
+  it('answers an MCP tool call with accept or decline, and nothing for another elicitation', () => {
+    expect(codexAnswer(MCP_TOOL, { behavior: 'allow' })).toEqual({ action: 'accept', content: null, _meta: null });
+    expect(codexAnswer(MCP_TOOL, { behavior: 'deny' })).toEqual({ action: 'decline', content: null, _meta: null });
+    expect(codexAnswer(MCP_FORM, { behavior: 'allow' })).toBeNull();
   });
 
   it('declines a command edited on the card, which Codex cannot run instead', () => {

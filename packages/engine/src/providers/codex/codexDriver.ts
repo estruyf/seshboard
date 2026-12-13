@@ -481,7 +481,7 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
         // An orchestrator's role and a project's instructions (docs/orchestrator.md) go as developer instructions.
         // The personal memory (docs/device-sync.md) goes with them, and its folder is a writable root of the sandbox:
         // `sandbox_workspace_write.writable_roots` in the thread's config, as in Codex's config.toml.
-        const instructions = [config.instructions, config.personalMemory?.text].filter(Boolean).join('\n\n');
+        const instructions = [config.appendSystem, config.instructions, config.personalMemory?.text].filter(Boolean).join('\n\n');
         const common = { cwd: config.cwd, approvalPolicy, sandbox, ...(model ? { model } : {}), ...(instructions ? { developerInstructions: instructions } : {}) };
         const memoryRoot = config.personalMemory ? { sandbox_workspace_write: { writable_roots: [config.personalMemory.dir] } } : null;
         const request = (extra: { config?: Record<string, unknown> }) => {

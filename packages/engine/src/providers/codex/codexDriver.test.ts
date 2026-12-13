@@ -4,6 +4,7 @@ import type { DriverEvents, DriverStatus } from '../provider.ts';
 import { AppServerError } from './appServer.ts';
 import { codexDriver, codexModelOption, OWN_TOOL_TIMEOUT_SEC, type CodexDriverOptions } from './codexDriver.ts';
 import { fakeAppServer, thread } from './codexFakes.ts';
+import { codexAnswer, codexPermissionRequest } from './codexPermissions.ts';
 import type { Model, ServerNotification, ServerRequest, Turn } from './protocol.ts';
 
 const T = '019a0000-0000-7000-8000-00000000000a';
@@ -114,6 +115,30 @@ describe('codexDriver', () => {
     void server.ask('mcpServer/elicitation/request', approval('github')).catch(() => {});
     void server.ask('mcpServer/elicitation/request', { ...approval('seshboard'), _meta: null }).catch(() => {});
     await vi.waitFor(() => expect(rec.permissions).toHaveLength(2));
+    await session.close();
+  });
+
+  it("shows an approval for the user's own MCP tool as a card and answers Codex from the decision", async () => {
+    const { server, driver } = setup({ options: { permissions: { request: codexPermissionRequest, answer: codexAnswer } } });
+    const { events, permissions } = recorder();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, events);
+    const params = { threadId: T, turnId: 'turn-1', serverName: 'github', mode: 'form', message: 'Allow the github MCP server to run tool "create_issue"?', requestedSchema: {}, _meta: { codex_approval_kind: 'mcp_tool_call', tool_params: { title: 'Bug' } } };
+    const asked = server.ask('mcpServer/elicitation/request', params);
+    await vi.waitFor(() => expect(permissions).toHaveLength(1));
+    expect(permissions[0]).toMatchObject({ toolName: 'mcp__github__create_issue', input: { title: 'Bug' } });
+    session.respond(permissions[0]!.requestId, { behavior: 'allow' });
+    expect(await asked).toEqual({ action: 'accept', content: null, _meta: null });
+    const declined = server.ask('mcpServer/elicitation/request', params);
+    await vi.waitFor(() => expect(permissions).toHaveLength(2));
+    session.respond(permissions[1]!.requestId, { behavior: 'deny' });
+    expect(await declined).toEqual({ action: 'decline', content: null, _meta: null });
+    await session.close();
+  });
+
+  it('puts the skim marks first in the developer instructions', async () => {
+    const { server, driver } = setup();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default', appendSystem: 'Skim marks.', instructions: 'Project rules.' }, recorder().events);
+    expect(server.calls[0]).toMatchObject({ method: 'thread/start', params: { developerInstructions: 'Skim marks.\n\nProject rules.' } });
     await session.close();
   });
 
