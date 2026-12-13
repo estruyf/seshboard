@@ -420,13 +420,24 @@ describe('agyDriver', () => {
       expect((await ask()).error).toMatch(/ran .* without asking/);
       expect((await ask()).error).toMatch(/ran .* without asking/);
     }
-    // An update that says `in_progress` with no request is not sure enough either.
+    // An update that says `in_progress` with no request stops this Ask but is not sure enough to turn it off.
     const { ask } = scriptedFork((update) => {
       update({ sessionUpdate: 'tool_call', toolCallId: 'a', name: 'run_command', kind: 'execute', status: 'in_progress', rawInput: { CommandLine: 'touch x' } });
       update({ sessionUpdate: 'tool_call_update', toolCallId: 'a', status: 'in_progress' });
     });
     expect((await ask()).error).toMatch(/ran Bash without asking/);
     expect((await ask()).error).toMatch(/ran Bash without asking/);
+  });
+
+  it('turns Ask off when the call that stopped it ends later: an in_progress update, then its completed', async () => {
+    const { ask } = scriptedFork((update) => {
+      update({ sessionUpdate: 'tool_call', toolCallId: 'a', name: 'run_command', kind: 'execute', status: 'in_progress', rawInput: { CommandLine: 'touch x' } });
+      update({ sessionUpdate: 'tool_call_update', toolCallId: 'a', status: 'in_progress' });
+      update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Late text.' } });
+      update({ sessionUpdate: 'tool_call_update', toolCallId: 'a', status: 'completed' });
+    });
+    expect(await ask()).toEqual({ answer: null, error: 'Antigravity ran Bash without asking (its own permission settings allow it)', spent: 0 });
+    await expect(ask()).rejects.toThrow('Ask is off for this profile until Seshboard restarts.');
   });
 
   it('does not stop Ask for a tool that began before its request, and names a tool that ran unasked from its later input', async () => {

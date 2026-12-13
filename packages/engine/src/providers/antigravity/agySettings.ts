@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { isReadOnlyTool } from '../../host/sideQuestions.ts';
 import { agyDataDir } from './agyFiles.ts';
@@ -7,7 +7,9 @@ import { agyDataDir } from './agyFiles.ts';
 export const agySettingsFile = (geminiDir: string) => join(agyDataDir(geminiDir), 'settings.json');
 
 /** `permissions.allow` entries that only look: Antigravity's tool names for reading, searching and fetching. */
-const READ_NAMES: ReadonlySet<string> = new Set(['read', 'view', 'search', 'grep', 'glob', 'list', 'fetch', 'web']);
+const READ_NAMES: ReadonlySet<string> = new Set(['read', 'view', 'search', 'grep', 'glob', 'list']);
+/** Settings are a few lines: a bigger file isn't read. */
+const MAX_SETTINGS_BYTES = 1_000_000;
 const COMMAND_NAMES: ReadonlySet<string> = new Set(['command', 'bash', 'run_command', 'shell']);
 
 /**
@@ -47,7 +49,11 @@ export function agyUnsafeSetting(text: string | null): string | null {
 /** The unsafe setting of this profile's file now, read each time (it is small, and a change takes effect at once). Null when there is no file or it can't be read. */
 export function agyUnsafeSettingIn(geminiDir: string): string | null {
   try {
-    return agyUnsafeSetting(readFileSync(agySettingsFile(geminiDir), 'utf8'));
+    const file = agySettingsFile(geminiDir);
+    // A pipe or /dev/zero behind the name must not freeze the engine: only a regular file that is small.
+    const stat = statSync(file);
+    if (!stat.isFile() || stat.size > MAX_SETTINGS_BYTES) return null;
+    return agyUnsafeSetting(readFileSync(file, 'utf8'));
   } catch {
     return null;
   }

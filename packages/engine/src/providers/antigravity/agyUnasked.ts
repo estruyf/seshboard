@@ -44,9 +44,11 @@ export function unaskedGuard(judge: (call: AcpToolCall) => { toolName: string; a
       if (asked.has(id) || !canChange(call)) return;
       const { toolName, allowed } = judge(call);
       if (allowed) return;
-      asked.add(id);
-      // Only a call that ended, of a kind that changes things, is sure enough to turn Ask off: an `in_progress` update is not.
-      ran(toolName, status !== 'in_progress' && FIRM_KINDS.has(call.kind ?? ''));
+      // Only a call that ended, of a kind that changes things, is sure enough to turn Ask off: an `in_progress` update is not,
+      // and the call stays watched, so its `completed` or `failed` can still say so.
+      const firm = status !== 'in_progress' && FIRM_KINDS.has(call.kind ?? '');
+      if (firm) asked.add(id);
+      ran(toolName, firm);
     },
   };
 }

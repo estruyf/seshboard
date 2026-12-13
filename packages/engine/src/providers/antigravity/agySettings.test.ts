@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -28,7 +28,10 @@ describe('agyUnsafeSetting', () => {
   });
 
   it('lets an allow rule for a read tool only through', () => {
-    expect(agyUnsafeSetting('{"permissions":{"allow":["read(src/**)","fetch(*)","command(git status)"]}}')).toBeNull();
+    expect(agyUnsafeSetting('{"permissions":{"allow":["read(src/**)","command(git status)"]}}')).toBeNull();
+    // A fetch or a web page can carry the repository out in a URL.
+    expect(agyUnsafeSetting('{"permissions":{"allow":["fetch(*)"]}}')).toBe('the allow rule "fetch(*)"');
+    expect(agyUnsafeSetting('{"permissions":{"allow":["web"]}}')).toBe('the allow rule "web"');
   });
 
   it('gives up quietly on a file it cannot read or does not know', () => {
@@ -50,6 +53,17 @@ describe('agyUnsafeSettingIn', () => {
     writeFileSync(agySettingsFile(dir), '{"toolPermission":"request-review"}');
     expect(agyUnsafeSettingIn(dir)).toBeNull();
     writeFileSync(agySettingsFile(dir), 'not json');
+    expect(agyUnsafeSettingIn(dir)).toBeNull();
+  });
+
+  it('does not read a file that is not a regular file, or is too big', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'seshboard-agy-settings-'));
+    mkdirSync(join(dir, 'antigravity-cli'));
+    const unsafe = '{"toolPermission":"always-proceed"}';
+    writeFileSync(agySettingsFile(dir), `${unsafe}${' '.repeat(1_100_000)}`);
+    expect(agyUnsafeSettingIn(dir)).toBeNull();
+    rmSync(agySettingsFile(dir));
+    mkdirSync(agySettingsFile(dir));
     expect(agyUnsafeSettingIn(dir)).toBeNull();
   });
 });

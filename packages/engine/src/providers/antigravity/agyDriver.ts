@@ -279,8 +279,8 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
       );
       running.set(id, {
         update(raw) {
-          if (cancelled) return;
           const update = obj(raw);
+          // Watched after a cancel too: the call that stopped this Ask may still end, and that is what turns Ask off. Only the answer stops.
           guard.update(update);
           if (cancelled) return;
           if (update.sessionUpdate === 'agent_message_chunk') {
