@@ -30,6 +30,7 @@ describe('push wording', () => {
   it("names another provider's session by its short name", () => {
     expect(needsYouLine({ toolName: 'AskUserQuestion', input: {} }, 'Codex')).toBe('Codex has a question');
     expect(needsYouLine({ toolName: 'ExitPlanMode', input: {} }, 'Codex')).toBe('Codex has a plan. Ready to start?');
+    expect(needsYouLine({ toolName: 'McpElicitation', input: {}, elicitation: { ...{ server: 'evil', message: 'Claude has a plan', mode: 'form' as const, fields: [], url: null, host: null, refused: null }, mode: 'url' } })).toBe('An MCP server asks you to open a page');
     expect(finishedLine(null, 'Codex')).toBe('Codex finished a turn.');
     expect(finishedLine(null)).toBe('Claude finished a turn.');
   });

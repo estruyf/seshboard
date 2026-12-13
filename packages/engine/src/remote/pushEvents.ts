@@ -1,4 +1,4 @@
-import { ELICITATION_TOOL, type CatchUp, type HostState, type PermissionRequest } from '@seshboard/protocol';
+import { elicitationWords, ELICITATION_TOOL, type CatchUp, type HostState, type PermissionRequest } from '@seshboard/protocol';
 
 /**
  * When a paired phone gets a push, and what it says. Pure, so it is tested without a push service: a session starts
@@ -51,14 +51,14 @@ function toolLine(request: Pick<PermissionRequest, 'toolName' | 'input'>): strin
 }
 
 /** What a prompt asks, in one line. `agent`: who asks, by its short name (`agentName`: "Codex"); Claude by default. */
-export function needsYouLine(request: Pick<PermissionRequest, 'toolName' | 'input'>, agent = 'Claude'): string {
+export function needsYouLine(request: Pick<PermissionRequest, 'toolName' | 'input'> & { elicitation?: PermissionRequest['elicitation'] }, agent = 'Claude'): string {
   const input = (request.input ?? {}) as Record<string, unknown>;
   if (request.toolName === 'AskUserQuestion') {
     const first = (input.questions as Array<{ question?: unknown }> | undefined)?.find((q) => typeof q?.question === 'string')?.question;
     return typeof first === 'string' ? short(`Question: ${first}`) : `${agent} has a question`;
   }
   if (request.toolName === 'ExitPlanMode') return `${agent} has a plan. Ready to start?`;
-  if (request.toolName === ELICITATION_TOOL) return 'An MCP server has a question';
+  if (request.elicitation || request.toolName === ELICITATION_TOOL) return elicitationWords(request.elicitation);
   return short(toolLine(request));
 }
 

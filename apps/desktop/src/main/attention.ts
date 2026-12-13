@@ -1,4 +1,4 @@
-import { agentName, badgeCount, ELICITATION_TOOL, isSameOrInside, PROVIDER_NAMES, requestAttention, sessionAttentions, type AttentionPrefs, type AttentionState, type SessionAttention, type SessionSummary, type ChecksFinished, type HostState, type LiveSession, type OptionalProvider, type PermissionRequest, type SessionHostInfo, type TerminalInfo } from '@seshboard/protocol/client';
+import { agentName, badgeCount, elicitationWords, ELICITATION_TOOL, isSameOrInside, PROVIDER_NAMES, requestAttention, sessionAttentions, type AttentionPrefs, type AttentionState, type SessionAttention, type SessionSummary, type ChecksFinished, type HostState, type LiveSession, type OptionalProvider, type PermissionRequest, type SessionHostInfo, type TerminalInfo } from '@seshboard/protocol/client';
 
 export interface AttentionEvent {
   kind: 'sync-issue' | 'needs-you' | 'finished' | 'failed' | 'action-done' | 'resumed' | 'checks-failed' | 'checks-passed' | 'cache-expiring' | 'queue-started' | 'queue-skipped' | 'schedule-started' | 'schedule-queued' | 'schedule-skipped' | 'trigger-started' | 'trigger-paused' | 'pipeline-stopped' | 'pipeline-done' | 'reminder' | 'canvas' | 'nudge';
@@ -21,8 +21,8 @@ export interface AttentionEvent {
  * What a waiting prompt asks, as a notification's title: "Claude has a question", "Codex wants to use Bash". `agent`:
  * who asks (`agentName`).
  */
-export const askWords = (toolName: string, agent = 'Claude') =>
-  toolName === ELICITATION_TOOL ? 'An MCP server has a question' : toolName === 'AskUserQuestion' ? `${agent} has a question` : toolName === 'ExitPlanMode' ? `${agent} has a plan for you` : `${agent} wants to use ${toolName}`;
+export const askWords = ({ toolName, elicitation }: Pick<PermissionRequest, 'toolName'> & { elicitation?: PermissionRequest['elicitation'] }, agent = 'Claude') =>
+  elicitation || toolName === ELICITATION_TOOL ? elicitationWords(elicitation) : toolName === 'AskUserQuestion' ? `${agent} has a question` : toolName === 'ExitPlanMode' ? `${agent} has a plan for you` : `${agent} wants to use ${toolName}`;
 
 /** A failed turn's title: "Claude Code stopped with an error", "OpenAI Codex stopped with an error". */
 export function stoppedWords(provider: string | null | undefined): string {
@@ -120,7 +120,7 @@ export class Attention {
 
   onPermission(request: PermissionRequest): AttentionEvent[] {
     this.pending.set(request.requestId, request);
-    const what = askWords(request.toolName, agentName(this.providers.get(request.sessionId)));
+    const what = askWords(request, agentName(this.providers.get(request.sessionId)));
     return [{ kind: 'needs-you', sessionId: request.sessionId, attention: requestAttention(request.toolName), title: what, body: this.titles.get(request.sessionId) ?? 'Waiting for your approval' }];
   }
 

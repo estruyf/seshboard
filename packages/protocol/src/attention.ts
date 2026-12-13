@@ -1,5 +1,5 @@
 import type { NotificationPrefs, SoundEvent, SoundPrefs } from "./bridge.ts";
-import type { HostState, PermissionRequest } from "./host.ts";
+import type { ElicitationCard, HostState, PermissionRequest } from "./host.ts";
 import type { LiveSession, SessionSummary } from "./sessions.ts";
 import { isSnoozed } from "./retention.ts";
 
@@ -170,6 +170,14 @@ export const ATTENTION_MODE_LABEL: Record<AttentionMode, string> = { all: "All",
 
 /** The tool name of an MCP server's question (an elicitation, `ElicitationCard`) on the permission card it rides on. */
 export const ELICITATION_TOOL = "McpElicitation";
+
+/**
+ * What an MCP server's card asks, in a few words for a notification, the phone, the list and the catch-up. Never the
+ * server's own text: it is untrusted, and could pass for Seshboard's.
+ */
+export function elicitationWords(card: Pick<ElicitationCard, "mode"> | null | undefined): string {
+  return card?.mode === "url" ? "An MCP server asks you to open a page" : "An MCP server has a question";
+}
 
 /** A waiting request's state: a question (AskUserQuestion, an MCP server's), else an OK (a permission, or a plan to approve). */
 export const requestAttention = (toolName: string | null | undefined): "question" | "permission" => (toolName === "AskUserQuestion" || toolName === ELICITATION_TOOL ? "question" : "permission");

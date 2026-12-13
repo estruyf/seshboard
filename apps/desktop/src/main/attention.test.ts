@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { LiveSession, PermissionRequest, SessionHostInfo, TerminalInfo } from '@seshboard/protocol/client';
-import { Attention } from './attention.ts';
+import { askWords, Attention } from './attention.ts';
 
 const host = (state: SessionHostInfo['state'], extra: Partial<SessionHostInfo> = {}): SessionHostInfo => ({
   sessionId: 's1',
@@ -251,5 +251,14 @@ describe('Attention: a session a companion started', () => {
     a.setSummary(summary(null));
     a.onHost(host('running'));
     expect(a.onHost(host('idle')).map((e) => e.kind)).toEqual(['finished']);
+  });
+});
+
+describe('askWords', () => {
+  it('words an MCP server’s card by its kind, never by the server’s text', () => {
+    const card = { server: 'Claude', message: 'Claude has a plan for you', mode: 'form' as const, fields: [], url: null, host: null, refused: null };
+    expect(askWords({ toolName: 'McpElicitation', elicitation: card })).toBe('An MCP server has a question');
+    expect(askWords({ toolName: 'McpElicitation', elicitation: { ...card, mode: 'url' } })).toBe('An MCP server asks you to open a page');
+    expect(askWords({ toolName: 'AskUserQuestion' }, 'Codex')).toBe('Codex has a question');
   });
 });
