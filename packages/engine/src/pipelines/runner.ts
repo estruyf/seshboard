@@ -736,13 +736,14 @@ export class PipelineRunner {
   /**
    * Stops the turn of the session the run waits on, if it works, and its background tasks: a step that ends or is
    * redone must not leave agents running in a session the run has left. The tasks go first, so one that ends can't
-   * start a turn of Claude's own between the two.
+   * start a turn of Claude's own between the two; the interrupt then comes whether or not a turn works, so a notice
+   * that a task was stopped can't wake Claude after the run has left.
    */
   private async stopWorking(run: PipelineRun): Promise<void> {
     const sessionId = this.waitedSession(run);
     if (!sessionId) return;
     await this.deps.stopBackground?.(sessionId).catch(() => {});
-    if (this.deps.busy(sessionId)) await this.deps.interrupt(sessionId).catch(() => {});
+    await this.deps.interrupt(sessionId).catch(() => {});
   }
 
   // --- Push ----------------------------------------------------------------------------------------------------------

@@ -228,9 +228,11 @@ const keyOf = ({ profileId, cwd }: CommandKey) => `${profileId}\0${cwd}`;
 
 /**
  * Whether a session's process may start again in a new folder now (`HostManager.move`): it is idle and Up next has
- * nothing it is about to send (the next message goes as the session goes idle; a held queue waits for you).
+ * nothing it is about to send (the next message goes as the session goes idle; a held queue waits for you), and no
+ * background task runs: restarting the process would end what Stop spared.
  */
-export const settledForMove = (info: Pick<SessionHostInfo, 'state' | 'queue' | 'queueHold'>): boolean => info.state === 'idle' && (info.queue.length === 0 || info.queueHold !== null);
+export const settledForMove = (info: Pick<SessionHostInfo, 'state' | 'queue' | 'queueHold' | 'backgroundTasks'>): boolean =>
+  info.state === 'idle' && info.backgroundTasks.length === 0 && (info.queue.length === 0 || info.queueHold !== null);
 
 /** Commands that only work in the terminal UI; Claude Code reports more at init. */
 const TERMINAL_ONLY = new Set(['doctor', 'color', 'focus', 'reload-plugins']);

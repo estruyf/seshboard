@@ -562,6 +562,7 @@ export class SessionHost {
   /** `uuid`: a message sent again keeps the one it had, so the transcript shows it once. */
   private push(typed: string, attachments: readonly ImageAttachment[], after?: Promise<unknown>, uuid: UUID = randomUUID()): string {
     this.early?.push({ uuid, text: typed, attachments });
+    this.turnOpen = true;
     // A new turn: what the last one ended with is old news if the process fails now.
     this.uncheckedError = null;
     const text = this.events.expand ? this.expandSafely(typed) : typed;
@@ -594,6 +595,8 @@ export class SessionHost {
 
   /** You stopped Claude in this turn: its end is a stop, whatever the result says. */
   private stopRequested = false;
+  /** A turn has started and its result has not come yet: a turn of Claude's own after a task ended counts too. */
+  private turnOpen = false;
   /** Why the queue isn't sending by itself (see `SessionHostInfo.queueHold`). */
   private queueHold: SessionHostInfo['queueHold'] = null;
   /**
@@ -731,9 +734,13 @@ export class SessionHost {
    * task that ends cannot start a turn of Claude's own before the interrupt reaches it.
    */
   async interrupt(upNext: 'hold' | 'continue' = 'hold', background: 'spare' | 'stop' = 'spare'): Promise<void> {
+    // A turn that ended on its own while tasks run (Claude Code says no `idle` then): there is no turn to stop, so no
+    // result will come for this interrupt, and the session is idle as far as you are concerned.
+    const noTurn = this.busy && !this.turnOpen && this.info.backgroundTasks.length > 0;
     if (background === 'stop') await this.stopBackground();
     if (this.busy) {
-      this.stopRequested = true;
+      // With no turn to stop, a flag set here would make Claude's next turn of its own end as stopped.
+      if (!noTurn) this.stopRequested = true;
       if (upNext === 'hold') this.holdQueue('stopped');
       else if (this.queueHold) {
         this.queueHold = null;
@@ -741,6 +748,10 @@ export class SessionHost {
       }
     }
     await (await this.query)?.interrupt();
+    if (noTurn && this.info.state === 'running') {
+      this.update({ state: 'idle' });
+      this.becameIdle();
+    }
   }
 
   /** Stops one background task; the next `background_tasks_changed` drops it from the list. */
@@ -748,9 +759,10 @@ export class SessionHost {
     await (await this.query)?.stopTask(taskId);
   }
 
-  /** Stops every background task. One that ended meanwhile doesn't fail the rest. */
+  /** Stops every background task. One that ended meanwhile doesn't fail the rest, and one that hangs doesn't hold them up. */
   async stopBackground(): Promise<void> {
-    await Promise.allSettled(this.info.backgroundTasks.map((task) => this.stopTask(task.taskId)));
+    const timeout = () => new Promise<void>((resolve) => setTimeout(resolve, 3_000).unref?.());
+    await Promise.allSettled(this.info.backgroundTasks.map((task) => Promise.race([this.stopTask(task.taskId), timeout()])));
   }
 
   async setPermissionMode(mode: PermissionMode): Promise<void> {
@@ -994,6 +1006,7 @@ export class SessionHost {
         this.events.messages(this.sessionId, [toRaw(message)]);
         return;
       case 'result': {
+        this.turnOpen = false;
         const outcome = resultOutcome(message);
         // Claude Code may then end the process with an error (0.3.337): the turn's own words say why, not its exit code.
         this.uncheckedError = !outcome.ok && uncheckedTools(message).length > 0 ? outcome.error : null;
@@ -1211,6 +1224,7 @@ export class SessionHost {
       const state = STATE_FROM_SDK[(message as { state: string }).state];
       if (!state || this.closing) return;
       this.update({ state, ...(state === 'idle' && this.info.compacting ? { compacting: false } : {}) });
+      if (state !== 'idle') this.turnOpen = true;
       if (state === 'running' && this.nowPhase === 'sent') this.nowStarted();
       if (state === 'idle') this.becameIdle();
       return;

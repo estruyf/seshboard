@@ -37,7 +37,14 @@ export class RoutedHostManager extends HostManager {
 
   override async interrupt(sessionId: string, upNext: 'hold' | 'continue' = 'hold', background: 'spare' | 'stop' = 'spare'): Promise<void> {
     const other = this.providerRunning(sessionId);
-    return other ? other.interrupt(sessionId, upNext) : super.interrupt(sessionId, upNext, background);
+    if (!other) return super.interrupt(sessionId, upNext, background);
+    if (background === 'stop') await other.stopBackground(sessionId);
+    return other.interrupt(sessionId, upNext);
+  }
+
+  override stopBackground(sessionId: string): Promise<void> {
+    const other = this.providerRunning(sessionId);
+    return other ? other.stopBackground(sessionId) : super.stopBackground(sessionId);
   }
 
   override respond(requestId: string, decision: PermissionDecision): void {

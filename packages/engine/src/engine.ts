@@ -3742,8 +3742,10 @@ export function createEngine(options: EngineOptions): Engine {
       await hosts.send({ sessionId, text, attachments: [], fork: false, mode: 'queue' });
       sessions.wake(sessionId);
     },
+    // Also for a session with no turn: a task Claude is told was stopped could wake it. Only a turn that works makes its end yours.
     interrupt: async (sessionId) => {
-      catchUp.interrupt(sessionId);
+      const state = hosts.list().hosts.find((h) => h.sessionId === sessionId)?.state;
+      if (state === 'starting' || state === 'running' || state === 'needs-you') catchUp.interrupt(sessionId);
       await hosts.interrupt(sessionId);
     },
     stopBackground: (sessionId) => hosts.stopBackground(sessionId),

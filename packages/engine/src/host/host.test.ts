@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { SKIM_MARKS_PROMPT, RpcError, type ModelOption, type PermissionRequest, type QueuedMessage, type SessionHostInfo, type StreamDelta } from '@seshboard/protocol';
 import type { RawSessionMessage } from '../claude/transcript.ts';
 import { openCacheDatabase } from '../db/database.ts';
-import { HostManager, type HostManagerDeps, type SdkRuntime } from './hostManager.ts';
+import { HostManager, settledForMove, type HostManagerDeps, type SdkRuntime } from './hostManager.ts';
 import type { LimitStop } from '../usageLimit/usageLimit.ts';
 import { commandPrograms, describeSuggestions, RECHECK_MESSAGE } from './permissions.ts';
 import { buildOptions, CLAUDE_MISSING_MESSAGE, failureMessage, isFallbackModel, resultOutcome, toModelOption, type HostConfig } from './sessionHost.ts';
@@ -2476,6 +2476,42 @@ describe('HostManager', () => {
       await until(() => lastState(t.infos, id) === 'running');
       t.manager.closeAll();
     });
+
+    it('goes idle on Stop when a turn ended on its own with tasks running, and a later turn of Claude’s own is not a stopped one', async () => {
+      const { t, id, out } = await working();
+      out.push({ type: 'result', subtype: 'success', is_error: false, total_cost_usd: 0.01, session_id: id });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(lastState(t.infos, id)).toBe('running');
+      await t.manager.interrupt(id);
+      expect(lastState(t.infos, id)).toBe('idle');
+      // The task ends and Claude takes up a turn by itself: it ends as the turn it is, not as one you stopped.
+      out.push({ type: 'system', subtype: 'session_state_changed', state: 'running', session_id: id });
+      await until(() => lastState(t.infos, id) === 'running');
+      out.push({ type: 'result', subtype: 'success', is_error: false, total_cost_usd: 0.02, session_id: id });
+      await until(() => t.turns.length >= 2);
+      expect(t.turns.at(-1)!.stopped).toBe(false);
+      t.manager.closeAll();
+    });
+
+    it('does not move a session while background tasks run, as restarting it would end them', async () => {
+      const { t, id } = await working();
+      await t.manager.interrupt(id);
+      const info = t.infos.at(-1)!;
+      expect(info.backgroundTasks).toHaveLength(2);
+      expect(settledForMove({ ...info, state: 'idle' })).toBe(false);
+      expect(settledForMove({ ...info, state: 'idle', backgroundTasks: [] })).toBe(true);
+      t.manager.closeAll();
+    });
+
+    it('does not let a task that hangs on stop hold up the others or the interrupt', async () => {
+      const { t, id } = await working();
+      const query = t.queries[0]!;
+      query.stopTask = (taskId: string) => (taskId === 'b1' ? new Promise<void>(() => {}) : Promise.resolve(void query.stoppedTasks.push(taskId)));
+      await t.manager.interrupt(id, 'hold', 'stop');
+      expect(query.stoppedTasks).toEqual(['a1']);
+      expect(query.interrupts).toBe(1);
+      t.manager.closeAll();
+    }, 10_000);
 
     it('does not call a turn that ended on its own idle before Claude Code says so', async () => {
       const { t, id, out } = await working();

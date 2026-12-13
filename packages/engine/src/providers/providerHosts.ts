@@ -454,6 +454,13 @@ export class ProviderHosts {
     await session.stopTask(taskId);
   }
 
+  /** Stops all of a session's background tasks. One that ended meanwhile or hangs doesn't hold the rest up. */
+  async stopBackground(sessionId: string): Promise<void> {
+    const timeout = () => new Promise<void>((resolve) => setTimeout(resolve, 3_000).unref?.());
+    const tasks = this.hosts.get(sessionId)?.info.backgroundTasks ?? [];
+    await Promise.allSettled(tasks.map((task) => Promise.race([this.stopTask(sessionId, task.taskId), timeout()])));
+  }
+
   async setPermissionMode(sessionId: string, mode: PermissionMode): Promise<void> {
     const host = this.hosts.get(sessionId);
     if (!host?.session) {

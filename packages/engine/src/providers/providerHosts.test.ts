@@ -468,6 +468,11 @@ describe('ProviderHosts session actions', () => {
     expect(last().backgroundTasks).toEqual([task]);
     await hosts.stopTask(ID, 't1');
     expect(calls.at(-1)).toBe('stop:t1');
+    // Stop all of them (Stop and archive, a pipeline leaving the step).
+    events().tasks!([task, { ...task, taskId: 't2' }]);
+    await hosts.stopBackground(ID);
+    expect(calls.slice(-2).sort()).toEqual(['stop:t1', 'stop:t2']);
+    await hosts.stopBackground('not-hosted');
   });
 });
 

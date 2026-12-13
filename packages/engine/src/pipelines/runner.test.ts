@@ -808,8 +808,11 @@ describe('PipelineRunner', () => {
     const { run } = await w.runner.start({ pipelineId: planExecute, parentSessionId: 'parent' });
     const plan = w.last();
     // Plan has ended its turn, but an agent it started still runs: Run this step again ends it too, before the turn.
+    w.busy.delete(plan.id);
     await w.runner.retryStep(run.id);
     expect(w.backgroundStopped).toEqual([plan.id]);
+    // Even when no turn works: a notice that a task was stopped could wake Claude after the run left.
+    expect(w.stopOrder).toEqual([`tasks ${plan.id}`, `interrupt ${plan.id}`]);
     const round2 = w.last();
     w.busy.set(round2.id, 'working');
     await w.runner.skipStep(run.id);
