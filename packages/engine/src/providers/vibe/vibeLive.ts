@@ -13,6 +13,22 @@ const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 /** What one running session's notifications report (`DriverEvents` without the cards, which the driver asks for). */
 export type VibeLiveEvents = Pick<DriverEvents, 'stream' | 'messages' | 'state' | 'usage' | 'model'>;
 
+/**
+ * What a session has cost in dollars, from its `session/statsUpdated` totals as Vibe's own `session_cost` counts it:
+ * prompt tokens less the cached ones at the input price, the cached ones at the cached price (the input price when
+ * Vibe names none), and the completion at the output price. Null when the prices or tokens are missing.
+ */
+export function sessionCost(stats: Loose): number | null {
+  const prompt = num(stats.sessionPromptTokens);
+  const completion = num(stats.sessionCompletionTokens);
+  const input = num(stats.inputPricePerMillion);
+  const output = num(stats.outputPricePerMillion);
+  if (prompt === null || completion === null || input === null || output === null) return null;
+  const cached = Math.min(num(stats.sessionCachedTokens) ?? 0, prompt);
+  const cachedPrice = num(stats.cachedInputPricePerMillion) ?? input;
+  return ((prompt - cached) * input + cached * cachedPrice + completion * output) / 1_000_000;
+}
+
 /** A JSON Patch token's target: the key of an object, or the index of an array (`-`: the end). */
 function stepOf(value: unknown, token: string): { parent: unknown; key: string | number } | null {
   if (Array.isArray(value)) {
@@ -169,9 +185,16 @@ export class VibeLive {
         return;
       }
       case 'session/statsUpdated': {
-        const tokens = num(obj(params.stats).contextTokens);
+        const stats = obj(params.stats);
+        const tokens = num(stats.contextTokens);
         const max = num(params.contextWindow);
-        if (tokens !== null && max !== null && max > 0) this.events.usage({ contextTokens: tokens, contextMax: max });
+        const cost = sessionCost(stats);
+        // The context meter, and what the session has cost so far (a free model costs nothing, so says nothing).
+        const usage = {
+          ...(tokens !== null && max !== null && max > 0 ? { contextTokens: tokens, contextMax: max } : {}),
+          ...(cost !== null && cost > 0 ? { spent: { amount: cost, unit: 'USD' } } : {}),
+        };
+        if (Object.keys(usage).length) this.events.usage(usage);
         return;
       }
       case 'session/updated': {

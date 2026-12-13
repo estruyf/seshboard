@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { cacheRewriteCost, DEFAULT_CONTEXT_WARNING, type ModelOption, type SessionHostInfo, type TranscriptMessage } from '@seshboard/protocol/client';
-import { agoText, cacheState, cacheUseOf, contextLevel, largeSessions, largeSessionsText, nextMessageModel, transcriptCache, untilText } from './largeContext.ts';
+import { agoText, cacheState, cacheUseOf, contextLevel, largeSessions, largeSessionsText, nextMessageModel, spentText, transcriptCache, untilText } from './largeContext.ts';
 
 const HOUR = 60 * 60_000;
 const reply = (at: number, usage: Partial<NonNullable<TranscriptMessage['usage']>> | null, patch: Partial<TranscriptMessage> = {}): TranscriptMessage => ({
@@ -150,5 +150,13 @@ describe('nextMessageModel', () => {
 
   it('is null when nothing can be priced', () => {
     expect(nextMessageModel('default', [], [null, 'mystery'])).toBeNull();
+  });
+});
+
+describe('spentText', () => {
+  it('says dollars as dollars, and anything else in its own unit', () => {
+    expect(spentText({ amount: 0.8412, unit: 'USD' })).toBe('$0.84');
+    expect(spentText({ amount: 0.004, unit: 'USD' })).toBe('Under $0.01');
+    expect(spentText({ amount: 3.456, unit: 'premium requests' })).toBe('3.46 premium requests');
   });
 });

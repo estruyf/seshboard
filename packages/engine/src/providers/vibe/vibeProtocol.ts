@@ -47,6 +47,11 @@ export interface VibeSessionItem {
   tokenUsage: TokenUsage | null;
   /** What the session's context window holds (`context_usage`): what a later `session/context/read` answers too. */
   contextUsage?: TokenUsage | null;
+  /**
+   * Where the session is now, for a session held by any process (a turn another Vibe is running shows here too):
+   * between turns, a turn under way, a turn waiting on an approval or a question, or failed.
+   */
+  status?: { type: 'idle' | 'running' | 'blocked' | 'failed' | 'archived'; activeTurnId?: string; message?: string };
 }
 
 /** What a session's tokens are, as `tokenUsage` and `contextUsage` have them. */
@@ -89,7 +94,7 @@ export interface HistoryItem {
 
 export interface Methods {
   'setup/status': { params: Record<string, never>; result: SetupStatus };
-  'session/list': { params: { cursor?: string | null; limit?: number; cwd?: string; includeArchived?: boolean }; result: { items: VibeSessionItem[]; nextCursor: string | null } };
+  'session/list': { params: { cursor?: string | null; limit?: number; cwd?: string; includeArchived?: boolean; sessionIds?: string[] }; result: { items: VibeSessionItem[]; nextCursor: string | null } };
   'session/history/list': { params: { sessionId: string; page?: HistoryPage }; result: { items: HistoryItem[]; nextCursor: string | null } };
   /** Starts a new session. `sessionOnly: true` keeps Seshboard from changing the user's default model. */
   'session/start': { params: SessionStartParams; result: { state: SessionState } };
@@ -126,6 +131,11 @@ export interface Methods {
    * Vibe serves a rewind (`session/fork` is its non-in-place kind). `restoreErrors` names what couldn't be restored.
    */
   'session/rewind': { params: { sessionId: string; entryId: string; restoreFiles?: boolean; inplace?: boolean; stopBackgroundProcesses?: boolean }; result: { message: string; restoreErrors: string[]; restoredPaths: string[]; state: SessionState; sessionLog: unknown } };
+  /**
+   * The sessions a process holds right now, as a snapshot (it also subscribes the connection to changes, which
+   * Seshboard ignores): which one holds each (`leaseHolder.processId`). A session nobody holds is not listed.
+   */
+  'session/lease/subscribe': { params: Record<string, never>; result: { held: Array<{ sessionId: string; leaseHolder: { processId?: number | null } | null }> } };
   /** A card's answer, after `callback/call` was acknowledged. */
   'callback/result': { params: { sessionId: string; result: { callbackId: string; output: CallbackOutput } }; result: Record<string, unknown> };
 }

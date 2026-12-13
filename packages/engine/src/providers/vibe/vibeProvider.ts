@@ -1,6 +1,6 @@
 import { statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { tooOldNotice, type LogLevel } from '@seshboard/protocol';
+import { tooOldNotice, type LiveStatus, type LogLevel } from '@seshboard/protocol';
 import type { DriverStatus, ProviderAdapter, ProviderFiles } from '../provider.ts';
 import { createVibeAppServer, VibeServerError, type VibeAppServer, type VibeAppServerOptions } from './vibeAppServer.ts';
 import { findVibe, type VibeBinary } from './vibeBinary.ts';
@@ -157,6 +157,30 @@ export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = a
     };
   };
   const driver = vibeDriver({ server, connect, status, ...(discard ? { discard } : {}), log });
+  /**
+   * The sessions another process holds (a Vibe CLI window, another app), by the pid of the holder: Vibe's own lease, not
+   * a file. Seshboard's own sessions are left out, whichever of its processes holds them.
+   */
+  const heldElsewhere = async (): Promise<Map<string, number>> => {
+    const { held } = await server.request('session/lease/subscribe', {});
+    const mine = driver.sessions();
+    const own = server.pid();
+    return new Map(held.flatMap((h) => (h.leaseHolder && !mine.has(h.sessionId) && h.leaseHolder.processId !== own ? [[h.sessionId, h.leaseHolder.processId ?? 0] as const] : [])));
+  };
+  /** A turn under way is working, one waiting on an approval or a question needs you, anything else is between turns. */
+  const LIVE: Record<string, LiveStatus> = { running: 'running', blocked: 'needs-you' };
+  /** The leases are looked at this often at most, and only while something could be open: the reading server runs, or a journal was written lately. */
+  const LIVE_EVERY_MS = 8_000;
+  const LIVE_ACTIVE_MS = 5 * 60_000;
+  let lastLive: { at: number; open: Array<{ sessionId: string; pid: number; status: LiveStatus; updatedAt: number | null }> } = { at: 0, open: [] };
+  const wroteLately = (ids: readonly string[]) => {
+    const known = files.files();
+    return ids.some((id) => {
+      const path = known.get(id);
+      const stat = path ? statSync(path, { throwIfNoEntry: false }) : undefined;
+      return !!stat && Date.now() - stat.mtimeMs < LIVE_ACTIVE_MS;
+    });
+  };
   return {
     id: 'vibe',
     profileId,
@@ -171,7 +195,27 @@ export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = a
     status,
     // Seshboard's own attachments (a running session's app-server): Vibe keeps no locks, so an open `vibe` CLI window
     // cannot be seen, and delete there is the person's to close first.
-    inUse: async (sessionId) => driver.sessions().has(sessionId),
+    inUse: async (sessionId) => driver.sessions().has(sessionId) || (await heldElsewhere().catch(() => new Map<string, number>())).has(sessionId),
+    // Sessions a Vibe CLI window (or another process) has open, working or waiting for you or between turns, from
+    // Vibe's leases and the status `session/list` gives. A Vibe nobody uses stays stopped: the server is not started
+    // for this unless a journal was written in the last minutes (a turn in the CLI writes as it goes).
+    live: async (sessionIds) => {
+      if (!sessionIds.length) return [];
+      if (Date.now() - lastLive.at < LIVE_EVERY_MS) return lastLive.open.filter((o) => sessionIds.includes(o.sessionId));
+      if (server.pid() === null && !wroteLately(sessionIds)) return [];
+      const at = Date.now();
+      try {
+        const held = await heldElsewhere();
+        const open = sessionIds.filter((id) => held.has(id));
+        const listed = open.length ? (await server.request('session/list', { sessionIds: open, limit: 500 })).items : [];
+        lastLive = { at, open: listed.map((item) => ({ sessionId: item.id, pid: held.get(item.id) ?? 0, status: LIVE[item.status?.type ?? ''] ?? 'idle', updatedAt: item.updatedAt ?? null })) };
+      } catch (error) {
+        // A server that fails keeps the last answer for a moment; the list says why when it fails too.
+        log('warn', `Vibe's open sessions: ${(error as Error).message}`);
+        lastLive = { ...lastLive, at };
+      }
+      return lastLive.open.filter((o) => sessionIds.includes(o.sessionId));
+    },
     // Its folder under `logs/session/unified/` to the Trash, in main, behind the guard; never Vibe's `session/delete`,
     // which deletes for good.
     trashPaths: (sessionId) => vibeTrashPaths(home, sessionId),

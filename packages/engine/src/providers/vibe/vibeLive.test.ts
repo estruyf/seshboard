@@ -3,19 +3,19 @@ import { describe, expect, it } from 'vitest';
 import type { StreamDelta } from '@seshboard/protocol';
 import type { RawSessionMessage } from '../../claude/transcript.ts';
 import { vibeMessages } from './vibeEvents.ts';
-import { VibeLive, applyPatch } from './vibeLive.ts';
+import { VibeLive, applyPatch, sessionCost } from './vibeLive.ts';
 
 function live() {
   const messages: RawSessionMessage[][] = [];
   const deltas: StreamDelta[] = [];
   const states: string[] = [];
-  const usages: Array<{ contextTokens?: number; contextMax?: number }> = [];
+  const usages: Array<{ contextTokens?: number; contextMax?: number; spent?: { amount: number; unit: string } }> = [];
   const models: string[] = [];
   const events = {
     stream: (delta: Omit<StreamDelta, 'sessionId'>) => void deltas.push({ ...delta, sessionId: 's1' }),
     messages: (m: RawSessionMessage[]) => void messages.push(m),
     state: (state: 'running' | 'idle' | 'error', error?: string) => void states.push(error ? `${state}: ${error}` : state),
-    usage: (usage: { contextTokens?: number; contextMax?: number }) => void usages.push(usage),
+    usage: (usage: { contextTokens?: number; contextMax?: number; spent?: { amount: number; unit: string } }) => void usages.push(usage),
     model: (model: string) => void models.push(model),
   };
   return { events, messages, deltas, states, usages, models };
@@ -148,6 +148,22 @@ describe('VibeLive', () => {
     session.handle({ method: 'session/statsUpdated', params: { sessionId: 's1', stats: { contextTokens: 1200 }, contextWindow: 128_000 } });
     expect(v.usages).toEqual([{ contextTokens: 1200, contextMax: 128_000 }]);
     expect(v.models).toEqual(['mistral-large-latest']);
+  });
+
+  it('reports what the session has cost in dollars as Vibe counts it, and nothing for a free model', () => {
+    const v = live();
+    const session = new VibeLive(v.events);
+    // 1,000,000 prompt tokens of which 400,000 cached at 0.1, 100,000 completion tokens: 0.6 * 1 + 0.4 * 0.1 + 0.1 * 2.
+    const priced = { sessionPromptTokens: 1_000_000, sessionCachedTokens: 400_000, sessionCompletionTokens: 100_000, inputPricePerMillion: 1, outputPricePerMillion: 2, cachedInputPricePerMillion: 0.1 };
+    expect(sessionCost(priced)).toBeCloseTo(0.84);
+    // No cached price: cached tokens cost the input price.
+    expect(sessionCost({ ...priced, cachedInputPricePerMillion: null })).toBeCloseTo(1.2);
+    expect(sessionCost({ contextTokens: 5 })).toBeNull();
+    session.handle({ method: 'session/statsUpdated', params: { stats: { ...priced, contextTokens: 5000 }, contextWindow: 128_000 } });
+    expect(v.usages[0]!.spent!.amount).toBeCloseTo(0.84);
+    expect(v.usages[0]).toMatchObject({ contextTokens: 5000, contextMax: 128_000, spent: { unit: 'USD' } });
+    session.handle({ method: 'session/statsUpdated', params: { stats: { ...priced, inputPricePerMillion: 0, outputPricePerMillion: 0, cachedInputPricePerMillion: null }, contextWindow: 128_000 } });
+    expect(v.usages).toHaveLength(1);
   });
 
   it('follows the session\'s model when a patch changes it', () => {

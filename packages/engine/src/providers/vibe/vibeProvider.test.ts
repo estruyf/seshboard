@@ -243,3 +243,65 @@ describe('vibeProvider files', () => {
     }
   });
 });
+
+describe('vibeProvider sessions open elsewhere', () => {
+  const B = 'vibe-session-b';
+  const C = 'vibe-session-c';
+  const elsewhere = (held: Array<{ sessionId: string; leaseHolder: { processId: number } | null }>, status: Record<string, string>) => {
+    const home = mkdtempSync(join(tmpdir(), 'vibe-live-'));
+    // A journal written just now: a Vibe in use, so its server is asked.
+    mkdirSync(join(vibeSessionsDir(home), A, 'journal'), { recursive: true });
+    writeFileSync(join(vibeSessionsDir(home), A, 'journal', '0001.jsonl'), '{}\n');
+    let asked = 0;
+    const provider = ownProvider(home, {
+      createAppServer: () =>
+        fakeVibeServer({
+          'session/lease/subscribe': () => {
+            asked++;
+            return { held };
+          },
+          'session/list': (params: { sessionIds?: string[] }) => ({ items: (params.sessionIds ?? []).map((id) => ({ ...session(id), status: { type: status[id] ?? 'idle' } })), nextCursor: null }),
+        } as never),
+    });
+    return { provider, home, asked: () => asked };
+  };
+  const session = (id: string) => ({ id, title: null, preview: null, cwd: '/work', createdAt: 1, updatedAt: 5, model: null, parentSessionId: null, rootSessionId: id, archivedAt: null, tokenUsage: null });
+
+  it('shows the sessions another process holds as working, waiting for you or between turns, with the holder\'s pid', async () => {
+    const { provider, home } = elsewhere(
+      [
+        { sessionId: A, leaseHolder: { processId: 700 } },
+        { sessionId: B, leaseHolder: { processId: 701 } },
+        { sessionId: C, leaseHolder: { processId: 702 } },
+        // The reading server's own process (pid 4242 in the fake): not another app's.
+        { sessionId: 'own', leaseHolder: { processId: 4242 } },
+      ],
+      { [A]: 'running', [B]: 'blocked', [C]: 'idle' },
+    );
+    try {
+      const live = await provider.live!([A, B, C, 'own', 'unheld']);
+      expect(live.map((l) => [l.sessionId, l.pid, l.status]).sort()).toEqual([[A, 700, 'running'], [B, 701, 'needs-you'], [C, 702, 'idle']]);
+      expect(await provider.inUse?.(C)).toBe(true);
+      expect(await provider.inUse?.('unheld')).toBe(false);
+    } finally {
+      await provider.dispose?.();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('asks again only every few seconds, and starts nothing while no session of it was written lately', async () => {
+    const { provider, home, asked } = elsewhere([{ sessionId: A, leaseHolder: { processId: 700 } }], { [A]: 'running' });
+    try {
+      await provider.live!([A]);
+      await provider.live!([A]);
+      expect(asked()).toBe(1);
+      // A session whose journal is not there: nothing written lately, and the server is not running (no pid).
+      const quiet = ownProvider(mkdtempSync(join(tmpdir(), 'vibe-live-quiet-')), { createAppServer: () => ({ ...fakeVibeServer({} as never), pid: () => null }) });
+      expect(await quiet.live!(['gone'])).toEqual([]);
+      await quiet.dispose?.();
+    } finally {
+      await provider.dispose?.();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});

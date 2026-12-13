@@ -6,7 +6,7 @@ import { Meter } from '../ui/Meter.tsx';
 import { formatPercent } from '../ui/meter.ts';
 import { LEVEL_TEXT } from '../../lib/levels.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
-import { compactTokens, contextLevel } from './largeContext.ts';
+import { compactTokens, contextLevel, spentText } from './largeContext.ts';
 import { foldedMeter, type UsageLine } from './foldedMeter.ts';
 
 
@@ -39,6 +39,7 @@ export function ContextMeter({
   onCompact,
   compact = false,
   usage = [],
+  spent,
 }: {
   sessionId: string;
   live: { tokens: number; max: number; percent: number } | null;
@@ -48,6 +49,8 @@ export function ContextMeter({
   compact?: boolean;
   /** Compact only: the plan usage windows the hidden footer showed. */
   usage?: readonly UsageLine[];
+  /** What another provider's session has spent so far, in its own unit (Vibe's dollars). */
+  spent?: { amount: number; unit: string };
 }) {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
@@ -156,6 +159,11 @@ export function ContextMeter({
           ? `${compactTokens(known.tokens)} of ${compactTokens(known.max)} tokens (${Math.round(known.percent)}%)${breakdown ? ` · ${breakdown.model}` : ''}`
           : `About ${compactTokens(estimate ?? 0)} tokens at the end of the last turn`}
       </p>
+      {spent && (
+        <p className="mt-0.5 text-meta text-muted" data-session-spent>
+          Spent so far: {spentText(spent)}
+        </p>
+      )}
       {!running && (
         <p className="mt-2 text-muted">Send a message to pick this session up in Seshboard. Then you can see what fills the context and compact it.</p>
       )}

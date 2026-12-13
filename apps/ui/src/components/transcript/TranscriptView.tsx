@@ -2456,12 +2456,12 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const boxMeter = useMemo(
     () =>
       foldFooter ? (
-        <ContextMeter sessionId={sessionId} live={contextLive} messages={messages} onCompact={compact} compact usage={usageLines} />
+        <ContextMeter sessionId={sessionId} live={contextLive} messages={messages} onCompact={compact} compact usage={usageLines} spent={activeHost?.providerUsage} />
       ) : (
         // Another provider's context shows once it reports it; Compact sends its /compact, as for Claude Code.
-        (!otherProvider || contextLive) && <ContextMeter sessionId={sessionId} live={contextLive} messages={messages} onCompact={compact} />
+        (!otherProvider || contextLive) && <ContextMeter sessionId={sessionId} live={contextLive} messages={messages} onCompact={compact} spent={activeHost?.providerUsage} />
       ),
-    [foldFooter, sessionId, contextLive, messages, compact, usageLines, otherProvider],
+    [foldFooter, sessionId, contextLive, messages, compact, usageLines, otherProvider, activeHost?.providerUsage],
   );
   const closeChangesHere = useStableCallback(() => closeChanges(sessionId));
   const changesShared = right.tabs || halfPanel;

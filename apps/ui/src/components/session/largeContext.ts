@@ -12,6 +12,12 @@ import { HIGH_AT, levelOf, type Level } from '../../lib/levels.ts';
 export const compactTokens = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1)}M` : n >= 1_000 ? `${Math.round(n / 1_000)}k` : String(n));
 
 /** When the conversation last used the prompt cache, and for how long the cache keeps it. */
+/** What another provider's session has spent so far, in its own unit: dollars for Vibe, premium requests for Copilot. */
+export function spentText(spent: { amount: number; unit: string }): string {
+  if (spent.unit === 'USD') return spent.amount < 0.01 ? 'Under $0.01' : `$${spent.amount.toFixed(2)}`;
+  return `${Math.round(spent.amount * 100) / 100} ${spent.unit}`;
+}
+
 export interface CacheUse {
   at: number;
   ttl: CacheTtl;
