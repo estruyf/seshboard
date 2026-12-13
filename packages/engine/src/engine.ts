@@ -5859,6 +5859,7 @@ export function createEngine(options: EngineOptions): Engine {
       await hosts.interrupt(sessionId, 'hold', stopTasks ? 'stop' : 'spare');
       return {};
     },
+    'session.background': async ({ sessionId }) => ({ backgrounded: await hosts.background(sessionId) }),
     'session.stopTask': async ({ sessionId, taskId }) => {
       await hosts.stopTask(sessionId, taskId);
       return {};

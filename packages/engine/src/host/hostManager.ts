@@ -686,6 +686,11 @@ export class HostManager {
     }
   }
 
+  /** Ctrl+B for a session that runs here (see `SessionHost.background`). */
+  background(sessionId: string): Promise<boolean> {
+    return this.require(sessionId).background();
+  }
+
   stopTask(sessionId: string, taskId: string): Promise<void> {
     return this.require(sessionId).stopTask(taskId);
   }

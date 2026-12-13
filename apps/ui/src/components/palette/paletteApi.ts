@@ -360,6 +360,10 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
       else closeSession();
     },
     deleteSession: () => session && usePaletteBus.getState().showDialog({ kind: 'delete-session', sessionId, title: session.title }),
+    background: () => call('run in the background', async (c) => {
+      const { backgrounded } = await c.call('session.background', { sessionId });
+      if (!backgrounded) toast('Nothing is running that can go to the background');
+    }),
     stop: () => call('stop Claude', (c) => c.call('session.interrupt', { sessionId })),
     goToWaiting: () => {
       // After the palette has closed and handed focus back, or that would take it again.

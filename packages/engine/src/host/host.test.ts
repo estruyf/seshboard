@@ -180,6 +180,13 @@ class FakeQuery {
   async stopTask(taskId: string) {
     this.stoppedTasks.push(taskId);
   }
+  /** What Ctrl+B sent: the call and its answer (`false`: nothing ran in the foreground). */
+  backgrounded = 0;
+  foreground = true;
+  async backgroundTasks() {
+    this.backgrounded++;
+    return this.foreground;
+  }
   async setPermissionMode(mode: string) {
     this.mode = mode;
   }
@@ -2414,6 +2421,17 @@ describe('HostManager', () => {
     // A retry during the turn is still shown: only the start of a turn clears.
     out.push({ type: 'system', subtype: 'api_retry', attempt: 3, max_retries: 10, retry_delay_ms: 8000, error_status: 529, error: 'server_error', uuid: randomUUID(), session_id: id });
     await until(() => t.infos.at(-1)?.apiRetry?.attempt === 3);
+    t.manager.closeAll();
+  });
+
+  it('sends what Claude waits for to the background (Ctrl+B), and says when nothing ran in the foreground', async () => {
+    const t = setup();
+    const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'hello' });
+    await until(() => lastState(t.infos, id) === 'idle');
+    expect(await t.manager.background(id)).toBe(true);
+    t.queries[0]!.foreground = false;
+    expect(await t.manager.background(id)).toBe(false);
+    expect(t.queries[0]!.backgrounded).toBe(2);
     t.manager.closeAll();
   });
 

@@ -872,6 +872,11 @@
       "page": "terminal-changes-git/changes"
     },
     {
+      "id": "palette:background",
+      "name": "Run in background",
+      "page": "sessions/conversation"
+    },
+    {
       "id": "palette:stop",
       "name": "Stop Claude",
       "page": "sessions/conversation"
@@ -1475,6 +1480,11 @@
       "id": "shortcut:claude.stop",
       "name": "claude.stop",
       "page": "command-palette"
+    },
+    {
+      "id": "shortcut:claude.background",
+      "name": "claude.background",
+      "page": "sessions/conversation"
     },
     {
       "id": "shortcut:composer.add-context",

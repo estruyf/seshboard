@@ -1390,6 +1390,16 @@ export const SHORTCUTS = [
     where: "composer",
   },
   {
+    id: "claude.background",
+    keys: ["ctrl+alt+b"],
+    action: "Run in background",
+    section: "session",
+    context: "While Claude runs a command or an agent",
+    note: "Sends it to the background and goes on, like Ctrl+B in the terminal",
+    when: (ctx) => inSession(ctx) && ctx.running,
+    where: "composer",
+  },
+  {
     id: "composer.send-now",
     keys: ["mod+shift+enter"],
     action: "Send now",

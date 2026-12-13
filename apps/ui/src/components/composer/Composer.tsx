@@ -182,6 +182,8 @@ export interface ComposerProps {
   /** Returning `false` means nothing was sent (the focus limit asked and you cancelled): the prompt stays as it is. */
   onSubmit(text: string, attachments: ImageAttachment[], requested?: boolean, parts?: SentParts): Promise<void | false> | void | false;
   onInterrupt?(): void;
+  /** Sends what Claude waits for (a command, an agent) to the background; only given while there is one to send. */
+  onBackground?(): void;
   /** The agent that works in this session ("Claude", "GitHub Copilot"), named where Esc and Stop stop it. Claude when unset. */
   agent?: string;
   /**
@@ -1285,6 +1287,9 @@ export const Composer = memo(function Composer(props: ComposerProps) {
       if (document.querySelector('[role=dialog], [role=alertdialog], [role=menu], [role=listbox], [data-context-breakdown]')) return;
       event.preventDefault();
       escapeStop.press();
+    } else if (matches(event.nativeEvent, 'claude.background') && props.running && props.onBackground) {
+      event.preventDefault();
+      props.onBackground();
     } else if (matches(event.nativeEvent, 'mode.cycle') && props.onCycleMode) {
       event.preventDefault();
       props.onCycleMode();
@@ -1812,6 +1817,11 @@ export const Composer = memo(function Composer(props: ComposerProps) {
             )}
             {sideToken ? null : (
               <>
+                {props.running && props.onBackground && (
+                  <Button variant="secondary" size="lg" shortcut="claude.background" onClick={props.onBackground} data-composer-background className="shrink-0">
+                    <span className={FOOTER_WORD}>Background</span>
+                  </Button>
+                )}
                 {props.running && props.onInterrupt && (
                   <Button variant="danger" size="lg" icon={<span className="size-2 rounded-[2px] bg-current" aria-hidden />} onClick={props.onInterrupt} data-tooltip={`Stop ${props.agent ?? 'Claude'} (${formatKeys(keysFor('claude.stop'))}${escapeStop.twice ? ' twice' : ''})`} data-composer-stop className="shrink-0">
                     {/* In a narrow box only the square shows; the word stays for screen readers, the tooltip says the rest. */}

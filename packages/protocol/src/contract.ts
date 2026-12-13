@@ -913,6 +913,11 @@ export const contract = {
     'session.askThreads': { params: z.object({ sessionId: SessionId }), result: AskThreadList },
     /** Stops Claude's turn. Its background tasks keep running unless `stopTasks` (Stop and archive, Run again) ends them too; Stop all in the tasks list is `session.stopTask` for each. */
     'session.interrupt': { params: z.object({ sessionId: SessionId, stopTasks: z.boolean().optional() }), result: z.object({}) },
+    /**
+     * Sends the shell command or subagent Claude waits for to the background, as Ctrl+B does in the terminal: the turn
+     * goes on and a notification comes when it ends. `backgrounded` is false when nothing ran in the foreground.
+     */
+    'session.background': { params: z.object({ sessionId: SessionId }), result: z.object({ backgrounded: z.boolean() }) },
     /** Stops one of the session's background tasks (a shell command, subagent or workflow); Claude is told it was stopped. */
     'session.stopTask': { params: z.object({ sessionId: SessionId, taskId: z.string() }), result: z.object({}) },
     /**

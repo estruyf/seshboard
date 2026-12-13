@@ -109,6 +109,11 @@ export class RoutedHostManager extends HostManager {
     return other ? other.lookAround(sessionId, prompt, server, allowed ?? LOOK_TOOLS) : super.lookAround(sessionId, prompt, server, timeoutMs, allowed);
   }
 
+  /** Only Claude Code has a background to send a command to. */
+  override background(sessionId: string): Promise<boolean> {
+    return this.providerRunning(sessionId) ? Promise.resolve(false) : super.background(sessionId);
+  }
+
   override stopTask(sessionId: string, taskId: string): Promise<void> {
     const other = this.providerRunning(sessionId);
     return other ? other.stopTask(sessionId, taskId) : super.stopTask(sessionId, taskId);

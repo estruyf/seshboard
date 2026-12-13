@@ -3,6 +3,7 @@ import { dndState } from '../notifications/doNotDisturb.ts';
 import { useEffect, useMemo, useState } from 'react';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { basename } from '../../lib/format.ts';
+import { canBackground } from '../../lib/backgroundable.ts';
 import { findModelOption } from '../../lib/models.ts';
 import { isActiveHost, useHosts } from '../../state/hostsStore.ts';
 import { useCatchUp } from '../../state/catchUpStore.ts';
@@ -191,7 +192,7 @@ export function usePaletteContext(): PaletteContext {
       projectRoot: summary?.projectRoot ?? live.get(id)?.projectRoot ?? null,
       isWorktree: Boolean(summary?.worktree || (cwd && inWorktree(cwd))),
       host: active
-        ? { state: active.state, contextTokens: active.contextTokens, supportsEffort: findModelOption(models, active.model)?.supportsEffort ?? true, keepAwake: active.keepAwake === true, supportsFastMode: findModelOption(models, active.model)?.supportsFastMode === true, fastMode: active.fastMode ?? 'off' }
+        ? { state: active.state, contextTokens: active.contextTokens, supportsEffort: findModelOption(models, active.model)?.supportsEffort ?? true, keepAwake: active.keepAwake === true, supportsFastMode: findModelOption(models, active.model)?.supportsFastMode === true, fastMode: active.fastMode ?? 'off', canBackground: canBackground(active) }
         : null,
       running: active?.state === 'running' || active?.state === 'needs-you',
       waiting: waitingOn.length === 0 ? null : waitingOn.some((p) => p.toolName === 'AskUserQuestion') ? 'question' : 'permission',

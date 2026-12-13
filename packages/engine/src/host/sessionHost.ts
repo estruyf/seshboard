@@ -774,6 +774,14 @@ export class SessionHost {
     }
   }
 
+  /**
+   * Ctrl+B: sends the shell commands and subagents the turn waits for to the background. The SDK throws when background
+   * tasks are turned off for the session (`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`): that goes up as it says.
+   */
+  async background(): Promise<boolean> {
+    return (await (await this.query)?.backgroundTasks()) ?? false;
+  }
+
   /** Stops one background task; the next `background_tasks_changed` drops it from the list. */
   async stopTask(taskId: string): Promise<void> {
     await (await this.query)?.stopTask(taskId);
