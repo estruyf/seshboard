@@ -131,9 +131,13 @@ export class VibeLive {
     private model: string | null = null,
   ) {}
 
-  /** The session as `session/start` or `session/resume` answered it: its model is what the replies carry. */
-  setSession(session: unknown): void {
+  /**
+   * The session as `session/start` or `session/resume` answered it: its model is what the replies carry. `history`, on a
+   * resume, is what was said before: the entries that come later (a subagent's report) find their cards in it.
+   */
+  setSession(session: unknown, history: readonly HistoryItem[] = []): void {
     this.session = obj(session);
+    if (history.length) vibeMessages(history, str(this.session.model) ?? this.model, this.context);
     const model = str(this.session.model);
     if (model && model !== this.model) {
       this.model = model;

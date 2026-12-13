@@ -221,7 +221,8 @@ export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = a
         const held = await heldElsewhere();
         const open = sessionIds.filter((id) => held.has(id));
         const listed = open.length ? (await server.request('session/list', { sessionIds: open, limit: 500 })).items : [];
-        lastLive = { at, open: listed.map((item) => ({ sessionId: item.id, pid: held.get(item.id) ?? 0, status: LIVE[item.status?.type ?? ''] ?? 'idle', updatedAt: item.updatedAt ?? null })) };
+        // Only what a process holds: a server that ignores `sessionIds` would otherwise list sessions nobody has open.
+        lastLive = { at, open: listed.filter((item) => held.has(item.id)).map((item) => ({ sessionId: item.id, pid: held.get(item.id) ?? 0, status: LIVE[item.status?.type ?? ''] ?? 'idle', updatedAt: item.updatedAt ?? null })) };
       } catch (error) {
         // A server that fails keeps the last answer for a moment; the list says why when it fails too.
         log('warn', `Vibe's open sessions: ${(error as Error).message}`);

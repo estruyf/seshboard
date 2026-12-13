@@ -515,7 +515,7 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
         throw failed;
       });
       live = makeLive(sessionId, events);
-      live.setSession(obj(state.session));
+      live.setSession(obj(state.session), state.history);
 
       /** The turn's id is known now: a Stop pressed while it started goes out. */
       const turnKnown = (id: string) => {
@@ -631,7 +631,7 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
         if (loaded) return;
         const state = await open(sessionId);
         if (crashed) live = makeLive(sessionId, events);
-        live.setSession(obj(state.session));
+        live.setSession(obj(state.session), state.history);
         crashed = false;
         running.set(sessionId, session_);
       };

@@ -279,7 +279,7 @@ describe('vibeProvider requests of a session', () => {
 describe('vibeProvider sessions open elsewhere', () => {
   const B = 'vibe-session-b';
   const C = 'vibe-session-c';
-  const elsewhere = (held: Array<{ sessionId: string; leaseHolder: { processId: number } | null }>, status: Record<string, string>) => {
+  const elsewhere = (held: Array<{ sessionId: string; leaseHolder: { processId: number } | null }>, status: Record<string, string>, strays: string[] = []) => {
     const home = mkdtempSync(join(tmpdir(), 'vibe-live-'));
     // A journal written just now: a Vibe in use, so its server is asked.
     mkdirSync(join(vibeSessionsDir(home), A, 'journal'), { recursive: true });
@@ -292,7 +292,7 @@ describe('vibeProvider sessions open elsewhere', () => {
             asked++;
             return { held };
           },
-          'session/list': (params: { sessionIds?: string[] }) => ({ items: (params.sessionIds ?? []).map((id) => ({ ...session(id), status: { type: status[id] ?? 'idle' } })), nextCursor: null }),
+          'session/list': (params: { sessionIds?: string[] }) => ({ items: [...(params.sessionIds ?? []), ...strays].map((id) => ({ ...session(id), status: { type: status[id] ?? 'idle' } })), nextCursor: null }),
         } as never),
     });
     return { provider, home, asked: () => asked };
@@ -315,6 +315,16 @@ describe('vibeProvider sessions open elsewhere', () => {
       expect(live.map((l) => [l.sessionId, l.pid, l.status]).sort()).toEqual([[A, 700, 'running'], [B, 701, 'needs-you'], [C, 702, 'idle']]);
       expect(await provider.inUse?.(C)).toBe(true);
       expect(await provider.inUse?.('unheld')).toBe(false);
+    } finally {
+      await provider.dispose?.();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('lists only what a process holds, even from a server that ignores the ids it was asked for', async () => {
+    const { provider, home } = elsewhere([{ sessionId: A, leaseHolder: { processId: 700 } }], { [A]: 'running' }, ['stray']);
+    try {
+      expect((await provider.live!([A])).map((l) => l.sessionId)).toEqual([A]);
     } finally {
       await provider.dispose?.();
       rmSync(home, { recursive: true, force: true });

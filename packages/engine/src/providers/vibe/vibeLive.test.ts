@@ -121,6 +121,16 @@ describe('VibeLive', () => {
     expect(report.message).toMatchObject({ content: [{ type: 'tool_result', tool_use_id: 't1~a1', content: 'done' }] });
   });
 
+  it("finds the card of a subagent that was spawned before a resume, from the history the resume answered with", () => {
+    const v = live();
+    const session = new VibeLive(v.events);
+    const spawn = { id: 'a1', turnId: 't1', createdAt: 1, type: 'effect', detail: { toolName: 'agents.spawn', kind: 'subagent', input: { task: 'x', agent: 'generic' }, childSessionId: 'c1' }, state: { status: 'completed' } };
+    session.setSession({ id: 's1', model: 'm' }, [spawn as never]);
+    session.handle({ method: 'history/entryAdded', params: { entry: { id: 'r1', turnId: 't2', createdAt: 2, type: 'agent_result', generationStatus: 'completed', agentPath: '/root/x', childSessionId: 'c1', outcome: 'completed', output: 'done' } } });
+    // On the spawn's card (t1~a1), not as a note of its own.
+    expect(v.messages.at(-1)![0]!.message).toMatchObject({ content: [{ type: 'tool_result', tool_use_id: 't1~a1', content: 'done' }] });
+  });
+
   it('says the turn is running and idle, and fails with Vibe\'s message', () => {
     const v = live();
     const session = new VibeLive(v.events);
