@@ -20,7 +20,7 @@ export type FakeVibeServer = VibeAppServer & {
 };
 
 /** What Vibe sends to the connection's attached session only. */
-const SESSION_SCOPED = new Set<string>(['turn/start', 'turn/steer', 'turn/interrupt', 'callback/result', 'config/model/write', 'session/approvalPolicy/update', 'session/rewind', 'session/rewind/read', 'session/stop', 'session/context/read']);
+const SESSION_SCOPED = new Set<string>(['turn/start', 'turn/steer', 'turn/interrupt', 'callback/result', 'config/model/write', 'session/approvalPolicy/update', 'session/rewind', 'session/rewind/read', 'mcp/read', 'session/stop', 'session/context/read']);
 
 /**
  * An in-memory `vibe-app-server` for tests (the client itself is tested on its own): answers with `handlers`, records

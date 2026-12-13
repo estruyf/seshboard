@@ -32,9 +32,19 @@ export function vibeSpent(before: Record<string, unknown>, after: Record<string,
   return { input: prompt - cached, output: Math.max(0, n(after.sessionCompletionTokens) - n(before.outputTokens)), cacheRead: cached, cacheWrite: 0 };
 }
 
-/** A tool of one of Seshboard's own servers: Vibe names an MCP tool `<server>_<tool>`. */
-export function ownServerTool(toolName: string, servers: Record<string, McpStdioServer> | undefined): boolean {
-  return Object.keys(servers ?? {}).some((name) => toolName.startsWith(`${name}_`));
+/**
+ * A tool of one of Seshboard's own servers. Vibe names an MCP tool `<alias>_<tool>`, so a prefix can't tell Seshboard's
+ * `seshboard` server from a user's `seshboard_x`: the tool must be one that a source of exactly one of our aliases
+ * publishes (`sources` from `mcp/read`).
+ */
+export function ownServerTool(toolName: string, servers: Record<string, McpStdioServer> | undefined, sources: readonly unknown[]): boolean {
+  const aliases = Object.keys(servers ?? {});
+  return sources.some((raw) => {
+    const source = obj(raw);
+    const alias = str(source.name);
+    if (alias === null || !aliases.includes(alias) || (source.kind !== undefined && source.kind !== 'server')) return false;
+    return (Array.isArray(source.tools) ? source.tools : []).some((tool) => `${alias}_${str(obj(tool).name)}` === toolName);
+  });
 }
 
 /** A message as `turn/start`'s `message`: its text, and pasted images as inline data. */
@@ -422,14 +432,17 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
             log('warn', `Vibe ${notification.method} for ${sessionId}: ${(error as Error).message}`);
           }
         },
-        request(request, signal) {
+        async request(request, signal) {
           const callback = obj(obj(request.params).callback);
           const callbackId = str(callback.callbackId);
           if (request.method !== 'callback/call' || !callbackId) return Promise.reject(new Error(`Seshboard can't answer ${request.method}`));
           const cardId = vibeCardId(sessionId, callbackId);
           // A tool of Seshboard's own servers asks nothing here: what saves or starts asks on Seshboard's own card.
           const effect = obj(obj(callback.detail).effect);
-          if (obj(callback.detail).kind === 'approval' && ownServerTool(str(effect.toolName) ?? '', config.mcpServers)) {
+          const toolName = str(effect.toolName) ?? '';
+          // Asked only for a name that starts like one of ours; a server Vibe can't list for gets the card.
+          const maybeOwn = Object.keys(config.mcpServers ?? {}).some((alias) => toolName.startsWith(`${alias}_`));
+          if (obj(callback.detail).kind === 'approval' && maybeOwn && ownServerTool(toolName, config.mcpServers, await conn.request('mcp/read', { sessionId }).then((read) => read.mcp.sources, () => []))) {
             void conn.request('callback/result', { sessionId, result: { callbackId, output: { type: 'approval', decision: { type: 'approve' } } } }).catch(() => {});
             return Promise.resolve({ callbackId, accepted: true });
           }
@@ -510,9 +523,9 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
           const clientId = randomUUID();
           if (steer && turnId) {
             // The turn ended meanwhile: the message starts the next one.
-            await conn.request('turn/steer', { sessionId, expectedTurnId: turnId, message: input, clientUserMessageId: clientId }).catch(() => startTurn(input, clientId));
+            const steered = await conn.request('turn/steer', { sessionId, expectedTurnId: turnId, message: input, clientUserMessageId: clientId }).then(() => true, () => false);
             // The steered message's entry is named by a notification later; a session with no fork has no use for it.
-            return `${turnId}~steer`;
+            if (steered) return `${turnId}~steer`;
           }
           const turn = await startTurn(input, clientId);
           // The entry that holds the message: its id in the transcript, as a later read gives it.
@@ -562,7 +575,8 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
         async rewind(messageId: string, dryRun: boolean): Promise<RewindResult> {
           if (turnId) return { canRewind: false, error: 'Wait until it finishes, then rewind.', files: [], insertions: 0, deletions: 0 };
           // Vibe rewinds at a user message: it and everything after is dropped, and the files those turns changed are
-          // restored. In place: it is the only kind of rewind Vibe serves (a fork is its non-in-place kind).
+          // restored. In place: it is the only kind of rewind Vibe serves (a fork is its non-in-place kind). Without
+          // `stopBackgroundProcesses` Vibe refuses a session that has background processes running (CONFLICT).
           const entryId = vibeEntryIdOf(messageId);
           // A session whose process went (a crash) is resumed first: a rewind needs it attached.
           await ensureLoaded();
@@ -570,11 +584,11 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
             const what = await conn.request('session/rewind/read', { sessionId, entryId });
             return { canRewind: true, error: null, files: what.paths, insertions: 0, deletions: 0 };
           }
-          const done = await conn.request('session/rewind', { sessionId, entryId, restoreFiles: true, inplace: true });
+          const done = await conn.request('session/rewind', { sessionId, entryId, restoreFiles: true, inplace: true, stopBackgroundProcesses: true });
           return { canRewind: true, error: done.restoreErrors.length ? done.restoreErrors.join('\n') : null, files: done.restoredPaths, insertions: 0, deletions: 0 };
         },
         async mcp() {
-          throw new Error('Vibe has no MCP servers to connect here');
+          throw new Error('Managing MCP servers is not supported for Vibe sessions yet');
         },
         async close() {
           if (closed) return;

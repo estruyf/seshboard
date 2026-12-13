@@ -74,11 +74,12 @@ export interface HistoryItem {
   createdAt: number;
   type: 'message' | 'effect';
   /** For `type: 'message'`. */
-  role?: 'user' | 'assistant';
+  role?: 'user' | 'assistant' | 'system';
   content?: TextBlock[];
   /** For `type: 'effect'`: the tool call (`toolName` like `file_system.bash`) and how it went. */
   detail?: { toolName?: string; input?: unknown };
-  state?: { status?: string; outputText?: string };
+  /** `error.message` is on a failed call, `reason` on a cancelled or skipped one. */
+  state?: { status?: string; outputText?: string; error?: { message?: string }; reason?: string };
 }
 
 export interface Methods {
@@ -110,6 +111,8 @@ export interface Methods {
    * `session/list`. Its answer's `state.session.id` is the fork's id.
    */
   'session/fork': { params: { sourceSessionId: string; entryId?: string; afterTurnId?: string; attach?: boolean; agentConfig?: { cwd?: string; approvalPolicy?: string } }; result: { sourceSessionId: string; state: SessionState } };
+  /** What a session's MCP servers publish: each source's `name` is the alias, its tools' `name` the server's own (Vibe publishes `<alias>_<name>`). */
+  'mcp/read': { params: { sessionId: string }; result: { mcp: { sources: Array<{ name: string; kind?: string; tools?: Array<{ name: string }> }> } } };
   /** What rewinding to one of your messages would restore (`hasFileChanges` and which paths). */
   'session/rewind/read': { params: { sessionId: string; entryId: string }; result: { hasFileChanges: boolean; paths: string[] } };
   /**

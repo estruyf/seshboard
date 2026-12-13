@@ -3,7 +3,7 @@ import type { OptionalProvider, ProviderQuota, SessionProvider } from '@seshboar
 /**
  * How a provider's usage comes: Copilot's premium requests (`providers.quota`), or plan windows as Claude Code's
  * (`usage.get`: Codex's rate limits, its 5-hour and weekly windows). A new provider must say. Antigravity has neither
- * over `agy acp` (its `/usage` is its terminal's), and Mistral Vibe has no plan limits in its API: as a quota, each
+ * over `agy acp` (its `/usage` is its terminal's), and Mistral Vibe's `account/read` has a monthly budget that Seshboard doesn't show yet: as a quota, each
  * shows none.
  */
 export const USAGE_KIND: Record<OptionalProvider, 'quota' | 'plan'> = { copilot: 'quota', codex: 'plan', antigravity: 'quota', vibe: 'quota' };

@@ -13,10 +13,10 @@ const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 const obj = (v: unknown): Loose => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Loose) : {});
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 
-/** Statuses while a tool call is still going: no result yet, as for a running turn. */
-const RUNNING = new Set(['running', 'in_progress', 'pending', 'started', 'queued']);
+/** Statuses while a tool call is still going: no result yet, as for a running turn. `blocked` waits on an approval. */
+const RUNNING = new Set(['running', 'in_progress', 'pending', 'started', 'queued', 'blocked']);
 /** Statuses that end a call without it having worked. */
-const FAILED = new Set(['failed', 'error', 'denied', 'rejected', 'cancelled', 'canceled', 'aborted', 'timeout']);
+const FAILED = new Set(['failed', 'error', 'denied', 'rejected', 'cancelled', 'canceled', 'aborted', 'timeout', 'skipped']);
 
 /**
  * What joins the parts of the ids Vibe's messages and tool calls get. Never `:`: the transcript cuts an item's key
@@ -77,7 +77,8 @@ function effectMessages(item: Loose, id: string, model: string | null, at: numbe
   const input = obj(detail.input);
   const { name: tool, input: toolInput } = vibeToolCard(name, input);
   const status = str(state.status);
-  const output = str(state.outputText) ?? '';
+  // What the call printed, then why it failed (`error.message`) or was cancelled or skipped (`reason`).
+  const output = [str(state.outputText), str(obj(state.error).message) ?? str(state.reason)].filter((part) => part?.trim()).join('\n');
   const result =
     status === null || RUNNING.has(status)
       ? null
@@ -107,7 +108,7 @@ function effectMessages(item: Loose, id: string, model: string | null, at: numbe
  * A Vibe session's history (oldest first, read through the app-server) as the messages Seshboard reads from Claude
  * Code, with the session's own `model` on its replies. Pure. A prompt is a user message, a reply an assistant one,
  * and a tool call an assistant message with its `tool_use` block followed by a user message with its `tool_result`
- * (none while it runs). An entry of a kind this file doesn't know is left out.
+ * (none while it runs). An entry of a kind this file doesn't know, or a `system` message, is left out.
  */
 export function vibeMessages(items: readonly HistoryItem[], model: string | null = null): RawSessionMessage[] {
   const out: RawSessionMessage[] = [];
@@ -122,7 +123,9 @@ export function vibeMessages(items: readonly HistoryItem[], model: string | null
     if (item.type === 'message') {
       const blocks = textBlocks(item.content);
       if (!blocks.length) continue;
-      const role = item.role === 'assistant' ? 'assistant' : 'user';
+      // Vibe's own `system` entries (its instructions, notices) are not something the person or the model said.
+      if (item.role !== 'assistant' && item.role !== 'user') continue;
+      const role = item.role;
       out.push({
         type: role,
         uuid: id,

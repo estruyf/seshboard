@@ -66,6 +66,32 @@ describe('vibeMessages', () => {
     expect(firstBlock(out[2]!)).toMatchObject({ type: 'tool_result', is_error: true, content: 'exit 1' });
   });
 
+  it('holds a call waiting on approval as running, with no result yet', () => {
+    const out = messages(effect('c1', 't1', 'file_system.bash', { command: 'rm x' }, 'blocked'));
+    expect(out).toHaveLength(1);
+    expect(firstBlock(out[0]!)).toMatchObject({ type: 'tool_use', name: 'Bash' });
+  });
+
+  it("shows a failed call's error, and why a call was cancelled or skipped, as errors", () => {
+    const failed = { ...effect('c1', 't1', 'file_system.bash', { command: 'nope' }, 'failed'), state: { status: 'failed', error: { message: 'Command not found' }, outputText: '' } } as HistoryItem;
+    const partial = { ...effect('c2', 't2', 'file_system.bash', { command: 'nope' }, 'failed', 'half'), state: { status: 'failed', error: { message: 'Timed out' }, outputText: 'half' } } as HistoryItem;
+    const cancelled = { ...effect('c3', 't3', 'file_system.bash', { command: 'x' }, 'cancelled'), state: { status: 'cancelled', reason: 'Turn interrupted' } } as HistoryItem;
+    const skipped = { ...effect('c4', 't4', 'file_system.bash', { command: 'x' }, 'skipped'), state: { status: 'skipped', reason: 'Denied by the user' } } as HistoryItem;
+    const out = messages(failed, partial, cancelled, skipped);
+    expect(out.filter((m) => m.type === 'user').map((m) => firstBlock(m))).toMatchObject([
+      { type: 'tool_result', is_error: true, content: 'Command not found' },
+      { type: 'tool_result', is_error: true, content: 'half\nTimed out' },
+      { type: 'tool_result', is_error: true, content: 'Turn interrupted' },
+      { type: 'tool_result', is_error: true, content: 'Denied by the user' },
+    ]);
+  });
+
+  it('leaves system entries out of the transcript, and out of the first prompt', () => {
+    const system = { id: 's1', turnId: 't1', createdAt: 1, type: 'message', role: 'system', content: [{ type: 'text', text: 'You are Vibe.' }] } as HistoryItem;
+    expect(messages(system, message('a1', 't1', 'user', 'Hi')).map((m) => m.uuid)).toEqual(['t1~a1']);
+    expect(vibeFirstPrompt([system, message('a1', 't1', 'user', 'Hi')])).toBe('Hi');
+  });
+
   it("keeps another tool as the generic card, named after Vibe's tool", () => {
     const out = messages(effect('c1', 't1', 'web.search', { query: 'mistral' }, 'completed', 'found'));
     expect(firstBlock(out[0]!)).toMatchObject({ type: 'tool_use', name: 'web.search', input: { query: 'mistral' } });

@@ -3,7 +3,7 @@ import type { PermissionDecision, PermissionRequest } from '@seshboard/protocol'
 import type { DriverEvents, DriverStatus } from '../provider.ts';
 import { ASK_TIMEOUT_MS } from '../../host/sideQuestions.ts';
 import { fakeVibeServer, type FakeVibeServer } from './vibeFakes.ts';
-import { vibeCardId, vibeDriver, vibeInput, vibeModelOption } from './vibeDriver.ts';
+import { ownServerTool, vibeCardId, vibeDriver, vibeInput, vibeModelOption } from './vibeDriver.ts';
 import type { HistoryItem, SessionState } from './vibeProtocol.ts';
 
 const S = 's-1';
@@ -49,6 +49,7 @@ function setup(extra: { start?: Record<string, unknown>; failStart?: Error } = {
     'session/context/read': () => ({ breakdown: { contextWindow: 128_000, usedTokens: 1_200, measured: true } }),
     'callback/result': () => ({}),
     'session/rename': ({ title }) => ({ title, updatedAt: '2025-12-01T10:00:00Z' }),
+    'mcp/read': () => ({ mcp: { sources: [{ name: 'seshboard', kind: 'server', tools: [{ name: 'list_sessions' }] }, { name: 'seshboard_x', kind: 'server', tools: [{ name: 'drop_tables' }] }] } }),
     'session/rewind/read': () => ({ hasFileChanges: true, paths: ['/work/app/a.ts'] }),
     'session/rewind': () => ({ message: 'prompt two', restoreErrors: [], restoredPaths: ['/work/app/a.ts'], state: state(S).state, sessionLog: {} }),
   });
@@ -73,6 +74,22 @@ describe('vibeInput', () => {
       { type: 'text', text: 'hi' },
       { type: 'image', attachment: { source: { kind: 'inline', data: 'AAAA' }, alias: 'shot.png', mimeType: 'image/png' } },
     ]);
+  });
+});
+
+describe('ownServerTool', () => {
+  const servers = { seshboard: { command: 'node', args: [], env: {} } };
+  const sources = [{ name: 'seshboard', kind: 'server', tools: [{ name: 'start_session' }] }, { name: 'seshboard_x', kind: 'server', tools: [{ name: 'foo' }] }];
+
+  it("is a tool published by a source of exactly one of Seshboard's aliases", () => {
+    expect(ownServerTool('seshboard_start_session', servers, sources)).toBe(true);
+  });
+
+  it("is not a user's server whose alias only starts with ours, nor a tool the server doesn't publish", () => {
+    expect(ownServerTool('seshboard_x_foo', servers, sources)).toBe(false);
+    expect(ownServerTool('seshboard_delete_everything', servers, sources)).toBe(false);
+    expect(ownServerTool('seshboard_start_session', servers, [])).toBe(false);
+    expect(ownServerTool('seshboard_start_session', undefined, sources)).toBe(false);
   });
 });
 
@@ -146,6 +163,11 @@ describe('vibeDriver', () => {
     await vi.waitFor(() => expect(server.calls.find((c) => c.method === 'callback/result')?.params).toEqual({ sessionId: S, result: { callbackId: 'cb-own', output: { type: 'approval', decision: { type: 'approve' } } } }));
     await server.ask(callbackRequest('cb-bash') as never);
     expect(rec.permissions).toHaveLength(1);
+    // A user's server aliased `seshboard_x` shares the prefix, but is not Seshboard's: it gets its card.
+    const lookalike = { id: 32, method: 'callback/call', params: { callback: { callbackId: 'cb-x', sessionId: S, detail: { kind: 'approval', effect: { toolName: 'seshboard_x_drop_tables', input: {} } } } } };
+    await server.ask(lookalike as never);
+    expect(rec.permissions).toHaveLength(2);
+    expect(server.calls.filter((c) => c.method === 'callback/result')).toHaveLength(1);
     await session.close();
   });
 
@@ -170,6 +192,18 @@ describe('vibeDriver', () => {
     server.notify({ method: 'turn/completed', params: { sessionId: S, turn: { id: 't-1', status: 'completed' } } });
     await session.send('after', [], true);
     expect(server.calls.at(-1)?.method).toBe('turn/start');
+    await session.close();
+  });
+
+  it('answers a steer that was refused with the new turn\'s entry, not a steer id', async () => {
+    const { server, driver } = setup();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+    await session.send('first', []);
+    server.notify({ method: 'turn/started', params: { sessionId: S, turn: { id: 't-1' } } });
+    server.setHandler('turn/steer', () => Promise.reject(new Error('turn_not_active')));
+    const id = await session.send('quick one', [], true);
+    expect(server.calls.at(-1)?.method).toBe('turn/start');
+    expect(id).toBe('t-1~e-1');
     await session.close();
   });
 
@@ -464,7 +498,7 @@ describe('vibeDriver', () => {
     // The rewind drops the message and restores the files; nothing failed.
     const done = await session.rewind!('t-9~e-9', false);
     expect(done).toEqual({ canRewind: true, error: null, files: ['/work/app/a.ts'], insertions: 0, deletions: 0 });
-    expect(server.calls.at(-1)).toEqual({ method: 'session/rewind', params: { sessionId: S, entryId: 'e-9', restoreFiles: true, inplace: true } });
+    expect(server.calls.at(-1)).toEqual({ method: 'session/rewind', params: { sessionId: S, entryId: 'e-9', restoreFiles: true, inplace: true, stopBackgroundProcesses: true } });
     // A restore that fails is the error the card shows.
     server.setHandler?.('session/rewind', () => ({ message: 'prompt', restoreErrors: ['/work/app/a.ts could not be restored'], restoredPaths: [], state: state(S).state, sessionLog: {} }));
     const failed = await session.rewind!('t-9~e-9', false);
