@@ -35,6 +35,14 @@ afterEach(async () => {
 });
 
 describe('createVibeAppServer', () => {
+  it('lets one request take longer than the default, and times out one that takes longer than its own', async () => {
+    const server = fakeServer({ timeoutMs: 100 });
+    await expect(server.request('session/compact' as never, {} as never)).rejects.toMatchObject({ code: 'timeout' });
+    const second = fakeServer({ timeoutMs: 100 });
+    await expect(second.request('session/compact' as never, {} as never, { timeoutMs: 3000 })).resolves.toEqual({});
+  });
+
+
   it('starts on the first request with initialize, then the initialized notification, then the request', async () => {
     const server = fakeServer({ clientVersion: '1.2.3' });
     expect(server.pid()).toBeNull();

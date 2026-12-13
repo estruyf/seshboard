@@ -57,4 +57,5 @@ export function vibeCapabilities(lists: { live: boolean; mcp: readonly VibeMcpSo
 }
 
 export const MCP_OWN_SERVER = "This server is Seshboard's own, for this session only: Vibe's config has nothing to switch.";
+export const COMPACTING = 'Vibe is compacting the conversation. Send your message when it is done.';
 export const COMPACT_BUSY = 'Wait until the turn ends, then compact.';

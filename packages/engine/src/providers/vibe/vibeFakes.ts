@@ -4,7 +4,7 @@ import type { Methods, VibeSessionItem } from './vibeProtocol.ts';
 type Handlers = { [M in keyof Methods]?: (params: Methods[M]['params']) => Methods[M]['result'] | Promise<Methods[M]['result']> };
 
 export type FakeVibeServer = VibeAppServer & {
-  calls: Array<{ method: string; params: unknown }>;
+  calls: Array<{ method: string; params: unknown; options?: unknown }>;
   disposed: number;
   /** A notification (a running session's events) sent to the listeners, as the real process would. */
   notify(notification: VibeNotification): void;
@@ -27,7 +27,7 @@ const SESSION_SCOPED = new Set<string>(['turn/start', 'turn/steer', 'turn/interr
  * each request, and fails what it has no handler for.
  */
 export function fakeVibeServer(handlers: Handlers, { oneSession = false }: { oneSession?: boolean } = {}): FakeVibeServer {
-  const calls: Array<{ method: string; params: unknown }> = [];
+  const calls: Array<{ method: string; params: unknown; options?: unknown }> = [];
   const notifications = new Set<(notification: VibeNotification) => void>();
   const exits = new Set<() => void>();
   let handler: ((request: VibeServerRequest, signal: AbortSignal) => Promise<unknown>) | null = null;
@@ -36,8 +36,8 @@ export function fakeVibeServer(handlers: Handlers, { oneSession = false }: { one
   const server = {
     calls,
     disposed: 0,
-    async request(method: keyof Methods, params: never) {
-      calls.push({ method, params });
+    async request(method: keyof Methods, params: never, options?: { timeoutMs?: number }) {
+      calls.push({ method, params, ...(options ? { options } : {}) });
       const handle = handlers[method] as ((params: unknown) => unknown) | undefined;
       if (!handle) throw new Error(`No handler for ${method}`);
       const p = (params ?? {}) as { sessionId?: string; attach?: boolean };

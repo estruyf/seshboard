@@ -17,6 +17,11 @@ export type VibePolicy = 'ask' | 'accept-edits' | 'smart-approve' | 'auto-approv
 
 const POLICIES: Partial<Record<PermissionMode, VibePolicy>> = { default: 'ask', acceptEdits: 'accept-edits', auto: 'smart-approve', bypassPermissions: 'auto-approve' };
 
+/** The mode a policy Vibe reports stands for; null for one Seshboard has no mode for (a custom policy of the user's). */
+export function vibeModeOf(policy: string | null | undefined): PermissionMode | null {
+  return (Object.entries(POLICIES).find(([, name]) => name === policy)?.[0] as PermissionMode | undefined) ?? null;
+}
+
 /**
  * Vibe's policy for one of Seshboard's modes. A read-only session (a pipeline's read-only step) asks before every
  * tool call, and the host answers what only reads itself. A mode Vibe has no policy for is Ask before edits.

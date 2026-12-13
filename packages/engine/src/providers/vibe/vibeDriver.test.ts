@@ -166,6 +166,27 @@ describe('vibeDriver', () => {
     await resumed.close();
   });
 
+  it('shows the policy Vibe runs: a mode it refuses at the start, or a config that sets another, never shows as Auto', async () => {
+    const withPolicy = (name: string) => ({ state: { ...state(S).state, session: { ...state(S).state.session, approvalPolicy: { name } } } });
+    const { server, driver } = setup();
+    const modes: string[] = [];
+    const { events } = recorder();
+    await (await driver.start({ cwd: CWD, model: null, permissionMode: 'auto' }, { ...events, mode: (m) => void modes.push(m) })).close();
+    // Vibe runs what it was asked: nothing to correct.
+    server.setHandler('session/start', () => withPolicy('smart-approve') as never);
+    await (await driver.start({ cwd: CWD, model: null, permissionMode: 'auto' }, { ...events, mode: (m) => void modes.push(m) })).close();
+    expect(modes).toEqual([]);
+    // Vibe's config set auto-approve over what was asked, or Smart Approve fell back to Ask.
+    server.setHandler('session/start', () => withPolicy('auto-approve') as never);
+    await (await driver.start({ cwd: CWD, model: null, permissionMode: 'auto' }, { ...events, mode: (m) => void modes.push(m) })).close();
+    server.setHandler('session/start', () => withPolicy('ask') as never);
+    await (await driver.start({ cwd: CWD, model: null, permissionMode: 'auto' }, { ...events, mode: (m) => void modes.push(m) })).close();
+    // A policy of the user's own has no mode: left as it was.
+    server.setHandler('session/start', () => withPolicy('my-own') as never);
+    await (await driver.start({ cwd: CWD, model: null, permissionMode: 'auto' }, { ...events, mode: (m) => void modes.push(m) })).close();
+    expect(modes).toEqual(['bypassPermissions', 'default']);
+  });
+
   it('resumes the session named, with the folder and the policy, and its context as the meter starts', async () => {
     const { server, driver } = setup();
     const { events, usages } = recorder();
@@ -376,6 +397,39 @@ describe('vibeDriver', () => {
       await expect(session.mcp('seshboard', 'disable')).rejects.toThrow(/Seshboard's own/);
       await session.mcp('echo', 'reconnect');
       expect(calls('mcp/refresh')).toEqual([{ sessionId: S }]);
+      await session.close();
+    });
+
+    it('keeps the mode when Vibe refuses the change, and tells the caller', async () => {
+      const { server, driver, calls } = setup();
+      const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'bypassPermissions' }, recorder().events);
+      server.setHandler('session/approvalPolicy/update', () => {
+        throw new Error("Agent 'smart-approve' is not available.");
+      });
+      await expect(session.setMode('auto')).rejects.toThrow(/not available/);
+      expect(calls('session/approvalPolicy/update')).toEqual([{ sessionId: S, approvalPolicy: 'smart-approve' }]);
+      // A change Vibe takes goes through after a refusal.
+      server.setHandler('session/approvalPolicy/update', () => ({}));
+      await session.setMode('acceptEdits');
+      expect(calls('session/approvalPolicy/update').at(-1)).toEqual({ sessionId: S, approvalPolicy: 'accept-edits' });
+      await session.close();
+    });
+
+    it('gives /compact five minutes, and takes no message while it runs', async () => {
+      const { server, driver } = setup();
+      let release: () => void = () => {};
+      server.setHandler('session/compact', () => new Promise((resolve) => (release = () => resolve({} as never))));
+      const { events, states } = recorder();
+      const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, events);
+      const compact = session.send('/compact', []);
+      await vi.waitFor(() => expect(server.calls.at(-1)?.method).toBe('session/compact'));
+      expect(server.calls.at(-1)?.options).toEqual({ timeoutMs: 300_000 });
+      await expect(session.send('hello', [])).rejects.toThrow(/compacting/);
+      await expect(session.send('/compact', [])).rejects.toThrow(/compacting/);
+      release();
+      await compact;
+      expect(states).toEqual(['running', 'idle']);
+      await session.send('hello', []);
       await session.close();
     });
 

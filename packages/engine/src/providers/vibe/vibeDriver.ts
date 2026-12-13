@@ -6,11 +6,11 @@ import { vibeItemId, vibeToolCard } from './vibeEvents.ts';
 import { vibeEntryIdOf } from './vibeFork.ts';
 import type { VibeAppServer, VibeServerRequest } from './vibeAppServer.ts';
 import { VibeLive } from './vibeLive.ts';
-import { VIBE_MODES, vibePolicy } from './vibeModes.ts';
+import { VIBE_MODES, vibeModeOf, vibePolicy } from './vibeModes.ts';
 import { vibeAnswer, vibePermissionRequest } from './vibePermissions.ts';
 import { vibePlanUsage, type VibeAccountRead } from './vibeAccount.ts';
 import type { CallbackOutput, ContentBlock, HistoryItem, ModelConfigView, SessionState, VibeTurn } from './vibeProtocol.ts';
-import { COMPACT_BUSY, COMPACT_COMMAND, compactInstructions, MCP_OWN_SERVER, vibeCapabilities, vibeSkills } from './vibeTools.ts';
+import { COMPACT_BUSY, COMPACT_COMMAND, COMPACTING, compactInstructions, MCP_OWN_SERVER, vibeCapabilities, vibeSkills } from './vibeTools.ts';
 
 type Loose = Record<string, unknown>;
 
@@ -145,6 +145,8 @@ const ACCOUNT_MAX_AGE_MS = 5 * 60_000;
 /** A read that asks for fresh numbers still reuses one from this long ago. */
 const ACCOUNT_REFRESH_MS = 30_000;
 const ACCOUNT_TIMEOUT_MS = 20_000;
+/** `session/compact` answers once the summary is written, which takes longer than a request's 30 seconds. */
+const COMPACT_TIMEOUT_MS = 5 * 60_000;
 /** What a failed account read says when Vibe has no key or login: the sign in is Vibe's own. */
 const NOT_SIGNED_IN = 'Not signed in to Mistral Vibe';
 
@@ -430,6 +432,8 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
       /** The turn under way, which steering and Stop name. */
       let turnId: string | null = null;
       let starting = false;
+      /** A `/compact` is under way: nothing else starts meanwhile. */
+      let compacting = false;
       let stopAsked = false;
       /** It crashed: the next message resumes it, with a new `VibeLive`. */
       let crashed = false;
@@ -482,6 +486,12 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
         const session = obj(state.session);
         sessionId = str(session.id) ?? resume ?? '';
         sessionModel = str(session.model) ?? model;
+        // The mode shown is the policy Vibe runs: a refused Smart Approve, or a config that sets its own, must not show as Auto.
+        const running = config.readOnly ? null : vibeModeOf(str(obj(session.approvalPolicy).name));
+        if (running && running !== mode) {
+          mode = running;
+          events.mode?.(running);
+        }
         loaded = true;
         // The session lives in this process: it must not stop for being idle while it runs here.
         release?.();
@@ -635,15 +645,19 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
         },
         async send(text: string, attachments: readonly ImageAttachment[], steer?: boolean) {
           if (closed) throw new Error('This Vibe session was closed');
+          if (compacting) throw new Error(COMPACTING);
           await ensureLoaded();
           const instructions = compactInstructions(text);
           if (instructions !== null) {
             if (turnId || starting) throw new Error(COMPACT_BUSY);
-            // A summary is a turn's worth of waiting, so the session shows as running until it is done.
+            // A summary is a turn's worth of waiting, so the session shows as running until it is done. The request
+            // answers only once the summary is written: it gets longer than a request's 30 seconds, which would stop the process.
+            compacting = true;
             events.state('running');
             try {
-              await conn.request('session/compact', { sessionId, ...(instructions ? { extraInstructions: instructions } : {}) });
+              await conn.request('session/compact', { sessionId, ...(instructions ? { extraInstructions: instructions } : {}) }, { timeoutMs: COMPACT_TIMEOUT_MS });
             } finally {
+              compacting = false;
               events.state('idle');
             }
             return `vibe-compact-${randomUUID()}`;
@@ -661,9 +675,10 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
           return turn.inputEntryId ? vibeItemId(turn.id, turn.inputEntryId) : `${turn.id}~input`;
         },
         async setMode(next: PermissionMode) {
+          // Vibe takes a policy change mid-session (and refuses one it hasn't turned on: Smart Approve): the mode is the new one
+          // only once Vibe took it, and a refusal goes up so the menu goes back. On a process that went, the next message opens with it instead.
+          if (loaded) await conn.request('session/approvalPolicy/update', { sessionId, approvalPolicy: vibePolicy(next, config.readOnly === true) });
           mode = next;
-          // Vibe takes a policy change mid-session; on a process that went, the next message opens with it instead.
-          if (loaded) await conn.request('session/approvalPolicy/update', { sessionId, approvalPolicy: vibePolicy(next, config.readOnly === true) }).catch((error: Error) => log('warn', `Setting the mode: ${error.message}`));
         },
         async interrupt() {
           dropAll();
