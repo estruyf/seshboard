@@ -858,6 +858,24 @@ describe('TranscriptHub notices and retractions', () => {
     hub.stop();
   });
 
+  it('replaces a notice that comes again under its uuid, in the open window too', async () => {
+    const { source, messages } = fakeSource([]);
+    messages.set(ID_A, [at('1', 1000)]);
+    const hub = new TranscriptHub(source, () => {});
+    const updates: TranscriptUpdate[] = [];
+    hub.watch(ID_A, (u) => updates.push(u));
+    await until(() => updates.length === 1);
+    hub.notice(ID_A, notice(1500));
+    hub.notice(ID_A, { ...notice(1600), message: { content: 'Later text' } });
+    await until(() => updates.length >= 3);
+    const last = updates.at(-1)!;
+    expect(last.mode).toBe('replace');
+    expect(uuids(last.messages)).toEqual(['1', 'refusal']);
+    expect(JSON.stringify(last.messages)).toContain('Later text');
+    expect(uuids(await hub.read(ID_A))).toEqual(['1', 'refusal']);
+    hub.stop();
+  });
+
   it('keeps a notice in place across file reloads, a reopened session and a plain read', async () => {
     const { source, messages } = fakeSource([]);
     messages.set(ID_A, [at('1', 1000), at('2', 2000)]);

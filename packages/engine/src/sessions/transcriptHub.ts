@@ -230,8 +230,16 @@ export class TranscriptHub {
   notice(sessionId: string, raw: RawSessionMessage): void {
     const message = normaliseMessage(raw);
     const list = this.notices.get(sessionId) ?? [];
-    if (!list.some((m) => m.uuid === message.uuid)) list.push(message);
+    const at = list.findIndex((m) => m.uuid === message.uuid);
+    // The same uuid again (one tool call's progress line) replaces the text, in the windows too.
+    if (at >= 0) list[at] = message;
+    else list.push(message);
     this.notices.set(sessionId, list.slice(-20));
+    if (at >= 0 && this.watchers.get(sessionId)?.size) {
+      this.rebuilds.add(sessionId);
+      this.reload(sessionId).trigger();
+      return;
+    }
     this.pushLive(sessionId, [raw]);
   }
 
