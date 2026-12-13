@@ -10,7 +10,7 @@ import { openCacheDatabase } from '../db/database.ts';
 import { HostManager, type HostManagerDeps, type SdkRuntime } from './hostManager.ts';
 import type { LimitStop } from '../usageLimit/usageLimit.ts';
 import { commandPrograms, describeSuggestions, RECHECK_MESSAGE } from './permissions.ts';
-import { buildOptions, CLAUDE_MISSING_MESSAGE, failureMessage, isFallbackModel, toModelOption, type HostConfig } from './sessionHost.ts';
+import { buildOptions, CLAUDE_MISSING_MESSAGE, failureMessage, isFallbackModel, resultOutcome, toModelOption, type HostConfig } from './sessionHost.ts';
 import { createMemorySessionSettings, createSessionSettingsStore, type SessionSettingsStore } from './sessionSettings.ts';
 import { summarise, type StoredUpNext } from './upNextStore.ts';
 
@@ -2421,6 +2421,27 @@ describe('buildOptions', () => {
     expect(options.allowedTools).toEqual(['mcp__visualize__read_me', 'mcp__visualize__show_widget']);
     expect(buildOptions({ ...config, visualize, readOnly: true }, () => {}).mcpServers).toBeUndefined();
     expect(buildOptions(config, () => {}).mcpServers).toBeUndefined();
+  });
+
+  it('sets how MCP servers and settings reach Claude Code, and asks when auto mode cannot check', () => {
+    const options = buildOptions(config, () => {});
+    expect(options).toMatchObject({ mcpServersDelivery: 'initialize', settingsDelivery: 'argv', askWhenAutoModeCannotCheck: true });
+  });
+
+  it('ends a turn auto mode could not check as a failed turn that names the tool, and shows its card', async () => {
+    const result = { type: 'result', subtype: 'success', is_error: true, result: 'I could not run it.', permission_denials: [{ tool_name: 'Bash', tool_use_id: 'a', tool_input: {}, auto_mode_unchecked: 'no_verdict' }, { tool_name: 'Bash', tool_use_id: 'b', tool_input: {}, auto_mode_unchecked: 'no_verdict' }] };
+    expect(resultOutcome(result as never)).toEqual({ ok: false, error: 'Auto mode could not check Bash, so Claude Code did not run it.' });
+    // A turn that failed for another reason keeps its own text.
+    expect(resultOutcome({ type: 'result', subtype: 'success', is_error: true, result: 'API error', permission_denials: [{ tool_name: 'Bash', tool_use_id: 'a', tool_input: {} }] } as never)).toEqual({ ok: false, error: 'API error' });
+    const t = setup();
+    const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'hello' });
+    await until(() => lastState(t.infos, id) === 'idle');
+    const card = t.queries[0]!.options.canUseTool!('Bash', { command: 'rm x' }, { signal: new AbortController().signal, toolUseID: 'tu-9', autoModeUnchecked: true, suggestions: [{ type: 'addRules', rules: [{ toolName: 'Bash' }], behavior: 'allow', destination: 'session' }] } as never);
+    await until(() => t.permissions.length === 1);
+    expect(t.permissions[0]).toMatchObject({ toolName: 'Bash', alwaysLabel: null, decisionReason: 'Auto mode could not check this action. Allowing it covers this call only.' });
+    t.manager.respond(t.permissions[0]!.requestId, { behavior: 'allow' });
+    await expect(card).resolves.toMatchObject({ behavior: 'allow' });
+    t.manager.closeAll();
   });
 
   it("starts with the title it was given (a companion's name), so Claude Code makes none from the first message", () => {

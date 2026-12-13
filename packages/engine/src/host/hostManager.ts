@@ -50,6 +50,7 @@ import { createMemorySessionSettings, type SessionSettingsStore } from './sessio
 import { summarise, type StoredUpNext } from './upNextStore.ts';
 import { limitPrefixes, type LimitStop } from '../usageLimit/usageLimit.ts';
 import type { McpStdioServer } from '../providers/provider.ts';
+import { SDK_DELIVERY } from './sdkDelivery.ts';
 import { lookAllows, LOOK_REASON, workAllows, WORK_REASON } from '../companions/lookGuard.ts';
 
 /** A background look's most steps and time (#424): reading several projects takes more than a side question. */
@@ -1000,6 +1001,7 @@ export class HostManager {
         cwd,
         env,
         pathToClaudeCodeExecutable: claudePath,
+        ...SDK_DELIVERY,
         settingSources: ['user', 'project', 'local'],
         systemPrompt: systemPromptFor(this.skimMarks, this.deps.appendSystemFor?.(sessionId)),
         includePartialMessages: true,
@@ -1090,6 +1092,7 @@ export class HostManager {
         cwd,
         env,
         pathToClaudeCodeExecutable: claudePath,
+        ...SDK_DELIVERY,
         settingSources: ['user', 'project', 'local'],
         systemPrompt: systemPromptFor(this.skimMarks, this.deps.appendSystemFor?.(sessionId)),
         mcpServers: { [SESSIONS_SERVER]: { type: 'stdio', ...server } },
@@ -1150,6 +1153,7 @@ export class HostManager {
         cwd: homedir(),
         env,
         pathToClaudeCodeExecutable: claudePath,
+        ...SDK_DELIVERY,
         systemPrompt: params.system,
         tools: [],
         mcpServers: {},
@@ -1217,6 +1221,7 @@ export class HostManager {
         cwd,
         env,
         pathToClaudeCodeExecutable: claudePath,
+        ...SDK_DELIVERY,
         settingSources: ['user', 'project', 'local'],
         systemPrompt: { type: 'preset', preset: 'claude_code' },
         ...more.extra,
@@ -1655,7 +1660,9 @@ export class HostManager {
       const requestId = randomUUID();
       const str = (v: unknown) => (typeof v === 'string' && v ? v : null);
       const clipped = clipJson(input, 20_000);
-      const always = own ? null : describeSuggestions(options.suggestions);
+      // Auto mode could not check this call: the card says so, and allowing covers this call only (the SDK drops the rest).
+      const unchecked = options.autoModeUnchecked === true;
+      const always = own || unchecked ? null : describeSuggestions(options.suggestions);
       const folder = own ? undefined : this.folderOffers.get(options.toolUseID);
       if (folder) this.folderOffers.delete(options.toolUseID);
       const request: PermissionRequest = {
@@ -1667,7 +1674,7 @@ export class HostManager {
         ...(clipped.truncated ? { truncated: true } : {}),
         title: str((options as { title?: unknown }).title),
         description: str((options as { description?: unknown }).description),
-        decisionReason: str(options.decisionReason),
+        decisionReason: str(options.decisionReason) ?? (unchecked ? 'Auto mode could not check this action. Allowing it covers this call only.' : null),
         blockedPath: str(options.blockedPath),
         alwaysLabel: always?.label ?? null,
         ...(always ? { alwaysDetail: always.detail } : {}),

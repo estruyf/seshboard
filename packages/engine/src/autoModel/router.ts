@@ -4,6 +4,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { AUTO_TIERS, estimateVsOpus, isAutoEffort, isAutoTier, type AutoEffort, type AutoModelPrefs, type AutoTier, type LogLevel, type RouteResult, type TokenCounts } from '@seshboard/protocol';
 import type { SdkRuntime } from '../host/hostManager.ts';
+import { SDK_DELIVERY } from '../host/sdkDelivery.ts';
 import { routingSystemPrompt, routingUserMessage } from './routingRules.ts';
 
 /** Why picking failed, as the first-turn line says it: "Auto couldn't pick a model (<reason>)". */
@@ -200,6 +201,7 @@ export class ModelRouter {
           cwd: homedir(),
           env,
           pathToClaudeCodeExecutable: claudePath,
+          ...SDK_DELIVERY,
           sessionId,
           persistSession: false,
           model: 'haiku',

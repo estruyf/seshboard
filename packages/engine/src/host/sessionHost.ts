@@ -32,6 +32,7 @@ import { limitStop, type LimitStop, type RateLimitUpdate } from '../usageLimit/u
 import { isSignInError } from '../signIn/signInError.ts';
 import type { McpStdioServer } from '../providers/provider.ts';
 import { applyTaskMessage, endWorkflows } from './workflowRuns.ts';
+import { SDK_DELIVERY } from './sdkDelivery.ts';
 
 /** Starts the Claude Code process for a host. Real hosts use the SDK's `query()` (or a pre-warmed one). */
 export type StartQuery = (args: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => Query | Promise<Query>;
@@ -192,10 +193,19 @@ export interface TurnOutcome {
 /** How a turn ended, from its `result`: Claude Code's first error, or its text when it flagged the result as one. */
 export function resultOutcome(message: Extract<SDKMessage, { type: 'result' }>): { ok: boolean; error: string | null } {
   if (message.subtype === 'success' && !message.is_error) return { ok: true, error: null };
+  // Auto mode could not check an action: the result is an error whose `result` is Claude's last text, not a reason.
+  const unchecked = uncheckedTools(message);
+  if (unchecked.length > 0) return { ok: false, error: `Auto mode could not check ${unchecked.join(', ')}, so Claude Code did not run it.` };
   const errors = (message as { errors?: unknown }).errors;
   const first = Array.isArray(errors) ? errors.find((e): e is string => typeof e === 'string' && e.trim() !== '') : undefined;
   const text = message.subtype === 'success' ? message.result : undefined;
   return { ok: false, error: (first ?? text ?? null)?.trim().slice(0, 300) || null };
+}
+
+/** The tools of the actions auto mode could not check in a turn (`permission_denials` with `auto_mode_unchecked`), once each. */
+export function uncheckedTools(message: Extract<SDKMessage, { type: 'result' }>): string[] {
+  const denials = (message as { permission_denials?: Array<{ tool_name?: unknown; auto_mode_unchecked?: unknown }> }).permission_denials ?? [];
+  return [...new Set(denials.flatMap((d) => (d.auto_mode_unchecked && typeof d.tool_name === 'string' ? [d.tool_name] : [])))];
 }
 const STREAM_FLUSH_MS = 30;
 
@@ -211,6 +221,7 @@ export function buildOptions(config: HostConfig, log: HostEvents['log']): Option
     // Session state events drive the status dot; they are opt-in.
     env: { ...config.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' },
     pathToClaudeCodeExecutable: config.claudePath,
+    ...SDK_DELIVERY,
     systemPrompt: systemPromptFor(config.skimMarks, config.appendSystem),
     ...(config.title ? { title: config.title } : {}),
     settingSources: ['user', 'project', 'local'],
@@ -221,6 +232,9 @@ export function buildOptions(config: HostConfig, log: HostEvents['log']): Option
     ...(config.readOnly ? {} : { promptSuggestions: true }),
     permissionMode: config.permissionMode,
     canUseTool: config.canUseTool,
+    // Where auto mode can't check an action (behind a gateway that drops its check), the call comes to canUseTool as a
+    // card instead of being refused: a person answers every session's cards, and a pipeline's autoAnswer stands in.
+    askWhenAutoModeCannotCheck: true,
     stderr: (data) => log('debug', `[claude] ${data.trimEnd()}`),
   };
   if (config.model) options.model = config.model;
@@ -893,6 +907,9 @@ export class SessionHost {
     this.update({ state: 'error', error: message, ...(this.early?.length ? { unsent: this.early.length } : {}), ...(this.pending.length > 0 ? { queueHold: 'error' as const } : {}) });
   }
 
+  /** Why the last turn ended unchecked by auto mode, until another turn ends. */
+  private uncheckedError: string | null = null;
+
   private async loop(query: Query): Promise<void> {
     try {
       for await (const message of query) {
@@ -908,7 +925,7 @@ export class SessionHost {
       }
     } catch (error) {
       if (this.closing) return;
-      this.fail(error);
+      this.fail(this.uncheckedError ? new Error(this.uncheckedError) : error);
     } finally {
       this.flushStream();
       this.initReject(new Error('Session ended before it started'));
@@ -961,6 +978,8 @@ export class SessionHost {
         return;
       case 'result': {
         const outcome = resultOutcome(message);
+        // Claude Code may then end the process with an error (0.3.337): the turn's own words say why, not its exit code.
+        this.uncheckedError = !outcome.ok && uncheckedTools(message).length > 0 ? outcome.error : null;
         this.clearApiRetry();
         const stop = outcome.ok
           ? null
