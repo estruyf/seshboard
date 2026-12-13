@@ -205,7 +205,7 @@ const CompanionWorkSchema = z.object({
   mode: z.enum(WORK_MODES),
   brief: BriefRuleSchema,
   events: z.object(Object.fromEntries(WAKE_EVENTS.map((e) => [e, WakeSettingSchema])) as Record<WakeEvent, typeof WakeSettingSchema>),
-  limits: z.object({ quiet: z.object({ from: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), to: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), weekends: z.boolean() }).nullable(), wakes: z.number().int().min(1).max(MAX_WAKES), tokens: z.number().int().min(10_000).max(MAX_TOKENS) }),
+  limits: z.object({ quiet: z.object({ from: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), to: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), weekends: z.boolean() }).nullable(), wakes: z.number().int().min(1).max(MAX_WAKES).nullable(), tokens: z.number().int().min(10_000).max(MAX_TOKENS).nullable() }),
 });
 const CardActionSchema = z.object({ kind: z.enum(CARD_ACTIONS), label: z.string().max(80), arg: z.string().max(4000).optional() });
 /** A card in a companion's chat (`companionCards.ts`). */

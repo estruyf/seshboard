@@ -1595,4 +1595,16 @@ export const migrations: readonly string[] = [
   );
   CREATE INDEX companion_duties_companion ON companion_duties (companion_id, created_at);
   `,
+  // v112: a companion's limits are off by default (quiet hours, wake-ups and tokens a day). Nothing records whether you
+  // edited them, so only a companion whose limits are all three still the old defaults (quiet hours 20:00 to 07:00 not on
+  // weekends, 6 wake-ups, 200k tokens) moves to no limits. Any other value is one you chose: kept.
+  `
+  UPDATE companions SET work_json = json_set(work_json, '$.limits', json('{"quiet":null,"wakes":null,"tokens":null}'))
+  WHERE json_valid(work_json)
+    AND json_extract(work_json, '$.limits.quiet.from') = '20:00'
+    AND json_extract(work_json, '$.limits.quiet.to') = '07:00'
+    AND json_type(work_json, '$.limits.quiet.weekends') = 'false'
+    AND json_type(work_json, '$.limits.wakes') = 'integer' AND json_extract(work_json, '$.limits.wakes') = 6
+    AND json_type(work_json, '$.limits.tokens') = 'integer' AND json_extract(work_json, '$.limits.tokens') = 200000;
+  `,
 ];

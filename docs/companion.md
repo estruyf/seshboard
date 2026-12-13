@@ -91,6 +91,14 @@ What makes a companion more than a chat: while you are away, it looks for work a
 - **What you do:** each suggestion has Start, Not now and Never for this. Start sends it to the companion as a task. Your choices go into its notes, so it learns what you want.
 - **Cost:** each look is one turn. The Activity feed shows its tokens, and Usage counts them under the companion.
 
+#### Limits
+
+How it works for you (Settings › Companions) has three limits for the brief, events and duties: quiet hours, wake-ups a day and tokens a day (`WorkLimits` in `packages/protocol/src/companionWork.ts`). Each has a box, and each is off by default (`null`, `DEFAULT_LIMITS`), so a new companion runs without limits while you watch "used today" and learn what it uses. Ticking a box turns the limit on at its last value, or at the suggested one the first time (`SUGGESTED_LIMITS`: 20:00 to 07:00, 6 wake-ups, 200k tokens).
+
+- `workHold` is the one check, for the brief, events and duties: a limit that is `null` never holds a run, and there is no hidden default behind it. `readWork` reads a limit that isn't a number as off.
+- The "token limit used up" notice comes from `TOKENS_REASON`, so it never shows while the token limit is off.
+- Upgrading (migration v112): edits aren't recorded, so only a companion whose three limits are all still the old defaults (quiet hours 20:00 to 07:00 without weekends, 6 wake-ups, 200k tokens) moves to no limits. Any other value is one the user chose and stays. A companion never saved reads from its look with the new defaults.
+
 ### 6. Rules
 
 The approval card stays the gate. Rules only lower the number of cards.

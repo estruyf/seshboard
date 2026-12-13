@@ -1523,6 +1523,18 @@ async function companionWorkChecks(win: BrowserWindow, deps: CompanionsSmoke, ct
     await js(win, `${card}.querySelector('[data-companion-work-mode="proactive"]').click()`);
     if (!(await waitInPage(win, `${card}.querySelector('[data-companion-work]')?.dataset.companionWork === 'proactive' && ${card}.querySelector('[data-companion-work-details]')?.dataset.companionWorkDetails === 'on' && ${card}.querySelector('[data-companion-settings-status]')?.innerText.includes('Proactive')`, 5_000))) return 'Proactive did not take, or the header does not say it';
 
+    // Limits are off for a new companion: every box unticked, its fields greyed out at the suggested values, and what
+    // today used still shows. Ticking wake-ups turns that limit on at 6; unticking it is no limit again.
+    await into('[data-companion-limits]');
+    const limitBox = (key: string) => `${card}.querySelector('[data-companion-limit-on="${key}"]')`;
+    const limitsOff = `['quiet', 'wakes', 'tokens'].every((k) => ${card}.querySelector('[data-companion-limit-on="' + k + '"]')?.getAttribute('aria-checked') === 'false') && ${card}.querySelector('[data-companion-limit-wakes]')?.disabled && ${card}.querySelector('[data-companion-limit-wakes]')?.value === '6' && ${card}.querySelector('[data-companion-limit-tokens]')?.value === '200' && /used today: \\d/.test(${card}.querySelector('[data-companion-used-wakes]')?.innerText ?? '') && /used today: \\d/.test(${card}.querySelector('[data-companion-used-tokens]')?.innerText ?? '')`;
+    if (!(await waitInPage(win, limitsOff, 3_000))) return `a new companion's Limits are not all off with the suggested values and used today (${String(await js(win, `${card}.querySelector('[data-companion-limits]')?.innerText`))})`;
+    await deps.shotBoth('companion-limits');
+    await js(win, `${limitBox('wakes')}.click()`);
+    if (!(await waitInPage(win, `${limitBox('wakes')}?.getAttribute('aria-checked') === 'true' && !${card}.querySelector('[data-companion-limit-wakes]')?.disabled`, 3_000))) return 'ticking Wake-ups did not turn that limit on';
+    await js(win, `${limitBox('wakes')}.click()`);
+    if (!(await waitInPage(win, limitsOff, 3_000))) return 'unticking Wake-ups did not make it no limit again';
+
     // A / skill through Add a source: its suggestion, then its line with its status.
     await into('[data-companion-source-add]');
     await js(win, `${card}.querySelector('[data-companion-source-add]').click()`);
@@ -1596,7 +1608,7 @@ async function companionWorkChecks(win: BrowserWindow, deps: CompanionsSmoke, ct
     await deps.shotBoth('companion-brief');
     const did = `${chat}?.querySelector('[data-companion-card="did"]')`;
     if (!(await waitInPage(win, `(${scrollExpr(chat, 'end')}, !!${did} && !!${did}.querySelector('[data-companion-card-action="undo"]') && !!${did}.querySelector('[data-companion-card-action="stop"]'))`, 5_000))) return 'the did-on-its-own card with Undo and Stop doing this is not in its chat';
-    return `ok: Settings read Who it is, Where it works, What it may do, How it works for you and Duties with a sticky index; Proactive took and the header said it; Add a source suggested the made-up /smoke-notes for /smoke and its line said Works; one sentence proposed a duty In the brief with /smoke-notes and Tell me, each with why, Try it now showed its card while the duty was not live, and Save made it live; Do it on an event showed → push to dev and a hint whose Allow set the rule, and the event left a did-on-its-own card with Undo and an entry in the log; Run it now wrote the brief with its card and "Duties: ${dutyName}, nothing new"; On demand greyed out the rest`;
+    return `ok: Settings read Who it is, Where it works, What it may do, How it works for you and Duties with a sticky index; Proactive took and the header said it; its Limits were all off with used today, and Wake-ups went on and off; Add a source suggested the made-up /smoke-notes for /smoke and its line said Works; one sentence proposed a duty In the brief with /smoke-notes and Tell me, each with why, Try it now showed its card while the duty was not live, and Save made it live; Do it on an event showed → push to dev and a hint whose Allow set the rule, and the event left a did-on-its-own card with Undo and an entry in the log; Run it now wrote the brief with its card and "Duties: ${dutyName}, nothing new"; On demand greyed out the rest`;
   } finally {
     rmSync(join(ctx.projectPath, '.claude'), { recursive: true, force: true });
     await js(win, `document.querySelector('[data-close-settings]')?.click()`).catch(() => {});

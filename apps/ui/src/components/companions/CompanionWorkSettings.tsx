@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Lock } from 'lucide-react';
-import { briefDays, briefRule, briefStatusLine, doingLine, effectiveAct, RULE_TOOL_LABELS, tokenWords, WAKE_EVENT_TEXT, WAKE_EVENTS, wakeRuleNeeds, WEEK_ORDER, WORK_MODE_TEXT, WORK_MODES, type CompanionWork, type NamedCompanion, type RuleTool, type WakeEvent, type WakeSetting, type WorkLimits } from '@seshboard/protocol/client';
+import { briefDays, briefRule, briefStatusLine, doingLine, effectiveAct, MAX_TOKENS, MAX_WAKES, RULE_TOOL_LABELS, WAKE_EVENT_TEXT, WAKE_EVENTS, wakeRuleNeeds, WEEK_ORDER, WORK_MODE_TEXT, WORK_MODES, type CompanionWork, type NamedCompanion, type RuleTool, type WakeEvent, type WakeSetting, type WorkLimits } from '@seshboard/protocol/client';
 import { useComputers } from '../../state/computersStore.ts';
 import { useCompanionCards } from '../../state/companionCardsStore.ts';
 import { openRow } from '../../state/useRemoteRows.ts';
@@ -15,6 +15,7 @@ import { Checkbox } from '../ui/Checkbox.tsx';
 import { FIELD } from '../ui/fieldStyles.ts';
 import { Radio, RadioGroup } from '../ui/Radio.tsx';
 import { Row } from './CompanionSettingsRow.tsx';
+import { limitValues, switchLimit, usedToday, type LimitKey, type LimitValues } from './companionLimits.ts';
 
 /** The day buttons' letters and names, Monday first. */
 const DAY_LETTER = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
@@ -139,7 +140,7 @@ export function CompanionWorkSettings({ companion }: { companion: NamedCompanion
 }
 
 /** A small number field that applies once you leave it or press Enter, within its bounds. */
-export function NumberField({ value, min, max, label, onCommit, width = 'w-14', hook }: { value: number; min: number; max: number; label: string; onCommit(next: number): void; width?: string; hook?: string }) {
+export function NumberField({ value, min, max, label, onCommit, width = 'w-14', hook, disabled }: { value: number; min: number; max: number; label: string; onCommit(next: number): void; width?: string; hook?: string; disabled?: boolean }) {
   const [text, setText] = useState(String(value));
   useEffect(() => setText(String(value)), [value]);
   const commit = () => {
@@ -157,6 +158,7 @@ export function NumberField({ value, min, max, label, onCommit, width = 'w-14', 
       max={max}
       value={text}
       aria-label={label}
+      disabled={disabled}
       onChange={(e) => setText(e.target.value)}
       onBlur={commit}
       onKeyDown={(e) => e.key === 'Enter' && commit()}
@@ -166,15 +168,22 @@ export function NumberField({ value, min, max, label, onCommit, width = 'w-14', 
   );
 }
 
-/** Limits: quiet hours (and weekends), wake-ups a day and tokens a day, each with what today used. */
+/**
+ * Limits: quiet hours (and weekends), wake-ups a day and tokens a day, each with what today used. Each has a box: an
+ * unticked one is no limit, and its field shows the value it comes back with (the last one, or the suggested one).
+ */
 function LimitsRow({ companion, limits, onChange }: { companion: NamedCompanion; limits: WorkLimits; onChange(next: WorkLimits): void }) {
-  const quiet = limits.quiet ?? { from: '20:00', to: '07:00', weekends: false };
+  const [remembered, setRemembered] = useState<LimitValues | null>(null);
+  const values = limitValues(limits, remembered);
+  useEffect(() => setRemembered(values), [JSON.stringify(values)]);
+  const quiet = values.quiet;
+  const toggle = (key: LimitKey) => (on: boolean) => onChange(switchLimit(limits, key, on, values));
   return (
     <Row label="Limits" hook="limits">
       <div className="flex flex-col gap-3" data-companion-limits>
         <div className="flex flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2">
-            <Checkbox checked={limits.quiet !== null} onChange={(on) => onChange({ ...limits, quiet: on ? quiet : null })}>
+            <Checkbox checked={limits.quiet !== null} onChange={toggle('quiet')} dataAttrs={{ 'data-companion-limit-on': 'quiet' }}>
               Quiet hours from
             </Checkbox>
             <input type="time" value={quiet.from} disabled={!limits.quiet} aria-label="Quiet hours from" onChange={(e) => e.target.value && onChange({ ...limits, quiet: { ...quiet, from: e.target.value } })} className={`${FIELD} h-7 px-2 text-ui`} data-companion-quiet-from />
@@ -187,23 +196,27 @@ function LimitsRow({ companion, limits, onChange }: { companion: NamedCompanion;
           <p className="text-meta text-muted">Nothing wakes it then. The brief waits for the next allowed time.</p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5 text-ui text-text">
-          <span>Wake-ups: at most</span>
-          <NumberField value={limits.wakes} min={1} max={24} label="Wake-ups a day" onCommit={(wakes) => onChange({ ...limits, wakes })} hook="companion-limit-wakes" />
-          <span>a day</span>
+          <Checkbox checked={limits.wakes !== null} onChange={toggle('wakes')} dataAttrs={{ 'data-companion-limit-on': 'wakes' }}>
+            Wake-ups: at most
+          </Checkbox>
+          <NumberField value={values.wakes} min={1} max={MAX_WAKES} label="Wake-ups a day" disabled={limits.wakes === null} onCommit={(wakes) => onChange({ ...limits, wakes })} hook="companion-limit-wakes" />
+          <span className={limits.wakes === null ? 'text-muted' : ''}>a day</span>
           <span className="text-meta text-faint" data-companion-used-wakes>
-            · used today: {companion.usage.wakes}
+            · {usedToday('wakes', companion.usage)}
           </span>
         </div>
         <div className="flex flex-col gap-1">
           <div className="flex flex-wrap items-center gap-1.5 text-ui text-text">
-            <span>Tokens: at most</span>
-            <NumberField value={Math.round(limits.tokens / 1000)} min={10} max={2000} label="Thousands of tokens a day" onCommit={(k) => onChange({ ...limits, tokens: k * 1000 })} hook="companion-limit-tokens" />
-            <span>k a day</span>
+            <Checkbox checked={limits.tokens !== null} onChange={toggle('tokens')} dataAttrs={{ 'data-companion-limit-on': 'tokens' }}>
+              Tokens: at most
+            </Checkbox>
+            <NumberField value={Math.round(values.tokens / 1000)} min={10} max={MAX_TOKENS / 1000} label="Thousands of tokens a day" disabled={limits.tokens === null} onCommit={(k) => onChange({ ...limits, tokens: k * 1000 })} hook="companion-limit-tokens" />
+            <span className={limits.tokens === null ? 'text-muted' : ''}>k a day</span>
             <span className="text-meta text-faint" data-companion-used-tokens>
-              · used today: {tokenWords(companion.usage.tokens).replace(' tokens', '')}
+              · {usedToday('tokens', companion.usage)}
             </span>
           </div>
-          <p className="text-meta text-muted">For the brief, wake-ups and duties together. At the limit it waits for the next day and tells you once.</p>
+          <p className="text-meta text-muted">Off means no limit. Watch what it uses today, then set a limit if you want. Tokens count the brief, wake-ups and duties together. At the limit it waits for the next day and tells you once.</p>
         </div>
       </div>
     </Row>

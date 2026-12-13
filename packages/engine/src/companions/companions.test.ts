@@ -1970,7 +1970,7 @@ describe('Companions: the brief and what it did on its own', () => {
     let t = new Date(2026, 11, 10, 7).getTime();
     const { companions, block, store } = setup({ sources: sourcesDeps, runWork: async () => ({ tokens: 5, error: null }) }, () => t);
     const { id } = await companions.create(DRAFT);
-    companions.setWork(id, workOf('check-in'));
+    companions.setWork(id, { ...workOf('check-in'), limits: { quiet: null, wakes: null, tokens: 200_000 } });
     const due = companions.infos()[0]!.nextLookAt!;
     expect(due).toBe(new Date(2026, 11, 10, 8, 30).getTime());
     block({ dnd: true, limited: false });
@@ -1984,6 +1984,20 @@ describe('Companions: the brief and what it did on its own', () => {
     companions.tick(next + 60_000);
     companions.tick(next + 120_000);
     expect(companions.cards(id).filter((c) => c.title === 'Its token limit for today is used up.')).toHaveLength(1);
+  });
+
+  it('runs with no limits by default: no quiet hours, no wake-up or token cap, and no notice at a limit', async () => {
+    // Thu 10 Dec 2026, 23:00: in what were the old default quiet hours.
+    const t = new Date(2026, 11, 10, 23).getTime();
+    const { companions, store } = setup({ sources: sourcesDeps, runWork: async () => ({ tokens: 5, error: null }) }, () => t);
+    const { id } = await companions.create({ ...DRAFT, work: newCompanionWork('check-in') });
+    expect(companions.infos()[0]!.work.limits).toEqual({ quiet: null, wakes: null, tokens: null });
+    for (let i = 0; i < 30; i++) store.ran(id, { kind: i % 2 ? 'event' : 'duty', ref: `r${i}`, tokens: 100_000, error: null });
+    expect(companions.infos()[0]!.usage).toEqual({ wakes: 30, tokens: 3_000_000 });
+    const companion = store.get(id)!;
+    for (const kind of ['brief', 'event', 'duty'] as const) expect(companions.workHoldOf(companion, kind, t)).toBeNull();
+    companions.tick(t + 60_000);
+    expect(companions.cards(id).filter((c) => c.title === 'Its token limit for today is used up.')).toHaveLength(0);
   });
 });
 

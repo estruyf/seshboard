@@ -243,6 +243,35 @@ describe('cache database', () => {
     cache.close();
   });
 
+  it('moves companions whose limits are all still the old defaults to no limits, and keeps limits you changed (v112)', () => {
+    const path = join(tempDir(), 'cache.sqlite');
+    const old = new DatabaseSync(path);
+    for (const migration of migrations.slice(0, 111)) old.exec(migration);
+    old.exec('PRAGMA user_version = 111');
+    const work = (limits: unknown) => JSON.stringify({ mode: 'check-in', brief: { kind: 'weekdays', time: '08:30' }, events: {}, limits });
+    const oldDefaults = { quiet: { from: '20:00', to: '07:00', weekends: false }, wakes: 6, tokens: 200_000 };
+    const insert = old.prepare('INSERT INTO companions (id, name, instructions, work_json, created_at) VALUES (?, ?, ?, ?, ?)');
+    insert.run('untouched', 'Nova', '', work(oldDefaults), 1);
+    insert.run('wakes', 'Ada', '', work({ ...oldDefaults, wakes: 3 }), 2);
+    insert.run('weekends', 'Bo', '', work({ ...oldDefaults, quiet: { ...oldDefaults.quiet, weekends: true } }), 3);
+    insert.run('quietOff', 'Cy', '', work({ ...oldDefaults, quiet: null }), 4);
+    insert.run('unsaved', 'Di', '', null, 5);
+    old.close();
+    const cache = openCacheDatabase(path);
+    expect(schemaVersion(cache.db)).toBe(migrations.length);
+    const byId = Object.fromEntries(new CompanionStore(cache.db).list().map((c) => [c.id, c.work.limits]));
+    expect(byId.untouched).toEqual({ quiet: null, wakes: null, tokens: null });
+    expect(byId.wakes).toEqual({ ...oldDefaults, wakes: 3 });
+    expect(byId.weekends).toEqual({ ...oldDefaults, quiet: { ...oldDefaults.quiet, weekends: true } });
+    expect(byId.quietOff).toEqual({ ...oldDefaults, quiet: null });
+    // Never saved: read from its look, with the new defaults.
+    expect(byId.unsaved).toEqual({ quiet: null, wakes: null, tokens: null });
+    // The rest of what it stored stays.
+    const row = cache.db.prepare("SELECT work_json FROM companions WHERE id = 'untouched'").get() as { work_json: string };
+    expect(JSON.parse(row.work_json)).toMatchObject({ mode: 'check-in', brief: { kind: 'weekdays', time: '08:30' } });
+    cache.close();
+  });
+
   it('supports full-text search', () => {
     const cache = openCacheDatabase(join(tempDir(), 'cache.sqlite'));
     cache.db.prepare('INSERT INTO transcript_fts (session_id, uuid, role, at, text) VALUES (?, ?, ?, ?, ?)').run('s1', 'u1', 'user', null, 'Please rewind the worktree changes');

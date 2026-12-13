@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { lookHold } from './companionLook.ts';
-import { doingLine, effectiveAct, wakeRuleNeeds, briefRule, briefStatusLine, briefStep, defaultWork, inQuietHours, nextBrief, QUIET_REASON, quietEnd, readWork, TOKENS_REASON, usageToday, WAKES_REASON, workFromLook, workHold, workStatus, type CompanionWork } from './companionWork.ts';
+import { doingLine, effectiveAct, wakeRuleNeeds, briefRule, briefStatusLine, briefStep, defaultWork, inQuietHours, newCompanionWork, nextBrief, QUIET_REASON, SUGGESTED_LIMITS, quietEnd, readWork, TOKENS_REASON, usageToday, WAKES_REASON, workFromLook, workHold, workStatus, type CompanionWork } from './companionWork.ts';
 
 const at = (d: number, h: number, m = 0) => new Date(2026, 11, d, h, m).getTime(); // December 2026: the 7th is a Monday.
 const checkIn = (patch: Partial<CompanionWork> = {}): CompanionWork => ({ ...defaultWork('check-in'), ...patch });
@@ -25,6 +25,16 @@ describe('workFromLook (migration)', () => {
   });
 });
 
+describe('defaults', () => {
+  it('starts a new companion with no limits, and keeps the suggested ones for when you switch one on', () => {
+    for (const mode of ['on-demand', 'check-in', 'proactive'] as const) expect(defaultWork(mode).limits).toEqual({ quiet: null, wakes: null, tokens: null });
+    expect(newCompanionWork('proactive').limits).toEqual({ quiet: null, wakes: null, tokens: null });
+    expect(SUGGESTED_LIMITS).toEqual({ quiet: { from: '20:00', to: '07:00', weekends: false }, wakes: 6, tokens: 200_000 });
+    // A look from before moves over with no limits too.
+    expect(workFromLook({ kind: 'every', hours: 4 }).work.limits).toEqual({ quiet: null, wakes: null, tokens: null });
+  });
+});
+
 describe('readWork', () => {
   it('is lenient: unknown fields fall back one at a time', () => {
     const work = readWork({ mode: 'proactive', brief: { kind: 'weekly', days: [5, 1, 1, 9], time: '08:00' }, events: { 'follow-up': { on: false, threshold: 999, act: 'do' }, 'question-unanswered': { act: 'do' } }, limits: { wakes: 0, tokens: 'lots', quiet: null } });
@@ -33,7 +43,13 @@ describe('readWork', () => {
     expect(work?.events['follow-up']).toEqual({ on: false, threshold: 168, act: 'do' });
     // Remind once has no Do it.
     expect(work?.events['question-unanswered'].act).toBe('tell');
-    expect(work?.limits).toEqual({ quiet: null, wakes: 1, tokens: 200_000 });
+    // A limit that isn't a number is no limit, never a hidden default.
+    expect(work?.limits).toEqual({ quiet: null, wakes: 1, tokens: null });
+  });
+  it('keeps no limit as no limit, and reads limits that are missing as off', () => {
+    expect(readWork({ mode: 'check-in', limits: { quiet: null, wakes: null, tokens: null } })?.limits).toEqual({ quiet: null, wakes: null, tokens: null });
+    expect(readWork({ mode: 'check-in' })?.limits).toEqual({ quiet: null, wakes: null, tokens: null });
+    expect(readWork({ mode: 'check-in', limits: { quiet: { from: '22:00', to: '06:00', weekends: true }, wakes: 3, tokens: 50_000 } })?.limits).toEqual({ quiet: { from: '22:00', to: '06:00', weekends: true }, wakes: 3, tokens: 50_000 });
   });
   it('is null for anything that isn’t a setting', () => {
     expect(readWork(null)).toBeNull();
@@ -107,6 +123,16 @@ describe('holds', () => {
     expect(workHold({ held: null, limits, used: { wakes: 6, tokens: 0 }, kind: 'event', now: at(10, 10) })).toBe(WAKES_REASON);
     expect(workHold({ held: null, limits, used: { wakes: 6, tokens: 0 }, kind: 'duty', now: at(10, 10) })).toBe(WAKES_REASON);
     expect(workHold({ held: null, limits, used: { wakes: 6, tokens: 0 }, kind: 'brief', now: at(10, 10) })).toBeNull();
+  });
+  it('never holds on a limit that is off: no quiet hours, no wake-up cap, no token cap', () => {
+    const none = { quiet: null, wakes: null, tokens: null };
+    const lots = { wakes: 500, tokens: 50_000_000 };
+    expect(inQuietHours(none.quiet, at(10, 23))).toBe(false);
+    expect(quietEnd(none.quiet, at(10, 23))).toBe(at(10, 23));
+    for (const kind of ['brief', 'event', 'duty'] as const) expect(workHold({ held: null, limits: none, used: lots, kind, now: at(12, 23) })).toBeNull();
+    // One limit off leaves the others on.
+    expect(workHold({ held: null, limits: { ...none, wakes: 6 }, used: lots, kind: 'event', now: at(10, 10) })).toBe(WAKES_REASON);
+    expect(workHold({ held: null, limits: { ...none, tokens: 200_000 }, used: lots, kind: 'brief', now: at(10, 10) })).toBe(TOKENS_REASON);
   });
   it('counts today’s wake-ups and tokens', () => {
     const runs = [

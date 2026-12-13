@@ -46,10 +46,10 @@ export interface QuietHours {
 export interface WorkLimits {
   /** Null: no quiet hours. */
   quiet: QuietHours | null;
-  /** The most wake-ups (events and duties on their own schedule) a day. */
-  wakes: number;
-  /** The most tokens a day, for the brief, wake-ups and duties together. */
-  tokens: number;
+  /** The most wake-ups (events and duties on their own schedule) a day. Null: no limit. */
+  wakes: number | null;
+  /** The most tokens a day, for the brief, wake-ups and duties together. Null: no limit. */
+  tokens: number | null;
 }
 
 /** A brief's days and time, as the day buttons make them: every day, weekdays or some days (a schedule's rule). */
@@ -86,7 +86,14 @@ export const DEFAULT_EVENTS: Record<WakeEvent, WakeSetting> = {
   'question-unanswered': { on: true, threshold: 4, act: 'tell' },
 };
 
-export const DEFAULT_LIMITS: WorkLimits = { quiet: { from: '20:00', to: '07:00', weekends: false }, wakes: 6, tokens: 200_000 };
+/**
+ * A new companion starts with no limits: you watch what it uses today, then set limits if you want. What a limit starts
+ * at when you switch it on is `SUGGESTED_LIMITS`.
+ */
+export const DEFAULT_LIMITS: WorkLimits = { quiet: null, wakes: null, tokens: null };
+
+/** What each limit starts at when you switch it on: quiet hours 20:00 to 07:00, 6 wake-ups and 200k tokens a day. */
+export const SUGGESTED_LIMITS: { quiet: QuietHours; wakes: number; tokens: number } = { quiet: { from: '20:00', to: '07:00', weekends: false }, wakes: 6, tokens: 200_000 };
 
 export const defaultWork = (mode: WorkMode = 'on-demand'): CompanionWork => ({ mode, brief: { ...DEFAULT_BRIEF }, events: structuredClone(DEFAULT_EVENTS), limits: structuredClone(DEFAULT_LIMITS) });
 
@@ -94,7 +101,7 @@ export const defaultWork = (mode: WorkMode = 'on-demand'): CompanionWork => ({ m
 export const MAX_WAKES = 24;
 export const MAX_TOKENS = 2_000_000;
 
-const clamp = (n: unknown, min: number, max: number, fallback: number) => (typeof n === 'number' && Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : fallback);
+const clamp = <F extends number | null>(n: unknown, min: number, max: number, fallback: F): number | F => (typeof n === 'number' && Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : fallback);
 
 /** A brief's rule, kept to what the day buttons and the time make: every day, weekdays, or some days; null when it isn't one. */
 export function readBriefRule(value: unknown): BriefRule | null {
@@ -148,7 +155,8 @@ export function readWork(value: unknown): CompanionWork | null {
     mode: v.mode,
     brief: readBriefRule(v.brief) ?? { ...DEFAULT_BRIEF },
     events,
-    limits: { quiet, wakes: clamp(l.wakes, 1, MAX_WAKES, DEFAULT_LIMITS.wakes), tokens: clamp(l.tokens, 10_000, MAX_TOKENS, DEFAULT_LIMITS.tokens) },
+    // A limit that isn't a number is no limit: never a hidden default the user didn't set.
+    limits: { quiet, wakes: clamp(l.wakes, 1, MAX_WAKES, null), tokens: clamp(l.tokens, 10_000, MAX_TOKENS, null) },
   };
 }
 
@@ -240,13 +248,13 @@ export const WAKES_REASON = 'Its wake-ups for today are used up.';
 /**
  * Why a brief, event or duty run waits, or null when it may run: first the look's holds (`held`: paused, Do not disturb,
  * a usage limit, no chat yet, a run on now), then quiet hours, then the day's tokens, then (not for the brief) the day's
- * wake-ups.
+ * wake-ups. A limit that is off (null) never holds a run.
  */
 export function workHold(input: { held: string | null; limits: WorkLimits; used: { wakes: number; tokens: number }; kind: 'brief' | 'event' | 'duty'; now: number }): string | null {
   if (input.held) return input.held;
   if (inQuietHours(input.limits.quiet, input.now)) return QUIET_REASON;
-  if (input.used.tokens >= input.limits.tokens) return TOKENS_REASON;
-  if (input.kind !== 'brief' && input.used.wakes >= input.limits.wakes) return WAKES_REASON;
+  if (input.limits.tokens !== null && input.used.tokens >= input.limits.tokens) return TOKENS_REASON;
+  if (input.kind !== 'brief' && input.limits.wakes !== null && input.used.wakes >= input.limits.wakes) return WAKES_REASON;
   return null;
 }
 
