@@ -59,10 +59,11 @@ const MCP_TOOL: ServerRequest = {
     _meta: { codex_approval_kind: 'mcp_tool_call', tool_description: 'Open an issue', tool_params: { title: 'Bug', repo: 'a/b' } },
   },
 };
-const MCP_FORM: ServerRequest = { id: 7, method: 'mcpServer/elicitation/request', params: { threadId: 'th', turnId: 'tu', serverName: 'github', mode: 'form', message: 'Which repo?', requestedSchema: {}, _meta: null } };
+const MCP_FORM: ServerRequest = { id: 7, method: 'mcpServer/elicitation/request', params: { threadId: 'th', turnId: 'tu', serverName: 'github', mode: 'form', message: 'Which repo?', requestedSchema: { type: 'object', properties: { repo: { type: 'string', title: 'Repository' } }, required: ['repo'] }, _meta: null } };
+const MCP_URL: ServerRequest = { id: 8, method: 'mcpServer/elicitation/request', params: { threadId: 'th', turnId: 'tu', serverName: 'github', mode: 'url', message: 'Sign in', url: 'https://github.com/login/device', elicitationId: 'e1', _meta: null } };
 
 describe('codexPermissionRequest', () => {
-  it("shows a call to the user's own MCP tool as mcp__<server>__<tool> with its arguments, and refuses other elicitations", () => {
+  it("shows a call to the user's own MCP tool as mcp__<server>__<tool> with its arguments, and a server's form or page on the elicitation card", () => {
     expect(codexPermissionRequest('6', MCP_TOOL, null, NOW)).toMatchObject({
       requestId: '6',
       toolName: 'mcp__github__create_issue',
@@ -71,7 +72,15 @@ describe('codexPermissionRequest', () => {
       description: 'Open an issue',
       alwaysLabel: null,
     });
-    expect(codexPermissionRequest('7', MCP_FORM, null, NOW)).toBeNull();
+    expect(codexPermissionRequest('7', MCP_FORM, null, NOW)).toMatchObject({
+      toolName: 'McpElicitation',
+      input: {},
+      title: 'github asks for some details',
+      elicitation: { server: 'github', message: 'Which repo?', mode: 'form', fields: [{ key: 'repo', label: 'Repository', kind: 'text', required: true }], refused: null },
+    });
+    expect(codexPermissionRequest('8', MCP_URL, null, NOW)).toMatchObject({ toolName: 'McpElicitation', title: 'github wants you to open a page', elicitation: { mode: 'url', host: 'github.com', url: 'https://github.com/login/device' } });
+    // OpenAI's own form modes aren't the MCP spec's: shown refused, so only Decline answers them.
+    expect(codexPermissionRequest('9', { ...MCP_FORM, params: { ...(MCP_FORM.params as object), mode: 'openai/form' } }, null, NOW)?.elicitation?.refused).toBeTruthy();
   });
 
   it('shows a command as Bash, without the shell around it, with its reason', () => {
@@ -146,7 +155,7 @@ describe('codexPermissionRequest', () => {
   });
 
   it('leaves out the requests Seshboard does not show', () => {
-    for (const method of ['item/permissions/requestApproval', 'mcpServer/elicitation/request', 'item/tool/call', 'applyPatchApproval', 'execCommandApproval', 'account/chatgptAuthTokens/refresh']) {
+    for (const method of ['item/permissions/requestApproval', 'item/tool/call', 'applyPatchApproval', 'execCommandApproval', 'account/chatgptAuthTokens/refresh']) {
       expect(codexPermissionRequest('9', { id: 9, method, params: base }, null, NOW)).toBeNull();
     }
     expect(codexPermissionRequest('9', { id: 9, method: 'item/tool/requestUserInput', params: { ...base, questions: [] } }, null, NOW)).toBeNull();
@@ -162,11 +171,15 @@ describe('codexAnswer', () => {
     expect(codexAnswer(FILE_CHANGE, { behavior: 'deny', interrupt: true })).toEqual({ decision: 'cancel' });
   });
 
-  it('answers an MCP tool call with accept or decline, and nothing for another elicitation', () => {
+  it("answers an MCP tool call with accept or decline, and a server's form with its values", () => {
     expect(codexAnswer(MCP_TOOL, { behavior: 'allow' })).toEqual({ action: 'accept', content: null, _meta: null });
     expect(codexAnswer(MCP_TOOL, { behavior: 'deny' })).toEqual({ action: 'decline', content: null, _meta: null });
     expect(codexAnswer(MCP_TOOL, { behavior: 'deny', interrupt: true })).toEqual({ action: 'cancel', content: null, _meta: null });
-    expect(codexAnswer(MCP_FORM, { behavior: 'allow' })).toBeNull();
+    expect(codexAnswer(MCP_FORM, { behavior: 'allow', updatedInput: { repo: 'a/b' } })).toEqual({ action: 'accept', content: { repo: 'a/b' }, _meta: null });
+    // Nothing typed in a required field: declined, never accepted empty.
+    expect(codexAnswer(MCP_FORM, { behavior: 'allow' })).toEqual({ action: 'decline', content: null, _meta: null });
+    expect(codexAnswer(MCP_FORM, { behavior: 'deny', interrupt: true })).toEqual({ action: 'cancel', content: null, _meta: null });
+    expect(codexAnswer(MCP_URL, { behavior: 'allow' })).toEqual({ action: 'accept', content: null, _meta: null });
   });
 
   it('declines a command edited on the card, which Codex cannot run instead', () => {

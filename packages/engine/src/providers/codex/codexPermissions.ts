@@ -1,4 +1,5 @@
-import type { PermissionDecision, PermissionRequest } from '@seshboard/protocol';
+import { ELICITATION_TOOL, type ElicitationCard, type PermissionDecision, type PermissionRequest } from '@seshboard/protocol';
+import { elicitationCard, elicitationReply, elicitationText } from '../../host/elicitation.ts';
 import { clipJson, LIMITS } from '../../claude/transcript.ts';
 import { codexFileTool, codexItemId, shellCommand } from './codexEvents.ts';
 import type { ApprovalDecision, ServerRequest, ThreadItem } from './protocol.ts';
@@ -14,8 +15,11 @@ const FILE_CHANGE = 'item/fileChange/requestApproval';
 const QUESTION = 'item/tool/requestUserInput';
 const ELICITATION = 'mcpServer/elicitation/request';
 
-/** Codex asking before a call to an MCP tool (`_meta.codex_approval_kind`): the only elicitation shown. Forms and URLs are refused. */
+/** Codex asking before a call to an MCP tool (`_meta.codex_approval_kind`): a permission card. Other elicitations are the server's own. */
 const isToolCall = (params: Loose) => obj(params._meta).codex_approval_kind === 'mcp_tool_call';
+
+/** An MCP server's own form or page, passed on by Codex, as the elicitation card shows it. */
+const serverAsk = (params: Loose): ElicitationCard => elicitationCard({ server: str(params.serverName) ?? '', message: str(params.message) ?? '', mode: str(params.mode), url: str(params.url), schema: params.requestedSchema });
 
 /** Whether Codex takes this answer to the request: all of them when it doesn't list them (`availableDecisions`). */
 const offers = (params: Loose, decision: string) => !Array.isArray(params.availableDecisions) || params.availableDecisions.includes(decision);
@@ -43,6 +47,7 @@ export function codexPermissionRequest(requestId: string, request: ServerRequest
   let title: string | null = null;
   let description: string | null = reason;
   let alwaysLabel: string | null = null;
+  let elicitation: ElicitationCard | undefined;
   switch (request.method) {
     case COMMAND: {
       const command = shellCommand(str(params.command) ?? str(known.command) ?? '');
@@ -107,7 +112,15 @@ export function codexPermissionRequest(requestId: string, request: ServerRequest
       const meta = obj(params._meta);
       // The tool's name is in the message (`Allow the <server> MCP server to run tool "<name>"?`) when `_meta` has none.
       const tool = str(meta.tool_name) ?? /\btool "([^"]+)"/.exec(str(params.message) ?? '')?.[1] ?? str(meta.tool_title);
-      if (!isToolCall(params) || !server || !tool) return null;
+      if (!isToolCall(params)) {
+        // The server's own form or page (docs/providers.md#mcp-elicitations).
+        elicitation = serverAsk(params);
+        toolName = ELICITATION_TOOL;
+        input = {};
+        ({ title, description } = elicitationText('Codex', elicitation));
+        break;
+      }
+      if (!server || !tool) return null;
       toolName = `mcp__${server}__${tool}`;
       input = obj(meta.tool_params);
       title = `Codex wants to use ${tool} from ${server}`;
@@ -115,7 +128,7 @@ export function codexPermissionRequest(requestId: string, request: ServerRequest
       break;
     }
     default:
-      // Permission profiles, other MCP elicitations (forms, URLs), dynamic tool calls and the legacy approvals: refused by the driver.
+      // Permission profiles, dynamic tool calls and the legacy approvals: refused by the driver.
       return null;
   }
   const { value, truncated } = clipJson(input, LIMITS.toolInputString);
@@ -132,6 +145,7 @@ export function codexPermissionRequest(requestId: string, request: ServerRequest
     alwaysLabel,
     agentId: null,
     createdAt: now,
+    ...(elicitation ? { elicitation } : {}),
   };
 }
 
@@ -140,10 +154,10 @@ export interface CodexUserInputAnswer {
   answers: Record<string, { answers: string[] }>;
 }
 
-/** Codex's answer to an MCP tool call's approval: accepted, declined or cancelled (the turn stops), with no content. */
+/** Codex's answer to an elicitation: accepted (a form with its values), declined or cancelled (the turn stops). */
 export interface CodexElicitationAnswer {
   action: 'accept' | 'decline' | 'cancel';
-  content: null;
+  content: Record<string, string | number | boolean> | null;
   _meta: null;
 }
 
@@ -182,9 +196,12 @@ export function codexAnswer(request: ServerRequest, decision: PermissionDecision
       }
       return { answers };
     }
-    case ELICITATION:
+    case ELICITATION: {
       // A deny that stops the turn is `cancel`, as for Codex's other approvals.
-      return isToolCall(params) ? { action: decision.behavior === 'allow' ? 'accept' : decision.interrupt ? 'cancel' : 'decline', content: null, _meta: null } : null;
+      if (isToolCall(params)) return { action: decision.behavior === 'allow' ? 'accept' : decision.interrupt ? 'cancel' : 'decline', content: null, _meta: null };
+      const reply = elicitationReply(serverAsk(params), decision);
+      return { action: reply.action, content: reply.content ?? null, _meta: null };
+    }
     default:
       return null;
   }

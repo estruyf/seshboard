@@ -554,7 +554,7 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
         request(request, signal) {
           const requestId = codexCardId(threadId, request.id);
           // An approval Codex still asks for one of Seshboard's own tools (an older Codex, a config that overrides
-          // the mode): accepted, as the mode above means. A call to another server's tool gets a card; forms and URLs are refused.
+          // the mode): accepted, as the mode above means. A call to another server's tool gets a card, and so do a server's forms and pages.
           if (ownToolApproval(request, config.mcpServers)) return Promise.resolve({ action: 'accept', content: null, _meta: null });
           let card: Omit<PermissionRequest, 'sessionId'> | null;
           try {
