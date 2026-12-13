@@ -12753,8 +12753,14 @@ async function runElicitationStep(win: BrowserWindow): Promise<string> {
     await js(`(() => { const input = ${card('form')}.querySelector('[data-elicitation-field="project"] input'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(input, 'seshboard'); input.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await js(`${card('form')}.querySelector('[data-elicitation-field="urgent"] [role=checkbox]').click()`);
     await shot(win, 'mcp-elicitation-form.png');
-    await js(`${card('form')}.querySelector('[data-elicitation-accept]').click()`);
-    if (!(await until(() => replies().length === 1, 8_000))) return 'Accept did not answer the server';
+    // A form is a question: Escape in a field keeps what you typed, and ⌘↵ from the field sends it.
+    const keyInField = (key: string, mod: boolean) =>
+      js(`(() => { const input = ${card('form')}.querySelector('[data-elicitation-field="project"] input'); input.focus(); input.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, metaKey: ${mod && process.platform === 'darwin'}, ctrlKey: ${mod && process.platform !== 'darwin'}, bubbles: true, cancelable: true })); })()`);
+    await keyInField('Escape', false);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    if (replies().length || !(await js(`!!${card('form')}`))) return 'Escape in a field of the form declined it';
+    await keyInField('Enter', true);
+    if (!(await until(() => replies().length === 1, 8_000))) return '⌘↵ in a field of the form did not answer the server';
     const accepted = replies()[0]!;
     if (accepted.action !== 'accept' || accepted.content?.project !== 'seshboard' || accepted.content?.urgent !== true) return `Accept sent ${JSON.stringify(accepted)}`;
     if (!(await waitInPage(win, `!${card('form')}`, 3_000))) return 'the form card stayed after Accept';
@@ -12771,7 +12777,7 @@ async function runElicitationStep(win: BrowserWindow): Promise<string> {
     await js(`${card('form')}.querySelector('[data-permission-deny]').click()`);
     if (!(await until(() => replies().length === 3, 8_000))) return 'Decline on the refused form did not answer the server';
     if (replies()[2]!.action !== 'decline') return `the refused form sent ${JSON.stringify(replies()[2])}`;
-    return 'ok: the form showed its fields and the server’s markup as text, said what was missing, and Accept sent project and urgent; the page showed login.example.com and Decline declined; a password form offered Decline only';
+    return 'ok: the form showed its fields and the server’s markup as text, said what was missing, Escape in a field kept it and ⌘↵ sent project and urgent; the page showed login.example.com and Decline declined; a password form offered Decline only';
   } finally {
     host('closed');
     await js(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
@@ -20057,7 +20063,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('orchestrator: instructions saved in a project, Run as › Orchestrator, three sessions in the overview and under its row, the groups follow, the way back', () => runOrchestratorStep(win), { timeoutMs: 60_000 });
   await step('claude app sub-sessions: a session the Claude app spawned and a fork nest under their parent, the row counts them, Started by and Forked from lead back', () => runClaudeAppSubSessionsStep(win));
   await step('seshboard tools: an approval card for a pipeline a session drafted, Save saves it, Open in editor saves it from there, Deny keeps it', () => runSeshboardToolsStep(win));
-  await step('mcp elicitation: an MCP server’s form, page and secret on one card, as text, Accept sends the values, a secret offers Decline only', () => runElicitationStep(win));
+  await step('mcp elicitation: an MCP server’s form, page and secret on one card, as text, ⌘↵ sends the values from a field, a secret offers Decline only', () => runElicitationStep(win));
   await step('agent links: Link with a session… links two sessions, the header chip, Pause and Unlink', () => runAgentLinksStep(win));
   await step('companions: New companion from the palette, its row opens its session, start_session asks on a card, Started by on the new session, Delete', () =>
     runCompanionsStep(win, {

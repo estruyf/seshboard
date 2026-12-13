@@ -685,7 +685,8 @@ function ElicitationPermission({ request, card, titleId, cardRef }: CardProps & 
     if ('problem' in answer) return setProblem(answer.problem);
     void respond({ behavior: 'allow', updatedInput: answer.content });
   };
-  useCardShortcuts(cardRef, 'tool', 0, busy, { allow: accept, deny: decline });
+  // A form is a question: ⌘↵ sends it from inside a field, and Escape there keeps what you typed.
+  useCardShortcuts(cardRef, card.mode === 'form' && !card.refused ? 'question' : 'tool', 0, busy, { allow: accept, deny: decline });
   return (
     <div className={CARD_GRID} data-elicitation-card={card.mode}>
       <Header request={request} icon={<Plug size={15} />} title={request.title ?? `${card.server} has a question`} titleId={titleId} createdAt={request.createdAt} sub={request.description} />
@@ -747,6 +748,7 @@ export function PermissionBody({ request, cwd, titleId, cardRef }: { request: Pe
   if (request.toolName === 'AskUserQuestion') return <AskUserQuestion request={request} titleId={titleId} cardRef={cardRef} />;
   if (request.toolName === 'ExitPlanMode') return <PlanApproval request={request} titleId={titleId} cardRef={cardRef} />;
   if (request.approval) return <ApprovalPermission request={request} card={request.approval} titleId={titleId} cardRef={cardRef} />;
-  if (request.elicitation) return <ElicitationPermission request={request} card={request.elicitation} titleId={titleId} cardRef={cardRef} />;
+  // Keyed by request: a card that stays mounted (a job's or companion's question) starts the next form empty.
+  if (request.elicitation) return <ElicitationPermission key={request.requestId} request={request} card={request.elicitation} titleId={titleId} cardRef={cardRef} />;
   return <ToolPermission request={request} cwd={cwd} titleId={titleId} cardRef={cardRef} />;
 }
