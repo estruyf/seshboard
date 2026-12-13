@@ -6,6 +6,7 @@ type Handlers = { [M in keyof Methods]?: (params: Methods[M]['params']) => Metho
 export type FakeAppServer = AppServer & {
   calls: Array<{ method: string; params: unknown }>;
   disposed: number;
+  restarted: number;
   /** Holds taken and not let go. */
   holds: number;
   /** Sends a notification, as Codex does. */
@@ -34,6 +35,7 @@ export function fakeAppServer(handlers: Handlers): FakeAppServer {
   const server = {
     calls,
     disposed: 0,
+    restarted: 0,
     holds: 0,
     async request(method: keyof Methods, params: never) {
       calls.push({ method, params });
@@ -80,6 +82,9 @@ export function fakeAppServer(handlers: Handlers): FakeAppServer {
       for (const listener of [...exits]) listener();
     },
     handling: () => handler !== null,
+    async restart() {
+      server.restarted++;
+    },
     async dispose() {
       server.disposed++;
     },

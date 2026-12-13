@@ -107,10 +107,11 @@ describe('a CLI older than Seshboard needs', () => {
     expect(servers).toHaveLength(1);
     installed = '0.151.0';
     expect(await adapter.driver!.status()).toMatchObject({ version: '0.151.0', problem: null });
-    // The process of the old version is stopped and the new one asked.
-    expect(servers[0]!.disposed).toBe(1);
-    expect(servers).toHaveLength(2);
-    expect(servers[1]!.calls.some((c) => c.method === 'account/read')).toBe(true);
+    // The client stays (the listeners on it, plan usage's among them): only its process of the old version is stopped.
+    expect(servers).toHaveLength(1);
+    expect(servers[0]!.restarted).toBe(1);
+    expect(servers[0]!.disposed).toBe(0);
+    expect(servers[0]!.calls.filter((c) => c.method === 'account/read')).toHaveLength(2);
   });
 
   it('never blocks a version at the minimum or newer, or one that cannot be read', async () => {

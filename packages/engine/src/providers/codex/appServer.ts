@@ -52,6 +52,11 @@ export interface AppServer {
   onExit(listener: () => void): () => void;
   /** The process's pid while it runs (its own locks don't mean a session is open elsewhere). */
   pid(): number | null;
+  /**
+   * Ends the process that runs, if one does; the next request starts another, with the binary found again, and every
+   * listener (notifications, exits, the request handler) stays on this client. For a Codex that was updated.
+   */
+  restart(): Promise<void>;
   dispose(): Promise<void>;
 }
 
@@ -492,6 +497,18 @@ export function createAppServer(options: AppServerOptions): AppServer {
       return () => {
         exitListeners.delete(wrapped);
       };
+    },
+    async restart() {
+      clearIdle();
+      const starting = ready;
+      ready = null;
+      const running = latest ?? (await starting?.catch(() => null)) ?? null;
+      latest = null;
+      if (!running || running.exited) return;
+      // Its requests in flight fail as a crash's do, and what held it is told its threads went (`onExit`).
+      failAll(running, () => new AppServerError('Codex was updated: its server starts again.', 'exited'));
+      end(running);
+      await running.done;
     },
     async dispose() {
       disposed = true;

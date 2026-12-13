@@ -2390,9 +2390,11 @@ export function createEngine(options: EngineOptions): Engine {
     claudeProblem: async () => {
       if (!tooOldProblem('claude', (await claude)?.version)) return null;
       if (tooOldAnswer && Date.now() - tooOldAnswer.at < TOO_OLD_CACHE_MS) return tooOldAnswer.problem;
-      await claudeUpdater.refresh();
-      tooOldAnswer = { at: Date.now(), problem: tooOldProblem('claude', (await claude)?.version) };
-      return tooOldAnswer.problem;
+      const looked = await claudeUpdater.refresh();
+      const problem = tooOldProblem('claude', (await claude)?.version);
+      // A busy updater looked at nothing: the answer comes from the old lookup, and is not kept.
+      if (looked) tooOldAnswer = { at: Date.now(), problem };
+      return problem;
     },
     isOpenElsewhere: (id) => !hosts.has(id) && liveList().some((l) => l.sessionId === id),
     stopLeftover: (id) => {

@@ -147,6 +147,9 @@ export function codexProvider({ profileId, codexHome, userHome, shellEnv = async
     },
     hold: () => (disposed ? () => {} : real().hold()),
     onExit: (listener) => (disposed ? () => {} : real().onExit(listener)),
+    restart: async () => {
+      await made?.restart();
+    },
     dispose: async () => {
       disposed = true;
       const running = made;
@@ -159,11 +162,8 @@ export function codexProvider({ profileId, codexHome, userHome, shellEnv = async
     const before = found;
     const codex = await findBinary().catch(() => null);
     // Found again after an update: the process still running is the old one's, so the next request starts the new one.
-    if (before && codex && codex.version !== before.version) {
-      const old = made;
-      made = undefined;
-      await old?.dispose();
-    }
+    // The client stays, with every listener on it (the driver's plan usage follows its notifications); only its process restarts.
+    if (before && codex && codex.version !== before.version) await server.restart();
     if (!codex) return { binary: null, version: null, signedIn: false, account: null, login: null, problem: INSTALL };
     try {
       return codexAccountStatus(codex, await server.request('account/read', {}));
