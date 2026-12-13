@@ -39,7 +39,7 @@ describe('createVibeAppServer', () => {
     const server = fakeServer({ clientVersion: '1.2.3' });
     expect(server.pid()).toBeNull();
     const result = await seen(server);
-    expect(result.initialize).toEqual({ clientInfo: { name: 'seshboard', version: '1.2.3' } });
+    expect(result.initialize).toEqual({ clientInfo: { name: 'seshboard', version: '1.2.3', entrypoint: 'programmatic' } });
     expect(result.initialized).toBe(true);
     expect(result.beforeInitialized).toEqual([]);
     expect(server.pid()).toEqual(expect.any(Number));
@@ -94,7 +94,7 @@ describe('createVibeAppServer', () => {
     const withCallbacks = fakeServer({ capabilities: { callbackKinds: ['approval', 'user_input'] } });
     expect(((await seen(withCallbacks)).initialize as { capabilities?: unknown }).capabilities).toEqual({ callbackKinds: ['approval', 'user_input'] });
     const plain = fakeServer();
-    expect((await seen(plain)).initialize).toEqual({ clientInfo: { name: 'seshboard', version: '0' } });
+    expect((await seen(plain)).initialize).toEqual({ clientInfo: { name: 'seshboard', version: '0', entrypoint: 'programmatic' } });
   });
 
   it('keeps the process from stopping for being idle while it is held', async () => {

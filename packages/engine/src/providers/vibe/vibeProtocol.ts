@@ -2,7 +2,12 @@
 
 /** `initialize`: who is asking. Every other request before the `initialized` notification fails with `not_initialized`. */
 export interface InitializeParams {
-  clientInfo: { name: string; version: string };
+  /**
+   * `entrypoint` says what kind of client this is. Vibe lets only `cli`, `acp` and `programmatic` connections use the
+   * login `vibe --setup` made (Keychain, Mistral sign-in); without it (`unknown`) it reads an API key and nothing else.
+   * `programmatic` is the headless host: no titles, no terminal-specific prompt, as with `unknown`.
+   */
+  clientInfo: { name: string; version: string; entrypoint?: 'cli' | 'acp' | 'desktop' | 'programmatic' | 'unknown' };
   /**
    * What this client takes part in. Vibe delivers nothing it wasn't told the client can take: without
    * `callbackKinds` it refuses its approval and question callbacks outright (a turn then goes on without them).

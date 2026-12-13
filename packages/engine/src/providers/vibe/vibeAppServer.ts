@@ -349,7 +349,7 @@ export function createVibeAppServer(options: VibeAppServerOptions): VibeAppServe
     });
 
     try {
-      const init: InitializeParams = { clientInfo: { name: 'seshboard', version: options.clientVersion ?? '0' }, ...(options.capabilities ? { capabilities: options.capabilities } : {}) };
+      const init: InitializeParams = { clientInfo: { name: 'seshboard', version: options.clientVersion ?? '0', entrypoint: 'programmatic' }, ...(options.capabilities ? { capabilities: options.capabilities } : {}) };
       await send(running, 'initialize', init);
       write(running, { jsonrpc: '2.0', method: 'initialized', params: {} });
     } catch (error) {
