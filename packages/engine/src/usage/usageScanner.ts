@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
-import { existsSync, realpathSync } from 'node:fs';
-import { open, readdir, readFile, stat } from 'node:fs/promises';
+import { createReadStream, existsSync, realpathSync } from 'node:fs';
+import { open, readdir, stat } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
-import { zstdDecompress } from 'node:zlib';
-import { promisify } from 'node:util';
+import { pipeline } from 'node:stream';
+import { createZstdDecompress } from 'node:zlib';
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
 import { longPromptOver, type SessionProvider } from '@seshboard/protocol';
 import { ANTIGRAVITY_USAGE_MARKERS, antigravityUsage, CODEX_USAGE_MARKERS, codexUsage, COPILOT_USAGE_MARKERS, copilotUsage } from './providerUsage.ts';
@@ -47,8 +47,6 @@ export function scopeOf(configDir: string): string {
     return resolve(configDir);
   }
 }
-
-const zstd = promisify(zstdDecompress);
 
 const CHUNK = 1 << 20;
 /** How many bytes before the read offset are hashed to notice a rewritten file: lines end alike (`"speed":"standard"}}}`), so enough to span a few. */
@@ -196,14 +194,27 @@ export class UsageScanner {
     if (known && known.size === size && known.mtime === mtime) return false;
 
     if (reader && path.endsWith('.zst')) {
-      // Compressed whole by Codex and never appended to: decompress it and take its marked lines, as for a plain rollout.
-      let text: string;
+      // Compressed whole by Codex and never appended to: streamed through the decompressor, and only the marked lines are decoded, as for a plain rollout.
+      const raw: string[] = [];
+      let pending: Buffer[] = [];
+      const take = (line: Buffer) => {
+        if (reader.markers.some((marker) => line.indexOf(marker) !== -1)) raw.push(line.toString('utf8'));
+      };
       try {
-        text = (await zstd(await readFile(path))).toString('utf8');
+        for await (const chunk of pipeline(createReadStream(path), createZstdDecompress(), () => {}) as AsyncIterable<Buffer>) {
+          let from = 0;
+          for (let newline = chunk.indexOf(10); newline !== -1; newline = chunk.indexOf(10, from)) {
+            const piece = chunk.subarray(from, newline);
+            take(pending.length ? Buffer.concat([...pending, piece]) : piece);
+            pending = [];
+            from = newline + 1;
+          }
+          if (from < chunk.length) pending.push(Buffer.from(chunk.subarray(from)));
+        }
       } catch {
         return false;
       }
-      const raw = text.split('\n').filter((line) => reader.markers.some((marker) => line.includes(marker.toString())));
+      if (pending.length) take(Buffer.concat(pending));
       return this.store(scope, path, { size, mtime, offset: 0, tailHash: null }, reader.read(raw, path), []);
     }
 

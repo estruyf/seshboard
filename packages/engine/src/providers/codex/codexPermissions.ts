@@ -140,9 +140,9 @@ export interface CodexUserInputAnswer {
   answers: Record<string, { answers: string[] }>;
 }
 
-/** Codex's answer to an MCP tool call's approval: accepted or declined, with no content. */
+/** Codex's answer to an MCP tool call's approval: accepted, declined or cancelled (the turn stops), with no content. */
 export interface CodexElicitationAnswer {
-  action: 'accept' | 'decline';
+  action: 'accept' | 'decline' | 'cancel';
   content: null;
   _meta: null;
 }
@@ -183,7 +183,8 @@ export function codexAnswer(request: ServerRequest, decision: PermissionDecision
       return { answers };
     }
     case ELICITATION:
-      return isToolCall(params) ? { action: decision.behavior === 'allow' ? 'accept' : 'decline', content: null, _meta: null } : null;
+      // A deny that stops the turn is `cancel`, as for Codex's other approvals.
+      return isToolCall(params) ? { action: decision.behavior === 'allow' ? 'accept' : decision.interrupt ? 'cancel' : 'decline', content: null, _meta: null } : null;
     default:
       return null;
   }

@@ -165,6 +165,7 @@ describe('codexAnswer', () => {
   it('answers an MCP tool call with accept or decline, and nothing for another elicitation', () => {
     expect(codexAnswer(MCP_TOOL, { behavior: 'allow' })).toEqual({ action: 'accept', content: null, _meta: null });
     expect(codexAnswer(MCP_TOOL, { behavior: 'deny' })).toEqual({ action: 'decline', content: null, _meta: null });
+    expect(codexAnswer(MCP_TOOL, { behavior: 'deny', interrupt: true })).toEqual({ action: 'cancel', content: null, _meta: null });
     expect(codexAnswer(MCP_FORM, { behavior: 'allow' })).toBeNull();
   });
 

@@ -491,8 +491,8 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
         // Seshboard's own servers (Visuals in replies) join the ones in Codex's config, for this thread. Their calls can
         // wait on a card of Seshboard's (a browser site, a session to start) longer than Codex's 60 seconds per call.
         // Codex asks before any MCP tool without a read-only hint (`default_tools_approval_mode` `auto`), as an
-        // elicitation the driver refuses: their tools are approved here, as Claude Code's `allowedTools` has them,
-        // since what saves or starts asks on Seshboard's own card. Other servers keep Codex's own approvals.
+        // elicitation: their tools are approved here, as Claude Code's `allowedTools` has them, since what saves or
+        // starts asks on Seshboard's own card. Other servers keep Codex's own approvals, which come as a card.
         const own = config.mcpServers && Object.keys(config.mcpServers).length ? { config: { mcp_servers: Object.fromEntries(Object.entries(config.mcpServers).map(([name, server]) => [name, { ...server, tool_timeout_sec: OWN_TOOL_TIMEOUT_SEC, default_tools_approval_mode: 'approve' }])) } } : {};
         const response = config.readOnly ? await withoutMcp(config.cwd, (noMcp) => request({ config: noMcp })) : await request(own);
         threadModel = response.model ?? threadModel;
@@ -554,7 +554,7 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
         request(request, signal) {
           const requestId = codexCardId(threadId, request.id);
           // An approval Codex still asks for one of Seshboard's own tools (an older Codex, a config that overrides
-          // the mode): accepted, as the mode above means. Any other elicitation is refused, as before.
+          // the mode): accepted, as the mode above means. A call to another server's tool gets a card; forms and URLs are refused.
           if (ownToolApproval(request, config.mcpServers)) return Promise.resolve({ action: 'accept', content: null, _meta: null });
           let card: Omit<PermissionRequest, 'sessionId'> | null;
           try {

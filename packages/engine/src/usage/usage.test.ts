@@ -182,7 +182,9 @@ describe('UsageScanner', () => {
       { timestamp: '2026-10-12T10:00:01Z', type: 'turn_context', payload: { turn_id: 'u1', model: 'gpt-6-luna' } },
       { timestamp: '2026-10-12T10:00:02Z', type: 'token_usage_record', payload: { thread_id: 't1', turn_id: 'u1', response_id: 'r1', usage: { input_tokens: 200_000, cached_input_tokens: 0, output_tokens: 1_000_000 } } },
     ];
-    const text = rollout.map((l) => JSON.stringify(l)).join('\n') + '\n';
+    // A large tool output runs over several chunks of the stream, around the usage line.
+    const big = JSON.stringify({ timestamp: '2026-10-12T10:00:01Z', type: 'response_item', payload: { output: 'x'.repeat(300_000) } });
+    const text = [big, ...rollout.map((l) => JSON.stringify(l)), big].join('\n') + '\n';
     const base = join(codex, 'sessions', '2026', '10', '12', 'rollout-2026-10-12T10-00-00-t1.jsonl');
     writeFileSync(base + '.zst', zstdCompressSync(Buffer.from(text)));
     const target = { scope: scopeOf(codex), configDir: codex, provider: 'codex' as const };
