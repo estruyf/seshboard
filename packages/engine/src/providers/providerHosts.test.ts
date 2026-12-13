@@ -547,18 +547,14 @@ describe('ProviderHosts move, context and retry', () => {
     expect((await hosts.context(ID)).categories).toEqual([]);
   });
 
-  it('retries a failed turn by closing, resuming and sending the same message again', async () => {
+  it('does not send a message again that the provider got, even when its turn failed', async () => {
     const { hosts, calls, turn, events } = setup();
     await send(hosts, 'fix it');
     turn.start();
     events().state('error', 'boom');
     calls.length = 0;
-    await hosts.retry(ID);
-    expect(calls).toEqual(['close', `start:${ID}:default`, 'send:fix it']);
-    // The turn is not over, so there is nothing to retry.
     await expect(hosts.retry(ID)).rejects.toMatchObject({ code: 'NOT_RUNNING' });
-    turn.end();
-    await expect(hosts.retry(ID)).rejects.toMatchObject({ code: 'NOT_RUNNING' });
+    expect(calls).toEqual([]);
   });
 
   it('shows Try again for a message that never reached the provider', async () => {
@@ -566,12 +562,72 @@ describe('ProviderHosts move, context and retry', () => {
     await send(hosts, 'hello');
     turn.end();
     const start = calls.length;
-    const failing = hosts as unknown as { hosts: Map<string, { session: { send: () => Promise<string> } }> };
-    failing.hosts.get(ID)!.session.send = async () => {
+    const failing = hosts as unknown as { hosts: Map<string, { session: { send: (...args: unknown[]) => Promise<string> } }> };
+    const session = failing.hosts.get(ID)!.session;
+    const working = session.send;
+    // It fails once: the retry's start and send work again.
+    session.send = async () => {
+      session.send = working;
       throw new Error('socket closed');
     };
     await expect(send(hosts, 'again')).rejects.toMatchObject({ code: 'PROVIDER_FAILED' });
     expect(last()).toMatchObject({ state: 'error', unsent: 1 });
     expect(calls.length).toBe(start);
+    // Try again: a new start and the message, once; then it has reached the provider and there is nothing left.
+    await hosts.retry(ID);
+    expect(calls.slice(start)).toEqual(['close', `start:${ID}:default`, 'send:again']);
+    await expect(hosts.retry(ID)).rejects.toMatchObject({ code: 'NOT_RUNNING' });
+  });
+
+  it('moves a failed session now, not after a turn, and keeps its Try again', async () => {
+    const { hosts, driver, last, turn } = setup();
+    const started = folders(driver);
+    await send(hosts, 'hello');
+    turn.end();
+    const failing = hosts as unknown as { hosts: Map<string, { session: { send: () => Promise<string> } }> };
+    failing.hosts.get(ID)!.session.send = async () => {
+      throw new Error('socket closed');
+    };
+    await expect(send(hosts, 'again')).rejects.toMatchObject({ code: 'PROVIDER_FAILED' });
+    expect(await hosts.move(ID, '/elsewhere')).toBe('now');
+    expect(started).toEqual(['/w', '/elsewhere']);
+    expect(last()).toMatchObject({ state: 'error', unsent: 1, cwd: '/elsewhere' });
+  });
+
+  it('starts a session once when a message comes during its move, and sends it to the new session', async () => {
+    const { hosts, driver, calls, turn } = setup();
+    const started = folders(driver);
+    await send(hosts, 'hello');
+    turn.end();
+    // The second start waits, so the message arrives while the move is between close and resume.
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const start = driver.start.bind(driver);
+    driver.start = async (config, events) => (await gate, start(config, events));
+    const moved = hosts.move(ID, '/elsewhere');
+    const sent = send(hosts, 'hi');
+    release();
+    await moved;
+    await sent;
+    expect(started).toEqual(['/w', '/elsewhere']);
+    expect(calls.filter((c) => c.startsWith('start'))).toEqual([`start:${ID}:default`, `start:${ID}:default`]);
+    expect(calls.filter((c) => c === 'close')).toHaveLength(1);
+    expect(calls.at(-1)).toBe('send:hi');
+  });
+
+  it('moves a session that is still starting once it runs, and says after-turn', async () => {
+    const { hosts, driver, turn } = setup();
+    const started = folders(driver);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const start = driver.start.bind(driver);
+    driver.start = async (config, events) => (await gate, start(config, events));
+    const sent = send(hosts, 'go');
+    await vi.waitFor(() => expect(started).toEqual([]));
+    expect(await hosts.move(ID, '/elsewhere')).toBe('after-turn');
+    release();
+    await sent;
+    turn.end();
+    await vi.waitFor(() => expect(started).toEqual(['/w', '/elsewhere']));
   });
 });

@@ -126,6 +126,8 @@ interface Host {
   appendSystem: string | null;
   /** Requests the provider raised while it started, before `session` was set: handled once it is. */
   early: Array<() => void>;
+  /** The folder its provider session was started in (`info.cwd` is where it should be: they differ after a move that waits). */
+  startedIn: string | null;
   /** What the provider last said fills the context, by category (Copilot's `session.usage_info`); empty when it only gives a total. */
   contextCategories: Array<{ name: string; tokens: number }>;
 }
@@ -147,8 +149,10 @@ export class ProviderHosts {
 
   /** Sessions that start again in their new folder once their turn is over (`move`). */
   private readonly moveWhenIdle = new Set<string>();
-  /** The last message sent to a session that has not finished a turn since (failed, or never delivered): `retry` sends it again. */
-  private readonly lastPrompt = new Map<string, { text: string; attachments: ImageAttachment[] }>();
+  /** A message that never reached the provider (the start or the send failed), until one does: `retry` sends it again. */
+  private readonly undelivered = new Map<string, { text: string; attachments: ImageAttachment[] }>();
+  /** Sessions being started (a resume, or a move's restart): everything that needs the session waits for the same start. */
+  private readonly starting = new Map<string, Promise<Host>>();
 
   constructor(private readonly deps: ProviderHostsDeps) {}
 
@@ -217,11 +221,12 @@ export class ProviderHosts {
     // The provider reads its instructions only when the session starts: when they are out of date (a companion's projects
     // changed), an idle session closes here and resumes below with the text as it is now.
     const running = this.hosts.get(params.sessionId);
-    if (!running?.inTurn) this.lastPrompt.set(params.sessionId, { text: params.text, attachments: params.attachments });
+    if (!running?.inTurn) this.undelivered.set(params.sessionId, { text: params.text, attachments: params.attachments });
     if (running && !running.inTurn && this.deps.systemOutdated?.(params.sessionId, running.appendSystem)) await this.close(params.sessionId);
-    const [host] = await Promise.all([this.hosts.get(params.sessionId) ?? this.resume(params.sessionId), this.warm(params.text)]);
+    const [host] = await Promise.all([this.hostFor(params.sessionId), this.warm(params.text)]);
     const mode = params.mode ?? 'queue';
     if (host.inTurn && mode !== 'steer') {
+      this.undelivered.delete(params.sessionId);
       const message: StoredUpNext = { id: randomUUID(), text: params.text, attachments: params.attachments, createdAt: Date.now() };
       if (mode === 'now') {
         host.queue.unshift(message);
@@ -281,15 +286,23 @@ export class ProviderHosts {
 
   /**
    * Moves a session to another folder, as `HostManager.move` does: the folder it reports changes at once, and the
-   * provider starts again there (same session, resumed) now when it is idle, else once its turn is over. A session not
-   * running here starts in the new folder with its next message (`deps.sessionCwd` says where).
+   * provider starts again there (same session, resumed) now when it is not in a turn (an idle one with nothing about
+   * to be sent from Up next, or a failed one), else once its turn is over. One that is still starting moves when the
+   * start is done. A session not running here starts in the new folder with its next message (`deps.sessionCwd`).
    */
   async move(sessionId: string, cwd: string): Promise<'now' | 'after-turn' | 'not-running'> {
     const host = this.hosts.get(sessionId);
-    if (!host) return 'not-running';
-    if (cwd !== host.info.cwd) this.update(host, { cwd });
-    if (!host.session) return 'not-running';
-    if (!settledForMove(host.info)) {
+    if (host && cwd !== host.info.cwd) this.update(host, { cwd });
+    const starting = this.starting.get(sessionId);
+    if (starting) {
+      // It started in the old folder: restart it in the new one once it runs.
+      void starting
+        .then((started) => (started.startedIn !== cwd && this.hosts.get(sessionId) === started ? this.move(sessionId, cwd) : undefined))
+        .catch(() => {});
+      return 'after-turn';
+    }
+    if (!host?.session) return 'not-running';
+    if (!this.movable(host)) {
       this.moveWhenIdle.add(sessionId);
       return 'after-turn';
     }
@@ -297,23 +310,39 @@ export class ProviderHosts {
     return 'now';
   }
 
-  /** Closes the session and resumes it in the folder its info now has. A resume that fails leaves it closed: the next message tries again. */
-  private async moveNow(host: Host): Promise<void> {
-    const id = host.info.sessionId;
-    this.moveWhenIdle.delete(id);
-    this.deps.log('info', `Restarting ${id} in ${host.info.cwd}: its folder moved`);
-    await this.close(id);
-    await this.resume(id, host.info.cwd ?? undefined).catch((error: Error) => this.deps.log('warn', `Restarting ${id} in its new folder failed: ${error.message}`));
+  /** A session that can restart without cutting a turn short: not in one, and when idle, with nothing Up next is about to send. */
+  private movable(host: Host): boolean {
+    return !host.inTurn && (host.info.state !== 'idle' || settledForMove(host.info));
   }
 
   /**
-   * After a message failed to reach the provider, or its turn failed: starts the session again and sends that message
-   * again, the way `send` does.
+   * Closes the session and resumes it in the folder its info now has. The start is held from the close to the resume, so a
+   * message sent meanwhile waits for the new session. A resume that fails leaves it closed: the next message tries again.
+   */
+  private async moveNow(host: Host): Promise<void> {
+    const id = host.info.sessionId;
+    const { cwd, state, error, unsent } = host.info;
+    this.moveWhenIdle.delete(id);
+    this.deps.log('info', `Restarting ${id} in ${cwd}: its folder moved`);
+    try {
+      const moved = await this.start(id, async () => {
+        await this.close(id);
+        return this.resume(id, cwd ?? undefined);
+      });
+      // A failed send keeps its Try again.
+      if (state === 'error' && unsent) this.update(moved, { state: 'error', error, unsent });
+    } catch (e) {
+      this.deps.log('warn', `Restarting ${id} in its new folder failed: ${(e as Error).message}`);
+    }
+  }
+
+  /**
+   * Sends a message again that never reached the provider (the start or the send failed), the way `send` does. A message
+   * the provider got is not sent again, even when its turn failed: it has the prompt, and a resend could run its tools twice.
    */
   async retry(sessionId: string): Promise<void> {
-    const prompt = this.lastPrompt.get(sessionId);
-    const host = this.hosts.get(sessionId);
-    if (!prompt || (host && host.info.state !== 'error')) throw new RpcError('NOT_RUNNING', 'Nothing to send again. Send a message to start the session.');
+    const prompt = this.undelivered.get(sessionId);
+    if (!prompt || this.hosts.get(sessionId)?.inTurn) throw new RpcError('NOT_RUNNING', 'Nothing to send again: the provider got your last message. Send a new one to go on.');
     await this.close(sessionId);
     await this.send({ sessionId, ...prompt });
   }
@@ -332,7 +361,7 @@ export class ProviderHosts {
    * since are restored (`dryRun` says what would change). Resumes the session here first when it isn't running.
    */
   async rewind(sessionId: string, messageId: string, dryRun: boolean): Promise<RewindResult> {
-    const host = this.hosts.get(sessionId) ?? (await this.resume(sessionId));
+    const host = await this.hostFor(sessionId);
     if (!host.session?.rewind) throw new RpcError('UNSUPPORTED', 'Rewinding is not available for this provider');
     if (host.inTurn) return { canRewind: false, error: 'Wait until it finishes, then rewind.', files: [], insertions: 0, deletions: 0 };
     try {
@@ -618,7 +647,7 @@ export class ProviderHosts {
 
   /** Up next goes on after Stop, a failed turn, or a restart. */
   async resumeQueue(sessionId: string): Promise<void> {
-    const host = this.hosts.get(sessionId) ?? (this.deps.upNext?.list(sessionId).length ? await this.resume(sessionId) : undefined);
+    const host = this.starting.has(sessionId) || this.hosts.has(sessionId) || this.deps.upNext?.list(sessionId).length ? await this.hostFor(sessionId) : undefined;
     if (!host) return;
     this.update(host, { queueHold: null });
     if (!host.inTurn) await this.next(host);
@@ -638,6 +667,24 @@ export class ProviderHosts {
     await Promise.all([...this.hosts.keys()].map((id) => this.close(id)));
   }
 
+  /** The session's host: the one running, the one being started, or a new start (a resume). */
+  private hostFor(sessionId: string): Promise<Host> {
+    const host = this.hosts.get(sessionId);
+    if (host?.session) return Promise.resolve(host);
+    return this.start(sessionId, () => this.resume(sessionId));
+  }
+
+  /** One start per session at a time: a second caller gets the first one's host. */
+  private start(sessionId: string, run: () => Promise<Host>): Promise<Host> {
+    const current = this.starting.get(sessionId);
+    if (current) return current;
+    const promise: Promise<Host> = run().finally(() => {
+      if (this.starting.get(sessionId) === promise) this.starting.delete(sessionId);
+    });
+    this.starting.set(sessionId, promise);
+    return promise;
+  }
+
   private async resume(sessionId: string, folder?: string): Promise<Host> {
     const adapter = this.adapterOf(this.deps.profileOf(sessionId));
     if (!adapter?.driver) throw new RpcError('READ_ONLY_SESSION', 'Sending is only available for Claude Code sessions');
@@ -651,6 +698,7 @@ export class ProviderHosts {
     const effort = model ? (saved?.effort ?? null) : null;
     const permissionMode = this.modeFor(adapter, saved?.permissionMode);
     const host = this.track(sessionId, adapter, cwd, model, permissionMode, 'starting', effort);
+    host.startedIn = cwd;
     host.readOnly = this.deps.readOnly?.(sessionId) ?? false;
     host.orchestrator = this.deps.isOrchestrator?.(sessionId) ?? false;
     host.appendSystem = this.deps.appendSystemFor?.(sessionId) ?? null;
@@ -677,11 +725,13 @@ export class ProviderHosts {
     if (!steer) {
       host.inTurn = true;
       host.stopping = false;
-      this.lastPrompt.set(host.info.sessionId, { text, attachments: [...attachments] });
+      this.undelivered.set(host.info.sessionId, { text, attachments: [...attachments] });
     }
     this.update(host, { state: host.permissions.size ? 'needs-you' : 'running', promptedAt: Date.now(), error: null, unsent: undefined });
     try {
-      return await host.session!.send(this.expand(host.info.sessionId, text), attachments, steer);
+      const sent = await host.session!.send(this.expand(host.info.sessionId, text), attachments, steer);
+      if (!steer) this.undelivered.delete(host.info.sessionId);
+      return sent;
     } catch (error) {
       if (!steer) host.inTurn = false;
       // `unsent` shows Try again: the message never reached the provider.
@@ -757,6 +807,7 @@ export class ProviderHosts {
       appendSystem: null,
       early: [],
       contextCategories: [],
+      startedIn: null,
       info: {
         sessionId,
         cwd,
@@ -797,7 +848,6 @@ export class ProviderHosts {
         }
         const ended = host.inTurn;
         const stopped = host.stopping;
-        if (state === 'idle') this.lastPrompt.delete(id());
         host.inTurn = false;
         host.stopping = false;
         // Stop holds Up next, and so does a failed turn; Send now (`continue`) goes on with it.
@@ -812,7 +862,7 @@ export class ProviderHosts {
         }
         if (state === 'idle') void this.next(host);
         // A move that waited for the turn: after Up next had its say (it sends the next message as the session goes idle; a held queue waits for you).
-        if (this.moveWhenIdle.has(id()) && this.hosts.get(id()) === host && (host.info.state === 'error' || settledForMove(host.info))) void this.moveNow(host);
+        if (this.moveWhenIdle.has(id()) && this.hosts.get(id()) === host && this.movable(host)) void this.moveNow(host);
       },
       permission: (request: Omit<PermissionRequest, 'sessionId'>) => {
         // Raised while the provider started (a resume's pending plan): the answers below need the session, and its id.
