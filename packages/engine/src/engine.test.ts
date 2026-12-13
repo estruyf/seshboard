@@ -519,7 +519,8 @@ describe('engine over a MessagePort', () => {
       'session/list': () => ({ items: [], nextCursor: null }),
       'setup/status': () => ({ hasApiKey: true, activeCredentialSource: 'os_keyring', activeModel: 'mistral-large-latest' }),
       // Seshboard's git steps make the worktree (or switch the branch) and start the session in that folder.
-      'session/start': ({ agentConfig }) => (starts.push(agentConfig as { cwd?: string }), { state: { session: { id: NEW, title: null, preview: null, cwd: (agentConfig as { cwd?: string }).cwd ?? '', createdAt: 1, updatedAt: 2, model: 'mistral-large-latest', parentSessionId: null, rootSessionId: NEW, archivedAt: null, tokenUsage: null }, history: [], turns: [] } }),
+      // The account read starts a throwaway session with no policy: it is not one of Seshboard's.
+      'session/start': ({ agentConfig }) => ((agentConfig as { approvalPolicy?: string }).approvalPolicy ? starts.push(agentConfig as { cwd?: string }) : 0, { state: { session: { id: NEW, title: null, preview: null, cwd: (agentConfig as { cwd?: string }).cwd ?? '', createdAt: 1, updatedAt: 2, model: 'mistral-large-latest', parentSessionId: null, rootSessionId: NEW, archivedAt: null, tokenUsage: null }, history: [], turns: [] } }),
       'turn/start': () => ({ turn: { id: 't1', sessionId: NEW, status: 'in_progress', inputEntryId: 'e1', startedAt: 3, completedAt: null, error: null } }),
       'session/stop': () => ({ closed: true }),
     });
@@ -554,8 +555,9 @@ describe('engine over a MessagePort', () => {
       'setup/status': () => ({ hasApiKey: true, activeCredentialSource: 'os_keyring', activeModel: 'mistral-large-latest' }),
       'config/read': () => ({ config: { models: [{ name: 'Large', alias: 'mistral-large-latest', displayName: 'Large', thinkingLevels: ['off', 'low', 'medium', 'high'] }], activeModel: null } }),
       'session/start': ({ agentConfig, model, reasoningEffort }) => {
-        const id = ids[made++]!;
-        starts.push({ model, reasoningEffort, agentConfig: agentConfig as { cwd?: string; approvalPolicy?: string } });
+        // The account read starts a throwaway session with no policy: it is not one of Seshboard's.
+        const id = (agentConfig as { approvalPolicy?: string }).approvalPolicy ? ids[made++]! : '019a0000-0000-7000-8000-0000000000aa';
+        if ((agentConfig as { approvalPolicy?: string }).approvalPolicy) starts.push({ model, reasoningEffort, agentConfig: agentConfig as { cwd?: string; approvalPolicy?: string } });
         return { state: { session: { id, title: null, preview: null, cwd: (agentConfig as { cwd?: string }).cwd ?? '', createdAt: 1, updatedAt: 2, model: 'mistral-large-latest', parentSessionId: null, rootSessionId: id, archivedAt: null, tokenUsage: null }, history: [], turns: [] } };
       },
       'turn/start': ({ sessionId }) => ({ turn: { id: `t-${sessionId}`, sessionId, status: 'in_progress', inputEntryId: 'e1', startedAt: 3, completedAt: null, error: null } }),
