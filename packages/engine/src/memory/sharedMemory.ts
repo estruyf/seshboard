@@ -95,6 +95,8 @@ export interface SharedMemoryOptions {
   trashCopilotFile(path: string, copilotHome: string): Promise<void>;
   /** Takes an empty AGENTS.md or GEMINI.md Seshboard made away (to the Trash, through main), when its block is taken out again. */
   trashRulesFile(path: string, home: string): Promise<void>;
+  /** Where a refused Trash is written down, so the other profiles still go on. */
+  log?(level: 'warn', message: string): void;
 }
 
 /** Where each tool's file is, per profile, and whether it holds the personal memory as it is now. */
@@ -184,15 +186,28 @@ export class SharedMemory {
     for (const { home } of this.o.homes(tool)) {
       const path = this.target(tool, home);
       const before = readText(path);
-      if (before === null) continue;
-      if (BLOCK_FILE[tool]) {
-        if (blockBody(before, CODEX_MARKERS) === null || !writable(path)) continue;
-        const rest = withoutBlock(before, CODEX_MARKERS);
-        // A file Seshboard made holds nothing else: it goes again. Any other file is given back as it was.
-        writeFileSync(path, rest);
-        if (rest === '' && this.created().includes(path)) await this.o.trashRulesFile(path, home);
+      // A file that is gone, has no block or can't be written is not Seshboard's to remove any more: drop its record, or a
+      // later off could take an empty file of the user's own.
+      if (before === null) {
         this.created(path, false);
-      } else await this.o.trashCopilotFile(path, home);
+        continue;
+      }
+      try {
+        if (BLOCK_FILE[tool]) {
+          if (blockBody(before, CODEX_MARKERS) === null || !writable(path)) {
+            this.created(path, false);
+            continue;
+          }
+          const rest = withoutBlock(before, CODEX_MARKERS);
+          // A file Seshboard made holds nothing else: it goes again. Any other file is given back as it was.
+          writeFileSync(path, rest);
+          const made = rest === '' && this.created().includes(path);
+          this.created(path, false);
+          if (made) await this.o.trashRulesFile(path, home);
+        } else await this.o.trashCopilotFile(path, home);
+      } catch (error) {
+        this.o.log?.('warn', `Could not take ${path} away: ${(error as Error).message}`);
+      }
     }
   }
 
@@ -207,8 +222,8 @@ export class SharedMemory {
           const after = this.next(tool, before);
           if (after === before || !writable(path)) continue;
           mkdirSync(join(path, '..'), { recursive: true });
-          if (before === null && BLOCK_FILE[tool]) this.created(path);
           writeFileSync(path, after);
+          if (before === null && BLOCK_FILE[tool]) this.created(path);
         } catch {
           // A folder that can't be written: the file is left as it was.
         }

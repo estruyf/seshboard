@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createAppStateStore } from '../db/appState.ts';
 import { openCacheDatabase, type CacheDatabase } from '../db/database.ts';
-import { ANTIGRAVITY_RULE_MAX_BYTES, CODEX_DOC_MAX_BYTES, CODEX_MARKERS, codexDocMaxBytes, COPILOT_MEMORY_FILE, fullPathIndex, memoryInstructions, SharedMemory } from './sharedMemory.ts';
+import { ANTIGRAVITY_RULE_MAX_BYTES, CODEX_DOC_MAX_BYTES, CODEX_MARKERS, codexDocMaxBytes, COPILOT_MEMORY_FILE, fullPathIndex, memoryInstructions, SharedMemory, type SharedMemoryOptions } from './sharedMemory.ts';
 
 const dirs: string[] = [];
 const caches: CacheDatabase[] = [];
@@ -18,7 +18,7 @@ const temp = () => {
   return dir;
 };
 
-function setup() {
+function setup(over: Partial<SharedMemoryOptions> = {}) {
   const home = temp();
   const personal = join(home, 'memory');
   mkdirSync(personal, { recursive: true });
@@ -40,6 +40,7 @@ function setup() {
     homes: (tool) => [{ profileId: tool, name: tool, home: tool === 'codex' ? codex : tool === 'antigravity' ? gemini : copilot }],
     trashCopilotFile: async (path) => void (trashed.push(path), rmSync(path)),
     trashRulesFile: async (path) => void (trashed.push(path), rmSync(path)),
+    ...over,
   });
   return { home, personal, codex, copilot, gemini, shared, trashed };
 }
@@ -160,6 +161,43 @@ describe('shared memory', () => {
     writeFileSync(join(t.codex, 'AGENTS.md'), `mine\n\n${readFileSync(join(t.codex, 'AGENTS.md'), 'utf8')}`);
     await t.shared.set('codex', false);
     expect(readFileSync(join(t.codex, 'AGENTS.md'), 'utf8')).toBe('mine\n');
+  });
+
+  it("forgets a file it made once its block is gone, so a later off keeps an empty file of yours", async () => {
+    const t = setup();
+    rmSync(join(t.codex, 'AGENTS.md'));
+    await t.shared.set('codex', true);
+    writeFileSync(join(t.codex, 'AGENTS.md'), 'mine\n');
+    await t.shared.set('codex', false);
+    writeFileSync(join(t.codex, 'AGENTS.md'), '');
+    await t.shared.set('codex', true);
+    await t.shared.set('codex', false);
+    expect(readFileSync(join(t.codex, 'AGENTS.md'), 'utf8')).toBe('');
+    expect(t.trashed).toEqual([]);
+  });
+
+  it('goes on with the other profiles when the Trash refuses one file', async () => {
+    const second = temp();
+    writeFileSync(join(second, 'AGENTS.md'), '# Second\n');
+    const logged: string[] = [];
+    const first = setup();
+    const t = setup({
+      homes: () => [
+        { profileId: 'a', name: 'a', home: first.codex },
+        { profileId: 'b', name: 'b', home: second },
+      ],
+      personalDir: () => first.personal,
+      home: first.home,
+      trashRulesFile: async () => {
+        throw new Error('refused');
+      },
+      log: (_level, message) => void logged.push(message),
+    });
+    rmSync(join(first.codex, 'AGENTS.md'));
+    await t.shared.set('codex', true);
+    await t.shared.set('codex', false);
+    expect(readFileSync(join(second, 'AGENTS.md'), 'utf8')).toBe('# Second\n');
+    expect(logged).toHaveLength(1);
   });
 
   it("says Gemini CLI reads the file too only for the profile whose folder is ~/.gemini", () => {
