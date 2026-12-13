@@ -153,6 +153,8 @@ export class PipelineRunner {
   /** How each session's last turn ended, for a step whose session id comes back after its turn did. */
   /** Sessions whose plan was approved by hand, until their turn ends (or the step is left): see `planApproved`. */
   private readonly planApprovedFor = new Set<string>();
+  /** Sessions whose clean turn ended while a card was open (Codex raises its plan card after the turn; a Claude Code turn never ends while it asks). */
+  private readonly cardAfterTurn = new Set<string>();
   private readonly lastTurns = new Map<string, { outcome: SessionOutcome; catchUp: CatchUp | null }>();
   /** Steps that are ready but held, by run. */
   private readonly holds = new Map<string, StepHold>();
@@ -294,6 +296,8 @@ export class PipelineRunner {
   turnEnded(sessionId: string, outcome: SessionOutcome, catchUp: CatchUp | null): Promise<void> {
     this.lastTurns.set(sessionId, { outcome, catchUp });
     this.planApprovedFor.delete(sessionId);
+    if (outcome === 'clean' && this.hostStates.get(sessionId) === 'needs-you') this.cardAfterTurn.add(sessionId);
+    else this.cardAfterTurn.delete(sessionId);
     // Quitting ends every turn: the run pauses instead (`pauseAll`).
     if (outcome === 'quit' || this.closed) return Promise.resolve();
     const runs = this.deps.runs.list();
@@ -333,15 +337,17 @@ export class PipelineRunner {
   }
 
   /**
-   * A session went from needs-you to idle: its card was answered and no turn follows. That is Codex's plan card (Claude Code
-   * goes on to work). Approved by hand, the plan is kept and the step is done, as a clean turn that waits for nobody; declined
-   * (or kept planning with no text), nothing moves, so the run waits for you.
+   * A session went from needs-you to idle after a turn that ended with its card open: that card is Codex's plan card, answered
+   * with no turn after it (`answered` already set the run running, so this doesn't look at the run's status). Approved by hand,
+   * the plan is kept and the step is done, as a clean turn that waits for nobody; declined (or kept planning with no text),
+   * nothing moves, so the run waits for you.
    */
   private cardAnswered(sessionId: string): void {
+    if (!this.cardAfterTurn.delete(sessionId)) return;
     const flagged = this.planApprovedFor.delete(sessionId);
     for (const run of this.waitingOn(sessionId)) {
       const step = run.pipeline.steps[run.sentBackTo ?? run.step];
-      if (step?.kind !== 'claude' || step.permissionMode !== 'plan' || run.status !== 'waiting') continue;
+      if (step?.kind !== 'claude' || step.permissionMode !== 'plan') continue;
       if (flagged) {
         this.lastTurns.set(sessionId, { outcome: 'clean', catchUp: null });
         void this.serial(run.id, () => this.afterTurn(run.id, sessionId));
@@ -792,6 +798,7 @@ export class PipelineRunner {
     const sessionId = this.waitedSession(run);
     if (!sessionId) return;
     this.planApprovedFor.delete(sessionId);
+    this.cardAfterTurn.delete(sessionId);
     await this.deps.stopBackground?.(sessionId).catch(() => {});
     await this.deps.interrupt(sessionId).catch(() => {});
   }

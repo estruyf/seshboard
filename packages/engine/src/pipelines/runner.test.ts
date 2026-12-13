@@ -2,8 +2,10 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BUILT_IN_PIPELINES, parseActionResults, parseBriefs, type CatchUp, type ImageAttachment, type Pipeline, type PipelineNotice, type PipelineStep, type SessionSummary, type StepActionResult } from '@seshboard/protocol';
+import { BUILT_IN_PIPELINES, parseActionResults, parseBriefs, type CatchUp, type ImageAttachment, type PermissionDecision, type Pipeline, type PipelineNotice, type PipelineStep, type SessionSummary, type StepActionResult } from '@seshboard/protocol';
 import { openCacheDatabase } from '../db/database.ts';
+import type { DriverEvents, DriverSession, ProviderAdapter, ProviderDriver } from '../providers/provider.ts';
+import { ProviderHosts } from '../providers/providerHosts.ts';
 import { removeDir } from '../util/removeDir.ts';
 import { builtInPipelines, PipelineStore } from './pipelineStore.ts';
 import { PipelineRunner, PLAN_APPROVED_MESSAGE, RESUME_STEP_PROMPT, UNATTENDED_ANSWER, type StepHold, type StepSettings } from './runner.ts';
@@ -487,40 +489,93 @@ describe('PipelineRunner', () => {
     expect(w.runner.planApproved('parent', 'x')).toBeNull();
   });
 
-  /** A Codex plan card is up on the plan step: the turn ended, the run waits for you, and the session needs you. */
-  async function codexPlanCard() {
+  /**
+   * The engine's real wiring around a fake Codex driver: ProviderHosts feeds the runner as `engine.ts` does (host changes,
+   * the card, its answer, the turn's end after the catch-up) and a card answered with no turn after it ends in idle.
+   */
+  async function codexPlanStep() {
     const w = world();
     const { run } = await w.runner.start({ pipelineId: planExecute, parentSessionId: 'parent' });
-    const plan = w.last();
-    w.asking.add(plan.id);
-    w.runner.needsYou(plan.id, 'ExitPlanMode');
-    w.runner.onHost({ sessionId: plan.id, state: 'needs-you' });
-    await w.end(plan.id);
+    const id = w.last().id;
+    let events!: DriverEvents;
+    const decided: PermissionDecision[] = [];
+    const session = {
+      sessionId: id,
+      send: async () => 'm',
+      interrupt: async () => events.state('idle'),
+      setModel: async () => {},
+      setMode: async () => {},
+      commands: async () => [],
+      capabilities: async () => ({ live: true, mcp: [], agents: [], commands: [], plugins: [] }),
+      // Codex's own plan card: the answer takes the card away and sends no turn (it never sends Seshboard's own words).
+      respond: (requestId: string, decision: PermissionDecision) => {
+        decided.push(decision);
+        events.permissionDone(requestId);
+      },
+      close: async () => {},
+    } as unknown as DriverSession;
+    const driver = { modes: [], status: async () => ({}), models: async () => [], commands: async () => [], start: async (_c: unknown, e: DriverEvents) => ((events = e), session), dispose: async () => {} } as unknown as ProviderDriver;
+    const hosts = new ProviderHosts({
+      providers: () => [{ id: 'codex', profileId: 'codex-p', home: '/c', driver } as unknown as ProviderAdapter],
+      profileOf: () => 'codex-p',
+      sessionCwd: () => WORKTREE,
+      openElsewhere: async () => false,
+      settings: { get: () => null, set: () => {} },
+      upNext: { list: () => [], save: () => {} },
+      onInfo: (info) => w.runner.onHost(info),
+      onStream: () => {},
+      onMessages: () => {},
+      onPermission: (request) => (w.asking.add(request.sessionId), w.runner.needsYou(request.sessionId, request.toolName)),
+      onPermissionResolved: (_requestId, sessionId) => (w.asking.delete(sessionId), w.runner.answered(sessionId)),
+      onTurnEnd: () => {},
+      onCreated: () => {},
+      planApproved: (sessionId, plan) => w.runner.planApproved(sessionId, plan),
+      log: () => {},
+    });
+    await hosts.create({ profileId: 'codex-p', cwd: WORKTREE, prompt: 'Plan it', attachments: [], model: null });
+    // Its plan turn ends (the catch-up is made later), and then the plan card goes up.
+    events.state('running');
+    events.state('idle');
+    events.permission({ requestId: 'plan1', toolName: 'ExitPlanMode', input: { plan: '1. Add the setting' }, toolUseId: null, title: null, description: null, decisionReason: null, blockedPath: null, alwaysLabel: null, agentId: null, createdAt: 0 });
+    await w.end(id);
     expect(w.state(run.id).run).toMatchObject({ step: 0, status: 'waiting' });
-    return { w, run, plan };
+    return { w, run, id, hosts, decided };
   }
 
-  it('moves a plan step on once when its plan is approved by hand and Codex takes no turn for it, and not before the card is answered', async () => {
-    const { w, run, plan } = await codexPlanCard();
-    w.asking.delete(plan.id);
-    expect(w.runner.planApproved(plan.id, '1. Add the setting')).toBe(PLAN_APPROVED_MESSAGE);
-    // needs-you, then idle: no turn follows.
-    w.runner.onHost({ sessionId: plan.id, state: 'idle' });
+  it('moves a plan step on once when its Codex plan card is approved by hand, in the engine’s order (answered, then idle)', async () => {
+    const { w, run, id, hosts, decided } = await codexPlanStep();
+    hosts.respond('plan1', { behavior: 'allow' });
+    // Seshboard's own words are what the driver gets, and it sends no turn for them.
+    expect(decided[0]).toMatchObject({ behavior: 'deny', message: PLAN_APPROVED_MESSAGE });
     await vi.waitFor(() => expect(w.state(run.id).run.step).toBe(1));
     expect(w.started).toHaveLength(2);
-    // A turn end that comes late for the same turn doesn't move the run a second time.
-    await w.end(plan.id);
+    expect(w.runs.planOf(id)).toBe('1. Add the setting');
+    // A late end of the same turn doesn't move it a second time.
+    await w.end(id);
     expect(w.state(run.id).run.step).toBe(1);
     expect(w.started).toHaveLength(2);
   });
 
-  it('leaves a plan step waiting for you when its Codex plan card is declined', async () => {
-    const { w, run, plan } = await codexPlanCard();
-    w.asking.delete(plan.id);
-    w.runner.onHost({ sessionId: plan.id, state: 'idle' });
+  it('leaves a plan step waiting for you when its Codex plan card is declined, in the engine’s order', async () => {
+    const { w, run, hosts } = await codexPlanStep();
+    hosts.respond('plan1', { behavior: 'deny', message: 'The user declined this action.' });
     await vi.waitFor(() => expect(w.state(run.id).run.reason).toBe('Plan plan declined'));
     expect(w.state(run.id).run).toMatchObject({ step: 0, status: 'waiting', waitingFor: 'you' });
     expect(w.started).toHaveLength(1);
+  });
+
+  it('does not call a Claude plan step declined when Stop ends it while its card is open', async () => {
+    const w = world();
+    const { run } = await w.runner.start({ pipelineId: planExecute, parentSessionId: 'parent' });
+    const plan = w.last();
+    w.runner.needsYou(plan.id, 'ExitPlanMode');
+    w.runner.onHost({ sessionId: plan.id, state: 'needs-you' });
+    // Stop: the card goes and the turn ends stopped while it was asked, then the session is idle.
+    await w.end(plan.id, 'stopped');
+    w.runner.onHost({ sessionId: plan.id, state: 'idle' });
+    await w.runner.stop(run.id);
+    expect(w.state(run.id).run.status).toBe('stopped');
+    expect(w.state(run.id).run.reason).not.toContain('declined');
   });
 
   it('lets a fast Claude error after an approved plan win: it goes needs-you, then running, and nothing makes up a clean turn', async () => {
