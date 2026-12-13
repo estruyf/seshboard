@@ -61,6 +61,13 @@ export function BackgroundTaskList({
   };
   return (
     <ul id={id} className="grid max-h-40 gap-0.5 overflow-y-auto px-1" aria-label="Background tasks" data-background-tasks>
+      {tasks.length > 1 && (
+        <li className="flex justify-end">
+          <Button variant="danger" size="sm" icon={<Square size={11} aria-hidden />} disabled={tasks.every((task) => stopping.has(task.taskId))} onClick={() => void Promise.all(tasks.map((task) => stop(task.taskId)))} data-tooltip="Stop every background task" data-stop-all-tasks>
+            Stop all
+          </Button>
+        </li>
+      )}
       {tasks.map((task) => {
         const kind = backgroundKind(task.type);
         const Icon = KIND_ICON[kind];

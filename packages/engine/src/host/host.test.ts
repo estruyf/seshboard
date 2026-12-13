@@ -2423,6 +2423,68 @@ describe('HostManager', () => {
     expect(lastState(t.infos, id)).toBe('closed');
     t.manager.closeAll();
   });
+
+  describe('Stop with background tasks', () => {
+    /** A session in the middle of a turn with two background tasks, as Claude Code reports them. */
+    async function working() {
+      const t = setup();
+      const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'hello' });
+      await until(() => lastState(t.infos, id) === 'idle');
+      const out = t.queries[0]!.out;
+      out.push({ type: 'system', subtype: 'session_state_changed', state: 'running', session_id: id });
+      out.push({
+        type: 'system',
+        subtype: 'background_tasks_changed',
+        tasks: [
+          { task_id: 'b1', task_type: 'local_bash', description: 'npm run dev' },
+          { task_id: 'a1', task_type: 'local_agent', description: 'Review the diff' },
+        ],
+        session_id: id,
+      });
+      await until(() => lastState(t.infos, id) === 'running' && t.infos.at(-1)!.backgroundTasks.length === 2);
+      return { t, id, out };
+    }
+
+    it('spares the background tasks with a plain Stop, and ends them with the tasks too', async () => {
+      const { t, id } = await working();
+      await t.manager.interrupt(id);
+      expect(t.queries[0]!.interrupts).toBe(1);
+      expect(t.queries[0]!.stoppedTasks).toEqual([]);
+      await t.manager.interrupt(id, 'hold', 'stop');
+      expect(t.queries[0]!.interrupts).toBe(2);
+      expect(t.queries[0]!.stoppedTasks.sort()).toEqual(['a1', 'b1']);
+      t.manager.closeAll();
+    });
+
+    it('stops the tasks of a session that is not in a turn, with no turn to interrupt', async () => {
+      const { t, id } = await working();
+      await t.manager.stopBackground(id);
+      expect(t.queries[0]!.stoppedTasks.sort()).toEqual(['a1', 'b1']);
+      expect(t.queries[0]!.interrupts).toBe(0);
+      await t.manager.stopBackground('not-hosted');
+      t.manager.closeAll();
+    });
+
+    it('is idle when a stopped turn ends with tasks still running, and working again when Claude starts a turn of its own', async () => {
+      const { t, id, out } = await working();
+      await t.manager.interrupt(id);
+      // Claude Code ends the turn but says no `idle` until the tasks are done.
+      out.push({ type: 'result', subtype: 'error_during_execution', is_error: true, total_cost_usd: 0.01, session_id: id });
+      await until(() => lastState(t.infos, id) === 'idle');
+      expect(t.infos.at(-1)!.backgroundTasks).toHaveLength(2);
+      out.push({ type: 'system', subtype: 'session_state_changed', state: 'running', session_id: id });
+      await until(() => lastState(t.infos, id) === 'running');
+      t.manager.closeAll();
+    });
+
+    it('does not call a turn that ended on its own idle before Claude Code says so', async () => {
+      const { t, id, out } = await working();
+      out.push({ type: 'result', subtype: 'success', is_error: false, total_cost_usd: 0.01, session_id: id });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(lastState(t.infos, id)).toBe('running');
+      t.manager.closeAll();
+    });
+  });
 });
 
 describe('buildOptions', () => {
@@ -2450,7 +2512,7 @@ describe('buildOptions', () => {
 
   it('sets how MCP servers and settings reach Claude Code, and asks when auto mode cannot check', () => {
     const options = buildOptions(config, () => {});
-    expect(options).toMatchObject({ mcpServersDelivery: 'initialize', settingsDelivery: 'argv', askWhenAutoModeCannotCheck: true });
+    expect(options).toMatchObject({ mcpServersDelivery: 'initialize', settingsDelivery: 'argv', askWhenAutoModeCannotCheck: true, perTaskStopAffordance: true });
     expect(options.env).toMatchObject({ CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR: '1' });
   });
 

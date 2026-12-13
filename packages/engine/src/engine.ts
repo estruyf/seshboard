@@ -3743,6 +3743,7 @@ export function createEngine(options: EngineOptions): Engine {
       catchUp.interrupt(sessionId);
       await hosts.interrupt(sessionId);
     },
+    stopBackground: (sessionId) => hosts.stopBackground(sessionId),
     title: (sessionId, title) => {
       pendingTitles.set(sessionId, title);
       applyTitles([sessionId]);
@@ -5765,9 +5766,9 @@ export function createEngine(options: EngineOptions): Engine {
       }
       return result;
     },
-    'session.interrupt': async ({ sessionId }) => {
+    'session.interrupt': async ({ sessionId, stopTasks }) => {
       catchUp.interrupt(sessionId);
-      await hosts.interrupt(sessionId);
+      await hosts.interrupt(sessionId, 'hold', stopTasks ? 'stop' : 'spare');
       return {};
     },
     'session.stopTask': async ({ sessionId, taskId }) => {

@@ -62,6 +62,8 @@ export interface RunnerDeps {
   send(sessionId: string, text: string): Promise<void>;
   /** Stops a session's turn, if it works. */
   interrupt(sessionId: string): Promise<void>;
+  /** Stops a session's background tasks (agents, workflows, shell commands), which a plain Stop spares. */
+  stopBackground?(sessionId: string): Promise<void>;
   /** Gives a sub-session its title once it has a transcript. */
   title(sessionId: string, title: string): void;
   /** A session's parent changed: send it again. */
@@ -731,10 +733,16 @@ export class PipelineRunner {
     this.deps.runs.update(run.id, { sentBackTo: null });
   }
 
-  /** Stops the turn of the session the run waits on, if it works. */
+  /**
+   * Stops the turn of the session the run waits on, if it works, and its background tasks: a step that ends or is
+   * redone must not leave agents running in a session the run has left. The tasks go first, so one that ends can't
+   * start a turn of Claude's own between the two.
+   */
   private async stopWorking(run: PipelineRun): Promise<void> {
     const sessionId = this.waitedSession(run);
-    if (sessionId && this.deps.busy(sessionId)) await this.deps.interrupt(sessionId).catch(() => {});
+    if (!sessionId) return;
+    await this.deps.stopBackground?.(sessionId).catch(() => {});
+    if (this.deps.busy(sessionId)) await this.deps.interrupt(sessionId).catch(() => {});
   }
 
   // --- Push ----------------------------------------------------------------------------------------------------------

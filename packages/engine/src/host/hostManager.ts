@@ -635,10 +635,18 @@ export class HostManager {
     }
   }
 
-  /** Stops Claude's turn; `upNext` says whether the queue waits for you after it (see `SessionHost.interrupt`). */
-  async interrupt(sessionId: string, upNext: 'hold' | 'continue' = 'hold'): Promise<void> {
+  /**
+   * Stops Claude's turn; `upNext` says whether the queue waits for you after it, and `background` whether its background
+   * tasks go too or are spared (see `SessionHost.interrupt`).
+   */
+  async interrupt(sessionId: string, upNext: 'hold' | 'continue' = 'hold', background: 'spare' | 'stop' = 'spare'): Promise<void> {
     this.denyPending(sessionId, 'Interrupted by the user.');
-    await this.require(sessionId).interrupt(upNext);
+    await this.require(sessionId).interrupt(upNext, background);
+  }
+
+  /** Stops the background tasks of a session that runs here, if any (a run that ends or redoes its step). */
+  async stopBackground(sessionId: string): Promise<void> {
+    await this.hosts.get(sessionId)?.stopBackground();
   }
 
   /**

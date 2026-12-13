@@ -153,11 +153,14 @@ export function useSessionMenu(order: readonly string[], onDeleted?: () => void)
     then?.();
   };
 
-  /** Stop, as the session's own Stop does: Claude's turn, or a pipeline's run that goes on. */
-  const stop = async (data: SessionRowData) => {
-    if (data.remote) return stopRemote(client, data.remote);
+  /**
+   * Stop, as the session's own Stop does: Claude's turn, or a pipeline's run that goes on. Its background tasks keep
+   * running, unless `tasks` (Stop and archive: nothing may go on in a session that is put away).
+   */
+  const stop = async (data: SessionRowData, tasks = false) => {
+    if (data.remote) return stopRemote(client, data.remote, tasks);
     for (const state of treeRunsOf(usePipelines.getState().runs.values(), data.id).filter(runGoesOn)) await stopRun(state.run.id);
-    if (!isRunRowId(data.id) && isActiveHost(useHosts.getState().hosts.get(data.id))) await client?.call('session.interrupt', { sessionId: data.id });
+    if (!isRunRowId(data.id) && isActiveHost(useHosts.getState().hosts.get(data.id))) await client?.call('session.interrupt', { sessionId: data.id, ...(tasks ? { stopTasks: true } : {}) });
   };
 
   /**
@@ -371,7 +374,7 @@ export function useSessionMenu(order: readonly string[], onDeleted?: () => void)
           onClose={() => setDeleting(null)}
         />
       )}
-      {stopping && <StopAndArchive data={stopping.data} hosted={isActiveHost(hosts.get(stopping.data.id))} stop={() => stop(stopping.data)} archive={() => archiveNow(stopping.data, stopping.then)} onClose={() => setStopping(null)} />}
+      {stopping && <StopAndArchive data={stopping.data} hosted={isActiveHost(hosts.get(stopping.data.id))} stop={() => stop(stopping.data, true)} archive={() => archiveNow(stopping.data, stopping.then)} onClose={() => setStopping(null)} />}
       {renaming && <RenameSessionDialog sessionId={renaming.id} title={renaming.title} onClose={() => setRenaming(null)} />}
       {projectIcons.overlays}
     </>

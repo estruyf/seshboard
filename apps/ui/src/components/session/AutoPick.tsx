@@ -99,7 +99,8 @@ export function AutoPickPopover({ sessionId, pick, items, cwd }: { sessionId: st
         {
           image: (imageId) => client.call('transcript.image', { sessionId, imageId }),
           createSession: (params) => client.call('session.create', params),
-          interrupt: () => void client.call('session.interrupt', { sessionId }).catch(() => {}),
+          // The original is archived: nothing of it may go on in the background.
+          interrupt: () => void client.call('session.interrupt', { sessionId, stopTasks: true }).catch(() => {}),
           open: (next) => {
             close();
             useSessions.getState().select(next);

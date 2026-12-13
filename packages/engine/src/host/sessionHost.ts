@@ -238,6 +238,10 @@ export function buildOptions(config: HostConfig, log: HostEvents['log']): Option
     // Where auto mode can't check an action (behind a gateway that drops its check), the call comes to canUseTool as a
     // card instead of being refused: a person answers every session's cards, and a pipeline's autoAnswer stands in.
     askWhenAutoModeCannotCheck: true,
+    // Stop aborts the turn and spares what runs in the background (agents, workflows, shell commands): the background
+    // list has a Stop for each task, and the places that must end everything stop the tasks too (`interrupt('stop')`).
+    // Without this Claude Code kills them all with every Stop.
+    perTaskStopAffordance: true,
     stderr: (data) => log('debug', `[claude] ${data.trimEnd()}`),
   };
   if (config.model) options.model = config.model;
@@ -723,8 +727,11 @@ export class SessionHost {
   /**
    * Stops Claude's turn. `hold`: stopping Claude is not a reason to fire off what is queued, so it waits for you.
    * `continue`: Up next moves on once the turn has ended (Stop on a phone, where Send next is out of reach).
+   * `background`: a plain stop spares the background tasks (`perTaskStopAffordance`); `stop` ends them too, first, so a
+   * task that ends cannot start a turn of Claude's own before the interrupt reaches it.
    */
-  async interrupt(upNext: 'hold' | 'continue' = 'hold'): Promise<void> {
+  async interrupt(upNext: 'hold' | 'continue' = 'hold', background: 'spare' | 'stop' = 'spare'): Promise<void> {
+    if (background === 'stop') await this.stopBackground();
     if (this.busy) {
       this.stopRequested = true;
       if (upNext === 'hold') this.holdQueue('stopped');
@@ -739,6 +746,11 @@ export class SessionHost {
   /** Stops one background task; the next `background_tasks_changed` drops it from the list. */
   async stopTask(taskId: string): Promise<void> {
     await (await this.query)?.stopTask(taskId);
+  }
+
+  /** Stops every background task. One that ended meanwhile doesn't fail the rest. */
+  async stopBackground(): Promise<void> {
+    await Promise.allSettled(this.info.backgroundTasks.map((task) => this.stopTask(task.taskId)));
   }
 
   async setPermissionMode(mode: PermissionMode): Promise<void> {
@@ -1007,6 +1019,13 @@ export class SessionHost {
         const stopped = this.stopRequested;
         this.stopRequested = false;
         this.events.turnEnded?.(this.sessionId, { ...outcome, stopped, superseded: this.nowPhase !== null });
+        // A stopped turn with background tasks still running: Claude Code says `idle` only when they end (live-checked),
+        // and until then the session would show as working with a Stop that does nothing more. It is idle: the turn is
+        // over. When a task ends Claude starts a turn of its own, and that says `running` again.
+        if (stopped && this.info.state === 'running' && this.info.backgroundTasks.length > 0) {
+          this.update({ state: 'idle' });
+          this.becameIdle();
+        }
         return;
       }
       case 'prompt_suggestion':
@@ -1030,6 +1049,14 @@ export class SessionHost {
         this.logIgnored(message.type);
         return;
     }
+  }
+
+  /** What follows the session going idle: the stream ends, owed plugin reloads run, and Up next moves on. */
+  private becameIdle(): void {
+    this.clearApiRetry();
+    this.pushStream('clear', '');
+    if (this.pluginsReloadOwed) void this.reloadPlugins();
+    this.drain();
   }
 
   /** Message kinds already named in the log this session. */
@@ -1185,12 +1212,7 @@ export class SessionHost {
       if (!state || this.closing) return;
       this.update({ state, ...(state === 'idle' && this.info.compacting ? { compacting: false } : {}) });
       if (state === 'running' && this.nowPhase === 'sent') this.nowStarted();
-      if (state === 'idle') {
-        this.clearApiRetry();
-        this.pushStream('clear', '');
-        if (this.pluginsReloadOwed) void this.reloadPlugins();
-        this.drain();
-      }
+      if (state === 'idle') this.becameIdle();
       return;
     }
     this.logIgnored(message.type, message.subtype);

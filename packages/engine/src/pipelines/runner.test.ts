@@ -94,6 +94,9 @@ function world(options: { hold?: () => StepHold | null; actions?: StepActionResu
   const asking = new Set<string>();
   const titles = new Map<string, string>();
   const interrupted: string[] = [];
+  /** Sessions whose background tasks were stopped, and the order of these and interrupts. */
+  const backgroundStopped: string[] = [];
+  const stopOrder: string[] = [];
   const pushed: Array<{ message: string; title: string; body: string }> = [];
   /** What the session index was told: archived and hidden sessions, deleted runs. */
   const archived = new Set<string>();
@@ -127,7 +130,12 @@ function world(options: { hold?: () => StepHold | null; actions?: StepActionResu
     },
     interrupt: async (sessionId) => {
       interrupted.push(sessionId);
+      stopOrder.push(`interrupt ${sessionId}`);
       busy.delete(sessionId);
+    },
+    stopBackground: async (sessionId) => {
+      backgroundStopped.push(sessionId);
+      stopOrder.push(`tasks ${sessionId}`);
     },
     title: (sessionId, title) => titles.set(sessionId, title),
     reparented: () => {},
@@ -165,6 +173,8 @@ function world(options: { hold?: () => StepHold | null; actions?: StepActionResu
     notices,
     titles,
     interrupted,
+    backgroundStopped,
+    stopOrder,
     pushed,
     replies,
     busy,
@@ -791,6 +801,23 @@ describe('PipelineRunner', () => {
     expect(execute.sent).toEqual([RESUME_STEP_PROMPT]);
     await next.turnEnded(execute.id, 'clean', card());
     expect(next.state(run.id)!.run.step).toBe(1);
+  });
+
+  it('stops the background tasks of the step’s session when the run is stopped, or the step is run again or skipped', async () => {
+    const w = world();
+    const { run } = await w.runner.start({ pipelineId: planExecute, parentSessionId: 'parent' });
+    const plan = w.last();
+    // Plan has ended its turn, but an agent it started still runs: Run this step again ends it too, before the turn.
+    await w.runner.retryStep(run.id);
+    expect(w.backgroundStopped).toEqual([plan.id]);
+    const round2 = w.last();
+    w.busy.set(round2.id, 'working');
+    await w.runner.skipStep(run.id);
+    expect(w.backgroundStopped).toEqual([plan.id, round2.id]);
+    expect(w.stopOrder.slice(-2)).toEqual([`tasks ${round2.id}`, `interrupt ${round2.id}`]);
+    const next = w.last();
+    await w.runner.stop(run.id);
+    expect(w.backgroundStopped.at(-1)).toBe(next.id);
   });
 
   it('stops when a step’s session is closed in the middle of a turn', async () => {
