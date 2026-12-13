@@ -4657,6 +4657,16 @@ async function runAntigravityStep(win: BrowserWindow): Promise<string> {
     pressKey(win, 'Escape');
     if (!menuOk) return "the Antigravity session's ⋯ menu doesn't have Tools and Open in Antigravity CLI without Rename";
     if (!(await waitInPage(win, `!!${view}.querySelector('[data-toggle-ask]')`, 5_000))) return 'the Antigravity session has no Ask';
+    // Its quota (`agy usage`, the demo's weekly limit a third used) as a plan window, in the tray and in Usage's Limits.
+    const band = `(${view}.querySelector('[data-usage-band]')?.getAttribute('aria-label') ?? '')`;
+    if (!(await waitInPage(win, `${band}.includes('Weekly limit: 34% used')`, 10_000))) return `the Antigravity session's tray doesn't show its weekly limit (${JSON.stringify(await js(band))})`;
+    await js(`${view}.querySelector('[data-usage-band]').click()`);
+    await waitInPage(win, "!!document.querySelector('[data-usage-view] [data-usage-tab]')", 5_000);
+    await js("document.querySelector('[data-usage-tab=\"limits\"]')?.click()");
+    const usageOk = await waitInPage(win, "document.querySelectorAll('[data-usage-view] [data-usage-plan-windows] > *').length === 1", 10_000);
+    await js("document.querySelector('[data-usage-close]')?.click()");
+    await waitInPage(win, "!document.querySelector('[data-usage-view]')", 3_000);
+    if (!usageOk) return "Usage for the Antigravity profile doesn't show its one weekly window";
 
     // 3. New session on the Antigravity profile: its mark, models, thinking levels and modes; Start refused by the demo.
     await js("document.querySelector('[data-new-session]')?.click()");
@@ -4714,7 +4724,7 @@ async function runAntigravityStep(win: BrowserWindow): Promise<string> {
     const said = refused ? '' : String(await js("[...document.querySelectorAll('[role=alert], [role=status], [data-toast]')].map((e) => e.textContent).join(' | ')"));
     await setFieldValue(win, `${nsv} [data-composer]`, '');
     if (!refused) return `Start with the demo's Antigravity didn't say it has no Antigravity CLI to run sessions (${said || 'nothing said'})`;
-    return `ok: offered, added without a sign in, Antigravity is ready on Google AI Pro; its session has the mark, its steps, a message box, Ask, Tools and Open in Antigravity CLI; New session on it with its models (${models.filter(Boolean).join(', ')}), thinking levels and modes, and Start said the demo has no Antigravity CLI`;
+    return `ok: offered, added without a sign in, Antigravity is ready on Google AI Pro; its session has the mark, its steps, a message box, Ask, Tools, Open in Antigravity CLI and its weekly limit; New session on it with its models (${models.filter(Boolean).join(', ')}), thinking levels and modes, and Start said the demo has no Antigravity CLI`;
   } finally {
     if (profileId) {
       await openPage('profiles');

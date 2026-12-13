@@ -11,6 +11,7 @@ import { agyMcpCall, agyPromptId, agyReplayInfo, agyToolCard } from './agyEvents
 import { agyAbilities } from './agyInit.ts';
 import { AgyLive } from './agyLive.ts';
 import { AGY_MODES, agyModeId, agyModels, agyThoughtLevel, currentValue } from './agyModes.ts';
+import { AgyUsage } from './agyUsage.ts';
 import { AGY_MCP_REFUSED, agyCapabilities, agyCommands, isOwnServerTool } from './agyTools.ts';
 
 export interface AgyDriverOptions {
@@ -26,6 +27,8 @@ export interface AgyDriverOptions {
   transcript?(sessionId: string): Promise<RawSessionMessage[]>;
   /** Moves a throwaway session of Seshboard's own (Ask's) to the Trash once it answered. */
   discard?(sessionId: string): Promise<void>;
+  /** `agy usage --json`, parsed: the account's quota (`planUsage`). Without it the profile has none. */
+  readUsage?(): Promise<unknown>;
   /** Antigravity named a session while it runs here. */
   onTitle?(sessionId: string, title: string): void;
   log?: (level: LogLevel, message: string) => void;
@@ -199,6 +202,8 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
     })().finally(() => (probing = null)));
   };
 
+  const quota = options.readUsage ? new AgyUsage({ read: options.readUsage, now }) : null;
+
   /** A session's start or load, in Seshboard's words when Antigravity needs a login. */
   const startError = (error: unknown): Error => (signedOut(error) ? new Error(AGY_SIGN_IN) : error instanceof Error ? error : new Error(String(error)));
 
@@ -317,6 +322,8 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
     },
     capabilities: async () => agyCapabilities(geminiDir, commandList, false),
     sessions: () => new Set(running.keys()),
+    // The account's quota (`agy usage --json`) as plan windows, as Codex's rate limits are.
+    ...(quota ? { planUsage: (refresh: boolean) => quota.get(refresh) } : {}),
 
     // Ask's tokens stay off your usage: the fork is Seshboard's own question.
     async ask({ sessionId, cwd, model, prompt, onText, onFork }) {

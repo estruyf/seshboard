@@ -45,8 +45,8 @@ describe('the premium requests ring', () => {
 });
 
 describe("how a profile's usage comes", () => {
-  it("is plan windows for Claude Code and Codex, without Claude Code's history for Codex, and premium requests for Copilot", () => {
-    expect(['claude', 'codex', 'copilot'].map((p) => hasPlanUsage(p as 'claude'))).toEqual([true, true, false]);
-    expect(['claude', 'codex', 'copilot'].map((p) => planWindowsOnly(p as 'claude'))).toEqual([false, true, false]);
+  it("is plan windows for Claude Code, Codex and Antigravity, without Claude Code's history for the others, and premium requests for Copilot", () => {
+    expect(['claude', 'codex', 'antigravity', 'copilot'].map((p) => hasPlanUsage(p as 'claude'))).toEqual([true, true, true, false]);
+    expect(['claude', 'codex', 'antigravity', 'copilot'].map((p) => planWindowsOnly(p as 'claude'))).toEqual([false, true, true, false]);
   });
 });

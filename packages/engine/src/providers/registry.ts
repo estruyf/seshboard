@@ -37,7 +37,7 @@ export interface ProviderOptions {
   /** A fake `codex` and `codex app-server` (tests and the demo), and the newest version its update check finds (the demo). */
   codex?: { binary?: () => Promise<CodexBinary | null>; createAppServer?: (options: AppServerOptions) => AppServer; latestVersion?: CodexLatestVersion };
   /** A fake `agy` and `agy acp` (tests and the demo), and the newest version its update check finds (the demo). */
-  antigravity?: { binary?: () => Promise<AgyBinary | null>; createConnection?: (options: AcpConnectionOptions) => AcpConnection; latestVersion?: AgyLatestVersion };
+  antigravity?: { binary?: () => Promise<AgyBinary | null>; createConnection?: (options: AcpConnectionOptions) => AcpConnection; readUsage?: () => Promise<unknown>; latestVersion?: AgyLatestVersion };
   /** A fake `vibe` and `vibe-app-server` (tests and the demo), and the newest version its update check finds (the demo). */
   vibe?: { binary?: () => Promise<VibeBinary | null>; createAppServer?: (options: VibeAppServerOptions) => VibeAppServer; latestVersion?: VibeLatestVersion };
   /** Moves a provider's own throwaway files to the Trash (Antigravity's Ask session), checked by main with its folder. */
