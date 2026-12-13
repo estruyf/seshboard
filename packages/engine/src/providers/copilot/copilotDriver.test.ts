@@ -527,10 +527,12 @@ describe('copilotDriver', () => {
     expect(log.suggestions).toHaveLength(3);
   });
 
-  it('does not ask Copilot for a suggested reply in a read-only session', async () => {
-    const sdk = fakeSdk();
-    await copilotDriver({ binary, env, createClient: sdk.createClient }).start({ cwd: '/work/demo', model: null, permissionMode: 'default', readOnly: true }, recorder().events);
-    expect(sdk.calls.some((c) => c.startsWith('options:'))).toBe(false);
+  it('does not ask Copilot for a suggested reply in a read-only session, or one nobody reads (a pipeline step, a trigger, a schedule)', async () => {
+    for (const config of [{ readOnly: true }, { unattended: true }]) {
+      const sdk = fakeSdk();
+      await copilotDriver({ binary, env, createClient: sdk.createClient }).start({ cwd: '/work/demo', model: null, permissionMode: 'default', ...config }, recorder().events);
+      expect(sdk.calls.some((c) => c.startsWith('options:'))).toBe(false);
+    }
   });
 
   it('offers Fusion tiers after Auto, starts and switches to them with the tier, and reports them back', async () => {

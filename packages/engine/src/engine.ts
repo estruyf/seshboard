@@ -2640,7 +2640,7 @@ export function createEngine(options: EngineOptions): Engine {
    * Starts a session with another provider in `cwd` (a worktree `createSession` made, or the folder as it checked it
    * out): only the message, the model (with its effort), the mode and the worktree's setup apply.
    */
-  const createProviderSession = async (params: Pick<CreateSessionParams, 'cwd' | 'prompt' | 'attachments' | 'model' | 'effort' | 'permissionMode'> & { profileId: string; readOnly?: boolean; orchestrator?: boolean; appendSystem?: string | null; beforeFirstMessage?: (sessionId: string) => Promise<void> }) => {
+  const createProviderSession = async (params: Pick<CreateSessionParams, 'cwd' | 'prompt' | 'attachments' | 'model' | 'effort' | 'permissionMode'> & { profileId: string; readOnly?: boolean; unattended?: boolean; orchestrator?: boolean; appendSystem?: string | null; beforeFirstMessage?: (sessionId: string) => Promise<void> }) => {
     // A model or mode from Claude Code's defaults (a project's, a schedule's) is left out when the provider has no such one.
     const driver = providerProfiles.adapter(params.profileId)?.driver;
     const models = params.model && driver ? await driver.models().catch(() => []) : [];
@@ -2648,7 +2648,7 @@ export function createEngine(options: EngineOptions): Engine {
     const model = picked?.value ?? null;
     // An effort only for a model that takes it, and at a level it has.
     const effort = picked?.supportsEffort && params.effort && (picked.efforts ?? [params.effort]).includes(params.effort) ? params.effort : null;
-    const sessionId = await providerHosts.create({ profileId: params.profileId, cwd: params.cwd, prompt: params.prompt, attachments: params.attachments, model, effort, permissionMode: params.permissionMode, ...(params.readOnly ? { readOnly: true } : {}), ...(params.orchestrator ? { orchestrator: true } : {}), ...(params.appendSystem ? { appendSystem: params.appendSystem } : {}), ...(params.beforeFirstMessage ? { beforeFirstMessage: params.beforeFirstMessage } : {}) });
+    const sessionId = await providerHosts.create({ profileId: params.profileId, cwd: params.cwd, prompt: params.prompt, attachments: params.attachments, model, effort, permissionMode: params.permissionMode, ...(params.readOnly ? { readOnly: true } : {}), ...(params.unattended ? { unattended: true } : {}), ...(params.orchestrator ? { orchestrator: true } : {}), ...(params.appendSystem ? { appendSystem: params.appendSystem } : {}), ...(params.beforeFirstMessage ? { beforeFirstMessage: params.beforeFirstMessage } : {}) });
     void sessions.refresh();
     return { sessionId };
   };
@@ -3439,7 +3439,7 @@ export function createEngine(options: EngineOptions): Engine {
       effort: draft.effort ?? null,
       profileId: draft.profileId && profiles.has(draft.profileId) ? draft.profileId : null,
       ...draftWorkspace(draft),
-    });
+    }, { unattended: true });
     // A schedule or a trigger records its session as started only once its worktree is there (#390). One that can't be
     // made fails the start, so the trigger tries again and the run says why, instead of a session that never ran and
     // that nothing finds after a restart.
@@ -3806,7 +3806,7 @@ export function createEngine(options: EngineOptions): Engine {
     create: async ({ cwd, prompt, attachments, profileId, model, effort, permissionMode, readOnly, provider }) => {
       if (options.stubQueueStarts) return smokeStep({ kind: 'fresh', cwd, text: prompt });
       // A step another provider runs starts with the run's profile when it is that provider's, else its first, with its own model and mode, in the run's folder.
-      if (provider) return (await createProviderSession({ cwd, prompt, attachments, model, effort, permissionMode, readOnly, profileId: stepProviderProfile(provider, profileId) })).sessionId;
+      if (provider) return (await createProviderSession({ cwd, prompt, attachments, model, effort, permissionMode, readOnly, unattended: true, profileId: stepProviderProfile(provider, profileId) })).sessionId;
       return hosts.create({ cwd, prompt, attachments, model, effort, permissionMode, readOnly, worktree: null, profileId: requireProfile(profileId && profiles.has(profileId) ? profileId : folderProfile(cwd)) });
     },
     fork: async ({ from, prompt, model, effort, permissionMode, readOnly, provider }) => {
@@ -4339,7 +4339,7 @@ export function createEngine(options: EngineOptions): Engine {
   type CreateSessionParams = Parameters<Handlers<Contract>['session.create']>[0];
   /** `smokeStubCreate`: the starts the smoke test asked for, while it is on. */
   let stubCreate = false;
-  const createSession = async (params: CreateSessionParams, extra: { appendSystem?: string | null; title?: string | null } = {}) => {
+  const createSession = async (params: CreateSessionParams, extra: { appendSystem?: string | null; title?: string | null; unattended?: boolean } = {}) => {
     // Another device's new settings, skills and memory: pulled in the background, never waited for (New session pulled already).
     sync.service.pullSoon();
     // An orchestrator belongs to a project: the folder's repository, or the folder itself outside git.
@@ -4467,7 +4467,7 @@ export function createEngine(options: EngineOptions): Engine {
       : worktreeSetupFor;
     // What it reads after its agent's system prompt: an orchestrator its role, a session one started the project's instructions.
     const appendSystem = orchestratorRoot ? orchestrator.systemTextForNew(orchestratorRoot) : (extra.appendSystem ?? null);
-    const own = { ...(orchestratorRoot ? { orchestrator: true } : {}), ...(appendSystem ? { appendSystem } : {}) };
+    const own = { ...(orchestratorRoot ? { orchestrator: true } : {}), ...(appendSystem ? { appendSystem } : {}), ...(extra.unattended ? { unattended: true } : {}) };
     let sessionId: string;
     if (provider !== 'claude') {
       ({ sessionId } = await createProviderSession({ ...create, ...own, cwd, profileId, ...(setup ? { beforeFirstMessage: setup } : {}) }));

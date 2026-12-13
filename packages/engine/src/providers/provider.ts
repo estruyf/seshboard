@@ -148,6 +148,8 @@ export interface DriverSessionConfig {
   permissionMode: PermissionMode;
   /** Only tools that read (a pipeline's read-only step): the driver approves nothing else by itself, whatever the mode. */
   readOnly?: boolean;
+  /** A pipeline step, a trigger or a schedule started it: nobody reads it while it runs, so it asks the agent for nothing a reader would use (Copilot's suggested reply). */
+  unattended?: boolean;
   /** MCP servers of Seshboard's the session gets besides its own, by name (Visuals in replies: `visualize`). */
   mcpServers?: Record<string, McpStdioServer>;
   /** Text for after the provider's own system prompt (Skim's marks), for a driver that takes it. */

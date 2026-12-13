@@ -697,7 +697,7 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
       running.set(session.sessionId, session);
       const live = new CopilotLive(events);
       // Copilot's guess at your next message, as Claude Code's prompt suggestions are on for every session that can reply. A Copilot without it says so here: no suggestion.
-      if (events.suggestion && !config.readOnly) void session.rpc.options?.update({ execution: { nextActionPrediction: { enabled: true } } }).catch(() => {});
+      if (events.suggestion && !config.readOnly && !config.unattended) void session.rpc.options?.update({ execution: { nextActionPrediction: { enabled: true } } }).catch(() => {});
       /** Reads the session's tasks again: the background ones show in the pill and the panel. */
       const refreshTasks = () => {
         if (!events.tasks) return;
