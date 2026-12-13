@@ -164,6 +164,8 @@ export interface DriverSession {
    * way at its next step instead of after it.
    */
   send(text: string, attachments: readonly ImageAttachment[], steer?: boolean): Promise<string>;
+  /** False while the turn under way takes no message (Vibe's compaction): a steer waits in Up next instead. Missing: it can. */
+  canSteer?(): boolean;
   /** Switches to another of the driver's `modes`. */
   setMode(mode: PermissionMode): Promise<void>;
   /**

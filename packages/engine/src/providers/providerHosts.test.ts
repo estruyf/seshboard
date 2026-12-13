@@ -12,8 +12,10 @@ function setup(stored: StoredUpNext[] = [], extra: Partial<ProviderHostsDeps> = 
   const calls: string[] = [];
   const decisions: Array<[string, PermissionDecision]> = [];
   let events: DriverEvents | undefined;
+  let steerable = true;
   const session: DriverSession = {
     sessionId: ID,
+    canSteer: () => steerable,
     send: async (text, _a, steer) => (calls.push(`${steer ? 'steer' : 'send'}:${text}`), 'm'),
     interrupt: async () => {
       calls.push('interrupt');
@@ -69,7 +71,7 @@ function setup(stored: StoredUpNext[] = [], extra: Partial<ProviderHostsDeps> = 
   });
   const last = () => infos.at(-1)!;
   const turn = { start: () => events!.state('running'), end: () => events!.state('idle') };
-  return { hosts, driver, session, calls, decisions, saved, settings, last, turn, turns, events: () => events!, elsewhere: (on: boolean) => (busyElsewhere = on) };
+  return { hosts, driver, session, calls, decisions, saved, settings, last, turn, turns, events: () => events!, canSteer: (on: boolean) => (steerable = on), elsewhere: (on: boolean) => (busyElsewhere = on) };
 }
 
 const send = (hosts: ProviderHosts, text: string, mode?: 'queue' | 'steer' | 'now') => hosts.send({ sessionId: ID, text, attachments: [], ...(mode ? { mode } : {}) });
@@ -477,6 +479,21 @@ describe('ProviderHosts session actions', () => {
 });
 
 describe('ProviderHosts Up next', () => {
+  it('puts a steer in Up next while the turn takes no message (a compaction)', async () => {
+    const { hosts, calls, last, turn, canSteer } = setup();
+    await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null, permissionMode: 'plan' });
+    turn.start();
+    canSteer(false);
+    expect((await send(hosts, 'wait for it', 'steer')).queued).toBe(true);
+    expect(calls).not.toContain('steer:wait for it');
+    expect(last().state).toBe('running');
+    expect(last().queue.map((q) => q.text)).toEqual(['wait for it']);
+    canSteer(true);
+    turn.end();
+    await Promise.resolve();
+    expect(calls.at(-1)).toBe('send:wait for it');
+  });
+
   it('queues while a turn runs, sends the next when it ends, and steers or stops it on request', async () => {
     const { hosts, calls, saved, last, turn, turns } = setup();
     await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null, permissionMode: 'plan' });

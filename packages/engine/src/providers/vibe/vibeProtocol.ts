@@ -43,6 +43,8 @@ export interface VibeSessionItem {
   rootSessionId: string | null;
   /** Set once Vibe archived it: left out of the list. */
   archivedAt: number | null;
+  /** The policy the session runs (a start's or resume's state; left out by older Vibe versions). */
+  approvalPolicy?: { name?: string } | null;
   /** What the session has spent so far (`token_usage`): its prompt and completion tokens, cached ones named. */
   tokenUsage: TokenUsage | null;
   /** What the session's context window holds (`context_usage`): what a later `session/context/read` answers too. */

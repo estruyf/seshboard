@@ -324,7 +324,7 @@ describe('vibeProvider sessions open elsewhere', () => {
   it('lists only what a process holds, even from a server that ignores the ids it was asked for', async () => {
     const { provider, home } = elsewhere([{ sessionId: A, leaseHolder: { processId: 700 } }], { [A]: 'running' }, ['stray']);
     try {
-      expect((await provider.live!([A])).map((l) => l.sessionId)).toEqual([A]);
+      expect((await provider.live!([A, 'stray'])).map((l) => l.sessionId)).toEqual([A]);
     } finally {
       await provider.dispose?.();
       rmSync(home, { recursive: true, force: true });

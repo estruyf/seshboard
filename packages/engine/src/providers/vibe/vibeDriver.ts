@@ -488,12 +488,17 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
         const { state } = await begin(agentConfig.approvalPolicy).catch((failed: Error) => {
           if (agentConfig.approvalPolicy !== 'smart-approve' || !/approval policy|smart/i.test(failed.message)) throw failed;
           log('warn', `Vibe's Smart Approve isn't on for this account (${failed.message}), so the session asks before edits`);
+          // Said here, not read back: a Vibe that leaves the policy out of its state would keep the menu on Auto.
+          if (!config.readOnly && mode !== 'default') {
+            mode = 'default';
+            events.mode?.('default');
+          }
           return begin(vibePolicy('default'));
         });
         const session = obj(state.session);
         sessionId = str(session.id) ?? resume ?? '';
         sessionModel = str(session.model) ?? model;
-        // The mode shown is the policy Vibe runs: a refused Smart Approve, or a config that sets its own, must not show as Auto.
+        // A config that sets its own policy must not show as Auto: the state says which one runs, where Vibe sends it.
         const running = config.readOnly ? null : vibeModeOf(str(obj(session.approvalPolicy).name));
         if (running && running !== mode) {
           mode = running;
@@ -650,6 +655,7 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
           const [mcp, skills] = await Promise.all([loaded ? conn.request('mcp/read', { sessionId }).then((read) => read.mcp.sources, () => []) : [], skillsOf()]);
           return vibeCapabilities({ live: loaded, mcp, skills, own: Object.keys(config.mcpServers ?? {}), ...(options.home ? { home: options.home } : {}) });
         },
+        canSteer: () => !compacting,
         async send(text: string, attachments: readonly ImageAttachment[], steer?: boolean) {
           if (closed) throw new Error('This Vibe session was closed');
           if (compacting) throw new Error(COMPACTING);
@@ -665,7 +671,8 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
               await conn.request('session/compact', { sessionId, ...(instructions ? { extraInstructions: instructions } : {}) }, { timeoutMs: COMPACT_TIMEOUT_MS });
             } finally {
               compacting = false;
-              events.state('idle');
+              // Not after a close or a crash: Up next would be sent into nothing, and the crash's error hidden.
+              if (!closed && !crashed) events.state('idle');
             }
             return `vibe-compact-${randomUUID()}`;
           }

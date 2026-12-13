@@ -22,6 +22,7 @@ function recorder() {
   const permissions: Array<Omit<PermissionRequest, 'sessionId'>> = [];
   const done: string[] = [];
   const models: string[] = [];
+  const modes: string[] = [];
   const usages: Array<{ contextTokens?: number; contextMax?: number }> = [];
   const events: DriverEvents = {
     stream: () => {},
@@ -31,8 +32,9 @@ function recorder() {
     permissionDone: (requestId) => void done.push(requestId),
     usage: (usage) => void usages.push(usage),
     model: (model) => void models.push(model),
+    mode: (mode) => void modes.push(mode),
   };
-  return { events, states, permissions, done, models, usages };
+  return { events, states, permissions, done, models, modes, usages };
 }
 
 /** A driver over a fake app-server, with cards and notifications that only record what they get. */
@@ -150,7 +152,10 @@ describe('vibeDriver', () => {
       if ((params.agentConfig as { approvalPolicy?: string }).approvalPolicy === 'smart-approve') throw new Error("Approval policy 'smart-approve' is unavailable.");
       return state(S) as never;
     });
-    const second = await driver.start({ cwd: CWD, model: null, permissionMode: 'auto' }, recorder().events);
+    const seen = recorder();
+    const second = await driver.start({ cwd: CWD, model: null, permissionMode: 'auto' }, seen.events);
+    // The state names no policy here: the menu still moves to Ask.
+    expect(seen.modes).toEqual(['default']);
     expect(calls('session/start').slice(-2).map((c) => (c.agentConfig as { approvalPolicy?: string }).approvalPolicy)).toEqual(['smart-approve', 'ask']);
     await second.close();
   });
@@ -427,11 +432,28 @@ describe('vibeDriver', () => {
       expect(server.calls.at(-1)?.options).toEqual({ timeoutMs: 300_000 });
       await expect(session.send('hello', [])).rejects.toThrow(/compacting/);
       await expect(session.send('/compact', [])).rejects.toThrow(/compacting/);
+      // A steer waits in Up next (ProviderHosts) instead of failing.
+      expect(session.canSteer?.()).toBe(false);
       release();
       await compact;
       expect(states).toEqual(['running', 'idle']);
+      expect(session.canSteer?.()).toBe(true);
       await session.send('hello', []);
       await session.close();
+    });
+
+    it('does not report idle when /compact ends because the session was closed', async () => {
+      const { server, driver } = setup();
+      let release: () => void = () => {};
+      server.setHandler('session/compact', () => new Promise((resolve) => (release = () => resolve({} as never))));
+      const { events, states } = recorder();
+      const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, events);
+      const compact = session.send('/compact', []);
+      await vi.waitFor(() => expect(server.calls.at(-1)?.method).toBe('session/compact'));
+      await session.close();
+      release();
+      await compact.catch(() => {});
+      expect(states).toEqual(['running']);
     });
 
     it('runs /compact as session/compact with the instructions, showing running then idle, and not in a turn', async () => {

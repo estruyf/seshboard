@@ -231,7 +231,7 @@ export class ProviderHosts {
     if (running && !running.inTurn && !running.adapter.driver?.keepsSystemText && this.deps.systemOutdated?.(params.sessionId, running.appendSystem)) await this.close(params.sessionId);
     const [host] = await Promise.all([this.hostFor(params.sessionId), this.warm(params.text)]);
     const mode = params.mode ?? 'queue';
-    if (host.inTurn && mode !== 'steer') {
+    if (host.inTurn && (mode !== 'steer' || host.session?.canSteer?.() === false)) {
       this.undelivered.delete(params.sessionId);
       const message: StoredUpNext = { id: randomUUID(), text: params.text, attachments: params.attachments, createdAt: Date.now() };
       if (mode === 'now') {
