@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { claudeProfileFor, inferredRunProvider, limitProfileFor, triggerRunTarget } from './runTarget.ts';
+import { claudeProfileFor, limitProfileFor, triggerRunTarget } from './runTarget.ts';
 
 const profiles = {
   forProject: (root: string) => (root === '/copilot-project' ? 'work-copilot' : 'default'),
@@ -27,20 +27,6 @@ describe('claudeProfileFor', () => {
     expect(claudeProfileFor('work-copilot', 'work', isClaude, 'default')).toBe('work');
     expect(claudeProfileFor('work-copilot', 'work-copilot', isClaude, 'default')).toBe('default');
     expect(claudeProfileFor(null, 'work-copilot', isClaude, 'default')).toBe('default');
-  });
-});
-
-describe('inferredRunProvider', () => {
-  it('keeps an inferred run on Claude Code, whatever the parent runs, while Claude Code is signed in', () => {
-    expect(inferredRunProvider(null, 'copilot', true)).toBeNull();
-    expect(inferredRunProvider(null, null, true)).toBeNull();
-  });
-
-  it("uses the parent session's provider when no Claude Code login exists, and never overrides a pick", () => {
-    expect(inferredRunProvider(null, 'copilot', false)).toBe('copilot');
-    expect(inferredRunProvider(null, 'claude', false)).toBeNull();
-    expect(inferredRunProvider(null, null, false)).toBeNull();
-    expect(inferredRunProvider('codex', 'copilot', true)).toBe('codex');
   });
 });
 

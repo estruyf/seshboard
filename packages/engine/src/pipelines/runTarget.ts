@@ -25,17 +25,6 @@ export function claudeProfileFor(runProfileId: string | null, projectProfileId: 
 }
 
 /**
- * The provider an inferred run (no `runOn`: an agent's `run_pipeline`, the phone, another computer) moves its steps to.
- * Normally none: the run stays on Claude Code, wherever its parent session runs. When there is no Claude Code login on
- * this machine it would fail, so it uses the parent session's provider instead. `claudeSignedIn` reads the account
- * Claude Code keeps in its config (`readAccount`), never a credential.
- */
-export function inferredRunProvider(runOn: OptionalProvider | null, parentProvider: SessionProvider | null, claudeSignedIn: boolean): OptionalProvider | null {
-  if (runOn) return runOn;
-  return !claudeSignedIn && parentProvider && parentProvider !== 'claude' ? parentProvider : null;
-}
-
-/**
  * The profile whose usage limit holds a run's next step: the Claude Code profile for a Claude Code step, none for a step
  * on another provider (only Claude Code's host records a limit, so a provider's step would wait on Claude's reset).
  */

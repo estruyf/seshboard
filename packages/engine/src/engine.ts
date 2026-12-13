@@ -295,7 +295,7 @@ import { SignIns } from './signIn/signIns.ts';
 import { PipelineStore } from './pipelines/pipelineStore.ts';
 import { isRunId, RunStore } from './pipelines/runStore.ts';
 import { PipelineRunner, type StepHold } from './pipelines/runner.ts';
-import { claudeProfileFor, inferredRunProvider, limitProfileFor, triggerRunTarget } from './pipelines/runTarget.ts';
+import { claudeProfileFor, limitProfileFor, triggerRunTarget } from './pipelines/runTarget.ts';
 import { findNamed, runActionsFirst, runCommand } from './pipelines/actionsFirst.ts';
 import { checkoutStamp, commitAndOpen, nothingToPush, previewPush } from './pipelines/push.ts';
 import pkg from '../package.json' with { type: 'json' };
@@ -6722,10 +6722,8 @@ export function createEngine(options: EngineOptions): Engine {
       if (parentSessionId && isRunId(parentSessionId)) throw new RpcError('INVALID', 'Run a pipeline from a session.');
       if (!parentSessionId && project && !statSafe(project)?.isDirectory()) throw new RpcError('NOT_FOUND', `Folder not found: ${project}`);
       try {
-        // Without a pick the run stays on Claude Code, unless no Claude Code login exists here: then the parent session's provider runs it.
-        const parent = parentSessionId ? sessions.get(parentSessionId) : null;
-        const provider = inferredRunProvider(runOn, parent ? profiles.providerOf(parent.profileId) : null, profiles.accounts().some((p) => p.account));
-        const state = await runner!.start({ pipelineId, parentSessionId, task, attachments, ...(project ? { projectRoot: resolver.resolve(project).root ?? project } : {}), profileId, provider, choices });
+        // Without a pick the run stays on Claude Code, whatever its parent session runs (no login: Claude Code's own error).
+        const state = await runner!.start({ pipelineId, parentSessionId, task, attachments, ...(project ? { projectRoot: resolver.resolve(project).root ?? project } : {}), profileId, provider: runOn, choices });
         return { state };
       } catch (error) {
         throw new RpcError('PIPELINE_FAILED', (error as Error).message);
