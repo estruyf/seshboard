@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createAppStateStore } from '../db/appState.ts';
 import { openCacheDatabase, type CacheDatabase } from '../db/database.ts';
-import { CODEX_DOC_MAX_BYTES, CODEX_MARKERS, codexDocMaxBytes, COPILOT_MEMORY_FILE, fullPathIndex, memoryInstructions, SharedMemory } from './sharedMemory.ts';
+import { ANTIGRAVITY_RULE_MAX_BYTES, CODEX_DOC_MAX_BYTES, CODEX_MARKERS, codexDocMaxBytes, COPILOT_MEMORY_FILE, fullPathIndex, memoryInstructions, SharedMemory } from './sharedMemory.ts';
 
 const dirs: string[] = [];
 const caches: CacheDatabase[] = [];
@@ -39,6 +39,7 @@ function setup() {
     home,
     homes: (tool) => [{ profileId: tool, name: tool, home: tool === 'codex' ? codex : tool === 'antigravity' ? gemini : copilot }],
     trashCopilotFile: async (path) => void (trashed.push(path), rmSync(path)),
+    trashRulesFile: async (path) => void (trashed.push(path), rmSync(path)),
   });
   return { home, personal, codex, copilot, gemini, shared, trashed };
 }
@@ -121,6 +122,50 @@ describe('shared memory', () => {
     expect(limit.by).toBe('Codex');
     expect(limit.lines).toBeNull();
     expect(limit.bytes).toBeLessThan(4096);
+  });
+
+  it("takes agy's cap as 24,000 bytes, not 24 KiB", () => {
+    expect(ANTIGRAVITY_RULE_MAX_BYTES).toBe(24_000);
+  });
+
+  it('gives AGENTS.md and GEMINI.md back byte for byte when turned off: no final newline, blank lines at the end, CRLF', async () => {
+    const t = setup();
+    for (const [tool, dir, file] of [['codex', t.codex, 'AGENTS.md'], ['antigravity', t.gemini, 'GEMINI.md']] as const) {
+      for (const original of ['no final newline', 'one newline\n', 'blank lines at the end\n\n\n', 'crlf\r\nlines\r\n', '\n', 'a\n  \n']) {
+        writeFileSync(join(dir, file), original);
+        await t.shared.set(tool, true);
+        expect(readFileSync(join(dir, file), 'utf8')).toContain('<!-- seshboard:memory start -->');
+        await t.shared.set(tool, false);
+        expect(readFileSync(join(dir, file), 'utf8')).toBe(original);
+      }
+    }
+  });
+
+  it('takes away a rules file it made, and keeps one that was there empty', async () => {
+    const t = setup();
+    rmSync(join(t.codex, 'AGENTS.md'));
+    await t.shared.set('codex', true);
+    expect(existsSync(join(t.codex, 'AGENTS.md'))).toBe(true);
+    await t.shared.set('codex', false);
+    expect(existsSync(join(t.codex, 'AGENTS.md'))).toBe(false);
+    expect(t.trashed).toEqual([join(t.codex, 'AGENTS.md')]);
+    // An empty file that was already there stays, empty.
+    writeFileSync(join(t.codex, 'AGENTS.md'), '');
+    await t.shared.set('codex', true);
+    await t.shared.set('codex', false);
+    expect(readFileSync(join(t.codex, 'AGENTS.md'), 'utf8')).toBe('');
+    // A file Seshboard made that you wrote in since stays, with what you wrote.
+    rmSync(join(t.codex, 'AGENTS.md'));
+    await t.shared.set('codex', true);
+    writeFileSync(join(t.codex, 'AGENTS.md'), `mine\n\n${readFileSync(join(t.codex, 'AGENTS.md'), 'utf8')}`);
+    await t.shared.set('codex', false);
+    expect(readFileSync(join(t.codex, 'AGENTS.md'), 'utf8')).toBe('mine\n');
+  });
+
+  it("says Gemini CLI reads the file too only for the profile whose folder is ~/.gemini", () => {
+    const t = setup();
+    expect(t.shared.files('antigravity')[0]!.alsoReadBy).toBe('Gemini CLI');
+    expect(t.shared.files('codex')[0]!.alsoReadBy).toBeNull();
   });
 
   it("counts Antigravity's 24 KB cut of a rule file, less the rest of its GEMINI.md, where the block goes last", async () => {

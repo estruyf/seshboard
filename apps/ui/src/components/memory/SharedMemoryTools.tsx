@@ -21,8 +21,10 @@ const HOW = {
   claude: 'One import line in each profile’s CLAUDE.md.',
   codex: 'Sessions Seshboard starts get it in their instructions; in a terminal, from a block in each profile’s AGENTS.md.',
   copilot: 'Sessions Seshboard starts get it in their instructions; in a terminal, from Seshboard’s own instructions file in each profile.',
-  antigravity: 'New sessions Seshboard starts get it in their instructions; in a terminal, from a block in each profile’s GEMINI.md, which Gemini CLI reads too (in ~/.gemini).',
+  antigravity: 'New sessions Seshboard starts get it in their instructions; in a terminal, from a block in each profile’s GEMINI.md.',
 } as const;
+/** Gemini CLI reads `~/.gemini/GEMINI.md` too: said only when one of the tool's profiles has that folder. */
+const GEMINI_ALSO = ' Gemini CLI reads the one in ~/.gemini too.';
 
 /**
  * Settings › Memory's "Use your personal memory in …" (docs/device-sync.md, Shared memory for every tool): one switch
@@ -62,7 +64,10 @@ export function SharedMemoryTools({ indexBytes, revision, onClaude }: { indexByt
           <label key={t.tool} className="flex cursor-pointer items-center gap-3" data-memory-shared-tool={t.tool}>
             <span className="min-w-0 flex-1">
               <span className="block text-ui text-text">Use your personal memory in {TOOL_NAME[t.tool]}</span>
-              <span className="block text-meta text-muted">{HOW[t.tool]}</span>
+              <span className="block text-meta text-muted">
+                {HOW[t.tool]}
+                {t.files.some((f) => f.alsoReadBy === 'Gemini CLI') ? GEMINI_ALSO : ''}
+              </span>
             </span>
             <Switch
               checked={t.enabled}

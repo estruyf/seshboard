@@ -300,3 +300,19 @@ export function isTrashableCopilotMemoryFile(path: string, copilotHome: string):
     return false;
   }
 }
+
+/**
+ * An AGENTS.md or GEMINI.md Seshboard made for the personal memory, once its block is out again: that one file in the
+ * tool's own folder, a real file (not a link) with nothing in it.
+ */
+export function isTrashableEmptyRulesFile(path: string, home: string): boolean {
+  if (resolve(path) !== path || resolve(home) !== home || home === sep) return false;
+  if (path !== join(home, 'AGENTS.md') && path !== join(home, 'GEMINI.md')) return false;
+  try {
+    if (realpathSync(dirname(path)) !== realpathSync(home)) return false;
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    return (stat?.isFile() ?? false) && stat!.size === 0;
+  } catch {
+    return false;
+  }
+}

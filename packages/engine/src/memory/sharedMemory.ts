@@ -25,8 +25,8 @@ export const CODEX_MARKERS: BlockMarkers = { start: '<!-- seshboard:memory start
 export const COPILOT_MEMORY_FILE = 'seshboard-memory.instructions.md';
 /** Codex's `project_doc_max_bytes` when its config doesn't set it: it stops adding instruction files past this. */
 export const CODEX_DOC_MAX_BYTES = 32 * 1024;
-/** Antigravity reads at most 24 KB of each rule file (GEMINI.md, AGENTS.md) and cuts the rest. */
-export const ANTIGRAVITY_RULE_MAX_BYTES = 24 * 1024;
+/** Antigravity reads at most 24,000 bytes of each rule file (GEMINI.md, AGENTS.md) and cuts the rest. */
+export const ANTIGRAVITY_RULE_MAX_BYTES = 24_000;
 /** What Claude Code loads of MEMORY.md (`loadOrder.ts`). */
 export const CLAUDE_INDEX_LINES = 200;
 export const CLAUDE_INDEX_BYTES = 25 * 1024;
@@ -93,6 +93,8 @@ export interface SharedMemoryOptions {
   homes(tool: SharedTool): Array<{ profileId: string; name: string; home: string }>;
   /** Takes Seshboard's Copilot file away (to the Trash, through main), when Copilot stops using the personal memory. */
   trashCopilotFile(path: string, copilotHome: string): Promise<void>;
+  /** Takes an empty AGENTS.md or GEMINI.md Seshboard made away (to the Trash, through main), when its block is taken out again. */
+  trashRulesFile(path: string, home: string): Promise<void>;
 }
 
 /** Where each tool's file is, per profile, and whether it holds the personal memory as it is now. */
@@ -102,6 +104,8 @@ export interface SharedFile {
   path: string;
   installed: boolean;
   upToDate: boolean;
+  /** Another tool that reads this file too (Gemini CLI reads `~/.gemini/GEMINI.md`), else null. */
+  alsoReadBy: string | null;
 }
 
 export class SharedMemory {
@@ -136,6 +140,15 @@ export class SharedMemory {
     return block ? join(home, block) : join(home, 'instructions', COPILOT_MEMORY_FILE);
   }
 
+  /** The rules files Seshboard made (there was none): turning the tool off takes them away again. Pass a path to add or drop it. */
+  private created(path?: string, add = true): string[] {
+    const list = (this.o.appState.get('memory.shared.created') as string[] | null) ?? [];
+    if (path === undefined) return list;
+    const next = add ? [...new Set([...list, path])] : list.filter((p) => p !== path);
+    if (next.length !== list.length) this.o.appState.set('memory.shared.created', next);
+    return next;
+  }
+
   /** The file's text with the memory in it as it is now. */
   private next(tool: SharedTool, before: string | null): string {
     return BLOCK_FILE[tool] ? withBlock(before ?? '', this.text(), CODEX_MARKERS) : copilotMemoryFile(this.text());
@@ -146,7 +159,8 @@ export class SharedMemory {
       const path = this.target(tool, home);
       const before = readText(path);
       const installed = BLOCK_FILE[tool] ? before !== null && blockBody(before, CODEX_MARKERS) !== null : before !== null;
-      return { profileId, name, path, installed, upToDate: installed && before === this.next(tool, before) };
+      const alsoReadBy = tool === 'antigravity' && path === join(this.o.home, '.gemini', 'GEMINI.md') ? 'Gemini CLI' : null;
+      return { profileId, name, path, installed, upToDate: installed && before === this.next(tool, before), alsoReadBy };
     });
   }
 
@@ -172,7 +186,12 @@ export class SharedMemory {
       const before = readText(path);
       if (before === null) continue;
       if (BLOCK_FILE[tool]) {
-        if (blockBody(before, CODEX_MARKERS) !== null && writable(path)) writeFileSync(path, withoutBlock(before, CODEX_MARKERS));
+        if (blockBody(before, CODEX_MARKERS) === null || !writable(path)) continue;
+        const rest = withoutBlock(before, CODEX_MARKERS);
+        // A file Seshboard made holds nothing else: it goes again. Any other file is given back as it was.
+        writeFileSync(path, rest);
+        if (rest === '' && this.created().includes(path)) await this.o.trashRulesFile(path, home);
+        this.created(path, false);
       } else await this.o.trashCopilotFile(path, home);
     }
   }
@@ -188,6 +207,7 @@ export class SharedMemory {
           const after = this.next(tool, before);
           if (after === before || !writable(path)) continue;
           mkdirSync(join(path, '..'), { recursive: true });
+          if (before === null && BLOCK_FILE[tool]) this.created(path);
           writeFileSync(path, after);
         } catch {
           // A folder that can't be written: the file is left as it was.
@@ -199,7 +219,7 @@ export class SharedMemory {
   /**
    * The smallest limit on the index among the tools that use it: Claude Code reads 200 lines or 25 KB of MEMORY.md;
    * Codex stops adding instruction files at `project_doc_max_bytes`, which the rest of its AGENTS.md and the
-   * instructions around the index take part of; Antigravity cuts a rule file at 24 KB, the rest of its GEMINI.md and
+   * instructions around the index take part of; Antigravity cuts a rule file at 24,000 bytes, the rest of its GEMINI.md and
    * the instructions around the index counting too.
    */
   limit(claudeOn: boolean): { lines: number | null; bytes: number; by: string } | null {

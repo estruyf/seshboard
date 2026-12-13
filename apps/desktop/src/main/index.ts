@@ -66,7 +66,7 @@ import { notificationPermission, notificationSettingsUrl } from './notificationP
 import { browserHostStatus, browserTargets, installBrowserHost, removeBrowserHost, type HostInstall } from './browserExtensionHost.ts';
 import { Cancelled, commandFolders, folderFromArgv, installShellCommand, pathCheck, readShellCommand, removeShellCommand, SHELL_COMMAND_NAMES, shellCommandDir, shellCommandPlan, type ShellCommandPlan } from './shellCommand.ts';
 import { ThemeStore } from './themes.ts';
-import { isConfigDir, isTrashableAgySession, isTrashableCodexSession, isTrashableCopilotSession, isTrashableInstructionFile, isTrashableMemoryFile, isTrashableSyncPath, isTrashableCopilotMemoryFile, isTrashableVibeSession, isTrashableRepoFile, isTrashableSessionPath, isTrashableThemeFile, isTrashableCanvasPath } from './trashGuard.ts';
+import { isConfigDir, isTrashableAgySession, isTrashableCodexSession, isTrashableCopilotSession, isTrashableInstructionFile, isTrashableMemoryFile, isTrashableSyncPath, isTrashableCopilotMemoryFile, isTrashableEmptyRulesFile, isTrashableVibeSession, isTrashableRepoFile, isTrashableSessionPath, isTrashableThemeFile, isTrashableCanvasPath } from './trashGuard.ts';
 import { Updater } from './updater.ts';
 import { acceptsPreviewRemote, updatesDisabledReason } from './updateState.ts';
 import { guarded } from './guarded.ts';
@@ -786,6 +786,13 @@ async function handleEngineRequest(message: unknown): Promise<unknown> {
       const home = (request as { copilotMemoryFile: string }).copilotMemoryFile;
       const paths = request.paths.filter((p): p is string => typeof p === 'string');
       if (paths.length !== request.paths.length || paths.some((p) => !isTrashableCopilotMemoryFile(p, home))) return { type: 'trash-result', id: request.id, error: `Refusing to move these to the Trash: ${paths.join(', ')}` };
+      for (const path of paths) await shell.trashItem(path);
+      return { type: 'trash-result', id: request.id };
+    }
+    if (typeof (request as { emptyRulesFile?: unknown }).emptyRulesFile === 'string') {
+      const home = (request as { emptyRulesFile: string }).emptyRulesFile;
+      const paths = request.paths.filter((p): p is string => typeof p === 'string');
+      if (paths.length !== request.paths.length || paths.some((p) => !isTrashableEmptyRulesFile(p, home))) return { type: 'trash-result', id: request.id, error: `Refusing to move these to the Trash: ${paths.join(', ')}` };
       for (const path of paths) await shell.trashItem(path);
       return { type: 'trash-result', id: request.id };
     }
@@ -7519,7 +7526,7 @@ async function runSharedMemoryStep(win: BrowserWindow): Promise<string> {
     if (!readFileSync(agents, 'utf8').includes('<!-- seshboard:memory start -->')) return "turning Codex on wrote no block in the demo's AGENTS.md";
     await d.click('[data-memory-shared-on="codex"]');
     if (!(await d.wait("document.querySelector('[data-memory-shared-on=\"codex\"]')?.getAttribute('aria-checked') === 'false'", 5_000))) return 'Codex did not turn off';
-    if ((existsSync(agents) ? readFileSync(agents, 'utf8') : null) !== (before ?? '')) return 'turning Codex off did not give AGENTS.md back as it was';
+    if ((existsSync(agents) ? readFileSync(agents, 'utf8') : null) !== before) return 'turning Codex off did not give AGENTS.md back as it was';
   } finally {
     if (profileId && (await openPage('profiles'))) {
       await d.js(`document.querySelector('[data-profile="${profileId}"] [data-remove-profile]')?.click()`);

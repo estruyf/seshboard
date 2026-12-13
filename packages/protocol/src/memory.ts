@@ -84,7 +84,7 @@ export const SharedMemoryStatus = z.object({
       available: z.boolean(),
       /** Not now was chosen on Settings › Memory's one-time card for it (always true for Claude Code, which is never offered). */
       offerDismissed: z.boolean(),
-      files: z.array(z.object({ profileId: z.string(), name: z.string(), path: z.string(), installed: z.boolean(), upToDate: z.boolean() })),
+      files: z.array(z.object({ profileId: z.string(), name: z.string(), path: z.string(), installed: z.boolean(), upToDate: z.boolean(), alsoReadBy: z.string().nullable().optional() })),
     }),
   ),
   /** `lines` null: no line limit (Codex counts bytes only). `by`: the tool whose limit it is. Null while no tool uses it. */

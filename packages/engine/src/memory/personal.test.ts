@@ -58,6 +58,14 @@ describe('the marked block in CLAUDE.md', () => {
     expect(withBlock('', line)).toBe(`${BLOCK_START}\n${line}\n${BLOCK_END}\n`);
   });
 
+  it('gives back exactly the bytes it was given: no final newline, blank lines at the end, an empty file, CRLF', () => {
+    for (const original of ['no final newline', 'one\n', 'two blank\n\n\n', 'a\n  \n', '\n', '', 'crlf\r\nx', 'crlf\r\nx\r\n\r\n']) {
+      expect(withoutBlock(withBlock(original, line))).toBe(original);
+    }
+    // A block an older Seshboard added (the file's end trimmed, then one blank line) comes out with a newline at the end.
+    expect(withoutBlock(`kept\n\n${BLOCK_START}\n${line}\n${BLOCK_END}\n`)).toBe('kept\n');
+  });
+
   it('updates a block in the middle in place, in CRLF too', () => {
     const middle = `a\r\n${BLOCK_START}\r\n@old\r\n${BLOCK_END}\r\nb\r\n`;
     expect(withBlock(middle, line)).toBe(`a\r\n${BLOCK_START}\r\n${line}\r\n${BLOCK_END}\r\nb\r\n`);
