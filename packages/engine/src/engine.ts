@@ -2382,7 +2382,8 @@ export function createEngine(options: EngineOptions): Engine {
     onRateLimit: (profileId, sessionId, info) => insights.recordRateLimit(profileId, sessionId, info),
     env: envFor,
     claudePath: async () => (await claude)?.path,
-    claudeProblem: async () => tooOldProblem('claude', (await claude)?.version),
+    // Claude Code may have been updated in a terminal since it was found (up to the updater's next check): look again once.
+    claudeProblem: async () => (tooOldProblem('claude', (await claude)?.version) ? tooOldProblem('claude', (await findClaudeAgain())?.version) : null),
     isOpenElsewhere: (id) => !hosts.has(id) && liveList().some((l) => l.sessionId === id),
     stopLeftover: (id) => {
       const leftover = liveList().find((l) => l.sessionId === id && l.leftover);

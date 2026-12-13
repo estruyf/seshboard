@@ -1,6 +1,6 @@
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
-import type { LogLevel } from '@seshboard/protocol';
+import { tooOldNotice, type LogLevel } from '@seshboard/protocol';
 import type { DriverStatus, ProviderAdapter, ProviderFiles } from '../provider.ts';
 import { AppServerError, createAppServer, type AppServer, type AppServerOptions, type CodexBinary } from './appServer.ts';
 import { findCodex } from './codexBinary.ts';
@@ -86,9 +86,13 @@ export function codexProvider({ profileId, codexHome, userHome, shellEnv = async
   const folder = codexSessionsDir(codexHome);
   const lookup = binary ?? (async () => findCodex(await shellEnv(), userHome));
   // Kept once found (`codex --version` is a process of its own), and looked up again when it isn't there any more: until
-  // found, each time, so installing Codex CLI works without restarting Seshboard.
+  // found, each time, so installing Codex CLI works without restarting Seshboard. Also while it is older than Seshboard
+  // needs, so an update works without a restart too.
   let found: CodexBinary | null = null;
-  const findBinary = async () => (found ??= await lookup());
+  const findBinary = async () => {
+    if (found && tooOldNotice('codex', found.version)) found = null;
+    return (found ??= await lookup());
+  };
   const homeEnv = { CODEX_HOME: codexHome };
   // Made on the first request: a profile whose sessions are never read starts nothing.
   let made: AppServer | undefined;

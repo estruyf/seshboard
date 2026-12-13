@@ -392,6 +392,8 @@ export class HostManager {
   }
 
   async create(params: CreateParams): Promise<string> {
+    // Before a warm process is taken: an old Claude Code would fail a session that has no way back to a new process.
+    await this.assertClaudeNewEnough();
     await this.deps.links?.warm(params.prompt);
     // A warm process started without the read-only hook, the orchestrator's tools and any text after the prompt, and
     // in another folder than a worktree still being made.
@@ -1362,14 +1364,16 @@ export class HostManager {
     this.discardWarm();
     const generation = this.warmGeneration;
     this.warming = { cwd, profileId, effort, fallbackModel, planInstructions };
-    let env: Record<string, string>, claudePath: string | undefined, sdk: SdkRuntime;
+    let env: Record<string, string>, claudePath: string | undefined, sdk: SdkRuntime, tooOld: string | null | undefined;
     try {
-      [env, claudePath, sdk] = await Promise.all([this.deps.env(profileId), this.deps.claudePath(), this.deps.sdk()]);
+      [env, claudePath, sdk, tooOld] = await Promise.all([this.deps.env(profileId), this.deps.claudePath(), this.deps.sdk(), this.deps.claudeProblem?.()]);
     } finally {
       if (generation === this.warmGeneration) this.warming = undefined;
     }
     // Another pre-warm (or a shutdown) took over while this one waited: start nothing, or its process would leak.
     if (generation !== this.warmGeneration) return;
+    // A process an old Claude Code would fail is no use to a session: the start says why.
+    if (tooOld) return;
     const sessionId = randomUUID();
     // Until a new session takes it over, the waiting process is no session: keep its registry entry out of the list.
     this.deps.ephemeral?.add(sessionId);
@@ -1470,11 +1474,17 @@ export class HostManager {
     setTimeout(() => this.deps.ephemeral?.delete(warm.sessionId), 30_000).unref?.();
   }
 
+  /** Throws `CLAUDE_TOO_OLD` when the Claude Code found is older than Seshboard needs (`claudeProblem`). */
+  private async assertClaudeNewEnough(): Promise<void> {
+    const problem = await this.deps.claudeProblem?.();
+    if (problem) throw new RpcError('CLAUDE_TOO_OLD', problem);
+  }
+
   private async spawn({ orchestrate, ...config }: Omit<HostConfig, 'env' | 'claudePath' | 'canUseTool' | 'orchestrator'> & { orchestrate?: boolean }, warm?: Warm): Promise<SessionHost> {
     this.deps.assertTrusted?.(config.cwd);
+    // Before the path is read: the check looks Claude Code up again when it finds it too old.
+    await this.assertClaudeNewEnough();
     const [env, claudePath, sdk] = await Promise.all([this.deps.env(config.profileId), this.deps.claudePath(), this.deps.sdk()]);
-    const tooOld = await this.deps.claudeProblem?.();
-    if (tooOld) throw new RpcError('CLAUDE_TOO_OLD', tooOld);
     // The session id can change (forks), so permission prompts look it up through the host.
     let hostRef: SessionHost | undefined;
     const canUseTool: CanUseTool = (toolName, input, options) => this.ask(hostRef!.sessionId, toolName, input, options);

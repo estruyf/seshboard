@@ -63,7 +63,7 @@ function OldCliNotice({ agent, version, onCheckAgain }: { agent: SessionProvider
   if (!notice) return null;
   return (
     <Notice
-      tone="error"
+      tone="warn"
       icon={<CircleAlert size={14} aria-hidden />}
       data-profile-too-old={agent}
       actions={
@@ -260,7 +260,8 @@ function ProfileDefaultsSection({ profile, onError }: { profile: ClaudeProfile; 
 /** The Claude Code found is older than Seshboard needs: shown on the built-in profile, as every Claude profile runs that one CLI. */
 function ClaudeOldCli() {
   const version = useClaudeUpdate((s) => s.state?.installedVersion);
-  return <OldCliNotice agent="claude" version={version} />;
+  const check = useClaudeUpdate((s) => s.check);
+  return <OldCliNotice agent="claude" version={version} onCheckAgain={check} />;
 }
 
 function ProfileRow({ profile, home, onRemove }: { profile: ClaudeProfile; home: string | null; onRemove(): void }) {

@@ -92,7 +92,7 @@ function ToolUpdates({ state, copy, agent, hook, refused, check, update, dismiss
             {claudeUpdateStatusText(state, copy)}
           </p>
           {tooOld && (
-            <Notice tone="error" icon={<CircleAlert size={14} aria-hidden />} className="mt-2" {...data('too-old')}>
+            <Notice tone="warn" icon={<CircleAlert size={14} aria-hidden />} className="mt-2" {...data('too-old')}>
               {tooOld}
               {newer && state.canUpdate ? ' Update it here.' : showManual ? ' Update it with the command below.' : ' Check for updates, then update it.'}
             </Notice>

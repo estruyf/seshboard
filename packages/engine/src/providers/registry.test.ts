@@ -92,6 +92,17 @@ describe('a CLI older than Seshboard needs', () => {
     expect(server.calls.some((c) => c.method === 'thread/start')).toBe(false);
   });
 
+  it('looks the CLI up again after an update, without a restart', async () => {
+    const userHome = home();
+    const server = fakeAppServer({ 'account/read': () => ({ account: { type: 'chatgpt', email: 'me@example.com', planType: 'plus', workspaceName: null }, requiresOpenaiAuth: true }) });
+    let installed = '0.150.0';
+    const options = { env: {}, home: userHome, shellEnv, codex: { binary: async () => ({ path: '/fake/codex', version: installed }), createAppServer: () => server } };
+    const adapter = createProvider({ id: 'work-codex', provider: 'codex', home: join(userHome, '.codex') } as never, options);
+    expect((await adapter.driver!.status()).problem).toContain('0.150.0');
+    installed = '0.151.0';
+    expect(await adapter.driver!.status()).toMatchObject({ version: '0.151.0', problem: null });
+  });
+
   it('never blocks a version at the minimum or newer, or one that cannot be read', async () => {
     for (const version of ['0.151.0', '0.167.0', null, 'nightly']) {
       const { adapter } = codex(version);

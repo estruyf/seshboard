@@ -2477,6 +2477,22 @@ describe('buildOptions', () => {
     expect(t.queries).toHaveLength(0);
   });
 
+  it('starts no pre-warmed process with a Claude Code that is too old', async () => {
+    const t = setup({ claudeProblem: async () => 'Seshboard needs Claude Code 2.1.326 or newer. You have 2.1.300. Update it in Settings › About.' });
+    await t.manager.prewarm('/w', 'default');
+    expect(t.warmups).toHaveLength(0);
+  });
+
+  it('refuses a session on a Claude Code that is too old before it takes the waiting pre-warmed process', async () => {
+    let problem: string | null = null;
+    const t = setup({ claudeProblem: async () => problem });
+    await t.manager.prewarm('/w', 'default');
+    expect(t.warmups).toHaveLength(1);
+    problem = 'Seshboard needs Claude Code 2.1.326 or newer. You have 2.1.300. Update it in Settings › About.';
+    await expect(t.manager.create({ ...base, cwd: '/w', prompt: 'hello' })).rejects.toMatchObject({ code: 'CLAUDE_TOO_OLD' });
+    expect(t.warmups[0]!.closed).toBe(false);
+  });
+
   it("starts with the title it was given (a companion's name), so Claude Code makes none from the first message", () => {
     expect(buildOptions({ ...config, title: 'Nova' }, () => {}).title).toBe('Nova');
     expect(buildOptions(config, () => {})).not.toHaveProperty('title');

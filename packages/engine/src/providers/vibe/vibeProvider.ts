@@ -1,6 +1,6 @@
 import { statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import type { LogLevel } from '@seshboard/protocol';
+import { tooOldNotice, type LogLevel } from '@seshboard/protocol';
 import type { DriverStatus, ProviderAdapter, ProviderFiles } from '../provider.ts';
 import { createVibeAppServer, VibeServerError, type VibeAppServer, type VibeAppServerOptions } from './vibeAppServer.ts';
 import { findVibe, type VibeBinary } from './vibeBinary.ts';
@@ -74,9 +74,13 @@ function journalChanges(files: ProviderFiles): string {
 export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = async () => process.env, env = process.env, binary, createAppServer: create = createVibeAppServer, discard, log = () => {} }: VibeProviderOptions): ProviderAdapter {
   const lookup = binary ?? (async () => findVibe(await shellEnv(), userHome));
   // Kept once found (`vibe --version` is a process of its own), and looked up again when it isn't there any more:
-  // until found, each time, so installing Vibe works without restarting Seshboard.
+  // until found, each time, so installing Vibe works without restarting Seshboard. Also while it is older than Seshboard
+  // needs, so an update works without a restart too.
   let found: VibeBinary | null = null;
-  const findBinary = async () => (found ??= await lookup());
+  const findBinary = async () => {
+    if (found && tooOldNotice('vibe', found.version)) found = null;
+    return (found ??= await lookup());
+  };
   // The profile's folder is Vibe's own default (`~/.vibe`, or wherever the user's `VIBE_HOME` points): leave the
   // variable unset, so the CLI and the app-server find it themselves.
   const isDefaultHome = (e: Record<string, string | undefined>) => resolve(home) === resolve(vibeHome(e, userHome));
