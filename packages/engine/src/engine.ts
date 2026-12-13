@@ -129,6 +129,7 @@ import {
   type RemoteAppUpdate,
   type AgentMessageApproval,
   RELAY_STARTED_ONLY,
+  inMenuOrder,
 } from '@seshboard/protocol';
 import { ClaudeAppLinks, claudeAppDirs } from './claude/claudeAppLinks.ts';
 import { LiveRegistry } from './claude/liveRegistry.ts';
@@ -4575,7 +4576,7 @@ export function createEngine(options: EngineOptions): Engine {
         if (!driver) return { problem: "This profile can't start sessions here", models: [] };
         const status = await driver.status();
         if (status.problem) return { problem: status.problem, models: [] };
-        const models = await driver.models().catch(() => []);
+        const models = inMenuOrder(await driver.models().catch(() => []), profiles.defaultsOf(profileId).modelMenu);
         return { problem: null, models: models.map(({ value, displayName, description, supportsEffort }) => ({ value, displayName, description, supportsEffort })) };
       },
       create: async (root, prompt, choice, images, orchestrator, title) => {
@@ -5471,11 +5472,12 @@ export function createEngine(options: EngineOptions): Engine {
       const driver = providerProfiles.adapter(profileId)?.driver;
       return { commands: driver ? await driver.commands().catch(() => []) : [] };
     },
-    'providers.models': async ({ profileId }) => {
+    'providers.models': async ({ profileId, all }) => {
       const driver = providerProfiles.adapter(profileId)?.driver;
       if (!driver) return { models: [] };
       try {
-        return { models: await driver.models() };
+        const models = await driver.models();
+        return { models: all ? models : inMenuOrder(models, profiles.defaultsOf(profileId).modelMenu) };
       } catch (error) {
         throw new RpcError('PROVIDER_FAILED', (error as Error).message);
       }

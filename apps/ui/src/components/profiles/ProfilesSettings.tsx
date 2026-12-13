@@ -20,6 +20,7 @@ import { PROVIDER_ICONS } from '../providers/ProviderMark.tsx';
 import { ProviderOffer, ProviderReady } from './ProviderSetup.tsx';
 import { offersToMake, suggestedName } from './providerOffer.ts';
 import { PROFILE_DOT } from './ProfileBadge.tsx';
+import { ProviderModelMenu } from './ProviderModelMenu.tsx';
 
 export const field = 'field h-7 min-w-0 px-2 text-ui outline-none';
 
@@ -197,7 +198,7 @@ function ProfileDefaultsSection({ profile, onError }: { profile: ClaudeProfile; 
   const defaults = useMemo<ProjectDefaults>(() => ({ ...profile.defaults, branch: null, defaultBranch: null }), [profile.defaults]);
   // Without a repository the editor offers no branch to start a worktree from.
   const save = ({ branch: _branch, defaultBranch: _defaultBranch, baseRef, ...next }: ProjectDefaults) =>
-    void client?.call('profiles.setDefaults', { id: profile.id, defaults: { ...next, baseRef: baseRef === 'fresh' || baseRef === 'head' ? baseRef : null } }).catch((e: Error) => onError(e.message));
+    void client?.call('profiles.setDefaults', { id: profile.id, defaults: { ...next, baseRef: baseRef === 'fresh' || baseRef === 'head' ? baseRef : null, modelMenu: profile.defaults.modelMenu ?? null } }).catch((e: Error) => onError(e.message));
   return (
     <div className="grid min-w-0 gap-2.5 border-t border-border pt-2" data-profile-defaults={profile.id}>
       <button
@@ -320,6 +321,7 @@ function ProfileRow({ profile, home, onRemove }: { profile: ClaudeProfile; home:
         </div>
       )}
       {canStart && <ProfileDefaultsSection profile={profile} onError={setError} />}
+      {canStart && profile.provider !== 'claude' && <ProviderModelMenu profile={profile} onError={setError} />}
       {error && (
         <p role="alert" className="text-ui text-error">
           {error}

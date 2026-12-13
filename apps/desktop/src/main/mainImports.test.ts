@@ -127,6 +127,7 @@ const PROTOCOL_FILES_MAIN_REACHES = [
   'locale.ts',
   'looseEnds.ts',
   'memoryText.ts',
+  'modelMenu.ts',
   'modelName.ts',
   'modsConstants.ts',
   'notificationPause.ts',

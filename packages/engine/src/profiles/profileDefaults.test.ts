@@ -51,5 +51,8 @@ describe('profile defaults', () => {
     expect(readProfileDefaults(null)).toEqual(unset);
     expect(readProfileDefaults('not json')).toEqual(unset);
     expect(readProfileDefaults(JSON.stringify({ model: 'sonnet', effort: 'sideways', branch: 'main' }))).toEqual({ ...unset, model: 'sonnet' });
+    // A provider profile's model menu is kept; one that no longer validates is left out.
+    expect(readProfileDefaults(JSON.stringify({ modelMenu: { order: ['gpt-5', 'auto'], hidden: ['o3'] } }))).toEqual({ ...unset, modelMenu: { order: ['gpt-5', 'auto'], hidden: ['o3'] } });
+    expect(readProfileDefaults(JSON.stringify({ modelMenu: { order: 'gpt-5' } }))).toEqual(unset);
   });
 });

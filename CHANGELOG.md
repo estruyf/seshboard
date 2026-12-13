@@ -7,6 +7,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 ### Added
 
 - **Every model your Copilot account has.** The model menus for GitHub Copilot now ask Copilot for the models your account has each time, so a different login or plan shows its own list, without the models your plan or organisation turned off. Copilot Fusion's tiers are named Copilot Fusion Standard, High and Max in them, and start as Copilot CLI's `--model fusion` does.
+- **Your own order of Copilot's models.** **Settings › Profiles** › a Copilot profile › **Models in the menu** lists its models: drag them, or use their arrows or ⌥↑ ⌥↓, to set the order every model menu shows, and turn off the ones you don't use. Models Copilot adds later come last. **Use Copilot's order** goes back.
 - **Clearer steps in GitHub Copilot sessions.** A thinking step shows its heading, such as "Looking up code meaning", in place of only "Thinking". A Copilot tool without a Claude Code counterpart, such as waiting for a command's output, shows what Copilot said the call does.
 - Companions can now work for you on their own terms: On demand, Check in with a daily brief and events, or Proactive. Give them duties in one sentence, pick the sources they may use, and see everything they did on their own.
 - **MCP Apps in GitHub Copilot sessions.** When an MCP server draws a page for its tool call, the page shows in the conversation, with its buttons and your theme, as in Codex sessions.

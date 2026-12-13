@@ -5,6 +5,7 @@ import { Effort, PermissionMode, WorktreeBaseSchema } from './host.ts';
 import { SESSION_PROVIDERS } from './providerConstants.ts';
 import { MAX_ORCHESTRATOR_INSTRUCTIONS } from './orchestrator.ts';
 import { MAX_PLAN_MODE_INSTRUCTIONS } from './projectConstants.ts';
+import type { ModelMenuOrder } from './modelMenu.ts';
 
 /** Where a session was started, derived from Claude Code's `entrypoint`. */
 export const SessionOrigin = z.enum(['cli', 'desktop', 'ide', 'sdk', 'app', 'unknown']);
@@ -160,11 +161,18 @@ export const ProjectDefaults = z.object({
 });
 export type ProjectDefaults = z.infer<typeof ProjectDefaults>;
 
+/** A provider profile's model menu: values in your order, and the hidden ones (`ModelMenuOrder`). */
+export const ModelMenu: z.ZodType<ModelMenuOrder> = z.object({ order: z.array(z.string().max(200)).max(500), hidden: z.array(z.string().max(200)).max(500) });
+
 /**
  * What a new session with a Claude profile starts with, where its project sets nothing. Null fields
  * fall back to the global defaults. No branch, no default branch and no branch to start a worktree from: branches belong to a repository.
  */
-export const ProfileDefaults = ProjectDefaults.omit({ branch: true, defaultBranch: true, globalModel: true, globalEffort: true, globalPermissionMode: true, globalFallbackModel: true, browserSites: true, browserScriptSites: true, orchestratorInstructions: true, planModeInstructions: true, sessionTools: true, canvasesOff: true }).extend({ baseRef: z.enum(['fresh', 'head']).nullable().default(null) });
+export const ProfileDefaults = ProjectDefaults.omit({ branch: true, defaultBranch: true, globalModel: true, globalEffort: true, globalPermissionMode: true, globalFallbackModel: true, browserSites: true, browserScriptSites: true, orchestratorInstructions: true, planModeInstructions: true, sessionTools: true, canvasesOff: true }).extend({
+  baseRef: z.enum(['fresh', 'head']).nullable().default(null),
+  /** A provider profile's model menu (Settings › Profiles): its models in your order, some hidden (`inMenuOrder`). */
+  modelMenu: ModelMenu.nullable().optional(),
+});
 export type ProfileDefaults = z.infer<typeof ProfileDefaults>;
 
 export const ProjectInfo = z.object({

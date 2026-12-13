@@ -1170,9 +1170,9 @@ export const SHORTCUTS = [
   {
     id: "triggers.project-move",
     keys: ["alt+arrowup", "alt+arrowdown"],
-    action: "Move a project in Settings › Triggers › Projects in order",
+    action: "Move a project in Settings › Triggers › Projects in order, or a model in Settings › Profiles › Models in the menu",
     section: "settings",
-    context: "On a project's arrows in the list",
+    context: "On a project's or a model's arrows in the list",
     note: "Or drag it",
     when: (ctx) => ctx.view === "settings",
     where: "order",

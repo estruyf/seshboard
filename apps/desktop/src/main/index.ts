@@ -4115,6 +4115,18 @@ async function runProvidersStep(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, `!!document.querySelector(${JSON.stringify(`${defaultsCard} [data-default-model]`)})`, 3_000))) return 'the Copilot profile has no new session defaults';
     if (!(await chooseOption(win, `${defaultsCard} [data-default-model]`, 'gpt-5'))) return "the Copilot profile's model default does not offer Copilot's models";
     if (!(await waitInPage(win, `document.querySelector(${JSON.stringify(`${defaultsCard} [data-profile-defaults-summary]`)})?.innerText.includes('gpt-5')`, 3_000))) return "the Copilot profile's model default was not saved";
+    // Models in the menu: a move saves your order, and Use Copilot's order puts it back for the steps after.
+    const menuCard = `[data-profile="${profileId}"] [data-model-menu="${profileId}"]`;
+    await js(`document.querySelector(${JSON.stringify(`${menuCard} [data-model-menu-toggle]`)})?.click()`);
+    const firstModel = `document.querySelector(${JSON.stringify(`${menuCard} [data-model-menu-row]`)})`;
+    if (!(await waitInPage(win, `!!${firstModel}`, 5_000))) return "the Copilot profile's Models in the menu lists no models";
+    const first = String(await js(`${firstModel}.dataset.modelMenuRow`));
+    await js(`${firstModel}.querySelector('[data-model-menu-down]').click()`);
+    const menuSummary = `document.querySelector(${JSON.stringify(`${menuCard} [data-model-menu-summary]`)})`;
+    if (!(await waitInPage(win, `${firstModel}?.dataset.modelMenuRow !== ${JSON.stringify(first)} && ${menuSummary}?.innerText.includes('your order')`, 3_000))) return 'moving a model in Models in the menu did not save the order';
+    await shot(win, 'copilot-model-menu.png');
+    await js(`document.querySelector(${JSON.stringify(`${menuCard} [data-model-menu-reset]`)})?.click()`);
+    if (!(await waitInPage(win, `${firstModel}?.dataset.modelMenuRow === ${JSON.stringify(first)} && ${menuSummary}?.innerText.includes('Copilot’s order')`, 3_000))) return "Use Copilot's order did not put the models back";
 
     // 4. Start a Copilot session: New session, on the Copilot profile, for this session.
     await js(`${ready}.querySelector('[data-profile-ready-start]').click()`);
@@ -4295,7 +4307,7 @@ async function runProvidersStep(win: BrowserWindow): Promise<string> {
     await js(`${copilotUpdates}.scrollIntoView({ block: 'center' })`);
     await shot(win, 'about-copilot.png');
     await js("document.querySelector('[data-close-settings]')?.click()");
-    return `ok: offered, added in two screens without a sign in, Copilot is ready, Start opened New session on it; ${switchChecked}; ${JSON.stringify(linkText)} made it the project's; Add to queue, Schedule… and Start when… offered; Usage shows its premium requests; its session has Copilot's ⋯ menu with Rename, Fork and Rewind on its messages, and Rename… and Delete… on its row; About: ${JSON.stringify(copilotCheck)}`;
+    return `ok: offered, added in two screens without a sign in, Copilot is ready, its model menu reordered and put back, Start opened New session on it; ${switchChecked}; ${JSON.stringify(linkText)} made it the project's; Add to queue, Schedule… and Start when… offered; Usage shows its premium requests; its session has Copilot's ⋯ menu with Rename, Fork and Rewind on its messages, and Rename… and Delete… on its row; About: ${JSON.stringify(copilotCheck)}`;
   } finally {
     // Back as it was: the Copilot profile removed (its folder and sessions stay on disk; the project is on the default
     // profile again), and the sidebar's scope.
