@@ -49,7 +49,7 @@ export { fallbackModelFor, inheritedDefault, inheritedPermissionMode } from './p
 export { branchOfBase, isBranchBase, isWorktreeBase, projectPrBase, worktreeRequestBase, type BranchBase, type WorktreeBase } from './worktreeBase.ts';
 export { remoteOnlyBranches, type RemoteOnlyBranch } from './remoteOnlyBranches.ts';
 export { remoteBaseChoices, remoteBaseListed, remoteBaseName, remoteFreshBase, type RemoteBaseChoice } from './remoteWorktreeBase.ts';
-export { inMenuOrder, type ModelMenuOrder } from './modelMenu.ts';
+export { inMenuOrder, markHidden, menuChoices, type ModelMenuOrder } from './modelMenu.ts';
 export { expandHome, isAbsolutePath, isLocalAbsolutePath, isSameOrInside, joinPath, pathInside, separatorOf, trimTrailingSeparators } from './paths.ts';
 export { commandLabel } from './commandLabel.ts';
 export { gerund, mcpLabel, toolStepLabel, type StepLabel } from './toolSteps.ts';
