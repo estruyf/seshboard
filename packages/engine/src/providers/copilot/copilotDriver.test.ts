@@ -110,7 +110,9 @@ function fakeSdk(auth: { isAuthenticated: boolean; statusMessage?: string; login
   const created: Array<{ cliPath: string }> = [];
   const createClient: CreateCopilotClient = async (o) => (created.push(o), client);
   const noListTools = () => (session.rpc.mcp.listTools = async () => Promise.reject(new Error('Unhandled method session.mcp.listTools')));
-  return { calls, created, createClient, emit: (event: CopilotEvent) => handler?.(event), mcpServers, hang, options: () => options!, rewind, tasks, extraCommands, pages, reads, auto, permission, failing, noListTools };
+  /** A runtime that has no such method at all. */
+  const missingListTools = () => void delete session.rpc.mcp.listTools;
+  return { calls, created, createClient, emit: (event: CopilotEvent) => handler?.(event), mcpServers, hang, missingListTools, options: () => options!, rewind, tasks, extraCommands, pages, reads, auto, permission, failing, noListTools };
 }
 
 function recorder() {
@@ -1043,6 +1045,14 @@ describe('Copilot slash commands', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("doesn't show every server as slow when the runtime has no mcp.listTools", async () => {
+    const sdk = fakeSdk();
+    sdk.missingListTools();
+    const session = await copilotDriver({ binary, env, createClient: sdk.createClient }).start({ cwd: '/w', model: null, permissionMode: 'default' }, recorder().events);
+    const { mcp } = await session.capabilities();
+    expect(mcp.map((m) => [m.name, m.error])).toEqual([['GitHub MCP Server', null], ['docs', 'Exited']]);
   });
 
   it('turns each kind of result into a prompt, words or a model', () => {

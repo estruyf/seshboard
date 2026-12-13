@@ -790,7 +790,8 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
           // The tools of the servers that run: one that can't say leaves its server without them.
           const tools = new Map<string, readonly unknown[]>();
           const slow = new Set<string>();
-          await Promise.all(mcp.filter((s) => s.status === 'connected').map((s) => withinTime(session.rpc.mcp.listTools?.({ serverName: s.name }), MCP_TOOLS_TIMEOUT_MS).then((r) => (r ? void tools.set(s.name, r.tools) : void slow.add(s.name)), () => {})));
+          // A runtime without `mcp.listTools` skips this: it would show every server as slow.
+          if (session.rpc.mcp.listTools) await Promise.all(mcp.filter((s) => s.status === 'connected').map((s) => withinTime(session.rpc.mcp.listTools!({ serverName: s.name }), MCP_TOOLS_TIMEOUT_MS).then((r) => (r ? void tools.set(s.name, r.tools) : void slow.add(s.name)), () => {})));
           return copilotCapabilities({ mcp, skills, agents, tools, slow, plugins });
         },
         async mcp(server, action) {
