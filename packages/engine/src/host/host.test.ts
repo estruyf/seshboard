@@ -2472,6 +2472,35 @@ describe('HostManager', () => {
     t.manager.closeAll();
   });
 
+  it("counts only the session's own commands and agents for Run in background, one call per id, and drops them when a turn ends or the process fails", async () => {
+    const t = setup();
+    const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'hello' });
+    await until(() => lastState(t.infos, id) === 'idle');
+    const query = t.queries[0]!;
+    const call = (toolId: string, name: string, parent: string | null = null) => query.out.push({ type: 'assistant', uuid: randomUUID(), parent_tool_use_id: parent, message: { role: 'assistant', content: [{ type: 'tool_use', id: toolId, name, input: {} }] }, session_id: id });
+    // A subagent's Bash is the agent's, not a foreground call of the session.
+    call('sub1', 'Bash', 'agent1');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(t.infos.at(-1)!.canBackground).toBeUndefined();
+    expect(await t.manager.background(id)).toBe(false);
+    expect(query.backgrounded).toEqual([]);
+    // Two commands in parallel: each is sent by its own id.
+    call('b1', 'Bash');
+    call('b2', 'Bash');
+    await until(() => t.infos.at(-1)!.canBackground === true);
+    query.foreground.add('b1');
+    query.foreground.add('b2');
+    expect(await t.manager.background(id)).toBe(true);
+    expect([...query.backgrounded].sort()).toEqual(['b1', 'b2']);
+    // A result with a command still open ends the turn: nothing is left to send.
+    call('b3', 'Bash');
+    await until(() => t.infos.at(-1)!.canBackground === true);
+    query.out.push({ type: 'result', subtype: 'success', is_error: false, result: '', total_cost_usd: 0, session_id: id });
+    await until(() => t.infos.at(-1)!.canBackground === undefined);
+    expect(await t.manager.background(id)).toBe(false);
+    t.manager.closeAll();
+  });
+
   it("shows a background agent's progress summary on its task, and keeps it through the next change", async () => {
     const t = setup();
     const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'hello' });

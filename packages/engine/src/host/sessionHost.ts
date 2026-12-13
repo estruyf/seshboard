@@ -933,13 +933,15 @@ export class SessionHost {
   private update(patch: Partial<SessionHostInfo>): void {
     const ended = patch.state === 'closed' || patch.state === 'error';
     if (ended && this.closedAt === undefined) this.closedAt = Date.now();
+    // Nothing runs in the foreground of a process that ended: Run in background has nothing to send.
+    if (ended) this.foregroundCalls.clear();
     // Background tasks die with the process.
     // A retry belongs to the turn it happened in: the next turn starts without it.
     const turnStarts = patch.state === 'running' && this.info.state !== 'running' && this.info.state !== 'needs-you';
     this.info = {
       ...this.info,
       ...patch,
-      ...(ended ? { backgroundTasks: [], compacting: false, step: undefined } : {}),
+      ...(ended ? { backgroundTasks: [], compacting: false, step: undefined, canBackground: undefined } : {}),
       ...(ended && this.info.workflows ? { workflows: endWorkflows(patch.workflows ?? this.info.workflows, Date.now()) } : {}),
       ...(ended || (turnStarts && !('apiRetry' in patch)) ? { apiRetry: undefined } : {}),
       // A suggestion answers the turn before: a new turn, or the end of the process, leaves nothing to answer.
@@ -994,6 +996,7 @@ export class SessionHost {
       if (this.closing) return;
       this.fail(this.uncheckedError ? new Error(this.uncheckedError) : error);
     } finally {
+      this.foregroundCalls.clear();
       this.flushStream();
       this.initReject(new Error('Session ended before it started'));
       // The process has ended (or failed); make sure the SDK has cleaned up after it before letting go.

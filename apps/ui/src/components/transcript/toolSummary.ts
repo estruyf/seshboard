@@ -1,4 +1,3 @@
-import type { TaskCreateInput, TaskGetInput, TaskStopInput, TaskUpdateInput } from '@anthropic-ai/claude-agent-sdk/sdk-tools';
 import { mcpLabel, pathInside, toolStepLabel, type StepLabel } from '@seshboard/protocol/client';
 
 export { gerund, type StepLabel } from '@seshboard/protocol/client';
@@ -44,25 +43,16 @@ export function toolSummary(name: string, input: unknown, cwd: string | null): T
       return { label: 'Todos', detail: `${done}/${todos.length} done` };
     }
     // The to-do tools exist in Claude Code in a terminal; the SDK doesn't offer them, so only a session read here shows them.
-    // Their inputs are the ones `sdk-tools.d.ts` has.
-    case 'TaskCreate': {
-      const task = i as Partial<TaskCreateInput>;
-      return { label: 'New task', detail: str(task.subject) ?? str(task.description)?.slice(0, 120) ?? '' };
-    }
-    case 'TaskUpdate': {
-      const task = i as Partial<TaskUpdateInput>;
-      return { label: 'Task', detail: [str(task.taskId) && `#${task.taskId}`, str(task.status)?.replace('_', ' ') ?? str(task.subject)].filter(Boolean).join(' ') };
-    }
-    case 'TaskGet': {
-      const task = i as Partial<TaskGetInput>;
-      return { label: 'Task', detail: str(task.taskId) ? `#${task.taskId}` : '' };
-    }
+    case 'TaskCreate':
+      return { label: 'New task', detail: str(i.subject) ?? str(i.description)?.slice(0, 120) ?? '' };
+    case 'TaskUpdate':
+      return { label: 'Task', detail: [str(i.taskId) && `#${i.taskId}`, str(i.status)?.replace('_', ' ') ?? str(i.subject)].filter(Boolean).join(' ') };
+    case 'TaskGet':
+      return { label: 'Task', detail: str(i.taskId) ? `#${i.taskId}` : '' };
     case 'TaskList':
       return { label: 'Tasks', detail: 'the task list' };
-    case 'TaskStop': {
-      const task = i as Partial<TaskStopInput>;
-      return { label: 'Stop task', detail: str(task.task_id) ?? str(task.shell_id) ?? '' };
-    }
+    case 'TaskStop':
+      return { label: 'Stop task', detail: str(i.task_id) ?? str(i.shell_id) ?? '' };
     case 'Skill':
       return { label: 'Skill', detail: str(i.skill) ?? str(i.command) ?? '' };
     case 'AskUserQuestion': {

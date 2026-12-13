@@ -73,6 +73,8 @@ const LIVE_TAIL = 200;
  * only the file has (a compaction, a system line) without waiting for the turn to end.
  */
 const TURN_READ_MS = 30_000;
+/** The least time between two rebuilds that a replaced notice causes (`rebuildSoon`). */
+const NOTICE_REBUILD_MS = 1_000;
 
 /**
  * Live transcripts for open windows. Each watcher gets the full transcript
@@ -104,6 +106,8 @@ export class TranscriptHub {
   private readonly liveTail = new Map<string, Map<string, TranscriptMessage>>();
   /** Sessions whose next reload sends the whole list again (after a retraction). */
   private readonly rebuilds = new Set<string>();
+  /** When a replaced notice last sent the list again, by session (`rebuildSoon`). */
+  private readonly noticeRebuilds = new Map<string, { at: number; timer: ReturnType<typeof setTimeout> | undefined }>();
   /**
    * Sessions whose turn this app runs now: their file changes are not read while the live messages show them, only once
    * the turn ends (or every `TURN_READ_MS`). `missed`: the file changed since it was last read. `next`: a window started
@@ -231,16 +235,42 @@ export class TranscriptHub {
     const message = normaliseMessage(raw);
     const list = this.notices.get(sessionId) ?? [];
     const at = list.findIndex((m) => m.uuid === message.uuid);
-    // The same uuid again (one tool call's progress line) replaces the text, in the windows too.
-    if (at >= 0) list[at] = message;
-    else list.push(message);
-    this.notices.set(sessionId, list.slice(-20));
-    if (at >= 0 && this.watchers.get(sessionId)?.size) {
-      this.rebuilds.add(sessionId);
-      this.reload(sessionId).trigger();
+    if (at < 0) {
+      list.push(message);
+      this.notices.set(sessionId, list.slice(-20));
+      this.pushLive(sessionId, [raw]);
       return;
     }
-    this.pushLive(sessionId, [raw]);
+    // The same uuid again (one tool call's progress line) replaces the text. Nothing changed: nothing to send.
+    if (JSON.stringify(list[at]!.blocks) === JSON.stringify(message.blocks)) return;
+    list[at] = message;
+    this.remember(sessionId, [message]);
+    // A window whose list ends with that line takes just the new one; any other gets the list again, at most once a second.
+    let rebuild = false;
+    for (const watcher of this.watchers.get(sessionId) ?? []) {
+      const sent = watcher.uuids;
+      if (sent && sent.length > 0 && sent[sent.length - 1] === message.uuid) watcher.emit({ sessionId, mode: 'splice', at: sent.length - 1, messages: [message] });
+      else rebuild = true;
+    }
+    if (rebuild) this.rebuildSoon(sessionId);
+  }
+
+  /** The list again for every window, but not more than once a second: a tool that reports progress all the time would read the file each time. */
+  private rebuildSoon(sessionId: string): void {
+    const state = this.noticeRebuilds.get(sessionId) ?? { at: 0, timer: undefined };
+    this.noticeRebuilds.set(sessionId, state);
+    const run = () => {
+      state.at = Date.now();
+      state.timer = undefined;
+      this.rebuilds.add(sessionId);
+      this.reload(sessionId).trigger();
+    };
+    const wait = NOTICE_REBUILD_MS - (Date.now() - state.at);
+    if (wait <= 0) run();
+    else if (!state.timer) {
+      state.timer = setTimeout(run, wait);
+      state.timer.unref?.();
+    }
   }
 
   /**
@@ -411,6 +441,8 @@ export class TranscriptHub {
     this.turns.clear();
     for (const reload of this.reloads.values()) reload.stop();
     this.reloads.clear();
+    for (const state of this.noticeRebuilds.values()) clearTimeout(state.timer);
+    this.noticeRebuilds.clear();
     this.watchers.clear();
     this.held.clear();
     this.liveTail.clear();
