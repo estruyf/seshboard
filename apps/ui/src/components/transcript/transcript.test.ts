@@ -63,6 +63,10 @@ describe('toolSummary', () => {
     expect(toolSummary('Read', { file_path: '/repo/src/a.ts' }, '/repo')).toEqual({ label: 'Read', detail: 'src/a.ts' });
     expect(toolSummary('Bash', { command: 'npm test', description: 'Run tests' }, null)).toEqual({ label: 'Bash', detail: 'Run tests' });
     expect(toolSummary('TodoWrite', { todos: [{ status: 'completed' }, { status: 'pending' }] }, null)).toEqual({ label: 'Todos', detail: '1/2 done' });
+    expect(toolSummary('TaskCreate', { subject: 'Fix the login', description: 'long text' }, null)).toEqual({ label: 'New task', detail: 'Fix the login' });
+    expect(toolSummary('TaskUpdate', { taskId: '3', status: 'in_progress' }, null)).toEqual({ label: 'Task', detail: '#3 in progress' });
+    expect(toolSummary('TaskUpdate', {}, null)).toEqual({ label: 'Task', detail: '' });
+    expect(toolSummary('TaskList', {}, null)).toEqual({ label: 'Tasks', detail: 'the task list' });
     expect(toolSummary('mcp__claude_ai_Notion__notion-search', { query: 'roadmap' }, null)).toEqual({ label: 'Notion · notion-search', detail: 'roadmap' });
   });
 });
@@ -134,6 +138,8 @@ describe('stepLabel', () => {
     expect(stepLabel(tool('1', 'Bash', { description: 'Read the file' }), null).present).toBe('Reading the file');
     expect(stepLabel(tool('1', 'mcp__visualize__show_widget', {}), null)).toEqual({ past: 'Draw a visual', present: 'Drawing a visual' });
     expect(stepLabel(tool('1', 'mcp__visualize__read_me', {}), null).past).toBe('Read how to draw visuals');
+    expect(stepLabel(tool('1', 'TaskCreate', { subject: 'Fix the login' }), null)).toEqual({ past: 'Add the task "Fix the login"', present: 'Adding the task "Fix the login"' });
+    expect(stepLabel(tool('1', 'TaskList', {}), null).past).toBe('Read the task list');
   });
 
   it('names a command without a description by what it runs, not its script', () => {

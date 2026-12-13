@@ -93,6 +93,13 @@ export function toolStepLabel(name: string, input: unknown, cwd: string | null):
       return str(i.description) ? fromSentence(String(i.description)) : step('Run', `the ${str(i.subagent_type) ?? 'general'} agent`);
     case 'TodoWrite':
       return step('Update', 'the to-do list');
+    case 'TaskCreate':
+      return step('Add', str(i.subject) ? `the task "${short(String(i.subject))}"` : 'a task');
+    case 'TaskUpdate':
+    case 'TaskGet':
+      return step('Update', 'a task');
+    case 'TaskList':
+      return step('Read', 'the task list');
     case 'Skill':
       return step('Use', `the ${str(i.skill) ?? str(i.command) ?? ''} skill`);
     case 'AskUserQuestion':

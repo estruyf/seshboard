@@ -42,6 +42,17 @@ export function toolSummary(name: string, input: unknown, cwd: string | null): T
       const done = todos.filter((t) => (t as { status?: unknown })?.status === 'completed').length;
       return { label: 'Todos', detail: `${done}/${todos.length} done` };
     }
+    // The to-do tools of a session run in a terminal (the SDK doesn't offer them); a task is told by its subject or id.
+    case 'TaskCreate':
+      return { label: 'New task', detail: str(i.subject) ?? str(i.description)?.slice(0, 120) ?? '' };
+    case 'TaskUpdate':
+      return { label: 'Task', detail: [str(i.taskId) && `#${i.taskId}`, str(i.status)?.replace('_', ' ') ?? str(i.subject)].filter(Boolean).join(' ') };
+    case 'TaskGet':
+      return { label: 'Task', detail: str(i.taskId) ? `#${i.taskId}` : '' };
+    case 'TaskList':
+      return { label: 'Tasks', detail: 'the task list' };
+    case 'TaskStop':
+      return { label: 'Stop task', detail: str(i.task_id) ?? str(i.shell_id) ?? '' };
     case 'Skill':
       return { label: 'Skill', detail: str(i.skill) ?? str(i.command) ?? '' };
     case 'AskUserQuestion': {
