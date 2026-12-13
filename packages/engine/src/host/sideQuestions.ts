@@ -80,6 +80,9 @@ function shellWords(command: string): string[] | null {
 export const READ_ONLY_STEP_REASON = 'This step is read only: read files, search, and run git status, diff, log or show. Don’t try to change anything; say what should change instead.';
 
 /** What Claude is told when it tries anything else. */
+/** What a step in plan mode hears when you approve its plan: the next step builds it (the pipeline runner's). */
+export const PLAN_APPROVED_MESSAGE = 'The user approved this plan. Don’t start building it: the next step of the pipeline does that. Reply with one line that says the plan is ready, and stop.';
+
 export const READ_ONLY_REASON = 'Questions about the session can only read: read files, search, and run git status, diff, log or show. Nothing else is allowed.';
 
 /** What a one-question helper (`answerOnce`, a provider's too) is told if it tries a tool: it has none. */

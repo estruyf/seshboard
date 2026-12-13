@@ -36,8 +36,11 @@ export function modelFamily(label: string): string {
 }
 
 /** The effort chip's three bars: how many are filled, and whether they're in the accent (above High). */
-export function effortBars(effort: Effort | ''): { filled: 0 | 1 | 2 | 3; strong: boolean } {
+export function effortBars(effort: Effort | ''): { filled: 0 | 1 | 2 | 3; strong: boolean; faint?: boolean } {
   switch (effort) {
+    // Codex's lowest level: the first bar half lit, so it doesn't read as no effort picked.
+    case 'minimal':
+      return { filled: 0, strong: false, faint: true };
     case 'low':
       return { filled: 1, strong: false };
     case 'medium':

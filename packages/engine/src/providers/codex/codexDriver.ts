@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Effort, ImageAttachment, LogLevel, ModelOption, PermissionDecision, PermissionMode, PermissionRequest } from '@seshboard/protocol';
 import { RpcError } from '@seshboard/protocol';
 import { effortsOf } from '../copilot/copilotActions.ts';
-import { ASK_TIMEOUT_MS, READ_ONLY_REASON, type AskText, type AskUsage } from '../../host/sideQuestions.ts';
+import { ASK_TIMEOUT_MS, PLAN_APPROVED_MESSAGE, READ_ONLY_REASON, type AskText, type AskUsage } from '../../host/sideQuestions.ts';
 import type { DriverEvents, DriverSession, DriverSessionConfig, DriverStatus, ProviderDriver } from '../provider.ts';
 import { AppServerError, type AppServer } from './appServer.ts';
 import { codexInput } from './codexInput.ts';
@@ -126,8 +126,11 @@ export const IMPLEMENT_PLAN = 'Implement the plan.';
  */
 const IMPLEMENT_GRACE_MS = 400;
 
-/** The card's words for a decline without feedback (the UI's, `DECLINED`): nothing to tell Codex. */
-const DECLINED = 'The user declined this action.';
+/**
+ * Seshboard's own words for a declined plan card (the UI's plain decline, a read-only session's refusal, a pipeline
+ * step that kept the plan): never sent to Codex as a message of yours.
+ */
+const OWN_WORDS: ReadonlySet<string> = new Set(['The user declined this action.', READ_ONLY_REASON, PLAN_APPROVED_MESSAGE]);
 
 /** Codex's answer to resuming a thread it is still unloading (codex-cli 0.167). */
 const CLOSING = /\bthread \S+ is closing; retry thread\/resume after the thread is closed\b/;
@@ -540,6 +543,8 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
       let plan: string | null = null;
       /** The plan card on screen (its id), and the approved plan's turn waiting for the mode to settle. */
       let planCard: string | null = null;
+      /** The last turn went out in Plan mode (its own mode: a settings echo after it doesn't change that). */
+      let planTurn = false;
       let implementTimer: ReturnType<typeof setTimeout> | null = null;
       /** The turn under way, which steering and Stop name. */
       let turnId: string | null = null;
@@ -681,8 +686,11 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
       /** A Plan mode turn ended with a plan: its card, after the turn's end (the session is idle, waiting for you). */
       const planReady = (turn: Record<string, unknown>) => {
         const text = plan;
+        const wasPlan = planTurn;
         plan = null;
-        if (!text || turn.status !== 'completed' || sent?.mode !== 'plan' || closed) return;
+        planTurn = false;
+        // A read-only session answers its cards itself (it would decline this one): none is raised.
+        if (!text || turn.status !== 'completed' || !wasPlan || config.readOnly || closed) return;
         dropPlan();
         planCard = codexCardId(threadId, `plan-${str(turn.id) ?? randomUUID()}`);
         events.permission(codexPlanCard(planCard, text));
@@ -709,7 +717,7 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
             events.mode?.('default');
           }
           implementTimer = setTimeout(implement, IMPLEMENT_GRACE_MS);
-        } else if (!decision.interrupt && decision.message?.trim() && decision.message !== DECLINED) {
+        } else if (!decision.interrupt && decision.message?.trim() && !OWN_WORDS.has(decision.message)) {
           void handle.send(decision.message, []).catch((error: Error) => events.state('error', error.message));
         }
       };
@@ -825,7 +833,9 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
         if (out.model === null) delete out.model;
         if (out.effort === null) delete out.effort;
         const planModel = out.model ?? model ?? threadModel;
-        sent = { model: planModel ?? null, mode: plan && noPlanMode() ? 'default' : codexModeOf(mode) };
+        // What went out: Plan mode when the turn carries it, else the mode's sandbox (a read-only session's is its own).
+        sent = { model: planModel ?? null, mode: plan ? (noPlanMode() ? 'default' : 'plan') : mode === 'plan' ? 'default' : codexModeOf(mode) };
+        planTurn = plan && !noPlanMode();
         if (!noPlanMode() && planModel && (plan || planSent)) {
           const collaborationMode: CollaborationMode = { mode: plan ? 'plan' : 'default', settings: { model: planModel, reasoning_effort: out.effort ?? effort ?? null, developer_instructions: null } };
           out.collaborationMode = collaborationMode;
@@ -860,6 +870,7 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
             ({ turn: started } = await server.request('turn/start', { threadId, input, clientUserMessageId: clientId, ...without }));
             refusedPlanIn = server.pid();
             if (sent) sent.mode = 'default';
+            planTurn = false;
             log('warn', `Codex refused Plan mode (${(error as Error).message}): it runs in the read-only sandbox instead`);
           }
           turnKnown(started.id);
@@ -993,6 +1004,7 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
           if (!loaded) throw new Error("Codex isn't running this session right now");
           const { terminated } = await server.request('thread/backgroundTerminals/terminate', { threadId, processId: taskId });
           if (!terminated) throw new Error('Codex could not stop that command');
+          refreshTasks();
         },
         respond(requestId: string, decision: PermissionDecision) {
           if (requestId === planCard) return answerPlan(decision);

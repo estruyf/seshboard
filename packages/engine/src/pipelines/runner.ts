@@ -30,6 +30,7 @@ import {
   type SessionSummary,
   type StepActionResult,
 } from '@seshboard/protocol';
+import { PLAN_APPROVED_MESSAGE } from '../host/sideQuestions.ts';
 import type { RunStore } from './runStore.ts';
 import type { PushOutcome } from './push.ts';
 
@@ -108,8 +109,7 @@ export interface RunnerDeps {
 
 /** Told to a step that was working when Seshboard quit, when the run goes on. */
 export const RESUME_STEP_PROMPT = 'Seshboard was closed while you were working on this. Go on where you stopped.';
-/** What a step in plan mode hears when you approve its plan: the next step builds it. */
-export const PLAN_APPROVED_MESSAGE = 'The user approved this plan. Don’t start building it: the next step of the pipeline does that. Reply with one line that says the plan is ready, and stop.';
+export { PLAN_APPROVED_MESSAGE };
 /** How long a session that settled after its background tasks gets to take the turn they usually start. */
 const SETTLE_MS = 5_000;
 const PAUSED_REASON = 'Paused: Seshboard was closed. The run goes on at the next start.';

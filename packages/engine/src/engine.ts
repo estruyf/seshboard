@@ -3855,7 +3855,11 @@ export function createEngine(options: EngineOptions): Engine {
       return state === 'starting' || state === 'running' ? 'working' : state === 'needs-you' ? 'waiting' : null;
     },
     asks: (id) => hosts.list().permissions.some((p) => p.sessionId === id),
-    backgroundWork: (id) => (hosts.list().hosts.find((h) => h.sessionId === id)?.backgroundTasks.length ?? 0) > 0,
+    // Another agent's tasks don't count: Codex and Copilot never report back to the step, so waiting for them buys nothing.
+    backgroundWork: (id) => {
+      const host = hosts.list().hosts.find((h) => h.sessionId === id);
+      return !host?.provider && (host?.backgroundTasks.length ?? 0) > 0;
+    },
     checkoutStamp: async (run) => (options.stubQueueStarts ? '' : checkoutStamp(run.cwd)),
     pushPreview: async (run) => {
       if (options.stubQueueStarts) return { message: stubCommitMessage(''), files: 0, branch: null, base: null, problem: null };
