@@ -8,6 +8,7 @@ import type { VibeAppServer, VibeServerRequest } from './vibeAppServer.ts';
 import { VibeLive } from './vibeLive.ts';
 import { VIBE_MODES, vibePolicy } from './vibeModes.ts';
 import { vibeAnswer, vibePermissionRequest } from './vibePermissions.ts';
+import { vibePlanUsage, type VibeAccountRead } from './vibeAccount.ts';
 import type { CallbackOutput, ContentBlock, HistoryItem, ModelConfigView, SessionState, VibeTurn } from './vibeProtocol.ts';
 
 type Loose = Record<string, unknown>;
@@ -110,6 +111,11 @@ export interface VibeDriverOptions {
   live?: (sessionId: string, events: DriverEvents) => VibeLive;
   /** Vibe's callbacks as the permission card, and the card's answer back. `vibePermissions.ts` unless a test brings its own. */
   permissions?: { request: typeof vibePermissionRequest; answer: typeof vibeAnswer };
+  /**
+   * A folder to open the throwaway session in that reads the account (`account/read` and `identity/read` need an open
+   * session; Vibe writes nothing for one that never takes a turn). The profile's own Vibe folder: no project, nothing in it to read.
+   */
+  accountCwd?: string;
   /** Moves one of the driver's throwaway sessions to the Trash (Ask's fork), by its id. */
   discard?: (sessionId: string) => Promise<void>;
   log?: (level: LogLevel, message: string) => void;
@@ -126,7 +132,20 @@ export interface VibeDriver extends ProviderDriver {
   /** The sessions running here, still attached in the profile's app-server: delete refuses while one is. */
   sessions(): Set<string>;
   ask: NonNullable<ProviderDriver['ask']>;
+  /**
+   * The account: who Vibe is signed in as and its plan with its monthly budget. Read through a session that is opened
+   * and closed at once, so it is kept for `maxAgeMs`. Rejects when Vibe can't say (signed out, offline).
+   */
+  account(maxAgeMs: number): Promise<VibeAccountRead>;
 }
+
+/** How long the account is kept: the plan's budget moves slowly, and a read starts a process of its own. */
+const ACCOUNT_MAX_AGE_MS = 5 * 60_000;
+/** A read that asks for fresh numbers still reuses one from this long ago. */
+const ACCOUNT_REFRESH_MS = 30_000;
+const ACCOUNT_TIMEOUT_MS = 20_000;
+/** What a failed account read says when Vibe has no key or login: the sign in is Vibe's own. */
+const NOT_SIGNED_IN = 'Not signed in to Mistral Vibe';
 
 export function vibeDriver(options: VibeDriverOptions): VibeDriver {
   const { server } = options;
@@ -154,6 +173,50 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
 
   /** Every connection the driver opened and has not closed, so dispose ends them all. */
   const connections = new Set<VibeAppServer>();
+
+  /** The account, read through a session on a connection of its own that is stopped straight after. */
+  const readAccount = async (): Promise<VibeAccountRead> => {
+    const conn = options.connect();
+    connections.add(conn);
+    try {
+      const work = (async () => {
+        const { state } = await conn.request('session/start', { agentConfig: { cwd: options.accountCwd ?? process.cwd() }, sessionOnly: true });
+        const sessionId = str(obj(state.session).id) ?? '';
+        try {
+          const [account, identity] = await Promise.all([conn.request('account/read', { sessionId }), conn.request('identity/read', { sessionId }).catch(() => null)]);
+          return { account, identity };
+        } finally {
+          await conn.request('session/stop', { sessionId }).catch(() => {});
+        }
+      })();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error('Vibe did not answer in time')), ACCOUNT_TIMEOUT_MS)));
+      try {
+        return await Promise.race([work, late]);
+      } finally {
+        clearTimeout(timer);
+        // The work may still fail after the timeout: nobody waits for it.
+        work.catch(() => {});
+      }
+    } catch (error) {
+      throw /MISTRAL_API_KEY|unauthori[sz]ed|sign.?in|api key/i.test((error as Error).message) ? new Error(NOT_SIGNED_IN) : error;
+    } finally {
+      connections.delete(conn);
+      await conn.dispose().catch(() => {});
+    }
+  };
+  let account: { at: number; read: VibeAccountRead } | null = null;
+  let reading: Promise<VibeAccountRead> | null = null;
+  const accountOf = (maxAgeMs: number): Promise<VibeAccountRead> => {
+    if (account && Date.now() - account.at < maxAgeMs) return Promise.resolve(account.read);
+    reading ??= readAccount()
+      .then((read) => {
+        account = { at: Date.now(), read };
+        return read;
+      })
+      .finally(() => (reading = null));
+    return reading;
+  };
 
   /**
    * A connection of its own for one session: its notifications, requests and exit go to that session alone, once it
@@ -331,6 +394,18 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
       forkTurn({ sessionId, cwd, prompt, onText: () => {}, onFork, servers: vibeServers({ [server.name]: server.config }), allows: (tool, card) => isReadOnlyTool(card.name, card.input) || tools.some((t) => toolNames(server.name, t).includes(tool)) }),
 
     status: () => options.status(),
+
+    account: accountOf,
+
+    // Vibe's monthly budget as one plan meter (`vibeAccount.ts`). A read that fails keeps the last numbers, as Claude
+    // Code's plan usage does after a miss, and says why.
+    planUsage: async (refresh) => {
+      try {
+        return vibePlanUsage(await accountOf(refresh ? ACCOUNT_REFRESH_MS : ACCOUNT_MAX_AGE_MS));
+      } catch (error) {
+        return { usage: account ? vibePlanUsage(account.read).usage : null, error: (error as Error).message };
+      }
+    },
 
     async models() {
       // The catalogue of the profile's own config (`models`, each with the levels it takes), not `setup/status`'s

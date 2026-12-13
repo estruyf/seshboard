@@ -136,6 +136,10 @@ export interface Methods {
    * Seshboard ignores): which one holds each (`leaseHolder.processId`). A session nobody holds is not listed.
    */
   'session/lease/subscribe': { params: Record<string, never>; result: { held: Array<{ sessionId: string; leaseHolder: { processId?: number | null } | null }> } };
+  /** The account behind the session: its plan and monthly budget (`vibeAccount.ts` reads it loosely). Needs an open session. */
+  'account/read': { params: { sessionId: string }; result: { account: unknown } };
+  /** Who is signed in. Needs an open session. */
+  'identity/read': { params: { sessionId: string }; result: { identity: unknown } };
   /** A card's answer, after `callback/call` was acknowledged. */
   'callback/result': { params: { sessionId: string; result: { callbackId: string; output: CallbackOutput } }; result: Record<string, unknown> };
 }

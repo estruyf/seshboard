@@ -5,6 +5,7 @@ import type { DriverStatus, ProviderAdapter, ProviderFiles } from '../provider.t
 import { createVibeAppServer, VibeServerError, type VibeAppServer, type VibeAppServerOptions } from './vibeAppServer.ts';
 import { findVibe, type VibeBinary } from './vibeBinary.ts';
 import { vibeSubagentCheck, vibeSessionFiles, vibeSessionsDir, vibeTrashPaths } from './vibeFiles.ts';
+import { vibeAccountLabel } from './vibeAccount.ts';
 import { vibeDriver } from './vibeDriver.ts';
 import { vibeSessionSource } from './vibeSource.ts';
 
@@ -18,6 +19,10 @@ export const VIBE_INSTALL = 'uv tool install mistral-vibe';
 export function vibeHome(env: Record<string, string | undefined>, home: string): string {
   return env.VIBE_HOME || join(home, '.vibe');
 }
+
+/** The account is looked at again after this long, and Settings waits this long for it the first time. */
+const ACCOUNT_AGE_MS = 5 * 60_000;
+const ACCOUNT_WAIT_MS = 2_500;
 
 const INSTALL = 'Install Mistral Vibe to see its sessions here (`uv tool install mistral-vibe`).';
 const NO_APP_SERVER = 'Vibe is installed, but its `vibe-app-server` is missing, so its sessions cannot be read here.';
@@ -127,7 +132,15 @@ export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = a
     if (!vibe) return { binary: null, version: null, signedIn: false, account: null, login: null, problem: INSTALL };
     if (!vibe.appServer) return { binary: vibe.path, version: vibe.version, signedIn: false, account: null, login: null, problem: NO_APP_SERVER };
     try {
-      return vibeAccountStatus(vibe, await server.request('setup/status', {}));
+      const base = vibeAccountStatus(vibe, await server.request('setup/status', {}));
+      if (!base.signedIn) return base;
+      // Who it is and its plan, for Settings › Profiles. Asking opens a session for a moment, so the first time waits
+      // only so long: the answer is kept, and the next status has it.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const wait = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), ACCOUNT_WAIT_MS)));
+      const who = await Promise.race([driver.account(ACCOUNT_AGE_MS).then(vibeAccountLabel, () => null), wait]);
+      clearTimeout(timer);
+      return who ? { ...base, account: who.label, login: who.email } : base;
     } catch (error) {
       if (error instanceof VibeServerError && error.code === 'notInstalled') return { binary: null, version: null, signedIn: false, account: null, login: null, problem: INSTALL };
       return { binary: vibe.path, version: vibe.version, signedIn: false, account: null, login: null, problem: (error as Error).message };
@@ -156,7 +169,7 @@ export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = a
       dispose: () => app.dispose(),
     };
   };
-  const driver = vibeDriver({ server, connect, status, ...(discard ? { discard } : {}), log });
+  const driver = vibeDriver({ server, connect, status, accountCwd: home, ...(discard ? { discard } : {}), log });
   /**
    * The sessions another process holds (a Vibe CLI window, another app), by the pid of the holder: Vibe's own lease, not
    * a file. Seshboard's own sessions are left out, whichever of its processes holds them.

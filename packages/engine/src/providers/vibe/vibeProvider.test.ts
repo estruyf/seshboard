@@ -54,7 +54,8 @@ describe('vibeProvider after an update', () => {
         binary: async () => binary({ version: installed }),
         createAppServer: (serverOptions) => {
           const server = fakeVibeServer({ ...recordEnv(serverOptions) } as never);
-          servers.push(server);
+          // The reading servers only: the account is read through a session's own connection (which declares callbacks).
+          if (!serverOptions.capabilities) servers.push(server);
           return server;
         },
       });
@@ -299,6 +300,59 @@ describe('vibeProvider sessions open elsewhere', () => {
       const quiet = ownProvider(mkdtempSync(join(tmpdir(), 'vibe-live-quiet-')), { createAppServer: () => ({ ...fakeVibeServer({} as never), pid: () => null }) });
       expect(await quiet.live!(['gone'])).toEqual([]);
       await quiet.dispose?.();
+    } finally {
+      await provider.dispose?.();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('vibeProvider account', () => {
+  const account = { account: { status: 'ready', plan: { kind: 'chat', name: 'FREE', title: 'Free' }, budget: { usagePercentage: 12.5, resetAt: '2027-01-01T00:00:00Z', paygEnabled: false } } };
+  const identity = { identity: { id: 'i1', email: 'ada@example.com', firstName: 'Ada', lastName: 'Lovelace' } };
+
+  const withAccount = (home: string, fail = false) => {
+    const calls: Array<{ method: string; params: unknown }> = [];
+    const provider = ownProvider(home, {
+      createAppServer: (serverOptions) => {
+        const server = fakeVibeServer({
+          ...recordEnv(serverOptions),
+          'session/start': () => (fail ? Promise.reject(new Error('Missing MISTRAL_API_KEY environment variable')) : { state: { session: { id: 'acct-1' } } }),
+          'account/read': () => account,
+          'identity/read': () => identity,
+          'session/stop': () => ({ closed: true }),
+        } as never);
+        const request = server.request.bind(server);
+        server.request = ((method: string, params: unknown) => (calls.push({ method, params }), (request as (m: string, p: unknown) => Promise<unknown>)(method, params))) as never;
+        return server;
+      },
+    });
+    return { provider, calls };
+  };
+
+  it('says who it is signed in as and the plan, and has the monthly budget as plan usage, from one session opened and stopped', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'vibe-account-'));
+    const { provider, calls } = withAccount(home);
+    try {
+      expect(await provider.driver!.status()).toMatchObject({ signedIn: true, account: 'Ada Lovelace (Free)', login: 'ada@example.com' });
+      const usage = await provider.driver!.planUsage!(false);
+      expect(usage.error).toBeNull();
+      expect(usage.usage!.limits).toMatchObject([{ kind: 'window', scope: 'Monthly', percent: 12.5 }]);
+      // Kept: one session for both, opened in the profile's own folder (no project), and stopped.
+      expect(calls.filter((c) => c.method === 'session/start')).toEqual([{ method: 'session/start', params: { agentConfig: { cwd: home }, sessionOnly: true } }]);
+      expect(calls.filter((c) => c.method === 'session/stop')).toHaveLength(1);
+    } finally {
+      await provider.dispose?.();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps the credential source as the account when Vibe cannot say, and says why there is no plan usage', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'vibe-account-fail-'));
+    const { provider } = withAccount(home, true);
+    try {
+      expect(await provider.driver!.status()).toMatchObject({ signedIn: true, account: 'os_keyring', login: null });
+      expect(await provider.driver!.planUsage!(true)).toEqual({ usage: null, error: 'Not signed in to Mistral Vibe' });
     } finally {
       await provider.dispose?.();
       rmSync(home, { recursive: true, force: true });
