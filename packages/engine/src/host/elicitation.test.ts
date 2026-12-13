@@ -37,7 +37,7 @@ describe('elicitationCard', () => {
     expect(form({ pw: { type: 'string', format: 'password' } }).refused).toBe(SECRET_REFUSED);
     expect(form({ pw: { type: 'string', writeOnly: true } }).refused).toBe(SECRET_REFUSED);
     expect(form({ pw: { type: 'string', format: 'password' } }).fields).toEqual([]);
-    for (const key of ['pin_code', 'userPin', 'otpCode', 'passwd', 'pwd', 'mfa-code', 'twoFA', '2fa', 'oneTimeCode', 'verification_code', 'cvc', 'cardNumber', 'accessKey', 'APIKey', 'mypassword'])
+    for (const key of ['passCode', 'passPhrase', 'PassWord', 'db_pass', 'smtpPass', 'pass', 'wachtwoord', 'Passwort', 'Kennwort', 'mot de passe', 'contraseña', 'пароль', 'seedPhrase', 'mnemonic', 'recoveryKey', 'recovery_code', 'backupCode', 'securityCode', 'totp', 'token', 'accessToken', 'apiToken', 'refresh_token', 'tokens', 'ｐａｓｓｗｏｒｄ', 'pin_code', 'userPin', 'otpCode', 'passwd', 'pwd', 'mfa-code', 'twoFA', '2fa', 'oneTimeCode', 'verification_code', 'cvc', 'cardNumber', 'accessKey', 'APIKey', 'mypassword'])
       expect(form({ [key]: { type: 'string' } }).refused, key).toBe(SECRET_REFUSED);
     expect(form({ value: { type: 'string', description: 'Your one-time code' } }).refused).toBe(SECRET_REFUSED);
     // The message counts too: a field called `value` under "Enter your GitHub password".
@@ -45,7 +45,10 @@ describe('elicitationCard', () => {
   });
 
   it('leaves names that only contain a short secret word alone', () => {
-    for (const text of ['spinner', 'Pinterest board', 'option', 'Which project?', 'tokenizer']) expect(looksSecret(text), text).toBe(false);
+    for (const text of ['spinner', 'Pinterest board', 'option', 'Which project?', 'tokenizer', 'Did the tests pass?', 'maxTokens', 'max_tokens', 'outputTokens', 'bypass', 'compass']) expect(looksSecret(text), text).toBe(false);
+    // The keys too: a budget of tokens, and a field that is no secret, get a form.
+    expect(form({ maxTokens: { type: 'integer' }, passes: { type: 'integer' } }).refused).toBeNull();
+    expect(elicitationCard({ server: 'ci', message: 'Did the tests pass?', schema: { type: 'object', properties: { ok: { type: 'boolean' } } } }).refused).toBeNull();
   });
 
   it('refuses a field it can’t show', () => {

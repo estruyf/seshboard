@@ -31,10 +31,11 @@ export const LINK_ODD = 'This link has a login in it or a name too long to show,
 const MODE_REFUSED = 'Seshboard can’t show this kind of request, so decline it.';
 
 /** Text into lowercase words: `userPin`, `pin_code`, `APIKey` and `one-time` read as `user pin`, `pin code`, `api key`, `one time`. */
-const words = (t: string): string => t.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').replace(/[_\-.:/]+/g, ' ').toLowerCase();
+const words = (t: string): string => t.normalize('NFKC').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').replace(/[_\-.:/]+/g, ' ').toLowerCase();
 // Long names match inside a word too (`mypassword`); short ones only as a word of their own, so `spinner` is no PIN.
-const SECRET_IN = /pass(word|phrase|wd)|secret|credential|api ?key|access ?key|private ?key|card ?number|one ?time|verification ?code|two ?factor/;
-const SECRET_WORD = /\b(passcode|pwd|pin|otp|(2|two) ?fa|mfa|cvv|cvc|tokens?)\b/;
+const SECRET_IN = /pass ?(word|phrase|wd|code)|passw|wachtwoord|mot de passe|kennwort|contrase|пароль|secret|credential|api ?key|access ?key|private ?key|card ?number|one ?time|verification ?code|two ?factor|seed ?phrase|mnemonic|recovery ?(code|phrase|key)|backup ?code|security ?code/;
+// `maxTokens` is a budget, not a secret; `accessToken` and `refresh_token` are.
+const SECRET_WORD = /\b(pwd|pin|otp|totp|(2|two) ?fa|mfa|cvv|cvc)\b|(?<!\b(max|min|num|total|input|output) )\btokens?\b/;
 
 /** Whether a name, label or message asks for a password or another secret. The MCP spec says servers must ask for those on a page (URL mode). */
 export function looksSecret(text: string): boolean {
@@ -49,7 +50,8 @@ const text = (v: unknown, max: number): string | null => (typeof v === 'string' 
 function fieldOf(key: string, raw: unknown, required: boolean): ElicitationField | 'secret' | 'unsupported' {
   const s = obj(raw);
   const title = text(s.title, 200);
-  if (s.writeOnly === true || [key, title, s.description, s.format].some((v) => typeof v === 'string' && looksSecret(v))) return 'secret';
+  // A bare `pass` (`db_pass`, `smtpPass`) only in the key: in a sentence it is "did the tests pass?".
+  if (s.writeOnly === true || /\bpass\b/.test(words(key)) || [key, title, s.description, s.format].some((v) => typeof v === 'string' && looksSecret(v))) return 'secret';
   const base = { key: key.slice(0, 200), label: title ?? key.slice(0, 200), description: text(s.description, 1000), required };
   const scalar = (v: unknown) => (typeof v === 'string' ? v.slice(0, 2000) : typeof v === 'number' || typeof v === 'boolean' ? v : null);
   if (s.type === 'string' && (Array.isArray(s.enum) || Array.isArray(s.oneOf))) {
