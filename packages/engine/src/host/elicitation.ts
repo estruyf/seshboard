@@ -27,10 +27,20 @@ export const declineElicitation = async (): Promise<ElicitationReply> => ({ acti
 export const SECRET_REFUSED = 'This form asks for a password or another secret. Seshboard does not take secrets in a form, so decline it.';
 export const FIELD_REFUSED = 'This form has a field Seshboard can’t show, so decline it.';
 export const LINK_REFUSED = 'Seshboard opens only web links (http and https), so decline it.';
+export const LINK_ODD = 'This link has a login in it or a name too long to show, so decline it.';
 const MODE_REFUSED = 'Seshboard can’t show this kind of request, so decline it.';
 
-/** A field's name, title or format that asks for a secret. The MCP spec says servers must ask for those on a page (URL mode). */
-const SECRET = /pass(word|phrase|code)?\b|secret|token|api[\s_-]?key|private[\s_-]?key|credential|\bpin\b|\botp\b|\bcvv\b/i;
+/** Text into lowercase words: `userPin`, `pin_code`, `APIKey` and `one-time` read as `user pin`, `pin code`, `api key`, `one time`. */
+const words = (t: string): string => t.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').replace(/[_\-.:/]+/g, ' ').toLowerCase();
+// Long names match inside a word too (`mypassword`); short ones only as a word of their own, so `spinner` is no PIN.
+const SECRET_IN = /pass(word|phrase|wd)|secret|credential|api ?key|access ?key|private ?key|card ?number|one ?time|verification ?code|two ?factor/;
+const SECRET_WORD = /\b(passcode|pwd|pin|otp|(2|two) ?fa|mfa|cvv|cvc|tokens?)\b/;
+
+/** Whether a name, label or message asks for a password or another secret. The MCP spec says servers must ask for those on a page (URL mode). */
+export function looksSecret(text: string): boolean {
+  const w = words(text);
+  return SECRET_IN.test(w) || SECRET_WORD.test(w);
+}
 
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 const text = (v: unknown, max: number): string | null => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
@@ -39,7 +49,7 @@ const text = (v: unknown, max: number): string | null => (typeof v === 'string' 
 function fieldOf(key: string, raw: unknown, required: boolean): ElicitationField | 'secret' | 'unsupported' {
   const s = obj(raw);
   const title = text(s.title, 200);
-  if (s.writeOnly === true || [key, title, s.format].some((v) => typeof v === 'string' && SECRET.test(v))) return 'secret';
+  if (s.writeOnly === true || [key, title, s.description, s.format].some((v) => typeof v === 'string' && looksSecret(v))) return 'secret';
   const base = { key: key.slice(0, 200), label: title ?? key.slice(0, 200), description: text(s.description, 1000), required };
   const scalar = (v: unknown) => (typeof v === 'string' ? v.slice(0, 2000) : typeof v === 'number' || typeof v === 'boolean' ? v : null);
   if (s.type === 'string' && (Array.isArray(s.enum) || Array.isArray(s.oneOf))) {
@@ -69,10 +79,14 @@ export function elicitationCard(ask: ElicitationAsk): ElicitationCard {
       url = null;
     }
     if (!url || (url.protocol !== 'https:' && url.protocol !== 'http:') || url.href.length > 4096) return { ...card, refused: LINK_REFUSED };
+    // `https://good.com@evil.com` goes to evil.com; a name over DNS's limits wouldn't fit the card's host either.
+    if (url.username || url.password || url.hostname.length > 253 || url.hostname.split('.').some((label) => label.length > 63)) return { ...card, refused: LINK_ODD };
     // `host` is punycode for a name in another script, so a look-alike can't pass for the real one.
     return { ...card, url: url.href, host: url.host };
   }
   if (ask.mode && ask.mode !== 'form') return { ...card, refused: MODE_REFUSED };
+  // "Enter your GitHub password" over a field called `value` is a secret too.
+  if (looksSecret(card.message)) return { ...card, refused: SECRET_REFUSED };
   const schema = obj(ask.schema);
   const required = new Set(Array.isArray(schema.required) ? schema.required.filter((r): r is string => typeof r === 'string') : []);
   const entries = Object.entries(obj(schema.properties));

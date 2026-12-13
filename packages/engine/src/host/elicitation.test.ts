@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { elicitationCard, elicitationReply, FIELD_REFUSED, LINK_REFUSED, SECRET_REFUSED } from './elicitation.ts';
+import { elicitationCard, elicitationReply, FIELD_REFUSED, LINK_ODD, LINK_REFUSED, looksSecret, SECRET_REFUSED } from './elicitation.ts';
 
 const form = (properties: Record<string, unknown>, required: string[] = []) => elicitationCard({ server: 'tickets', message: 'Which project?', schema: { type: 'object', properties, required } });
 
@@ -37,6 +37,15 @@ describe('elicitationCard', () => {
     expect(form({ pw: { type: 'string', format: 'password' } }).refused).toBe(SECRET_REFUSED);
     expect(form({ pw: { type: 'string', writeOnly: true } }).refused).toBe(SECRET_REFUSED);
     expect(form({ pw: { type: 'string', format: 'password' } }).fields).toEqual([]);
+    for (const key of ['pin_code', 'userPin', 'otpCode', 'passwd', 'pwd', 'mfa-code', 'twoFA', '2fa', 'oneTimeCode', 'verification_code', 'cvc', 'cardNumber', 'accessKey', 'APIKey', 'mypassword'])
+      expect(form({ [key]: { type: 'string' } }).refused, key).toBe(SECRET_REFUSED);
+    expect(form({ value: { type: 'string', description: 'Your one-time code' } }).refused).toBe(SECRET_REFUSED);
+    // The message counts too: a field called `value` under "Enter your GitHub password".
+    expect(elicitationCard({ server: 'gh', message: 'Enter your GitHub password', schema: { type: 'object', properties: { value: { type: 'string' } } } }).refused).toBe(SECRET_REFUSED);
+  });
+
+  it('leaves names that only contain a short secret word alone', () => {
+    for (const text of ['spinner', 'Pinterest board', 'option', 'Which project?', 'tokenizer']) expect(looksSecret(text), text).toBe(false);
   });
 
   it('refuses a field it can’t show', () => {
@@ -51,6 +60,16 @@ describe('elicitationCard', () => {
     expect(card.host).toBe('xn--pple-43d.com');
     expect(elicitationCard({ server: 'docs', message: 'x', mode: 'url', url: 'javascript:alert(1)' }).refused).toBe(LINK_REFUSED);
     expect(elicitationCard({ server: 'docs', message: 'x', mode: 'url', url: 'file:///etc/passwd' }).refused).toBe(LINK_REFUSED);
+  });
+
+  it('refuses a link with a login in it, or a host name too long to show', () => {
+    const link = (url: string) => elicitationCard({ server: 'docs', message: 'x', mode: 'url', url });
+    expect(link('https://good.com@evil.com/').refused).toBe(LINK_ODD);
+    expect(link('https://user:pw@evil.com/').refused).toBe(LINK_ODD);
+    expect(link(`https://${'a'.repeat(64)}.com/`).refused).toBe(LINK_ODD);
+    expect(link(`https://${Array.from({ length: 5 }, () => 'a'.repeat(60)).join('.')}.com/`).refused).toBe(LINK_ODD);
+    const ok = link(`https://${'a'.repeat(63)}.com/`);
+    expect([ok.refused, ok.host]).toEqual([null, `${'a'.repeat(63)}.com`]);
   });
 });
 
