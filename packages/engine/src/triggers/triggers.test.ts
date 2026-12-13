@@ -503,6 +503,24 @@ describe('the watcher', () => {
     expect(byKey).toEqual({ 'lint@aaa': 'started', 'test@bbb': 'replaced', 'test@ccc': 'waiting' });
   });
 
+  it('Check now reads gh again even when a read that was already under way fills the cache after the call', async () => {
+    const w = world();
+    const t = w.save({ source: { kind: 'issues', label: 'seshboard' } });
+    await w.tick();
+    expect(w.store.get(t.id)).toMatchObject({ seededAt: START + 5 * MINUTE, failures: 0 });
+    // The tick's read answers with the signed-in list while gh signs out and Check now is called meanwhile.
+    let once = true;
+    w.intercept.answer = (args) => {
+      if (!once || args[0] !== 'issue' || args[1] !== 'list') return null;
+      once = false;
+      void w.watcher.checkNow(t.id);
+      w.fake.write((s) => (s.fail = 'signed-out'));
+      return { code: 0, stdout: '[]', stderr: '', missing: false };
+    };
+    await w.tick();
+    expect(w.store.get(t.id)).toMatchObject({ failures: 1, lastError: 'gh is signed out' });
+  });
+
   it('pauses a trigger after five failed checks in a row, with the reason, and a success resets the count', async () => {
     const w = world({ fail: 'signed-out' });
     const t = w.save({ source: { kind: 'issues', label: 'seshboard' } });

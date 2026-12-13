@@ -387,12 +387,12 @@ export class TriggerWatcher {
 
   /** Checks one trigger now, due or not (Check now). Its source is read again, not from the last minute's answer. */
   checkNow(id: string): Promise<void> {
-    const trigger = this.deps.store.get(id);
-    if (trigger) {
-      for (const key of [...this.reads.keys()]) if (key.startsWith(`${trigger.projectRoot}\u0000`)) this.reads.delete(key);
-      this.forced.add(id);
-    }
+    if (this.deps.store.get(id)) this.forced.add(id);
     return this.check();
+  }
+
+  private forgetReads(root: string): void {
+    for (const key of [...this.reads.keys()]) if (key.startsWith(`${root}\u0000`)) this.reads.delete(key);
   }
 
   /** A session's state changed (it finished, it waits for you): a slot may be free, a label may move. */
@@ -661,6 +661,9 @@ export class TriggerWatcher {
       const hours = triggerHours(trigger, budget.hours);
       if (!forced && (!inActiveHours(hours, now) || !triggerDue(trigger, now))) continue;
       checked.add(trigger.id);
+      // Dropped here, as the check starts, not when Check now was called: a read already under way (the first look a
+      // save starts) can fill the cache after that with an answer from before, and the check would take it as fresh.
+      if (forced) this.forgetReads(trigger.projectRoot);
       await this.checkOne(trigger, found);
     }
     await this.fill(found, checked);
