@@ -29,7 +29,7 @@ function fakeSdk(auth: { isAuthenticated: boolean; statusMessage?: string; login
     on: (h) => ((handler = h), () => (handler = undefined)),
     send: async ({ prompt, attachments }) => (calls.push(`send:${prompt}:${attachments?.length ?? 0}`), 'm1'),
     abort: async () => void calls.push('abort'),
-    setModel: async (model, o) => void calls.push(`model:${model}${o?.reasoningEffort ? `:${o.reasoningEffort}` : ''}${o && 'autoTier' in o ? `:tier=${o.autoTier}` : ''}`),
+    setModel: async (model, o) => void calls.push(`model:${model}${o?.reasoningEffort ? `:${o.reasoningEffort}` : ''}${o && 'autoTier' in o ? `:tier=${o.autoTier}` : ''}${o?.fusionTier ? `:fusion=${o.fusionTier}` : ''}`),
     disconnect: async () => void calls.push('disconnect'),
     rpc: {
       mode: {
@@ -393,14 +393,15 @@ describe('copilotDriver', () => {
     expect(driver.modes.map((m) => m.value)).toEqual(['default', 'acceptEdits', 'plan', 'auto']);
   });
 
-  it('offers Fusion tiers after Auto, starts and switches to them as Auto with the tier, and reports them back', async () => {
+  it('offers Fusion tiers after Auto, starts and switches to them with the tier, and reports them back', async () => {
     const sdk = fakeSdk();
     const tier = (id: string, displayName: string, more: Partial<CopilotAutoTier> = {}): CopilotAutoTier => ({ id, displayName, description: `${displayName} routing`, type: 'fusion', status: { enabled: true }, ...more });
-    sdk.auto.tiers = [tier('fusion-standard', 'Fusion Standard'), tier('fusion-max', 'Fusion Max'), tier('balance', 'Balance', { type: 'auto' }), tier('fusion-high', 'Fusion High', { status: { enabled: false } })];
+    sdk.auto.tiers = [tier('fusion-standard', 'Fusion Standard'), tier('fusion-max', 'Fusion Max'), tier('balance', 'Balance', { type: 'auto' }), tier('fusion-high', 'Fusion High', { status: { enabled: false } }), tier('hydrafusion', 'High', { fusionTier: 'high' })];
     const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
     expect((await driver.models()).map((m) => [m.value, m.displayName, m.supportsEffort])).toEqual([
       ['auto:fusion-standard', 'Fusion Standard', false],
       ['auto:fusion-max', 'Fusion Max', false],
+      ['auto:hydrafusion', 'Copilot Fusion High', false],
       ['gpt-5-mini', 'GPT-5 mini', true],
     ]);
 
@@ -414,10 +415,16 @@ describe('copilotDriver', () => {
     await expect(session.setEffort!('low')).rejects.toThrow(/Fusion picks its own effort/);
 
     await session.setModel('auto:fusion-standard');
+    // Fusion's own tiers go as Copilot CLI's `--model fusion --fusion-tier`.
+    await session.setModel('auto:hydrafusion');
     // Back to Copilot's default: Auto's own routing again.
     await session.setModel(null);
     await session.setModel('gpt-5-mini');
-    expect(sdk.calls.filter((c) => c.startsWith('model:'))).toEqual(['model:auto:tier=fusion-standard', 'model:auto:tier=null', 'model:gpt-5-mini']);
+    expect(sdk.calls.filter((c) => c.startsWith('model:'))).toEqual(['model:auto:tier=fusion-standard', 'model:fusion:fusion=high', 'model:auto:tier=null', 'model:gpt-5-mini']);
+
+    await driver.start({ cwd: '/w', model: 'auto:hydrafusion-max', effort: null, permissionMode: 'default' }, recorder().events);
+    expect(sdk.options()).toMatchObject({ model: 'fusion', fusionTier: 'max' });
+    expect(sdk.options().autoTier).toBeUndefined();
   });
 
   it("lists the models the runtime has for the account now, without the ones its policy turned off", async () => {

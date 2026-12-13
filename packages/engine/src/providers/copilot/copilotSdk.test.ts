@@ -45,6 +45,12 @@ describe('sdkSessionOptions', () => {
     expect(asked).toEqual([{ kind: 'read', path: '/a' }]);
   });
 
+  it("puts Fusion's tier under github.capi as Copilot CLI's --fusion-tier", () => {
+    const options = sdkSessionOptions({ workingDirectory: '/w', clientName: 'seshboard', model: 'fusion', fusionTier: 'high', streaming: false, onPermissionRequest: async () => ({ kind: 'reject' }) });
+    expect(options.model).toBe('fusion');
+    expect(options.github).toEqual({ capi: { fusionTier: 'high' } });
+  });
+
   it('leaves out the groups a session does not use', () => {
     const options = sdkSessionOptions({ workingDirectory: '/w', clientName: 'seshboard', streaming: false, onPermissionRequest: async () => ({ kind: 'reject' }) });
     expect(options.github).toBeUndefined();

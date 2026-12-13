@@ -56,8 +56,8 @@ export interface CopilotSdkSession {
     /** Its shell commands and agents, the ones running in the background among them. */
     tasks: { list(): Promise<{ tasks: CopilotTask[] }>; cancel(params: { id: string }): Promise<{ cancelled: boolean }> };
   };
-  /** `autoTier`: one of Auto's routing preferences (Fusion), only with `auto`; null goes back to Auto's default. */
-  setModel(model: string, options?: { reasoningEffort?: Effort; autoTier?: string | null }): Promise<void>;
+  /** `autoTier`: one of Auto's routing preferences, only with `auto`; null goes back to Auto's default. `fusionTier`: Fusion's tier, with `fusion`. */
+  setModel(model: string, options?: { reasoningEffort?: Effort; autoTier?: string | null; fusionTier?: string }): Promise<void>;
   disconnect(): Promise<void>;
 }
 
@@ -69,8 +69,10 @@ export interface CopilotSessionOptions {
   sessionId?: string;
   workingDirectory: string;
   model?: string;
-  /** One of Auto's routing preferences (Fusion), with `model: 'auto'`. */
+  /** One of Auto's routing preferences, with `model: 'auto'`. */
   autoTier?: string;
+  /** Fusion's tier (`standard`, `high`, `max`), with `model: 'fusion'`. */
+  fusionTier?: string;
   reasoningEffort?: Effort;
   streaming: boolean;
   /** Copilot keeps what each turn changed in files, which Rewind restores. */
@@ -221,10 +223,8 @@ export interface CopilotDriver extends ProviderDriver {
 }
 
 /** A session's model in its options: Fusion's tiers are Auto with the tier. */
-const modelOptions = (model: string | null | undefined): Pick<CopilotSessionOptions, 'model' | 'autoTier'> => {
-  if (!model) return {};
-  const { model: id, autoTier } = copilotModel(model);
-  return { model: id, ...(autoTier ? { autoTier } : {}) };
+const modelOptions = (model: string | null | undefined): Pick<CopilotSessionOptions, 'model' | 'autoTier' | 'fusionTier'> => {
+  return model ? copilotModel(model) : {};
 };
 
 /** How long a companion's look may run, as Claude Code's (`HostManager.lookAround`). */
@@ -772,9 +772,9 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
         },
         async setModel(next: string | null) {
           // Copilot's own default is `auto`. The effort goes back to the model's default.
-          const { model: id, autoTier } = copilotModel(next ?? 'auto');
+          const { model: id, autoTier, fusionTier } = copilotModel(next ?? 'auto');
           // Leaving a Fusion tier for Auto takes Auto's default routing again; a runtime without tiers is never sent one.
-          const tier = autoTier ? { autoTier } : id === 'auto' && isTierModel(model) ? { autoTier: null } : null;
+          const tier = fusionTier ? { fusionTier } : autoTier ? { autoTier } : id === 'auto' && isTierModel(model) ? { autoTier: null } : null;
           await session.setModel(id, tier ?? undefined);
           model = next;
         },
