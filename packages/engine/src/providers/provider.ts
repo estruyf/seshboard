@@ -120,6 +120,8 @@ export interface DriverEvents {
   mode?(mode: PermissionMode): void;
   /** The work it keeps running in the background now (shell commands, agents), for the pill and the panel. */
   tasks?(tasks: BackgroundTask[]): void;
+  /** The provider is summarising the conversation to make room (the session shows "Compacting"). */
+  compacting?(on: boolean): void;
 }
 
 /** An MCP server an agent starts as a process and talks to over stdio (Seshboard's `visualize`). */

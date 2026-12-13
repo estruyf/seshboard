@@ -109,7 +109,7 @@ function fakeSdk(auth: { isAuthenticated: boolean; statusMessage?: string; login
 }
 
 function recorder() {
-  const log = { stream: [] as Array<Omit<StreamDelta, 'sessionId'>>, messages: [] as RawSessionMessage[], states: [] as string[], permissions: [] as Array<Omit<PermissionRequest, 'sessionId'>>, done: [] as string[], usage: [] as unknown[], models: [] as string[], tasks: [] as BackgroundTask[][], modes: [] as string[] };
+  const log = { stream: [] as Array<Omit<StreamDelta, 'sessionId'>>, messages: [] as RawSessionMessage[], states: [] as string[], permissions: [] as Array<Omit<PermissionRequest, 'sessionId'>>, done: [] as string[], usage: [] as unknown[], models: [] as string[], tasks: [] as BackgroundTask[][], modes: [] as string[], compacting: [] as boolean[] };
   const events: DriverEvents = {
     stream: (d) => log.stream.push(d),
     messages: (m) => log.messages.push(...m),
@@ -120,6 +120,7 @@ function recorder() {
     model: (m) => log.models.push(m),
     tasks: (t) => log.tasks.push(t),
     mode: (m) => log.modes.push(m),
+    compacting: (on) => log.compacting.push(on),
   };
   return { log, events };
 }
@@ -447,6 +448,19 @@ describe('copilotDriver', () => {
     sdk.emit({ type: 'assistant.usage', data: { cost: 0.33 } });
     expect(log.usage).toEqual([{ contextTokens: 13_289, contextMax: 128_000 }, { contextTokens: 14_000, contextMax: 128_000, categories: [{ name: 'System prompt', tokens: 3000 }, { name: 'Messages', tokens: 10_000 }, { name: 'Tool definitions', tokens: 1000 }] }, { spent: { amount: 0.33, unit: 'premium requests' } }, { spent: { amount: 0.66, unit: 'premium requests' } }]);
     expect(driver.modes.map((m) => m.value)).toEqual(['default', 'acceptEdits', 'plan', 'auto']);
+  });
+
+  it('shows a compaction while it runs, and the note Claude Code shows once it is done', async () => {
+    const sdk = fakeSdk();
+    const { log, events } = recorder();
+    await copilotDriver({ binary, env, createClient: sdk.createClient }).start({ cwd: '/work/demo', model: null, permissionMode: 'default' }, events);
+    sdk.emit({ type: 'session.compaction_start', id: 'c1', data: { trigger: 'auto' } });
+    sdk.emit({ type: 'session.compaction_complete', id: 'c2', data: { success: true, messagesRemoved: 12 } });
+    sdk.emit({ type: 'session.compaction_start', id: 'c3', data: {} });
+    sdk.emit({ type: 'session.compaction_complete', id: 'c4', data: { success: false, error: 'No summary' } });
+    expect(log.compacting).toEqual([true, false, true, false]);
+    // Only the one that worked leaves the note.
+    expect(log.messages.map((m) => [m.uuid, m.type, (m.message as { subtype?: string }).subtype])).toEqual([['c2', 'system', 'compact_boundary']]);
   });
 
   it('offers Fusion tiers after Auto, starts and switches to them with the tier, and reports them back', async () => {

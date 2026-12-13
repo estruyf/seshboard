@@ -16,7 +16,7 @@ export class CopilotLive {
   /** Premium requests this session has used while it ran here. */
   private spent = 0;
 
-  constructor(private readonly events: Pick<DriverEvents, 'stream' | 'messages' | 'state' | 'usage' | 'model'>) {}
+  constructor(private readonly events: Pick<DriverEvents, 'stream' | 'messages' | 'state' | 'usage' | 'model' | 'compacting'>) {}
 
   handle(event: CopilotEvent): void {
     const data = (event.data ?? {}) as Record<string, unknown>;
@@ -66,6 +66,12 @@ export class CopilotLive {
         if (model) this.events.model(model);
         break;
       }
+      case 'session.compaction_start':
+        this.events.compacting?.(true);
+        break;
+      case 'session.compaction_complete':
+        this.events.compacting?.(false);
+        break;
       case 'session.idle':
         this.clear();
         this.events.state('idle');

@@ -638,6 +638,20 @@ describe('ProviderHosts move, context and retry', () => {
     expect((await hosts.context(ID)).categories).toEqual([]);
   });
 
+  it('shows a compaction while it runs, and drops it when the turn ends', async () => {
+    const { hosts, events, last, turn } = setup();
+    await send(hosts, 'go');
+    turn.start();
+    events().compacting!(true);
+    expect(last().compacting).toBe(true);
+    events().compacting!(false);
+    expect(last().compacting).toBe(false);
+    // A turn that ends in the middle of one (stopped, failed) leaves nothing behind.
+    events().compacting!(true);
+    turn.end();
+    expect(last().compacting).toBe(false);
+  });
+
   it('does not send a message again that the provider got, even when its turn failed', async () => {
     const { hosts, calls, turn, events } = setup();
     await send(hosts, 'fix it');

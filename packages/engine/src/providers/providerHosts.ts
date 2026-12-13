@@ -901,7 +901,7 @@ export class ProviderHosts {
         host.stopping = false;
         // Stop holds Up next, and so does a failed turn; Send now (`continue`) goes on with it.
         const queueHold = !host.queue.length ? null : state === 'error' ? 'error' : stopped === 'hold' ? 'stopped' : host.info.queueHold;
-        this.update(host, state === 'error' ? { state: 'error', error: error ?? null, queueHold } : { state: 'idle', queueHold });
+        this.update(host, { ...(state === 'error' ? { state: 'error' as const, error: error ?? null, queueHold } : { state: 'idle' as const, queueHold }), ...(host.info.compacting ? { compacting: false } : {}) });
         if (ended) {
           const outcome: TurnOutcome =
             state === 'error'
@@ -962,6 +962,9 @@ export class ProviderHosts {
         // A new session has no id yet while its driver starts: `create` saves the mode it ends up with.
         if (id()) this.deps.settings?.set(id(), { permissionMode: mode });
         this.update(host, { permissionMode: mode });
+      },
+      compacting: (on: boolean) => {
+        if ((host.info.compacting === true) !== on) this.update(host, { compacting: on });
       },
       tasks: (tasks: BackgroundTask[]) => {
         if (JSON.stringify(tasks) !== JSON.stringify(host.info.backgroundTasks)) this.update(host, { backgroundTasks: tasks });

@@ -224,6 +224,9 @@ export class CopilotConverter {
         // A call that never started or ended (declined, stopped) still shows, where it was made. Idle isn't written to
         // disk, so a stop, a shutdown and a resume end them too.
         return this.flush();
+      case 'session.compaction_complete':
+        // Claude Code's note for it. A compaction that failed changed nothing: no note.
+        return data.success === false ? [] : [{ ...base, type: 'system', message: { subtype: 'compact_boundary' } }];
       case 'tool.execution_complete': {
         const id = str(data.toolCallId) ?? '';
         if (this.hidden.has(id)) return [];
