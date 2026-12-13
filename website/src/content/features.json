@@ -27,6 +27,11 @@
       "page": "sessions/sidebar"
     },
     {
+      "id": "feature:mcp-elicitation",
+      "name": "MCP servers' questions: a form or a page to open, on one card for every agent",
+      "page": "permissions"
+    },
+    {
       "id": "feature:note-panel",
       "name": "Note in the session header and the Note panel",
       "page": "sessions/sidebar"
