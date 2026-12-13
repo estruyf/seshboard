@@ -2497,6 +2497,7 @@ export function createEngine(options: EngineOptions): Engine {
     settings: sessionSettings,
     upNext,
     onUpNext: (sessionId, queue) => broadcast('upNext.changed', { sessionId, queue }),
+    commandsChanged: () => broadcast('commands.changed', {}),
     ...hostEvents,
     onCreated: (id, cwd) => {
       hostEvents.onCreated(id);

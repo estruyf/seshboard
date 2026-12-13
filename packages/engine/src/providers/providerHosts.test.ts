@@ -310,6 +310,16 @@ describe('ProviderHosts session actions', () => {
     session.reloadSkills = () => new Promise(() => {});
     await hosts.reloadSkills();
     expect(logged).toEqual([expect.stringContaining('no answer')]);
+    // One that answers late tells the windows once.
+    let changed = 0;
+    let finishLate: () => void = () => {};
+    (hosts as unknown as { deps: ProviderHostsDeps }).deps.commandsChanged = () => void changed++;
+    session.reloadSkills = () => new Promise<void>((resolve) => (finishLate = resolve));
+    await hosts.reloadSkills();
+    expect(changed).toBe(0);
+    finishLate();
+    await new Promise((r) => setTimeout(r, 5));
+    expect(changed).toBe(1);
     // A CLI without the method fails every time and is logged the first time only.
     session.reloadSkills = async () => Promise.reject(new Error('Unhandled method session.skills.reload'));
     await hosts.reloadSkills();

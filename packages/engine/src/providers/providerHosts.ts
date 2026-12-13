@@ -79,6 +79,8 @@ export interface ProviderHostsDeps {
   personalMemory?(provider: OptionalProvider): { text: string; dir: string } | null;
   /** Seshboard's own throwaway sessions (Ask's forks), which the sidebar never lists. */
   ephemeral?: { add(sessionId: string): void };
+  /** A session's reload of its skills finished after Reload skills gave up on it: the windows read their `/` lists again. */
+  commandsChanged?(): void;
   /** A session is a pipeline's read-only step: when it resumes, only tools that read run. */
   readOnly?(sessionId: string): boolean;
   /** A pipeline's plan step had its plan approved: what its agent gets instead (the next step builds it), as Claude Code's. */
@@ -497,13 +499,17 @@ export class ProviderHosts {
   /** Sessions whose reload already failed once: a CLI without `skills.reload` is logged once, not on every reload. */
   private readonly reloadFailed = new Set<string>();
 
-  /** One session's reload, given `RELOAD_SKILLS_MS`: a slow one is logged and left, so Reload skills never waits on it. */
+  /** One session's reload, given `reloadMs`: a slow one is logged and left, so Reload skills never waits on it. If it finishes later, the windows are told once. */
   private async reloadSkillsOf(sessionId: string, session: DriverSession): Promise<void> {
     if (!session.reloadSkills) return;
     let timer: NodeJS.Timeout | undefined;
     const timedOut = new Promise<'timeout'>((resolve) => (timer = setTimeout(() => resolve('timeout'), this.reloadMs)));
+    const reload = session.reloadSkills();
     try {
-      if ((await Promise.race([session.reloadSkills().then(() => 'done' as const), timedOut])) === 'timeout') this.deps.log('warn', `Reload skills for ${sessionId}: no answer in ${this.reloadMs / 1000}s, going on`);
+      if ((await Promise.race([reload.then(() => 'done' as const), timedOut])) === 'timeout') {
+        this.deps.log('warn', `Reload skills for ${sessionId}: no answer in ${this.reloadMs / 1000}s, going on`);
+        reload.then(() => this.deps.commandsChanged?.(), () => {});
+      }
     } catch (error) {
       if (!this.reloadFailed.has(sessionId)) this.deps.log('warn', `Reload skills for ${sessionId}: ${(error as Error).message}`);
       this.reloadFailed.add(sessionId);
@@ -692,6 +698,7 @@ export class ProviderHosts {
     const host = this.hosts.get(sessionId);
     if (!host) return;
     this.hosts.delete(sessionId);
+    this.reloadFailed.delete(sessionId);
     this.moveWhenIdle.delete(sessionId);
     await host.session?.close().catch((error: Error) => this.deps.log('warn', `Closing ${sessionId}: ${error.message}`));
     this.update(host, { state: 'closed' });
@@ -740,6 +747,7 @@ export class ProviderHosts {
       host.session = await adapter.driver.start({ cwd, model, effort, permissionMode, resume: sessionId, readOnly: host.readOnly, ...(await this.ownServers(host)), ...this.appended(host), ...this.memoryFor(adapter) }, this.eventsFor(host));
     } catch (error) {
       this.hosts.delete(sessionId);
+      this.reloadFailed.delete(sessionId);
       this.update(host, { state: 'closed' });
       throw new RpcError('PROVIDER_FAILED', (error as Error).message);
     }
