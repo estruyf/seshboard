@@ -2,7 +2,7 @@ import { ViewHeader } from '../ViewHeader.tsx';
 import { openSidePanelOnStart } from '../../state/sidePanelOnStart.ts';
 import { CalendarClock, ChevronDown, Clock, CornerDownRight, Folder, FolderGit2, GitBranch, Info, Link2, ListEnd, MessageCircleQuestion, Play, ShieldCheck, TriangleAlert, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AUTO_MODEL, describe as describeRule, notWithYet, PROVIDER_NAMES, remoteOnlyBranches, PROVIDER_SHORT_NAMES, projectOf, type OptionalProvider, type SessionProvider, type ContextItem, type Effort, type GithubIssueDetail, type ProviderFeature, type GithubPrDetail, type ImageAttachment, type LaterDraft, type LaterItem, type PermissionMode, type ProjectInspection, type Schedule, type QueueWaitFor, type SlashCommand, type WorktreeStatus } from '@seshboard/protocol/client';
+import { AUTO_MODEL, menuChoices, describe as describeRule, notWithYet, PROVIDER_NAMES, remoteOnlyBranches, PROVIDER_SHORT_NAMES, projectOf, type OptionalProvider, type SessionProvider, type ContextItem, type Effort, type GithubIssueDetail, type ProviderFeature, type GithubPrDetail, type ImageAttachment, type LaterDraft, type LaterItem, type PermissionMode, type ProjectInspection, type Schedule, type QueueWaitFor, type SlashCommand, type WorktreeStatus } from '@seshboard/protocol/client';
 import { useProvider, useProviderReadiness, useProviders } from '../../state/providersStore.ts';
 import { ProviderUsage } from '../providers/ProviderUsage.tsx';
 import { hasPlanUsage } from '../providers/quotaText.ts';
@@ -1343,7 +1343,7 @@ function LocalNewSession() {
               label: runWithModel ? (readiness?.models.find((m) => m.value === runWithModel)?.displayName ?? runWithModel) : 'Default model',
               // Another model starts on its own effort.
               onChange: (model) => (pickForProvider(), setProviderModel(model), setProviderEffort('')),
-              choices: [{ value: '', label: 'Default model', description: `What ${PROVIDER_NAMES[runWith]} picks` }, ...(readiness?.models ?? []).map((m) => ({ value: m.value, label: m.displayName }))],
+              choices: [{ value: '', label: 'Default model', description: `What ${PROVIDER_NAMES[runWith]} picks` }, ...menuChoices(readiness?.models ?? [], runWithModel).map((m) => ({ value: m.value, label: m.displayName }))],
             }
           : {
               value: shownModel,

@@ -1,6 +1,6 @@
 import { AlertCircle, ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, GripVertical, Plus, Trash2 } from 'lucide-react';
 import { useId, useState, type DragEvent, type ReactNode } from 'react';
-import { PIPELINE_LIMITS, PROVIDER_NAMES, type Effort, type ModelOption, type OptionalProvider, type PermissionMode, type PipelineClaudeStep, type PipelinePushStep, type ProviderFeature, type ProviderMode } from '@seshboard/protocol/client';
+import { menuChoices, PIPELINE_LIMITS, PROVIDER_NAMES, type Effort, type ModelOption, type OptionalProvider, type PermissionMode, type PipelineClaudeStep, type PipelinePushStep, type ProviderFeature, type ProviderMode } from '@seshboard/protocol/client';
 import { modelLabel } from '../../../lib/autoModel.ts';
 import { MODE_CHOICES, MODE_DOT, MODE_LABEL } from '../../../lib/modes.ts';
 import { mentionChoices, stepSummary } from '../../../state/pipelines.ts';
@@ -215,7 +215,7 @@ function ClaudeForm({ step, form, index, readOnly, onChange, models: claudeModel
 
   const modelOptions = [
     { value: '', label: 'Default model' },
-    ...models.filter((m) => m.value !== 'default').map((m) => ({ value: m.value, label: m.displayName })),
+    ...menuChoices(models, step.model).filter((m) => m.value !== 'default').map((m) => ({ value: m.value, label: m.displayName })),
     ...(step.model && !models.some((m) => m.value === step.model) ? [{ value: step.model, label: modelLabel(models, step.model) }] : []),
   ];
   const modes: PermissionMode[] = step.permissionMode && !MODE_CHOICES.includes(step.permissionMode) ? [...MODE_CHOICES, step.permissionMode] : MODE_CHOICES;
