@@ -9,7 +9,7 @@ import { codexInput } from './codexInput.ts';
 import { codexItemId } from './codexEvents.ts';
 import { codexCardId, CodexLive } from './codexLive.ts';
 import { CODEX_MODES, codexModeOf, codexModeSettings, modeOfSettings, sandboxPolicy } from './codexModes.ts';
-import { COMPACT_COMMAND, codexCapabilities, configuredMcp, isCompact, isCompactWithMore, MCP_RECONNECT_BUSY, MCP_RECONNECT_NOT_LOADED, MCP_TOGGLE_REFUSED, COMPACT_NO_INSTRUCTIONS, COMPACT_NOT_STEERED, REVIEW_COMMAND, REVIEW_NO_IMAGES, REVIEW_NOT_STEERED, reviewTarget } from './codexTools.ts';
+import { COMPACT_COMMAND, codexCapabilities, configuredMcp, isCompact, isCompactWithMore, MCP_RECONNECT_BUSY, MCP_RECONNECT_NOT_LOADED, MCP_TOGGLE_REFUSED, COMPACT_NO_INSTRUCTIONS, COMPACT_NOT_STEERED, codexBackgroundTasks, REVIEW_COMMAND, REVIEW_NO_IMAGES, REVIEW_NOT_STEERED, reviewTarget } from './codexTools.ts';
 import { codexAnswer, codexPermissionRequest, codexPlanCard } from './codexPermissions.ts';
 import { CodexUsage } from './codexUsage.ts';
 import type { CollaborationMode, HookMetadata, McpServerStatus, Methods, Model, ServerNotification, ServerRequest, SkillMetadata, ThreadItem, ThreadStartResponse, TurnStartParams, UserInput } from './protocol.ts';
@@ -141,6 +141,7 @@ const CRASHED = 'Codex stopped. Send a message to continue the session.';
 
 const obj = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
 const str = (value: unknown): string | null => (typeof value === 'string' ? value : null);
+const num = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null);
 
 /** The thread a notification or a request of Codex's is about. */
 const threadOf = (params: unknown): string | null => str(obj(params).threadId) ?? str(obj(obj(params).thread).id);
@@ -531,6 +532,10 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
        * that differ are another client's or Codex's own change, which the session follows. None before the first turn.
        */
       let sent: { model: string | null; mode: PermissionMode } | null = null;
+      /** When each running command's item started, by item id: its start time as a background task. */
+      const commandStarts = new Map<string, number>();
+      /** Each read of the background terminals gets a number: only the latest answer counts. */
+      let tasksSeq = 0;
       /** The plan item a Plan mode turn wrote, until the turn ends and its card goes up. */
       let plan: string | null = null;
       /** The plan card on screen (its id), and the approved plan's turn waiting for the mode to settle. */
@@ -612,6 +617,22 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
         if (!stopAsked) return;
         stopAsked = false;
         void server.request('turn/interrupt', { threadId, turnId: id }).catch((error: Error) => log('warn', `Stopping ${threadId}: ${error.message}`));
+      };
+
+      /**
+       * Reads the thread's background terminals (a command Codex keeps running after its turn) for the pill and the
+       * panel. Only while no turn runs: during one the list also holds the commands the turn waits for.
+       */
+      const refreshTasks = () => {
+        if (!events.tasks || !loaded || turnId !== null || starting || compacting) return;
+        const seq = ++tasksSeq;
+        void server.request('thread/backgroundTerminals/list', { threadId }).then(
+          ({ data }) => {
+            if (seq === tasksSeq && !closed) events.tasks?.(codexBackgroundTasks(data, commandStarts));
+          },
+          // An older Codex without them: no tasks.
+          () => {},
+        );
       };
 
       /** The plan card goes (a turn started, Stop, the session closed), unanswered. */
@@ -706,6 +727,9 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
             dropPlan();
           } else if (notification.method === 'item/completed' && obj(params.item).type === 'plan') {
             plan = str(obj(params.item).text)?.trim() || null;
+          } else if (notification.method === 'item/started' && obj(params.item).type === 'commandExecution') {
+            const itemId = str(obj(params.item).id);
+            if (itemId) commandStarts.set(itemId, num(params.startedAtMs) ?? Date.now());
           } else if (notification.method === 'turn/completed') {
             if (str(obj(params.turn).id) === turnId) turnId = null;
             stopAsked = false;
@@ -724,6 +748,12 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
             log('warn', `Codex ${notification.method} for ${threadId}: ${(error as Error).message}`);
           }
           if (notification.method === 'turn/completed') planReady(obj(params.turn));
+          // A command still running when its turn ends stays listed until its own end (checked live: its item completes then).
+          if (notification.method === 'turn/completed' || (notification.method === 'item/completed' && obj(params.item).type === 'commandExecution')) {
+            refreshTasks();
+            const itemId = str(obj(params.item).id);
+            if (itemId && notification.method === 'item/completed') commandStarts.delete(itemId);
+          }
         },
         request(request, signal) {
           const requestId = codexCardId(threadId, request.id);
@@ -765,6 +795,10 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
           compacting = false;
           release?.();
           release = null;
+          // The terminals went with the process.
+          tasksSeq++;
+          commandStarts.clear();
+          events.tasks?.([]);
           dropAll();
           for (const name of naming.values()) name('');
           events.state('error', CRASHED);
@@ -954,6 +988,11 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
         async setEffort(next: Effort | null) {
           effort = next;
           effortChanged = true;
+        },
+        async stopTask(taskId: string) {
+          if (!loaded) throw new Error("Codex isn't running this session right now");
+          const { terminated } = await server.request('thread/backgroundTerminals/terminate', { threadId, processId: taskId });
+          if (!terminated) throw new Error('Codex could not stop that command');
         },
         respond(requestId: string, decision: PermissionDecision) {
           if (requestId === planCard) return answerPlan(decision);

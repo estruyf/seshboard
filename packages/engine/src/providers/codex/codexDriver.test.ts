@@ -37,12 +37,13 @@ function recorder() {
     usage: () => {},
     model: (model) => void log.push(`model ${model}`),
     mode: (mode) => void log.push(`mode ${mode}`),
+    tasks: (tasks) => void log.push(`tasks ${tasks.map((t) => `${t.taskId}:${t.description}`).join(',')}`),
   };
   return { events, log, permissions };
 }
 
 /** A driver over a fake app-server, with a live handler and permission cards that only record what they get. */
-function setup(extra: { turnStart?: (params: Record<string, unknown>) => unknown; steer?: () => unknown; mcp?: () => unknown; options?: Partial<CodexDriverOptions> } = {}) {
+function setup(extra: { turnStart?: (params: Record<string, unknown>) => unknown; steer?: () => unknown; mcp?: () => unknown; terminals?: () => unknown[]; options?: Partial<CodexDriverOptions> } = {}) {
   let turns = 0;
   const server = fakeAppServer({
     'thread/start': () => ({ thread: thread(T, { source: 'appServer' }), model: 'gpt-5.5', reasoningEffort: 'medium', approvalPolicy: 'on-request', sandbox: {} }),
@@ -51,6 +52,8 @@ function setup(extra: { turnStart?: (params: Record<string, unknown>) => unknown
     'turn/steer': () => (extra.steer?.() as never) ?? { turnId: 'turn-1' },
     'turn/interrupt': () => ({}),
     'thread/unsubscribe': () => ({}),
+    'thread/backgroundTerminals/list': () => ({ data: (extra.terminals?.() ?? []) as never, nextCursor: null }),
+    'thread/backgroundTerminals/terminate': ({ processId }) => ({ terminated: processId === 'p1' }),
     'config/read': () => (extra.mcp?.() as never) ?? { config: {} },
     'model/list': () => ({ data: [model('gpt-5.5', { isDefault: true }), model('gpt-5-mini', { defaultReasoningEffort: 'low' }), model('secret', { hidden: true })], nextCursor: null }),
   });
@@ -255,6 +258,45 @@ describe('codexDriver', () => {
       const second = await planTurn();
       second.server.notify('turn/started', { threadId: T, turn: turn('turn-2') });
       expect(second.rec.log).toContain(`done ${second.rec.permissions[0]!.requestId}`);
+    });
+  });
+
+  describe('background terminals', () => {
+    it('lists the commands Codex keeps running after a turn as background tasks, and drops them when they end', async () => {
+      let terminals: unknown[] = [];
+      const { server, driver } = setup({ terminals: () => terminals });
+      const rec = recorder();
+      const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'auto' }, rec.events);
+      await session.send('run it', []);
+      server.notify('turn/started', { threadId: T, turn: turn('turn-1') });
+      server.notify('item/started', { threadId: T, turnId: 'turn-1', item: { type: 'commandExecution', id: 'exec-1', command: 'sleep 240', processId: 'p1' }, startedAtMs: 1000 });
+      // Not while the turn runs: the list would hold what the turn waits for.
+      server.notify('item/completed', { threadId: T, turnId: 'turn-1', item: { type: 'commandExecution', id: 'exec-0' } });
+      terminals = [{ itemId: 'exec-1', processId: 'p1', command: 'sleep 240', cwd: CWD }];
+      server.notify('turn/completed', { threadId: T, turn: { ...turn('turn-1'), status: 'completed' } });
+      await vi.waitFor(() => expect(rec.log).toContain('tasks p1:sleep 240'));
+      expect(rec.log.filter((l) => l.startsWith('tasks'))).toHaveLength(1);
+      // It ended on its own: its item completes, and the list is read again.
+      terminals = [];
+      server.notify('item/completed', { threadId: T, turnId: 'turn-1', item: { type: 'commandExecution', id: 'exec-1' } });
+      await vi.waitFor(() => expect(rec.log.at(-1)).toBe('tasks '));
+    });
+
+    it('stops one through Codex, and says when Codex could not', async () => {
+      const { server, driver } = setup();
+      const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'auto' }, recorder().events);
+      await session.stopTask!('p1');
+      expect(server.calls.at(-1)).toEqual({ method: 'thread/backgroundTerminals/terminate', params: { threadId: T, processId: 'p1' } });
+      await expect(session.stopTask!('p2')).rejects.toThrow(/could not stop/);
+    });
+
+    it('has no tasks after Codex stopped, since its terminals went with it', async () => {
+      const { server, driver } = setup();
+      const rec = recorder();
+      const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'auto' }, rec.events);
+      server.exit();
+      expect(rec.log).toContain('tasks ');
+      await expect(session.stopTask!('p1')).rejects.toThrow(/isn't running/);
     });
   });
 

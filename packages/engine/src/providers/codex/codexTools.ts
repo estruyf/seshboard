@@ -1,5 +1,5 @@
-import type { Capabilities, HookInfo, McpServerInfo, SlashCommand } from '@seshboard/protocol';
-import type { HookMetadata, McpServerConnectionStatus, McpServerStatus, ReviewTarget, SkillMetadata } from './protocol.ts';
+import type { BackgroundTask, Capabilities, HookInfo, McpServerInfo, SlashCommand } from '@seshboard/protocol';
+import type { BackgroundTerminal, HookMetadata, McpServerConnectionStatus, McpServerStatus, ReviewTarget, SkillMetadata } from './protocol.ts';
 
 const STATUS: Record<McpServerConnectionStatus, McpServerInfo['status']> = {
   connected: 'connected',
@@ -70,6 +70,14 @@ export const MCP_TOGGLE_REFUSED =
 
 /** Compact: Seshboard's Compact sends `/compact`, which Codex's driver runs as `thread/compact/start`. */
 export const COMPACT_COMMAND: SlashCommand = { name: 'compact', description: 'Summarise the conversation so far, so each message carries less', argumentHint: '' };
+
+/**
+ * Codex's background terminals (a command still running after its turn) as the pill and the panel show a shell task.
+ * `startedAt`: when each one's item started, by item id; a terminal first seen now starts now.
+ */
+export function codexBackgroundTasks(terminals: readonly BackgroundTerminal[], startedAt: ReadonlyMap<string, number>, now = Date.now()): BackgroundTask[] {
+  return terminals.map((t) => ({ taskId: t.processId, type: 'local_bash', description: t.command.trim() || 'Terminal', startedAt: startedAt.get(t.itemId) ?? now }));
+}
 
 /** Review: Codex's `review/start` reads the uncommitted changes, a branch's, a commit's, or what your words ask for. */
 export const REVIEW_COMMAND: SlashCommand = { name: 'review', description: 'Review the changes: uncommitted ones, a branch (branch main), a commit (commit abc123) or your own words', argumentHint: '[branch <name> | commit <sha> | what to look for]' };
