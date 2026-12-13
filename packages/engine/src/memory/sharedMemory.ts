@@ -93,10 +93,6 @@ export interface SharedMemoryOptions {
   homes(tool: SharedTool): Array<{ profileId: string; name: string; home: string }>;
   /** Takes Seshboard's Copilot file away (to the Trash, through main), when Copilot stops using the personal memory. */
   trashCopilotFile(path: string, copilotHome: string): Promise<void>;
-  /** Takes an empty AGENTS.md or GEMINI.md Seshboard made away (to the Trash, through main), when its block is taken out again. */
-  trashRulesFile(path: string, home: string): Promise<void>;
-  /** Where a refused Trash is written down, so the other profiles still go on. */
-  log?(level: 'warn', message: string): void;
 }
 
 /** Where each tool's file is, per profile, and whether it holds the personal memory as it is now. */
@@ -142,15 +138,6 @@ export class SharedMemory {
     return block ? join(home, block) : join(home, 'instructions', COPILOT_MEMORY_FILE);
   }
 
-  /** The rules files Seshboard made (there was none): turning the tool off takes them away again. Pass a path to add or drop it. */
-  private created(path?: string, add = true): string[] {
-    const list = (this.o.appState.get('memory.shared.created') as string[] | null) ?? [];
-    if (path === undefined) return list;
-    const next = add ? [...new Set([...list, path])] : list.filter((p) => p !== path);
-    if (next.length !== list.length) this.o.appState.set('memory.shared.created', next);
-    return next;
-  }
-
   /** The file's text with the memory in it as it is now. */
   private next(tool: SharedTool, before: string | null): string {
     return BLOCK_FILE[tool] ? withBlock(before ?? '', this.text(), CODEX_MARKERS) : copilotMemoryFile(this.text());
@@ -186,28 +173,10 @@ export class SharedMemory {
     for (const { home } of this.o.homes(tool)) {
       const path = this.target(tool, home);
       const before = readText(path);
-      // A file that is gone, has no block or can't be written is not Seshboard's to remove any more: drop its record, or a
-      // later off could take an empty file of the user's own.
-      if (before === null) {
-        this.created(path, false);
-        continue;
-      }
-      try {
-        if (BLOCK_FILE[tool]) {
-          if (blockBody(before, CODEX_MARKERS) === null || !writable(path)) {
-            this.created(path, false);
-            continue;
-          }
-          const rest = withoutBlock(before, CODEX_MARKERS);
-          // A file Seshboard made holds nothing else: it goes again. Any other file is given back as it was.
-          writeFileSync(path, rest);
-          const made = rest === '' && this.created().includes(path);
-          this.created(path, false);
-          if (made) await this.o.trashRulesFile(path, home);
-        } else await this.o.trashCopilotFile(path, home);
-      } catch (error) {
-        this.o.log?.('warn', `Could not take ${path} away: ${(error as Error).message}`);
-      }
+      if (before === null) continue;
+      if (BLOCK_FILE[tool]) {
+        if (blockBody(before, CODEX_MARKERS) !== null && writable(path)) writeFileSync(path, withoutBlock(before, CODEX_MARKERS));
+      } else await this.o.trashCopilotFile(path, home);
     }
   }
 
@@ -223,7 +192,6 @@ export class SharedMemory {
           if (after === before || !writable(path)) continue;
           mkdirSync(join(path, '..'), { recursive: true });
           writeFileSync(path, after);
-          if (before === null && BLOCK_FILE[tool]) this.created(path);
         } catch {
           // A folder that can't be written: the file is left as it was.
         }

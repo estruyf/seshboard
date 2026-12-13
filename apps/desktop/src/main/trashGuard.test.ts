@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve, sep } from 'node:path';
-import { isConfigDir, isTrashableAgySession, isTrashableCodexSession, isTrashableCopilotSession, isTrashableInstructionFile, isTrashableMemoryFile, isTrashableRepoFile, isTrashableSessionPath, isTrashableSyncPath, isTrashableCopilotMemoryFile, isTrashableEmptyRulesFile, isTrashableVibeSession, isTrashableCanvasPath } from './trashGuard.ts';
+import { isConfigDir, isTrashableAgySession, isTrashableCodexSession, isTrashableCopilotSession, isTrashableInstructionFile, isTrashableMemoryFile, isTrashableRepoFile, isTrashableSessionPath, isTrashableSyncPath, isTrashableCopilotMemoryFile, isTrashableVibeSession, isTrashableCanvasPath } from './trashGuard.ts';
 
 // In this platform's form (C:Usersme.claude on Windows): the guard only takes normalised absolute paths.
 const config = resolve('/Users/me/.claude');
@@ -447,26 +447,6 @@ describe('isTrashableCopilotMemoryFile', () => {
       expect(isTrashableCopilotMemoryFile(join(home, 'instructions', 'mine.instructions.md'), home)).toBe(false);
       expect(isTrashableCopilotMemoryFile(join(home, 'copilot-instructions.md'), home)).toBe(false);
       expect(isTrashableCopilotMemoryFile(join(home, 'instructions'), home)).toBe(false);
-    } finally {
-      rmSync(home, { recursive: true, force: true });
-    }
-  });
-});
-
-describe('isTrashableEmptyRulesFile', () => {
-  it('allows only an empty AGENTS.md or GEMINI.md in the tool folder itself', () => {
-    const home = realpathSync(mkdtempSync(join(tmpdir(), 'trash-rules-')));
-    try {
-      writeFileSync(join(home, 'AGENTS.md'), '');
-      writeFileSync(join(home, 'GEMINI.md'), 'my rules');
-      writeFileSync(join(home, 'config.toml'), '');
-      mkdirSync(join(home, 'sub'));
-      writeFileSync(join(home, 'sub', 'AGENTS.md'), '');
-      expect(isTrashableEmptyRulesFile(join(home, 'AGENTS.md'), home)).toBe(true);
-      expect(isTrashableEmptyRulesFile(join(home, 'GEMINI.md'), home)).toBe(false);
-      expect(isTrashableEmptyRulesFile(join(home, 'config.toml'), home)).toBe(false);
-      expect(isTrashableEmptyRulesFile(join(home, 'sub', 'AGENTS.md'), home)).toBe(false);
-      expect(isTrashableEmptyRulesFile(join(home, 'sub'), home)).toBe(false);
     } finally {
       rmSync(home, { recursive: true, force: true });
     }

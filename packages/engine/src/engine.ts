@@ -505,9 +505,7 @@ export type TrashScope =
   /** Device sync taking a file it owns off this device: in a tool's config folder, or a memory folder (`trashGuard.ts`). */
   | { syncFolder: string; syncKind: 'claude' | 'codex' | 'copilot' | 'memory' | 'canvas' }
   /** Seshboard's own Copilot instructions file for the personal memory, when Copilot stops using it. */
-  | { copilotMemoryFile: string }
-  /** An empty AGENTS.md or GEMINI.md Seshboard made for the personal memory, when its block is taken out again. */
-  | { emptyRulesFile: string };
+  | { copilotMemoryFile: string };
 
 export interface Engine {
   /** Serves the contract over a transport (one per window). Returns a detach function. */
@@ -3916,8 +3914,6 @@ export function createEngine(options: EngineOptions): Engine {
     home: homedir(),
     homes: (tool) => profiles.exportEntries().flatMap((e) => (e.provider === tool && e.dir ? [{ profileId: e.id, name: e.name, home: e.dir }] : [])),
     trashCopilotFile: (path, copilotHome) => trash([path], { copilotMemoryFile: copilotHome }),
-    trashRulesFile: (path, home) => trash([path], { emptyRulesFile: home }),
-    log,
   });
   personalMemoryFor = (provider) => (provider === 'codex' || provider === 'copilot' || provider === 'antigravity' ? sharedMemory.forDriver(provider) : null);
   // The index changed (a memory written, by Seshboard, Claude or a sync): what Codex, Copilot and Antigravity read follows it.
