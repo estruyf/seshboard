@@ -267,7 +267,7 @@ describe('the shortcut registry', () => {
       'read.reply': [SESSION, HOME],
       'editor.open': [SESSION, at({ view: 'new-session' })],
       'claude.stop': [{ ...SESSION, running: true }, SESSION],
-      'claude.background': [{ ...SESSION, running: true }, SESSION],
+      'claude.background': [{ ...SESSION, running: true, canBackground: true }, { ...SESSION, running: true }],
       'composer.send-now': [{ ...SESSION, running: true }, SESSION],
       'composer.send-other': [{ ...SESSION, running: true }, SESSION],
       'upnext.edit': [{ ...SESSION, running: true }, SESSION],

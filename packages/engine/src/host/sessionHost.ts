@@ -36,6 +36,9 @@ import { applyTaskMessage, endWorkflows } from './workflowRuns.ts';
 import { SDK_DELIVERY } from './sdkDelivery.ts';
 import { declineElicitation } from './elicitation.ts';
 
+/** The calls Claude Code can send to the background (Ctrl+B): a command and an agent. */
+const BACKGROUNDABLE_TOOLS: ReadonlySet<string> = new Set(['Bash', 'Task', 'Agent']);
+
 /** Starts the Claude Code process for a host. Real hosts use the SDK's `query()` (or a pre-warmed one). */
 export type StartQuery = (args: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => Query | Promise<Query>;
 
@@ -778,11 +781,15 @@ export class SessionHost {
   }
 
   /**
-   * Ctrl+B: sends the shell commands and subagents the turn waits for to the background. The SDK throws when background
-   * tasks are turned off for the session (`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`): that goes up as it says.
+   * Ctrl+B: sends the shell commands and subagents the turn waits for to the background, each by its call's id (the SDK
+   * says false only for an id that matched nothing in the foreground). The SDK throws when background tasks are turned
+   * off for the session (`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`): that goes up as it says.
    */
   async background(): Promise<boolean> {
-    return (await (await this.query)?.backgroundTasks()) ?? false;
+    const query = await this.query;
+    if (!query) return false;
+    const sent = await Promise.all([...this.foregroundCalls].map((id) => query.backgroundTasks(id)));
+    return sent.some(Boolean);
   }
 
   /** Stops one background task; the next `background_tasks_changed` drops it from the list. */
@@ -1124,8 +1131,15 @@ export class SessionHost {
   }
 
   private trackToolCalls(message: SDKMessage): void {
+    const before = this.foregroundCalls.size > 0;
+    this.trackCalls(message);
+    if (this.foregroundCalls.size > 0 !== before) this.update({ canBackground: this.foregroundCalls.size > 0 ? true : undefined });
+  }
+
+  private trackCalls(message: SDKMessage): void {
     if (message.type === 'result') {
       this.openToolCalls.clear();
+      this.foregroundCalls.clear();
       return this.setStep(null);
     }
     if (message.type !== 'assistant' && message.type !== 'user') return;
@@ -1136,13 +1150,18 @@ export class SessionHost {
     for (const block of content as Array<{ type?: string; id?: unknown; tool_use_id?: unknown; name?: unknown; input?: unknown }>) {
       if (block.type === 'tool_use' && typeof block.id === 'string') {
         this.openToolCalls.add(block.id);
+        if (own && typeof block.name === 'string' && BACKGROUNDABLE_TOOLS.has(block.name)) this.foregroundCalls.add(block.id);
         if (own && typeof block.name === 'string') this.setStep({ id: block.id, name: block.name, input: block.input });
       } else if (block.type === 'tool_result' && typeof block.tool_use_id === 'string') {
         this.openToolCalls.delete(block.tool_use_id);
+        this.foregroundCalls.delete(block.tool_use_id);
         if (own && block.tool_use_id === this.stepId) this.setStep(null);
       }
     }
   }
+
+  /** The commands and agents the turn waits for now, by call id: what Ctrl+B can send to the background (`canBackground`). */
+  private readonly foregroundCalls = new Set<string>();
 
   /** The latest progress summary of each background task, kept for the next `background_tasks_changed`. */
   private readonly summaries = new Map<string, string>();
@@ -1240,7 +1259,11 @@ export class SessionHost {
     }
     if (message.subtype === 'informational' || message.subtype === 'local_command_output') {
       const notice = systemNoticeOf(message as { subtype?: unknown }, Date.now());
-      if (notice && !this.closing) this.events.notice?.(this.sessionId, notice);
+      if (!notice || this.closing) return;
+      // A command's output is in the file too (a user line in `<local-command-stdout>`): shown live only, so the file
+      // decides after a reload. An informational line the file has no text for stays.
+      if (message.subtype === 'local_command_output') this.events.messages(this.sessionId, [notice]);
+      else this.events.notice?.(this.sessionId, notice);
       return;
     }
     if (message.subtype === 'notification') {

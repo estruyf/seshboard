@@ -228,6 +228,8 @@ export interface ShortcutContext {
   session: boolean;
   /** Claude is working, or waiting for you, in that session. */
   running: boolean;
+  /** Claude Code has a command or an agent in the foreground that Run in background can send away. */
+  canBackground?: boolean;
   /** A permission or question card is waiting for an answer. */
   pending: "permission" | "question" | null;
   /** The open session's catch-up: in full (the banner), folded into its strip, or none. */
@@ -1399,7 +1401,7 @@ export const SHORTCUTS = [
     section: "session",
     context: "While Claude runs a command or an agent",
     note: "Sends it to the background and goes on, as Ctrl+B does in the terminal",
-    when: (ctx) => inSession(ctx) && ctx.running,
+    when: (ctx) => inSession(ctx) && ctx.running && ctx.canBackground === true,
     where: "composer",
   },
   {

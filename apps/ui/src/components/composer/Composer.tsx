@@ -1,4 +1,4 @@
-import { AtSign, Camera, ClipboardPaste, Copy, CornerDownLeft, ImagePlus, ListEnd, MessageCircleQuestion, Paperclip, Plus, Scissors, Send, TextSelect, X } from 'lucide-react';
+import { AtSign, Camera, ClipboardPaste, Copy, CornerDownLeft, ImagePlus, Layers, ListEnd, MessageCircleQuestion, Paperclip, Plus, Scissors, Send, TextSelect, X } from 'lucide-react';
 import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { blanksLeftText, blanksOf, githubUrl, joinPath, linkLabel, MAX_LINKS_PER_MESSAGE, MAX_SIDE_QUESTION_LENGTH, promptPreview, uniqueLabel, type ContextItem, type GithubListItem, type GithubSearchResult, type ImageAttachment, type SavedPrompt, type SessionSummary, type SlashCommand } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
@@ -1287,7 +1287,8 @@ export const Composer = memo(function Composer(props: ComposerProps) {
       if (document.querySelector('[role=dialog], [role=alertdialog], [role=menu], [role=listbox], [data-context-breakdown]')) return;
       event.preventDefault();
       escapeStop.press();
-    } else if (matches(event.nativeEvent, 'claude.background') && props.running && props.onBackground) {
+    // Ctrl+Alt+B is AltGr+B on a Windows layout that types a character there (`{` on Czech, Slovak, Hungarian, Croatian).
+    } else if (matches(event.nativeEvent, 'claude.background') && props.running && props.onBackground && !event.nativeEvent.getModifierState('AltGraph')) {
       event.preventDefault();
       props.onBackground();
     } else if (matches(event.nativeEvent, 'mode.cycle') && props.onCycleMode) {
@@ -1818,7 +1819,8 @@ export const Composer = memo(function Composer(props: ComposerProps) {
             {sideToken ? null : (
               <>
                 {props.running && props.onBackground && (
-                  <Button variant="secondary" size="lg" shortcut="claude.background" onClick={props.onBackground} data-composer-background className="shrink-0">
+                  <Button variant="secondary" size="lg" icon={<span className={FOOTER_WORD_ICON}><Layers size={14} aria-hidden /></span>} shortcut="claude.background" onClick={props.onBackground} data-composer-background className="shrink-0">
+                    {/* In a narrow box only the icon shows; the word stays for screen readers, the tooltip says the rest. */}
                     <span className={FOOTER_WORD}>Background</span>
                   </Button>
                 )}

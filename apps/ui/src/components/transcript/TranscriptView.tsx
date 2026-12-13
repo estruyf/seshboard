@@ -13,6 +13,7 @@ import { countRender, RENDER_COUNTS } from '../../lib/renderCounts.ts';
 import { clearFindHighlights, rangesIn, setFindHighlights } from '../../lib/findHighlights.ts';
 import { fastCommand, fastModeFace } from '../../lib/fastMode.ts';
 import { canBackground } from '../../lib/backgroundable.ts';
+import { runInBackground } from '../../state/runInBackground.ts';
 import { basename, shortAge, tildify } from '../../lib/format.ts';
 import { findModelOption } from '../../lib/models.ts';
 import { nextMode } from '../../lib/modes.ts';
@@ -2363,7 +2364,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     [whileWorking],
   );
   const interrupt = useStableCallback(() => void client?.call('session.interrupt', { sessionId }));
-  const background = useStableCallback(() => void client?.call('session.background', { sessionId }));
+  const background = useStableCallback(() => runInBackground(client, sessionId));
   const askInBox = useStableCallback(askHere);
   const openAskInBox = useStableCallback(() => void openAsk(client, sessionId));
   const boxAsk = useMemo(() => (canAsk ? { onAsk: askInBox, onOpen: openAskInBox, open: ask.open, ready: ask.ready } : undefined), [canAsk, askInBox, openAskInBox, ask.open, ask.ready]);

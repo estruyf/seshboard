@@ -237,6 +237,8 @@ export const SessionHostInfo = z.object({
    * (`liveLine`). Missing: between calls, or a session Seshboard doesn't run.
    */
   step: LiveStepSchema.optional(),
+  /** A command or an agent the turn waits for runs in the foreground: Run in background (Ctrl+B) has something to send. Missing: nothing does. */
+  canBackground: z.boolean().optional(),
   /** Claude Code is compacting the conversation (a `/compact` or an automatic one). Missing: it isn't. */
   compacting: z.boolean().optional(),
   /**

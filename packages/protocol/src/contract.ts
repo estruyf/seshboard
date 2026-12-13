@@ -915,7 +915,7 @@ export const contract = {
     'session.interrupt': { params: z.object({ sessionId: SessionId, stopTasks: z.boolean().optional() }), result: z.object({}) },
     /**
      * Sends the shell command or subagent Claude waits for to the background, as Ctrl+B does in the terminal: the turn
-     * goes on and a notification comes when it ends. `backgrounded` is false when nothing ran in the foreground.
+     * goes on and a notification comes when it ends. `backgrounded` is false when none of the calls Seshboard knew in the foreground was still there (it ended meanwhile). Throws when background tasks are turned off for the session.
      */
     'session.background': { params: z.object({ sessionId: SessionId }), result: z.object({ backgrounded: z.boolean() }) },
     /** Stops one of the session's background tasks (a shell command, subagent or workflow); Claude is told it was stopped. */

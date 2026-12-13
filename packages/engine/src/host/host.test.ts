@@ -180,12 +180,14 @@ class FakeQuery {
   async stopTask(taskId: string) {
     this.stoppedTasks.push(taskId);
   }
-  /** What Ctrl+B sent: the call and its answer (`false`: nothing ran in the foreground). */
-  backgrounded = 0;
-  foreground = true;
-  async backgroundTasks() {
-    this.backgrounded++;
-    return this.foreground;
+  /** The calls that run in the foreground, as the SDK knows them; Ctrl+B takes them out. */
+  foreground = new Set<string>();
+  backgrounded: Array<string | undefined> = [];
+  /** As the SDK answers: true when something was backgrounded, false only for an id that matched no foreground task. */
+  async backgroundTasks(toolUseId?: string) {
+    this.backgrounded.push(toolUseId);
+    if (toolUseId === undefined) return this.foreground.size > 0;
+    return this.foreground.delete(toolUseId);
   }
   async setPermissionMode(mode: string) {
     this.mode = mode;
@@ -2368,8 +2370,14 @@ describe('HostManager', () => {
     out.push({ type: 'system', subtype: 'informational', level: 'info', content: 'quiet', uuid: randomUUID(), session_id: id });
     out.push({ type: 'system', subtype: 'informational', level: 'warning', content: 'Context is nearly full', uuid: randomUUID(), session_id: id });
     out.push({ type: 'system', subtype: 'local_command_output', content: 'Done', uuid: randomUUID(), session_id: id });
-    await until(() => t.notices.length === 2);
-    expect(t.notices.map((m) => (m.message as { content?: string }).content)).toEqual(['Context is nearly full', 'Done']);
+    // One call's progress lines share a uuid, so the next replaces the last.
+    out.push({ type: 'system', subtype: 'informational', level: 'notice', content: 'Step 1', tool_use_id: 'tu1', uuid: randomUUID(), session_id: id });
+    out.push({ type: 'system', subtype: 'informational', level: 'notice', content: 'Step 2', tool_use_id: 'tu1', uuid: randomUUID(), session_id: id });
+    await until(() => t.notices.length === 3);
+    expect(t.notices.map((m) => (m.message as { content?: string }).content)).toEqual(['Context is nearly full', 'Step 1', 'Step 2']);
+    expect(t.notices[1]!.uuid).toBe(t.notices[2]!.uuid);
+    // The command's output is a live line only: the file has it as a user line, and decides after a reload.
+    await until(() => t.messages.some((m) => m.messages.some((x) => (x.message as { content?: string }).content === 'Done')));
     t.manager.closeAll();
   });
 
@@ -2441,10 +2449,26 @@ describe('HostManager', () => {
     const t = setup();
     const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'hello' });
     await until(() => lastState(t.infos, id) === 'idle');
-    expect(await t.manager.background(id)).toBe(true);
-    t.queries[0]!.foreground = false;
+    const query = t.queries[0]!;
+    const call = (toolId: string, name: string) => query.out.push({ type: 'assistant', uuid: randomUUID(), parent_tool_use_id: null, message: { role: 'assistant', content: [{ type: 'tool_use', id: toolId, name, input: {} }] }, session_id: id });
+    const done = (toolId: string) => query.out.push({ type: 'user', uuid: randomUUID(), parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolId, content: 'ok' }] }, session_id: id });
+    // Nothing runs: nothing is asked of the SDK, and nothing is sent.
     expect(await t.manager.background(id)).toBe(false);
-    expect(t.queries[0]!.backgrounded).toBe(2);
+    expect(query.backgrounded).toEqual([]);
+    // A command and a read run side by side: the read starting and ending does not take the button away.
+    call('b1', 'Bash');
+    await until(() => t.infos.at(-1)!.canBackground === true);
+    call('r1', 'Read');
+    done('r1');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(t.infos.at(-1)!.canBackground).toBe(true);
+    query.foreground.add('b1');
+    expect(await t.manager.background(id)).toBe(true);
+    expect(query.backgrounded).toEqual(['b1']);
+    // The SDK has none left for that id (it ended meanwhile): false, as it says.
+    expect(await t.manager.background(id)).toBe(false);
+    done('b1');
+    await until(() => t.infos.at(-1)!.canBackground === undefined);
     t.manager.closeAll();
   });
 
