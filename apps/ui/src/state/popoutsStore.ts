@@ -1,4 +1,4 @@
-import type { MainWindowRequest, SessionView } from '@seshboard/protocol/bridge';
+import { BROWSER_POPOUT_QUERY, POPOUT_QUERY, type MainWindowRequest, type SessionView } from '@seshboard/protocol/bridge';
 import { create } from 'zustand';
 
 /** The session this window shows on its own when it is a pop-out; null in the main window. It follows the session when it goes on under another id (`sessionMoved`). */
@@ -11,6 +11,21 @@ export let browserPopoutSession: string | null = typeof window === 'undefined' ?
 export function popoutSessionMoved(from: string, to: string): void {
   if (popoutSession === from) popoutSession = to;
   if (browserPopoutSession === from) browserPopoutSession = to;
+  // A reload opens the new id: the window's address names its session.
+  const search = searchFollowing(window.location.search, from, to);
+  if (search !== null) window.history.replaceState(window.history.state, '', `${window.location.pathname}${search}${window.location.hash}`);
+}
+
+/** A window's query string with its session (`popout` or `browserpopout`) changed from one id to another; null when it names neither. */
+export function searchFollowing(search: string, from: string, to: string): string | null {
+  const params = new URLSearchParams(search);
+  let changed = false;
+  for (const key of [POPOUT_QUERY, BROWSER_POPOUT_QUERY]) {
+    if (params.get(key) !== from) continue;
+    params.set(key, to);
+    changed = true;
+  }
+  return changed ? `?${params}` : null;
 }
 
 /** This window is the menu bar's panel (`?menubar=1`). */
