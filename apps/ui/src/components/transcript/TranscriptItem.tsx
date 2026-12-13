@@ -41,7 +41,7 @@ import { VisualBlock } from './VisualBlock.tsx';
 import { McpAppBlock } from './McpAppBlock.tsx';
 import { visualOf } from './visuals.ts';
 import { parseTodos, TodoList } from './TodoList.tsx';
-import { editHunks, toolSummary } from './toolSummary.ts';
+import { editHunks, thinkingHeading, toolSummary } from './toolSummary.ts';
 import { memoryWriteOf } from './memoryWrites.ts';
 import { SavedMemoryLine } from '../memory/SavedMemoryLine.tsx';
 import { useKnownMemoryFolders } from '../memory/useMemoryFolders.ts';
@@ -234,14 +234,16 @@ function TodoRow({ item, className }: { item: ToolItem; className: string }) {
 function Thinking({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
   const thoughtsId = useId();
+  // A thought with a heading of its own (Copilot's) shows it in place of the bare word.
+  const titled = thinkingHeading(text);
   return (
     <div className="text-ui text-muted">
       <Disclosure open={open} onToggle={() => setOpen((o) => !o)} controls={thoughtsId} mark={<span className="size-1.5 rounded-full bg-faint/70" aria-hidden />}>
-        <span className="italic">Thinking</span>
+        <span className="italic">{titled?.heading ?? 'Thinking'}</span>
       </Disclosure>
       {open && (
         <p id={thoughtsId} className={`${below} whitespace-pre-wrap text-muted italic select-text`}>
-          {text}
+          {titled?.rest || text}
         </p>
       )}
     </div>

@@ -131,6 +131,15 @@ export function activitySummary(items: ReadonlyArray<{ kind: string; name?: stri
   return sentence.charAt(0).toUpperCase() + sentence.slice(1);
 }
 
+/**
+ * A thought's own heading, as Copilot's reasoning starts ("**Looking up code meaning**"), with the text after it. Null
+ * for a thought without one.
+ */
+export function thinkingHeading(text: string): { heading: string; rest: string } | null {
+  const match = /^\s*\*\*([^*\n]+)\*\*[ \t]*(?:\n+|$)/.exec(text);
+  return match ? { heading: match[1]!.trim(), rest: text.slice(match[0].length) } : null;
+}
+
 const short = (text: string, max = 80) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
 /** A transcript item as a step: a tool call through `toolStepLabel`, thinking and an agent's turns in their own words. */

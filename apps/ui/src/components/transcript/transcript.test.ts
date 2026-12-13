@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { TranscriptMessage } from '@seshboard/protocol/client';
 import { agentReport, buildDisplayItems, groupActivity, type DisplayItem } from './displayItems.ts';
-import { activitySummary, gerund, stepLabel, toolSummary } from './toolSummary.ts';
+import { activitySummary, gerund, stepLabel, thinkingHeading, toolSummary } from './toolSummary.ts';
 import { agentForTask, agentModel, agentRuns, shownAgent, splitAgents, taskForAgent } from './agentRuns.ts';
 
 const m = (uuid: string, role: TranscriptMessage['role'], blocks: TranscriptMessage['blocks'], parentToolUseId: string | null = null): TranscriptMessage => ({
@@ -95,6 +95,15 @@ describe('groupActivity', () => {
       text('t2', 'The suffixes in the visual are examples.'),
     ]);
     expect(grouped.map((g) => (g.kind === 'activity' ? `group(${g.items.map((i) => i.key).join(',')})` : g.key))).toEqual(['t1', 'group(a)', 'b', 't2']);
+  });
+});
+
+describe('thinkingHeading', () => {
+  it("reads a thought's bold first line as its heading", () => {
+    expect(thinkingHeading('**Looking up code meaning**\n\nI think I need to find it.')).toEqual({ heading: 'Looking up code meaning', rest: 'I think I need to find it.' });
+    expect(thinkingHeading('**Only a heading**')).toEqual({ heading: 'Only a heading', rest: '' });
+    expect(thinkingHeading('I think **this** matters.')).toBeNull();
+    expect(thinkingHeading('**Bold** start of a sentence.')).toBeNull();
   });
 });
 
