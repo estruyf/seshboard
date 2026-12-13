@@ -7,6 +7,7 @@ import {
   type Effort,
   type HostState,
   type ImageAttachment,
+  type LiveStep,
   type LogLevel,
   type OptionalProvider,
   type PermissionDecision,
@@ -902,7 +903,7 @@ export class ProviderHosts {
         host.stopping = false;
         // Stop holds Up next, and so does a failed turn; Send now (`continue`) goes on with it.
         const queueHold = !host.queue.length ? null : state === 'error' ? 'error' : stopped === 'hold' ? 'stopped' : host.info.queueHold;
-        this.update(host, { ...(state === 'error' ? { state: 'error' as const, error: error ?? null, queueHold } : { state: 'idle' as const, queueHold }), ...(host.info.compacting ? { compacting: false } : {}), ...(host.info.apiRetry ? { apiRetry: undefined } : {}) });
+        this.update(host, { ...(state === 'error' ? { state: 'error' as const, error: error ?? null, queueHold } : { state: 'idle' as const, queueHold }), ...(host.info.compacting ? { compacting: false } : {}), ...(host.info.apiRetry ? { apiRetry: undefined } : {}), ...(host.info.step ? { step: undefined } : {}) });
         if (ended) {
           const outcome: TurnOutcome =
             state === 'error'
@@ -969,6 +970,9 @@ export class ProviderHosts {
       },
       apiRetry: (retry: ApiRetry | null) => {
         if (retry || host.info.apiRetry) this.update(host, { apiRetry: retry ?? undefined });
+      },
+      step: (step: LiveStep | null) => {
+        if (step || host.info.step) this.update(host, { step: step ?? undefined });
       },
       tasks: (tasks: BackgroundTask[]) => {
         if (JSON.stringify(tasks) !== JSON.stringify(host.info.backgroundTasks)) this.update(host, { backgroundTasks: tasks });

@@ -1,4 +1,4 @@
-import type { ApiRetry, BackgroundTask, Capabilities, Effort, ImageAttachment, LiveStatus, ModelOption, OptionalProvider, PermissionDecision, PermissionMode, PermissionRequest, ProviderMode, ProviderQuota, RewindResult, SlashCommand, StreamDelta, TokenCounts, UsageSnapshot } from '@seshboard/protocol';
+import type { ApiRetry, BackgroundTask, Capabilities, Effort, ImageAttachment, LiveStatus, LiveStep, ModelOption, OptionalProvider, PermissionDecision, PermissionMode, PermissionRequest, ProviderMode, ProviderQuota, RewindResult, SlashCommand, StreamDelta, TokenCounts, UsageSnapshot } from '@seshboard/protocol';
 import type { SessionSource } from '../claude/sessionSource.ts';
 import type { AskText, AskUsage } from '../host/sideQuestions.ts';
 import type { RawSessionMessage } from '../claude/transcript.ts';
@@ -124,6 +124,8 @@ export interface DriverEvents {
   compacting?(on: boolean): void;
   /** The provider is retrying a failed model call (null: it got through); the session shows the retry line. */
   apiRetry?(retry: ApiRetry | null): void;
+  /** The call it is in now (null: between calls), for the session's "now" line. */
+  step?(step: LiveStep | null): void;
 }
 
 /** An MCP server an agent starts as a process and talks to over stdio (Seshboard's `visualize`). */

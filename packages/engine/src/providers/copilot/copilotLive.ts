@@ -1,4 +1,4 @@
-import type { ApiRetry } from '@seshboard/protocol';
+import { liveStepOf, type ApiRetry } from '@seshboard/protocol';
 import type { DriverEvents } from '../provider.ts';
 import { claudeTool, CopilotConverter, isHiddenTool, type CopilotEvent } from './copilotEvents.ts';
 import { modelOfChange } from './copilotFusion.ts';
@@ -19,10 +19,12 @@ export class CopilotLive {
   private streaming = false;
   /** The retry line is up: the next sign of progress takes it down. */
   private retrying = false;
+  /** The call the "now" line shows. */
+  private stepId: string | null = null;
   /** Premium requests this session has used while it ran here. */
   private spent = 0;
 
-  constructor(private readonly events: Pick<DriverEvents, 'stream' | 'messages' | 'state' | 'usage' | 'model' | 'compacting' | 'apiRetry'>) {}
+  constructor(private readonly events: Pick<DriverEvents, 'stream' | 'messages' | 'state' | 'usage' | 'model' | 'compacting' | 'apiRetry' | 'step'>) {}
 
   handle(event: CopilotEvent): void {
     const data = (event.data ?? {}) as Record<string, unknown>;
@@ -46,9 +48,17 @@ export class CopilotLive {
         break;
       case 'tool.execution_start': {
         const name = str(data.toolName);
-        if (!sub && name && !isHiddenTool(name)) this.delta('tool', claudeTool(name, data.arguments, data).name);
+        if (!sub && name && !isHiddenTool(name)) {
+          const tool = claudeTool(name, data.arguments, data);
+          this.delta('tool', tool.name);
+          this.stepId = str(data.toolCallId);
+          this.events.step?.(liveStepOf(tool.name, tool.input));
+        }
         break;
       }
+      case 'tool.execution_complete':
+        if (this.stepId !== null && str(data.toolCallId) === this.stepId) this.endStep();
+        break;
       case 'session.usage_info': {
         // How full the context is: what the next request sends, of what the model takes.
         const tokens = data.currentTokens;
@@ -95,10 +105,12 @@ export class CopilotLive {
         this.events.compacting?.(false);
         break;
       case 'session.idle':
+        this.endStep();
         this.clear();
         this.events.state('idle');
         break;
       case 'session.error':
+        this.endStep();
         this.clear();
         this.events.state('error', str(data.message) ?? 'GitHub Copilot stopped with an error');
         break;
@@ -106,6 +118,12 @@ export class CopilotLive {
         break;
     }
     if (!ends) this.send(messages);
+  }
+
+  private endStep(): void {
+    if (this.stepId === null) return;
+    this.stepId = null;
+    this.events.step?.(null);
   }
 
   private retry(retry: ApiRetry | null): void {

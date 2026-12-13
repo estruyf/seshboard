@@ -109,7 +109,7 @@ function fakeSdk(auth: { isAuthenticated: boolean; statusMessage?: string; login
 }
 
 function recorder() {
-  const log = { stream: [] as Array<Omit<StreamDelta, 'sessionId'>>, messages: [] as RawSessionMessage[], states: [] as string[], permissions: [] as Array<Omit<PermissionRequest, 'sessionId'>>, done: [] as string[], usage: [] as unknown[], models: [] as string[], tasks: [] as BackgroundTask[][], modes: [] as string[], compacting: [] as boolean[], retries: [] as Array<unknown> };
+  const log = { stream: [] as Array<Omit<StreamDelta, 'sessionId'>>, messages: [] as RawSessionMessage[], states: [] as string[], permissions: [] as Array<Omit<PermissionRequest, 'sessionId'>>, done: [] as string[], usage: [] as unknown[], models: [] as string[], tasks: [] as BackgroundTask[][], modes: [] as string[], compacting: [] as boolean[], retries: [] as Array<unknown>, steps: [] as Array<unknown> };
   const events: DriverEvents = {
     stream: (d) => log.stream.push(d),
     messages: (m) => log.messages.push(...m),
@@ -122,6 +122,7 @@ function recorder() {
     mode: (m) => log.modes.push(m),
     compacting: (on) => log.compacting.push(on),
     apiRetry: (r) => log.retries.push(r),
+    step: (s) => log.steps.push(s),
   };
   return { log, events };
 }
@@ -484,6 +485,22 @@ describe('copilotDriver', () => {
       null,
     ]);
     expect(log.messages.map((m) => [m.uuid, m.type, (m.message as { content: Array<{ text: string }> }).content[0]!.text])).toEqual([['w1', 'system', 'You are close to your limit']]);
+  });
+
+  it("says the call it is in, for the session's now line, and drops it once the call or the turn ends", async () => {
+    const sdk = fakeSdk();
+    const { log, events } = recorder();
+    await copilotDriver({ binary, env, createClient: sdk.createClient }).start({ cwd: '/work/demo', model: null, permissionMode: 'default' }, events);
+    sdk.emit({ type: 'assistant.turn_start', data: {} });
+    sdk.emit({ type: 'tool.execution_start', data: { toolCallId: 't1', toolName: 'edit', arguments: { path: '/work/demo/src/a.ts', old_str: 'a', new_str: 'b' } } });
+    // A sub-agent's calls and Copilot's own bookkeeping are not what it does.
+    sdk.emit({ type: 'tool.execution_start', data: { toolCallId: 'x', toolName: 'bash', arguments: { command: 'ls' }, parentToolCallId: 'task1' } });
+    sdk.emit({ type: 'tool.execution_start', data: { toolCallId: 'r', toolName: 'report_intent', arguments: { intent: 'Editing' } } });
+    sdk.emit({ type: 'tool.execution_complete', data: { toolCallId: 'x', success: true } });
+    sdk.emit({ type: 'tool.execution_complete', data: { toolCallId: 't1', success: true } });
+    sdk.emit({ type: 'tool.execution_start', data: { toolCallId: 't2', toolName: 'bash', arguments: { command: 'npm test' } } });
+    sdk.emit({ type: 'session.idle', data: {} });
+    expect(log.steps).toEqual([{ tool: 'Edit', file: '/work/demo/src/a.ts' }, null, { tool: 'Bash', command: 'npm test' }, null]);
   });
 
   it('offers Fusion tiers after Auto, starts and switches to them with the tier, and reports them back', async () => {

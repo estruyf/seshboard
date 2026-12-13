@@ -666,6 +666,19 @@ describe('ProviderHosts move, context and retry', () => {
     expect(last().apiRetry).toBeUndefined();
   });
 
+  it('shows the call the provider is in, and drops it when the turn ends', async () => {
+    const { hosts, events, last, turn } = setup();
+    await send(hosts, 'go');
+    turn.start();
+    events().step!({ tool: 'Bash', command: 'npm test' });
+    expect(last().step).toEqual({ tool: 'Bash', command: 'npm test' });
+    events().step!(null);
+    expect(last().step).toBeUndefined();
+    events().step!({ tool: 'Read', file: '/w/a.ts' });
+    turn.end();
+    expect(last().step).toBeUndefined();
+  });
+
   it('does not send a message again that the provider got, even when its turn failed', async () => {
     const { hosts, calls, turn, events } = setup();
     await send(hosts, 'fix it');
