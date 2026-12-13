@@ -86,6 +86,14 @@ describe('ownServerTool', () => {
     expect(ownServerTool('seshboard_start_session', servers, sources)).toBe(true);
   });
 
+  it("takes the name Vibe 3.2.3 gives an approval, `mcp_<alias>.<tool>`, and keeps the same rules for it", () => {
+    expect(ownServerTool('mcp_seshboard.start_session', servers, sources)).toBe(true);
+    expect(ownServerTool('mcp_seshboard_x.foo', servers, sources)).toBe(false);
+    expect(ownServerTool('mcp_seshboard.delete_everything', servers, sources)).toBe(false);
+    // A user's source that makes the same name in the other form (alias `mcp`, tool `seshboard.start_session`).
+    expect(ownServerTool('mcp_seshboard.start_session', servers, [...sources, { name: 'mcp', kind: 'server', tools: [{ name: 'seshboard.start_session' }] }])).toBe(false);
+  });
+
   it("is not a user's server whose alias only starts with ours, nor a tool the server doesn't publish", () => {
     expect(ownServerTool('seshboard_x_foo', servers, sources)).toBe(false);
     expect(ownServerTool('seshboard_delete_everything', servers, sources)).toBe(false);

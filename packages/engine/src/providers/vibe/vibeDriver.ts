@@ -32,11 +32,15 @@ export function vibeSpent(before: Record<string, unknown>, after: Record<string,
   return { input: prompt - cached, output: Math.max(0, n(after.sessionCompletionTokens) - n(before.outputTokens)), cacheRead: cached, cacheWrite: 0 };
 }
 
+/** The names an approval can give a tool of a server: Vibe's own (`mcp_<alias>.<tool>`) and the model's (`<alias>_<tool>`). */
+const toolNames = (alias: string, tool: string | null) => [`mcp_${alias}.${tool}`, `${alias}_${tool}`];
+
 /**
- * A tool of one of Seshboard's own servers. Vibe names an MCP tool `<alias>_<tool>`, so a prefix can't tell Seshboard's
- * `seshboard` server from a user's `seshboard_x`, and a user's `seshboard_start` with a `session` tool makes the name
- * of Seshboard's `seshboard` + `start_session`. It is ours only when exactly one (source, tool) pair from `mcp/read`
- * (`sources`) makes the name, and that source is one of Seshboard's.
+ * A tool of one of Seshboard's own servers. Vibe names an MCP tool `mcp_<alias>.<tool>` in an approval (3.2.3, checked
+ * live; `<alias>_<tool>` is the name the model sees, and is taken too), so a prefix can't tell Seshboard's `seshboard`
+ * server from a user's `seshboard_x`, and a user's `seshboard_start` with a `session` tool makes the name of Seshboard's
+ * `seshboard` + `start_session`. It is ours only when exactly one (source, tool) pair from `mcp/read` (`sources`) makes
+ * the name, and that source is one of Seshboard's.
  */
 export function ownServerTool(toolName: string, servers: Record<string, McpStdioServer> | undefined, sources: readonly unknown[]): boolean {
   const aliases = Object.keys(servers ?? {});
@@ -44,7 +48,7 @@ export function ownServerTool(toolName: string, servers: Record<string, McpStdio
     const source = obj(raw);
     const alias = str(source.name);
     if (alias === null) return [];
-    return (Array.isArray(source.tools) ? source.tools : []).filter((tool) => `${alias}_${str(obj(tool).name)}` === toolName).map(() => source);
+    return (Array.isArray(source.tools) ? source.tools : []).filter((tool) => toolNames(alias, str(obj(tool).name)).includes(toolName)).map(() => source);
   });
   return makers.length === 1 && aliases.includes(str(makers[0]!.name) ?? '') && (makers[0]!.kind === undefined || makers[0]!.kind === 'server');
 }
@@ -452,7 +456,7 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
           const effect = obj(obj(callback.detail).effect);
           const toolName = str(effect.toolName) ?? '';
           // Asked only for a name that starts like one of ours; a server Vibe can't list for gets the card.
-          const maybeOwn = obj(callback.detail).kind === 'approval' && Object.keys(config.mcpServers ?? {}).some((alias) => toolName.startsWith(`${alias}_`));
+          const maybeOwn = obj(callback.detail).kind === 'approval' && Object.keys(config.mcpServers ?? {}).some((alias) => toolName.startsWith(`${alias}_`) || toolName.startsWith(`mcp_${alias}.`));
           const sources = maybeOwn ? await conn.request('mcp/read', { sessionId }).then((read) => read.mcp.sources, () => []) : [];
           // The callback ended while Vibe was asked: nobody waits for an answer, and a card now would never go away.
           if (signal.aborted) return Promise.reject(new Error('The callback ended'));
