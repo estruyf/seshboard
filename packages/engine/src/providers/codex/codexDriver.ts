@@ -8,7 +8,7 @@ import { AppServerError, type AppServer } from './appServer.ts';
 import { codexInput } from './codexInput.ts';
 import { codexItemId } from './codexEvents.ts';
 import { codexCardId, CodexLive } from './codexLive.ts';
-import { CODEX_MODES, codexModeSettings, sandboxPolicy } from './codexModes.ts';
+import { CODEX_MODES, codexModeOf, codexModeSettings, modeOfSettings, sandboxPolicy } from './codexModes.ts';
 import { COMPACT_COMMAND, codexCapabilities, configuredMcp, isCompact, isCompactWithMore, MCP_RECONNECT_BUSY, MCP_RECONNECT_NOT_LOADED, MCP_TOGGLE_REFUSED, COMPACT_NO_INSTRUCTIONS, COMPACT_NOT_STEERED } from './codexTools.ts';
 import { codexAnswer, codexPermissionRequest } from './codexPermissions.ts';
 import { CodexUsage } from './codexUsage.ts';
@@ -439,6 +439,11 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
       let threadModel: string | null = null;
       /** Plan mode went with the last turn: leaving it says so once. */
       let planSent = false;
+      /**
+       * The model and mode the last turn went out with. Codex answers each turn with `thread/settings/updated`: settings
+       * that differ are another client's or Codex's own change, which the session follows. None before the first turn.
+       */
+      let sent: { model: string | null; mode: PermissionMode } | null = null;
       /** The turn under way, which steering and Stop name. */
       let turnId: string | null = null;
       /** A `turn/start` waits for its answer: Stop pressed meanwhile waits for the turn's id (`stopAsked`). */
@@ -526,6 +531,29 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
         pending.clear();
       };
 
+      /** Codex changed the model or the mode (or another client did): the session shows and keeps it. */
+      const followSettings = (settings: Record<string, unknown>) => {
+        if (!sent) return;
+        const next = str(settings.model);
+        // A turn sent without a model name has nothing to compare: the first answer names it.
+        if (next && next !== sent.model) {
+          const own = sent.model === null;
+          sent.model = next;
+          if (!own) {
+            model = next;
+            threadModel = next;
+            modelChanged = false;
+            events.model(next);
+          }
+        }
+        const nextMode = modeOfSettings(settings);
+        if (nextMode && nextMode !== sent.mode) {
+          sent.mode = nextMode;
+          mode = nextMode;
+          events.mode?.(nextMode);
+        }
+      };
+
       const session: Running = {
         threadId,
         notify(notification) {
@@ -545,6 +573,7 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
             const itemTurn = str(params.turnId) ?? turnId;
             if (name && itemId && itemTurn) name(codexItemId(itemTurn, itemId));
           }
+          if (notification.method === 'thread/settings/updated') followSettings(obj(params.threadSettings));
           try {
             live.handle(notification);
           } catch (error) {
@@ -617,6 +646,7 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
         if (out.model === null) delete out.model;
         if (out.effort === null) delete out.effort;
         const planModel = out.model ?? model ?? threadModel;
+        sent = { model: planModel ?? null, mode: plan && noPlanMode() ? 'default' : codexModeOf(mode) };
         if (!noPlanMode() && planModel && (plan || planSent)) {
           const collaborationMode: CollaborationMode = { mode: plan ? 'plan' : 'default', settings: { model: planModel, reasoning_effort: out.effort ?? effort ?? null, developer_instructions: null } };
           out.collaborationMode = collaborationMode;
@@ -650,6 +680,7 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
             // Only a turn that then starts shows it was Plan mode Codex refused.
             ({ turn: started } = await server.request('turn/start', { threadId, input, clientUserMessageId: clientId, ...without }));
             refusedPlanIn = server.pid();
+            if (sent) sent.mode = 'default';
             log('warn', `Codex refused Plan mode (${(error as Error).message}): it runs in the read-only sandbox instead`);
           }
           turnKnown(started.id);

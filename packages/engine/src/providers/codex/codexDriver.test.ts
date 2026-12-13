@@ -35,7 +35,8 @@ function recorder() {
     permission: (request) => void permissions.push(request),
     permissionDone: (requestId) => void log.push(`done ${requestId}`),
     usage: () => {},
-    model: () => {},
+    model: (model) => void log.push(`model ${model}`),
+    mode: (mode) => void log.push(`mode ${mode}`),
   };
   return { events, log, permissions };
 }
@@ -161,6 +162,29 @@ describe('codexDriver', () => {
     const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default', resume: OTHER }, recorder().events);
     expect(session.sessionId).toBe(OTHER);
     expect(server.calls[0]).toEqual({ method: 'thread/resume', params: { threadId: OTHER, cwd: CWD, approvalPolicy: 'on-request', sandbox: 'read-only', excludeTurns: true } });
+  });
+
+  it("follows the model and mode Codex changes by itself, and ignores the echo of its own turns", async () => {
+    const { server, driver, turnStarts } = setup();
+    const { events, log } = recorder();
+    const session = await driver.start({ cwd: CWD, model: 'gpt-5-mini', permissionMode: 'default' }, events);
+    const settings = (extra: Record<string, unknown>) => ({ threadId: T, threadSettings: { model: 'gpt-5-mini', approvalPolicy: 'on-request', sandboxPolicy: { type: 'readOnly' }, collaborationMode: { mode: 'default', settings: {} }, ...extra } });
+    // Before a turn of ours there is nothing to compare with.
+    server.notify('thread/settings/updated', settings({ model: 'other' }));
+    await session.send('a', []);
+    server.notify('thread/settings/updated', settings({}));
+    expect(log).toEqual([]);
+    // Codex moved to Plan mode and another model.
+    server.notify('thread/settings/updated', settings({ model: 'gpt-5.5', collaborationMode: { mode: 'plan', settings: {} } }));
+    expect(log).toEqual(['model gpt-5.5', 'mode plan']);
+    server.notify('thread/settings/updated', settings({ model: 'gpt-5.5', collaborationMode: { mode: 'plan', settings: {} } }));
+    expect(log).toHaveLength(2);
+    // What it changed is what the next turn sends, not what Seshboard had before.
+    await session.send('b', []);
+    expect(turnStarts()[1]).toMatchObject({ model: 'gpt-5.5', collaborationMode: { mode: 'plan' }, sandboxPolicy: { type: 'readOnly' } });
+    // A mode Seshboard has no name for changes nothing.
+    server.notify('thread/settings/updated', settings({ model: 'gpt-5.5', sandboxPolicy: { type: 'dangerFullAccess' }, approvalPolicy: 'never', collaborationMode: { mode: 'default', settings: {} } }));
+    expect(log).toHaveLength(2);
   });
 
   it("sends each message with the mode's sandbox and approval policy, the model and the effort", async () => {
