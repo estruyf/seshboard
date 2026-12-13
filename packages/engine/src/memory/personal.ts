@@ -114,7 +114,9 @@ export function withoutBlock(text: string, markers: BlockMarkers = CLAUDE_MARKER
   if (!found) return text;
   let before = text.slice(0, found.start);
   const after = text.slice(found.end);
-  if (after === '') before = before.replace(/\r?\n$/, '');
+  // The break `withBlock` added is the one the block itself uses, so a file that ends in a lone `\r` keeps it.
+  const eol = text.startsWith('\r\n', found.start + markers.start.length) ? '\r\n' : '\n';
+  if (after === '' && before.endsWith(eol)) before = before.slice(0, -eol.length);
   return before + after;
 }
 
