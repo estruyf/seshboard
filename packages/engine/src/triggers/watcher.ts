@@ -285,6 +285,8 @@ export class TriggerWatcher {
   private readonly usageAsking = new Set<string>();
   /** gh's answers to reads, for a minute (Check now asks again). */
   private readonly reads = new Map<string, { at: number; result: Awaited<ReturnType<GhRun>> }>();
+  /** Moves on each time the cached reads are dropped, so a read that started before can't fill the cache after. */
+  private readsEpoch = 0;
   private readonly accounts = new Map<string, { at: number; login: string | null; defaultBranch: string | null }>();
   private nudgeTimer: ReturnType<typeof setTimeout> | undefined;
   /** Looks again once a finished session's transcript has been quiet long enough to move to Done. */
@@ -392,6 +394,7 @@ export class TriggerWatcher {
   }
 
   private forgetReads(root: string): void {
+    this.readsEpoch++;
     for (const key of [...this.reads.keys()]) if (key.startsWith(`${root}\u0000`)) this.reads.delete(key);
   }
 
@@ -1189,8 +1192,10 @@ export class TriggerWatcher {
     const key = `${cwd}\u0000${args.join('\u0000')}`;
     const hit = this.reads.get(key);
     if (hit && this.now() - hit.at < GITHUB_CACHE_MS) return hit.result;
+    const epoch = this.readsEpoch;
     const result = await this.deps.gh(args, cwd, timeout);
-    if (result.code === 0 && !result.missing) this.reads.set(key, { at: this.now(), result });
+    // Not after the cache was dropped meanwhile (Check now): this answer is from before, and the check wants a fresh one.
+    if (result.code === 0 && !result.missing && epoch === this.readsEpoch) this.reads.set(key, { at: this.now(), result });
     return result;
   };
 
