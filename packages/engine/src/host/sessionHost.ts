@@ -219,7 +219,10 @@ export function buildOptions(config: HostConfig, log: HostEvents['log']): Option
   const options: Options = {
     cwd: config.cwd,
     // Session state events drive the status dot; they are opt-in.
-    env: { ...config.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' },
+    // Auto mode's check can be out (a gateway that drops it): since SDK 0.3.337 Claude Code then ends the run with an error
+    // and exits, which would end the session. The opt-out keeps the session alive; the refused call is still in the result's
+    // `permission_denials`. Whether a streaming session exits too can't be told from the SDK's types or notes.
+    env: { ...config.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR: '1' },
     pathToClaudeCodeExecutable: config.claudePath,
     ...SDK_DELIVERY,
     systemPrompt: systemPromptFor(config.skimMarks, config.appendSystem),
@@ -555,6 +558,8 @@ export class SessionHost {
   /** `uuid`: a message sent again keeps the one it had, so the transcript shows it once. */
   private push(typed: string, attachments: readonly ImageAttachment[], after?: Promise<unknown>, uuid: UUID = randomUUID()): string {
     this.early?.push({ uuid, text: typed, attachments });
+    // A new turn: what the last one ended with is old news if the process fails now.
+    this.uncheckedError = null;
     const text = this.events.expand ? this.expandSafely(typed) : typed;
     const content = [
       ...attachments.map((a) => ({ type: 'image' as const, source: { type: 'base64' as const, media_type: a.mediaType, data: a.data } })),

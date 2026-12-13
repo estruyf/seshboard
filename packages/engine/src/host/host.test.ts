@@ -1415,6 +1415,29 @@ describe('HostManager', () => {
     t.manager.closeAll();
   });
 
+  it("shows why an unchecked turn ended when the process then exits, but not after a new message", async () => {
+    const unchecked = (id: string) => ({ type: 'result', subtype: 'success', is_error: true, result: 'x', permission_denials: [{ tool_name: 'Bash', tool_use_id: 'a', tool_input: {}, auto_mode_unchecked: 'no_verdict' }], session_id: id, num_turns: 1, total_cost_usd: 0, usage: {} });
+    const first = setup();
+    const a = await first.manager.create({ ...base, cwd: '/w', prompt: 'hello' });
+    await until(() => lastState(first.infos, a) === 'idle');
+    first.queries[0]!.out.push(unchecked(a));
+    first.queries[0]!.out.fail(new Error('Claude Code process exited with code 1'));
+    await until(() => lastState(first.infos, a) === 'error');
+    expect(first.infos.at(-1)!.error).toBe('Auto mode could not check Bash, so Claude Code did not run it.');
+    // A message sent after it: a crash in that turn says its own reason.
+    const second = setup();
+    const b = await second.manager.create({ ...base, cwd: '/w', prompt: 'hello' });
+    await until(() => lastState(second.infos, b) === 'idle');
+    second.queries[0]!.out.push(unchecked(b));
+    await until(() => second.turns.some((turn) => !turn.ok));
+    await second.manager.send({ sessionId: b, text: 'again', attachments: [], fork: false });
+    second.queries[0]!.out.fail(new Error('Claude Code process exited with code 1'));
+    await until(() => lastState(second.infos, b) === 'error');
+    expect(second.infos.at(-1)!.error).toBe('Claude Code process exited with code 1');
+    first.manager.closeAll();
+    second.manager.closeAll();
+  });
+
   it('ignores a startup message without a session id, so the session list keeps working', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'seshboard-host-'));
     const cache = openCacheDatabase(join(dir, 'cache.sqlite'));
@@ -2426,6 +2449,7 @@ describe('buildOptions', () => {
   it('sets how MCP servers and settings reach Claude Code, and asks when auto mode cannot check', () => {
     const options = buildOptions(config, () => {});
     expect(options).toMatchObject({ mcpServersDelivery: 'initialize', settingsDelivery: 'argv', askWhenAutoModeCannotCheck: true });
+    expect(options.env).toMatchObject({ CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR: '1' });
   });
 
   it('ends a turn auto mode could not check as a failed turn that names the tool, and shows its card', async () => {
@@ -2503,7 +2527,7 @@ describe('buildOptions', () => {
       systemPrompt: { type: 'preset', preset: 'claude_code' },
       pathToClaudeCodeExecutable: '/bin/claude',
     });
-    expect(options.env).toEqual({ PATH: '/bin', CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' });
+    expect(options.env).toEqual({ PATH: '/bin', CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR: '1' });
     expect(options.resume).toBeUndefined();
   });
   it('resumes or forks instead of assigning an id', () => {
