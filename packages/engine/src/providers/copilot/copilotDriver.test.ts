@@ -240,13 +240,17 @@ describe('copilotDriver', () => {
     const gone = shell({ ...hostKey, requestId: 's4' }, { sessionId: session.sessionId, signal: aborted.signal });
     aborted.abort();
     await expect(gone).resolves.toEqual({ action: 'cancel' });
-    expect(log.done).toEqual(['s1', 's2', 's3', 's4']);
+    // Ended before it got here: the card goes at once.
+    await expect(shell({ ...hostKey, requestId: 's4b' }, { sessionId: session.sessionId, signal: AbortSignal.abort() })).resolves.toEqual({ action: 'cancel' });
+    expect(log.done).toEqual(['s1', 's2', 's3', 's4', 's4b']);
+    expect(log.permissions[0]!.elicitation?.source).toBe('command');
     // A password (or a visible answer that asks for one): cancelled at once, no card, a note in the session.
     const before = log.permissions.length;
     await expect(shell({ ...hostKey, requestId: 's5', program: 'sudo', prompt: '[sudo] password for me: ', inputKind: 'secret' }, { sessionId: session.sessionId, signal: signal() })).resolves.toEqual({ action: 'cancel' });
-    await expect(shell({ ...user, requestId: 's6', prompt: "Password for 'https://github.com': " }, { sessionId: session.sessionId, signal: signal() })).resolves.toEqual({ action: 'cancel' });
+    const secretTexts = ["Password for 'https://github.com': ", 'Enter PIN for token: ', 'passwd: ', 'Verification code: ', 'Enter your 2FA code: ', 'Enter passphrase for key /home/me/.ssh/id_ed25519: '];
+    for (const [i, prompt] of secretTexts.entries()) await expect(shell({ ...user, requestId: `p${i}`, prompt }, { sessionId: session.sessionId, signal: signal() })).resolves.toEqual({ action: 'cancel' });
     expect(log.permissions.length).toBe(before);
-    expect(log.messages.filter((m) => m.type === 'system').map((m) => (m.message as { subtype?: string }).subtype)).toEqual(['shell_password', 'shell_password']);
+    expect(log.messages.filter((m) => m.type === 'system').map((m) => (m.message as { subtype?: string }).subtype)).toEqual(Array(1 + secretTexts.length).fill('shell_password'));
   });
 
   it("shows a whole long plan on the card, and never approves one into Copilot's autopilot", async () => {

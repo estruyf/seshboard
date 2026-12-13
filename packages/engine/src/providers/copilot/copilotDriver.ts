@@ -625,8 +625,10 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
         new Promise<T>((resolve) => {
           const requestId = sdkId ?? `copilot-${randomUUID()}`;
           asks.set(requestId, (decision) => resolve(answer(decision)));
-          signal?.addEventListener('abort', () => withdraw(requestId), { once: true });
           events.permission(request(requestId));
+          // Aborted before it arrived: the card goes at once (an abort event never fires again).
+          if (signal?.aborted) withdraw(requestId);
+          else signal?.addEventListener('abort', () => withdraw(requestId), { once: true });
         });
       /** Takes a card away that Copilot answered or dropped elsewhere: cancelled, never accepted. */
       const withdraw = (requestId: string) => {
