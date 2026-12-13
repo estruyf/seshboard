@@ -184,14 +184,24 @@ rmSync(computerDir, { recursive: true, force: true, maxRetries: 5 });
 for (const c of stripComputers) rmSync(c.dir, { recursive: true, force: true, maxRetries: 5 });
 rmSync(phoneDir, { recursive: true, force: true, maxRetries: 5 });
 rmSync(modsDir, { recursive: true, force: true, maxRetries: 5 });
-rmSync(profileDir, { recursive: true, force: true, maxRetries: 5 });
 if (world) {
   world.stop();
   rmSync(world.home, { recursive: true, force: true, maxRetries: 5 });
 }
+// The app's profile holds its logs (logs/main.log): a failed run keeps it to look at. On Windows one of Electron's
+// processes can still hold a file in it for a moment; that leaves a temp folder behind, not a failed run.
+function settleProfile(failed: boolean): void {
+  if (failed) return console.log(`  app profile kept: ${profileDir}`);
+  try {
+    rmSync(profileDir, { recursive: true, force: true, maxRetries: 5 });
+  } catch (error) {
+    console.log(`  could not remove the app profile ${profileDir}: ${(error as Error).message}`);
+  }
+}
 const resultFile = join(outDir, 'result.json');
 if (!existsSync(resultFile)) {
   console.error(`✗ smoke test failed: app exited with code ${code} before writing any results`);
+  settleProfile(true);
   process.exit(1);
 }
 if (code !== 0) {
@@ -227,3 +237,4 @@ if (noMatch) {
 }
 if (insideClaude && !world && failed.length) console.log('  (started from Claude Code: failures about running sessions or their folders come from that; rerun from a terminal)');
 if (!noMatch) console.log(`${failed.length ? `✗ ${failed.length} of ${steps.length} steps failed` : `✓ all ${steps.length} steps passed`} in ${seconds(performance.now() - started)}, screenshots in ${outDir}`);
+settleProfile(process.exitCode === 1);

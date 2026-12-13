@@ -2767,7 +2767,16 @@ try {
   world.stop();
   rmSync(world.home, { recursive: true, force: true });
   rmSync(modsDir, { recursive: true, force: true });
-  rmSync(profileDir, { recursive: true, force: true, maxRetries: 5 });
+  // The app's profile holds its logs (logs/main.log): a failed tour keeps it to look at. On Windows one of Electron's
+  // processes can still hold a file in it for a moment: a temp folder left, not a failed tour.
+  if (failed) console.error(`  app profile kept: ${profileDir}`);
+  else {
+    try {
+      rmSync(profileDir, { recursive: true, force: true, maxRetries: 5 });
+    } catch (error) {
+      console.log(`could not remove the app profile ${profileDir}: ${(error as Error).message}`);
+    }
+  }
 }
 if (failed) process.exit(1);
 console.log(`✓ screenshots written to ${outDir}`);

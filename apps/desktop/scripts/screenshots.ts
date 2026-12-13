@@ -38,11 +38,17 @@ try {
   code = await run([appDir], env);
 } finally {
   world.stop();
-  rmSync(profileDir, { recursive: true, force: true, maxRetries: 5 });
 }
 if (code !== 0) {
-  console.error(`✗ screenshot tour failed: app exited with code ${code}`);
+  // The app's profile holds its logs (logs/main.log): a failed tour keeps it to look at.
+  console.error(`✗ screenshot tour failed: app exited with code ${code}; app profile kept: ${profileDir}`);
   process.exit(1);
+}
+try {
+  rmSync(profileDir, { recursive: true, force: true, maxRetries: 5 });
+} catch (error) {
+  // On Windows one of Electron's processes can still hold a file in it for a moment: a temp folder left, not a failed tour.
+  console.log(`could not remove the app profile ${profileDir}: ${(error as Error).message}`);
 }
 // Start from an empty folder, so a view dropped from the tour doesn't leave its old picture behind.
 for (const name of readdirSync(outDir)) if (name.endsWith('.png')) rmSync(join(outDir, name));
