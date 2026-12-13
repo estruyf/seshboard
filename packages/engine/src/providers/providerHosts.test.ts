@@ -69,7 +69,7 @@ function setup(stored: StoredUpNext[] = [], extra: Partial<ProviderHostsDeps> = 
   });
   const last = () => infos.at(-1)!;
   const turn = { start: () => events!.state('running'), end: () => events!.state('idle') };
-  return { hosts, driver, calls, decisions, saved, settings, last, turn, turns, events: () => events!, elsewhere: (on: boolean) => (busyElsewhere = on) };
+  return { hosts, driver, session, calls, decisions, saved, settings, last, turn, turns, events: () => events!, elsewhere: (on: boolean) => (busyElsewhere = on) };
 }
 
 const send = (hosts: ProviderHosts, text: string, mode?: 'queue' | 'steer' | 'now') => hosts.send({ sessionId: ID, text, attachments: [], ...(mode ? { mode } : {}) });
@@ -299,6 +299,22 @@ describe('ProviderHosts session actions', () => {
     expect(calls.filter((c) => c === 'reloadSkills')).toHaveLength(1);
     await hosts.capabilities(ID, '/work', true);
     expect(calls.filter((c) => c === 'reloadSkills')).toHaveLength(2);
+  });
+
+  it('gives each session a short time to reload its skills, and logs a failure once per session', async () => {
+    const logged: string[] = [];
+    const { hosts, session } = setup([], { log: (_l, m) => void logged.push(m) });
+    hosts.reloadMs = 20;
+    await send(hosts, 'hi');
+    // One that never answers doesn't hold Reload skills up.
+    session.reloadSkills = () => new Promise(() => {});
+    await hosts.reloadSkills();
+    expect(logged).toEqual([expect.stringContaining('no answer')]);
+    // A CLI without the method fails every time and is logged the first time only.
+    session.reloadSkills = async () => Promise.reject(new Error('Unhandled method session.skills.reload'));
+    await hosts.reloadSkills();
+    await hosts.reloadSkills();
+    expect(logged.filter((m) => m.includes('Unhandled method'))).toHaveLength(1);
   });
 
   it('renames a running session through it, and leaves a stopped one to the source', async () => {

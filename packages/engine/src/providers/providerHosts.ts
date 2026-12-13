@@ -142,6 +142,8 @@ interface Host {
  */
 export class ProviderHosts {
   private readonly hosts = new Map<string, Host>();
+  /** How long one session may take to reload its skills (tests shorten it). */
+  reloadMs = 5000;
   /** Permission request id → session. */
   private readonly requests = new Map<string, string>();
   /** Prompts Seshboard raised itself (a browser site, a session to start), not the provider: where their answer goes. */
@@ -492,8 +494,22 @@ export class ProviderHosts {
     await Promise.all([...this.hosts].map(([id, host]) => (host.session ? this.reloadSkillsOf(id, host.session) : undefined)));
   }
 
+  /** Sessions whose reload already failed once: a CLI without `skills.reload` is logged once, not on every reload. */
+  private readonly reloadFailed = new Set<string>();
+
+  /** One session's reload, given `RELOAD_SKILLS_MS`: a slow one is logged and left, so Reload skills never waits on it. */
   private async reloadSkillsOf(sessionId: string, session: DriverSession): Promise<void> {
-    await session.reloadSkills?.().catch((error: Error) => this.deps.log('warn', `Reload skills for ${sessionId}: ${error.message}`));
+    if (!session.reloadSkills) return;
+    let timer: NodeJS.Timeout | undefined;
+    const timedOut = new Promise<'timeout'>((resolve) => (timer = setTimeout(() => resolve('timeout'), this.reloadMs)));
+    try {
+      if ((await Promise.race([session.reloadSkills().then(() => 'done' as const), timedOut])) === 'timeout') this.deps.log('warn', `Reload skills for ${sessionId}: no answer in ${this.reloadMs / 1000}s, going on`);
+    } catch (error) {
+      if (!this.reloadFailed.has(sessionId)) this.deps.log('warn', `Reload skills for ${sessionId}: ${(error as Error).message}`);
+      this.reloadFailed.add(sessionId);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async mcp(sessionId: string, server: string, action: 'enable' | 'disable' | 'reconnect'): Promise<void> {
