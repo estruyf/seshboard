@@ -5,10 +5,10 @@ import type { DriverEvents, DriverSession, DriverSessionConfig, DriverStatus, Mc
 import { AcpError, AUTH_REQUIRED, type AcpConnection } from '../acp/acpConnection.ts';
 import { acpOutcome, acpPermissionRequest, acpPrompt } from '../acp/acpCards.ts';
 import type { AcpContentBlock, AcpPermissionOutcome, AcpPermissionRequest, AcpPromptResponse } from '../acp/acpTypes.ts';
-import { agyPromptId, agyReplayInfo, agyToolCard, agyToolName } from './agyEvents.ts';
+import { agyMcpCall, agyPromptId, agyReplayInfo, agyToolCard } from './agyEvents.ts';
 import { AgyLive } from './agyLive.ts';
 import { AGY_MODES, agyModeId, agyModels, agyThoughtLevel, currentValue } from './agyModes.ts';
-import { AGY_MCP_REFUSED, agyCapabilities, agyCommands, isOwnServerTool } from './agyTools.ts';
+import { AGY_MCP_REFUSED, agyCapabilities, agyCommands, agyMcpServers, isOwnServerTool } from './agyTools.ts';
 
 export interface AgyDriverOptions {
   /** The profile's `agy acp` that runs its sessions (not the one that reads them). */
@@ -17,7 +17,7 @@ export interface AgyDriverOptions {
   geminiDir: string;
   /** Whether `agy` is there (its sign in comes from `probe`). */
   binary(): Promise<{ path: string; version: string | null } | null>;
-  /** Whether Antigravity lists a session: `session/load` answers for any id, so one it doesn't have is refused first. */
+  /** Whether Antigravity lists a session. Before agy 1.5.20 `session/load` answered for any id: one it doesn't have is still refused first, in Seshboard's words. */
   has(sessionId: string): Promise<boolean>;
   /** A session's conversation as Seshboard reads it, for Ask about this session. */
   transcript?(sessionId: string): Promise<RawSessionMessage[]>;
@@ -55,7 +55,13 @@ const signedOut = (error: unknown) => error instanceof AcpError && error.code ==
 const acpServers = (servers: Record<string, McpStdioServer> | undefined) =>
   Object.entries(servers ?? {}).map(([name, s]) => ({ name, command: s.command, args: s.args, env: Object.entries(s.env).map(([key, value]) => ({ name: key, value })) }));
 
-/** Text that goes after Antigravity's own system prompt (`_meta.antigravity.systemPrompt.append`, which it says it takes). */
+/**
+ * Text that goes after Antigravity's own system prompt (`_meta.antigravity.systemPrompt.append`): the instructions and
+ * the appended system text. Checked live (agy 1.5.30): the text of `session/new` is saved with the conversation, and a
+ * text sent on `session/load` or `session/resume` is added after it for that run only (it stacks, it replaces nothing).
+ * So a resume sends it again for the sake of text that changed since (`systemOutdated`), at the cost of the unchanged
+ * part being there twice.
+ */
 const systemAppend = (config: Pick<DriverSessionConfig, 'appendSystem' | 'instructions'>) => {
   const text = [config.instructions, config.appendSystem].filter((t): t is string => !!t?.trim()).join('\n\n');
   return text ? { _meta: { antigravity: { systemPrompt: { append: text } } } } : {};
@@ -187,7 +193,7 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
     sessions: () => new Set(running.keys()),
 
     async ask({ sessionId, cwd, model, prompt, onText, onFork }) {
-      // Antigravity has no fork: a session of its own reads the conversation and answers, with tools that only read,
+      // Seshboard doesn't fork an Antigravity session yet: a session of its own reads the conversation and answers, with tools that only read,
       // and goes to the Trash after.
       const context = options.transcript ? askContext(await options.transcript(sessionId)) : '';
       let answer = '';
@@ -262,7 +268,10 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
       let response: unknown;
       let prompts = 0;
       const servers = acpServers(config.mcpServers);
-      const ownServers = Object.keys(config.mcpServers ?? {});
+      // A server of the user's config with the same name keeps it, and Antigravity renames Seshboard's own (checked live:
+      // `visualize` is the user's, ours is `visualize_<hash>`), so a call to that name is not ours.
+      const configured = new Set(agyMcpServers(geminiDir).map((server) => server.name));
+      const ownServers = Object.keys(config.mcpServers ?? {}).filter((name) => !configured.has(name));
       const release = connection.hold();
       try {
         if (config.resume) {
@@ -271,7 +280,7 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
           collecting.add(id);
           early.delete(id);
           try {
-            response = await connection.request('session/load', { sessionId: id, cwd: config.cwd, mcpServers: servers }, { timeoutMs: 120_000 });
+            response = await connection.request('session/load', { sessionId: id, cwd: config.cwd, mcpServers: servers, ...systemAppend(config) }, { timeoutMs: 120_000 });
           } finally {
             collecting.delete(id);
           }
@@ -307,7 +316,16 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
         const next = obj(answer).configOptions;
         if (Array.isArray(next)) sessionOptions = next;
       };
-      const applyMode = () => connection.request('session/set_mode', { sessionId, modeId: agyModeId(mode, readOnly) });
+      /** Antigravity echoes a mode we set as `current_mode_update` before it answers: those are ours, not a change of its own. */
+      let settingMode = 0;
+      const applyMode = async () => {
+        settingMode++;
+        try {
+          await connection.request('session/set_mode', { sessionId, modeId: agyModeId(mode, readOnly) });
+        } finally {
+          settingMode--;
+        }
+      };
       const applyModel = async (model: string | null) => {
         const value = model ?? agentModel;
         if (value && value !== currentValue(sessionOptions, 'model')) await setOption('model', value);
@@ -324,7 +342,9 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
         log('warn', `Antigravity: setting up ${sessionId} failed: ${(error as Error).message}`);
       }
 
-      const live = new AgyLive(sessionId, { ...events, title: (title) => options.onTitle?.(sessionId, title) }, prompts, now);
+      // Antigravity can change the mode itself (a plan it leaves, a command): kept, so a resume goes back to it. A read-only
+      // session stays in Ask before edits whatever it says, and what it says while a mode is being set is the echo.
+      const live = new AgyLive(sessionId, { ...events, title: (title) => options.onTitle?.(sessionId, title), mode: (next) => (readOnly || settingMode > 0 || agyModeId(next) === agyModeId(mode) ? undefined : ((mode = next), events.mode?.(next))) }, prompts, now);
       for (const update of early.get(sessionId) ?? []) live.handle(update);
       early.delete(sessionId);
 
@@ -344,20 +364,24 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
         permission(request, signal) {
           // Seshboard's own tools (the browser, the orchestrator) go on in every mode, as for Claude Code and Copilot:
           // Antigravity asks for every MCP call, even in Auto. The browser asks for a site that isn't on this computer itself.
-          if (isOwnServerTool(agyToolName(request.toolCall), ownServers)) return Promise.resolve(acpOutcome({ behavior: 'allow' }, request.options ?? []));
+          // Only ever "allow once": an "allow always" could cover more than the one call.
+          const once = request.options?.find((o) => o.kind === 'allow_once');
+          if (once && isOwnServerTool(request.toolCall, ownServers)) return Promise.resolve({ outcome: { outcome: 'selected', optionId: once.optionId } });
+          // On a `call_mcp_tool` card Always could cover every MCP tool, so it is not offered.
+          const offered = agyMcpCall(request.toolCall) ? (request.options ?? []).filter((o) => o.kind !== 'allow_always') : (request.options ?? []);
           const card = agyToolCard(request.toolCall);
           // A read-only session: what only reads goes through, the rest is declined without a card.
           if (readOnly) return Promise.resolve(acpOutcome(isReadOnlyTool(card.toolName, card.input) ? { behavior: 'allow' } : { behavior: 'deny', message: READ_ONLY_STEP_REASON }, request.options ?? []));
           const requestId = `${sessionId}~p${++cards}`;
           let shown: Omit<PermissionRequest, 'sessionId'>;
           try {
-            shown = acpPermissionRequest(requestId, request.toolCall, request.options ?? [], card, now());
+            shown = acpPermissionRequest(requestId, request.toolCall, offered, card, now());
           } catch (error) {
             log('warn', `Antigravity permission request: ${(error as Error).message}`);
             return Promise.resolve({ outcome: { outcome: 'cancelled' } });
           }
           return new Promise((resolve) => {
-            pending.set(requestId, { options: request.options ?? [], resolve });
+            pending.set(requestId, { options: offered, resolve });
             signal.addEventListener(
               'abort',
               () => {
@@ -391,7 +415,7 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
         if (loaded) return;
         holding = connection.hold();
         try {
-          const resumed = await connection.request('session/resume', { sessionId, cwd: config.cwd, mcpServers: servers });
+          const resumed = await connection.request('session/resume', { sessionId, cwd: config.cwd, mcpServers: servers, ...systemAppend(config) });
           sessionOptions = obj(resumed).configOptions ?? sessionOptions;
           loaded = true;
           await applyMode().catch(() => {});

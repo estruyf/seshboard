@@ -7,8 +7,8 @@ import type { AcpContentBlock, AcpToolCall } from '../acp/acpTypes.ts';
  * from Claude Code's transcripts. Checked live with agy 1.5.12: each prompt replays as a `user_message_chunk` of its
  * text, then one per file link it had (images are left out), each reply and each thought as one chunk, and each tool
  * call complete, with its output. Text has no ids, so Seshboard names each message by its place: the prompt's number
- * and the part's in its turn. Antigravity only appends (it has no rewind), so a message keeps its id from one read to
- * the next. Every update is read loosely: a field of another shape leaves the message with less, never an error.
+ * and the part's in its turn. Seshboard doesn't rewind an Antigravity session (its CLI has `/rewind`, `agy acp` has no
+ * method for it), so a message keeps its id from one read to the next unless the CLI rewound it. Every update is read loosely: a field of another shape leaves the message with less, never an error.
  */
 
 type Loose = Record<string, unknown>;
@@ -55,6 +55,33 @@ const inputOf = (call: AcpToolCall): Loose => {
 /** Antigravity's own name for a tool (`run_command`), which ACP's `name` field carries. */
 export const agyToolName = (call: AcpToolCall): string | null => str((call as { name?: unknown }).name);
 
+const SERVER_KEY = /^server_?name$/i;
+const TOOL_KEY = /^tool_?name$/i;
+
+/**
+ * A call Antigravity made through `call_mcp_tool` (what client-configured MCP servers' tools load through, since agy
+ * 1.5.26): the server and the tool it names, with the tool's own arguments. Null for any other call. The parameters
+ * are Antigravity's own `ServerName`, `ToolName` and `Arguments` (checked live with agy 1.5.30); the card reads them
+ * loosely. `exact` says they can be trusted for an approval: `ServerName` and `ToolName` are there under exactly those
+ * keys, no other key of the input matches either name without regard to case (Antigravity's decoder does, and the
+ * last one wins), and `args` and `rawInput` say the same.
+ */
+export function agyMcpCall(call: AcpToolCall): { server: string; tool: string; input: Loose; exact: boolean } | null {
+  if (agyToolName(call) !== 'call_mcp_tool') return null;
+  const input = inputOf(call);
+  const server = str(input.ServerName) ?? str(input.serverName) ?? str(input.server_name);
+  const tool = str(input.ToolName) ?? str(input.toolName) ?? str(input.tool_name);
+  if (!server || !tool) return null;
+  const exactOf = (i: Loose): string | null => {
+    const keys = Object.keys(i);
+    return typeof i.ServerName === 'string' && typeof i.ToolName === 'string' && keys.filter((k) => SERVER_KEY.test(k)).length === 1 && keys.filter((k) => TOOL_KEY.test(k)).length === 1 ? JSON.stringify([i.ServerName, i.ToolName]) : null;
+  };
+  const sources = [obj((call as { args?: unknown }).args), obj(call.rawInput)].filter((i) => Object.keys(i).length);
+  const seen = new Set(sources.map(exactOf));
+  const exact = sources.length > 0 && seen.size === 1 && !seen.has(null);
+  return { server, tool, input: obj(input.Arguments ?? input.arguments), exact };
+}
+
 /** The first diff a call shows (an edit's whole file before and after). */
 function diffOf(call: AcpToolCall): { path: string; oldText: string | null; newText: string } | null {
   for (const raw of arr(call.content)) {
@@ -71,6 +98,9 @@ function diffOf(call: AcpToolCall): { path: string; oldText: string | null; newT
  */
 export function agyToolCard(call: AcpToolCall): { toolName: string; input: Record<string, unknown> } {
   const name = agyToolName(call);
+  // A tool called through `call_mcp_tool` shows as the tool it is, named as Claude Code names an MCP tool.
+  const mcp = agyMcpCall(call);
+  if (mcp) return { toolName: `mcp__${mcp.server}__${mcp.tool}`, input: mcp.input };
   const input = inputOf(call);
   const path = str(input.Path) ?? str(input.AbsolutePath) ?? str(input.TargetFile) ?? call.locations?.find((l) => typeof l.path === 'string')?.path ?? null;
   switch (name) {

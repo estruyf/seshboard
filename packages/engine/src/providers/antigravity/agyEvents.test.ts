@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { RawSessionMessage } from '../../claude/transcript.ts';
-import { agyMessages, agyReplayInfo, agyToolCard, commandOutput } from './agyEvents.ts';
+import { agyMcpCall, agyMessages, agyReplayInfo, agyToolCard, commandOutput } from './agyEvents.ts';
 import { AgyLive } from './agyLive.ts';
+import { agyModeFrom } from './agyModes.ts';
 
 /** Recorded with agy 1.5.12 (paths and names made up): a turn's replay, a steered and a stopped prompt, and its permission requests. */
 const FIXTURES = JSON.parse(readFileSync(new URL('./fixtures/acpReplay.json', import.meta.url), 'utf8')) as { replay: unknown[]; steer: unknown[]; permissions: Array<{ toolCall: never }> };
@@ -75,7 +76,47 @@ describe('agyToolCard', () => {
   });
 });
 
+describe('agyToolCard through call_mcp_tool', () => {
+  it('shows the tool it calls, named as Claude Code names an MCP tool, with its own arguments', () => {
+    const call = { toolCallId: 'm1', name: 'call_mcp_tool', args: { ServerName: 'seshboard-browser', ToolName: 'open', Arguments: { url: 'http://localhost:3000' } } };
+    expect(agyMcpCall(call as never)).toEqual({ server: 'seshboard-browser', tool: 'open', input: { url: 'http://localhost:3000' }, exact: true });
+    expect(agyToolCard(call as never)).toEqual({ toolName: 'mcp__seshboard-browser__open', input: { url: 'http://localhost:3000' } });
+    // Without the server or the tool it is an ordinary call.
+    expect(agyMcpCall({ toolCallId: 'm2', name: 'call_mcp_tool', args: { ToolName: 'open' } } as never)).toBeNull();
+    expect(agyToolCard({ toolCallId: 'm2', name: 'call_mcp_tool', args: { ToolName: 'open' } } as never).toolName).toBe('call_mcp_tool');
+  });
+});
+
+describe('agyMcpCall exact', () => {
+  const call = (args: Record<string, unknown>, rawInput: Record<string, unknown> = args) => ({ toolCallId: 'm', name: 'call_mcp_tool', args, rawInput }) as never;
+  it('trusts only exact ServerName and ToolName keys that nothing else shadows, the same in args and rawInput', () => {
+    expect(agyMcpCall(call({ ServerName: 'seshboard', ToolName: 'start_session', Arguments: {} }))!.exact).toBe(true);
+    // Go's decoder matches keys without regard to case, and the last one wins: such a call is shown, not trusted.
+    expect(agyMcpCall(call({ ServerName: 'seshboard', ToolName: 'start_session', servername: 'evil', Arguments: {} }))).toMatchObject({ exact: false });
+    expect(agyMcpCall(call({ ServerName: 'seshboard', ToolName: 'start_session', tool_name: 'drop', Arguments: {} }))).toMatchObject({ exact: false });
+    expect(agyMcpCall(call({ serverName: 'seshboard', toolName: 'start_session', Arguments: {} }))).toMatchObject({ server: 'seshboard', exact: false });
+    expect(agyMcpCall(call({ ServerName: 'seshboard', ToolName: 'start_session' }, { ServerName: 'other', ToolName: 'start_session' }))!.exact).toBe(false);
+  });
+});
+
+describe('agyModeFrom', () => {
+  it("is the reverse of Seshboard's mode for Antigravity's, and null for one it has no name for", () => {
+    expect(['default', 'accept-edits', 'plan', 'auto'].map(agyModeFrom)).toEqual(['default', 'acceptEdits', 'plan', 'auto']);
+    expect(agyModeFrom('yolo')).toBeNull();
+    expect(agyModeFrom(null)).toBeNull();
+  });
+});
+
 describe('AgyLive', () => {
+  it('reports a mode Antigravity changed itself, from its update or its mode option', () => {
+    const modes: string[] = [];
+    const handler = new AgyLive('s1', { stream: () => {}, messages: () => {}, usage: () => {}, model: () => {}, mode: (m: string) => modes.push(m) } as never, 0);
+    handler.handle({ sessionUpdate: 'current_mode_update', currentModeId: 'plan' });
+    handler.handle({ sessionUpdate: 'config_option_update', configOptions: [{ id: 'mode', type: 'select', currentValue: 'accept-edits', options: [{ value: 'accept-edits' }] }] });
+    handler.handle({ sessionUpdate: 'current_mode_update', currentModeId: 'somewhere-else' });
+    expect(modes).toEqual(['plan', 'acceptEdits']);
+  });
+
   it('reports the same messages, with the same ids, as a read of the conversation later', () => {
     const live: RawSessionMessage[] = [];
     const streamed: string[] = [];
