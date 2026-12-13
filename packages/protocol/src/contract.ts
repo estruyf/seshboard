@@ -643,8 +643,7 @@ export const contract = {
     'providers.list': { params: z.object({}), result: ProvidersSnapshot },
     /** Whether a provider profile's CLI is installed and signed in there (it starts the profile's runtime to ask). */
     'providers.status': { params: z.object({ profileId: ProfileId }), result: ProviderStatus },
-    /** The models a provider profile's account offers. */
-    /** Every model of the profile, in the provider's order: the UI puts them in the menu's (`inMenuOrder`, `ProfileDefaults.modelMenu`). */
+    /** The models a provider profile's account offers: every one, in the provider's order. The UI puts them in the profile's menu order (`inMenuOrder`, `ProfileDefaults.modelMenu`). */
     'providers.models': { params: z.object({ profileId: ProfileId }), result: z.object({ models: z.array(ModelOption) }) },
     /** The slash commands a new session with a provider profile has (New session's `/` list). */
     'providers.commands': { params: z.object({ profileId: ProfileId }), result: z.object({ commands: z.array(SlashCommand) }) },
