@@ -78,7 +78,7 @@ export function BackgroundTaskList({
         const label = workflow ? workflowTitle(workflow) : task.description || KIND_LABEL[kind];
         const workflowLine = workflow ? workflowTaskLine(workflow) : null;
         return (
-          <li key={task.taskId} className="flex min-w-0 items-center gap-2 text-ui" data-background-task={task.taskId}>
+          <li key={task.taskId} className="flex min-w-0 flex-wrap items-center gap-2 text-ui" data-background-task={task.taskId}>
             <Icon size={14} className="shrink-0 text-ok" aria-hidden />
             {run && onOpenAgent ? (
               <button
@@ -131,6 +131,11 @@ export function BackgroundTaskList({
             >
               {isStopping ? 'Stopping…' : 'Stop'}
             </Button>
+            {task.summary && !workflow && (
+              <span className="min-w-0 basis-full truncate pl-6 text-meta text-muted" data-background-summary>
+                {task.summary}
+              </span>
+            )}
           </li>
         );
       })}

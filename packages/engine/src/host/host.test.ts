@@ -2448,6 +2448,25 @@ describe('HostManager', () => {
     t.manager.closeAll();
   });
 
+  it("shows a background agent's progress summary on its task, and keeps it through the next change", async () => {
+    const t = setup();
+    const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'hello' });
+    await until(() => lastState(t.infos, id) === 'idle');
+    expect(t.queries[0]!.options).toMatchObject({ agentProgressSummaries: true });
+    const out = t.queries[0]!.out;
+    const agent = { task_id: 'a1', task_type: 'local_agent', description: 'Review the diff' };
+    out.push({ type: 'system', subtype: 'background_tasks_changed', tasks: [agent], session_id: id });
+    await until(() => t.infos.at(-1)!.backgroundTasks.length === 1);
+    expect(t.infos.at(-1)!.backgroundTasks[0]!.summary).toBeUndefined();
+    out.push({ type: 'system', subtype: 'task_progress', task_id: 'a1', description: 'Review the diff', summary: 'Reading the login module', usage: { total_tokens: 1, tool_uses: 1, duration_ms: 1 }, uuid: randomUUID(), session_id: id });
+    await until(() => t.infos.at(-1)!.backgroundTasks[0]?.summary === 'Reading the login module');
+    // The next full list does not lose it.
+    out.push({ type: 'system', subtype: 'background_tasks_changed', tasks: [agent, { task_id: 'b1', task_type: 'local_bash', description: 'npm test' }], session_id: id });
+    await until(() => t.infos.at(-1)!.backgroundTasks.length === 2);
+    expect(t.infos.at(-1)!.backgroundTasks.map((x) => x.summary)).toEqual(['Reading the login module', undefined]);
+    t.manager.closeAll();
+  });
+
   it('tracks background tasks and keeps their session open while they run', async () => {
     const t = setup();
     const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'hello' });

@@ -240,6 +240,8 @@ export function buildOptions(config: HostConfig, log: HostEvents['log']): Option
     // Claude Code predicts your next message after each turn ("go", "yes, run it"): the message box offers it to send.
     // It reuses the turn's prompt cache, so it costs next to nothing. A read-only step has nobody to answer it.
     ...(config.readOnly ? {} : { promptSuggestions: true }),
+    // A background agent's row says what it does now ("Analyzing the login module"): a short question in a fork of the agent.
+    ...(config.readOnly ? {} : { agentProgressSummaries: true }),
     permissionMode: config.permissionMode,
     canUseTool: config.canUseTool,
     // A read-only step has nobody to answer an MCP server's question.
@@ -1142,6 +1144,15 @@ export class SessionHost {
     }
   }
 
+  /** The latest progress summary of each background task, kept for the next `background_tasks_changed`. */
+  private readonly summaries = new Map<string, string>();
+
+  private progressOf(taskId: string, summary: string): void {
+    this.summaries.set(taskId, summary);
+    if (this.closing || !this.info.backgroundTasks.some((t) => t.taskId === taskId)) return;
+    this.update({ backgroundTasks: this.info.backgroundTasks.map((t) => (t.taskId === taskId ? { ...t, summary } : t)) });
+  }
+
   /** The call whose step the host info shows (`SessionHostInfo.step`), by its id. */
   private stepId: string | null = null;
 
@@ -1239,6 +1250,8 @@ export class SessionHost {
     if (message.subtype === 'task_started' || message.subtype === 'task_progress' || message.subtype === 'task_updated' || message.subtype === 'task_notification') {
       // Only workflows are kept (their phases and agents, for the Agents panel); other tasks come with background_tasks_changed.
       if (this.closing) return;
+      const summary = (message as { summary?: unknown }).summary;
+      if (message.subtype === 'task_progress' && typeof summary === 'string' && summary.trim()) this.progressOf(String((message as { task_id?: unknown }).task_id), summary.trim());
       const workflows = applyTaskMessage(this.info.workflows ?? [], message as unknown as Record<string, unknown>, Date.now());
       if (workflows) this.update({ workflows });
       return;
@@ -1254,8 +1267,9 @@ export class SessionHost {
       this.update({
         backgroundTasks: tasks
           .filter((t) => !t.ambient)
-          .map((t) => ({ taskId: t.task_id, type: t.task_type, description: t.description, startedAt: seen.get(t.task_id) ?? now })),
+          .map((t) => ({ taskId: t.task_id, type: t.task_type, description: t.description, startedAt: seen.get(t.task_id) ?? now, ...(this.summaries.has(t.task_id) ? { summary: this.summaries.get(t.task_id) } : {}) })),
       });
+      for (const taskId of this.summaries.keys()) if (!tasks.some((t) => t.task_id === taskId)) this.summaries.delete(taskId);
       return;
     }
     if (message.subtype === 'commands_changed') {

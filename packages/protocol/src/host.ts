@@ -65,6 +65,8 @@ export const BackgroundTask = z.object({
   description: z.string(),
   /** When this app first saw it running (Claude Code doesn't report the start of tasks begun before a restart). */
   startedAt: z.number(),
+  /** A one-line status of what the task does now (an agent's progress summary). Missing: none yet. */
+  summary: z.string().optional(),
 });
 export type BackgroundTask = z.infer<typeof BackgroundTask>;
 
