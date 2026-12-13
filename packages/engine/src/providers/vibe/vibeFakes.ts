@@ -9,7 +9,7 @@ export type FakeVibeServer = VibeAppServer & {
   /** A notification (a running session's events) sent to the listeners, as the real process would. */
   notify(notification: VibeNotification): void;
   /** A request from the process (a card to show) put to the handler, or refused when there is none. */
-  ask(request: VibeServerRequest): Promise<unknown>;
+  ask(request: VibeServerRequest, signal?: AbortSignal): Promise<unknown>;
   /** Replaces one handler mid-test (a rewind that fails the second time). */
   setHandler<M extends keyof Handlers>(method: M, handler: NonNullable<Handlers[M]>): void;
   /** Ends the process: the exit listeners run, what still waits on a request fails. */
@@ -71,9 +71,9 @@ export function fakeVibeServer(handlers: Handlers, { oneSession = false }: { one
     notify(notification: VibeNotification) {
       for (const listener of notifications) listener(notification);
     },
-    async ask(request: VibeServerRequest) {
+    async ask(request: VibeServerRequest, signal: AbortSignal = new AbortController().signal) {
       if (!handler) throw new Error('No handler for the server’s requests');
-      return handler(request, new AbortController().signal);
+      return handler(request, signal);
     },
     setHandler(method: string, set: unknown) {
       (handlers as Record<string, unknown>)[method] = set;

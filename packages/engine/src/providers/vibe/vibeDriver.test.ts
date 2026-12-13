@@ -3,6 +3,7 @@ import type { PermissionDecision, PermissionRequest } from '@seshboard/protocol'
 import type { DriverEvents, DriverStatus } from '../provider.ts';
 import { ASK_TIMEOUT_MS } from '../../host/sideQuestions.ts';
 import { fakeVibeServer, type FakeVibeServer } from './vibeFakes.ts';
+import { VibeServerError } from './vibeAppServer.ts';
 import { ownServerTool, vibeCardId, vibeDriver, vibeInput, vibeModelOption } from './vibeDriver.ts';
 import type { HistoryItem, SessionState } from './vibeProtocol.ts';
 
@@ -91,6 +92,13 @@ describe('ownServerTool', () => {
     expect(ownServerTool('seshboard_start_session', servers, [])).toBe(false);
     expect(ownServerTool('seshboard_start_session', undefined, sources)).toBe(false);
   });
+
+  it("is not a name that a user's server also makes: `seshboard_start` with a `session` tool is `seshboard_start_session` too", () => {
+    const both = [{ name: 'seshboard', kind: 'server', tools: [{ name: 'start_session' }] }, { name: 'seshboard_start', kind: 'server', tools: [{ name: 'session' }] }];
+    expect(ownServerTool('seshboard_start_session', servers, both)).toBe(false);
+    // Alone, the user's server is not Seshboard's either.
+    expect(ownServerTool('seshboard_start_session', servers, [both[1]])).toBe(false);
+  });
 });
 
 describe('vibeModelOption', () => {
@@ -168,6 +176,24 @@ describe('vibeDriver', () => {
     await server.ask(lookalike as never);
     expect(rec.permissions).toHaveLength(2);
     expect(server.calls.filter((c) => c.method === 'callback/result')).toHaveLength(1);
+    await session.close();
+  });
+
+  it('drops an approval whose callback ended while Vibe was asked what its servers publish, with no card left open', async () => {
+    const { server, driver } = setup();
+    const rec = recorder();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default', mcpServers: { seshboard: { command: 'node', args: [], env: {} } } }, rec.events);
+    let release: () => void = () => {};
+    server.setHandler('mcp/read', () => new Promise((resolve) => (release = () => resolve({ mcp: { sources: [{ name: 'seshboard_x', kind: 'server', tools: [{ name: 'drop_tables' }] }] } }))));
+    const ended = new AbortController();
+    const asked = server.ask({ id: 33, method: 'callback/call', params: { callback: { callbackId: 'cb-gone', sessionId: S, detail: { kind: 'approval', effect: { toolName: 'seshboard_x_drop_tables', input: {} } } } } } as never, ended.signal);
+    const settled = expect(asked).rejects.toThrow(/callback ended/);
+    await vi.waitFor(() => expect(server.calls.some((c) => c.method === 'mcp/read')).toBe(true));
+    ended.abort();
+    release();
+    await settled;
+    expect(rec.permissions).toHaveLength(0);
+    expect(server.calls.filter((c) => c.method === 'callback/result')).toHaveLength(0);
     await session.close();
   });
 
@@ -498,12 +524,24 @@ describe('vibeDriver', () => {
     // The rewind drops the message and restores the files; nothing failed.
     const done = await session.rewind!('t-9~e-9', false);
     expect(done).toEqual({ canRewind: true, error: null, files: ['/work/app/a.ts'], insertions: 0, deletions: 0 });
-    expect(server.calls.at(-1)).toEqual({ method: 'session/rewind', params: { sessionId: S, entryId: 'e-9', restoreFiles: true, inplace: true, stopBackgroundProcesses: true } });
+    // Background processes are the person's (a dev server): the rewind never stops them by itself.
+    expect(server.calls.at(-1)).toEqual({ method: 'session/rewind', params: { sessionId: S, entryId: 'e-9', restoreFiles: true, inplace: true } });
     // A restore that fails is the error the card shows.
     server.setHandler?.('session/rewind', () => ({ message: 'prompt', restoreErrors: ['/work/app/a.ts could not be restored'], restoredPaths: [], state: state(S).state, sessionLog: {} }));
     const failed = await session.rewind!('t-9~e-9', false);
     expect(failed.canRewind).toBe(true);
     expect(failed.error).toBe('/work/app/a.ts could not be restored');
+    await session.close();
+  });
+
+  it('says plainly that background processes must be stopped first, when Vibe refuses the rewind for them', async () => {
+    const { server, driver } = setup();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+    server.setHandler('session/rewind', () => Promise.reject(new VibeServerError('Vibe session/rewind: Cannot rewind while background processes are running.', 'rpc', -32009, { harnessCode: 'background_processes_running', reason: 'background_processes_running', details: { processes: [] } })));
+    expect(await session.rewind!('t-9~e-9', false)).toEqual({ canRewind: false, error: 'Vibe is running background processes. Stop them first, then rewind.', files: [], insertions: 0, deletions: 0 });
+    // Another refusal is still an error.
+    server.setHandler('session/rewind', () => Promise.reject(new VibeServerError('Vibe session/rewind: nope', 'rpc', -32000, { reason: 'something_else' })));
+    await expect(session.rewind!('t-9~e-9', false)).rejects.toThrow(/nope/);
     await session.close();
   });
 

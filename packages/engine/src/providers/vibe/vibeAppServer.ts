@@ -74,6 +74,8 @@ export class VibeServerError extends Error {
     message: string,
     readonly code: 'notInstalled' | 'timeout' | 'exited' | 'rpc' | 'disposed',
     readonly rpcCode?: number,
+    /** The error's own `data` (Vibe's `reason`, such as `background_processes_running`). */
+    readonly data?: unknown,
   ) {
     super(message);
     this.name = 'VibeServerError';
@@ -217,7 +219,7 @@ export function createVibeAppServer(options: VibeAppServerOptions): VibeAppServe
     });
 
   const onMessage = (running: Running, line: string) => {
-    let message: { id?: unknown; method?: unknown; params?: unknown; result?: unknown; error?: { code?: unknown; message?: unknown } };
+    let message: { id?: unknown; method?: unknown; params?: unknown; result?: unknown; error?: { code?: unknown; message?: unknown; data?: unknown } };
     try {
       message = JSON.parse(line);
     } catch {
@@ -258,7 +260,7 @@ export function createVibeAppServer(options: VibeAppServerOptions): VibeAppServe
     clearTimeout(entry.timer);
     if (message.error) {
       const text = typeof message.error.message === 'string' ? message.error.message : 'unknown error';
-      entry.reject(new VibeServerError(`Vibe ${entry.method}: ${text}`, 'rpc', typeof message.error.code === 'number' ? message.error.code : undefined));
+      entry.reject(new VibeServerError(`Vibe ${entry.method}: ${text}`, 'rpc', typeof message.error.code === 'number' ? message.error.code : undefined, message.error.data));
     } else {
       entry.resolve(message.result);
     }
