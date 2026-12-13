@@ -5,7 +5,8 @@
  * Costs a few small turns. Opt-in, in a throwaway git repository only (it writes the server, `.mcp.json` and
  * `.claude/settings.local.json` there):
  * SESHBOARD_LIVE_ELICIT_CWD=/path/to/throwaway/repo npx vitest run elicitation.live
- * SESHBOARD_LIVE_ELICIT_AGENTS=claude,copilot,codex picks the agents (all three by default).
+ * SESHBOARD_LIVE_ELICIT_AGENTS=claude,copilot,codex picks the agents (all three by default); copilot-shell runs Copilot's
+ * shell prompts (a git user name on a card, its password cancelled), which sends a made-up user name to github.com.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -125,6 +126,36 @@ describe.skipIf(!cwd)('live MCP elicitations', () => {
   it.skipIf(!agents.includes('copilot'))('GitHub Copilot: the form reaches the card and its answer the server', async () => {
     const provider = copilotProvider({ profileId: 'live', copilotHome: copilotHome(process.env, homedir()), userHome: homedir() });
     await throughDriver('Copilot', provider.driver!, process.env.SESHBOARD_LIVE_COPILOT_MODEL ?? null);
+  }, 200_000);
+
+  it.skipIf(!agents.includes('copilot-shell'))("GitHub Copilot: git's user name on a card, its password cancelled with a note", async () => {
+    const provider = copilotProvider({ profileId: 'live', copilotHome: copilotHome(process.env, homedir()), userHome: homedir() });
+    const driver = provider.driver!;
+    const model = process.env.SESHBOARD_LIVE_COPILOT_MODEL ?? ((await driver.models()).find((m) => /mini/i.test(m.value)) ?? { value: null }).value;
+    const cards: Array<Omit<PermissionRequest, 'sessionId'>> = [];
+    const messages: RawSessionMessage[] = [];
+    const states: string[] = [];
+    let session: Awaited<ReturnType<ProviderDriver['start']>>;
+    try {
+      session = await driver.start({ cwd: cwd!, model, permissionMode: 'default' }, {
+        stream: () => {},
+        messages: (m) => void messages.push(...m),
+        state: (s, error) => void states.push(error ? `${s}: ${error}` : s),
+        // A made-up user name for a repository that doesn't exist; no password is ever sent.
+        permission: (request) => (cards.push(request), session.respond(request.requestId, request.elicitation ? { behavior: 'allow', updatedInput: { answer: 'seshboard-live-check' } } : { behavior: 'allow' })),
+        permissionDone: () => {},
+        usage: () => {},
+        model: () => {},
+      });
+      await session.send('Run this exact shell command once, with no changes, and report its output: git -c credential.helper= ls-remote https://github.com/seshboard-live-check/does-not-exist.git', []);
+      await until("Copilot's turn ends", () => states.some((s) => s === 'idle' || s.startsWith('error')));
+      console.log(`[live] Copilot shell session ${session.sessionId}; cards ${cards.map((c) => c.title).join(' | ')}`);
+      expect(cards.some((c) => c.title === 'git asks for an answer')).toBe(true);
+      expect(messages.some((m) => m.type === 'system' && (m.message as { subtype?: string }).subtype === 'shell_password')).toBe(true);
+      await session.close();
+    } finally {
+      await driver.dispose();
+    }
   }, 200_000);
 
   it.skipIf(!agents.includes('codex'))('OpenAI Codex: the form reaches the card and its answer the server', async () => {
