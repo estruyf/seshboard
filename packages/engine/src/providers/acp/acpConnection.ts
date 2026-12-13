@@ -39,6 +39,8 @@ export interface AcpConnection {
   notify(method: string, params: unknown): void;
   /** What the running process answered `initialize` with; null before one started. */
   initialized(): AcpInitializeResponse | null;
+  /** What the agent answered `initialize` with: the process is started for it when none runs. */
+  ready(): Promise<AcpInitializeResponse>;
   /** Every notification the agent sends (`session/update`). Returns the function that stops listening. */
   onNotification(listener: (method: string, params: unknown) => void): () => void;
   /**
@@ -391,6 +393,16 @@ export function createAcpConnection(options: AcpConnectionOptions): AcpConnectio
       if (latest && !latest.exited) write(latest, { method, params });
     },
     initialized: () => (latest && !latest.exited ? latest.init : null),
+    async ready() {
+      inFlight++;
+      clearIdle();
+      try {
+        return (await started()).init!;
+      } finally {
+        inFlight--;
+        scheduleIdle();
+      }
+    },
     pid: () => (latest && !latest.exited ? (latest.child.pid ?? null) : null),
     onNotification(listener) {
       notificationListeners.add(listener);

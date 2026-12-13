@@ -152,7 +152,8 @@ function demoConnection(options: AcpConnectionOptions, geminiDir: string): AcpCo
   return {
     request: (method, params) => answer(method, (params ?? {}) as Record<string, unknown>) as never,
     notify: () => {},
-    initialized: () => ({ protocolVersion: 1, agentInfo: { name: 'Antigravity ACP Server', version: DEMO_VERSION } }),
+    initialized: () => DEMO_INIT,
+    ready: async () => DEMO_INIT,
     onNotification(listener) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
@@ -167,6 +168,9 @@ function demoConnection(options: AcpConnectionOptions, geminiDir: string): AcpCo
 
 /** The demo's Antigravity CLI version. */
 const DEMO_VERSION = '1.5.12';
+
+/** What the demo's `agy acp` says to `initialize`: no fork, so nothing of it runs. */
+const DEMO_INIT = { protocolVersion: 1, agentInfo: { name: 'Antigravity ACP Server', version: DEMO_VERSION } };
 
 /**
  * The made-up Antigravity CLI, as `ProviderOptions['antigravity']`. Its connection reads the profile's folder from the
@@ -208,6 +212,7 @@ export function demoAntigravity(home: string): { binary: () => Promise<AgyBinary
         },
         notify: () => {},
         initialized: () => null,
+        ready: async () => DEMO_INIT,
         onNotification(listener) {
           listeners.add(listener);
           return () => void listeners.delete(listener);
