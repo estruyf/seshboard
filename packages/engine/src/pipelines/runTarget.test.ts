@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { claudeProfileFor, inferredRunProvider, triggerRunTarget } from './runTarget.ts';
+import { claudeProfileFor, inferredRunProvider, limitProfileFor, triggerRunTarget } from './runTarget.ts';
 
 const profiles = {
   forProject: (root: string) => (root === '/copilot-project' ? 'work-copilot' : 'default'),
@@ -41,5 +41,13 @@ describe('inferredRunProvider', () => {
     expect(inferredRunProvider(null, 'claude', false)).toBeNull();
     expect(inferredRunProvider(null, null, false)).toBeNull();
     expect(inferredRunProvider('codex', 'copilot', true)).toBe('codex');
+  });
+});
+
+describe('limitProfileFor', () => {
+  it("holds a Claude Code step on its Claude Code profile's limit, and a provider's step on none", () => {
+    expect(limitProfileFor({}, 'work')).toBe('work');
+    expect(limitProfileFor(undefined, 'work')).toBe('work');
+    expect(limitProfileFor({ provider: 'copilot' }, 'work')).toBeNull();
   });
 });

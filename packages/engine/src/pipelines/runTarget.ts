@@ -34,3 +34,11 @@ export function inferredRunProvider(runOn: OptionalProvider | null, parentProvid
   if (runOn) return runOn;
   return !claudeSignedIn && parentProvider && parentProvider !== 'claude' ? parentProvider : null;
 }
+
+/**
+ * The profile whose usage limit holds a run's next step: the Claude Code profile for a Claude Code step, none for a step
+ * on another provider (only Claude Code's host records a limit, so a provider's step would wait on Claude's reset).
+ */
+export function limitProfileFor(step: { provider?: OptionalProvider } | undefined, claudeProfile: string): string | null {
+  return step?.provider ? null : claudeProfile;
+}

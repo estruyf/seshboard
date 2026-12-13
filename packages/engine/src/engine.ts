@@ -295,7 +295,7 @@ import { SignIns } from './signIn/signIns.ts';
 import { PipelineStore } from './pipelines/pipelineStore.ts';
 import { isRunId, RunStore } from './pipelines/runStore.ts';
 import { PipelineRunner, type StepHold } from './pipelines/runner.ts';
-import { claudeProfileFor, inferredRunProvider, triggerRunTarget } from './pipelines/runTarget.ts';
+import { claudeProfileFor, inferredRunProvider, limitProfileFor, triggerRunTarget } from './pipelines/runTarget.ts';
 import { findNamed, runActionsFirst, runCommand } from './pipelines/actionsFirst.ts';
 import { checkoutStamp, commitAndOpen, nothingToPush, previewPush } from './pipelines/push.ts';
 import pkg from '../package.json' with { type: 'json' };
@@ -3758,10 +3758,10 @@ export function createEngine(options: EngineOptions): Engine {
   /** What holds a run's next step: the focus limit (it never asks), or its profile's usage limit. */
   const runHold = (run: PipelineRun): StepHold | null => {
     if (queueFocus.limit !== null && focusCount() >= queueFocus.limit) return { kind: 'focus' };
-    // A step on another provider waits on that profile's limit; a Claude Code step on a Claude Code profile's.
+    // A step on another provider has no usage limit to wait on: only Claude Code's host records one.
     const step = run.pipeline.steps[run.step];
-    const onProvider = step?.kind === 'claude' && !!step.provider;
-    const hit = limits.of(onProvider && run.profileId && profiles.has(run.profileId) ? run.profileId : claudeProfileOf(run));
+    const limitProfile = limitProfileFor(step?.kind === 'claude' ? step : undefined, claudeProfileOf(run));
+    const hit = limitProfile ? limits.of(limitProfile) : null;
     return hit && limitAhead(hit) ? { kind: 'limit', resetsAt: hit.resetsAt } : null;
   };
   /** The project's own setup actions (npm install and the like), in a run's new worktree, before its first step. */
