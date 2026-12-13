@@ -122,7 +122,7 @@ export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = a
     dispose: () => readingApp.dispose(),
   };
   /** Whether `vibe` is there, and whether it is signed in (`setup/status`, which needs no open session). */
-  const status = async (): Promise<DriverStatus> => {
+  const status = async (open?: boolean): Promise<DriverStatus> => {
     const before = found;
     const vibe = await findBinary().catch(() => null);
     // Found again after an update: the reading process still running is the old one's (a session's own starts fresh).
@@ -140,7 +140,9 @@ export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = a
       // only so long: the answer is kept, and the next status has it.
       let timer: ReturnType<typeof setTimeout> | undefined;
       const wait = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), ACCOUNT_WAIT_MS)));
-      const who = await Promise.race([driver.account(ACCOUNT_AGE_MS).then(vibeAccountLabel, () => null), wait]);
+      // Only while Settings shows the profile: a read starts the config's MCP servers. Otherwise the last read's name stands.
+      const last = driver.lastAccount();
+      const who = await Promise.race([open ? driver.account(ACCOUNT_AGE_MS).then(vibeAccountLabel, () => null) : last ? vibeAccountLabel(last.read) : null, wait]);
       clearTimeout(timer);
       return who ? { ...base, account: who.label, login: who.email } : base;
     } catch (error) {

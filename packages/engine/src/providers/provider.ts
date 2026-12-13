@@ -68,8 +68,8 @@ export interface ProviderAdapter {
 }
 
 /** The provider's CLI as Settings › Profiles shows it: its driver's status, else the adapter's own; null without either. */
-export function providerStatus(adapter: ProviderAdapter): Promise<DriverStatus> | null {
-  return adapter.driver?.status() ?? adapter.status?.() ?? null;
+export function providerStatus(adapter: ProviderAdapter, open?: boolean): Promise<DriverStatus> | null {
+  return adapter.driver?.status(open) ?? adapter.status?.() ?? null;
 }
 
 /** Stops an adapter's runtime and whatever else it runs. Never throws. */
@@ -204,15 +204,21 @@ export interface ProviderDriver {
    * Claude Code's). The message box offers these; the first is the default.
    */
   modes: ProviderMode[];
-  status(): Promise<DriverStatus>;
+  /**
+   * `open`: Settings is showing this profile. A provider whose account read is costly (Vibe's starts a session, and so
+   * the config's MCP servers) reads it only then, else it answers with its last read.
+   */
+  status(open?: boolean): Promise<DriverStatus>;
   /** The account's premium requests this period (Copilot's), when the provider has them. */
   quota?(): Promise<ProviderQuota | null>;
   /**
    * The account's rate limits as Claude Code's plan usage (Codex's 5-hour and weekly windows), when the provider has
    * them: `usage.get` answers with it for the profile, `error` saying why there are none (signed out, an API key) or
-   * why the last read failed. `refresh` reads now instead of reusing a read from the last minute.
+   * why the last read failed. `refresh` reads now instead of reusing a read from the last minute. `open`: a view that
+   * shows this profile's usage is open (the Usage view); a provider whose read is costly (Vibe's) reads only then or on
+   * `refresh`, else it answers with its last read, which says when it was made (`fetchedAt`).
    */
-  planUsage?(refresh: boolean, maxAgeMs?: number): Promise<{ usage: UsageSnapshot | null; error: string | null }>;
+  planUsage?(refresh: boolean, maxAgeMs?: number, open?: boolean): Promise<{ usage: UsageSnapshot | null; error: string | null }>;
   /** Hears every change of `planUsage` the provider reports by itself, for `usage.changed`. Returns the function that stops. */
   onPlanUsage?(listener: (usage: UsageSnapshot | null) => void): () => void;
   models(): Promise<ModelOption[]>;

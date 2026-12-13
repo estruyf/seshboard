@@ -100,7 +100,8 @@ function ProviderAccount({ profile }: { profile: ClaudeProfile }) {
     if (!client) return;
     let current = true;
     setStatus(null);
-    void client.call('providers.status', { profileId: profile.id }).then(
+    // `open`: Settings shows the profile, so Vibe's plan is read now.
+    void client.call('providers.status', { profileId: profile.id, open: true }).then(
       (s) => current && setStatus({ account: s.account, problem: s.problem, binary: s.binary, version: s.version }),
       (e: Error) => current && setStatus({ account: null, problem: e.message, binary: null, version: null }),
     );

@@ -642,7 +642,11 @@ export const contract = {
     // --- Providers: agents besides Claude Code that a profile can use -------------------------
     'providers.list': { params: z.object({}), result: ProvidersSnapshot },
     /** Whether a provider profile's CLI is installed and signed in there (it starts the profile's runtime to ask). */
-    'providers.status': { params: z.object({ profileId: ProfileId }), result: ProviderStatus },
+    'providers.status': {
+      /** `open`: Settings shows the profile: Vibe's account (its plan) is read then, else its last read is used. */
+      params: z.object({ profileId: ProfileId, open: z.boolean().optional() }),
+      result: ProviderStatus,
+    },
     /** The models a provider profile's account offers: every one, in the provider's order. The UI puts them in the profile's menu order (`inMenuOrder`, `ProfileDefaults.modelMenu`). */
     'providers.models': { params: z.object({ profileId: ProfileId }), result: z.object({ models: z.array(ModelOption) }) },
     /** The slash commands a new session with a provider profile has (New session's `/` list). */
@@ -1036,6 +1040,8 @@ export const contract = {
         profileId: ProfileId.optional(),
         /** Without `refresh`: how old cached numbers may be before this fetches again (default a minute). The window coming back into focus passes two minutes. */
         maxAgeMs: z.number().int().positive().optional(),
+        /** The Usage view is open on the profile: Vibe's plan is read then (else its last read answers, with its age in `fetchedAt`). */
+        open: z.boolean().optional(),
       }),
       result: z.object({ usage: UsageSnapshot.nullable(), error: z.string().nullable() }),
     },

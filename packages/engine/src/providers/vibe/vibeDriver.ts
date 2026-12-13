@@ -107,7 +107,7 @@ export interface VibeDriverOptions {
    */
   connect: () => VibeAppServer;
   /** Whether `vibe` is there and signed in (the adapter's check, `setup/status`). */
-  status(): Promise<DriverStatus>;
+  status(open?: boolean): Promise<DriverStatus>;
   /** Each running session's notifications as a session's events. `VibeLive` unless a test brings its own. */
   live?: (sessionId: string, events: DriverEvents) => VibeLive;
   /** Vibe's callbacks as the permission card, and the card's answer back. `vibePermissions.ts` unless a test brings its own. */
@@ -141,6 +141,8 @@ export interface VibeDriver extends ProviderDriver {
    * and closed at once, so it is kept for `maxAgeMs`. Rejects when Vibe can't say (signed out, offline).
    */
   account(maxAgeMs: number): Promise<VibeAccountRead>;
+  /** The last account read and when it was made, without reading: null before the first. */
+  lastAccount(): { at: number; read: VibeAccountRead } | null;
 }
 
 /** How long the account is kept: the plan's budget moves slowly, and a read starts a process of its own. */
@@ -402,18 +404,22 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
     look: ({ sessionId, cwd, prompt, server, tools, onFork }) =>
       forkTurn({ sessionId, cwd, prompt, onText: () => {}, onFork, servers: vibeServers({ [server.name]: server.config }), allows: (tool, card) => isReadOnlyTool(card.name, card.input) || tools.some((t) => toolNames(server.name, t).includes(tool)) }),
 
-    status: () => options.status(),
+    status: (open) => options.status(open),
 
     account: accountOf,
+    lastAccount: () => account,
 
     // Vibe's monthly budget as one plan meter (`vibeAccount.ts`). A read that fails keeps the last numbers, as Claude
     // Code's plan usage does after a miss, and says why.
     // `maxAgeMs`: how old a read the caller takes (each read opens a process and a session), else a minute-scale default.
-    planUsage: async (refresh, maxAgeMs) => {
+    // A read starts the config's MCP servers, so it happens only while a view shows it (`open`) or on Refresh: nothing
+    // reads by itself, and a band elsewhere shows the last read, which says when it was made (`fetchedAt`).
+    planUsage: async (refresh, maxAgeMs, open) => {
+      if (!refresh && !open) return account ? vibePlanUsage(account.read, account.at) : { usage: null, error: null };
       try {
         return vibePlanUsage(await accountOf(maxAgeMs ?? (refresh ? ACCOUNT_REFRESH_MS : ACCOUNT_MAX_AGE_MS)));
       } catch (error) {
-        return { usage: account ? vibePlanUsage(account.read).usage : null, error: (error as Error).message };
+        return { usage: account ? vibePlanUsage(account.read, account.at).usage : null, error: (error as Error).message };
       }
     },
 

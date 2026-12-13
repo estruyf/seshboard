@@ -1315,7 +1315,7 @@ export function createEngine(options: EngineOptions): Engine {
    */
   /** The last plan usage a provider's driver reported (Codex's windows), for the cost of its windows. */
   const providerSnapshots = new Map<string, UsageSnapshot | null>();
-  const planUsage = async (profileId: string, refresh: boolean, maxAgeMs?: number): Promise<{ usage: UsageSnapshot | null; error: string | null } | null> => {
+  const planUsage = async (profileId: string, refresh: boolean, maxAgeMs?: number, open?: boolean): Promise<{ usage: UsageSnapshot | null; error: string | null } | null> => {
     if (!profiles.has(profileId) || profiles.providerOf(profileId) === 'claude') return usageFor(profileId).get(refresh, maxAgeMs);
     const driver = providerProfiles.adapter(profileId)?.driver;
     if (!driver?.planUsage) return null;
@@ -1329,7 +1329,7 @@ export function createEngine(options: EngineOptions): Engine {
       providerUsageWatch.set(profileId, { driver, off });
     }
     return driver
-      .planUsage(refresh, maxAgeMs)
+      .planUsage(refresh, maxAgeMs, open)
       .then((result) => {
         if (result.usage) providerSnapshots.set(profileId, result.usage);
         return result;
@@ -5547,9 +5547,9 @@ export function createEngine(options: EngineOptions): Engine {
       return {};
     },
     'providers.list': () => ({ providers: providerCatalog(providerOptions) }),
-    'providers.status': async ({ profileId }) => {
+    'providers.status': async ({ profileId, open }) => {
       const adapter = providerProfiles.adapter(profileId);
-      const status = adapter && providerStatus(adapter);
+      const status = adapter && providerStatus(adapter, open);
       if (!status) return { binary: null, version: null, signedIn: false, account: null, login: null, problem: 'This profile is not one of a provider that can start sessions.' };
       return status;
     },
@@ -6017,10 +6017,10 @@ export function createEngine(options: EngineOptions): Engine {
       return {};
     },
     'models.list': () => ({ models: withStandInModel(hosts.listModels()) }),
-    'usage.get': async ({ refresh, profileId, maxAgeMs }) => {
+    'usage.get': async ({ refresh, profileId, maxAgeMs, open }) => {
       // Plan usage is Claude Code's, and a provider's whose driver reports windows of its own (Codex's rate limits).
       // Copilot's premium requests are `providers.quota`.
-      const usage = await planUsage(profileId && profiles.has(profileId) ? profileId : profiles.defaultId(), refresh, maxAgeMs);
+      const usage = await planUsage(profileId && profiles.has(profileId) ? profileId : profiles.defaultId(), refresh, maxAgeMs, open);
       if (!usage) throw new RpcError('NOT_CLAUDE_PROFILE', `${PROVIDER_NAMES[profiles.providerOf(profileId!)]} has premium requests, not plan usage`);
       return usage;
     },

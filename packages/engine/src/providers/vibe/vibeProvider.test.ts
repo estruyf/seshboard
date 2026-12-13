@@ -376,13 +376,41 @@ describe('vibeProvider account', () => {
     const home = mkdtempSync(join(tmpdir(), 'vibe-account-'));
     const { provider, calls } = withAccount(home);
     try {
-      expect(await provider.driver!.status()).toMatchObject({ signedIn: true, account: 'Ada Lovelace (Free)', login: 'ada@example.com' });
-      const usage = await provider.driver!.planUsage!(false);
+      expect(await provider.driver!.status(true)).toMatchObject({ signedIn: true, account: 'Ada Lovelace (Free)', login: 'ada@example.com' });
+      const usage = await provider.driver!.planUsage!(false, undefined, true);
       expect(usage.error).toBeNull();
       expect(usage.usage!.limits).toMatchObject([{ kind: 'window', scope: 'Monthly', percent: 12.5 }]);
       // Kept: one session for both, opened in the profile's own folder (no project), and stopped.
       expect(calls.filter((c) => c.method === 'session/start')).toEqual([{ method: 'session/start', params: { agentConfig: { cwd: home }, sessionOnly: true } }]);
       expect(calls.filter((c) => c.method === 'session/stop')).toHaveLength(1);
+    } finally {
+      await provider.dispose?.();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('reads nothing by itself: only a view that is open, or Refresh, starts the session, and the last read answers with its age', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'vibe-account-open-'));
+    const { provider, calls } = withAccount(home);
+    const starts = () => calls.filter((c) => c.method === 'session/start').length;
+    try {
+      // Nothing open: no read, no session, whatever asks (a band, Home, the status check, a trigger's guard).
+      expect(await provider.driver!.planUsage!(false)).toEqual({ usage: null, error: null });
+      expect(await provider.driver!.planUsage!(false, 10 * 60_000)).toEqual({ usage: null, error: null });
+      expect(await provider.driver!.status()).toMatchObject({ signedIn: true, account: 'os_keyring' });
+      expect(starts()).toBe(0);
+      // The Usage view opens: one read.
+      const opened = await provider.driver!.planUsage!(false, undefined, true);
+      expect(opened.usage!.limits).toMatchObject([{ scope: 'Monthly', percent: 12.5 }]);
+      expect(starts()).toBe(1);
+      // Closed again: the last read answers, with the time it was made, and nothing reads.
+      const later = await provider.driver!.planUsage!(false);
+      expect(later.usage!.fetchedAt).toBe(opened.usage!.fetchedAt);
+      expect(await provider.driver!.status()).toMatchObject({ account: 'Ada Lovelace (Free)' });
+      expect(starts()).toBe(1);
+      // Refresh reads at once.
+      await provider.driver!.planUsage!(true, 0);
+      expect(starts()).toBe(2);
     } finally {
       await provider.dispose?.();
       rmSync(home, { recursive: true, force: true });
@@ -411,7 +439,7 @@ describe('vibeProvider account', () => {
     const home = mkdtempSync(join(tmpdir(), 'vibe-account-fail-'));
     const { provider } = withAccount(home, true);
     try {
-      expect(await provider.driver!.status()).toMatchObject({ signedIn: true, account: 'os_keyring', login: null });
+      expect(await provider.driver!.status(true)).toMatchObject({ signedIn: true, account: 'os_keyring', login: null });
       expect(await provider.driver!.planUsage!(true)).toEqual({ usage: null, error: 'Not signed in to Mistral Vibe' });
     } finally {
       await provider.dispose?.();
