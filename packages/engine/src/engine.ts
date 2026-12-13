@@ -5472,12 +5472,11 @@ export function createEngine(options: EngineOptions): Engine {
       const driver = providerProfiles.adapter(profileId)?.driver;
       return { commands: driver ? await driver.commands().catch(() => []) : [] };
     },
-    'providers.models': async ({ profileId, all }) => {
+    'providers.models': async ({ profileId }) => {
       const driver = providerProfiles.adapter(profileId)?.driver;
       if (!driver) return { models: [] };
       try {
-        const models = await driver.models();
-        return { models: all ? models : inMenuOrder(models, profiles.defaultsOf(profileId).modelMenu) };
+        return { models: await driver.models() };
       } catch (error) {
         throw new RpcError('PROVIDER_FAILED', (error as Error).message);
       }

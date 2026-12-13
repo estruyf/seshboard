@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { create } from 'zustand';
-import type { ClaudeProfile, ModelOption, OptionalProvider, ProviderDetection, ProviderInfo, ProviderQuota, ProvidersSnapshot, ProviderStatus, SessionProvider, SlashCommand } from '@seshboard/protocol/client';
+import { inMenuOrder, type ClaudeProfile, type ModelOption, type OptionalProvider, type ProviderDetection, type ProviderInfo, type ProviderQuota, type ProvidersSnapshot, type ProviderStatus, type SessionProvider, type SlashCommand } from '@seshboard/protocol/client';
 import type { EngineClient } from '../engine/connection.ts';
 import { useEngineConnection } from '../engine/useEngine.ts';
 import { providerCanStart, startableProfiles } from '../components/providers/startable.ts';
@@ -127,7 +127,8 @@ export function useProvidersSync(): void {
 
 /**
  * The models of several provider profiles at once (a pipeline step's other tools), by profile id: asked once each is
- * ready to run (`providers.status` without a problem). Empty until then.
+ * ready to run (`providers.status` without a problem). Empty until then. In each profile's menu order, which follows a
+ * change in Settings without asking again.
  */
 export function useProviderModels(profileIds: readonly string[]): ReadonlyMap<string, ModelOption[]> {
   const connection = useEngineConnection();
@@ -147,7 +148,8 @@ export function useProviderModels(profileIds: readonly string[]): ReadonlyMap<st
       current = false;
     };
   }, [client, key]);
-  return models;
+  const profiles = useProfiles((s) => s.profiles);
+  return useMemo(() => new Map([...models].map(([id, list]) => [id, inMenuOrder(list, profiles.find((p) => p.id === id)?.defaults.modelMenu)])), [models, profiles]);
 }
 
 export interface ProviderReadiness {
@@ -162,7 +164,8 @@ export interface ProviderReadiness {
 
 /**
  * Whether a provider profile can run a session here (installed, signed in with its own CLI) and its models and
- * commands, asked when it is picked. Null profile: Claude Code's, nothing to ask.
+ * commands, asked when it is picked. Null profile: Claude Code's, nothing to ask. The models are in the profile's menu
+ * order, which follows a change in Settings without asking again.
  */
 export function useProviderReadiness(profileId: string | null): ProviderReadiness | null {
   const connection = useEngineConnection();
@@ -185,5 +188,8 @@ export function useProviderReadiness(profileId: string | null): ProviderReadines
       current = false;
     };
   }, [client, profileId]);
-  return profileId && state?.profileId === profileId ? state.readiness : profileId ? { status: null, models: [], commands: [], error: null } : null;
+  const menu = useProfiles((s) => (profileId ? s.profiles.find((p) => p.id === profileId)?.defaults.modelMenu : null));
+  const readiness = profileId && state?.profileId === profileId ? state.readiness : null;
+  const ordered = useMemo(() => readiness && { ...readiness, models: inMenuOrder(readiness.models, menu) }, [readiness, menu]);
+  return ordered ?? (profileId ? { status: null, models: [], commands: [], error: null } : null);
 }

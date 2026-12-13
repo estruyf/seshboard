@@ -25,7 +25,7 @@ export function ProviderModelMenu({ profile, onError }: { profile: ClaudeProfile
   useEffect(() => {
     if (!open || !client) return;
     let current = true;
-    void client.call('providers.models', { profileId: profile.id, all: true }).then(
+    void client.call('providers.models', { profileId: profile.id }).then(
       (r) => current && setModels(r.models),
       (e: Error) => {
         if (!current) return;

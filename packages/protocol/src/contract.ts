@@ -644,8 +644,8 @@ export const contract = {
     /** Whether a provider profile's CLI is installed and signed in there (it starts the profile's runtime to ask). */
     'providers.status': { params: z.object({ profileId: ProfileId }), result: ProviderStatus },
     /** The models a provider profile's account offers. */
-    /** The profile's models as its menu shows them (`ProfileDefaults.modelMenu`); `all`: every model, in the provider's order. */
-    'providers.models': { params: z.object({ profileId: ProfileId, all: z.boolean().optional() }), result: z.object({ models: z.array(ModelOption) }) },
+    /** Every model of the profile, in the provider's order: the UI puts them in the menu's (`inMenuOrder`, `ProfileDefaults.modelMenu`). */
+    'providers.models': { params: z.object({ profileId: ProfileId }), result: z.object({ models: z.array(ModelOption) }) },
     /** The slash commands a new session with a provider profile has (New session's `/` list). */
     'providers.commands': { params: z.object({ profileId: ProfileId }), result: z.object({ commands: z.array(SlashCommand) }) },
     /** Opens a terminal that signs a provider profile in with its own CLI (`copilot login`), in its folder. */
