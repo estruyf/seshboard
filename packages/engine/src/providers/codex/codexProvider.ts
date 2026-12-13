@@ -102,6 +102,7 @@ export function codexProvider({ profileId, codexHome, userHome, shellEnv = async
       return codex && { ...codex, args: [...(codex.args ?? []), '-c', 'thread_unload_delay_secs=0'] };
     },
     env: async () => ({ ...(await shellEnv()), ...homeEnv }),
+    // Plan mode's `collaborationMode` is experimental.
     experimentalApi: true,
   };
   /**

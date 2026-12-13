@@ -119,7 +119,7 @@ export function providerCatalog({ env, home }: Pick<ProviderOptions, 'env' | 'ho
       installCommand: CODEX_INSTALL,
       // Renamed with `thread/name/set`; forked with `thread/fork`; Ask about this session in a throwaway, read-only fork;
       // its rollout file goes to the Trash; effort per turn; the queue, schedules and triggers start it like New session
-      // does, in a worktree or on a branch Seshboard makes. Rewind is Phase 3.
+      // does, in a worktree or on a branch Seshboard makes. No rewind: `thread/revert` takes back the conversation, not the files.
       supports: ['fork', 'rename', 'delete', 'effort', 'ask', 'worktree', 'branch', 'later', 'schedule', 'trigger'],
     },
     {

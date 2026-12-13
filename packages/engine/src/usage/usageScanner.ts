@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
-import { open, readdir, stat } from 'node:fs/promises';
+import { open, readdir, readFile, stat } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
+import { zstdDecompress } from 'node:zlib';
+import { promisify } from 'node:util';
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
 import { longPromptOver, type SessionProvider } from '@seshboard/protocol';
 import { ANTIGRAVITY_USAGE_MARKERS, antigravityUsage, CODEX_USAGE_MARKERS, codexUsage, COPILOT_USAGE_MARKERS, copilotUsage } from './providerUsage.ts';
@@ -19,8 +21,8 @@ export interface ScanTarget {
 const LAYOUT: Record<SessionProvider, { dirs: string[]; file: (name: string) => boolean }> = {
   claude: { dirs: ['projects'], file: (name) => name.endsWith('.jsonl') },
   copilot: { dirs: ['session-state'], file: (name) => name === 'events.jsonl' },
-  // A thread that is archived moves to `archived_sessions/`: its responses are already counted, by their ids.
-  codex: { dirs: ['sessions', 'archived_sessions'], file: (name) => name.startsWith('rollout-') && name.endsWith('.jsonl') },
+  // Codex compresses old rollouts to `.jsonl.zst`; one is read whole, as every rollout is. A thread that is archived moves to `archived_sessions/`: its responses are already counted, by their ids.
+  codex: { dirs: ['sessions', 'archived_sessions'], file: (name) => name.startsWith('rollout-') && (name.endsWith('.jsonl') || name.endsWith('.jsonl.zst')) },
   // Each conversation's step log; the reader takes only the one in `.system_generated/logs/`, not a file the agent wrote.
   antigravity: { dirs: [join('antigravity-cli', 'brain')], file: (name) => name === 'transcript.jsonl' },
   // Vibe's journal files are its own format and are never parsed: nothing of its usage is read from them.
@@ -45,6 +47,8 @@ export function scopeOf(configDir: string): string {
     return resolve(configDir);
   }
 }
+
+const zstd = promisify(zstdDecompress);
 
 const CHUNK = 1 << 20;
 /** How many bytes before the read offset are hashed to notice a rewritten file: lines end alike (`"speed":"standard"}}}`), so enough to span a few. */
@@ -190,6 +194,18 @@ export class UsageScanner {
     const mtime = Math.floor(info.mtimeMs);
     const known = this.statements.file.get(path) as { size: number; mtime: number; offset: number; tail_hash: string | null } | undefined;
     if (known && known.size === size && known.mtime === mtime) return false;
+
+    if (reader && path.endsWith('.zst')) {
+      // Compressed whole by Codex and never appended to: decompress it and take its marked lines, as for a plain rollout.
+      let text: string;
+      try {
+        text = (await zstd(await readFile(path))).toString('utf8');
+      } catch {
+        return false;
+      }
+      const raw = text.split('\n').filter((line) => reader.markers.some((marker) => line.includes(marker.toString())));
+      return this.store(scope, path, { size, mtime, offset: 0, tailHash: null }, reader.read(raw, path), []);
+    }
 
     let handle;
     try {

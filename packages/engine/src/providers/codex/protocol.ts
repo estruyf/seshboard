@@ -1,6 +1,6 @@
 /**
  * The part of `codex app-server`'s JSON-RPC protocol Seshboard uses, copied by hand from the bindings Codex writes
- * (`codex app-server generate-ts`, codex-cli 0.167.0). Only stable methods (no `experimentalApi`). Fields we don't read
+ * (`codex app-server generate-ts`, codex-cli 0.167.0). Mostly stable methods; the experimental API is on only for Plan mode's `collaborationMode` (`codexProvider.ts`). Fields we don't read
  * are left out or loosely typed, and every item type we don't know falls through to `UnknownItem`: Codex releases
  * almost daily, so a new field or item must never break reading.
  */
