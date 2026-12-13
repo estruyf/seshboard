@@ -200,6 +200,22 @@ describe('copilotDriver', () => {
     expect(sdk.calls).toContain('abort');
   });
 
+  it("shows an MCP server's form on the elicitation card, in any mode, and takes it away when Copilot says it is done", async () => {
+    const sdk = fakeSdk();
+    const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
+    const { log, events } = recorder();
+    const session = await driver.start({ cwd: '/work/demo', model: null, permissionMode: 'auto' }, events);
+    const form = { sessionId: session.sessionId, message: 'Which repo?', mode: 'form' as const, elicitationSource: 'github', requestedSchema: { type: 'object' as const, properties: { repo: { type: 'string' as const, title: 'Repository' } }, required: ['repo'] } };
+    const filled = sdk.options().onElicitationRequest!({ ...form, requestId: 'e1' });
+    expect(log.permissions[0]).toMatchObject({ requestId: 'e1', toolName: 'McpElicitation', title: 'github asks for some details', elicitation: { server: 'github', fields: [{ key: 'repo', required: true }] } });
+    session.respond('e1', { behavior: 'allow', updatedInput: { repo: 'a/b' } });
+    await expect(filled).resolves.toEqual({ action: 'accept', content: { repo: 'a/b' } });
+    const withdrawn = sdk.options().onElicitationRequest!({ ...form, requestId: 'e2' });
+    sdk.emit({ type: 'elicitation.completed', data: { requestId: 'e2', action: 'cancel' } });
+    await expect(withdrawn).resolves.toEqual({ action: 'cancel' });
+    expect(log.done).toEqual(['e1', 'e2']);
+  });
+
   it("shows a whole long plan on the card, and never approves one into Copilot's autopilot", async () => {
     const sdk = fakeSdk();
     const driver = copilotDriver({ binary, env, createClient: sdk.createClient });

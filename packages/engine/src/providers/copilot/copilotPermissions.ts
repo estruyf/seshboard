@@ -1,5 +1,6 @@
-import { claudeServerName, isSameOrInside, type PermissionDecision, type PermissionRequest } from '@seshboard/protocol';
+import { claudeServerName, ELICITATION_TOOL, isSameOrInside, type PermissionDecision, type PermissionRequest } from '@seshboard/protocol';
 import { clipJson, LIMITS } from '../../claude/transcript.ts';
+import { elicitationCard, elicitationReply, elicitationText, type ElicitationReply } from '../../host/elicitation.ts';
 
 const str = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
 
@@ -113,6 +114,28 @@ export function questionAnswer(question: CopilotQuestion, decision: PermissionDe
   if (!given) return { answer: NO_ANSWER, wasFreeform: true };
   return { answer: given, wasFreeform: !(question.choices ?? []).includes(given) };
 }
+
+/** An MCP server's form or page, as the SDK's `onElicitationRequest` hands it (`ElicitationContext`). */
+export interface CopilotElicitation {
+  requestId?: string;
+  message: string;
+  mode?: string;
+  requestedSchema?: unknown;
+  /** The MCP server's name; absent when Copilot itself asks. */
+  elicitationSource?: string;
+  url?: string;
+}
+
+const elicitationOf = (e: CopilotElicitation) => elicitationCard({ server: e.elicitationSource ?? 'GitHub Copilot', message: e.message, mode: e.mode ?? 'form', url: e.url ?? null, schema: e.requestedSchema });
+
+/** The elicitation card for it (docs/providers.md#mcp-elicitations). */
+export function elicitationRequest(requestId: string, e: CopilotElicitation, now = Date.now()): Omit<PermissionRequest, 'sessionId'> {
+  const elicitation = elicitationOf(e);
+  return { ...card(requestId, ELICITATION_TOOL, {}, now), ...elicitationText('GitHub Copilot', elicitation), elicitation };
+}
+
+/** The card's answer as the MCP answer: accept with the form's values, decline, or cancel. Never accepted unchecked. */
+export const elicitationAnswer = (e: CopilotElicitation, decision: PermissionDecision): ElicitationReply => elicitationReply(elicitationOf(e), decision);
 
 /** Copilot's plan as Claude Code's ExitPlanMode card: the whole plan when Copilot has it, else its summary. */
 export function planRequest(requestId: string, plan: CopilotPlan, now = Date.now()): Omit<PermissionRequest, 'sessionId'> {

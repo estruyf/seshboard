@@ -8,13 +8,14 @@ import type { DriverEvents, DriverSession, DriverSessionConfig, DriverStatus, Pr
 import { backgroundTasks, cannotRewind, effortsOf, rewindOutcome, rewindPreview, rewindProblem, type CopilotTask } from './copilotActions.ts';
 import { mentionAttachments, type CopilotFileAttachment } from './copilotAttachments.ts';
 import { ASK_TIMEOUT_MS, isReadOnlyTool, NO_TOOLS_REASON, READ_ONLY_REASON, sumByModel, type AskText, type AskUsage } from '../../host/sideQuestions.ts';
+import type { ElicitationReply } from '../../host/elicitation.ts';
 import type { CopilotEvent } from './copilotEvents.ts';
 import { CopilotLive } from './copilotLive.ts';
 import { LOOK_REASON, workAllows, WORK_REASON } from '../../companions/lookGuard.ts';
 import { sdkCopilotClient } from './copilotSdk.ts';
 import { commandList, commandOutcome, parseCommand, type CopilotCommand } from './copilotCommands.ts';
 import { copilotCapabilities, type CopilotMcpServer, type CopilotSkill } from './copilotCapabilities.ts';
-import { inPersonalMemory, NO_ANSWER, planAnswer, planRequest, questionAnswer, questionRequest, toCopilotDecision, toPermissionRequest, type CopilotPlan, type CopilotQuestion } from './copilotPermissions.ts';
+import { elicitationAnswer, elicitationRequest, inPersonalMemory, NO_ANSWER, planAnswer, planRequest, questionAnswer, questionRequest, toCopilotDecision, toPermissionRequest, type CopilotElicitation, type CopilotPlan, type CopilotQuestion } from './copilotPermissions.ts';
 import { copilotModel, fusionModels, isTierModel, modelOfChange, withFusion, type CopilotAutoTier } from './copilotFusion.ts';
 
 /** The subset of the Copilot SDK's `CopilotSession` the driver uses (tests fake it). */
@@ -97,6 +98,8 @@ export interface CopilotSessionOptions {
   onUserInputRequest?(request: CopilotQuestion & { requestId?: string }, invocation: { sessionId: string }): Promise<{ answer: string; wasFreeform: boolean }>;
   /** Copilot's plan is ready at the end of Plan mode (without it, Copilot can't hand you its plan). */
   onExitPlanModeRequest?(request: CopilotPlan & { requestId?: string }, invocation: { sessionId: string }): Promise<{ approved: boolean; selectedAction?: string; feedback?: string }>;
+  /** An MCP server asks you something mid-call: its form or page (without it, Copilot has no elicitations). */
+  onElicitationRequest?(request: CopilotElicitation & { sessionId: string }): Promise<ElicitationReply>;
 }
 
 /** A model the account can pick. `policy.state` is `disabled` for one its plan or organisation turned off. */
@@ -649,6 +652,7 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
               }),
         onUserInputRequest: (request) => ask(request.requestId, (id) => questionRequest(id, request), (decision) => questionAnswer(request, decision)),
         onExitPlanModeRequest: (request) => ask(request.requestId, (id) => planRequest(id, request), (decision) => planAnswer(request, decision)),
+        onElicitationRequest: (request) => ask(request.requestId, (id) => elicitationRequest(id, request), (decision) => elicitationAnswer(request, decision)),
         enableApps: true,
       };
       const session = config.resume ? await sdk.resumeSession(config.resume, sessionOptions) : await sdk.createSession(sessionOptions);
@@ -685,6 +689,16 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
         }
         // A skill or MCP prompt installed meanwhile may send only the last two: the next `commands()` asks Copilot again.
         if (event.type === 'commands.changed' || event.type === 'session.skills_loaded' || event.type === 'mcp.prompts.list_changed') commands = undefined;
+        // An elicitation answered or withdrawn elsewhere (it timed out, another client answered): its card goes.
+        if (event.type === 'elicitation.completed') {
+          const requestId = String(event.data?.requestId ?? '');
+          const open = asks.get(requestId);
+          if (open) {
+            asks.delete(requestId);
+            open({ behavior: 'deny', message: NO_ANSWER, interrupt: true });
+            events.permissionDone(requestId);
+          }
+        }
         // Copilot only says that its tasks changed; a turn's end settles the ones it waited for.
         if (event.type === 'session.background_tasks_changed' || event.type === 'session.idle') refreshTasks();
       });
