@@ -7,14 +7,15 @@ import { unifiedDiff } from './textEdit.ts';
 
 /**
  * The personal memory folder in every tool (docs/device-sync.md, Shared memory for every tool). Claude Code loads it
- * through the import line in each profile's CLAUDE.md (`memoryService.ts`); Codex, Copilot CLI and Antigravity CLI get
+ * through the import line in each profile's CLAUDE.md (`memoryService.ts`); Codex, Copilot CLI, Antigravity CLI and Mistral Vibe get
  * what this module writes from the folder's MEMORY.md: the index with full paths and where to save a new memory.
  *
  * - Sessions Seshboard starts get it from their driver: Codex's developer instructions (plus the folder as a writable
  *   root of the thread's sandbox), Copilot's appended system message (plus the folder allowed by Seshboard's own answer),
- *   Antigravity's appended system prompt.
+ *   Antigravity's appended system prompt. Vibe reads the block below for every session, Seshboard's too, so its
+ *   driver takes only the folder (`accessRoots`: readable and writable without a prompt, never opened as a project).
  * - Sessions started in a terminal read a file: a marked block in each Codex profile's `AGENTS.md` and each Antigravity
- *   profile's `GEMINI.md` (its global rules), and Seshboard's own `instructions/seshboard-memory.instructions.md` in
+ *   profile's `GEMINI.md` (its global rules), each Vibe profile's `AGENTS.md` (its user-level instructions), and Seshboard's own `instructions/seshboard-memory.instructions.md` in
  *   each Copilot profile's folder.
  *
  * Each device writes its own, with its own paths; sync never carries any of it (the block is taken out of AGENTS.md on
@@ -31,10 +32,10 @@ export const ANTIGRAVITY_RULE_MAX_BYTES = 24_000;
 export const CLAUDE_INDEX_LINES = 200;
 export const CLAUDE_INDEX_BYTES = 25 * 1024;
 
-export type SharedTool = 'codex' | 'copilot' | 'antigravity';
-const KEY: Record<SharedTool, string> = { codex: 'memory.shared.codex', copilot: 'memory.shared.copilot', antigravity: 'memory.shared.antigravity' };
+export type SharedTool = 'codex' | 'copilot' | 'antigravity' | 'vibe';
+const KEY: Record<SharedTool, string> = { codex: 'memory.shared.codex', copilot: 'memory.shared.copilot', antigravity: 'memory.shared.antigravity', vibe: 'memory.shared.vibe' };
 /** The tools that read a marked block in a rules file of their own (the others get a file of Seshboard's). */
-const BLOCK_FILE: Partial<Record<SharedTool, string>> = { codex: 'AGENTS.md', antigravity: 'GEMINI.md' };
+const BLOCK_FILE: Partial<Record<SharedTool, string>> = { codex: 'AGENTS.md', antigravity: 'GEMINI.md', vibe: 'AGENTS.md' };
 
 /** Links in the index as full paths: the personal index writes `~/…`, which Codex, Copilot and Antigravity don't expand. */
 export function fullPathIndex(index: string, home: string): string {
@@ -89,7 +90,7 @@ export interface SharedMemoryOptions {
   /** The personal folder now. */
   personalDir(): string;
   home: string;
-  /** Codex's, Copilot's and Antigravity's profiles: their config folders (`CODEX_HOME`, `COPILOT_HOME`, `--gemini-dir`). */
+  /** Codex's, Copilot's and Antigravity's profiles: their config folders (`CODEX_HOME`, `COPILOT_HOME`, `--gemini-dir`, `VIBE_HOME`). */
   homes(tool: SharedTool): Array<{ profileId: string; name: string; home: string }>;
   /** Takes Seshboard's Copilot file away (to the Trash, through main), when Copilot stops using the personal memory. */
   trashCopilotFile(path: string, copilotHome: string): Promise<void>;
@@ -182,7 +183,7 @@ export class SharedMemory {
 
   /** Writes what changed for every tool that uses the personal memory (after the index changed). Never throws. */
   refresh(): void {
-    for (const tool of ['codex', 'copilot', 'antigravity'] as const) {
+    for (const tool of ['codex', 'copilot', 'antigravity', 'vibe'] as const) {
       if (!this.enabled(tool)) continue;
       for (const { home } of this.o.homes(tool)) {
         const path = this.target(tool, home);

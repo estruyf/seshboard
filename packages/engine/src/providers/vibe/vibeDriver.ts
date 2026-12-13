@@ -448,7 +448,7 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
 
       const policy = () => vibePolicy(mode, config.readOnly === true);
       /** Instructions after Vibe's own: an orchestrator's role, a project's, the personal memory's text. */
-      const instructions = [config.appendSystem, config.instructions, config.personalMemory?.text].filter(Boolean).join('\n\n');
+      const instructions = [config.appendSystem, config.instructions].filter(Boolean).join('\n\n');
 
       /**
        * Seshboard's own MCP servers (the `seshboard` tools, Visuals in replies, the browser), as Vibe's session servers
@@ -458,7 +458,9 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
       /** Starts or resumes the session. Its answer names it, its model and (on a resume) the history so far. */
       const open = async (resume: string | null): Promise<SessionState> => {
         // The instructions and the servers go on a resume too: Vibe takes the session's config again as it opens it.
-        const agentConfig = { cwd: config.cwd, approvalPolicy: policy(), ...(instructions ? { instructions } : {}), ...(servers.length ? { mcpServers: servers } : {}) };
+        // The personal memory's folder is readable and writable without a prompt, as a root that is never opened as a
+        // project. Its text isn't sent: the block in the profile's AGENTS.md reaches every Vibe session (`sharedMemory.ts`).
+        const agentConfig = { cwd: config.cwd, approvalPolicy: policy(), ...(instructions ? { instructions } : {}), ...(servers.length ? { mcpServers: servers } : {}), ...(config.personalMemory ? { accessRoots: [config.personalMemory.dir] } : {}) };
         const begin = (approvalPolicy: string) => {
           const withPolicy = { ...agentConfig, approvalPolicy };
           return resume

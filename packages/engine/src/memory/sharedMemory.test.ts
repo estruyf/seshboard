@@ -26,6 +26,9 @@ function setup() {
   const codex = join(home, '.codex');
   const copilot = join(home, '.copilot');
   const gemini = join(home, '.gemini');
+  const vibe = join(home, '.vibe');
+  mkdirSync(vibe, { recursive: true });
+  writeFileSync(join(vibe, 'AGENTS.md'), '# My Vibe rules\n');
   mkdirSync(gemini, { recursive: true });
   writeFileSync(join(gemini, 'GEMINI.md'), '# My Antigravity rules\n');
   mkdirSync(codex, { recursive: true });
@@ -37,10 +40,10 @@ function setup() {
     appState: createAppStateStore(cache.db),
     personalDir: () => personal,
     home,
-    homes: (tool) => [{ profileId: tool, name: tool, home: tool === 'codex' ? codex : tool === 'antigravity' ? gemini : copilot }],
+    homes: (tool) => [{ profileId: tool, name: tool, home: tool === 'codex' ? codex : tool === 'antigravity' ? gemini : tool === 'vibe' ? vibe : copilot }],
     trashCopilotFile: async (path) => void (trashed.push(path), rmSync(path)),
   });
-  return { home, personal, codex, copilot, gemini, shared, trashed };
+  return { home, personal, codex, copilot, gemini, vibe, shared, trashed };
 }
 
 describe('shared memory', () => {
@@ -129,7 +132,7 @@ describe('shared memory', () => {
 
   it('gives AGENTS.md and GEMINI.md back byte for byte when turned off: no final newline, blank lines at the end, CRLF', async () => {
     const t = setup();
-    for (const [tool, dir, file] of [['codex', t.codex, 'AGENTS.md'], ['antigravity', t.gemini, 'GEMINI.md']] as const) {
+    for (const [tool, dir, file] of [['codex', t.codex, 'AGENTS.md'], ['antigravity', t.gemini, 'GEMINI.md'], ['vibe', t.vibe, 'AGENTS.md']] as const) {
       for (const original of ['no final newline', 'one newline\n', 'blank lines at the end\n\n\n', 'crlf\r\nlines\r\n', '\n', 'a\n  \n']) {
         writeFileSync(join(dir, file), original);
         await t.shared.set(tool, true);
@@ -138,6 +141,19 @@ describe('shared memory', () => {
         expect(readFileSync(join(dir, file), 'utf8')).toBe(original);
       }
     }
+  });
+
+  it("gives Vibe a block in its AGENTS.md and the folder for its sessions, and takes it out leaving the file as it was", async () => {
+    const t = setup();
+    expect(t.shared.forDriver('vibe')).toBeNull();
+    await t.shared.set('vibe', true);
+    expect(readFileSync(join(t.vibe, 'AGENTS.md'), 'utf8')).toContain('# My Vibe rules\n\n' + CODEX_MARKERS.start);
+    expect(t.shared.files('vibe')[0]).toMatchObject({ installed: true, upToDate: true });
+    expect(t.shared.forDriver('vibe')).toMatchObject({ dir: t.personal });
+    await t.shared.set('vibe', false);
+    expect(readFileSync(join(t.vibe, 'AGENTS.md'), 'utf8')).toBe('# My Vibe rules\n');
+    expect(t.shared.forDriver('vibe')).toBeNull();
+    expect(t.trashed).toEqual([]);
   });
 
   it('leaves a rules file it made empty when its block comes out, and never trashes it', async () => {

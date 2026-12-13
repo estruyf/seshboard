@@ -186,7 +186,7 @@ export interface VibeSessionServer {
 }
 
 export interface SessionStartParams {
-  agentConfig: { cwd: string; approvalPolicy?: string; instructions?: string; mcpServers?: VibeSessionServer[] };
+  agentConfig: { cwd: string; approvalPolicy?: string; instructions?: string; mcpServers?: VibeSessionServer[]; accessRoots?: string[] };
   model?: string;
   reasoningEffort?: string;
   /** Always true from Seshboard: a model picked here never becomes the user's default. */
@@ -196,7 +196,7 @@ export interface SessionStartParams {
 /** `session/resume`'s params. */
 export interface SessionResumeParams {
   sessionId: string;
-  agentConfig?: { cwd?: string; approvalPolicy?: string; instructions?: string; mcpServers?: VibeSessionServer[] };
+  agentConfig?: { cwd?: string; approvalPolicy?: string; instructions?: string; mcpServers?: VibeSessionServer[]; accessRoots?: string[] };
 }
 
 /** A turn as the notifications carry it. */

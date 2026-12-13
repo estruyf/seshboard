@@ -2260,13 +2260,13 @@ export const contract = {
     'memory.shared': { params: z.object({}), result: SharedMemoryStatus },
     /** What turning a tool's use of the personal memory on would change in each of its profiles' files, before anything is written. */
     'memory.sharedPreview': {
-      params: z.object({ tool: z.enum(['codex', 'copilot', 'antigravity']) }),
+      params: z.object({ tool: z.enum(['codex', 'copilot', 'antigravity', 'vibe']) }),
       result: z.object({ files: z.array(z.object({ profileId: z.string(), path: z.string(), exists: z.boolean(), diff: z.string() })) }),
     },
     /** Not now on Settings › Memory's one-time card ("Use your personal memory in Codex too"): it isn't offered again here. */
-    'memory.dismissSharedOffer': { params: z.object({ tool: z.enum(['codex', 'copilot', 'antigravity']) }), result: SharedMemoryStatus },
+    'memory.dismissSharedOffer': { params: z.object({ tool: z.enum(['codex', 'copilot', 'antigravity', 'vibe']) }), result: SharedMemoryStatus },
     /** Codex, Copilot or Antigravity uses the personal memory, or stops: its files written, or taken out again (Copilot's file to the Trash). */
-    'memory.setShared': { params: z.object({ tool: z.enum(['codex', 'copilot', 'antigravity']), enabled: z.boolean() }), result: SharedMemoryStatus },
+    'memory.setShared': { params: z.object({ tool: z.enum(['codex', 'copilot', 'antigravity', 'vibe']), enabled: z.boolean() }), result: SharedMemoryStatus },
     /** Remove from Claude Code: takes only the marked block out of every profile's CLAUDE.md; the memory files stay. */
     'memory.removeBlock': { params: z.object({}), result: PersonalMemory },
     /** Moves a memory between the project's folder and the personal one, with both MEMORY.md lines. NAME_TAKEN when the name is. */

@@ -16,12 +16,13 @@ import { sharedMemoryOffers } from './sharedMemoryOffer.ts';
 
 type SharedTool = Exclude<SharedMemoryStatus['tools'][number]['tool'], 'claude'>;
 
-const TOOL_NAME = { claude: 'Claude Code', codex: 'Codex', copilot: 'GitHub Copilot', antigravity: 'Antigravity' } as const;
+const TOOL_NAME = { claude: 'Claude Code', codex: 'Codex', copilot: 'GitHub Copilot', antigravity: 'Antigravity', vibe: 'Mistral Vibe' } as const;
 const HOW = {
   claude: 'One import line in each profile’s CLAUDE.md.',
   codex: 'Sessions Seshboard starts get it in their instructions; in a terminal, from a block in each profile’s AGENTS.md.',
   copilot: 'Sessions Seshboard starts get it in their instructions; in a terminal, from Seshboard’s own instructions file in each profile.',
   antigravity: 'New sessions Seshboard starts get it in their instructions; in a terminal, from a block in each profile’s GEMINI.md.',
+  vibe: 'Every Vibe session gets it, from a block in each profile’s AGENTS.md, and may read and write the folder without asking.',
 } as const;
 /** Gemini CLI reads `~/.gemini/GEMINI.md` too: said only when one of the tool's profiles has that folder. */
 const GEMINI_ALSO = ' Gemini CLI reads the one in ~/.gemini too.';

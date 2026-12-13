@@ -155,6 +155,17 @@ describe('vibeDriver', () => {
     await second.close();
   });
 
+  it("gives a session the personal memory's folder as an access root, on a start and on a resume, and its text not at all", async () => {
+    const { driver, calls } = setup();
+    const personalMemory = { text: 'The index', dir: '/home/me/memory' };
+    const started = await driver.start({ cwd: CWD, model: null, permissionMode: 'default', personalMemory }, recorder().events);
+    expect(calls('session/start')[0]).toEqual({ agentConfig: { cwd: CWD, approvalPolicy: 'ask', accessRoots: ['/home/me/memory'] }, sessionOnly: true });
+    await started.close();
+    const resumed = await driver.start({ cwd: CWD, model: null, permissionMode: 'default', personalMemory, resume: OTHER }, recorder().events);
+    expect(calls('session/resume')[0]).toEqual({ sessionId: OTHER, agentConfig: { cwd: CWD, approvalPolicy: 'ask', accessRoots: ['/home/me/memory'] } });
+    await resumed.close();
+  });
+
   it('resumes the session named, with the folder and the policy, and its context as the meter starts', async () => {
     const { server, driver } = setup();
     const { events, usages } = recorder();
