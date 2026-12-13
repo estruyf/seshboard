@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Effort, ImageAttachment, LogLevel, ModelOption, PermissionDecision, PermissionMode, PermissionRequest } from '@seshboard/protocol';
 import { RpcError } from '@seshboard/protocol';
 import { effortsOf } from '../copilot/copilotActions.ts';
-import { ASK_TIMEOUT_MS, READ_ONLY_REASON } from '../../host/sideQuestions.ts';
+import { ASK_TIMEOUT_MS, READ_ONLY_REASON, type AskText, type AskUsage } from '../../host/sideQuestions.ts';
 import type { DriverEvents, DriverSession, DriverSessionConfig, DriverStatus, ProviderDriver } from '../provider.ts';
 import { AppServerError, type AppServer } from './appServer.ts';
 import { codexInput } from './codexInput.ts';
@@ -47,6 +47,24 @@ export interface CodexDriver extends ProviderDriver {
    */
   fork(threadId: string, lastTurnId: string, model?: string | null): Promise<string>;
   ask: NonNullable<ProviderDriver['ask']>;
+}
+
+/** How long a companion's look may run, as Claude Code's (`HostManager.lookAround`). */
+const LOOK_TIMEOUT_MS = 10 * 60_000;
+
+/** A thread's token totals as Codex counts them (`input` includes the cached ones and the cache writes). */
+interface TokenBreakdown {
+  input: number;
+  cached: number;
+  cacheWrite: number;
+  output: number;
+}
+
+/** One of `thread/tokenUsage/updated`'s breakdowns; null when it isn't one. */
+function tokenBreakdown(value: Record<string, unknown>): TokenBreakdown | null {
+  const count = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
+  if (typeof value.inputTokens !== 'number' || typeof value.outputTokens !== 'number') return null;
+  return { input: count(value.inputTokens), cached: count(value.cachedInputTokens), cacheWrite: count(value.cacheWriteInputTokens), output: count(value.outputTokens) };
 }
 
 /** How long `send` waits for the `userMessage` item that names the message it sent. */
@@ -322,6 +340,109 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
     return found?.defaultReasoningEffort ?? null;
   };
 
+  /**
+   * One turn in a throwaway fork of a session (Ask about this session, a companion's look): never written to disk,
+   * read-only, without the user's MCP servers or hooks (`noMcpConfig`; `config` may add to that), and asking nothing:
+   * `request` answers whatever Codex asks anyway. The fork's tokens are what its thread's totals grew by, null when
+   * Codex sent none.
+   */
+  const forkTurn = async (params: {
+    sessionId: string;
+    cwd: string;
+    model: string | null;
+    prompt: string;
+    onText(text: AskText): void;
+    onFork(forkId: string): void;
+    timeoutMs: number;
+    tooLate: string;
+    config?: (base: Record<string, unknown>) => Record<string, unknown>;
+    request: Running['request'];
+  }): Promise<{ answer: string | null; error?: string; spent: number; usage: AskUsage[] | null }> => {
+    const { sessionId, cwd, model, prompt, onText, onFork } = params;
+    const done = use();
+    const { sandbox, approvalPolicy } = codexModeSettings('default', true);
+    // A throwaway fork answers: never written to disk, read-only, without MCP servers or hooks, and asking nothing.
+    const { thread, model: ran } = await withoutMcp(cwd, (config) => server.request('thread/fork', { threadId: sessionId, ephemeral: true, excludeTurns: true, cwd, approvalPolicy, sandbox, config: params.config?.(config) ?? config, ...(model ? { model } : {}) })).catch((failed: unknown) => {
+      done();
+      throw failed;
+    });
+    const forkId = thread.id;
+    onFork(forkId);
+    const release = server.hold();
+    let answer: string | null = null;
+    let error: string | undefined;
+    let turnId: string | null = null;
+    /** The process ended: the fork went with it, and asking a new one to let go would only start it. */
+    let sawCrash = false;
+    /** The reply being written: a new one starts the text over (Codex's commentary before its final answer). */
+    let writing: string | null = null;
+    /** The fork's token totals before its first request (the total of its first update less that request's) and now. */
+    const seen: { before: TokenBreakdown | null; after: TokenBreakdown | null } = { before: null, after: null };
+    let finish: () => void = () => {};
+    const finished = new Promise<void>((resolve) => (finish = resolve));
+    const listener: Running = {
+      threadId: forkId,
+      notify({ method, params: raw }) {
+        const notified = obj(raw);
+        const item = obj(notified.item);
+        if (method === 'turn/started') turnId = str(obj(notified.turn).id) ?? turnId;
+        else if (method === 'item/started' && item.type === 'agentMessage') {
+          if (writing !== null) onText({ reset: true });
+          writing = str(item.id);
+        } else if (method === 'item/agentMessage/delta' && typeof notified.delta === 'string') onText({ delta: notified.delta });
+        else if (method === 'item/completed' && item.type === 'agentMessage' && str(item.text)?.trim()) answer = str(item.text);
+        else if (method === 'thread/tokenUsage/updated') {
+          const total = tokenBreakdown(obj(obj(notified.tokenUsage).total));
+          const last = tokenBreakdown(obj(obj(notified.tokenUsage).last));
+          if (total && last) {
+            seen.before ??= { input: total.input - last.input, cached: total.cached - last.cached, cacheWrite: total.cacheWrite - last.cacheWrite, output: total.output - last.output };
+            seen.after = total;
+          }
+        } else if (method === 'error' && !obj(notified).willRetry) error = str(obj(notified.error).message) ?? 'Codex stopped with an error';
+        else if (method === 'turn/completed') {
+          const ended = obj(notified.turn);
+          if (ended.status === 'failed') error ??= str(obj(ended.error).message) ?? 'Codex stopped with an error';
+          finish();
+        }
+      },
+      request: params.request,
+      // Its turn runs in this process: reconnecting MCP servers would cut it off too.
+      busy: () => true,
+      crashed() {
+        error = 'Codex stopped';
+        sawCrash = true;
+        finish();
+      },
+      letGo() {
+        finish();
+      },
+    };
+    running.set(forkId, listener);
+    try {
+      const { turn } = await server.request('turn/start', { threadId: forkId, input: [{ type: 'text', text: prompt, text_elements: [] }], approvalPolicy, sandboxPolicy: sandboxPolicy(sandbox), ...(model ? { model } : {}) });
+      turnId ??= turn.id;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<'late'>((resolve) => (timer = setTimeout(() => resolve('late'), params.timeoutMs)));
+      if ((await Promise.race([finished, late])) === 'late') {
+        error = params.tooLate;
+        if (turnId) await server.request('turn/interrupt', { threadId: forkId, turnId }).catch(() => {});
+      }
+      clearTimeout(timer);
+    } catch (failed) {
+      error = (failed as Error).message;
+    } finally {
+      running.delete(forkId);
+      // Ephemeral: once nobody listens, Codex drops it, and nothing of it was written.
+      if (!sawCrash) await server.request('thread/unsubscribe', { threadId: forkId }).catch(() => {});
+      release();
+      done();
+    }
+    const { before, after } = seen;
+    const grown = before && after ? { input: after.input - before.input, cached: after.cached - before.cached, cacheWrite: after.cacheWrite - before.cacheWrite, output: after.output - before.output } : null;
+    const usage = grown && (grown.input || grown.output) ? [{ model: ran || model || 'codex', tokens: { input: Math.max(0, grown.input - grown.cached - grown.cacheWrite), output: grown.output, cacheRead: grown.cached, cacheWrite: grown.cacheWrite } }] : null;
+    return { answer, ...(error ? { error } : {}), spent: 0, usage };
+  };
+
   return {
     modes: CODEX_MODES,
 
@@ -334,79 +455,33 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
       return thread.id;
     },
 
-    async ask({ sessionId, cwd, model, prompt, onText, onFork }) {
-      const done = use();
-      const { sandbox, approvalPolicy } = codexModeSettings('default', true);
-      // A throwaway fork answers: never written to disk, read-only, without MCP servers or hooks, and asking nothing.
-      const { thread } = await withoutMcp(cwd, (config) => server.request('thread/fork', { threadId: sessionId, ephemeral: true, excludeTurns: true, cwd, approvalPolicy, sandbox, config, ...(model ? { model } : {}) })).catch((failed: unknown) => {
-        done();
-        throw failed;
+    // Ask's tokens stay off the person's usage (the fork is Seshboard's own question), and Codex has no unit like
+    // Copilot's premium requests: its use shows in the account's limits.
+    ask: ({ sessionId, cwd, model, prompt, onText, onFork }) =>
+      forkTurn({ sessionId, cwd, model, prompt, onText, onFork, timeoutMs: ASK_TIMEOUT_MS, tooLate: 'Codex took too long to answer', request: () => Promise.reject(new Error(READ_ONLY_REASON)) }).then(({ usage: _usage, ...answered }) => answered),
+
+    // A companion's look and its runs of its own (#424): the same throwaway fork, on the model its chat runs on, with
+    // the look's server for the fork alone and only its `tools` enabled in it. The sandbox is read-only and nothing is
+    // asked, so only reading and those tools work; its calls are approved, anything else Codex asks is declined. Its
+    // tokens go to Usage under the companion's chat, as Claude Code's look's do.
+    async look({ sessionId, cwd, prompt, server: own, tools, onFork }) {
+      const model = await server.request('thread/read', { threadId: sessionId }).then((r) => r.thread.model ?? null, () => null);
+      // Seshboard's own tools by their plain name: another server's (`mcp__gmail__…`) and agent tools aren't in this fork.
+      const enabled = tools.filter((tool) => !tool.includes('__') && !/^[A-Z]/.test(tool));
+      const entry = { ...own.config, enabled_tools: enabled, tool_timeout_sec: OWN_TOOL_TIMEOUT_SEC, default_tools_approval_mode: 'approve' };
+      const servers = { [own.name]: entry };
+      return forkTurn({
+        sessionId,
+        cwd,
+        model,
+        prompt,
+        onText: () => {},
+        onFork,
+        timeoutMs: LOOK_TIMEOUT_MS,
+        tooLate: 'The look took too long.',
+        config: (base) => ({ ...base, mcp_servers: { ...obj(base.mcp_servers), ...servers } }),
+        request: (request) => (ownToolApproval(request, servers) ? Promise.resolve({ action: 'accept', content: null, _meta: null }) : Promise.reject(new Error(READ_ONLY_REASON))),
       });
-      const forkId = thread.id;
-      onFork(forkId);
-      const release = server.hold();
-      let answer: string | null = null;
-      let error: string | undefined;
-      let turnId: string | null = null;
-      /** The process ended: the fork went with it, and asking a new one to let go would only start it. */
-      let sawCrash = false;
-      /** The reply being written: a new one starts the text over (Codex's commentary before its final answer). */
-      let writing: string | null = null;
-      let finish: () => void = () => {};
-      const finished = new Promise<void>((resolve) => (finish = resolve));
-      const listener: Running = {
-        threadId: forkId,
-        notify({ method, params: raw }) {
-          const params = obj(raw);
-          const item = obj(params.item);
-          if (method === 'turn/started') turnId = str(obj(params.turn).id) ?? turnId;
-          else if (method === 'item/started' && item.type === 'agentMessage') {
-            if (writing !== null) onText({ reset: true });
-            writing = str(item.id);
-          } else if (method === 'item/agentMessage/delta' && typeof params.delta === 'string') onText({ delta: params.delta });
-          else if (method === 'item/completed' && item.type === 'agentMessage' && str(item.text)?.trim()) answer = str(item.text);
-          else if (method === 'error' && !obj(params).willRetry) error = str(obj(params.error).message) ?? 'Codex stopped with an error';
-          else if (method === 'turn/completed') {
-            const turn = obj(params.turn);
-            if (turn.status === 'failed') error ??= str(obj(turn.error).message) ?? 'Codex stopped with an error';
-            finish();
-          }
-        },
-        // Read-only and asking nothing: anything Codex asks anyway is declined.
-        request: () => Promise.reject(new Error(READ_ONLY_REASON)),
-        // Its turn runs in this process: reconnecting MCP servers would cut it off too.
-        busy: () => true,
-        crashed() {
-          error = 'Codex stopped';
-          sawCrash = true;
-          finish();
-        },
-        letGo() {
-          finish();
-        },
-      };
-      running.set(forkId, listener);
-      try {
-        const { turn } = await server.request('turn/start', { threadId: forkId, input: [{ type: 'text', text: prompt, text_elements: [] }], approvalPolicy, sandboxPolicy: sandboxPolicy(sandbox), ...(model ? { model } : {}) });
-        turnId ??= turn.id;
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const late = new Promise<'late'>((resolve) => (timer = setTimeout(() => resolve('late'), ASK_TIMEOUT_MS)));
-        if ((await Promise.race([finished, late])) === 'late') {
-          error = 'Codex took too long to answer';
-          if (turnId) await server.request('turn/interrupt', { threadId: forkId, turnId }).catch(() => {});
-        }
-        clearTimeout(timer);
-      } catch (failed) {
-        error = (failed as Error).message;
-      } finally {
-        running.delete(forkId);
-        // Ephemeral: once nobody listens, Codex drops it, and nothing of it was written.
-        if (!sawCrash) await server.request('thread/unsubscribe', { threadId: forkId }).catch(() => {});
-        release();
-        done();
-      }
-      // Codex has no unit like Copilot's premium requests: its use shows in the account's limits.
-      return { answer, ...(error ? { error } : {}), spent: 0 };
     },
 
     status: () => options.status(),
