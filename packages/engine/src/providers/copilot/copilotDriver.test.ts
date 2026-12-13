@@ -82,7 +82,7 @@ function fakeSdk(auth: { isAuthenticated: boolean; statusMessage?: string; login
   const pages: Array<{ events: CopilotEvent[]; cursor: string; hasMore: boolean; cursorStatus: string }> = [];
   const reads: Array<string | undefined> = [];
   /** Auto's routing preferences the runtime lists (none: a runtime without them). */
-  const auto: { tiers?: CopilotAutoTier[] } = {};
+  const auto: { tiers?: CopilotAutoTier[]; models?: Array<{ id: string; name: string; policy?: { state: string } }> } = {};
   const client: CopilotSdkClient = {
     start: async () => void calls.push('start'),
     stop: async () => void calls.push('stop'),
@@ -92,7 +92,7 @@ function fakeSdk(auth: { isAuthenticated: boolean; statusMessage?: string; login
     resumeSession: async (id, o) => ((options = o), calls.push(`resume:${id}`), session),
     deleteSession: async (id) => void calls.push(`delete:${id}`),
     rpc: {
-      models: { list: async () => (auto.tiers ? { auto: { tiers: auto.tiers } } : {}) },
+      models: { list: async () => ({ ...(auto.tiers ? { auto: { tiers: auto.tiers } } : {}), ...(auto.models ? { models: auto.models } : {}) }) },
       sessions: {
         fork: async ({ sessionId, toEventId }) => (calls.push(`fork:${sessionId}:${toEventId ?? '-'}`), { sessionId: 'f0' }),
         readPersistedEvents: async ({ cursor }) => (reads.push(cursor), pages.shift()!),
@@ -418,6 +418,13 @@ describe('copilotDriver', () => {
     await session.setModel(null);
     await session.setModel('gpt-5-mini');
     expect(sdk.calls.filter((c) => c.startsWith('model:'))).toEqual(['model:auto:tier=fusion-standard', 'model:auto:tier=null', 'model:gpt-5-mini']);
+  });
+
+  it("lists the models the runtime has for the account now, without the ones its policy turned off", async () => {
+    const sdk = fakeSdk();
+    sdk.auto.models = [{ id: 'claude-opus-4.5', name: 'Claude Opus 4.5' }, { id: 'gpt-5', name: 'GPT-5', policy: { state: 'enabled' } }, { id: 'o3', name: 'o3', policy: { state: 'disabled' } }];
+    const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
+    expect((await driver.models()).map((m) => m.value)).toEqual(['claude-opus-4.5', 'gpt-5']);
   });
 
   it('leaves Auto alone on a runtime without Fusion', async () => {

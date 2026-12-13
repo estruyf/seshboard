@@ -97,12 +97,22 @@ export interface CopilotSessionOptions {
   onExitPlanModeRequest?(request: CopilotPlan & { requestId?: string }, invocation: { sessionId: string }): Promise<{ approved: boolean; selectedAction?: string; feedback?: string }>;
 }
 
+/** A model the account can pick. `policy.state` is `disabled` for one its plan or organisation turned off. */
+export interface CopilotModelInfo {
+  id: string;
+  name: string;
+  supportedReasoningEfforts?: string[];
+  capabilities?: { supports?: { reasoningEffort?: boolean } };
+  defaultReasoningEffort?: string;
+  policy?: { state?: string };
+}
+
 /** The subset of the Copilot SDK's `CopilotClient` the driver uses (tests fake it). */
 export interface CopilotSdkClient {
   start(): Promise<void>;
   stop(): Promise<unknown>;
   getAuthStatus(): Promise<{ isAuthenticated: boolean; login?: string; statusMessage?: string }>;
-  listModels(): Promise<Array<{ id: string; name: string; supportedReasoningEfforts?: string[]; capabilities?: { supports?: { reasoningEffort?: boolean } }; defaultReasoningEffort?: string }>>;
+  listModels(): Promise<CopilotModelInfo[]>;
   createSession(options: CopilotSessionOptions): Promise<CopilotSdkSession>;
   resumeSession(sessionId: string, options: CopilotSessionOptions): Promise<CopilotSdkSession>;
   /** The headless `copilot` the SDK started (its locks on sessions are Seshboard's own). */
@@ -116,7 +126,7 @@ export interface CopilotSdkClient {
   readonly rpc?: {
     commands?: { list(): Promise<{ commands: CopilotCommand[] }> };
     /** The account's models, with Auto's routing preferences (Fusion's tiers) on runtimes that have them. */
-    models?: { list(params: Record<string, never>): Promise<{ auto?: { tiers: CopilotAutoTier[] } }> };
+    models?: { list(params: Record<string, never>): Promise<{ models?: CopilotModelInfo[]; auto?: { tiers: CopilotAutoTier[] } }> };
     account?: { getQuota(params: Record<string, never>): Promise<{ quotaSnapshots: Record<string, CopilotQuotaSnapshot | undefined> }> };
     sessions?: {
       fork(params: { sessionId: string; toEventId?: string; name?: string }): Promise<{ sessionId: string }>;
@@ -421,7 +431,10 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
     async models(): Promise<ModelOption[]> {
       const sdk = await connect();
       // Fusion's tiers come with the model list on newer runtimes; an older one has none, and its models still show.
-      const [models, listed] = await Promise.all([sdk.listModels(), sdk.rpc?.models?.list({}).catch(() => null)]);
+      // The runtime's own list is asked every time, so it follows the account; the SDK's is cached for as long as the runtime runs.
+      const listed = await sdk.rpc?.models?.list({}).catch(() => null);
+      const all = listed?.models?.length ? listed.models : await sdk.listModels();
+      const models = all.filter((m) => m.policy?.state !== 'disabled');
       const options = models.map((m) => {
         const efforts = effortsOf(m.supportedReasoningEfforts);
         return { value: m.id, displayName: m.name, description: '', supportsEffort: m.capabilities?.supports?.reasoningEffort === true, ...(efforts ? { efforts } : {}) };
