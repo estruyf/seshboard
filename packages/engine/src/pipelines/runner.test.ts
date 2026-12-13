@@ -252,17 +252,6 @@ describe('PipelineRunner', () => {
     expect(bare.last()).toMatchObject({ settings: { provider: 'copilot', model: null, effort: null } });
   });
 
-  it("leaves the steps on Claude Code when the user didn't put the run on a provider, whatever the parent or profile is", async () => {
-    const w = world();
-    // A Copilot parent session (run_pipeline, the phone, another computer) and a Copilot profile alone.
-    w.sessions.set('copilot-parent', { ...w.sessions.get('parent')!, id: 'copilot-parent', profileId: 'work-copilot' });
-    await w.runner.start({ pipelineId: executeValidate, parentSessionId: 'copilot-parent' });
-    expect(w.last().settings).not.toHaveProperty('provider');
-    const alone = world();
-    await alone.runner.start({ pipelineId: executeValidate, task: 'Add dark mode', projectRoot: ROOT, profileId: 'work-copilot' });
-    expect(alone.last().settings).not.toHaveProperty('provider');
-  });
-
   it('links @parent and @<step> as sessions, with the labels in the text', async () => {
     const w = world({ actions: [{ name: 'Test', exitCode: 0, tail: '214 passed', ms: 10 }, { name: 'Lint', exitCode: 1, tail: '2 problems', ms: 10 }] });
     const { run } = await w.runner.start({ pipelineId: executeValidate, parentSessionId: 'parent' });

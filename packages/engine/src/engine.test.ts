@@ -632,6 +632,53 @@ describe('engine over a MessagePort', () => {
     expect(created[1]?.model).toBeUndefined();
   });
 
+  it("keeps a run an agent starts under a Copilot session on Claude Code, with a Claude Code profile", async () => {
+    const prompts: string[] = [];
+    const client: CopilotSdkClient = {
+      start: async () => {},
+      stop: async () => {},
+      getAuthStatus: async () => ({ isAuthenticated: true }),
+      listModels: async () => [],
+      createSession: async () => ({
+        sessionId: 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1',
+        on: () => () => {},
+        send: async ({ prompt }) => (prompts.push(prompt), 'm1'),
+        abort: async () => {},
+        setModel: async () => {},
+        disconnect: async () => {},
+        rpc: {
+          mode: { set: async () => {} },
+          commands: { list: async () => ({ commands: [] }), invoke: async () => ({}) },
+          mcp: { list: async () => ({ servers: [] }), enable: async () => {}, disable: async () => {}, restartServer: async () => {} },
+          skills: { list: async () => ({ skills: [] }) },
+          agent: { list: async () => ({ agents: [] }) },
+          name: { set: async () => {} },
+          history: { listRewindPoints: async () => ({ fileChangeTrackingEnabled: true, points: [] }), previewRewind: async () => ({ available: false, files: [] }), rewind: async () => ({ outcome: 'success', result: null }) } as never,
+          tasks: { list: async () => ({ tasks: [] }), cancel: async () => ({ cancelled: false }) },
+        },
+      }),
+      resumeSession: () => Promise.reject(new Error('not here')),
+    };
+    const created: Array<{ cwd?: string }> = [];
+    const { client: rpc, dataDir } = connect({ sdk: fakeSdk(created), copilot: { createClient: async () => client, binary: async () => ({ path: '/fake/copilot', version: '1.0.125' }) } });
+    const { id: copilotId } = await rpc.call('profiles.add', { name: 'Copilot', color: 'purple', configDir: join(dataDir, 'copilot'), provider: 'copilot' });
+    const parent = await rpc.call('session.create', { cwd: dataDir, prompt: 'Hi', profileId: copilotId });
+    // Copilot's file for the parent session, so the engine knows it as a session.
+    const folder = join(dataDir, 'copilot', 'session-state', parent.sessionId);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, 'events.jsonl'), [{ type: 'session.start', id: 'e1', timestamp: '2026-10-30T10:00:00.000Z', data: { context: { cwd: dataDir } } }, { type: 'user.message', id: 'u1', timestamp: '2026-10-30T10:00:01.000Z', data: { content: 'Hi' } }].map((e) => JSON.stringify(e)).join('\n'));
+    await rpc.call('sessions.refresh', {});
+    const { pipeline } = await rpc.call('pipelines.save', { pipeline: { name: 'Look', scope: { kind: 'all' }, steps: [{ kind: 'claude', name: 'Look', readOnly: true, prompt: 'Look at {{task}}' }] } });
+    // The agent's run_pipeline, the phone and another computer send no runOn.
+    await rpc.call('pipelines.run', { pipelineId: pipeline.id, parentSessionId: parent.sessionId, task: 'the parser' });
+    // The step is Claude Code's, on a Claude Code profile, never the parent's Copilot one.
+    await vi.waitFor(() => expect(created.some((c) => c.cwd === dataDir)).toBe(true));
+    const steps = (await rpc.call('hosts.list', {})).hosts.filter((h) => h.sessionId !== parent.sessionId);
+    expect(steps).toHaveLength(1);
+    expect(steps[0]!.profileId).not.toBe(copilotId);
+    expect(prompts).toEqual(['Hi']);
+  });
+
   it('keeps a Copilot slash command and its answer, which Copilot doesn\'t write, for the next read', async () => {
     const ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1';
     let emit: (event: CopilotEvent) => void = () => {};
