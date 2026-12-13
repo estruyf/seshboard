@@ -16,6 +16,11 @@ describe('the README shortcuts table', () => {
     expect(markdown).not.toContain('Project actions');
   });
 
+  it('names both keys of a shortcut that differs per platform, and leaves the platform as it was', () => {
+    expect(shortcutsMarkdown()).toContain('| ⌃B on macOS, Ctrl+Alt+B on Windows and Linux | Run in background');
+    expect((globalThis as { window?: unknown }).window).toBeUndefined();
+  });
+
   it('replaces only what is between the markers', () => {
     const readme = `before\n${README_START}\nold\n${README_END}\nafter`;
     expect(withShortcuts(readme, 'new')).toBe(`before\n${README_START}\n\nnew\n\n${README_END}\nafter`);

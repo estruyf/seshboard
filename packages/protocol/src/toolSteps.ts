@@ -1,3 +1,4 @@
+import type { TaskCreateInput } from '@anthropic-ai/claude-agent-sdk/sdk-tools';
 import { commandLabel } from './commandLabel.ts';
 import { pathInside } from './paths.ts';
 import { VISUAL_GUIDE_TOOL, VISUAL_TOOL } from './visuals.ts';
@@ -93,13 +94,18 @@ export function toolStepLabel(name: string, input: unknown, cwd: string | null):
       return str(i.description) ? fromSentence(String(i.description)) : step('Run', `the ${str(i.subagent_type) ?? 'general'} agent`);
     case 'TodoWrite':
       return step('Update', 'the to-do list');
-    case 'TaskCreate':
-      return step('Add', str(i.subject) ? `the task "${short(String(i.subject))}"` : 'a task');
+    case 'TaskCreate': {
+      const task = i as Partial<TaskCreateInput>;
+      return step('Add', str(task.subject) ? `the task "${short(String(task.subject))}"` : 'a task');
+    }
     case 'TaskUpdate':
-    case 'TaskGet':
       return step('Update', 'a task');
+    case 'TaskGet':
+      return step('Read', 'a task');
     case 'TaskList':
       return step('Read', 'the task list');
+    case 'TaskStop':
+      return step('Stop', 'a background task');
     case 'Skill':
       return step('Use', `the ${str(i.skill) ?? str(i.command) ?? ''} skill`);
     case 'AskUserQuestion':

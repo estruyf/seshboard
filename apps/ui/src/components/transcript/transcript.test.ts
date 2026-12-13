@@ -67,6 +67,7 @@ describe('toolSummary', () => {
     expect(toolSummary('TaskUpdate', { taskId: '3', status: 'in_progress' }, null)).toEqual({ label: 'Task', detail: '#3 in progress' });
     expect(toolSummary('TaskUpdate', {}, null)).toEqual({ label: 'Task', detail: '' });
     expect(toolSummary('TaskList', {}, null)).toEqual({ label: 'Tasks', detail: 'the task list' });
+    expect(toolSummary('TaskStop', { task_id: 'b1' }, null)).toEqual({ label: 'Stop task', detail: 'b1' });
     expect(toolSummary('mcp__claude_ai_Notion__notion-search', { query: 'roadmap' }, null)).toEqual({ label: 'Notion · notion-search', detail: 'roadmap' });
   });
 });
@@ -140,6 +141,9 @@ describe('stepLabel', () => {
     expect(stepLabel(tool('1', 'mcp__visualize__read_me', {}), null).past).toBe('Read how to draw visuals');
     expect(stepLabel(tool('1', 'TaskCreate', { subject: 'Fix the login' }), null)).toEqual({ past: 'Add the task "Fix the login"', present: 'Adding the task "Fix the login"' });
     expect(stepLabel(tool('1', 'TaskList', {}), null).past).toBe('Read the task list');
+    expect(stepLabel(tool('1', 'TaskGet', { taskId: '2' }), null).past).toBe('Read a task');
+    expect(stepLabel(tool('1', 'TaskUpdate', { taskId: '2' }), null).past).toBe('Update a task');
+    expect(stepLabel(tool('1', 'TaskStop', { task_id: 'b1' }), null).past).toBe('Stop a background task');
   });
 
   it('names a command without a description by what it runs, not its script', () => {
