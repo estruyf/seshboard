@@ -3855,7 +3855,7 @@ export function createEngine(options: EngineOptions): Engine {
       return state === 'starting' || state === 'running' ? 'working' : state === 'needs-you' ? 'waiting' : null;
     },
     asks: (id) => hosts.list().permissions.some((p) => p.sessionId === id),
-    // Codex's terminals don't count: it never reports back to the step, so waiting for them buys nothing. Copilot's agents and shells still write in the folder.
+    // A Codex step doesn't wait for its terminals: they never report back to the step, and a dev server never ends. Copilot's agents and shells still write in the folder.
     backgroundWork: (id) => {
       const host = hosts.list().hosts.find((h) => h.sessionId === id);
       return host?.provider !== 'codex' && (host?.backgroundTasks.length ?? 0) > 0;

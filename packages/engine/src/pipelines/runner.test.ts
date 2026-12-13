@@ -487,41 +487,71 @@ describe('PipelineRunner', () => {
     expect(w.runner.planApproved('parent', 'x')).toBeNull();
   });
 
-  it('moves a plan step on after its plan is approved by hand when the agent takes no turn for it (Codex), and not while a card is open', async () => {
+  /** A Codex plan card is up on the plan step: the turn ended, the run waits for you, and the session needs you. */
+  async function codexPlanCard() {
+    const w = world();
+    const { run } = await w.runner.start({ pipelineId: planExecute, parentSessionId: 'parent' });
+    const plan = w.last();
+    w.asking.add(plan.id);
+    w.runner.needsYou(plan.id, 'ExitPlanMode');
+    w.runner.onHost({ sessionId: plan.id, state: 'needs-you' });
+    await w.end(plan.id);
+    expect(w.state(run.id).run).toMatchObject({ step: 0, status: 'waiting' });
+    return { w, run, plan };
+  }
+
+  it('moves a plan step on once when its plan is approved by hand and Codex takes no turn for it, and not before the card is answered', async () => {
+    const { w, run, plan } = await codexPlanCard();
+    w.asking.delete(plan.id);
+    expect(w.runner.planApproved(plan.id, '1. Add the setting')).toBe(PLAN_APPROVED_MESSAGE);
+    // needs-you, then idle: no turn follows.
+    w.runner.onHost({ sessionId: plan.id, state: 'idle' });
+    await vi.waitFor(() => expect(w.state(run.id).run.step).toBe(1));
+    expect(w.started).toHaveLength(2);
+    // A turn end that comes late for the same turn doesn't move the run a second time.
+    await w.end(plan.id);
+    expect(w.state(run.id).run.step).toBe(1);
+    expect(w.started).toHaveLength(2);
+  });
+
+  it('leaves a plan step waiting for you when its Codex plan card is declined', async () => {
+    const { w, run, plan } = await codexPlanCard();
+    w.asking.delete(plan.id);
+    w.runner.onHost({ sessionId: plan.id, state: 'idle' });
+    await vi.waitFor(() => expect(w.state(run.id).run.reason).toBe('Plan plan declined'));
+    expect(w.state(run.id).run).toMatchObject({ step: 0, status: 'waiting', waitingFor: 'you' });
+    expect(w.started).toHaveLength(1);
+  });
+
+  it('lets a fast Claude error after an approved plan win: it goes needs-you, then running, and nothing makes up a clean turn', async () => {
     vi.useFakeTimers();
     try {
       const w = world();
       const { run } = await w.runner.start({ pipelineId: planExecute, parentSessionId: 'parent' });
       const plan = w.last();
-      // The turn ended with its plan card open: the step holds.
-      w.asking.add(plan.id);
-      await w.end(plan.id);
-      expect(w.state(run.id).run.step).toBe(0);
-      // Approved: the card goes, and no turn follows.
-      w.asking.delete(plan.id);
+      w.runner.onHost({ sessionId: plan.id, state: 'needs-you' });
       expect(w.runner.planApproved(plan.id, '1. Add the setting')).toBe(PLAN_APPROVED_MESSAGE);
-      await vi.advanceTimersByTimeAsync(2_000);
-      expect(w.state(run.id).run.step).toBe(1);
-      expect(w.started).toHaveLength(2);
+      w.runner.onHost({ sessionId: plan.id, state: 'running' });
+      await w.end(plan.id, 'error');
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(w.state(run.id).run).toMatchObject({ step: 0, status: 'waiting' });
+      expect(w.started).toHaveLength(1);
     } finally {
       vi.useRealTimers();
     }
   });
 
   it('leaves a plan step alone when Claude takes a turn for the approval', async () => {
-    vi.useFakeTimers();
-    try {
-      const w = world();
-      const { run } = await w.runner.start({ pipelineId: planExecute, parentSessionId: 'parent' });
-      const plan = w.last();
-      expect(w.runner.planApproved(plan.id, '1. Add the setting')).toBe(PLAN_APPROVED_MESSAGE);
-      await vi.advanceTimersByTimeAsync(10_000);
-      expect(w.state(run.id).run.step).toBe(0);
-      await w.end(plan.id);
-      expect(w.state(run.id).run.step).toBe(1);
-    } finally {
-      vi.useRealTimers();
-    }
+    const w = world();
+    const { run } = await w.runner.start({ pipelineId: planExecute, parentSessionId: 'parent' });
+    const plan = w.last();
+    w.runner.onHost({ sessionId: plan.id, state: 'needs-you' });
+    expect(w.runner.planApproved(plan.id, '1. Add the setting')).toBe(PLAN_APPROVED_MESSAGE);
+    w.runner.onHost({ sessionId: plan.id, state: 'running' });
+    expect(w.state(run.id).run.step).toBe(0);
+    await w.end(plan.id);
+    expect(w.state(run.id).run.step).toBe(1);
+    expect(w.started).toHaveLength(2);
   });
 
   it('sends changes back with @Validate linked, runs a new round, then waits at Push', async () => {

@@ -112,8 +112,6 @@ export const RESUME_STEP_PROMPT = 'Seshboard was closed while you were working o
 export { PLAN_APPROVED_MESSAGE };
 /** How long a session that settled after its background tasks gets to take the turn they usually start. */
 const SETTLE_MS = 5_000;
-/** How long after an approved plan a session may stay idle before its step counts as done (an agent that takes no turn for the approval). */
-const PLAN_IDLE_MS = 1_500;
 const PAUSED_REASON = 'Paused: Seshboard was closed. The run goes on at the next start.';
 
 /** What Push's row says when it is done. */
@@ -153,6 +151,8 @@ function askReason(step: string, toolName: string): string {
  */
 export class PipelineRunner {
   /** How each session's last turn ended, for a step whose session id comes back after its turn did. */
+  /** Sessions whose plan was approved by hand, until their turn ends (or the step is left): see `planApproved`. */
+  private readonly planApprovedFor = new Set<string>();
   private readonly lastTurns = new Map<string, { outcome: SessionOutcome; catchUp: CatchUp | null }>();
   /** Steps that are ready but held, by run. */
   private readonly holds = new Map<string, StepHold>();
@@ -293,6 +293,7 @@ export class PipelineRunner {
   /** A session's turn ended, with its catch-up (null when there is none). */
   turnEnded(sessionId: string, outcome: SessionOutcome, catchUp: CatchUp | null): Promise<void> {
     this.lastTurns.set(sessionId, { outcome, catchUp });
+    this.planApprovedFor.delete(sessionId);
     // Quitting ends every turn: the run pauses instead (`pauseAll`).
     if (outcome === 'quit' || this.closed) return Promise.resolve();
     const runs = this.deps.runs.list();
@@ -326,8 +327,26 @@ export class PipelineRunner {
     if (info.state === 'closed' || info.state === 'error') this.hostStates.delete(info.sessionId);
     const wasBusy = before === 'starting' || before === 'running' || before === 'needs-you';
     if (wasBusy && info.state === 'closed' && !this.closed) void this.turnEnded(info.sessionId, 'stopped', null);
+    if (before === 'needs-you' && info.state === 'idle') this.cardAnswered(info.sessionId);
     // The step works again (you replied after it stopped for you, or sent a message instead of answering): so does the run.
     if (info.state === 'running' && before !== 'running') this.answered(info.sessionId);
+  }
+
+  /**
+   * A session went from needs-you to idle: its card was answered and no turn follows. That is Codex's plan card (Claude Code
+   * goes on to work). Approved by hand, the plan is kept and the step is done, as a clean turn that waits for nobody; declined
+   * (or kept planning with no text), nothing moves, so the run waits for you.
+   */
+  private cardAnswered(sessionId: string): void {
+    const flagged = this.planApprovedFor.delete(sessionId);
+    for (const run of this.waitingOn(sessionId)) {
+      const step = run.pipeline.steps[run.sentBackTo ?? run.step];
+      if (step?.kind !== 'claude' || step.permissionMode !== 'plan' || run.status !== 'waiting') continue;
+      if (flagged) {
+        this.lastTurns.set(sessionId, { outcome: 'clean', catchUp: null });
+        void this.serial(run.id, () => this.afterTurn(run.id, sessionId));
+      } else void this.serial(run.id, () => this.stopFor(run.id, `${step.name} plan declined`, false));
+    }
   }
 
   /**
@@ -365,14 +384,9 @@ export class PipelineRunner {
     this.emit(run.id);
     // Only while the run still goes on: after a stop, approving builds it in this session, as anywhere else.
     if (run.status === 'stopped' || run.status === 'done') return null;
-    // Claude Code takes a turn for the message, and that turn's end moves the run on. Codex takes none (its card is Seshboard's
-    // own), so a session that is still idle shortly after ends the step here, as a clean turn that waits for nobody.
-    const timer = setTimeout(() => {
-      if (this.closed || this.deps.busy(sessionId)) return;
-      this.lastTurns.set(sessionId, { outcome: 'clean', catchUp: null });
-      void this.serial(run.id, () => this.afterTurn(run.id, sessionId));
-    }, PLAN_IDLE_MS);
-    timer.unref?.();
+    // Claude Code takes a turn for the message (needs-you, then running), and that turn's end moves the run on. Codex takes none:
+    // its card is Seshboard's own, so its session goes needs-you, then idle, which `onHost` takes as the step's end.
+    this.planApprovedFor.add(sessionId);
     return PLAN_APPROVED_MESSAGE;
   }
 
@@ -777,6 +791,7 @@ export class PipelineRunner {
   private async stopWorking(run: PipelineRun): Promise<void> {
     const sessionId = this.waitedSession(run);
     if (!sessionId) return;
+    this.planApprovedFor.delete(sessionId);
     await this.deps.stopBackground?.(sessionId).catch(() => {});
     await this.deps.interrupt(sessionId).catch(() => {});
   }
