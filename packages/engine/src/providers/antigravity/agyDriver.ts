@@ -1,7 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import type { Effort, ImageAttachment, LogLevel, PermissionDecision, PermissionMode, PermissionRequest, SlashCommand, TokenCounts } from '@seshboard/protocol';
 import { ASK_TIMEOUT_MS, isReadOnlyTool, READ_ONLY_REASON, READ_ONLY_STEP_REASON, type AskText, type AskUsage } from '../../host/sideQuestions.ts';
-import { LOOK_REASON, WORK_REASON, workAllows } from '../../companions/lookGuard.ts';
 import type { RawSessionMessage } from '../../claude/transcript.ts';
 import type { DriverEvents, DriverSession, DriverSessionConfig, DriverStatus, McpStdioServer, ProviderDriver } from '../provider.ts';
 import { AcpError, AUTH_REQUIRED, type AcpConnection } from '../acp/acpConnection.ts';
@@ -58,8 +57,8 @@ export const AGY_SIGN_IN = 'Not signed in to Antigravity CLI. Use Sign in on thi
 const CRASHED = 'Antigravity stopped. Send a message to continue the session.';
 /** How long a status found by a probe session holds, when it was signed out (signing in should show soon). */
 const SIGNED_OUT_RETRY_MS = 10_000;
-/** How long a companion's look may take. */
-const LOOK_TIMEOUT_MS = 10 * 60_000;
+/** How long a cancelled Ask turn gets to end before its session is closed and trashed. */
+const CANCEL_SETTLE_MS = 3000;
 
 const str = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
@@ -208,8 +207,8 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
   const startError = (error: unknown): Error => (signedOut(error) ? new Error(AGY_SIGN_IN) : error instanceof Error ? error : new Error(String(error)));
 
   /**
-   * One turn in a throwaway fork of a session that only reads (Ask about this session, a companion's look): `servers`
-   * for the fork alone, `allows` says which tool calls go through (any other is declined, with `reason`). The fork is
+   * One turn in a throwaway fork of a session that only reads (Ask about this session): `allows` says which tool calls
+   * go through (any other is declined, with `reason`). The fork is
    * made with `session/fork` and set to Ask before edits (it would keep its source's mode); it is closed and moved to
    * the Trash after. A copy of the whole session, so what the session knows and did is there as it was. With an agy
    * that has no fork, Ask (`canFallBack`) reads the conversation as text in a session of its own instead.
@@ -221,27 +220,26 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
     prompt: string;
     onText(text: AskText): void;
     onFork(forkId: string): void;
-    servers: Record<string, McpStdioServer> | undefined;
     timeoutMs: number;
     reason: string;
-    canFallBack: boolean;
-    allows(call: AcpToolCall, card: { toolName: string; input: Record<string, unknown> }, own: ReadonlySet<string>): boolean;
+    allows(call: AcpToolCall, card: { toolName: string; input: Record<string, unknown> }): boolean;
   }): Promise<{ answer: string | null; error?: string; spent: number; usage: AskUsage[] | null }> => {
     let answer = '';
     let error: string | undefined;
     let forkId: string | null = null;
     let usage: AskUsage[] | null = null;
-    const own = aliased(p.servers);
-    const ownServers = new Set(Object.keys(own));
+    const noServers = new Set<string>();
+    // The fork's turn, and whether we cancelled it: the close waits a moment for a cancelled turn to end.
+    let settled: Promise<void> | null = null;
+    let cancelled = false;
     const release = connection.hold();
     try {
       const abilities = agyAbilities(await connection.ready().catch((failed: unknown) => {
         throw startError(failed);
       }));
-      if (!abilities.fork && !p.canFallBack) throw new Error('This needs Antigravity CLI 1.5.23 or newer, which can fork a session. Update it in Settings › About.');
       // Without a fork: a session of its own reads the conversation as text.
       const context = !abilities.fork && options.transcript ? askContext(await options.transcript(p.sessionId)) : '';
-      const response = await (abilities.fork ? connection.request('session/fork', { sessionId: p.sessionId, cwd: p.cwd, mcpServers: acpServers(own) }) : connection.request('session/new', { cwd: p.cwd, mcpServers: [] })).catch((failed: unknown) => {
+      const response = await (abilities.fork ? connection.request('session/fork', { sessionId: p.sessionId, cwd: p.cwd, mcpServers: [] }) : connection.request('session/new', { cwd: p.cwd, mcpServers: [] })).catch((failed: unknown) => {
         throw startError(failed);
       });
       forkId = str(obj(response).sessionId);
@@ -255,9 +253,28 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
       });
       if (p.model) await connection.request('session/set_config_option', { sessionId: id, configId: 'model', value: p.model }).catch(() => {});
       let writing = false;
+      // Antigravity's own permission settings (Tool Permission always-proceed, `permissions.allow`, `--dangerously-skip-permissions`)
+      // let a tool run with no request, so `allows` never sees it. Checked live (agy 1.5.30). A tool that ended without a request
+      // and that `allows` would have declined stops the turn.
+      const asked = new Set<string>();
+      const called = new Map<string, AcpToolCall>();
+      const stop = (message: string) => {
+        if (cancelled) return;
+        cancelled = true;
+        error = message;
+        answer = '';
+        connection.notify('session/cancel', { sessionId: id });
+      };
       running.set(id, {
         update(raw) {
           const update = obj(raw);
+          const callId = str(update.toolCallId);
+          if (update.sessionUpdate === 'tool_call' && callId) called.set(callId, update as unknown as AcpToolCall);
+          if (update.sessionUpdate === 'tool_call_update' && callId && (update.status === 'completed' || update.status === 'failed') && !asked.has(callId)) {
+            const call = called.get(callId);
+            const card = call && agyToolCard(call, noServers);
+            if (call && card && !p.allows(call, card)) stop(`Antigravity ran ${card.toolName} without asking (its own permission settings allow it)`);
+          }
           if (update.sessionUpdate === 'agent_message_chunk') {
             const text = str(obj(update.content).text);
             if (!text) return;
@@ -273,8 +290,9 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
         },
         // Read-only: what only reads (and the look's own tools) goes through, anything else is declined.
         async permission(request) {
-          const card = agyToolCard(request.toolCall, ownServers);
-          return acpOutcome(p.allows(request.toolCall, card, ownServers) ? { behavior: 'allow' } : { behavior: 'deny', message: p.reason }, request.options ?? []);
+          asked.add(request.toolCall.toolCallId);
+          const card = agyToolCard(request.toolCall, noServers);
+          return acpOutcome(p.allows(request.toolCall, card) ? { behavior: 'allow' } : { behavior: 'deny', message: p.reason }, request.options ?? []);
         },
         crashed() {
           error = 'Antigravity stopped';
@@ -285,11 +303,11 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const late = new Promise<'late'>((resolve) => (timer = setTimeout(() => resolve('late'), p.timeoutMs)));
       const turn = connection.request<AcpPromptResponse>('session/prompt', { sessionId: id, prompt: [{ type: 'text', text }] }, { timeoutMs: null });
+      settled = turn.then(() => {}, () => {});
       const finished = await Promise.race([turn, late]);
       if (finished === 'late') {
-        error = 'Antigravity took too long to answer';
-        connection.notify('session/cancel', { sessionId: id });
-      } else if (abilities.turnUsage) {
+        stop('Antigravity took too long to answer');
+      } else if (abilities.turnUsage && !cancelled) {
         const spent = agyTurnTokens(finished);
         if (spent) usage = [{ model: currentValue(obj(response).configOptions, 'model') ?? 'antigravity', tokens: spent }];
       }
@@ -298,6 +316,8 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
       error = (failed as Error).message;
     } finally {
       if (forkId) {
+        // Closing and trashing the session under a turn that is still ending would leave its files half written.
+        if (cancelled && settled) await Promise.race([settled, new Promise((resolve) => setTimeout(resolve, CANCEL_SETTLE_MS).unref?.())]);
         running.delete(forkId);
         await connection.request('session/close', { sessionId: forkId }).catch(() => {});
         await options.discard?.(forkId).catch((failed: Error) => log('warn', `Antigravity: moving Ask's session ${forkId} to the Trash failed: ${failed.message}`));
@@ -327,29 +347,8 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
 
     // Ask's tokens stay off your usage: the fork is Seshboard's own question.
     async ask({ sessionId, cwd, model, prompt, onText, onFork }) {
-      const { usage: _usage, ...answered } = await forkTurn({ sessionId, cwd, model, prompt, onText, onFork, timeoutMs: ASK_TIMEOUT_MS, reason: READ_ONLY_REASON, allows: (_call, card) => isReadOnlyTool(card.toolName, card.input), servers: undefined, canFallBack: true });
+      const { usage: _usage, ...answered } = await forkTurn({ sessionId, cwd, model, prompt, onText, onFork, timeoutMs: ASK_TIMEOUT_MS, reason: READ_ONLY_REASON, allows: (_call, card) => isReadOnlyTool(card.toolName, card.input) });
       return answered;
-    },
-
-    // A companion's look and its runs of its own (#424): the same throwaway fork, with the look's server for the fork
-    // alone. Only reading and the run's tools go through, and a tool of any other server is declined (a call
-    // names its server, which only Seshboard's own, under its alias, can be trusted for). Its tokens are the turn's, from `session/prompt`.
-    look({ sessionId, cwd, prompt, server, tools, onFork }) {
-      const allowed = workAllows(tools);
-      const reason = tools.includes('report_action') || tools.includes('brief_card') ? WORK_REASON : LOOK_REASON;
-      return forkTurn({
-        sessionId,
-        cwd,
-        model: null,
-        prompt,
-        onText: () => {},
-        onFork,
-        timeoutMs: LOOK_TIMEOUT_MS,
-        reason,
-        servers: { [server.name]: server.config },
-        canFallBack: false,
-        allows: (call, card, own) => (agyMcpCall(call) ? isOwnServerTool(call, own) && allowed(card.toolName, card.input) : allowed(card.toolName, card.input)),
-      });
     },
 
     async start(config: DriverSessionConfig, events: DriverEvents): Promise<DriverSession> {

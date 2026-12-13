@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { PermissionRequest } from '@seshboard/protocol';
 import type { RawSessionMessage } from '../../claude/transcript.ts';
 import { fakeAcpConnection } from '../acp/acpFakes.ts';
@@ -330,40 +330,47 @@ describe('agyDriver', () => {
     expect(discarded).toEqual([FORK]);
   });
 
-  it("runs a companion's look in a fork with its server for the fork alone, its tools allowed and its tokens counted", async () => {
-    const calls = [
-      { toolCallId: 'a', name: 'call_mcp_tool', args: { ServerName: 'PLACEHOLDER', ToolName: 'suggest', Arguments: {} }, rawInput: { ServerName: 'PLACEHOLDER', ToolName: 'suggest', Arguments: {} } },
-      { toolCallId: 'b', name: 'call_mcp_tool', args: { ServerName: 'PLACEHOLDER', ToolName: 'start_session', Arguments: {} }, rawInput: { ServerName: 'PLACEHOLDER', ToolName: 'start_session', Arguments: {} } },
-      { toolCallId: 'c', name: 'call_mcp_tool', args: { ServerName: 'gmail', ToolName: 'suggest', Arguments: {} }, rawInput: { ServerName: 'gmail', ToolName: 'suggest', Arguments: {} } },
-      { toolCallId: 'd', name: 'edit_file', args: { Path: '/w/a.txt', Target: 'a', Replacement: 'b' } },
-    ];
-    const { fake, driver, discarded, outcomes } = forkingAgy(calls);
-    // The server goes to the fork under a name of its own: the calls name it.
-    const original = fake.connection.request;
-    fake.connection.request = (async (method: string, params: unknown) => {
-      if (method === 'session/fork') {
-        const alias = ((params as { mcpServers: Array<{ name: string }> }).mcpServers[0]!).name;
-        for (const call of calls.slice(0, 2)) for (const key of ['args', 'rawInput'] as const) (call[key] as { ServerName: string }).ServerName = alias;
-      }
-      return original(method, params);
-    }) as typeof original;
-    const result = await driver.look!({ sessionId: ID, cwd: '/w', prompt: 'Look around', server: { name: 'seshboard', config: { command: '/bin/node', args: ['s.js'], env: { A: 'b' } } }, tools: ['suggest'], onFork: () => {} });
-    expect(result).toEqual({ answer: 'Looked.', spent: 0, usage: [{ model: 'gemini-4-neon', tokens: { input: 2129, output: 40, cacheRead: 14292, cacheWrite: 0 } }] });
-    const servers = fake.requests[0]!.params.mcpServers as Array<{ name: string; command: string; env: Array<{ name: string; value: string }> }>;
-    expect(servers).toHaveLength(1);
-    expect(servers[0]).toMatchObject({ command: '/bin/node', env: [{ name: 'A', value: 'b' }] });
-    expect(servers[0]!.name).toMatch(/^seshboard-sb[0-9a-f]{8}$/);
-    // Its own suggest goes through; any other tool of the server, another server's tool of the same name and an edit are declined.
-    expect(outcomes).toEqual([{ outcome: { outcome: 'selected', optionId: 'once' } }, { outcome: { outcome: 'selected', optionId: 'no' } }, { outcome: { outcome: 'selected', optionId: 'no' } }, { outcome: { outcome: 'selected', optionId: 'no' } }]);
-    expect(discarded).toHaveLength(1);
+  it("has no look: Antigravity's own permission settings can run a tool with no request, so a look's guard would never see it", async () => {
+    const { driver } = forkingAgy();
+    expect(driver.look).toBeUndefined();
   });
 
-  it('has no look on an agy that cannot fork, and tokens only when agy counts them', async () => {
-    const { fake, driver } = fakeAgy();
-    const result = await driver.look!({ sessionId: ID, cwd: '/w', prompt: 'Look', server: { name: 'seshboard', config: { command: 'x', args: [], env: {} } }, tools: [], onFork: () => {} });
-    expect(result.error).toMatch(/1\.5\.23/);
-    expect(result.usage).toBeNull();
-    expect(fake.requests.map((r) => r.method)).toEqual([]);
+  it('stops an Ask turn when a tool it would decline ran with no request, and waits for the turn to end before it closes the fork', async () => {
+    const FORK = '7a1c0e52-4b3d-4e8f-9a10-00000000bbbb';
+    const order: string[] = [];
+    let endTurn: () => void = () => {};
+    const fake = fakeAcpConnection(
+      {
+        'session/fork': { sessionId: FORK, configOptions: AGY_DEMO_CONFIG },
+        'session/set_mode': {},
+        'session/set_config_option': {},
+        'session/close': () => void order.push('close'),
+        'session/prompt': () =>
+          new Promise((resolve) => {
+            // Always-proceed: the tool runs and ends, and agy never sends a request. A read goes through the same way.
+            fake.update(FORK, { sessionUpdate: 'tool_call', toolCallId: 'r', name: 'view_file', args: { AbsolutePath: '/w/a.txt' } });
+            fake.update(FORK, { sessionUpdate: 'tool_call_update', toolCallId: 'r', status: 'completed' });
+            fake.update(FORK, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done.' } });
+            fake.update(FORK, { sessionUpdate: 'tool_call', toolCallId: 'x', name: 'run_command', args: { CommandLine: 'rm -rf x' } });
+            fake.update(FORK, { sessionUpdate: 'tool_call_update', toolCallId: 'x', status: 'completed' });
+            endTurn = () => {
+              order.push('turn ended');
+              resolve({ stopReason: 'cancelled' });
+            };
+          }),
+      },
+      { agentInfo: { version: '1.5.30' }, agentCapabilities: { sessionCapabilities: { fork: {} } } },
+    );
+    const driver = agyDriver({ connection: fake.connection, geminiDir: mkdtempSync(join(tmpdir(), 'seshboard-agy-fork-')), binary: async () => null, has: async () => true, discard: async () => void order.push('discard') });
+    const asking = driver.ask({ sessionId: ID, cwd: '/w', model: null, prompt: 'Did it work?', onFork: () => {}, onText: () => {} });
+    await vi.waitFor(() => expect(fake.notified.map((n) => n.method)).toEqual(['session/cancel']));
+    // The turn takes a moment to end after the cancel: the close waits for it.
+    await tick();
+    expect(order).toEqual([]);
+    endTurn();
+    const result = await asking;
+    expect(result).toEqual({ answer: null, error: 'Antigravity ran Bash without asking (its own permission settings allow it)', spent: 0 });
+    expect(order).toEqual(['turn ended', 'close', 'discard']);
   });
 
   it('lists the MCP servers of its config for Tools, and leaves turning them on or off to Antigravity', async () => {

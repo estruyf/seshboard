@@ -87,14 +87,19 @@ export function agyProvider({ profileId, geminiDir, userHome, shellEnv = async (
     connection: runner,
     geminiDir,
     binary: findBinary,
-    // The quota is the account's: `agy usage` takes no `--gemini-dir`, and its login is the system's.
-    readUsage:
-      readUsage ??
-      (async () => {
-        const agy = await findBinary();
-        if (!agy) throw new Error("Antigravity CLI isn't installed.");
-        return runAgyUsage(agy.path, await shellEnv());
-      }),
+    // The quota is the account's: `agy usage` takes no `--gemini-dir`, and its login is the system's. Another folder's
+    // profile would show the same numbers as its own, so only the profile on `~/.gemini` has them.
+    ...(own
+      ? {
+          readUsage:
+            readUsage ??
+            (async () => {
+              const agy = await findBinary();
+              if (!agy) throw new Error("Antigravity CLI isn't installed.");
+              return runAgyUsage(agy.path, await shellEnv());
+            }),
+        }
+      : {}),
     has: (sessionId) => source.has(sessionId),
     transcript: (sessionId) => source.messages(sessionId),
     ...(discard ? { discard: (sessionId: string) => discard(agyTrashPaths(geminiDir, sessionId)) } : {}),

@@ -1,8 +1,7 @@
 import type { RawSessionMessage } from '../../claude/transcript.ts';
 import type { AcpContentBlock } from '../acp/acpTypes.ts';
 import type { DriverEvents } from '../provider.ts';
-import { randomUUID } from 'node:crypto';
-import { AGY_ID_JOIN, agyMessages, agyTodos, agyToolCard } from './agyEvents.ts';
+import { AGY_ID_JOIN, agyMessages, agyToolCard } from './agyEvents.ts';
 import type { PermissionMode } from '@seshboard/protocol';
 import { agyModeFrom, currentValue } from './agyModes.ts';
 
@@ -112,17 +111,6 @@ export class AgyLive {
         const used = num(update.used);
         const size = num(update.size);
         if (used !== null && size !== null && size > 0) this.events.usage({ contextTokens: used, contextMax: size });
-        return;
-      }
-      case 'plan': {
-        // ACP's plan (agy 1.5.30 sends its task list as an `update_steps` tool call instead, which the converter shows as the
-        // to-do list). A note Seshboard keeps: the replay has no `plan`, so it can't give the message an id of its own place.
-        const todos = agyTodos(update.entries, 'content');
-        if (!todos.length) return;
-        const id = `${this.sessionId}${AGY_ID_JOIN}plan${AGY_ID_JOIN}${randomUUID()}`;
-        const timestamp = new Date(this.now()).toISOString();
-        const note = (type: 'assistant' | 'user', uuid: string, content: unknown[]): RawSessionMessage => ({ type, uuid, message: { role: type, content }, parent_tool_use_id: null, timestamp });
-        this.events.messages([note('assistant', id, [{ type: 'tool_use', id, name: 'TodoWrite', input: { todos } }]), note('user', `${id}${AGY_ID_JOIN}result`, [{ type: 'tool_result', tool_use_id: id, is_error: false, content: 'Updated the to-do list' }])], { keep: true });
         return;
       }
       case 'session_info_update': {
