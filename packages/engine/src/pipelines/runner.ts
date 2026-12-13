@@ -155,6 +155,8 @@ export class PipelineRunner {
   private readonly planApprovedFor = new Set<string>();
   /** Sessions whose clean turn ended while a card was open (Codex raises its plan card after the turn; a Claude Code turn never ends while it asks). */
   private readonly cardAfterTurn = new Set<string>();
+  /** A plan card answered before its turn's end arrived (a slow catch-up): what the answer was, for that end. */
+  private readonly answeredEarly = new Map<string, 'approved' | 'declined'>();
   private readonly lastTurns = new Map<string, { outcome: SessionOutcome; catchUp: CatchUp | null }>();
   /** Steps that are ready but held, by run. */
   private readonly holds = new Map<string, StepHold>();
@@ -298,11 +300,19 @@ export class PipelineRunner {
     this.planApprovedFor.delete(sessionId);
     if (outcome === 'clean' && this.hostStates.get(sessionId) === 'needs-you') this.cardAfterTurn.add(sessionId);
     else this.cardAfterTurn.delete(sessionId);
+    // A stopped or failed turn has its own outcome: an answer given before it ended says nothing about it.
+    const early = outcome === 'clean' ? this.answeredEarly.get(sessionId) : undefined;
+    this.answeredEarly.delete(sessionId);
     // Quitting ends every turn: the run pauses instead (`pauseAll`).
     if (outcome === 'quit' || this.closed) return Promise.resolve();
     const runs = this.deps.runs.list();
     return Promise.all([
-      ...this.waitingOn(sessionId).map((run) => this.serial(run.id, () => this.afterTurn(run.id, sessionId))),
+      ...this.waitingOn(sessionId).map((run) => {
+        const step = run.pipeline.steps[run.sentBackTo ?? run.step];
+        // Its plan card was declined before this end arrived: the step doesn't move on.
+        if (early === 'declined' && step?.kind === 'claude' && step.permissionMode === 'plan') return this.serial(run.id, () => this.stopFor(run.id, `${step.name} plan declined`, false));
+        return this.serial(run.id, () => this.afterTurn(run.id, sessionId));
+      }),
       ...runs.filter((run) => this.handBackSession(run) === sessionId).map((run) => this.serial(run.id, () => this.afterHandBack(run.id, sessionId))),
     ]).then(() => {});
   }
@@ -343,8 +353,9 @@ export class PipelineRunner {
    * nothing moves, so the run waits for you.
    */
   private cardAnswered(sessionId: string): void {
-    if (!this.cardAfterTurn.delete(sessionId)) return;
     const flagged = this.planApprovedFor.delete(sessionId);
+    // The turn's end hasn't arrived yet (its catch-up is slow): the answer waits for it.
+    if (!this.cardAfterTurn.delete(sessionId)) return void this.answeredEarly.set(sessionId, flagged ? 'approved' : 'declined');
     for (const run of this.waitingOn(sessionId)) {
       const step = run.pipeline.steps[run.sentBackTo ?? run.step];
       if (step?.kind !== 'claude' || step.permissionMode !== 'plan') continue;
@@ -799,6 +810,7 @@ export class PipelineRunner {
     if (!sessionId) return;
     this.planApprovedFor.delete(sessionId);
     this.cardAfterTurn.delete(sessionId);
+    this.answeredEarly.delete(sessionId);
     await this.deps.stopBackground?.(sessionId).catch(() => {});
     await this.deps.interrupt(sessionId).catch(() => {});
   }

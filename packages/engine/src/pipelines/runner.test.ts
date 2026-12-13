@@ -493,7 +493,7 @@ describe('PipelineRunner', () => {
    * The engine's real wiring around a fake Codex driver: ProviderHosts feeds the runner as `engine.ts` does (host changes,
    * the card, its answer, the turn's end after the catch-up) and a card answered with no turn after it ends in idle.
    */
-  async function codexPlanStep() {
+  async function codexPlanStep(ended = true) {
     const w = world();
     const { run } = await w.runner.start({ pipelineId: planExecute, parentSessionId: 'parent' });
     const id = w.last().id;
@@ -537,7 +537,7 @@ describe('PipelineRunner', () => {
     events.state('running');
     events.state('idle');
     events.permission({ requestId: 'plan1', toolName: 'ExitPlanMode', input: { plan: '1. Add the setting' }, toolUseId: null, title: null, description: null, decisionReason: null, blockedPath: null, alwaysLabel: null, agentId: null, createdAt: 0 });
-    await w.end(id);
+    if (ended) await w.end(id);
     expect(w.state(run.id).run).toMatchObject({ step: 0, status: 'waiting' });
     return { w, run, id, hosts, decided };
   }
@@ -561,6 +561,23 @@ describe('PipelineRunner', () => {
     hosts.respond('plan1', { behavior: 'deny', message: 'The user declined this action.' });
     await vi.waitFor(() => expect(w.state(run.id).run.reason).toBe('Plan plan declined'));
     expect(w.state(run.id).run).toMatchObject({ step: 0, status: 'waiting', waitingFor: 'you' });
+    expect(w.started).toHaveLength(1);
+  });
+
+  it('moves a plan step on once when its Codex plan card is approved before the turn end arrives (a slow catch-up)', async () => {
+    const { w, run, id, hosts } = await codexPlanStep(false);
+    hosts.respond('plan1', { behavior: 'allow' });
+    expect(w.state(run.id).run.step).toBe(0);
+    await w.end(id);
+    expect(w.state(run.id).run.step).toBe(1);
+    expect(w.started).toHaveLength(2);
+  });
+
+  it('leaves a plan step waiting for you when its Codex plan card is declined before the turn end arrives', async () => {
+    const { w, run, id, hosts } = await codexPlanStep(false);
+    hosts.respond('plan1', { behavior: 'deny', message: 'The user declined this action.' });
+    await w.end(id);
+    expect(w.state(run.id).run).toMatchObject({ step: 0, status: 'waiting', waitingFor: 'you', reason: 'Plan plan declined' });
     expect(w.started).toHaveLength(1);
   });
 
