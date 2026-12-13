@@ -148,4 +148,27 @@ describe.skipIf(!cwd)('Antigravity CLI, live', () => {
       await disposeProvider(adapter);
     }
   }, 300_000);
+
+  it("shows the agent's task list as the to-do list, live and in a read, with the same ids", async () => {
+    const geminiDir = throwaway();
+    const adapter = agyProvider({ profileId: 'live-todos', geminiDir, userHome: homedir() });
+    try {
+      const live: RawSessionMessage[] = [];
+      let finish: (state: string) => void = () => {};
+      const ended = new Promise<string>((resolve) => (finish = resolve));
+      const events: DriverEvents = { stream: () => {}, messages: (m) => live.push(...m), state: (s, e) => s !== 'running' && finish(e ? `${s}: ${e}` : s), permission: () => {}, permissionDone: () => {}, usage: () => {}, model: () => {} };
+      const session = await adapter.driver!.start({ cwd: cwd!, model: null, effort: 'low', permissionMode: 'auto' }, events);
+      await session.send('Keep a task list for this job and update it as you go: 1) run `ls`, 2) run `pwd`, 3) say both outputs in one short sentence. Do the steps.', []);
+      expect(await ended).toBe('idle');
+      await session.close();
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      const read = await adapter.source.messages(session.sessionId);
+      expect(live.map((m) => m.uuid)).toEqual(read.map((m) => m.uuid));
+      const lists = read.filter((m) => JSON.stringify(m.message).includes('"name":"TodoWrite"'));
+      expect(lists.length).toBeGreaterThan(0);
+      expect(JSON.stringify(lists.at(-1)!.message)).toContain('"status":"completed"');
+    } finally {
+      await disposeProvider(adapter);
+    }
+  }, 300_000);
 });

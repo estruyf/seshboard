@@ -76,6 +76,30 @@ describe('agyToolCard', () => {
   });
 });
 
+describe("Antigravity's task list", () => {
+  /** `update_steps` as agy 1.5.30 sends it, live and in a replay (checked live). */
+  const call = (id: string, steps: unknown) => ({ sessionUpdate: 'tool_call', toolCallId: id, name: 'update_steps', args: { steps }, status: 'completed', kind: 'other', title: 'Run update_steps', rawInput: { steps } });
+  const steps = [{ status: 'done', title: 'Run ls' }, { status: 'in_progress', title: 'Run pwd' }, { status: 'pending', title: 'Report' }, { status: 'done' }];
+
+  it('shows update_steps as the to-do list, with its statuses as Claude Code has them', () => {
+    expect(agyToolCard(call('c', steps) as never)).toEqual({ toolName: 'TodoWrite', input: { todos: [{ content: 'Run ls', status: 'completed' }, { content: 'Run pwd', status: 'in_progress' }, { content: 'Report', status: 'pending' }] } });
+    const messages = agyMessages('s1', [{ sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'Go' } }, call('c', steps)]);
+    expect(blocks(messages[1]!)[0]).toMatchObject({ type: 'tool_use', name: 'TodoWrite' });
+    expect(blocks(messages[2]!)[0]!.content).toBe('Updated the to-do list');
+  });
+
+  it("keeps ACP's own plan as a note of the to-do list, and ignores one without lines", () => {
+    const messages: Array<{ list: RawSessionMessage[]; keep: unknown }> = [];
+    const handler = new AgyLive('s1', { stream: () => {}, messages: (list: RawSessionMessage[], options?: { keep?: boolean }) => messages.push({ list, keep: options?.keep }), usage: () => {}, model: () => {} } as never, 0);
+    handler.handle({ sessionUpdate: 'plan', entries: [] });
+    handler.handle({ sessionUpdate: 'plan', entries: [{ content: 'Read the cart', status: 'completed', priority: 'high' }, { content: 'Fix it', status: 'in_progress' }] });
+    expect(messages).toHaveLength(1);
+    expect(messages[0]!.keep).toBe(true);
+    expect(blocks(messages[0]!.list[0]!)[0]).toMatchObject({ name: 'TodoWrite', input: { todos: [{ content: 'Read the cart', status: 'completed' }, { content: 'Fix it', status: 'in_progress' }] } });
+    expect(messages[0]!.list.map((m) => m.type)).toEqual(['assistant', 'user']);
+  });
+});
+
 describe('agyToolCard through call_mcp_tool', () => {
   it('shows the tool it calls, named as Claude Code names an MCP tool, with its own arguments', () => {
     const call = { toolCallId: 'm1', name: 'call_mcp_tool', args: { ServerName: 'seshboard-browser', ToolName: 'open', Arguments: { url: 'http://localhost:3000' } } };

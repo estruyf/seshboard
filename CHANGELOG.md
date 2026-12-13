@@ -6,6 +6,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Added
 
+- **Antigravity's task list shows as a to-do list.** When Antigravity keeps a list of steps for its job and ticks them off, the conversation shows it as the to-do list that Claude Code, Copilot and Codex sessions have, with each step's state.
 - **Antigravity's weekly limit.** An Antigravity profile now shows what is left of its plan's weekly limit, with its reset time, in the session's usage line, on the Usage page and on Home, like Codex's limits. Triggers' usage guard counts it too. It needs Antigravity CLI 1.5.22 or newer.
 - **Ask about this session is better on Antigravity, and companions can look there.** Ask now answers in a copy of the session, which still has everything the session knows and did, and only reads. A companion on an Antigravity profile can now take its scheduled look the same way, and its tokens show under the companion's chat in Usage. Antigravity CLI 1.5.23 or newer.
 - **Fork and Edit and resend in Antigravity sessions.** The ⋯ menu's **Fork**, and Edit and resend on one of your messages, now work for Antigravity: the copy has the conversation up to and including that message's turn, and goes on from there. A turn needs a reply to fork after it, and it needs Antigravity CLI 1.5.28 or newer.

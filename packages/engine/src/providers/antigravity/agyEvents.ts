@@ -125,6 +125,18 @@ export function agyMcpCall(call: AcpToolCall, ownServers?: ReadonlySet<string>):
   return { alias, server: ownServers && !ownServers.has(alias) ? alias : canonicalServer(alias), tool: str(input.ToolName) ?? '', input: obj(input.Arguments), exact };
 }
 
+/** The statuses of Antigravity's task list (`update_steps`: `done`) and of ACP's plan (`completed`) as TodoWrite's. */
+const TODO_STATUS: Record<string, string> = { in_progress: 'in_progress', done: 'completed', completed: 'completed' };
+
+/** A task list, as Claude Code's to-do list: Antigravity's `steps` (`title`) or ACP's plan `entries` (`content`). A line with no text is left out. */
+export function agyTodos(list: unknown, text: 'title' | 'content'): Array<{ content: string; status: string }> {
+  return arr(list).flatMap((raw) => {
+    const item = obj(raw);
+    const content = str(item[text]);
+    return content?.trim() ? [{ content, status: TODO_STATUS[str(item.status) ?? ''] ?? 'pending' }] : [];
+  });
+}
+
 /** The first diff a call shows (an edit's whole file before and after). */
 function diffOf(call: AcpToolCall): { path: string; oldText: string | null; newText: string } | null {
   for (const raw of arr(call.content)) {
@@ -137,7 +149,7 @@ function diffOf(call: AcpToolCall): { path: string; oldText: string | null; newT
 /**
  * An Antigravity tool call as Claude Code's tool, so the transcript and the permission card show it with the same card:
  * `run_command` as Bash, `read_file` as Read, `edit_file` as Edit (the text it replaced, else the file's diff),
- * `write_file` as Write. Another tool goes by ACP's `kind` (`acpToolCard`), keeping Antigravity's name and input.
+ * `write_file` as Write, `update_steps` (its task list) as TodoWrite. Another tool goes by ACP's `kind` (`acpToolCard`), keeping Antigravity's name and input.
  */
 export function agyToolCard(call: AcpToolCall, ownServers?: ReadonlySet<string>): { toolName: string; input: Record<string, unknown> } {
   const name = agyToolName(call);
@@ -164,6 +176,8 @@ export function agyToolCard(call: AcpToolCall, ownServers?: ReadonlySet<string>)
       if (diff) return { toolName: 'Edit', input: { file_path: diff.path, old_string: diff.oldText ?? '', new_string: diff.newText } };
       return { toolName: 'Edit', input: { file_path: path ?? '' } };
     }
+    case 'update_steps':
+      return { toolName: 'TodoWrite', input: { todos: agyTodos(input.steps, 'title') } };
     case 'write_file': {
       const content = str(input.Content) ?? diffOf(call)?.newText ?? '';
       return { toolName: 'Write', input: { file_path: path ?? diffOf(call)?.path ?? '', content } };
@@ -236,7 +250,7 @@ export function agyMessages(sessionId: string, updates: readonly unknown[], time
         const output = outputText(call);
         const exit = num(obj(call.rawOutput).exit_code);
         const isError = call.status === 'failed' || (exit !== null && exit !== 0);
-        const text = output || (card.toolName === 'Edit' || card.toolName === 'Write' ? `Updated ${String(card.input.file_path ?? 'the file')}` : '');
+        const text = output || (card.toolName === 'Edit' || card.toolName === 'Write' ? `Updated ${String(card.input.file_path ?? 'the file')}` : card.toolName === 'TodoWrite' ? 'Updated the to-do list' : '');
         push('user', `${id}${AGY_ID_JOIN}result`, { role: 'user', content: [{ type: 'tool_result', tool_use_id: callId, is_error: isError, content: text }] });
       }
     }
