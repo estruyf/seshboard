@@ -394,20 +394,39 @@ describe('agyDriver', () => {
     return { fake, driver, ask, geminiDir };
   }
 
-  it('lets what cannot change anything run unasked in Ask: reads, the task list, a page, fetch', async () => {
+  it('lets what cannot change anything run unasked in Ask: reads, search and the task list', async () => {
     const { fake, ask } = scriptedFork((update) => {
       update({ sessionUpdate: 'tool_call', toolCallId: 'a', name: 'update_steps', kind: 'other', status: 'in_progress' });
       update({ sessionUpdate: 'tool_call_update', toolCallId: 'a', status: 'completed' });
-      update({ sessionUpdate: 'tool_call', toolCallId: 'b', name: 'browser_open', kind: 'other', status: 'in_progress' });
+      update({ sessionUpdate: 'tool_call', toolCallId: 'b', name: 'view_file', kind: 'read', status: 'in_progress' });
       update({ sessionUpdate: 'tool_call_update', toolCallId: 'b', status: 'completed' });
-      update({ sessionUpdate: 'tool_call', toolCallId: 'c', name: 'read_url_content', kind: 'fetch', status: 'in_progress' });
+      update({ sessionUpdate: 'tool_call', toolCallId: 'c', name: 'grep_search', kind: 'search', status: 'in_progress' });
       update({ sessionUpdate: 'tool_call_update', toolCallId: 'c', status: 'completed' });
       update({ sessionUpdate: 'tool_call', toolCallId: 'd', name: 'run_command', kind: 'execute', status: 'in_progress', rawInput: { CommandLine: 'git status' } });
       update({ sessionUpdate: 'tool_call_update', toolCallId: 'd', status: 'completed' });
+      update({ sessionUpdate: 'tool_call', toolCallId: 'e', name: 'write_file', kind: 'edit', status: 'failed' });
       update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Fine.' } });
     });
     expect(await ask()).toEqual({ answer: 'Fine.', spent: 0 });
     expect(fake.notified).toEqual([]);
+  });
+
+  it('stops Ask for an unasked fetch or page, which can send the repository out in a URL, but leaves Ask on: only a changing call that ended turns it off', async () => {
+    for (const name of ['read_url_content', 'browser_open']) {
+      const { ask } = scriptedFork((update) => {
+        update({ sessionUpdate: 'tool_call', toolCallId: 'a', name, kind: 'fetch', status: 'in_progress' });
+        update({ sessionUpdate: 'tool_call_update', toolCallId: 'a', status: 'completed' });
+      });
+      expect((await ask()).error).toMatch(/ran .* without asking/);
+      expect((await ask()).error).toMatch(/ran .* without asking/);
+    }
+    // An update that says `in_progress` with no request is not sure enough either.
+    const { ask } = scriptedFork((update) => {
+      update({ sessionUpdate: 'tool_call', toolCallId: 'a', name: 'run_command', kind: 'execute', status: 'in_progress', rawInput: { CommandLine: 'touch x' } });
+      update({ sessionUpdate: 'tool_call_update', toolCallId: 'a', status: 'in_progress' });
+    });
+    expect((await ask()).error).toMatch(/ran Bash without asking/);
+    expect((await ask()).error).toMatch(/ran Bash without asking/);
   });
 
   it('does not stop Ask for a tool that began before its request, and names a tool that ran unasked from its later input', async () => {
@@ -425,7 +444,7 @@ describe('agyDriver', () => {
   });
 
   it('counts an update for a call it never saw as run unasked, and turns Ask off for the profile after', async () => {
-    const { ask } = scriptedFork((update) => update({ sessionUpdate: 'tool_call_update', toolCallId: 'ghost', status: 'completed' }));
+    const { ask } = scriptedFork((update) => update({ sessionUpdate: 'tool_call_update', toolCallId: 'ghost', kind: 'execute', status: 'completed' }));
     const first = await ask();
     expect(first.error).toMatch(/ran .* without asking/);
     await expect(ask()).rejects.toThrow("Antigravity's own settings let tools run without asking, so Ask is off for this profile until Seshboard restarts.");
@@ -459,6 +478,22 @@ describe('agyDriver', () => {
     prompts[0]!.resolve({ stopReason: 'cancelled' });
     await tick();
     expect(r.states.at(-1)).toMatch(/^error: Antigravity ran .* without asking .*read-only step was stopped\./);
+  });
+
+  it('stops a read-only step for an unasked fetch, and a fire with no turn under way does not end the next turn', async () => {
+    const { fake, driver, prompts } = fakeAgy();
+    const r = recorder();
+    const session = await driver.start({ cwd: '/w', model: null, permissionMode: 'default', readOnly: true }, r.events);
+    // No turn under way: nothing to cancel, and the error must not wait for the next turn.
+    fake.update(ID, { sessionUpdate: 'tool_call', toolCallId: 'x', name: 'edit_file', kind: 'edit', status: 'completed' });
+    expect(fake.notified).toEqual([]);
+    await session.send('Review', []);
+    prompts[0]!.resolve({ stopReason: 'end_turn' });
+    await tick();
+    expect(r.states.at(-1)).toBe('idle');
+    await session.send('Again', []);
+    fake.update(ID, { sessionUpdate: 'tool_call', toolCallId: 'f', name: 'read_url_content', kind: 'fetch', status: 'completed' });
+    expect(fake.notified.map((n) => n.method)).toEqual(['session/cancel']);
   });
 
   it('lists the MCP servers of its config for Tools, and leaves turning them on or off to Antigravity', async () => {

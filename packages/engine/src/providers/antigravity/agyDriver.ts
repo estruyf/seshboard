@@ -271,8 +271,9 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
           const card = agyToolCard(call, noServers);
           return { toolName: card.toolName, allowed: p.allows(call, card) };
         },
-        (toolName) => {
-          askOff = true;
+        (toolName, firm) => {
+          // Any fire stops this Ask; only a call that ended and changes things turns Ask off for good.
+          if (firm) askOff = true;
           stop(`Antigravity ran ${toolName} without asking (its own permission settings allow it)`);
         },
       );
@@ -463,7 +464,7 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
       const guard = unaskedGuard(
         (call) => {
           const card = agyToolCard(call, ownServers);
-          return { toolName: card.toolName, allowed: isOwnServerTool(call, ownServers) || isReadOnlyTool(card.toolName, card.input) };
+          return { toolName: card.toolName, allowed: isReadOnlyTool(card.toolName, card.input) };
         },
         (toolName) => {
           unasked = `Antigravity ran ${toolName} without asking (its own permission settings allow it), so this read-only step was stopped.`;
@@ -547,6 +548,8 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
 
       /** One prompt to the end of its turn: the session goes idle when the last prompt under way is answered. */
       const prompt = (blocks: AcpContentBlock[]) => {
+        // A fire with no turn under way mustn't end this one with its error.
+        if (inFlight === 0) unasked = null;
         inFlight++;
         connection
           .request<AcpPromptResponse>('session/prompt', { sessionId, prompt: blocks }, { timeoutMs: null })

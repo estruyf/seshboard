@@ -1,9 +1,14 @@
 import type { AcpToolCall } from '../acp/acpTypes.ts';
 import { mergeCall } from './agyEvents.ts';
 
-/** What only looks, answers or shows: kinds of ACP, and Antigravity's own `update_steps` (its task list) and `browser_open`. */
-const HARMLESS_KINDS: ReadonlySet<string> = new Set(['read', 'search', 'think', 'fetch', 'switch_mode']);
-const HARMLESS_TOOLS: ReadonlySet<string> = new Set(['update_steps', 'browser_open']);
+/**
+ * What only looks or answers: kinds of ACP, and Antigravity's own `update_steps` (its task list). Not `fetch` or `browser_open`:
+ * a URL can carry the repository's content out, and Ask's own gate declines them too.
+ */
+const HARMLESS_KINDS: ReadonlySet<string> = new Set(['read', 'search', 'think', 'switch_mode']);
+const HARMLESS_TOOLS: ReadonlySet<string> = new Set(['update_steps']);
+/** The kinds that write, run or remove, for a call that ended: seen running those unasked is firm evidence. */
+const FIRM_KINDS: ReadonlySet<string> = new Set(['execute', 'edit', 'delete', 'move']);
 
 /** Whether a tool can change something: execute, edit, write, delete, move, `call_mcp_tool` and any kind it doesn't know. */
 export function canChange(call: AcpToolCall): boolean {
@@ -16,10 +21,9 @@ export function canChange(call: AcpToolCall): boolean {
  * Antigravity's own permission settings (Tool Permission always-proceed, `permissions.allow`, `--dangerously-skip-permissions`)
  * let a tool run with no `session/request_permission` (checked live, 1.5.30), so a guard that sits in the permission handler
  * never sees it. This watches the updates too: a tool that runs (`in_progress` in an update, `completed`, `failed`) with no
- * request seen, that can change something and that `judge` doesn't allow, is `ran`. The first `tool_call` is left out when it
- * is `in_progress`: agy sends it before its request. An update for a call never seen counts as run unasked.
+ * request seen, that can change something and that `judge` doesn't allow, is `ran`. An update for a call never seen counts as run unasked.
  */
-export function unaskedGuard(judge: (call: AcpToolCall) => { toolName: string; allowed: boolean }, ran: (toolName: string) => void) {
+export function unaskedGuard(judge: (call: AcpToolCall) => { toolName: string; allowed: boolean }, ran: (toolName: string, firm: boolean) => void) {
   const calls = new Map<string, AcpToolCall>();
   const asked = new Set<string>();
   return {
@@ -32,14 +36,17 @@ export function unaskedGuard(judge: (call: AcpToolCall) => { toolName: string; a
       if ((kind !== 'tool_call' && kind !== 'tool_call_update') || !id) return;
       const call = mergeCall(calls.get(id), raw as unknown as AcpToolCall);
       calls.set(id, call);
-      // The update's own status: one without a status says nothing new about whether the tool runs.
+      // The update's own status: one without a status says nothing new. A `tool_call` is only a run when it is `completed`: `in_progress`
+      // comes before agy's request, and one born `failed` never ran (seen live, a call after a denied one).
       const status = raw.status;
-      if (status !== 'completed' && status !== 'failed' && !(status === 'in_progress' && kind === 'tool_call_update')) return;
+      const born = kind === 'tool_call';
+      if (!(status === 'completed' || (!born && (status === 'failed' || status === 'in_progress')))) return;
       if (asked.has(id) || !canChange(call)) return;
       const { toolName, allowed } = judge(call);
       if (allowed) return;
       asked.add(id);
-      ran(toolName);
+      // Only a call that ended, of a kind that changes things, is sure enough to turn Ask off: an `in_progress` update is not.
+      ran(toolName, status !== 'in_progress' && FIRM_KINDS.has(call.kind ?? ''));
     },
   };
 }
