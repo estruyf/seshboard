@@ -120,6 +120,7 @@ function world(options: { hold?: () => StepHold | null; actions?: StepActionResu
     pipeline: (id) => pipelines.get(id),
     session: (id) => sessions.get(id) ?? null,
     workspace: async () => WORKTREE,
+    providerOf: (profileId) => (profileId === 'work-copilot' ? 'copilot' : profileId === 'work-codex' ? 'codex' : null),
     create: async ({ cwd, prompt, attachments, profileId: _p, ...settings }) => {
       const id = add({ kind: 'fresh', cwd, prompt, settings });
       images.set(id, attachments);
@@ -234,6 +235,20 @@ describe('PipelineRunner', () => {
     expect(w.last().settings).not.toHaveProperty('provider');
     await w.end(w.last().id);
     expect(w.last()).toMatchObject({ kind: 'fresh', settings: { provider: 'copilot' } });
+  });
+
+  it("runs the steps on the provider of the profile New session picked, and the parent session's, except a step that names another", async () => {
+    const [plan, execute, ...rest] = builtInPipelines()[0]!.steps;
+    const steps = [plan!, { ...execute!, provider: 'codex' as const, start: 'fresh' as const }, ...rest];
+    const w = world({ pipelines: [{ ...builtInPipelines()[0]!, id: 'mixed', name: 'Mixed', builtIn: false, steps }] });
+    await w.runner.start({ pipelineId: 'mixed', task: 'Add dark mode', projectRoot: ROOT, profileId: 'work-copilot', choices: { model: 'gpt-5-mini', effort: null, permissionMode: null } });
+    expect(w.last()).toMatchObject({ kind: 'fresh', settings: { provider: 'copilot' } });
+    await w.end(w.last().id);
+    expect(w.last()).toMatchObject({ settings: { provider: 'codex' } });
+    // A Claude profile (or none) leaves the steps as they are.
+    const claude = world({ pipelines: [{ ...builtInPipelines()[0]!, id: 'mixed', name: 'Mixed', builtIn: false, steps }] });
+    await claude.runner.start({ pipelineId: 'mixed', task: 'Add dark mode', projectRoot: ROOT, profileId: 'work' });
+    expect(claude.last().settings).not.toHaveProperty('provider');
   });
 
   it('links @parent and @<step> as sessions, with the labels in the text', async () => {

@@ -56,6 +56,8 @@ export interface RunnerDeps {
    * when it has one. `from` is the parent's folder, or the project's for a run row.
    */
   workspace(input: { from: string; projectRoot: string; parentSessionId: string | null; name: string }): Promise<string>;
+  /** The provider a profile belongs to (a run on it runs its steps there); null for a Claude profile or an unknown one. */
+  providerOf?(profileId: string): OptionalProvider | null;
   /** Starts a new session in `cwd` with the prompt; its id. */
   create(params: StepSettings & { cwd: string; prompt: string; attachments: ImageAttachment[]; profileId: string | null }): Promise<string>;
   /** Forks a session (its context and cache) with the prompt as the fork's first message; the fork's id. */
@@ -249,7 +251,7 @@ export class PipelineRunner {
     // The run keeps its own copy: New session's choices go into what each step leaves open. A trigger's run pushes
     // without you only when the trigger says so (not the pipeline), and never bypasses permissions: it started from
     // text other people wrote.
-    const chosen = withRunChoices(saved, input.choices ?? null);
+    const chosen = withRunChoices(saved, input.choices ?? null, this.runProvider(input.parentSessionId, input.profileId));
     const pipeline = input.trigger ? { ...chosen, autoPush: !!input.trigger.autoPush } : chosen;
     if (input.trigger) {
       const bypass = pipeline.steps.find((step) => step.kind === 'claude' && step.permissionMode === 'bypassPermissions');
@@ -268,6 +270,12 @@ export class PipelineRunner {
     this.deps.log('info', `Pipelines: started “${pipeline.name}” for “${title}” in ${cwd}`);
     await this.serial(run.id, () => this.apply(run.id, enterStep(pipeline.steps, 0, pipeline.autoPush)));
     return this.state(run.id)!;
+  }
+
+  /** The provider the run's own profile belongs to: the parent session's, else the one New session picked. */
+  private runProvider(parentSessionId: string | null | undefined, profileId: string | null | undefined): OptionalProvider | null {
+    const id = (parentSessionId ? this.deps.session(parentSessionId)?.profileId : null) ?? profileId;
+    return id ? (this.deps.providerOf?.(id) ?? null) : null;
   }
 
   // --- What the engine tells it ---------------------------------------------------------------------------------------

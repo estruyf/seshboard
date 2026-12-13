@@ -107,8 +107,8 @@ export function providerCatalog({ env, home }: Pick<ProviderOptions, 'env' | 'ho
       installCommand: COPILOT_INSTALL,
       // Through Copilot's own APIs (fork, rewind, rename, Ask) and its folder (delete, to the Trash); the queue,
       // schedules and triggers start it like New session does, in a worktree or on a branch Seshboard makes. A pipeline's
-      // step picks Copilot itself: a run stays Claude Code's.
-      supports: ['fork', 'rewind', 'rename', 'delete', 'effort', 'ask', 'later', 'schedule', 'trigger', 'worktree', 'branch'],
+      // step picks Copilot itself, and a run started on a Copilot profile runs its steps there (`withRunChoices`).
+      supports: ['fork', 'rewind', 'rename', 'delete', 'effort', 'ask', 'pipeline', 'later', 'schedule', 'trigger', 'worktree', 'branch'],
     },
     {
       id: 'codex',

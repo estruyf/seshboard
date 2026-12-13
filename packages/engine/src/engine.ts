@@ -2651,9 +2651,13 @@ export function createEngine(options: EngineOptions): Engine {
     void sessions.refresh();
     return { sessionId };
   };
-  /** The profile a pipeline step of another provider runs with: the first of that provider's (Settings › Profiles). */
-  const stepProviderProfile = (provider: OptionalProvider): string => {
-    const profile = profiles.providerProfiles().find((p) => p.provider === provider);
+  /**
+   * The profile a pipeline step of another provider runs with: the run's own when New session picked one of that
+   * provider's, else the first of that provider's (Settings › Profiles).
+   */
+  const stepProviderProfile = (provider: OptionalProvider, runProfileId: string | null = null): string => {
+    const all = profiles.providerProfiles();
+    const profile = all.find((p) => p.provider === provider && p.id === runProfileId) ?? all.find((p) => p.provider === provider);
     if (!profile) throw new Error(`Add a ${PROVIDER_NAMES[provider]} profile in Settings › Profiles to run this step.`);
     return profile.id;
   };
@@ -3796,10 +3800,11 @@ export function createEngine(options: EngineOptions): Engine {
         throw new Error(error instanceof WorktreeFromError ? error.message : (error as Error).message);
       }
     },
+    providerOf: (profileId) => profiles.providerProfiles().find((p) => p.id === profileId)?.provider ?? null,
     create: async ({ cwd, prompt, attachments, profileId, model, effort, permissionMode, readOnly, provider }) => {
       if (options.stubQueueStarts) return smokeStep({ kind: 'fresh', cwd, text: prompt });
-      // A step another provider runs starts with its first profile, its own model and mode, in the run's folder.
-      if (provider) return (await createProviderSession({ cwd, prompt, attachments, model, effort, permissionMode, readOnly, profileId: stepProviderProfile(provider) })).sessionId;
+      // A step another provider runs starts with the run's profile when it is that provider's, else its first, with its own model and mode, in the run's folder.
+      if (provider) return (await createProviderSession({ cwd, prompt, attachments, model, effort, permissionMode, readOnly, profileId: stepProviderProfile(provider, profileId) })).sessionId;
       return hosts.create({ cwd, prompt, attachments, model, effort, permissionMode, readOnly, worktree: null, profileId: requireProfile(profileId && profiles.has(profileId) ? profileId : folderProfile(cwd)) });
     },
     fork: async ({ from, prompt, model, effort, permissionMode, readOnly, provider }) => {
