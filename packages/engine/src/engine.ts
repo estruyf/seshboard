@@ -245,7 +245,7 @@ import { BrowserVisits } from './browser/visits.ts';
 import { BrowserBookmarks } from './browser/bookmarks.ts';
 import { BrowserProfileError, BrowserProfiles } from './browser/profiles.ts';
 import { PinnedTabs } from './browser/pinnedTabs.ts';
-import { moveSessionRows } from './sessions/sessionIdMove.ts';
+import { ContinuedSessions, moveSessionRows } from './sessions/sessionIdMove.ts';
 import { BrowserBridge } from './browser/browserBridge.ts';
 import { RoutedHostManager } from './providers/routedHosts.ts';
 import { ProviderSources } from './providers/providerSources.ts';
@@ -1573,14 +1573,18 @@ export function createEngine(options: EngineOptions): Engine {
    * its own (it stays listed and can be resumed, as with `/resume` in a terminal). What Seshboard kept for the running
    * session follows it, and the windows move from the old id to the new one.
    */
+  /** Which session each one that /clear left went on as, while the engine runs: agents elsewhere still know the old id. */
+  const continuedAs = new ContinuedSessions();
   const sessionContinuedAs = (from: string, to: string) => {
     try {
+      continuedAs.set(from, to);
       // Read before anything moves. A second /clear comes before the first one's transcript is listed, so the name may
       // still wait in `pendingTitles` and the pin only in the flags.
       const pinned = sessions.isPinned(from);
       const title = pendingTitles.get(from) ?? sessions.get(from)?.customTitle ?? null;
       // What the database keeps moves in one transaction, or not at all; the session goes on either way.
       let moved = false;
+      let limitsMoved = false;
       let runIds: string[] = [];
       cache.db.exec('BEGIN');
       try {
@@ -1589,6 +1593,7 @@ export function createEngine(options: EngineOptions): Engine {
         orchestrator.moveLinks(from, to);
         cache.db.exec('COMMIT');
         moved = true;
+        limitsMoved = !skipped.includes('limit_resumes.session_id');
         if (skipped.length > 0) log('warn', `Session ${from} went on as ${to}, which already had ${skipped.join(', ')}: those stay where they were`);
       } catch (error) {
         try {
@@ -1600,13 +1605,6 @@ export function createEngine(options: EngineOptions): Engine {
       }
       if (owned.has(from)) hostEvents.onCreated(to);
       else if (continued.has(from)) hostEvents.onContinued(to);
-      // The pin and the name go with the conversation: the old transcript stays listed without them, so the sidebar has no twin.
-      pendingTitles.delete(from);
-      if (title) pendingTitles.set(to, title);
-      if (pinned) {
-        sessions.setFlags(to, { pinned: true });
-        sessions.setFlags(from, { pinned: false });
-      }
       // Keep awake until done: the flag moves, and the old id's ends with the closing update that follows.
       const host = hosts.list().hosts.find((h) => h.sessionId === to);
       if (awake.has(from) && host) awake.set(to, true, host);
@@ -1616,11 +1614,21 @@ export function createEngine(options: EngineOptions): Engine {
       for (const [id, run] of actionRuns) if (run.sessionId === from) actionRuns.set(id, { ...run, sessionId: to });
       orchestrator.sessionIdChanged(from, to);
       companions.sessionIdChanged(from, to);
-      if (moved) {
-        runner?.sessionMoved(from, to, runIds);
-        limits.sessionMoved(from, to);
-      }
+      if (moved) runner?.sessionMoved(from, to, runIds);
+      if (limitsMoved) limits.sessionMoved(from, to);
       signIns.moved(from, to);
+      // The pin and the name go with the conversation: the old transcript stays listed without them, so the sidebar has
+      // no twin. Last, and apart: a write that fails must not undo what moved above.
+      try {
+        pendingTitles.delete(from);
+        if (title) pendingTitles.set(to, title);
+        if (pinned) {
+          sessions.setFlags(to, { pinned: true });
+          sessions.setFlags(from, { pinned: false });
+        }
+      } catch (error) {
+        log('warn', `Could not move the pin and name of ${from} to ${to}: ${(error as Error).message}`);
+      }
       log('info', `Session ${from} went on as ${to}`);
     } finally {
       broadcast('session.idChanged', { from, to });
@@ -4725,6 +4733,7 @@ export function createEngine(options: EngineOptions): Engine {
       catchUp: (sessionId) => catchUp.get(sessionId),
       findSessions,
       brief: (sessionId, label) => links.briefElsewhere(label, sessionId),
+      followedSession: (sessionId) => continuedAs.resolve(sessionId),
       agentMessage: async (sessionId, text) => {
         // Queued as an agent's message: not a person's prompt, so it doesn't reset the target's message limits.
         await hosts.send({ sessionId, text, attachments: [], fork: false, mode: 'queue' });

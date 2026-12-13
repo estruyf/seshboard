@@ -1888,7 +1888,7 @@ function createWindow(): BrowserWindow {
 function reloadPage(win: BrowserWindow, hard = false): void {
   const popout = keyOf(popouts, win);
   const browser = keyOf(browserPopouts, win);
-  if (popout || browser) return loadRendererPage(win, popout, null, browser);
+  if (popout || browser) return loadRendererPage(win, popout, null, browser, hard);
   if (hard) win.webContents.reloadIgnoringCache();
   else win.webContents.reload();
 }
@@ -1938,14 +1938,15 @@ function loadRenderer(win: BrowserWindow, popout?: string, panelPage: 'menubar' 
 }
 
 /** Loads the renderer into a window: the app, or the page a pop-out, a browser window or a panel shows. */
-function loadRendererPage(win: BrowserWindow, popout?: string, panelPage: 'menubar' | 'quickstart' | null = null, browserPopout?: string): void {
+function loadRendererPage(win: BrowserWindow, popout?: string, panelPage: 'menubar' | 'quickstart' | null = null, browserPopout?: string, hard = false): void {
   const devUrl = process.env.ELECTRON_RENDERER_URL;
   if (devUrl) {
     const url = new URL(devUrl);
     if (popout) url.searchParams.set(POPOUT_QUERY, popout);
     if (browserPopout) url.searchParams.set(BROWSER_POPOUT_QUERY, browserPopout);
     if (panelPage) url.searchParams.set(panelPage === 'menubar' ? MENU_BAR_QUERY : QUICK_START_QUERY, '1');
-    void win.loadURL(url.toString());
+    // A hard reload (⌘⇧R) asks the dev server for the page again, as `reloadIgnoringCache` does; the packaged app's files are never cached.
+    void win.loadURL(url.toString(), hard ? { extraHeaders: 'pragma: no-cache\n' } : undefined);
   } else {
     const query: Record<string, string> | null = popout ? { [POPOUT_QUERY]: popout } : browserPopout ? { [BROWSER_POPOUT_QUERY]: browserPopout } : panelPage ? { [panelPage === 'menubar' ? MENU_BAR_QUERY : QUICK_START_QUERY]: '1' } : null;
     void win.loadFile(join(here, '../renderer/index.html'), query ? { query } : undefined);

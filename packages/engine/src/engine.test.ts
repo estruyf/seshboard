@@ -839,11 +839,12 @@ describe('engine over a MessagePort', () => {
         } as never;
       },
     };
-    const { client, dataDir } = connect({ sdk, onKeepAwake: () => {} });
+    const { client, dataDir } = connect({ sdk, onKeepAwake: () => {}, spawnPty: async () => () => ({ pid: 999_996_001, onData: () => ({ dispose() {} }), onExit: () => ({ dispose() {} }), write() {}, resize() {}, kill() {} }) });
     const moved: Array<{ from: string; to: string }> = [];
     client.on('session.idChanged', (event) => void moved.push(event));
     const { item } = await client.call('later.add', { draft: { cwd: dataDir, prompt: 'Work' } });
     const { sessionId } = await client.call('later.start', { id: item.id });
+    await client.call('terminal.run', { sessionId, cwd: dataDir, command: 'npm run dev' });
     // Something the move touches refuses: the database says no.
     const other = new DatabaseSync(join(dataDir, 'cache.sqlite'));
     other.exec(`INSERT INTO trigger_sessions (session_id, trigger_id, event_id, trigger_name, kind, ref, url, at) VALUES ('${sessionId}', 't', 'e', 'T', 'issue', '#1', 'u', 1); CREATE TRIGGER refuse BEFORE UPDATE ON trigger_sessions BEGIN SELECT RAISE(ABORT, 'refused'); END;`);
@@ -852,6 +853,8 @@ describe('engine over a MessagePort', () => {
     await vi.waitFor(() => expect(moved).toEqual([{ from: sessionId, to: 'after-clear' }]));
     const hosts = (await client.call('hosts.list', {})).hosts;
     expect(hosts.map((h) => h.sessionId)).toEqual(['after-clear']);
+    // What lives in memory moved all the same.
+    expect((await client.call('terminal.list', {})).terminals[0]).toMatchObject({ sessionId: 'after-clear' });
     // The old id has no process, so the flag can't be set there any more.
     await expect(client.call('session.keepAwake', { sessionId, on: true })).rejects.toThrow("isn't running here");
   });

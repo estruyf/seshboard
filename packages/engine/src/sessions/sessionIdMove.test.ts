@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { CompanionStore } from '../companions/companionStore.ts';
 import { openCacheDatabase } from '../db/database.ts';
 import { OrchestratorStore } from '../orchestrator/orchestratorStore.ts';
-import { moveSessionRows } from './sessionIdMove.ts';
+import { ContinuedSessions, moveSessionRows } from './sessionIdMove.ts';
 
 const cleanups: Array<() => void> = [];
 afterEach(() => cleanups.splice(0).forEach((fn) => fn()));
@@ -67,5 +67,21 @@ describe('moveSessionRows', () => {
     expect(moveSessionRows(db, 'a', 'a')).toEqual([]);
     expect(moveSessionRows(db, 'a', 'b')).toEqual(['trigger_sessions.session_id']);
     expect(db.prepare('SELECT session_id, ref FROM trigger_sessions ORDER BY ref').all()).toEqual([{ session_id: 'a', ref: '#1' }, { session_id: 'b', ref: '#2' }]);
+  });
+});
+
+describe('ContinuedSessions', () => {
+  it('follows a chain of /clear to its last session, and never loops', () => {
+    const continued = new ContinuedSessions();
+    expect(continued.resolve('a')).toBe('a');
+    continued.set('a', 'b');
+    continued.set('b', 'c');
+    expect(continued.resolve('a')).toBe('c');
+    expect(continued.resolve('b')).toBe('c');
+    expect(continued.resolve('c')).toBe('c');
+    continued.set('c', 'a');
+    continued.set('x', 'x');
+    expect(continued.resolve('a')).toBe('c');
+    expect(continued.resolve('x')).toBe('x');
   });
 });

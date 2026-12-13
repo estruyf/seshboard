@@ -373,6 +373,8 @@ export interface RemoteHubOptions {
   brief?(sessionId: string, label: string): Promise<string>;
   /** Puts an agent's message in a session's Up next (`session.message`), as a message of its own, not a person's. */
   agentMessage?(sessionId: string, text: string): Promise<void>;
+  /** The session an id went on as after /clear (itself when it didn't): an agent elsewhere still messages the id its link knows. */
+  followedSession?(sessionId: string): string;
   /** A session's last reply (`session.reply`). */
   lastReply?(sessionId: string): Promise<string | null>;
   /**
@@ -737,6 +739,8 @@ export class RemoteHub {
       this.sentFrom.delete(from);
       this.sentFrom.set(to, labels);
     }
+    // A second /clear before the phones heard of the first: they go to the last one.
+    for (const entry of this.moved.values()) if (entry.to === from) entry.to = to;
     this.moved.set(from, { to, at: Date.now() });
     this.announceMoves(new Set(this.list().sessions.map((s) => s.id)));
     // The new transcript is listed a moment later: the phones hear then.
@@ -1761,7 +1765,8 @@ export class RemoteHub {
         this.log('info', `Remote: "${agent.title}" on ${device.name} looked for sessions in ${project.name}`);
         return { sessions: found.map((s) => ({ ...s, did: this.options.catchUp(s.id)?.did[0]?.replace(/\s+/g, ' ').slice(0, 200) ?? null })) };
       },
-      'session.message': async ({ sessionId, text, agent, waits, approval }) => {
+      'session.message': async ({ sessionId: asked, text, agent, waits, approval }) => {
+        const sessionId = this.options.followedSession?.(asked) ?? asked;
         const listed = this.agentTarget(device, agent, sessionId);
         // A relayed approval: refused unless this computer's own records and settings allow it, never sent as an agent's.
         if (approval) this.checkRelay(device, agent, sessionId, listed);

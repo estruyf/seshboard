@@ -41,3 +41,23 @@ export function moveSessionRows(db: DatabaseSync, from: string, to: string): str
   db.prepare("UPDATE agent_outbox SET params_json = json_set(params_json, '$.agent.sessionId', ?) WHERE json_extract(params_json, '$.agent.sessionId') = ?").run(to, from);
   return skipped;
 }
+
+/**
+ * Which session each one that /clear left went on as, for the engine's lifetime: a computer that links the old id (its
+ * `agent_links` row there was never told) still sends to it, and A to B to C is followed to C.
+ */
+export class ContinuedSessions {
+  private readonly next = new Map<string, string>();
+
+  set(from: string, to: string): void {
+    if (from !== to && this.resolve(to) !== from) this.next.set(from, to);
+  }
+
+  /** The session an id went on as, the last of a chain; the id itself when it didn't. */
+  resolve(id: string): string {
+    let current = id;
+    // A chain never loops (`set` refuses it); the bound is for a map that was filled some other way.
+    for (let step = 0; step < 1_000 && this.next.has(current); step++) current = this.next.get(current)!;
+    return current;
+  }
+}

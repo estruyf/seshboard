@@ -110,7 +110,7 @@ function runOf(id: string, parent: string | null): PipelineRunState {
   };
 }
 
-async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string } = {}) {
+async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; followed?: Record<string, string> } = {}) {
   const pushes: Array<{ url: string; urgency: string }> = [];
   /** Each push's VAPID header and body, apart so the tests that only count pushes stay as they are. */
   const pushBodies: Array<{ authorization: string; body: Uint8Array }> = [];
@@ -305,6 +305,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     },
     brief: async (sessionId, label) => `Brief of ${label} (${sessionId})`,
     agentMessage: async (sessionId, text) => void calls.push(`agent message to ${sessionId}: ${text}`),
+    followedSession: (id) => options.followed?.[id] ?? id,
     lastReply: async () => 'myapp://auth/callback',
     ...(options.links ? { links: () => options.links! } : {}),
     pairBack: async (link) => (calls.push(`pair back ${link}`), link !== 'known'),
@@ -1403,6 +1404,37 @@ describe('Remote hub', () => {
     await until(() => heard.length >= 2);
     expect(heard).toEqual([`${SESSION}:Then the tests`, `${SESSION}:Then the tests`]);
     expect(calls).toContain(`dequeue ${SESSION} gone`);
+  });
+
+  it('sends an agent elsewhere\'s message for a session that /clear left to the session it went on as', async () => {
+    const cleared = '33333333-3333-4333-8333-333333333333';
+    const { hub, db, port, on, calls, late } = await setup({ followed: { [SESSION]: cleared } });
+    await on();
+    const { remote } = await pair(hub, port);
+    const device = hub.status().devices[0]!;
+    hub.agentAccess.set('in', device.id, { level: 'message', projects: 'all', modeCap: 'acceptEdits' });
+    // The engine moved what it keeps for the session to the new id (its origin row, here).
+    late.push(summary(cleared, true));
+    db.prepare('INSERT INTO remote_session_origins (session_id, device_id, device_name, started_at, agent_session_id, agent_title) VALUES (?, ?, ?, 1, ?, ?)').run(cleared, device.id, device.name, 'a1', 'Windows login fix');
+    await remote.call('session.message', { sessionId: SESSION, text: 'Still there?', agent: { sessionId: 'a1', title: 'Windows login fix' } });
+    expect(calls.at(-1)).toContain(`agent message to ${cleared}:`);
+  });
+
+  it('points a phone that has not heard of a first /clear at the session of a second one', async () => {
+    const { hub, port, on, late } = await setup();
+    await on();
+    const { remote } = await pair(hub, port);
+    const heard: string[] = [];
+    remote.on('session.idChanged', (event) => heard.push(`${event.from}>${event.to}`));
+    const b = '33333333-3333-4333-8333-333333333333';
+    const c = '44444444-4444-4444-8444-444444444444';
+    await remote.call('transcript.watch', { sessionId: SESSION });
+    hub.sessionIdChanged(SESSION, b);
+    hub.sessionIdChanged(b, c);
+    late.push(summary(c, true));
+    hub.sessionsChanged();
+    await until(() => heard.length >= 1);
+    expect(heard).toEqual([`${SESSION}>${c}`]);
   });
 
   it('tells a phone that watches a session that /clear moved it to a new id once that is listed, and no other phone', async () => {
