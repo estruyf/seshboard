@@ -399,6 +399,22 @@ describe('shortcut collisions', () => {
   });
 });
 
+describe('Run in background', () => {
+  it('is Ctrl+B on a Mac, as in the CLI, and Ctrl+Alt+B elsewhere, where Ctrl+B is the sidebar', () => {
+    expect(keysFor('claude.background')).toBe('ctrl+b');
+    expect(shortcutById('claude.background').keys).toEqual(['ctrl+b']);
+    for (const platform of ['win32', 'linux']) {
+      vi.stubGlobal('window', { seshboard: { platform } });
+      try {
+        expect(keysFor('claude.background')).toBe('ctrl+alt+b');
+        expect(shortcutById('sidebar.toggle').keys).toEqual(['mod+b']);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }
+  });
+});
+
 describe('recording a shortcut', () => {
   it('reads ⌥Space and ⌥1 by their keys, not the characters macOS types for them', () => {
     expect(shortcutFromEvent({ metaKey: false, ctrlKey: true, altKey: true, shiftKey: false, key: '\u00a0', code: 'Space' })).toBe('ctrl+alt+space');

@@ -348,7 +348,7 @@ On Windows and Linux, ⌘ is Ctrl, ⌥ is Alt and ⇧ is Shift, and the app show
 | ⌘↩ | Create the pull request (in Create pull request) |
 | ⌘O | Open the folder in your editor |
 | Esc then Esc | Stop Claude (while Claude is working; Press once if you turned that off in Settings › Conversation) |
-| ⌃⌥B | Run in background (while Claude runs a command or an agent; Sends it to the background and goes on, like Ctrl+B in the terminal) |
+| ⌃B | Run in background (while Claude runs a command or an agent; Sends it to the background and goes on, as Ctrl+B does in the terminal) |
 | ⌘⇧↩ | Send now (while Claude is working; Stops what Claude is doing so your message runs right away) |
 | ⌥↩ | Queue or steer, the other way (while Claude is working; Does what Enter doesn't: steers when Enter queues, queues when Enter steers) |
 | ⇧⇥ | Switch permission mode (in the message box) |

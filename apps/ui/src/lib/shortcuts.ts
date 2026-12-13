@@ -1391,11 +1391,14 @@ export const SHORTCUTS = [
   },
   {
     id: "claude.background",
-    keys: ["ctrl+alt+b"],
+    // Ctrl+B as in the CLI on a Mac, where ⌘B is the sidebar; on Windows and Linux Ctrl+B is the sidebar (`mod+b`).
+    get keys() {
+      return isMac() ? ["ctrl+b"] : ["ctrl+alt+b"];
+    },
     action: "Run in background",
     section: "session",
     context: "While Claude runs a command or an agent",
-    note: "Sends it to the background and goes on, like Ctrl+B in the terminal",
+    note: "Sends it to the background and goes on, as Ctrl+B does in the terminal",
     when: (ctx) => inSession(ctx) && ctx.running,
     where: "composer",
   },
