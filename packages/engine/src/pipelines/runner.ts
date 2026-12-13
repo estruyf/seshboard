@@ -112,6 +112,8 @@ export const RESUME_STEP_PROMPT = 'Seshboard was closed while you were working o
 export { PLAN_APPROVED_MESSAGE };
 /** How long a session that settled after its background tasks gets to take the turn they usually start. */
 const SETTLE_MS = 5_000;
+/** How long after an approved plan a session may stay idle before its step counts as done (an agent that takes no turn for the approval). */
+const PLAN_IDLE_MS = 1_500;
 const PAUSED_REASON = 'Paused: Seshboard was closed. The run goes on at the next start.';
 
 /** What Push's row says when it is done. */
@@ -362,7 +364,16 @@ export class PipelineRunner {
     this.deps.runs.updateStep(run.id, row.index, row.round, { plan: plan.slice(0, 20_000), reason: forYou ? 'plan approved for you' : 'plan approved' });
     this.emit(run.id);
     // Only while the run still goes on: after a stop, approving builds it in this session, as anywhere else.
-    return run.status === 'stopped' || run.status === 'done' ? null : PLAN_APPROVED_MESSAGE;
+    if (run.status === 'stopped' || run.status === 'done') return null;
+    // Claude Code takes a turn for the message, and that turn's end moves the run on. Codex takes none (its card is Seshboard's
+    // own), so a session that is still idle shortly after ends the step here, as a clean turn that waits for nobody.
+    const timer = setTimeout(() => {
+      if (this.closed || this.deps.busy(sessionId)) return;
+      this.lastTurns.set(sessionId, { outcome: 'clean', catchUp: null });
+      void this.serial(run.id, () => this.afterTurn(run.id, sessionId));
+    }, PLAN_IDLE_MS);
+    timer.unref?.();
+    return PLAN_APPROVED_MESSAGE;
   }
 
   /**
@@ -435,6 +446,8 @@ export class PipelineRunner {
     const turn = this.lastTurns.get(sessionId);
     if (!run || !turn || this.waitedSession(run) !== sessionId) return;
     if (!(run.status === 'running' || (run.status === 'waiting' && run.waitingFor === 'you'))) return;
+    // A card still open (Codex raises its plan card after the turn): the step doesn't move on under it.
+    if (this.deps.asks(sessionId)) return;
     // Claude Code ends a turn while background tasks still run, and works on when they report back: the next step
     // (or Push) would start under it, in the same folder. The run goes on once the session settles (`settle`).
     if (this.deps.backgroundWork?.(sessionId)) {

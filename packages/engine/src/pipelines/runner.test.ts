@@ -487,6 +487,43 @@ describe('PipelineRunner', () => {
     expect(w.runner.planApproved('parent', 'x')).toBeNull();
   });
 
+  it('moves a plan step on after its plan is approved by hand when the agent takes no turn for it (Codex), and not while a card is open', async () => {
+    vi.useFakeTimers();
+    try {
+      const w = world();
+      const { run } = await w.runner.start({ pipelineId: planExecute, parentSessionId: 'parent' });
+      const plan = w.last();
+      // The turn ended with its plan card open: the step holds.
+      w.asking.add(plan.id);
+      await w.end(plan.id);
+      expect(w.state(run.id).run.step).toBe(0);
+      // Approved: the card goes, and no turn follows.
+      w.asking.delete(plan.id);
+      expect(w.runner.planApproved(plan.id, '1. Add the setting')).toBe(PLAN_APPROVED_MESSAGE);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(w.state(run.id).run.step).toBe(1);
+      expect(w.started).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('leaves a plan step alone when Claude takes a turn for the approval', async () => {
+    vi.useFakeTimers();
+    try {
+      const w = world();
+      const { run } = await w.runner.start({ pipelineId: planExecute, parentSessionId: 'parent' });
+      const plan = w.last();
+      expect(w.runner.planApproved(plan.id, '1. Add the setting')).toBe(PLAN_APPROVED_MESSAGE);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(w.state(run.id).run.step).toBe(0);
+      await w.end(plan.id);
+      expect(w.state(run.id).run.step).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('sends changes back with @Validate linked, runs a new round, then waits at Push', async () => {
     const w = world();
     const { run } = await w.runner.start({ pipelineId: planExecute, parentSessionId: 'parent' });

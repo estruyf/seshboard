@@ -3855,10 +3855,10 @@ export function createEngine(options: EngineOptions): Engine {
       return state === 'starting' || state === 'running' ? 'working' : state === 'needs-you' ? 'waiting' : null;
     },
     asks: (id) => hosts.list().permissions.some((p) => p.sessionId === id),
-    // Another agent's tasks don't count: Codex and Copilot never report back to the step, so waiting for them buys nothing.
+    // Codex's terminals don't count: it never reports back to the step, so waiting for them buys nothing. Copilot's agents and shells still write in the folder.
     backgroundWork: (id) => {
       const host = hosts.list().hosts.find((h) => h.sessionId === id);
-      return !host?.provider && (host?.backgroundTasks.length ?? 0) > 0;
+      return host?.provider !== 'codex' && (host?.backgroundTasks.length ?? 0) > 0;
     },
     checkoutStamp: async (run) => (options.stubQueueStarts ? '' : checkoutStamp(run.cwd)),
     pushPreview: async (run) => {
