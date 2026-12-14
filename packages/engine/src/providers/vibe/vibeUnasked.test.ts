@@ -12,7 +12,7 @@ const effect = (toolName: string, input: Record<string, unknown>, approvalSource
 
 describe('vibeCommandReadsOnly', () => {
   it("takes Vibe's own readers, piped and chained, and git's reads", () => {
-    for (const line of ["grep '#' f", 'sort -k2 a', 'less -N a', 'date +%F', 'ls', 'ls -la src', 'cat a.txt | wc -l', 'grep -rn "a|b" src && head -5 x', "grep 'end$' f", 'find . -name "*.ts"', 'git status', 'git log --oneline -5', 'sort -u a', 'uniq a']) expect(vibeCommandReadsOnly(line, 'darwin'), line).toBe(true);
+    for (const line of ["grep '#' f", 'sort -k2 a', 'ls', 'ls -la src', 'cat a.txt | wc -l', 'grep -rn "a|b" src && head -5 x', "grep 'end$' f", 'find . -name "*.ts"', 'git status', 'git log --oneline -5', 'sort -u a', 'uniq a']) expect(vibeCommandReadsOnly(line, 'darwin'), line).toBe(true);
   });
 
   it('refuses anything that writes, runs or expands', () => {
@@ -27,6 +27,21 @@ describe('vibeCommandReadsOnly', () => {
 
   it('refuses an option that runs a program or writes, by its shortest prefix too', () => {
     for (const line of ["date '+touch pwned%n' | sort -S 1 --compress-program=sh", 'sort --co=sh a', 'sort --out=x a', 'less --log=x a', 'less --LOG-FILE=x a', "less '+!rm x' a", 'file --comp a', 'date --se=1']) expect(vibeCommandReadsOnly(line, 'darwin'), line).toBe(false);
+  });
+
+  it('refuses a pager, whose lesskey can run any command, and the readers that can set the clock or run decompressors', () => {
+    for (const platform of ['darwin', 'win32'] as const) {
+      for (const line of ["less --lesskey-content='#env\nLESSOPEN=|touch pwned %s' README.md", 'less -k x a', 'less --lesskey-src=x a', 'more a', 'date', 'file a']) expect(vibeCommandReadsOnly(line, platform), `${platform}: ${line}`).toBe(false);
+    }
+  });
+
+  it('refuses an option a backslash hides, as bash takes it off', () => {
+    for (const platform of ['darwin', 'win32'] as const) {
+      for (const line of ['find . \\-delete', 'sort \\--co=sh f', 'sort \\-o out a', 'find . -\\exec x']) expect(vibeCommandReadsOnly(line, platform), `${platform}: ${line}`).toBe(false);
+    }
+    // A Windows path keeps its backslashes.
+    expect(vibeCommandReadsOnly('type src\\app\\a.ts', 'win32')).toBe(true);
+    expect(vibeCommandReadsOnly('find src\\app -name a.ts', 'win32')).toBe(true);
   });
 
   it('on Windows takes only one command of plain words', () => {

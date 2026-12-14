@@ -8,11 +8,14 @@ const obj = (v: unknown): Loose => (v && typeof v === 'object' && !Array.isArray
 
 /**
  * The shell commands Vibe 3.2.3 runs without asking in its default config, as only reading
- * (`READ_ONLY_COMMANDS_POSIX` and `_WINDOWS` in `vibe/core/tools/builtins/_shell_command_policy.py`).
+ * (`READ_ONLY_COMMANDS_POSIX` and `_WINDOWS` in `vibe/core/tools/builtins/_shell_command_policy.py`), less those that
+ * can run a program in ways a list of options can't keep up with: `less` and `more` (a lesskey's `LESSOPEN`, from
+ * `--lesskey-content`, `--lesskey-src` or `-k`), `date` (sets the clock, by option or a bare argument on macOS) and
+ * `file` (`-C` writes, `-z` runs decompressors). Without them a run unasked stops the turn.
  */
 const READ_COMMANDS: ReadonlySet<string> = new Set([
-  'basename', 'cat', 'comm', 'cut', 'date', 'diff', 'dirname', 'du', 'file', 'find', 'fmt', 'fold', 'grep', 'head', 'join', 'jq', 'less', 'ls',
-  'md5sum', 'more', 'nl', 'od', 'paste', 'pwd', 'readlink', 'sha1sum', 'sha256sum', 'shasum', 'sort', 'stat', 'sum', 'tac', 'tail', 'tr', 'uname',
+  'basename', 'cat', 'comm', 'cut', 'diff', 'dirname', 'du', 'find', 'fmt', 'fold', 'grep', 'head', 'join', 'jq', 'ls',
+  'md5sum', 'nl', 'od', 'paste', 'pwd', 'readlink', 'sha1sum', 'sha256sum', 'shasum', 'sort', 'stat', 'sum', 'tac', 'tail', 'tr', 'uname',
   'uniq', 'wc', 'which', 'dir', 'findstr', 'type', 'ver', 'where',
 ]);
 
@@ -23,10 +26,6 @@ const READ_COMMANDS: ReadonlySet<string> = new Set([
 const WRITES: Record<string, (word: string) => boolean> = {
   find: (w) => /^-(exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls)$/.test(w),
   sort: (w) => /^-[^-]*o/.test(w) || /^--(o|co)/.test(w),
-  // `+cmd` runs a command of less's own at the start, `!` one of the shell's among them.
-  less: (w) => /^-[^-]*[oO]/.test(w) || /^--log/i.test(w) || w.startsWith('+'),
-  file: (w) => /^-[^-]*C/.test(w) || w.startsWith('--co'),
-  date: (w) => /^-[^-]*s/.test(w) || w.startsWith('--s'),
   // `uniq in out` writes `out`.
   uniq: () => false,
 };
@@ -106,7 +105,8 @@ function commandReadsOnly(words: string[], globbed: boolean): boolean {
   if (!writes) return true;
   if (globbed) return false;
   if (name === 'uniq' && args.filter((a) => !a.startsWith('-')).length > 1) return false;
-  return !args.some(writes);
+  // A backslash hides an option from the check but not from bash (Git Bash on Windows lets one through): `\-delete` is `-delete`.
+  return !args.some((a) => writes(a) || writes(a.replace(/\\/g, '')));
 }
 
 /** Whether a shell line only reads: each of its commands one that `commandReadsOnly` takes. `platform` says which shell runs it. */
