@@ -2358,18 +2358,21 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     upNextActions.edit(last);
     return true;
   });
-  // Drawn while the box renders, so not a stable callback: it changes with what Enter does while Claude works.
+  const interrupt = useStableCallback(() => void client?.call('session.interrupt', { sessionId }));
+  const background = useStableCallback(() => runInBackground(client, sessionId));
+  const backgroundable = canBackground(activeHost);
+  // Drawn while the box renders, so not a stable callback: it changes with what Enter does while Claude works, and
+  // Run in background is in its menu only while there is something to send there.
   const queueControl = useCallback(
     (box: SubmitApi) => (
       <QueueButton
         state={queueButtonState({ ...box, whileWorking })}
         onAction={(action) => (action === 'send-now' ? box.submitSecondary() : action === whileWorking ? box.submit() : box.submitOther('composer.send-other'))}
+        onBackground={backgroundable ? background : undefined}
       />
     ),
-    [whileWorking],
+    [whileWorking, backgroundable, background],
   );
-  const interrupt = useStableCallback(() => void client?.call('session.interrupt', { sessionId }));
-  const background = useStableCallback(() => runInBackground(client, sessionId));
   const askInBox = useStableCallback(askHere);
   const openAskInBox = useStableCallback(() => void openAsk(client, sessionId));
   const boxAsk = useMemo(() => (canAsk ? { onAsk: askInBox, onOpen: openAskInBox, open: ask.open, ready: ask.ready } : undefined), [canAsk, askInBox, openAskInBox, ask.open, ask.ready]);
@@ -3280,7 +3283,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                   onRecallQueued={recallQueued}
                   submitControl={canSendNow ? queueControl : undefined}
                   onInterrupt={interrupt}
-                  onBackground={canBackground(activeHost) ? background : undefined}
+                  onBackground={backgroundable ? background : undefined}
                   agent={agentName}
                   reply={activeHost ? activeHost.suggestion : null}
                   ask={boxAsk}
