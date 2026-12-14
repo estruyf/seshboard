@@ -6675,6 +6675,11 @@
       "id": "feature:triggers-gh-health",
       "name": "Triggers: a line under the header says which account gh is signed in as and whether the rate limit is fine (orange when low, red when gh is signed out or the limit is used up), and one banner when a gh problem (signed out, gh missing, rate limited) holds back two or more triggers, with Check again and Resume",
       "page": "projects/triggers"
+    },
+    {
+      "id": "feature:phone-provider-chips",
+      "name": "A running Copilot, Codex, Antigravity or Mistral Vibe session on your phone has the model, effort and mode chips, with that tool's own models (in your order), effort levels and modes; a pick changes the running session, and a chip the tool can't change while it runs is left out; New session with such a profile offers its effort too",
+      "page": "settings/other-agents"
     }
   ]
 }

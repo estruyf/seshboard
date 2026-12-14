@@ -541,12 +541,16 @@ export const RemoteProfile = z.object({
 });
 export type RemoteProfile = z.infer<typeof RemoteProfile>;
 
+/** A model in a phone's list. `efforts` (a provider's models, from `providers.ready`): the levels it takes; left out: every level. */
+export const RemoteModel = ModelOption.pick({ value: true, displayName: true, description: true, supportsEffort: true, efforts: true });
+export type RemoteModel = z.infer<typeof RemoteModel>;
+
 /**
  * New session's choices: the models, efforts and profiles, and each project's profile and defaults. A new session
  * takes the project's defaults, then its profile's, then Seshboard's own.
  */
 export const RemoteOptions = z.object({
-  models: z.array(ModelOption.pick({ value: true, displayName: true, description: true, supportsEffort: true })),
+  models: z.array(RemoteModel),
   efforts: z.array(Effort),
   modes: z.array(RemotePermissionMode),
   profiles: z.array(RemoteProfile),
@@ -858,7 +862,7 @@ export const remoteContract = {
      */
     'providers.ready': {
       params: z.object({ profileId: ProfileId }),
-      result: z.object({ problem: z.string().nullable(), models: z.array(ModelOption.pick({ value: true, displayName: true, description: true, supportsEffort: true })) }),
+      result: z.object({ problem: z.string().nullable(), models: z.array(RemoteModel) }),
     },
     /**
      * Plan usage of every Claude profile, the default first. From the computer's last check when it is less than a

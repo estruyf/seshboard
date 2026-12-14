@@ -6,7 +6,7 @@ import { CopilotIcon } from './CopilotIcon.tsx';
 import { MistralIcon } from './MistralIcon.tsx';
 import { createPortal } from 'react-dom';
 import { FolderGit2, Folder, Gauge, GitBranch, WandSparkles } from 'lucide-react';
-import { AUTO_MODEL, remoteBaseChoices, remoteBaseName, type Effort, type PermissionMode, type RemoteBranches, type RemoteOptions, type RemotePermissionMode, type RemoteSession, type RemoteProfile, type WorktreeBase } from '@seshboard/protocol/remote-client';
+import { AUTO_MODEL, remoteBaseChoices, remoteBaseName, type Effort, type PermissionMode, type RemoteBranches, type RemoteModel, type RemoteOptions, type RemotePermissionMode, type RemoteSession, type RemoteProfile, type WorktreeBase } from '@seshboard/protocol/remote-client';
 import { branchChoices } from '../lib/branches.ts';
 import { autoDescription, autoFace, EFFORT_LABEL, MODE_DESCRIPTION, MODE_DOT, MODE_LABEL, MODE_SHORT, modelLabel, PROFILE_DOT, PROFILE_TEXT, profilesOf, projectProfile, takesEffort } from '../lib/options.ts';
 import { ChoiceChip } from './ChoiceChip.tsx';
@@ -120,7 +120,8 @@ export function ModelChip({
   );
 }
 
-export function EffortChip({ options, value, onPick, disabled, placement, look }: { options: RemoteOptions; value: Effort | null; onPick: (effort: Effort | null) => void; disabled?: boolean; placement?: 'above' | 'below'; look?: Look }) {
+/** `levels`: a provider's model's own, instead of every effort `options` lists. */
+export function EffortChip({ options, levels, value, onPick, disabled, placement, look }: { options: RemoteOptions; levels?: readonly Effort[]; value: Effort | null; onPick: (effort: Effort | null) => void; disabled?: boolean; placement?: 'above' | 'below'; look?: Look }) {
   return (
     <ChoiceChip<Effort | typeof DEFAULT>
       label="Effort"
@@ -131,7 +132,7 @@ export function EffortChip({ options, value, onPick, disabled, placement, look }
       placement={placement}
       look={look}
       hook="effort"
-      options={[{ value: DEFAULT, label: 'Default', description: "The model's own" }, ...options.efforts.map((e) => ({ value: e, label: EFFORT_LABEL[e] }))]}
+      options={[{ value: DEFAULT, label: 'Default', description: "The model's own" }, ...(levels ?? options.efforts).map((e) => ({ value: e, label: EFFORT_LABEL[e] }))]}
       onPick={(picked) => onPick(picked === DEFAULT ? null : picked)}
     />
   );
@@ -223,10 +224,10 @@ export function BranchChip({ branches, value, onPick, look }: { branches: Remote
  * A running session's model and mode in one chip, in a phone's message box ("Opus 5.5 · Auto"): it opens a sheet with
  * Model, Effort (for a model that takes one, from a Seshboard that sends it) and Mode as rows, each with its list.
  */
-export function ModelModeChip({ options, session, disabled, onModel, onEffort, onMode }: { options: RemoteOptions; session: Pick<RemoteSession, 'model' | 'auto' | 'effort' | 'permissionMode'>; disabled: boolean; onModel: (model: string | null) => void; onEffort: (effort: Effort | null) => void; onMode: (mode: RemotePermissionMode) => void }) {
+export function ModelModeChip({ options, session, provider, disabled, onModel, onEffort, onMode }: { options: RemoteOptions; session: Pick<RemoteSession, 'model' | 'auto' | 'effort' | 'permissionMode'>; provider?: ProviderChoices; disabled: boolean; onModel: (model: string | null) => void; onEffort: (effort: Effort | null) => void; onMode: (mode: RemotePermissionMode) => void }) {
   const [open, setOpen] = useState(false);
-  const model = autoFace(session.auto) ?? modelLabel(options.models, session.model);
-  const mode = session.permissionMode ? MODE_SHORT[session.permissionMode] : null;
+  const model = provider ? (provider.models.find((m) => m.value === session.model)?.displayName ?? session.model ?? 'Default model') : (autoFace(session.auto) ?? modelLabel(options.models, session.model));
+  const mode = session.permissionMode ? (provider?.modes.find((m) => m.value === session.permissionMode)?.label ?? MODE_SHORT[session.permissionMode]) : null;
   return (
     <>
       <button
@@ -245,9 +246,15 @@ export function ModelModeChip({ options, session, disabled, onModel, onEffort, o
         createPortal(
           <Sheet title="Model and mode" onClose={() => setOpen(false)} done hook="model-mode">
             <div className="-mx-4 flex flex-col divide-y divide-border border-y border-border">
-              <ModelChip options={options} value={session.model} auto={session.auto} disabled={disabled} onPick={onModel} look="row" />
-              {session.effort !== undefined && takesEffort(options.models, session.model) && <EffortChip options={options} value={session.effort} disabled={disabled} onPick={onEffort} look="row" />}
-              {session.permissionMode && <ModeChip options={options} value={session.permissionMode} disabled={disabled} onPick={onMode} look="row" />}
+              {provider ? (
+                <ProviderSessionChips options={options} provider={provider} session={session} disabled={disabled} onModel={onModel} onEffort={onEffort} onMode={onMode} look="row" />
+              ) : (
+                <>
+                  <ModelChip options={options} value={session.model} auto={session.auto} disabled={disabled} onPick={onModel} look="row" />
+                  {session.effort !== undefined && takesEffort(options.models, session.model) && <EffortChip options={options} value={session.effort} disabled={disabled} onPick={onEffort} look="row" />}
+                  {session.permissionMode && <ModeChip options={options} value={session.permissionMode} disabled={disabled} onPick={onMode} look="row" />}
+                </>
+              )}
             </div>
           </Sheet>,
           document.body,
@@ -256,34 +263,61 @@ export function ModelModeChip({ options, session, disabled, onModel, onEffort, o
   );
 }
 
-/** Another provider's models (from `providers.ready`), with its own default first. */
-export function ProviderModelChip({ provider, models, value, onPick, look }: { provider: string; models: RemoteOptions['models']; value: string | null; onPick: (model: string | null) => void; look?: Look }) {
+/** Another provider's models (from `providers.ready`), with its own default first. A model the list lacks (hidden) stays, selected. */
+export function ProviderModelChip({ provider, models, value, onPick, disabled, placement, look }: { provider: string; models: readonly RemoteModel[]; value: string | null; onPick: (model: string | null) => void; disabled?: boolean; placement?: 'above' | 'below'; look?: Look }) {
+  const known = !value || models.some((m) => m.value === value);
   return (
     <ChoiceChip
       label="Model"
       face={value ? (models.find((m) => m.value === value)?.displayName ?? value) : 'Default model'}
       selected={value ?? DEFAULT}
+      disabled={disabled}
+      placement={placement}
       look={look}
       hook="model"
-      options={[{ value: DEFAULT, label: 'Default model', description: `What ${provider} picks` }, ...models.map((m) => ({ value: m.value, label: m.displayName, description: m.description }))]}
+      options={[{ value: DEFAULT, label: 'Default model', description: `What ${provider} picks` }, ...(known ? [] : [{ value: value!, label: value! }]), ...models.map((m) => ({ value: m.value, label: m.displayName, description: m.description }))]}
       onPick={(picked) => onPick(picked === DEFAULT ? null : picked)}
     />
   );
 }
 
 /** Another provider's modes, in its words (Copilot's). */
-export function ProviderModeChip({ modes, value, onPick, look }: { modes: NonNullable<RemoteProfile['provider']>['modes']; value: RemotePermissionMode; onPick: (mode: RemotePermissionMode) => void; look?: Look }) {
+export function ProviderModeChip({ modes, value, onPick, disabled, placement, look }: { modes: NonNullable<RemoteProfile['provider']>['modes']; value: PermissionMode; onPick: (mode: RemotePermissionMode) => void; disabled?: boolean; placement?: 'above' | 'below'; look?: Look }) {
   return (
-    <ChoiceChip<RemotePermissionMode>
+    <ChoiceChip<PermissionMode>
       label="Permission mode"
       face={modes.find((m) => m.value === value)?.label ?? MODE_SHORT[value]}
       icon={<span aria-hidden className={`size-2 rounded-full ${MODE_DOT[value]}`} />}
       selected={value}
+      disabled={disabled}
+      placement={placement}
       look={look}
       rowLabel="Mode"
       hook="mode"
       options={modes.map((m) => ({ value: m.value, label: m.label, description: m.description, dot: MODE_DOT[m.value] }))}
-      onPick={onPick}
+      onPick={(picked) => onPick(picked as RemotePermissionMode)}
     />
+  );
+}
+
+/** What a running provider session's chips list: the provider, its models (in your order) and modes, and the effort levels, null when the chip is left out. */
+export interface ProviderChoices {
+  name: string;
+  models: readonly RemoteModel[];
+  modes: NonNullable<RemoteProfile['provider']>['modes'];
+  levels: readonly Effort[] | null;
+}
+
+/**
+ * A running session of another provider: its model, its effort (only for a model that takes one) and its mode (only
+ * when the provider has modes the phone offers). A change the provider can't make while it runs is left out, not shown off.
+ */
+export function ProviderSessionChips({ options, provider, session, disabled, placement, look, onModel, onEffort, onMode }: { options: RemoteOptions; provider: ProviderChoices; session: Pick<RemoteSession, 'model' | 'effort' | 'permissionMode'>; disabled?: boolean; placement?: 'above' | 'below'; look?: Look; onModel: (model: string | null) => void; onEffort: (effort: Effort | null) => void; onMode: (mode: RemotePermissionMode) => void }) {
+  return (
+    <>
+      <ProviderModelChip provider={provider.name} models={provider.models} value={session.model} disabled={disabled} placement={placement} look={look} onPick={onModel} />
+      {provider.levels && <EffortChip options={options} levels={provider.levels} value={session.effort ?? null} disabled={disabled} placement={placement} look={look} onPick={onEffort} />}
+      {provider.modes.length > 0 && session.permissionMode && <ProviderModeChip modes={provider.modes} value={session.permissionMode} disabled={disabled} placement={placement} look={look} onPick={onMode} />}
+    </>
   );
 }

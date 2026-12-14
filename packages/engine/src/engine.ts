@@ -4695,7 +4695,7 @@ export function createEngine(options: EngineOptions): Engine {
         const status = await driver.status();
         if (status.problem) return { problem: status.problem, models: [] };
         const models = inMenuOrder(await driver.models().catch(() => []), profiles.defaultsOf(profileId).modelMenu);
-        return { problem: null, models: models.map(({ value, displayName, description, supportsEffort }) => ({ value, displayName, description, supportsEffort })) };
+        return { problem: null, models: models.map(({ value, displayName, description, supportsEffort, efforts }) => ({ value, displayName, description, supportsEffort, ...(efforts ? { efforts } : {}) })) };
       },
       create: async (root, prompt, choice, images, orchestrator, title) => {
         const created = await createSession({

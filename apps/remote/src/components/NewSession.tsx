@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Check, ChevronDown, ChevronLeft, KeyboardOff, ListTree, Search, SlidersHorizontal, Waypoints, X } from 'lucide-react';
-import { AUTO_MODEL, keptRunAs, pipelineMeta, remoteBaseName, REMOTE_FEATURE_BRANCHES, REMOTE_FEATURE_ORCHESTRATOR, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_WORKTREE_BASE, runAsLabel, runAsOrder, runAsSteps, switchLosses, switchNotice, type RemoteBranches, type RemoteOptions, type RemotePermissionMode, type RemotePipeline, type RemoteProject, type RemoteSession } from '@seshboard/protocol/remote-client';
+import { AUTO_MODEL, keptRunAs, pipelineMeta, remoteBaseName, REMOTE_FEATURE_BRANCHES, REMOTE_FEATURE_ORCHESTRATOR, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_WORKTREE_BASE, runAsLabel, runAsOrder, runAsSteps, switchLosses, switchNotice, type Effort, type RemoteBranches, type RemoteModel, type RemoteOptions, type RemotePermissionMode, type RemotePipeline, type RemoteProject, type RemoteSession } from '@seshboard/protocol/remote-client';
 import { checkoutBranch } from '../lib/branches.ts';
 import { lastPipeline, rememberPipeline } from '../lib/runs.ts';
 import { ChoiceChip } from './ChoiceChip.tsx';
@@ -9,6 +9,7 @@ import { projectStatus, recentProjects, suggestedProject, type TileTone } from '
 import { useFinePointer, useWide } from '../lib/media.ts';
 import { autoOn, changedFrom, defaultChoice, EFFORT_LABEL, MODE_SHORT, modelLabel, profilesOf, projectProfile, takesEffort, type Choice } from '../lib/options.ts';
 import { continueListKey } from '../lib/listEdit.ts';
+import { providerEffortLevels } from '../lib/providerChips.ts';
 import { optionsSummary, providerSummary, startState, type SummaryPart } from '../lib/newOptions.ts';
 import { lastProject, rememberProject, rememberRunOn } from '../lib/storage.ts';
 import type { ConnectionState } from '../lib/connection.ts';
@@ -85,8 +86,9 @@ export function NewSession({ computers, computer, onComputer, banner, onBack, le
   /** A provider profile's (GitHub Copilot's) own model and mode, picked for this session. */
   const [providerModel, setProviderModel] = useState<string | null>(null);
   const [providerMode, setProviderMode] = useState<RemotePermissionMode | null>(null);
+  const [providerEffort, setProviderEffort] = useState<Effort | null>(null);
   /** Whether the provider profile picked can start a session there, and its models (null while it is asked). */
-  const [providerReady, setProviderReady] = useState<{ profileId: string; problem: string | null; models: RemoteOptions['models'] } | null>(null);
+  const [providerReady, setProviderReady] = useState<{ profileId: string; problem: string | null; models: RemoteModel[] } | null>(null);
   const attachments = useAttachments({ features, newSession: true, onError: setError });
   const fine = useFinePointer();
   const wide = useWide();
@@ -116,6 +118,7 @@ export function NewSession({ computers, computer, onComputer, banner, onBack, le
     setListOpen(false);
     setProviderModel(null);
     setProviderMode(null);
+    setProviderEffort(null);
   }, [computer]);
 
 
@@ -217,6 +220,9 @@ export function NewSession({ computers, computer, onComputer, banner, onBack, le
   /** Why the provider can't start a session now (its own words), or that it is being asked. */
   const providerBlocked = provider ? (providerReady?.profileId === providerProfileId ? providerReady!.problem : `Checking ${provider.name}…`) : null;
   const providerModels = providerReady && providerReady.profileId === providerProfileId ? providerReady.models : [];
+  // The effort only for a model that takes one, at the levels it has (the provider's own, as on the computer).
+  const providerLevels = provider && options ? providerEffortLevels(provider, providerModels, providerModel, options.efforts) : null;
+  const providerEffortNow = providerEffort && providerLevels?.includes(providerEffort) ? providerEffort : null;
   // Picking a provider profile asks the computer whether it can run a session now (it starts the provider there).
   useEffect(() => {
     setProviderReady(null);
@@ -268,7 +274,7 @@ export function NewSession({ computers, computer, onComputer, banner, onBack, le
       const { sessionId } = await client!.call(
         'session.create',
         provider
-          ? { projectId: projectId!, prompt: prompt.trim(), ...extra, profileId: choice.profileId, model: providerModel, permissionMode: providerModeNow!, worktree: providerWorktree, ...(!providerWorktree && provider.supports.includes('branch') ? withBranch : {}) }
+          ? { projectId: projectId!, prompt: prompt.trim(), ...extra, profileId: choice.profileId, model: providerModel, effort: providerEffortNow, permissionMode: providerModeNow!, worktree: providerWorktree, ...(!providerWorktree && provider.supports.includes('branch') ? withBranch : {}) }
           : { projectId: projectId!, prompt: prompt.trim(), ...extra, ...changedFrom(choice, defaults, baseProfile), ...withBranch },
       );
       rememberProject(computer, projectId!);
@@ -314,6 +320,7 @@ export function NewSession({ computers, computer, onComputer, banner, onBack, le
       ? providerSummary({
           provider: provider.name,
           model: providerModel ? (providerModels.find((m) => m.value === providerModel)?.displayName ?? providerModel) : 'Default model',
+          effort: providerEffortNow ? EFFORT_LABEL[providerEffortNow] : null,
           mode: provider.modes.find((m) => m.value === providerModeNow)?.label ?? MODE_SHORT[providerModeNow!],
           orchestrator: asOrchestrator,
         })
@@ -341,6 +348,7 @@ export function NewSession({ computers, computer, onComputer, banner, onBack, le
     setOrchestrate(false);
     setProviderModel(null);
     setProviderMode(null);
+    setProviderEffort(null);
   };
   /**
    * Another profile for this session. One of another provider (GitHub Copilot) says what it turned off that was on (a
@@ -380,7 +388,18 @@ export function NewSession({ computers, computer, onComputer, banner, onBack, le
       <>
         {takesOrchestrator && <RunAsChip pipelines={[]} orchestrator value={asOrchestrator ? ORCHESTRATOR : null} onPick={pickRunAs} look={look} />}
         <ProfileChip options={options} projectId={picked.id} value={choice.profileId} onPick={pickProfile} look={look} />
-        <ProviderModelChip provider={provider.name} models={providerModels} value={providerModel} onPick={setProviderModel} look={look} />
+        <ProviderModelChip
+          provider={provider.name}
+          models={providerModels}
+          value={providerModel}
+          onPick={(model) => {
+            // Another model starts on its own effort.
+            setProviderModel(model);
+            setProviderEffort(null);
+          }}
+          look={look}
+        />
+        {providerLevels && options && <EffortChip options={options} levels={providerLevels} value={providerEffortNow} onPick={setProviderEffort} look={look} />}
         <ProviderModeChip modes={provider.modes} value={providerModeNow!} onPick={setProviderMode} look={look} />
         {/* Where, when that computer makes the provider's worktrees and checks out its branches too. */}
         {provider.supports.includes('worktree') && <WorkspaceChip value={choice.worktree} onPick={(worktree) => change({ worktree })} look={look} />}
