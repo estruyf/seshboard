@@ -222,10 +222,15 @@ describe('copilotMessages', () => {
 
 describe('cheapestModel', () => {
   const prices = (inputPrice: number, outputPrice: number) => ({ tokenPrices: { inputPrice, outputPrice } });
-  it('takes the lowest multiplier, else the lowest token price, and skips auto, disabled and unpriced models', () => {
-    expect(cheapestModel([{ id: 'auto', name: 'Auto', billing: {} }, { id: 'big', name: 'Big', billing: prices(200, 1000) }, { id: 'small', name: 'Small', billing: prices(10, 50) }, { id: 'small2', name: 'Small 2', billing: prices(10, 50) }, { id: 'off', name: 'Off', billing: prices(1, 1), policy: { state: 'disabled' } }, { id: 'none', name: 'None' }])).toBe('small');
+  it('takes the lowest multiplier, else the lowest token price, and skips auto and disabled models', () => {
+    expect(cheapestModel([{ id: 'auto', name: 'Auto', billing: {} }, { id: 'big', name: 'Big', billing: prices(200, 1000) }, { id: 'small', name: 'Small', billing: prices(10, 50) }, { id: 'small2', name: 'Small 2', billing: prices(10, 50) }, { id: 'off', name: 'Off', billing: prices(1, 1), policy: { state: 'disabled' } }])).toBe('small');
     expect(cheapestModel([{ id: 'one', name: 'One', billing: { multiplier: 1 } }, { id: 'free', name: 'Free', billing: { multiplier: 0 } }, { id: 'priced', name: 'Priced', billing: prices(1, 1) }])).toBe('free');
     expect(cheapestModel([{ id: 'none', name: 'None' }])).toBeNull();
+    // One unit at a time: a list with a model without prices compares multipliers, and never a multiplier against a price.
+    expect(cheapestModel([{ id: 'tiny', name: 'Tiny', billing: prices(1, 1) }, { id: 'one', name: 'One', billing: { multiplier: 1 } }, { id: 'free', name: 'Free', billing: { multiplier: 0 } }])).toBe('free');
+    expect(cheapestModel([{ id: 'tiny', name: 'Tiny', billing: prices(1, 1) }, { id: 'unknown', name: 'Unknown' }])).toBeNull();
+    // Only an enabled model (or one with no policy) counts.
+    expect(cheapestModel([{ id: 'unconfigured', name: 'U', billing: prices(1, 1), policy: { state: 'unconfigured' } }, { id: 'ok', name: 'Ok', billing: prices(5, 5), policy: { state: 'enabled' } }, { id: 'plain', name: 'Plain', billing: prices(9, 9) }])).toBe('ok');
   });
 });
 

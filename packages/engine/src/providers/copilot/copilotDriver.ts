@@ -131,21 +131,23 @@ export interface CopilotModelInfo {
 }
 
 /**
- * The cheapest model the account has: the lowest premium-request multiplier (0 is free) where the runtime gives one, else
- * the lowest input plus output price. Disabled models, `auto` and models that say nothing of their cost are left out;
- * of equals the first listed wins. Null when none says.
+ * The cheapest model the account has, compared in one unit: the lowest input plus output token price when every
+ * candidate has prices, else the lowest premium-request multiplier (0 is free) among those that have one. Only models
+ * whose policy is enabled (or says nothing) count, and `auto`, which has no price. Of equals the first listed wins.
+ * Null when none says.
  */
 export function cheapestModel(models: readonly CopilotModelInfo[]): string | null {
-  const cost = (m: CopilotModelInfo): number | null => {
+  const candidates = models.filter((m) => m.id !== 'auto' && (m.policy?.state === undefined || m.policy.state === 'enabled'));
+  const price = (m: CopilotModelInfo): number | null => {
     const prices = m.billing?.tokenPrices;
-    if (typeof m.billing?.multiplier === 'number') return m.billing.multiplier;
     return prices && typeof prices.inputPrice === 'number' && typeof prices.outputPrice === 'number' ? prices.inputPrice + prices.outputPrice : null;
   };
+  const multiplier = (m: CopilotModelInfo): number | null => (typeof m.billing?.multiplier === 'number' ? m.billing.multiplier : null);
+  const unit = candidates.length > 0 && candidates.every((m) => price(m) !== null) ? price : multiplier;
   let best: { id: string; cost: number } | null = null;
-  for (const m of models) {
-    const c = cost(m);
-    if (m.policy?.state === 'disabled' || m.id === 'auto' || c === null) continue;
-    if (!best || c < best.cost) best = { id: m.id, cost: c };
+  for (const m of candidates) {
+    const cost = unit(m);
+    if (cost !== null && (!best || cost < best.cost)) best = { id: m.id, cost };
   }
   return best?.id ?? null;
 }

@@ -35,7 +35,12 @@ describe('claudeCannotRun', () => {
     expect(claudeCannotRun({ ...none, noBinary: false, code: 'authentication_failed' })).toBe(true);
     expect(claudeCannotRun({ ...none, noBinary: false, text: 'OAuth token has expired · Please run /login' })).toBe(true);
     expect(claudeCannotRun({ ...none, noBinary: false, thrown: 'Failed to spawn Claude Code: spawn /x/claude ENOENT' })).toBe(true);
+    expect(claudeCannotRun({ ...none, noBinary: false, thrown: 'spawn /x/claude EACCES' })).toBe(true);
     expect(claudeCannotRun({ ...none, noBinary: true, thrown: 'anything went wrong' })).toBe(true);
+    // Words of an unrelated error are not a missing binary.
+    expect(claudeCannotRun({ ...none, noBinary: false, thrown: 'EACCES: permission denied, open /work/notes.txt' })).toBe(false);
+    expect(claudeCannotRun({ ...none, noBinary: false, thrown: 'The plugin "lint" is not installed' })).toBe(false);
+    expect(claudeCannotRun({ ...none, noBinary: false, thrown: 'ENOENT: no such file or directory, scandir /x' })).toBe(false);
     // A rate limit, an overload, a crash with a binary that exists, and a call that went fine.
     expect(claudeCannotRun({ ...none, noBinary: false, code: 'rate_limit', text: 'You hit your limit' })).toBe(false);
     expect(claudeCannotRun({ ...none, noBinary: false, thrown: 'Claude Code process exited with code 1' })).toBe(false);
@@ -86,6 +91,19 @@ describe('Summarizer with a fallback', () => {
     expect(await broken.ask.ask('p', 's1', 'i', 's')).toBeNull();
   });
 
+  it('skips the doomed start for a minute after a real failure, but not for a session that has no fallback', async () => {
+    let starts = 0;
+    const counting: SdkRuntime = { query: (args: never) => (starts++, (fakeSdk(signedOut) as SdkRuntime).query(args)) } as unknown as SdkRuntime;
+    const { ask } = summarizer(counting, { fallback: async (id) => (id === 'copilot-session' ? 'card' : null) });
+    expect(await ask.ask('p', 'copilot-session', 'i', 's')).toBe('card');
+    expect(starts).toBe(1);
+    expect(await ask.ask('p', 'copilot-session', 'i', 's')).toBe('card');
+    expect(starts).toBe(1);
+    // Claude Code's own session has no fallback: it still tries.
+    expect(await ask.ask('p', 'claude-session', 'i', 's')).toBeNull();
+    expect(starts).toBe(2);
+  });
+
   it('does nothing without a fallback', async () => {
     expect(await summarizer(fakeSdk(signedOut)).ask.ask('p', 's1', 'i', 's')).toBeNull();
   });
@@ -95,15 +113,17 @@ describe('providerFallback', () => {
   const deps = (over: Partial<Parameters<typeof providerFallback>[0]> = {}) => {
     const asked: Array<{ profileId: string; model: string | null; timeoutMs: number }> = [];
     const recorded: unknown[] = [];
+    const logged: string[] = [];
     const fallback = providerFallback({
       providerProfileOf: (id) => (id === 'copilot-session' ? 'work-copilot' : undefined),
       canAnswerOnce: () => true,
       cheapModel: async () => 'gpt-6-luna',
       answerOnce: async (p) => (asked.push({ profileId: p.profileId, model: p.model, timeoutMs: p.timeoutMs }), { answer: 'the card', usage: [{ model: 'gpt-6-luna', tokens: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0 } }] }),
       record: (profileId, sessionId, usage) => void recorded.push([profileId, sessionId, usage.length]),
+      log: (level, message) => void logged.push(`${level}: ${message}`),
       ...over,
     });
-    return { fallback, asked, recorded };
+    return { fallback, asked, recorded, logged };
   };
 
   it('asks the session’s provider profile with its cheapest model, and keeps the tokens on it', async () => {
@@ -120,5 +140,53 @@ describe('providerFallback', () => {
     const codex = deps({ canAnswerOnce: () => false });
     expect(await codex.fallback('copilot-session', 'in', 'sys', 5_000)).toBeNull();
     expect(codex.asked).toEqual([]);
+  });
+  it('uses the default model when the model list hangs or fails, and does not remember that', async () => {
+    let calls = 0;
+    const hang = deps({ modelMs: 20, cheapModel: () => (calls++, new Promise<string | null>(() => {})) });
+    expect(await hang.fallback('copilot-session', 'in', 'sys', 5_000)).toBe('the card');
+    expect(hang.asked[0]!.model).toBeNull();
+    // The wait is part of the helper's time.
+    expect(hang.asked[0]!.timeoutMs).toBeLessThan(5_000);
+    await hang.fallback('copilot-session', 'in', 'sys', 5_000);
+    expect(calls).toBe(2);
+    const reject = deps({ cheapModel: async () => { throw new Error('runtime gone'); } });
+    expect(await reject.fallback('copilot-session', 'in', 'sys', 5_000)).toBe('the card');
+    expect(reject.asked[0]!.model).toBeNull();
+  });
+
+  it('remembers a profile’s cheapest model for a few minutes', async () => {
+    let calls = 0;
+    let at = 0;
+    const { fallback } = deps({ now: () => at, cheapModel: async () => (calls++, 'gpt-6-luna') });
+    await fallback('copilot-session', 'in', 'sys', 5_000);
+    await fallback('copilot-session', 'in', 'sys', 5_000);
+    expect(calls).toBe(1);
+    at = 6 * 60_000;
+    await fallback('copilot-session', 'in', 'sys', 5_000);
+    expect(calls).toBe(2);
+  });
+
+  it('runs two at once and skips the rest', async () => {
+    const release: Array<() => void> = [];
+    const { fallback, asked } = deps({ answerOnce: (p) => new Promise((resolve) => release.push(() => resolve({ answer: 'late', usage: [] }))) });
+    const first = fallback('copilot-session', 'a', 's', 5_000);
+    const second = fallback('copilot-session', 'b', 's', 5_000);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(await fallback('copilot-session', 'c', 's', 5_000)).toBeNull();
+    release.forEach((r) => r());
+    expect(await Promise.all([first, second])).toEqual(['late', 'late']);
+    expect(asked).toEqual([]);
+    // Room again.
+    const again = fallback('copilot-session', 'd', 's', 5_000);
+    await new Promise((r) => setTimeout(r, 10));
+    release.at(-1)!();
+    expect(await again).toBe('late');
+  });
+
+  it('says why a fallback gave no answer', async () => {
+    const { fallback, logged } = deps({ answerOnce: async () => ({ answer: null, error: 'Copilot took too long to answer', usage: [] }) });
+    expect(await fallback('copilot-session', 'in', 'sys', 5_000)).toBeNull();
+    expect(logged.some((l) => l.includes('Copilot took too long to answer'))).toBe(true);
   });
 });

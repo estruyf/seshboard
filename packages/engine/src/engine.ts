@@ -2735,11 +2735,11 @@ export function createEngine(options: EngineOptions): Engine {
     answerOnce: (params) => providerHosts.answerOnce(params),
     // On the provider profile's scope (its folder), as Fit with AI's tokens are.
     record: (profileId, sessionId, usage) => {
-      const home = profiles.providerProfiles().find((p) => p.id === profileId)?.home;
-      if (!home) return;
+      const home = profiles.providerProfiles().find((p) => p.id === profileId)?.home ?? profiles.runtime(profileId).configDir;
       for (const { model, tokens } of usage) catchUpUsage.record({ id: `catchup-${randomUUID()}:${model}`, scope: scopeOf(home), at: Date.now(), model, sessionId, tokens });
       broadcast('usage.tokens', { profileIds: [profileId], scan: null });
     },
+    log,
   });
   const summarizer = new Summarizer({
     fallback: catchUpFallback,

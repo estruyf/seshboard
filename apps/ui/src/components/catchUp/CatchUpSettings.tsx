@@ -13,7 +13,7 @@ export function CatchUpSettings() {
     <div className="grid gap-4" data-catchup-settings>
       <Toggle
         label="Write catch-up summaries with Haiku"
-        detail="A short briefing above the conversation when a session finishes, and a plain answer to Why? on a permission. Haiku reads your prompt, Claude’s last reply and the list of tool calls, never your files, diffs or memory."
+        detail="A short briefing above the conversation when a session finishes, and a plain answer to Why? on a permission. Haiku reads your prompt, Claude’s last reply and the list of tool calls, never your files, diffs or memory. If Claude Code can’t run, a GitHub Copilot session’s own agent writes it instead."
         checked={summaries}
         attr="data-catchup-summaries"
         onChange={(catchUpSummaries) => update({ catchUpSummaries })}

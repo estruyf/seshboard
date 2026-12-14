@@ -208,7 +208,7 @@ Copilot's driver (`copilot/copilotDriver.ts`):
 - **Antigravity** (left out): `agy acp` has no way to turn tools off, and its reading tools run without a permission request, so refusing requests can't stop it reading files.
 - **Mistral Vibe** (left out for now): `session/start` takes `agentConfig.enabledTools`, but Seshboard doesn't use it for this yet, and a tool set to always run in the user's Vibe config skips the callback the driver would refuse.
 
-**Catch-up on another agent:** catch-up summaries, a request's "why" and commit messages keep using Claude Haiku, and only when Claude Code can't run (`claudeCannotRun`: no `claude` to start or no working login) a provider session's own profile writes them through `answerOnce`, on the driver's `cheapModel` (Copilot: the lowest premium-request multiplier, else the lowest input plus output token price, so Haiku 5.5 on the account checked on 2026-12-14), with its tokens kept as `catchup-` rows on the profile's scope.
+**Catch-up on another agent:** catch-up summaries, a request's "why" and commit messages keep using Claude Haiku, and only when Claude Code can't run (`claudeCannotRun`: no `claude` to start or no working login) a provider session's own profile writes them through `answerOnce`, on the driver's `cheapModel` (Copilot: the lowest premium-request multiplier, else the lowest input plus output token price), with its tokens kept as `catchup-` rows on the profile's scope.
 
 `triggers.fitProfiles` lists every profile: a provider's without `answerOnce` comes with `unavailable` (the reason), shown as a disabled option in the Fit with AI pickers, and `triggers.fit` refuses it. A provider profile with no model picked runs on the provider's own default.
 

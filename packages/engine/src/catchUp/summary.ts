@@ -191,8 +191,11 @@ export interface SummarizerOptions {
   fallback?: (sessionId: string, input: string, system: string, timeoutMs: number) => Promise<string | null>;
 }
 
+/** How long a real "Claude Code can't run" failure is remembered. */
+const CANNOT_RUN_MS = 60_000;
+
 /** What the SDK throws when it can't start `claude` (a missing or unrunnable binary). */
-const CANNOT_START = /\bENOENT\b|\bEACCES\b|executable (was )?not found|native binary not found|failed to spawn|not installed/i;
+const CANNOT_START = /\bspawn\b[^\n]*\b(ENOENT|EACCES)\b|executable (was )?not found|native binary not found|failed to spawn|claude code (is )?not installed/i;
 
 /**
  * Whether a failed call means Claude Code can't run: no `claude` to start, or no working login (signed out, expired,
@@ -213,9 +216,18 @@ const sum = (t: TokenCounts) => t.input + t.output + t.cacheRead + t.cacheWrite;
 export class Summarizer {
   constructor(private readonly options: SummarizerOptions) {}
 
+  /** Profiles whose last call really failed for want of Claude Code, and until when: the next calls skip the doomed start. */
+  private readonly cannotRunUntil = new Map<string, number>();
+
   /** `system`: what Haiku is told, the summary's prompt or the "why"'s. */
   async ask(profileId: string, sessionId: string, input: string, system: string = SUMMARY_SYSTEM_PROMPT): Promise<string | null> {
     if (this.options.stub) return this.options.stub(input, system);
+    // Claude Code just failed to run for this profile: a session of another agent goes straight to its own, as the call would.
+    // Only a failure that was seen counts, and one that has no fallback (Claude Code's own session) still tries.
+    if (this.options.fallback && (this.cannotRunUntil.get(profileId) ?? 0) > Date.now()) {
+      const text = await this.fallBack(sessionId, input, system);
+      if (text !== null) return text;
+    }
     const helperId = randomUUID();
     this.options.ephemeral.add(helperId);
     let query: ReturnType<SdkRuntime['query']> | undefined;
@@ -269,7 +281,7 @@ export class Summarizer {
         if (event.type === 'assistant' && event.error) failure.code = event.error;
         if (event.type === 'result') {
           if (event.subtype === 'success' && !event.is_error) text = event.result;
-          else failure.text = ('errors' in event && event.errors[0]) || (event.subtype === 'success' ? event.result : null) || null;
+          else failure.text = ('errors' in event && event.errors?.[0]) || (event.subtype === 'success' ? event.result : null) || null;
           for (const [id, usage] of Object.entries(event.modelUsage ?? {})) {
             model = id;
             tokens.input += usage.inputTokens;
@@ -293,7 +305,10 @@ export class Summarizer {
     }
     if (sum(tokens) > 0) this.options.record(profileId, { id: randomUUID(), at: Date.now(), model, sessionId, tokens });
     if (timedOut) this.options.log('debug', `${this.options.what ?? 'Catch-up summary'} for ${sessionId}: Haiku didn't answer in time`);
-    if (text === null && !timedOut && this.options.fallback && claudeCannotRun(failure)) return this.fallBack(sessionId, input, system);
+    if (text === null && !timedOut && claudeCannotRun(failure)) {
+      this.cannotRunUntil.set(profileId, Date.now() + CANNOT_RUN_MS);
+      if (this.options.fallback) return this.fallBack(sessionId, input, system);
+    }
     return text;
   }
 
