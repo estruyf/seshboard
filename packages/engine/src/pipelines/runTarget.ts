@@ -16,11 +16,12 @@ export function triggerRunTarget(
 
 /**
  * The profile a Claude Code step (or anything else a run asks Claude Code for: its commit message, its actions' environment)
- * uses: always a Claude Code profile, never a provider's. The run's own when it is Claude Code's, else the project's
- * when that is, else the built-in one.
+ * uses: always a Claude Code profile, never a provider's. The run's own when it is Claude Code's, else the session it
+ * started from when that is (a run put on a provider keeps the provider's profile, so the parent's login is still its
+ * own), else the project's when that is, else the built-in one.
  */
-export function claudeProfileFor(runProfileId: string | null, projectProfileId: string, isClaudeProfile: (id: string) => boolean, builtIn: string): string {
-  for (const id of [runProfileId, projectProfileId]) if (id && isClaudeProfile(id)) return id;
+export function claudeProfileFor(runProfileId: string | null, projectProfileId: string, isClaudeProfile: (id: string) => boolean, builtIn: string, parentProfileId: string | null = null): string {
+  for (const id of [runProfileId, parentProfileId, projectProfileId]) if (id && isClaudeProfile(id)) return id;
   return builtIn;
 }
 
@@ -61,4 +62,15 @@ export function runTools(profiles: ReadonlyArray<{ id: string; name: string; pro
 /** The tool a card's answer picked, among those it offered: anything else (or nothing) is Claude Code, the default of an inferred start. */
 export function pickedRunTool(tools: readonly RunTool[], value: string | undefined): RunTool {
   return tools.find((t) => t.value === value) ?? CLAUDE_RUN_TOOL;
+}
+
+/** The providers that raise an approval card for a plan (`ExitPlanMode`): Copilot's and Codex's. The others only have a mode named plan, or none. */
+const PLAN_CARD_PROVIDERS: ReadonlyArray<OptionalProvider> = ['copilot', 'codex'];
+
+/**
+ * A plan step on a provider that has no plan card (Vibe has no plan mode and would ask for every read; Antigravity's
+ * never ends in a card): it runs as a read-only step, which answers the reads itself, and its last reply is the plan.
+ */
+export function planAsReadOnly(step: { kind: string; provider?: OptionalProvider | null; permissionMode?: string | null }): boolean {
+  return step.kind === 'claude' && step.permissionMode === 'plan' && !!step.provider && !PLAN_CARD_PROVIDERS.includes(step.provider);
 }

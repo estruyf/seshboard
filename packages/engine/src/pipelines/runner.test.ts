@@ -252,6 +252,26 @@ describe('PipelineRunner', () => {
     expect(bare.last()).toMatchObject({ settings: { provider: 'copilot', model: null, effort: null } });
   });
 
+  it("runs a plan step read-only on a provider with no plan card, and keeps its last reply as the plan", async () => {
+    const [plan, execute] = builtInPipelines()[0]!.steps;
+    const run = async (provider: 'vibe' | 'codex') => {
+      const steps = [{ ...plan!, provider }, { ...execute!, provider, start: 'fresh' as const }];
+      const w = world({ pipelines: [{ ...builtInPipelines()[0]!, id: 'mixed', name: 'Mixed', builtIn: false, steps }] });
+      const started = await w.runner.start({ pipelineId: 'mixed', task: 'Add dark mode', projectRoot: ROOT, provider });
+      return { w, started, first: w.last() };
+    };
+    const vibe = await run('vibe');
+    expect(vibe.first).toMatchObject({ settings: { provider: 'vibe', readOnly: true } });
+    expect(vibe.w.runner.isReadOnly(vibe.first.id)).toBe(true);
+    await vibe.w.end(vibe.first.id, 'clean', '1. Add the toggle\n2. Save it');
+    expect(vibe.w.state(vibe.started.run.id).steps.find((s) => s.step === 'Plan')).toMatchObject({ status: 'done', plan: '1. Add the toggle\n2. Save it' });
+    expect(vibe.w.runner.isReadOnly(vibe.w.last().id)).toBe(false);
+    // Codex raises a plan card of its own: its plan step stays a plan step.
+    const codex = await run('codex');
+    expect(codex.first).toMatchObject({ settings: { provider: 'codex', permissionMode: 'plan', readOnly: false } });
+    expect(codex.w.runner.isReadOnly(codex.first.id)).toBe(false);
+  });
+
   it("keeps the profile a run was put on under a session of another tool, else the session's", async () => {
     const w = world();
     const { run } = await w.runner.start({ pipelineId: planExecute, parentSessionId: 'parent', profileId: 'cop2', provider: 'copilot' });

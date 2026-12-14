@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { claudeProfileFor, limitProfileFor, pickedRunTool, runTools, triggerRunTarget } from './runTarget.ts';
+import { claudeProfileFor, limitProfileFor, pickedRunTool, planAsReadOnly, runTools, triggerRunTarget } from './runTarget.ts';
 
 const profiles = {
   forProject: (root: string) => (root === '/copilot-project' ? 'work-copilot' : 'default'),
@@ -27,6 +27,10 @@ describe('claudeProfileFor', () => {
     expect(claudeProfileFor('work-copilot', 'work', isClaude, 'default')).toBe('work');
     expect(claudeProfileFor('work-copilot', 'work-copilot', isClaude, 'default')).toBe('default');
     expect(claudeProfileFor(null, 'work-copilot', isClaude, 'default')).toBe('default');
+    // A run put on a provider under a Claude Code session: that session's login comes before the project's.
+    expect(claudeProfileFor('work-copilot', 'default', isClaude, 'default', 'work')).toBe('work');
+    expect(claudeProfileFor('work-copilot', 'work', isClaude, 'default', 'work-copilot')).toBe('work');
+    expect(claudeProfileFor('default', 'work', isClaude, 'default', 'work')).toBe('default');
   });
 });
 
@@ -80,5 +84,16 @@ describe('pickedRunTool', () => {
     expect(pickedRunTool(tools, undefined).provider).toBeNull();
     expect(pickedRunTool(tools, 'claude').provider).toBeNull();
     expect(pickedRunTool(tools, 'codex-profile').provider).toBeNull();
+  });
+});
+
+describe('planAsReadOnly', () => {
+  it('is a plan step on a provider with no plan card, never Claude Code, Copilot or Codex', () => {
+    expect(planAsReadOnly({ kind: 'claude', permissionMode: 'plan', provider: 'vibe' })).toBe(true);
+    expect(planAsReadOnly({ kind: 'claude', permissionMode: 'plan', provider: 'antigravity' })).toBe(true);
+    expect(planAsReadOnly({ kind: 'claude', permissionMode: 'plan', provider: 'codex' })).toBe(false);
+    expect(planAsReadOnly({ kind: 'claude', permissionMode: 'plan', provider: 'copilot' })).toBe(false);
+    expect(planAsReadOnly({ kind: 'claude', permissionMode: 'plan' })).toBe(false);
+    expect(planAsReadOnly({ kind: 'claude', permissionMode: 'acceptEdits', provider: 'vibe' })).toBe(false);
   });
 });

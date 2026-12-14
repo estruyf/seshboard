@@ -31,6 +31,7 @@ import {
   type StepActionResult,
 } from '@seshboard/protocol';
 import { PLAN_APPROVED_MESSAGE } from '../host/sideQuestions.ts';
+import { planAsReadOnly } from './runTarget.ts';
 import type { RunStore } from './runStore.ts';
 import type { PushOutcome } from './push.ts';
 
@@ -452,7 +453,7 @@ export class PipelineRunner {
     const row = this.deps.runs.stepOf(sessionId);
     if (!row) return false;
     const step = this.deps.runs.get(row.runId)?.pipeline.steps[row.index];
-    return step?.kind === 'claude' && step.readOnly;
+    return step?.kind === 'claude' && (step.readOnly || planAsReadOnly(step));
   }
 
   /** The run started from a session (the newest one), for the parent's view and its brief. */
@@ -508,6 +509,8 @@ export class PipelineRunner {
     // A turn you took in the step after its verdict (asking what it needs) has no verdict of its own: the last one stands.
     const before = verdictStep && turn.outcome === 'clean' ? (this.deps.runs.steps(run.id).find((s) => s.index === run.step && s.round === run.round)?.verdict ?? null) : null;
     const verdict = read ?? before;
+    // No plan card on this provider: the step's last reply is its plan, as an approved plan is for Claude Code.
+    const plan = step && planAsReadOnly(step) && turn.outcome === 'clean' && run.sentBackTo === null ? ((await this.deps.lastReply(sessionId).catch(() => null))?.slice(0, 20_000) ?? null) : null;
     const next = nextStep({ ...run, autoPush: run.pipeline.autoPush }, steps, { outcome: turn.outcome, waitsForYou: waitsForYou(turn.catchUp), verdict });
     if (run.sentBackTo !== null) {
       // The step the changes went to: its row stays as it is, only its reason says how the round went.
@@ -519,6 +522,7 @@ export class PipelineRunner {
         status: stopped ? (turn.outcome === 'error' ? 'failed' : turn.outcome === 'stopped' ? 'stopped' : 'waiting') : 'done',
         outcome: turn.outcome,
         ...(verdictStep ? { verdict } : {}),
+        ...(plan ? { plan } : {}),
         ...(stopped ? { reason: next.reason } : {}),
         endedAt: this.now(),
       });
@@ -664,7 +668,7 @@ export class PipelineRunner {
         steps: sessions,
         actions,
       });
-      const settings: StepSettings = { model: step.model, effort: step.effort, permissionMode: step.permissionMode ?? 'default', readOnly: step.readOnly, ...(step.provider ? { provider: step.provider } : {}) };
+      const settings: StepSettings = { model: step.model, effort: step.effort, permissionMode: step.permissionMode ?? 'default', readOnly: step.readOnly || planAsReadOnly(step), ...(step.provider ? { provider: step.provider } : {}) };
       // A triggered run's event text goes to the first step that starts a session; later steps fork it or link it.
       const context = Object.keys(sessions).length === 0 ? this.deps.runs.context(run.id) : null;
       const prompt = context ? `${filled.text}\n\n${context}` : filled.text;

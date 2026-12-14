@@ -3811,7 +3811,7 @@ export function createEngine(options: EngineOptions): Engine {
     }
   };
   /** The Claude Code profile a run's Claude Code work uses: never a provider's profile, whatever its parent session runs. */
-  const claudeProfileOf = (run: { cwd: string; profileId: string | null }): string => claudeProfileFor(run.profileId, folderProfile(run.cwd), isClaudeProfile, BUILTIN_PROFILE_ID);
+  const claudeProfileOf = (run: { cwd: string; profileId: string | null; parentSessionId?: string | null }): string => claudeProfileFor(run.profileId, folderProfile(run.cwd), isClaudeProfile, BUILTIN_PROFILE_ID, run.parentSessionId ? sessionProfile(run.parentSessionId) : null);
   /** What holds a run's next step: the focus limit (it never asks), or its profile's usage limit. */
   const runHold = (run: PipelineRun): StepHold | null => {
     if (queueFocus.limit !== null && focusCount() >= queueFocus.limit) return { kind: 'focus' };
