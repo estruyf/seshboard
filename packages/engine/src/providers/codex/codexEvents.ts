@@ -566,8 +566,8 @@ function convertItem(turn: Turn, item: Loose, id: string, context: CodexContext,
       const actions = arr(item.commandActions).map(obj);
       const cwd = str(item.cwd);
       // A card says what ran, so it is made only when Codex sees one read, search or listing and the command is exactly
-      // that (no other pipe, no writes); a failed command stays Bash, which shows its error.
-      const words = actions.length === 1 && !(result?.isError) ? shellWords(command) : null;
+      // that (no other pipe, no writes). The card does not depend on the result, so it keeps its name when the command fails.
+      const words = actions.length === 1 ? shellWords(command) : null;
       const kind = words ? actions[0]!.type : null;
       const absolute = (path: string) => (!isAbsolutePath(path) && cwd ? joinPath(cwd, path) : path);
       const reading = kind === 'read' ? readCommand(words!) : null;
@@ -578,7 +578,7 @@ function convertItem(turn: Turn, item: Loose, id: string, context: CodexContext,
         tool({ name: 'Read', input: { file_path: absolute(reading.file), ...reading.range } }, result);
       } else if (searching) {
         const { pattern, path, glob, ignoreCase, filesOnly } = searching;
-        tool({ name: 'Grep', input: { pattern, ...(path ? { path } : {}), ...(glob ? { glob } : {}), ...(ignoreCase ? { '-i': true } : {}), ...(filesOnly ? { output_mode: 'files_with_matches' } : {}) } }, result);
+        tool({ name: 'Grep', input: { pattern, ...(path ? { path: absolute(path) } : {}), ...(glob ? { glob } : {}), ...(ignoreCase ? { '-i': true } : {}), ...(filesOnly ? { output_mode: 'files_with_matches' } : {}) } }, result);
       } else if (listing && (listing.path || cwd)) {
         tool({ name: 'LS', input: { path: listing.path && listing.path !== '.' ? absolute(listing.path) : cwd ?? absolute(listing.path!) } }, result);
       } else {

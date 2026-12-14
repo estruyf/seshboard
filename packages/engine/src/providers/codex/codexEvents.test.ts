@@ -205,10 +205,10 @@ describe('codexMessages', () => {
           ["/bin/zsh -lc 'ls a b'", [{ type: 'listFiles', command: 'ls', path: null }]],
         ]),
       ).toEqual([
-        ['Grep', { pattern: String.raw`foo\(|bar`, path: 'apps/libraries' }],
+        ['Grep', { pattern: String.raw`foo\(|bar`, path: '/r/apps/libraries' }],
         ['Bash', { command: 'rg -i -g *.ts foo' }],
-        ['Grep', { pattern: 'foo', path: 'src', glob: '*.ts', output_mode: 'files_with_matches' }],
-        ['Grep', { pattern: 'foo', path: 'src' }],
+        ['Grep', { pattern: 'foo', path: '/r/src', glob: '*.ts', output_mode: 'files_with_matches' }],
+        ['Grep', { pattern: 'foo', path: '/r/src' }],
         ['LS', { path: '/r' }],
         ['LS', { path: '/r/apps' }],
         ['Bash', { command: 'rg foo | head -5' }],
@@ -220,19 +220,33 @@ describe('codexMessages', () => {
       ]);
     });
 
-    it('keeps Bash for several actions, unknown ones, and a command that failed', () => {
+    it('keeps Bash for several actions and unknown ones', () => {
       expect(
         cards([
           ["/bin/zsh -lc 'cat f.ts'", [...read('x'), ...read('y')]],
           ["/bin/zsh -lc 'cat f.ts'", [{ type: 'unknown', command: 'cat f.ts' }]],
           ["/bin/zsh -lc 'cat f.ts'", [], undefined],
-          ["/bin/zsh -lc 'cat f.ts'", read('x'), { exitCode: 1 }],
-          ["/bin/zsh -lc 'rg foo'", search('x'), { exitCode: 1 }],
-          ["/bin/zsh -lc 'cat f.ts'", read('x'), { status: 'declined', exitCode: 0 }],
           // A search of a type Codex did not parse as one.
           ["/bin/zsh -lc 'rg foo'", read('x')],
         ]),
-      ).toEqual([['Bash', { command: 'cat f.ts' }], ['Bash', { command: 'cat f.ts' }], ['Bash', { command: 'cat f.ts' }], ['Bash', { command: 'cat f.ts' }], ['Bash', { command: 'rg foo' }], ['Bash', { command: 'cat f.ts' }], ['Bash', { command: 'rg foo' }]]);
+      ).toEqual([['Bash', { command: 'cat f.ts' }], ['Bash', { command: 'cat f.ts' }], ['Bash', { command: 'cat f.ts' }], ['Bash', { command: 'rg foo' }]]);
+    });
+
+    it('keeps the card of a command that failed, with the error as its result', () => {
+      const item = (id: string, command: string, commandActions: Action[], over: Record<string, unknown>) => ({ type: 'commandExecution', id, command, cwd: '/r', commandActions, aggregatedOutput: 'out', durationMs: 1, ...over });
+      const turn = {
+        id: 't',
+        status: 'completed',
+        items: [
+          item('a', "/bin/zsh -lc 'cat f.ts'", read('x'), { status: 'completed', exitCode: 1 }),
+          item('b', "/bin/zsh -lc 'rg foo'", search('x'), { status: 'completed', exitCode: 1 }),
+          item('c', "/bin/zsh -lc 'ls src'", [{ type: 'listFiles', command: 'ls src', path: 'src' }], { status: 'declined', exitCode: null }),
+          item('d', "/bin/zsh -lc 'cat f.ts'", read('x'), { status: 'inProgress', exitCode: null, aggregatedOutput: null }), // left running by a finished turn: interrupted
+        ],
+      } as unknown as Turn;
+      const blocks = codexMessages([turn]).flatMap((m) => normaliseMessage(m).blocks);
+      expect(blocks.filter((b) => b.type === 'tool_use').map((b) => b.type === 'tool_use' && b.name)).toEqual(['Read', 'Grep', 'LS', 'Read']);
+      expect(blocks.filter((b) => b.type === 'tool_result').map((b) => b.type === 'tool_result' && b.isError)).toEqual([true, true, true, true]);
     });
 
     it('unwraps a command the model wrapped in a shell again', () => {
