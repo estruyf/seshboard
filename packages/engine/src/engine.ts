@@ -2709,6 +2709,7 @@ export function createEngine(options: EngineOptions): Engine {
     const messages = await source.messages(params.from);
     const last = (messages.findLast((m) => m.type === 'assistant') ?? messages.at(-1))?.uuid;
     if (!last) throw new Error('That step has no conversation to fork yet.');
+    if (providerHosts.working(params.from)) throw new Error('The earlier step is still working.');
     // Its turn is over: let go of it first, since Vibe refuses to fork a session that is open (the next send resumes it).
     await providerHosts.close(params.from);
     const forked = await source.fork(params.from, last);

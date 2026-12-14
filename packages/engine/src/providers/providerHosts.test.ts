@@ -117,6 +117,12 @@ describe('ProviderHosts forked steps', () => {
     hosts.markStep(ID, true);
     await send(hosts, 'Review');
     expect(started).toEqual([[true, true]]);
+    expect(hosts.working(ID)).toBe(true);
+    // Closed, the mark goes: the runner's record says read-only from then on.
+    await hosts.close(ID);
+    expect(started.at(-1)).toEqual([true, true]);
+    await send(hosts, 'again');
+    expect(started.at(-1)).toEqual([false, true]);
     // A step that may write is only unattended.
     const other = setup();
     const start2 = other.driver.start.bind(other.driver);

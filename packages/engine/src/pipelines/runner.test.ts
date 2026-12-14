@@ -264,8 +264,21 @@ describe('PipelineRunner', () => {
     expect(vibe.first).toMatchObject({ settings: { provider: 'vibe', readOnly: true } });
     expect(vibe.w.runner.isReadOnly(vibe.first.id)).toBe(true);
     await vibe.w.end(vibe.first.id, 'clean', '1. Add the toggle\n2. Save it');
-    expect(vibe.w.state(vibe.started.run.id).steps.find((s) => s.step === 'Plan')).toMatchObject({ status: 'done', plan: '1. Add the toggle\n2. Save it' });
+    // There is no card to approve it, so the run waits for you to review the plan, and Continue starts Execute.
+    expect(vibe.w.state(vibe.started.run.id)).toMatchObject({ run: { status: 'waiting', waitingFor: 'you', reason: 'Plan waits for you to review the plan.' } });
+    expect(vibe.w.state(vibe.started.run.id).steps.find((s) => s.step === 'Plan')).toMatchObject({ status: 'waiting', plan: '1. Add the toggle\n2. Save it' });
+    expect(vibe.w.started).toHaveLength(1);
+    await vibe.w.runner.continue(vibe.started.run.id);
+    expect(vibe.w.started).toHaveLength(2);
     expect(vibe.w.runner.isReadOnly(vibe.w.last().id)).toBe(false);
+    // A step that approves its plan, and a run without you, go straight on.
+    for (const [name, change] of [['approvePlan', { approvePlan: true }], ['unattended', {}]] as const) {
+      const steps = [{ ...plan!, provider: 'vibe' as const, ...change }, { ...execute!, provider: 'vibe' as const, start: 'fresh' as const }];
+      const w = world({ pipelines: [{ ...builtInPipelines()[0]!, id: 'mixed', name: 'Mixed', builtIn: false, steps }] });
+      await w.runner.start({ pipelineId: 'mixed', task: 'Add dark mode', projectRoot: ROOT, provider: 'vibe', ...(name === 'unattended' ? { trigger: { title: 'T', context: null, unattended: true } } : {}) });
+      await w.end(w.last().id, 'clean', 'A plan');
+      expect(w.started, name).toHaveLength(2);
+    }
     // Codex raises a plan card of its own: its plan step stays a plan step.
     const codex = await run('codex');
     expect(codex.first).toMatchObject({ settings: { provider: 'codex', permissionMode: 'plan', readOnly: false } });

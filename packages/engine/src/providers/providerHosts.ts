@@ -548,6 +548,11 @@ export class ProviderHosts {
   /** Sessions a pipeline step forked and that read only: marked before the first resume, which comes before the runner records the step. */
   private readonly readOnlyForks = new Set<string>();
 
+  /** Whether a session of this app is in a turn right now. */
+  working(sessionId: string): boolean {
+    return this.hosts.get(sessionId)?.inTurn === true;
+  }
+
   /** A pipeline step's fork, marked before it is sent to: nobody watches it, and a read-only step reads only. */
   markStep(sessionId: string, readOnly: boolean): void {
     this.unattended.add(sessionId);
@@ -758,6 +763,8 @@ export class ProviderHosts {
     this.hosts.delete(sessionId);
     this.reloadFailed.delete(sessionId);
     this.moveWhenIdle.delete(sessionId);
+    // Once the runner records the step it says whether it is read-only (`deps.readOnly`); the mark is only for the first resume.
+    this.readOnlyForks.delete(sessionId);
     await host.session?.close().catch((error: Error) => this.deps.log('warn', `Closing ${sessionId}: ${error.message}`));
     this.update(host, { state: 'closed' });
   }
