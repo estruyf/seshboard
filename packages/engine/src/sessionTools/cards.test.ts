@@ -59,7 +59,7 @@ describe('runCard', () => {
     expect(tools([step('Plan', 'copilot')])).toBe('GitHub Copilot');
   });
 
-  it('says the tool in the description too, for a phone that shows no picker', () => {
+  it('says the tool in the description when there is no picker to say it', () => {
     expect(runCard({ name: 'P', steps: [step('Plan')], autoPush: false }, 'task', null).description).toContain('Steps run with Claude Code.');
   });
 

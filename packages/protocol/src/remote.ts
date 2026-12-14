@@ -9,7 +9,7 @@ import { AGENT_LEVELS, AGENT_MODE_CAPS } from './agentPolicy.ts';
 import { AGENT_MESSAGE_APPROVALS } from './agentMessage.ts';
 import { ChangedFile } from './git.ts';
 import { ClonePlan, CloneProgress } from './clone.ts';
-import { ApiRetry, AutoTierSchema, BackgroundTask, Effort, ImageAttachment, LiveStepSchema, ModelOption, PermissionDecision, PermissionMode, QueuedMessage, SendMode, SlashCommand, StreamDelta, WorktreeBaseSchema } from './host.ts';
+import { ApiRetry, ApprovalChoice, AutoTierSchema, BackgroundTask, Effort, ImageAttachment, LiveStepSchema, ModelOption, PermissionDecision, PermissionMode, QueuedMessage, SendMode, SlashCommand, StreamDelta, WorktreeBaseSchema } from './host.ts';
 import { Pipeline, PipelineRun, PipelineRunStep, PushPreview } from './pipelineSchema.ts';
 import { ProfileColor } from './profiles.ts';
 import { MAX_WORKER_TITLE } from './orchestrator.ts';
@@ -221,6 +221,8 @@ export const RemotePrompt = z.object({
   alwaysLabel: z.string().nullable(),
   /** What the call does, in words (a browser card's "Click “Sign in”"), when Seshboard knows better than the input. */
   detail: z.string().optional(),
+  /** The pickers of an approval card (Run pipeline's tool for the steps), with `REMOTE_FEATURE_APPROVAL_CHOICES`; answered in `updatedInput.choices`. */
+  choices: z.array(ApprovalChoice).max(4).optional(),
   createdAt: z.number(),
 });
 export type RemotePrompt = z.infer<typeof RemotePrompt>;

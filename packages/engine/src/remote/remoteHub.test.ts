@@ -33,7 +33,7 @@ import {
   type TranscriptMessage,
   writeStub,
 } from '@seshboard/protocol';
-import { defaultWork, type RemoteAppUpdate, type RemoteLimitStanding, type TranscriptUpdate } from '@seshboard/protocol';
+import { defaultWork, type ApprovalCard, type ApprovalChoice, type RemoteAppUpdate, type RemoteLimitStanding, type TranscriptUpdate } from '@seshboard/protocol';
 import { createAppStateStore } from '../db/appState.ts';
 import { commitAll, fileDiff, git, listChanges } from '../git/gitChanges.ts';
 import { openCacheDatabase } from '../db/database.ts';
@@ -132,6 +132,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
   /** Each watched session's listener, to send it updates as the transcript hub would. */
   const transcriptListeners = new Map<string, (update: TranscriptUpdate) => void>();
   const answered: string[] = [];
+  const decisions: unknown[] = [];
   const created: Array<{ root: string; prompt: string; model: string | null; choice?: SessionChoice; images?: RemoteImage[]; orchestrator?: boolean; title?: string }> = [];
   const queued: Array<{ root: string; prompt: string; choice: SessionChoice }> = [];
   const calls: string[] = [];
@@ -220,7 +221,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     interrupt: async () => {},
     stopTask: async (sessionId, taskId) => void calls.push(`stop ${sessionId} ${taskId}`),
     commands: async (sessionId) => [{ name: 'review', description: `Review ${sessionId}`, argumentHint: '[pr]' }],
-    respond: (requestId) => void answered.push(requestId),
+    respond: (requestId, decision) => (answered.push(requestId), void decisions.push(decision)),
     create: async (root, prompt, choice, images, orchestrator, title) => (created.push({ root, prompt, model: choice.model, choice, images, orchestrator: orchestrator ?? false, ...(title ? { title } : {}) }), { sessionId: 'new' }),
     // Another computer finds a project by its GitHub repository; this one has none.
     repoOf: async (root) => (root === ROOT ? 'me/web' : null),
@@ -366,7 +367,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
   });
   const port = await freePort();
   const on = (change: Partial<RemoteSettings> = {}) => hub.configure({ enabled: true, port, ...change });
-  return { hub, late, db: cache.db, dir, port, updateRuns, on, watching, transcriptListeners, sent, sentImages, answered, created, queued, calls, reads: () => automationReads, limitOf, repo, appState, pushes, pushBodies, permissions, fromDevice, ran };
+  return { hub, late, db: cache.db, dir, port, updateRuns, on, watching, transcriptListeners, sent, sentImages, answered, decisions, created, queued, calls, reads: () => automationReads, limitOf, repo, appState, pushes, pushBodies, permissions, fromDevice, ran };
 }
 
 /** Pairs a phone through the hub, as Settings › Remote and the phone would. */
@@ -582,6 +583,25 @@ describe('Remote hub', () => {
     expect(created.at(-1)?.choice).toMatchObject({ profileId: 'copilot', model: null, effort: null });
     await remote.call('session.create', { projectId: projectIdOf(FIRST), prompt: 'add a test', profileId: 'default' });
     expect(created.at(-1)?.choice).toMatchObject({ profileId: 'default', model: 'haiku', effort: 'high' });
+  });
+
+  it("lists an approval card that has a picker, with it, never one without, and passes the phone's picks to the computer as sent", async () => {
+    const { hub, port, on, permissions, decisions } = await setup();
+    await on();
+    const { remote } = await pair(hub, port);
+    const card = (choices: ApprovalChoice[] | null): ApprovalCard => ({ kind: 'pipeline', allowLabel: 'Run', lines: [], blocks: [], options: [], ...(choices ? { choices } : {}), editor: null, draft: null });
+    const runOn = [{ key: 'runOn', label: 'Steps run with', value: 'claude', options: [{ value: 'claude', label: 'Claude Code', detail: null }, { value: 'work-copilot', label: 'GitHub Copilot', detail: null }] }];
+    const base = permissions[0]!;
+    permissions.push({ ...base, requestId: 'run', toolName: 'mcp__seshboard__run_pipeline', input: { pipeline: 'p', task: 'Add dark mode' }, approval: card(runOn) }, { ...base, requestId: 'save', toolName: 'mcp__seshboard__save_pipeline', input: {}, approval: card(null) });
+    const list = await remote.call('sessions.list', {});
+    expect(list.prompts.map((p) => p.requestId)).toEqual(['r1', 'run']);
+    expect(list.prompts[1]).toMatchObject({ toolName: 'mcp__seshboard__run_pipeline', choices: runOn });
+    expect(list.prompts[0]).not.toHaveProperty('choices');
+    const decision = { behavior: 'allow' as const, updatedInput: { choices: { runOn: 'work-copilot' } } };
+    await remote.call('session.respond', { requestId: 'run', decision });
+    // The computer checks the pick against what it offered, as it does for its own card: the hub only hands it on.
+    expect(decisions.at(-1)).toMatchObject(decision);
+    await expect(remote.call('session.respond', { requestId: 'save', decision: { behavior: 'allow' } })).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 
   it('says which device sent a prompt, answered or started a session, by its id', async () => {

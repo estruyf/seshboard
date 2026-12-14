@@ -190,7 +190,7 @@ export function remoteSessions(sources: SessionSources, options: ListOptions): R
       if (links.length) session.agentLinks = links.slice(0, 20);
     }
   }
-  const prompts = promptsFor(sources.permissions ?? [], listed).map(remotePrompt);
+  const prompts = promptsFor(sources.permissions ?? [], listed, { withChoices: true }).map(remotePrompt);
   const origins = triggerOrigins(options.triggers);
   for (const session of sessions) {
     const origin = origins.get(session.id);
@@ -408,6 +408,7 @@ export const remotePrompt = (p: PermissionRequest): RemotePrompt => ({
   description: p.description,
   alwaysLabel: p.alwaysLabel,
   ...(p.detail ? { detail: p.detail } : {}),
+  ...(p.approval?.choices?.length ? { choices: p.approval.choices } : {}),
   createdAt: p.createdAt,
 });
 

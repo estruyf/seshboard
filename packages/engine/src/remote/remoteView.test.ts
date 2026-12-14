@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { BUILT_IN_PIPELINES, defaultWork, checkRemoteSessions, RemoteSessions, type Pipeline, type PipelineRunState, type SessionHostInfo, type SessionSummary, type TranscriptMessage } from '@seshboard/protocol';
-import { agentLinksOf, jobFollowUps, projectIdOf, providerModelLists, remoteCompanions, remoteMessage, remoteRuns, remoteSessions, type LinkWithComputer } from './remoteView.ts';
+import { BUILT_IN_PIPELINES, defaultWork, checkRemoteSessions, RemoteSessions, type ApprovalCard, type ApprovalChoice, type Pipeline, type PipelineRunState, type SessionHostInfo, type SessionSummary, type TranscriptMessage } from '@seshboard/protocol';
+import { agentLinksOf, jobFollowUps, projectIdOf, providerModelLists, remoteCompanions, remotePrompt, remoteMessage, remoteRuns, remoteSessions, type LinkWithComputer } from './remoteView.ts';
 
 const msg = (role: TranscriptMessage['role'], blocks: TranscriptMessage['blocks']): TranscriptMessage => ({ uuid: 'm1', role, timestamp: 1, parentToolUseId: null, model: null, blocks });
 const user = (text: string) => remoteMessage(msg('user', [{ type: 'text', text }]));
@@ -325,5 +325,17 @@ describe('providerModelLists', () => {
   });
   it('lists the provider’s own order with nothing hidden when there is no menu', () => {
     expect(providerModelLists(all, null)).toMatchObject({ models: [{ value: 'a' }, { value: 'b' }, { value: 'c' }], hidden: [] });
+  });
+});
+
+describe('remotePrompt', () => {
+  const base = { requestId: 'r', sessionId: 's', toolName: 'mcp__seshboard__run_pipeline', toolUseId: null, input: { task: 'x' }, title: null, description: null, decisionReason: null, blockedPath: null, alwaysLabel: null, agentId: null, createdAt: 1 };
+  const card = (choices?: ApprovalChoice[]): ApprovalCard => ({ kind: 'pipeline', allowLabel: 'Run', lines: [], blocks: [], options: [], ...(choices ? { choices } : {}), editor: null, draft: null });
+
+  it("carries the approval card's pickers, and nothing for a prompt without", () => {
+    const runOn = { key: 'runOn', label: 'Steps run with', value: 'claude', options: [{ value: 'claude', label: 'Claude Code', detail: null }] };
+    expect(remotePrompt({ ...base, approval: card([runOn]) })).toMatchObject({ choices: [runOn] });
+    expect(remotePrompt({ ...base, approval: card() })).not.toHaveProperty('choices');
+    expect(remotePrompt(base)).not.toHaveProperty('choices');
   });
 });

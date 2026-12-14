@@ -222,6 +222,13 @@ export const REMOTE_FEATURE_AGENTS_PEER = 'agents.peer';
 export const REMOTE_FEATURE_PROVIDER_EFFORT = 'providers.effort';
 
 /**
+ * In `hello`'s `features`: an agent's Run pipeline approval card reaches the phone as a prompt with its `choices` (the
+ * tool the steps run with), and `session.respond`'s `updatedInput.choices` answers them. Other approval cards stay on the
+ * computer. A phone from before shows the prompt without the picker and allows it on Claude Code.
+ */
+export const REMOTE_FEATURE_APPROVAL_CHOICES = 'approval.choices';
+
+/**
  * The most text of a file `files.read` sends (1 MB) and the largest image `files.image` sends (2.5 MB, 3.4 MB as
  * base64), so an answer stays under the channel's 4 MB line. A bigger text file comes with its size and no content.
  */

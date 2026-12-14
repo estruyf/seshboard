@@ -211,8 +211,11 @@ export function sessionsFor(all: readonly CompanionSession[], folders: readonly 
 }
 
 /** The prompts of these sessions, oldest first. */
-export function promptsFor(permissions: readonly PermissionRequest[], sessions: readonly Pick<CompanionSession, 'id'>[]): PermissionRequest[] {
+export function promptsFor(permissions: readonly PermissionRequest[], sessions: readonly Pick<CompanionSession, 'id'>[], { withChoices = false }: { withChoices?: boolean } = {}): PermissionRequest[] {
   const ids = new Set(sessions.map((s) => s.id));
+  // A phone also gets the approval cards that are one tool to pick (Run pipeline's), which fit it: a title, a description
+  // and the picker. The rest of the card (its prompts, ticks, Open in editor) stays on the computer.
+  if (withChoices) return permissions.filter((p) => ids.has(p.sessionId) && (!p.approval || (p.approval.choices?.length ?? 0) > 0) && !p.elicitation).sort((a, b) => a.createdAt - b.createdAt);
   // An approval card (docs/seshboard-tools.md) is answered in the session's own card on the computer only, for now:
   // elsewhere there is no room for every prompt in full, Open in editor or the ticks. So is an MCP server's form or page:
   // its Allow would accept with no values, or open a page on another device.

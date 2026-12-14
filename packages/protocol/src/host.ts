@@ -280,6 +280,9 @@ export type SessionHostInfo = z.infer<typeof SessionHostInfo>;
 export const APPROVAL_KINDS = ['pipeline', 'trigger', 'schedule', 'action', 'pause', 'delete', 'run', 'later', 'worktrees', 'handOff', 'clone', 'canvas', 'link', 'message', 'folder'] as const;
 export const APPROVAL_EDITORS = ['pipeline', 'trigger', 'schedule', 'action'] as const;
 export type ApprovalEditor = (typeof APPROVAL_EDITORS)[number];
+/** A picker on an approval card: one value out of a few, set to `value` until picked. */
+export const ApprovalChoice = z.object({ key: z.string().max(60), label: z.string().max(200), value: z.string().max(100), options: z.array(z.object({ value: z.string().max(100), label: z.string().max(200), detail: z.string().max(300).nullable() })).min(1).max(12) });
+export type ApprovalChoice = z.infer<typeof ApprovalChoice>;
 export const ApprovalCard = z.object({
   kind: z.enum(APPROVAL_KINDS),
   /** The main button: "Save", "Run", "Delete". */
@@ -295,7 +298,7 @@ export const ApprovalCard = z.object({
    * tool for the steps). The answer sends the picked values by `key` (`ApprovalReply.choices`); the engine checks them
    * against what it offered.
    */
-  choices: z.array(z.object({ key: z.string().max(60), label: z.string().max(200), value: z.string().max(100), options: z.array(z.object({ value: z.string().max(100), label: z.string().max(200), detail: z.string().max(300).nullable() })).min(1).max(12) })).max(4).optional(),
+  choices: z.array(ApprovalChoice).max(4).optional(),
   /** Open in editor: the editor it opens, filled in with `draft`. Null: none. */
   editor: z.enum(APPROVAL_EDITORS).nullable(),
   /** What the editor opens with: the draft as the save RPC takes it, plus its project. */

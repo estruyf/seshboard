@@ -266,6 +266,7 @@ describe('run_pipeline', () => {
     const { tools, asks } = setup();
     await tools.run('s1', 'run_pipeline', { pipeline: 'review', task: 'x' });
     expect(asks[0]!.card.choices).toEqual([{ key: 'runOn', label: 'Steps run with', value: 'claude', options: [{ value: 'claude', label: 'Claude Code', detail: null }, { value: 'cop', label: 'GitHub Copilot', detail: null }] }]);
+    // The picker says the tool, so the description doesn't.
     expect(asks[0]!.description).not.toContain('Steps run with');
   });
 
