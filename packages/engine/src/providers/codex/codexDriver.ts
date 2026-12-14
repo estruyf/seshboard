@@ -8,11 +8,11 @@ import { AppServerError, type AppServer } from './appServer.ts';
 import { codexInput } from './codexInput.ts';
 import { codexItemId } from './codexEvents.ts';
 import { codexCardId, CodexLive } from './codexLive.ts';
-import { CODEX_MODES, codexModeOf, codexModeSettings, modeOfSettings, sandboxPolicy } from './codexModes.ts';
+import { CODEX_MODES, codexModeOf, codexModeSettings, modeOfSettings, sandboxPolicy, workspaceWriteConfig } from './codexModes.ts';
 import { COMPACT_COMMAND, codexCapabilities, configuredMcp, isCompact, isCompactWithMore, MCP_RECONNECT_BUSY, MCP_RECONNECT_NOT_LOADED, MCP_TOGGLE_REFUSED, COMPACT_NO_INSTRUCTIONS, COMPACT_NOT_STEERED, codexBackgroundTasks, REVIEW_COMMAND, REVIEW_NO_IMAGES, REVIEW_NOT_STEERED, reviewTarget } from './codexTools.ts';
 import { codexAnswer, codexPermissionRequest, codexPlanCard } from './codexPermissions.ts';
 import { CodexUsage } from './codexUsage.ts';
-import type { CollaborationMode, HookMetadata, McpServerStatus, Methods, Model, ServerNotification, ServerRequest, SkillMetadata, ThreadItem, ThreadStartResponse, TurnStartParams, UserInput } from './protocol.ts';
+import type { CollaborationMode, HookMetadata, McpServerStatus, Methods, Model, ServerNotification, ServerRequest, SkillMetadata, ThreadItem, ThreadStartResponse, TurnStartParams, UserInput, WorkspaceWriteConfig } from './protocol.ts';
 
 /** What turns one running thread's notifications into a session's events (`CodexLive`; tests fake it). */
 export interface CodexLiveHandler {
@@ -591,6 +591,11 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
       const naming = new Map<string, (id: string) => void>();
 
       const settings = () => codexModeSettings(mode, config.readOnly === true);
+      /**
+       * `[sandbox_workspace_write]` in Codex's config for this folder, read at each start or resume: a turn's sandbox
+       * replaces it, so each turn carries it (the network, the user's writable roots). Null: Codex's defaults.
+       */
+      let workspace: WorkspaceWriteConfig | null = null;
       /** Starts or resumes the thread; a read-only one without MCP servers (`noMcpConfig`). */
       const open = async (resume: string | null): Promise<ThreadStartResponse> => {
         const { sandbox, approvalPolicy } = settings();
@@ -599,7 +604,12 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
         // `sandbox_workspace_write.writable_roots` in the thread's config, as in Codex's config.toml.
         const instructions = [config.appendSystem, config.instructions, config.personalMemory?.text].filter(Boolean).join('\n\n');
         const common = { cwd: config.cwd, approvalPolicy, sandbox, ...(model ? { model } : {}), ...(instructions ? { developerInstructions: instructions } : {}) };
-        const memoryRoot = config.personalMemory ? { sandbox_workspace_write: { writable_roots: [config.personalMemory.dir] } } : null;
+        workspace = config.readOnly ? null : await server.request('config/read', { cwd: config.cwd }).then((r) => workspaceWriteConfig(r.config), (error: Error) => {
+          log('warn', `Codex's sandbox settings: ${error.message}`);
+          return null;
+        });
+        // The table replaces the config's own: its roots go with the memory's.
+        const memoryRoot = config.personalMemory ? { sandbox_workspace_write: { ...workspace, writable_roots: [...(workspace?.writable_roots ?? []), config.personalMemory.dir] } } : null;
         const request = (extra: { config?: Record<string, unknown> }) => {
           const merged = memoryRoot ? { ...extra, config: { ...(extra.config ?? {}), ...memoryRoot } } : extra;
           return resume ? resumeWhenClosed(() => server.request('thread/resume', { threadId: resume, ...common, ...merged, excludeTurns: true })) : server.request('thread/start', { ...common, ...merged });
@@ -833,7 +843,7 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
       /** The mode's settings, the model and the effort, as each turn takes them. */
       const turnSettings = async (): Promise<Omit<TurnStartParams, 'threadId' | 'input'>> => {
         const { sandbox, approvalPolicy, plan } = settings();
-        const out: Omit<TurnStartParams, 'threadId' | 'input'> = { approvalPolicy, sandboxPolicy: sandboxPolicy(sandbox, config.personalMemory ? [config.personalMemory.dir] : []) };
+        const out: Omit<TurnStartParams, 'threadId' | 'input'> = { approvalPolicy, sandboxPolicy: sandboxPolicy(sandbox, config.personalMemory ? [config.personalMemory.dir] : [], workspace) };
         // Back to Codex's default model (and that model's default effort) is a model of its own to send.
         if (model) out.model = model;
         else if (modelChanged) out.model = (await defaultModel())?.model ?? null;

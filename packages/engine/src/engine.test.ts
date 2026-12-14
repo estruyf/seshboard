@@ -231,7 +231,7 @@ describe('engine over a MessagePort', () => {
     expect((await client.call('providers.models', { profileId })).models).toEqual([{ value: 'gpt-5-mini', displayName: 'GPT-5 mini', description: '', supportsEffort: true, efforts: ['low'] }]);
     // Sending resumes the thread here, in the mode's sandbox.
     await client.call('session.send', { sessionId: id, text: 'hi', attachments: [], fork: false });
-    expect(server.calls.filter((c) => c.method !== 'thread/list' && c.method !== 'thread/read' && c.method !== 'account/read' && c.method !== 'model/list').map((c) => c.method)).toEqual(['thread/resume', 'turn/start']);
+    expect(server.calls.filter((c) => c.method !== 'thread/list' && c.method !== 'thread/read' && c.method !== 'account/read' && c.method !== 'model/list' && c.method !== 'config/read').map((c) => c.method)).toEqual(['thread/resume', 'turn/start']);
     expect(server.calls.find((c) => c.method === 'turn/start')!.params).toMatchObject({ threadId: id, input: [{ type: 'text', text: 'hi' }], sandboxPolicy: { type: 'readOnly' }, approvalPolicy: 'on-request' });
 
     // New session with the Codex profile starts a thread in the folder, with the model picked.

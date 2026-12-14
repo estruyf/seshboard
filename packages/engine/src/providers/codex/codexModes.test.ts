@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CODEX_MODES, codexModeOf, codexModeSettings, modeOfSettings, sandboxPolicy } from './codexModes.ts';
+import { CODEX_MODES, codexModeOf, codexModeSettings, modeOfSettings, sandboxPolicy, workspaceWriteConfig } from './codexModes.ts';
 
 describe('codexModeSettings', () => {
   it('maps each of Seshboard\'s modes to a sandbox and an approval policy', () => {
@@ -25,6 +25,15 @@ describe('codexModeSettings', () => {
   it('never gives full access', () => {
     expect(sandboxPolicy('read-only')).toEqual({ type: 'readOnly', networkAccess: false });
     expect(sandboxPolicy('workspace-write').type).toBe('workspaceWrite');
+  });
+
+  it("takes the network and writable roots from Codex's config, and only for the workspace sandbox", () => {
+    const workspace = workspaceWriteConfig({ sandbox_workspace_write: { writable_roots: ['/a', 3], network_access: true, other: 'x' } });
+    expect(workspace).toEqual({ writable_roots: ['/a'], network_access: true, exclude_tmpdir_env_var: false, exclude_slash_tmp: false });
+    expect(sandboxPolicy('workspace-write', ['/m', '/a'], workspace)).toEqual({ type: 'workspaceWrite', writableRoots: ['/a', '/m'], networkAccess: true, excludeTmpdirEnvVar: false, excludeSlashTmp: false });
+    expect(sandboxPolicy('read-only', [], workspace)).toEqual({ type: 'readOnly', networkAccess: false });
+    expect(workspaceWriteConfig({})).toBeNull();
+    expect(sandboxPolicy('workspace-write', [], null)).toMatchObject({ networkAccess: false, writableRoots: [] });
   });
 });
 

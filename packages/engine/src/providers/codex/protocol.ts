@@ -267,6 +267,14 @@ export type SandboxPolicy =
   | { type: 'readOnly'; networkAccess: boolean }
   | { type: 'workspaceWrite'; writableRoots: string[]; networkAccess: boolean; excludeTmpdirEnvVar: boolean; excludeSlashTmp: boolean };
 
+/** `[sandbox_workspace_write]` in Codex's config.toml, as `config/read` gives it. */
+export interface WorkspaceWriteConfig {
+  writable_roots: string[];
+  network_access: boolean;
+  exclude_tmpdir_env_var: boolean;
+  exclude_slash_tmp: boolean;
+}
+
 /**
  * Codex's plan mode, set per turn. Experimental: `turn/start` takes it only with `initialize`'s `experimentalApi`, and
  * `settings.model` is required.
