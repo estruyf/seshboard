@@ -1,4 +1,4 @@
-/** Background tasks as the desktop's and the phone's lists show them. Plain TypeScript, so both clients share it. */
+// Background tasks as the desktop's and the phone's lists show them. Plain TypeScript, so both clients share it.
 /**
  * The tasks in the order the list shows them, each with how deep it sits: a task an agent started (a command it runs)
  * comes right under that agent, one step in. A task whose agent is not in the list stays where it is, at the top level.
