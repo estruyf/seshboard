@@ -201,6 +201,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 ### Fixed
 
 - **Codex sessions show what runs as it runs.** A command, a file change or another tool's card now shows as soon as Codex starts it, with its result when it ends, so the conversation no longer waits for a long command and then lands all at once. The session also shows Codex's retries, compacting and the tool it runs now, and Codex's config, review and deprecation warnings as notes.
+- **Codex shows its thinking.** A Codex session now asks for a short summary of what the model is thinking about, so the long gaps while it works show what it is on (with Show thinking on, in the conversation). If you set `model_reasoning_summary` in Codex's config, that stays as you set it. Some newer models send no summary at all.
 - **Codex sessions keep your own sandbox settings.** A Codex session now gets the network access and extra writable folders you set under `[sandbox_workspace_write]` in Codex's `config.toml`. Before, Seshboard turned the network off and dropped those folders on every message, so `gh` or `curl` failed in Auto mode.
 - **Two requests at once from one companion chat keep to their own project and rule.** A request could take the project, or the "allowed" of another request running at the same time in that chat.
 - **A companion's allowed project action asks again in another project.** After you allowed an action such as `test` in one project, the same chat could run another project's action with the same name and command without asking.

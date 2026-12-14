@@ -59,6 +59,14 @@ export function workspaceWriteConfig(config: Record<string, unknown> | null | un
 }
 
 /**
+ * The reasoning summary a turn asks for. Without one, a model tells nothing of its thinking (a long gap in the session),
+ * so `auto` goes unless the user set `model_reasoning_summary` in Codex's config, which then decides. Undefined: send none.
+ */
+export function reasoningSummary(config: Record<string, unknown> | null | undefined): 'auto' | undefined {
+  return config && config.model_reasoning_summary == null ? 'auto' : undefined;
+}
+
+/**
  * The mode a thread's settings (`thread/settings/updated`) stand for, as Seshboard names them; null for settings that
  * match none of the four (a sandbox Seshboard never asks for), so the mode shown stays. Plan mode is the collaboration
  * mode; the rest is the sandbox and the approval policy, as `MODES` has them.

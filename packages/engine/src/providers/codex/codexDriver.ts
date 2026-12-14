@@ -8,7 +8,7 @@ import { AppServerError, type AppServer } from './appServer.ts';
 import { codexInput } from './codexInput.ts';
 import { codexItemId } from './codexEvents.ts';
 import { CODEX_THREADLESS_NOTES, codexCardId, CodexLive } from './codexLive.ts';
-import { CODEX_MODES, codexModeOf, codexModeSettings, modeOfSettings, sandboxPolicy, workspaceWriteConfig } from './codexModes.ts';
+import { CODEX_MODES, codexModeOf, codexModeSettings, modeOfSettings, reasoningSummary, sandboxPolicy, workspaceWriteConfig } from './codexModes.ts';
 import { COMPACT_COMMAND, codexCapabilities, configuredMcp, isCompact, isCompactWithMore, MCP_RECONNECT_BUSY, MCP_RECONNECT_NOT_LOADED, MCP_TOGGLE_REFUSED, COMPACT_NO_INSTRUCTIONS, COMPACT_NOT_STEERED, codexBackgroundTasks, REVIEW_COMMAND, REVIEW_NO_IMAGES, REVIEW_NOT_STEERED, reviewTarget } from './codexTools.ts';
 import { codexAnswer, codexPermissionRequest, codexPlanCard } from './codexPermissions.ts';
 import { CodexUsage, codexLimitStop } from './codexUsage.ts';
@@ -623,6 +623,8 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
        * replaces it, so each turn carries it (the network, the user's writable roots). Null: Codex's defaults.
        */
       let workspace: WorkspaceWriteConfig | null = null;
+      /** `auto` for a turn unless Codex's config sets its own reasoning summary, so its thinking shows (`reasoningSummary`). */
+      let summary: 'auto' | undefined;
       /** Starts or resumes the thread; a read-only one without MCP servers (`noMcpConfig`). */
       const open = async (resume: string | null): Promise<ThreadStartResponse> => {
         const { sandbox, approvalPolicy } = settings();
@@ -631,10 +633,12 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
         // `sandbox_workspace_write.writable_roots` in the thread's config, as in Codex's config.toml.
         const instructions = [config.appendSystem, config.instructions, config.personalMemory?.text].filter(Boolean).join('\n\n');
         const common = { cwd: config.cwd, approvalPolicy, sandbox, ...(model ? { model } : {}), ...(instructions ? { developerInstructions: instructions } : {}) };
-        workspace = config.readOnly ? null : await server.request('config/read', { cwd: config.cwd }).then((r) => workspaceWriteConfig(r.config), (error: Error) => {
+        const codexConfig = config.readOnly ? null : await server.request('config/read', { cwd: config.cwd }).then((r) => r.config, (error: Error) => {
           log('warn', `Codex's sandbox settings: ${error.message}`);
           return null;
         });
+        workspace = workspaceWriteConfig(codexConfig);
+        summary = reasoningSummary(codexConfig);
         // The table replaces the config's own: its roots go with the memory's.
         const memoryRoot = config.personalMemory ? { sandbox_workspace_write: { ...workspace, writable_roots: [...(workspace?.writable_roots ?? []), config.personalMemory.dir] } } : null;
         const request = (extra: { config?: Record<string, unknown> }) => {
@@ -888,6 +892,7 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
         else if (modelChanged) out.model = (await defaultModel())?.model ?? null;
         if (effort) out.effort = effort;
         else if (effortChanged || modelChanged) out.effort = await defaultEffort(out.model ?? model ?? threadModel);
+        if (summary) out.summary = summary;
         if (out.model === null) delete out.model;
         if (out.effort === null) delete out.effort;
         const planModel = out.model ?? model ?? threadModel;

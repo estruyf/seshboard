@@ -143,6 +143,23 @@ describe('codexDriver', () => {
     await session.close();
   });
 
+  it("asks for reasoning summaries unless Codex's config sets its own", async () => {
+    const asks = async (mcp: () => unknown, extra: { readOnly?: true } = {}) => {
+      const { driver, turnStarts } = setup({ mcp: mcp as never });
+      const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default', ...extra }, recorder().events);
+      await session.send('hi', []);
+      await session.close();
+      return turnStarts()[0];
+    };
+    expect(await asks(() => ({ config: {} }))).toMatchObject({ summary: 'auto' });
+    expect(await asks(() => ({ config: { model_reasoning_summary: null } }))).toMatchObject({ summary: 'auto' });
+    expect(await asks(() => ({ config: { model_reasoning_summary: 'none' } }))).not.toHaveProperty('summary');
+    expect(await asks(() => ({ config: { model_reasoning_summary: 'detailed' } }))).not.toHaveProperty('summary');
+    // A config Seshboard could not read (or did not read, for a read-only session) leaves it to Codex.
+    expect(await asks(() => { throw new Error('nope'); })).not.toHaveProperty('summary');
+    expect(await asks(() => ({ config: {} }), { readOnly: true })).not.toHaveProperty('summary');
+  });
+
   it("gives a thread Seshboard's own MCP servers in its config", async () => {
     const { server, driver } = setup();
     const visualize = { command: '/Apps/Seshboard', args: ['/Apps/visualize.js'], env: { ELECTRON_RUN_AS_NODE: '1' } };
