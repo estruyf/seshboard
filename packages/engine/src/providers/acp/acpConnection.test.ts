@@ -25,6 +25,18 @@ rl.on('line', (line) => {
 `;
 
 const opened: AcpConnection[] = [];
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+const until = async (done: () => boolean) => {
+  for (let i = 0; i < 200 && !done(); i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(done()).toBe(true);
+};
 afterEach(async () => {
   await Promise.all(opened.splice(0).map((c) => c.dispose()));
 });
@@ -98,6 +110,23 @@ describe('createAcpConnection', () => {
     connection.restart!();
     expect(connection.pid()).toBe(held);
     release();
+  });
+
+  it('restarts while a request is in flight: that one finishes in the old process, the next starts a fresh one', async () => {
+    const connection = connect();
+    let answer: ((value: unknown) => void) | null = null;
+    connection.handleRequests(() => new Promise((resolve) => (answer = resolve)));
+    const asking = connection.request('ask', {}, { timeoutMs: null });
+    await until(() => answer !== null);
+    const first = connection.pid()!;
+    connection.restart!();
+    expect(connection.pid()).toBeNull();
+    answer!({ outcome: 'ok' });
+    expect(await asking).toEqual({ outcome: 'ok' });
+    await connection.request('echo', {});
+    expect(connection.pid()).not.toBe(first);
+    // The old process ends once nothing is in flight.
+    await until(() => !alive(first));
   });
 
   it('refuses requests once disposed', async () => {

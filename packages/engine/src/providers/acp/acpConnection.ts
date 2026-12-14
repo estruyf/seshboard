@@ -53,7 +53,7 @@ export interface AcpConnection {
   /** Called when a process ends while held: its sessions are gone, and must be loaded again in the next one. */
   onExit(listener: () => void): () => void;
   pid(): number | null;
-  /** Ends the process now when it can be spared, so the next request starts a fresh one: what an agent keeps in memory of a conversation it forked is not what the disk has. */
+  /** Lets go of the process unless a session is held in it, so the next request starts a fresh one (a request in flight finishes in the old one, which ends after): what an agent keeps in memory of a conversation it forked is not what the disk has. */
   restart?(): void;
   dispose(): Promise<void>;
 }
@@ -123,6 +123,8 @@ export function createAcpConnection(options: AcpConnectionOptions): AcpConnectio
   const exitListeners = new Set<() => void>();
   let requestHandler: AcpRequestHandler | null = null;
   let nextHolds = new Set<symbol>();
+  /** Processes `restart` let go of while a request was in flight: each ends once nothing is in flight. */
+  const retired = new Set<Running>();
 
   const idle = (running: Running) => inFlight === 0 && running.holds.size === 0 && running.served.size === 0;
   const clearIdle = () => {
@@ -130,6 +132,10 @@ export function createAcpConnection(options: AcpConnectionOptions): AcpConnectio
     idleTimer = null;
   };
   const scheduleIdle = () => {
+    for (const running of retired) if (idle(running)) {
+      retired.delete(running);
+      end(running);
+    }
     clearIdle();
     if (disposed || !latest || !idle(latest) || !(idleMs <= 0x7fffffff)) return;
     const running = latest;
@@ -292,6 +298,7 @@ export function createAcpConnection(options: AcpConnectionOptions): AcpConnectio
     const finish = (code: number | null, signal: NodeJS.Signals | null) => {
       if (running.exited) return;
       running.exited = true;
+      retired.delete(running);
       if (running.killTimer) clearTimeout(running.killTimer);
       if (closeTimer) clearTimeout(closeTimer);
       if (latest === running) {
@@ -407,7 +414,14 @@ export function createAcpConnection(options: AcpConnectionOptions): AcpConnectio
     },
     pid: () => (latest && !latest.exited ? (latest.child.pid ?? null) : null),
     restart() {
-      if (latest && idle(latest)) stop(latest);
+      // A session lives in a held process: it stays. A request in flight finishes in it, and the next one starts a fresh process.
+      if (!latest || latest.holds.size > 0) return;
+      const running = latest;
+      if (idle(running)) return stop(running);
+      latest = null;
+      ready = null;
+      clearIdle();
+      retired.add(running);
     },
     onNotification(listener) {
       notificationListeners.add(listener);
@@ -441,6 +455,8 @@ export function createAcpConnection(options: AcpConnectionOptions): AcpConnectio
       ready = null;
       const running = latest ?? (await starting?.catch(() => null)) ?? null;
       latest = null;
+      for (const old of retired) end(old);
+      retired.clear();
       if (!running || running.exited) return;
       failAll(running, () => disposedError());
       end(running);
