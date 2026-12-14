@@ -2707,6 +2707,8 @@ const modsSpec = { pluginDir: demoMods.join(':'), configDir: join(world.home, '.
 
 const electronPath = createRequire(join(appDir, 'package.json'))('electron') as unknown as string;
 const { ELECTRON_RUN_AS_NODE: _, ...env } = process.env;
+// The app's throwaway profile, named here so it can be removed once the app has exited.
+const profileDir = mkdtempSync(join(tmpdir(), 'seshboard-shots-profile-'));
 const app = await _electron.launch({
   executablePath: electronPath,
   args: [appDir, `--force-device-scale-factor=${SCALE}`],
@@ -2715,6 +2717,7 @@ const app = await _electron.launch({
     HOME: world.home,
     CLAUDE_CONFIG_DIR: join(world.home, '.claude'),
     SESHBOARD_DRIVEN: '1',
+    SESHBOARD_DRIVEN_PROFILE: profileDir,
     SESHBOARD_SMOKE_MODS: JSON.stringify(modsSpec),
     SESHBOARD_GH: fakeGh(world.home),
     SESHBOARD_DEMO_USAGE: demoUsage(world),
@@ -2764,6 +2767,16 @@ try {
   world.stop();
   rmSync(world.home, { recursive: true, force: true });
   rmSync(modsDir, { recursive: true, force: true });
+  // The app's profile holds its logs (logs/main.log): a failed tour keeps it to look at. On Windows one of Electron's
+  // processes can still hold a file in it for a moment: a temp folder left, not a failed tour.
+  if (failed) console.error(`  app profile kept: ${profileDir}`);
+  else {
+    try {
+      rmSync(profileDir, { recursive: true, force: true, maxRetries: 5 });
+    } catch (error) {
+      console.log(`could not remove the app profile ${profileDir}: ${(error as Error).message}`);
+    }
+  }
 }
 if (failed) process.exit(1);
 console.log(`✓ screenshots written to ${outDir}`);

@@ -27,6 +27,7 @@ import { linuxPicker, NO_LINUX_PICKER, SNIP_URI, snipRunning, waitForSnip, type 
 import { remoteIdentity, throwawayRemoteKey } from './remoteIdentity.ts';
 import { setSyncSecret, syncSecret } from './syncSecrets.ts';
 import { seshboardHome } from './seshboardHome.ts';
+import { namedProfile } from './namedProfile.ts';
 import { adoptLegacyEnv, cameFromSwitchboard, legacyDataFolder } from './rename.ts';
 import { DEEP_LINK_SCHEME, isShowLink, LEGACY_DEEP_LINK_SCHEME, linkFromArgv, parseDeepLink } from './deepLink.ts';
 import { parseCompanionView } from './companionHold.ts';
@@ -118,11 +119,19 @@ ipcMain.on(IpcChannel.getAppInfo, (event) => {
   event.returnValue = appInfo;
 });
 
-// The smoke test and the screenshots run against a throwaway profile so they never touch real app data. A driven run
-// may name its own folder (SESHBOARD_DRIVEN_PROFILE), so a restart finds the same profile (scripts/chaos); never one
-// inside the app data folder, where the installed app keeps the user's real data.
-const drivenProfile = driven ? process.env.SESHBOARD_DRIVEN_PROFILE : undefined;
-if (drivenProfile && isAbsolutePath(drivenProfile) && !isSameOrInside(drivenProfile, app.getPath('appData'))) {
+// The smoke test and the screenshots run against a throwaway profile so they never touch real app data: one the run
+// named (namedProfile says when that is allowed), or one of its own.
+// Electron can't find the app data folder on Windows when USERPROFILE points at a made-up home (smoke:demo); APPDATA
+// still names the real one there.
+const realAppData = (): string | undefined => {
+  try {
+    return app.getPath('appData');
+  } catch {
+    return process.env.APPDATA;
+  }
+};
+const drivenProfile = scripted ? namedProfile({ scripted, named: process.env.SESHBOARD_DRIVEN_PROFILE, appData: realAppData() }) : null;
+if (drivenProfile) {
   mkdirSync(drivenProfile, { recursive: true });
   app.setPath('userData', drivenProfile);
 } else if (scripted) app.setPath('userData', mkdtempSync(join(tmpdir(), 'seshboard-smoke-')));
