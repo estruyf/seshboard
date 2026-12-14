@@ -417,7 +417,7 @@ export class ProviderHosts {
     if (!adapter?.driver?.look) throw new RpcError('READ_ONLY_SESSION', 'A background look is not available for this provider');
     const cwd = this.deps.sessionCwd(sessionId) ?? this.hosts.get(sessionId)?.info.cwd ?? null;
     if (!cwd) throw new RpcError('NOT_FOUND', 'Unknown session, or its folder is not recorded');
-    const result = await adapter.driver.look({ sessionId, cwd, prompt, server: { name: SESSIONS_SERVER, config: server }, tools, onFork: (id) => this.deps.ephemeral?.add(id) });
+    const result = await adapter.driver.look({ sessionId, cwd, prompt, server: { name: SESSIONS_SERVER, config: server }, tools, onFork: (id) => this.deps.ephemeral?.add(id), system: this.deps.appendSystemFor?.(sessionId) ?? null });
     return { answer: result.answer, ...(result.error ? { error: result.error } : {}), usage: result.usage ?? [], ...(result.usage ? {} : { usageUnknown: true }) };
   }
 

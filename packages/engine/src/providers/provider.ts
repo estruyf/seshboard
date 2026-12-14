@@ -257,7 +257,7 @@ export interface ProviderDriver {
    * gone when this resolves. `spent`: what it cost in the provider's unit, when it says. `usage`: its tokens by model,
    * for Usage under the companion's chat; null when the provider reported none (shown as unknown, never as 0).
    */
-  look?(params: { sessionId: string; cwd: string; prompt: string; server: { name: string; config: McpStdioServer }; tools: readonly string[]; onFork(forkId: string): void }): Promise<{ answer: string | null; error?: string; spent: number; usage: AskUsage[] | null }>;
+  look?(params: { sessionId: string; cwd: string; prompt: string; server: { name: string; config: McpStdioServer }; tools: readonly string[]; onFork(forkId: string): void; /** The companion's system text (who it is, its notes index), for a provider that starts the run fresh instead of forking its chat. */ system?: string | null }): Promise<{ answer: string | null; error?: string; spent: number; usage: AskUsage[] | null }>;
   /**
    * One question without a session (Fit with AI), as Claude Code's `HostManager.answerOnce`: `system` and `prompt` are
    * answered with no tools at all (none offered, and any the provider still asks for declined), in a folder with

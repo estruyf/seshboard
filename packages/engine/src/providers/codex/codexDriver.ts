@@ -361,12 +361,20 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
     tooLate: string;
     config?: (base: Record<string, unknown>) => Record<string, unknown>;
     request: Running['request'];
+    /** Start a fresh ephemeral thread with these developer instructions instead of forking the session (a companion's run). */
+    fresh?: { instructions: string | null };
   }): Promise<{ answer: string | null; error?: string; spent: number; usage: AskUsage[] | null }> => {
     const { sessionId, cwd, model, prompt, onText, onFork } = params;
     const done = use();
     const { sandbox, approvalPolicy } = codexModeSettings('default', true);
     // A throwaway fork answers: never written to disk, read-only, without MCP servers or hooks, and asking nothing.
-    const { thread, model: ran } = await withoutMcp(cwd, (config) => server.request('thread/fork', { threadId: sessionId, ephemeral: true, excludeTurns: true, cwd, approvalPolicy, sandbox, config: params.config?.(config) ?? config, ...(model ? { model } : {}) })).catch((failed: unknown) => {
+    const { thread, model: ran } = await withoutMcp(cwd, (config) => {
+      const common = { ephemeral: true, cwd, approvalPolicy, sandbox, config: params.config?.(config) ?? config, ...(model ? { model } : {}) };
+      // A companion's run starts fresh: a fork would carry its whole chat into every request of the run.
+      return params.fresh
+        ? server.request('thread/start', { ...common, ...(params.fresh.instructions ? { developerInstructions: params.fresh.instructions } : {}) })
+        : server.request('thread/fork', { threadId: sessionId, excludeTurns: true, ...common });
+    }).catch((failed: unknown) => {
       done();
       throw failed;
     });
@@ -464,11 +472,11 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
     ask: ({ sessionId, cwd, model, prompt, onText, onFork }) =>
       forkTurn({ sessionId, cwd, model, prompt, onText, onFork, timeoutMs: ASK_TIMEOUT_MS, tooLate: 'Codex took too long to answer', request: () => Promise.reject(new Error(READ_ONLY_REASON)) }).then(({ usage: _usage, ...answered }) => answered),
 
-    // A companion's look and its runs of its own (#424): the same throwaway fork, on the model its chat runs on, with
-    // the look's server for the fork alone and only its `tools` enabled in it. The sandbox is read-only and nothing is
+    // A companion's look and its runs of its own (#424): a fresh ephemeral thread (not a fork of its chat) with its
+    // system text as developer instructions, on the model its chat runs on, with the look's server for that thread alone and only its `tools` enabled in it. The sandbox is read-only and nothing is
     // asked, so only reading and those tools work; its calls are approved, anything else Codex asks is declined. Its
     // tokens go to Usage under the companion's chat, as Claude Code's look's do.
-    async look({ sessionId, cwd, prompt, server: own, tools, onFork }) {
+    async look({ sessionId, cwd, prompt, server: own, tools, onFork, system }) {
       const model = await server.request('thread/read', { threadId: sessionId }).then((r) => r.thread.model ?? null, () => null);
       // Seshboard's own tools by their plain name: another server's (`mcp__gmail__…`) and agent tools aren't in this fork.
       const enabled = tools.filter((tool) => !tool.includes('__') && !/^[A-Z]/.test(tool));
@@ -483,6 +491,7 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
         onFork,
         timeoutMs: LOOK_TIMEOUT_MS,
         tooLate: 'The look took too long.',
+        fresh: { instructions: system?.trim() || null },
         config: (base) => ({ ...base, mcp_servers: { ...obj(base.mcp_servers), ...servers } }),
         request: (request) => (ownToolApproval(request, servers) ? Promise.resolve({ action: 'accept', content: null, _meta: null }) : Promise.reject(new Error(READ_ONLY_REASON))),
       });
