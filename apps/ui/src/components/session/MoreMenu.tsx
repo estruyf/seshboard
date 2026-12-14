@@ -121,6 +121,7 @@ export function MoreMenu({
   title,
   onStop,
   provider = null,
+  readOnly = false,
   extra = [],
 }: {
   sessionId: string;
@@ -144,6 +145,8 @@ export function MoreMenu({
    * Code's actions it doesn't have yet (from `supports`, so the line shrinks as they come).
    */
   provider?: ProviderMenu | null;
+  /** Another provider's session Seshboard can't run (no driver): Start after and Link would queue or message on Claude Code, so they stay out. */
+  readOnly?: boolean;
   /** Minimal mode: the header's other buttons, first in the menu (Open in new window). */
   extra?: MenuEntry[];
 }) {
@@ -285,8 +288,7 @@ export function MoreMenu({
       : []),
     // A pipeline with this session as the parent (#179).
     runPipelineSubmenu(pipelines, { id: sessionId, projectRoot }),
-    startAfterEntry,
-    linkEntry,
+    ...(readOnly ? [] : [startAfterEntry, linkEntry]),
     keepAwakeEntry,
     {
       label: 'Check transcript…',
@@ -307,7 +309,7 @@ export function MoreMenu({
 
   const listed = provider ? providerEntries({ ...provider, onRename: provider.supports.includes('rename') && title !== null ? () => setRenaming(true) : null, onAgents, agents, note, shared: [startAfterEntry, linkEntry, keepAwakeEntry] }, openIn.entries) : entries;
   const shownEntries: MenuEntry[] = extra.length ? [...extra, 'separator', ...listed] : listed;
-  const label = provider ? 'More: open in, compact, tools, copy, note, link, keep awake, done' : `More: open in, project actions, agents${running ? ` (${running} running)` : ''}, stop session`;
+  const label = provider ? 'More: open in, compact, tools, copy, note, start after, link, keep awake, done' : `More: open in, project actions, agents${running ? ` (${running} running)` : ''}, stop session`;
   const error = actions.error ?? openIn.error;
   return (
     <div className="no-drag relative flex shrink-0 items-center" data-actions-bar>

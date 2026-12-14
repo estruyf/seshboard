@@ -2755,6 +2755,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
           profileId={profileId}
           title={summary ? title : null}
           onStop={activeHost ? () => void client?.call('session.close', { sessionId }) : null}
+          readOnly={readOnly}
           provider={
             otherProvider && !readOnly
               ? {

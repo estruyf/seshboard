@@ -532,13 +532,11 @@ function LocalNewSession() {
     setQueueWait({ kind: 'session', sessionId: request.sessionId });
     setQueueAuto(true);
     setStartAfterId(request.sessionId);
-    // A provider session's follow-up starts with that provider (picking another still works); Claude Code's keeps the project's profile.
+    // A provider session's follow-up starts with that provider (picking another still works); Claude Code's keeps the project's profile, also over a pin from before.
     const pin = startAfterProfile(request.profileId, profiles, catalog);
-    if (pin) {
-      pinnedProfile.current = pin;
-      setProfileOverride(pin);
-      setSwitched(null);
-    }
+    pinnedProfile.current = pin;
+    setProfileOverride(pin);
+    setSwitched(null);
   }, [startAfterRequest]);
   // Start session from a selection: the session's project (through `startIn`, above, in a new worktree), the text as the
   // prompt with a link to the session, and the session to go under. Nothing starts until you press Start.
