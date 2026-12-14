@@ -218,6 +218,8 @@ export function agySessionSource(connection: AcpConnection, { geminiDir, log = (
       if (!id) throw new Error('Antigravity made no fork');
       // Only made, not run: let go of it here, and list again so it shows (it has no step log until its first prompt).
       await connection.request('session/close', { sessionId: id }).catch(() => {});
+      // This process now keeps the fork as it was made, and replays that for every later read, never the turns it gets once it runs in the driver's: the next read starts a fresh one.
+      await oneAtATime(async () => connection.restart?.());
       listed = null;
       return id.toLowerCase();
     },

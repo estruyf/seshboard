@@ -85,6 +85,21 @@ describe('createAcpConnection', () => {
     await expect(gone.request('echo', {})).rejects.toMatchObject({ code: 'notInstalled' });
   });
 
+  it('restarts: the next request runs in a fresh process, unless a session is held in this one', async () => {
+    const connection = connect();
+    await connection.request('echo', {});
+    const first = connection.pid();
+    connection.restart!();
+    expect(connection.pid()).toBeNull();
+    await connection.request('echo', {});
+    expect(connection.pid()).not.toBe(first);
+    const release = connection.hold();
+    const held = connection.pid();
+    connection.restart!();
+    expect(connection.pid()).toBe(held);
+    release();
+  });
+
   it('refuses requests once disposed', async () => {
     const connection = connect();
     await connection.request('echo', {});

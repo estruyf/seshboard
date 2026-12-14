@@ -53,6 +53,8 @@ export interface AcpConnection {
   /** Called when a process ends while held: its sessions are gone, and must be loaded again in the next one. */
   onExit(listener: () => void): () => void;
   pid(): number | null;
+  /** Ends the process now when it can be spared, so the next request starts a fresh one: what an agent keeps in memory of a conversation it forked is not what the disk has. */
+  restart?(): void;
   dispose(): Promise<void>;
 }
 
@@ -404,6 +406,9 @@ export function createAcpConnection(options: AcpConnectionOptions): AcpConnectio
       }
     },
     pid: () => (latest && !latest.exited ? (latest.child.pid ?? null) : null),
+    restart() {
+      if (latest && idle(latest)) stop(latest);
+    },
     onNotification(listener) {
       notificationListeners.add(listener);
       return () => {
