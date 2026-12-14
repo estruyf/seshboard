@@ -22,6 +22,7 @@ export type * from './usage.ts';
 export type * from './usageLimit.ts';
 export type * from './signIn.ts';
 export { SHARE_WEIGHTS, sharesOf, weightOf } from './usageWeights.ts';
+export { nestedTasks } from './backgroundNesting.ts';
 export * from './costEstimate.ts';
 export * from './locale.ts';
 export * from './contextCache.ts';

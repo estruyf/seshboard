@@ -1285,7 +1285,7 @@ export class SessionHost {
     if (message.subtype === 'background_tasks_changed') {
       // The full set every time (replace, don't pair start/finish events). Ambient tasks such as
       // live-update watchers aren't activity, so they don't count as background work.
-      const tasks = (message as { tasks?: Array<{ task_id: string; task_type: string; description: string; ambient?: boolean }> }).tasks ?? [];
+      const tasks = (message as { tasks?: Array<{ task_id: string; task_type: string; description: string; ambient?: boolean; parent_task_id?: string }> }).tasks ?? [];
       if (this.closing) return;
       // Keep the time a task was first seen, so its running time doesn't restart with every change.
       const seen = new Map(this.info.backgroundTasks.map((t) => [t.taskId, t.startedAt]));
@@ -1293,7 +1293,7 @@ export class SessionHost {
       this.update({
         backgroundTasks: tasks
           .filter((t) => !t.ambient)
-          .map((t) => ({ taskId: t.task_id, type: t.task_type, description: t.description, startedAt: seen.get(t.task_id) ?? now, ...(this.summaries.has(t.task_id) ? { summary: this.summaries.get(t.task_id) } : {}) })),
+          .map((t) => ({ taskId: t.task_id, type: t.task_type, description: t.description, startedAt: seen.get(t.task_id) ?? now, ...(this.summaries.has(t.task_id) ? { summary: this.summaries.get(t.task_id) } : {}), ...(t.parent_task_id ? { parentTaskId: t.parent_task_id } : {}) })),
       });
       for (const taskId of this.summaries.keys()) if (!tasks.some((t) => t.task_id === taskId)) this.summaries.delete(taskId);
       return;

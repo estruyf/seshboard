@@ -67,6 +67,8 @@ export const BackgroundTask = z.object({
   startedAt: z.number(),
   /** A one-line status of what the task does now (an agent's progress summary). Missing: none yet. */
   summary: z.string().optional(),
+  /** The background agent's task that started this one (a command an agent runs). Missing: Claude started it, or that agent is gone. */
+  parentTaskId: z.string().optional(),
 });
 export type BackgroundTask = z.infer<typeof BackgroundTask>;
 
