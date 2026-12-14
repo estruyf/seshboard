@@ -22,6 +22,8 @@ const MODEL_MS = 5_000;
 const MODEL_TTL_MS = 5 * 60_000;
 /** How long a lookup that failed, hung or found nothing is remembered (the default model meanwhile), so calls don't each wait for another one. */
 const MISS_TTL_MS = 60_000;
+/** The least budget left for which the model list is still waited for. */
+const MIN_LIST_BUDGET_MS = 1_500;
 /** Questions that run at once, across every helper that asks a provider: a burst of turns ending can't start a runtime each. */
 const MAX_AT_ONCE = 2;
 
@@ -62,17 +64,23 @@ export class ProviderAsker {
     }
   }
 
-  /** The model ids of a profile, remembered a few minutes; null when they can't be read in time (then nothing is ruled out). */
-  private async listed(profileId: string): Promise<string[] | null> {
+  /**
+   * The model ids of a profile, remembered a few minutes; null when they can't be read in time (then nothing is ruled
+   * out), remembered for a minute. It waits only out of `budgetMs`, keeping a second for the question: with less than
+   * 1.5 s left it isn't asked at all.
+   */
+  private async listed(profileId: string, budgetMs: number): Promise<string[] | null> {
     if (!this.deps.models) return null;
     const known = this.lists.get(profileId);
     if (known && known.until > this.now()) return known.ids;
+    if (budgetMs < MIN_LIST_BUDGET_MS) return null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const ids = await Promise.race([this.deps.models(profileId), new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error('timed out')), this.deps.modelMs ?? MODEL_MS)))]);
+      const ids = await Promise.race([this.deps.models(profileId), new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error('timed out')), Math.min(this.deps.modelMs ?? MODEL_MS, budgetMs - 1_000))))]);
       this.lists.set(profileId, { ids, until: this.now() + MODEL_TTL_MS });
       return ids;
     } catch {
+      this.lists.set(profileId, { ids: null, until: this.now() + MISS_TTL_MS });
       return null;
     } finally {
       clearTimeout(timer);
@@ -93,7 +101,7 @@ export class ProviderAsker {
     try {
       const started = this.now();
       // A saved choice whose model the account no longer has: nothing is asked, and the caller's own model runs.
-      const ids = params.model ? await this.listed(params.profileId) : null;
+      const ids = params.model ? await this.listed(params.profileId, params.timeoutMs) : null;
       if (params.model && ids && !ids.includes(params.model)) {
         this.deps.log('debug', `A question for ${params.profileId} (${params.sessionId}): ${params.model} is not among its models, skipped`);
         return null;
@@ -153,6 +161,9 @@ export interface PreferredHelperDeps {
   now?: () => number;
 }
 
+/** A budget shorter than this (Auto model's) is too short for a cold start: running out of it doesn't rest the picked model. */
+const SHORT_BUDGET_MS = 10_000;
+
 /** How long Haiku asks directly after the picked model failed, timed out or gave an unusable answer. */
 export const PREFERRED_COOLDOWN_MS = 60_000;
 
@@ -160,7 +171,8 @@ export const PREFERRED_COOLDOWN_MS = 60_000;
  * `Summarizer.preferred` and `ModelRouter.preferred`: the profile and model picked in Settings answer in place of Haiku.
  * Null (Haiku asks) when none is picked, it wasn't asked (the profile can't answer one question, the model is gone, the
  * limit is reached) or it is cooling down after a failure. A failed call, or an answer `accept` refuses, comes back with
- * no answer (its tokens are still the caller's to record) and starts the cooldown for that profile and model.
+ * no answer (its tokens are still the caller's to record) and starts the cooldown for that profile and model, except a
+ * call that ran out of a short budget (Auto model's 5 s): a slow start isn't a broken model, and a longer call may still use it.
  */
 export function preferredHelper(deps: PreferredHelperDeps): (sessionId: string, input: string, system: string, timeoutMs: number, accept?: (text: string) => boolean) => Promise<PreferredAnswer | null> {
   const now = deps.now ?? Date.now;
@@ -170,10 +182,12 @@ export function preferredHelper(deps: PreferredHelperDeps): (sessionId: string, 
     if (!choice) return null;
     const key = `${choice.profileId}\0${choice.model}`;
     if ((coolUntil.get(key) ?? 0) > now()) return null;
+    const started = now();
     const result = await deps.asker.ask({ profileId: choice.profileId, model: choice.model, sessionId, system, input, timeoutMs });
     if (!result) return null;
     if (result.answer !== null && (!accept || accept(result.answer))) return { profileId: choice.profileId, ...result };
-    coolUntil.set(key, now() + PREFERRED_COOLDOWN_MS);
+    const ranOut = result.answer === null && timeoutMs < SHORT_BUDGET_MS && now() - started >= timeoutMs;
+    if (!ranOut) coolUntil.set(key, now() + PREFERRED_COOLDOWN_MS);
     return { profileId: choice.profileId, answer: null, usage: result.usage };
   };
 }

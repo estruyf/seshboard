@@ -222,7 +222,7 @@ import { ModelRouter, RoutingStore, stubRoute } from './autoModel/router.ts';
 import { CatchUpService } from './catchUp/catchUpService.ts';
 import { AttentionRecorder } from './attention/attentionRecorder.ts';
 import { ActivityService } from './activity/activityService.ts';
-import { stubDaySummary } from './activity/daySummary.ts';
+import { parseDaySummary, stubDaySummary } from './activity/daySummary.ts';
 import { CatchUpStore, CatchUpUsageStore, type CatchUpUsageEntry } from './catchUp/catchUpStore.ts';
 import { ProviderAsker, preferredHelper, providerFallback } from './catchUp/providerFallback.ts';
 import { stubAnswer, Summarizer } from './catchUp/summary.ts';
@@ -1381,7 +1381,12 @@ export function createEngine(options: EngineOptions): Engine {
     canAnswerOnce: (id) => providerHosts.canAnswerOnce(id),
     cheapModel: (id) => providerHosts.cheapModel(id),
     answerOnce: (params) => providerHosts.answerOnce(params),
-    models: (id) => providerHosts.modelIds(id),
+    // The picker lists Fit with AI's default model too (`fitProfiles`), so that one is asked as well.
+    models: async (id) => {
+      const ids = await providerHosts.modelIds(id);
+      const fitDefault = fitDefaults().modelFor(id);
+      return fitDefault && !ids.includes(fitDefault) ? [...ids, fitDefault] : ids;
+    },
     log,
   });
   /** Asks the picked provider model in place of Haiku (`Summarizer.preferred`, `ModelRouter.preferred`). */
@@ -2823,7 +2828,7 @@ export function createEngine(options: EngineOptions): Engine {
       const runtimes = new Set(profiles.runtimes().map((p) => p.id));
       const fallback = runtimes.has(profiles.defaultId()) ? profiles.defaultId() : profiles.runtimes()[0]?.id;
       const profileId = sessionIds.map((id) => sessions.get(id)?.profileId).find((id) => id && runtimes.has(id)) ?? fallback;
-      return profileId ? dayWriter.ask(profileId, 'activity', input, system) : Promise.resolve(null);
+      return profileId ? dayWriter.ask(profileId, 'activity', input, system, (text) => parseDaySummary(text) !== null) : Promise.resolve(null);
     },
     useModel: () => activitySummaries,
   });

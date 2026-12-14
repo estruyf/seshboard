@@ -305,6 +305,45 @@ describe('the helper model (Summarizer.preferred)', () => {
     expect(failing.asked).toHaveLength(2);
   });
 
+  it('does not rest the picked model when a short budget (Auto model) ran out, so a longer call still asks it', async () => {
+    let at = 0;
+    const budgets: number[] = [];
+    const asker = new ProviderAsker({
+      canAnswerOnce: () => true,
+      cheapModel: async () => 'cheap',
+      answerOnce: async (p) => {
+        budgets.push(p.timeoutMs);
+        if (budgets.length > 1) return { answer: 'ok', usage: [] };
+        at += 5_000;
+        return { answer: null, error: 'Copilot took too long to answer', usage: [] };
+      },
+      log: () => {},
+    });
+    const preferred = preferredHelper({ asker, choice: () => ({ profileId: 'copilot', model: 'm' }), now: () => at });
+    expect(await preferred('auto-model', 'i', 's', 5_000)).toMatchObject({ answer: null });
+    expect(await preferred('catch-up', 'i', 's', 16_000)).toMatchObject({ answer: 'ok' });
+    expect(budgets).toHaveLength(2);
+  });
+
+  it('skips the model list when little budget is left, and remembers a list that failed', async () => {
+    const lists: string[] = [];
+    const asked: Array<string | null> = [];
+    const asker = new ProviderAsker({
+      canAnswerOnce: () => true,
+      cheapModel: async () => 'cheap',
+      answerOnce: async (p) => (asked.push(p.model), { answer: 'ok', usage: [] }),
+      models: async (id) => (lists.push(id), Promise.reject(new Error('runtime gone'))),
+      log: () => {},
+    });
+    const preferred = preferredHelper({ asker, choice: () => ({ profileId: 'copilot', model: 'm' }) });
+    await preferred('a', 'i', 's', 1_000);
+    expect(lists).toEqual([]);
+    await preferred('b', 'i', 's', 5_000);
+    await preferred('c', 'i', 's', 5_000);
+    expect(lists).toEqual(['copilot']);
+    expect(asked).toEqual(['m', 'm', 'm']);
+  });
+
   it('does not ask for a saved model the profile no longer has, and asks when the list cannot be read', async () => {
     const asked: Array<string | null> = [];
     const asker = (models: ProviderAskerDeps['models']) =>

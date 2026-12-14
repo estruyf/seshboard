@@ -809,6 +809,18 @@ describe('settings export and import', () => {
     expect(importWith('editor').apply().preferences).toEqual({ fileLinkClick: 'editor' });
   });
 
+  it('keeps the helper model on this computer: a file never carries it and an import never sets it', () => {
+    const picked = { ...DEFAULT_PREFERENCES, helperModel: { profileId: 'copilot-1', model: 'gpt-6-luna' } };
+    const target = mac();
+    const file = roundTrip(target.stores, picked);
+    expect(file.preferences).not.toHaveProperty('helperModel');
+    // A file from a build that did carry it changes nothing and has no line in the preview.
+    file.preferences = { colorScheme: 'dark', helperModel: { profileId: 'other-account', model: 'x' } };
+    const plan = planImport(target.stores, file, { ...ALL, mode: 'replace', preferences: picked });
+    expect(plan.apply().preferences).toEqual({ colorScheme: 'dark' });
+    expect(plan.preview.changes.filter((c) => c.section === 'preferences').map((c) => c.label)).toEqual(['Appearance']);
+  });
+
   it('skips folders missing on this Mac unless they are pointed elsewhere', () => {
     const source = mac();
     const gone = tempDir();

@@ -25,7 +25,9 @@ export function HelperModelSettings() {
             : !profiles
               ? 'Loading the models of your other profiles…'
               : options.length === 1
-                ? 'Add a GitHub Copilot profile in Settings › Profiles to pick one of its models here.'
+                ? profiles.some((p) => p.provider !== 'claude' && !p.unavailable)
+                  ? 'The models of your other profiles could not be read. Try again in a moment.'
+                  : 'Add a GitHub Copilot profile in Settings › Profiles to pick one of its models here.'
                 : 'Catch-ups, commit messages, the day in short and Auto model. What they read, such as your prompt and parts of the transcript, goes to the picked provider instead of Claude, and its tokens count there. If it fails, Haiku writes them.'}
         </span>
       </span>

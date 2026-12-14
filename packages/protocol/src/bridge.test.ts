@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { sanitizeHelperModel } from './autoModel.ts';
 import { DEFAULT_PREFERENCES, NAV_RAIL_ITEMS, DEFAULT_SOUNDS, FILE_LINK_CLICK_REVISION, mergePreferences, preferencesFromDisk, resolveSound, sanitizePreferences, type SoundList, type SoundPrefs } from './bridge.ts';
 
 describe('contextWarning preference', () => {
@@ -468,5 +469,20 @@ describe('setupCompletedAt preference', () => {
     expect(sanitizePreferences({ minimalMode: true })).toEqual({ minimalMode: true });
     expect(sanitizePreferences(mergePreferences({ ...DEFAULT_PREFERENCES }, { minimalMode: true })).setupCompletedAt).toBeNull();
     expect(sanitizePreferences({ setupCompletedAt: 'soon' })).toEqual({});
+  });
+});
+
+describe('the helper model preference', () => {
+  const picked = { profileId: 'copilot-1', model: 'gpt-6-luna' };
+  it('sanitizeHelperModel keeps a profile and a model, and turns anything else into Haiku (null)', () => {
+    expect(sanitizeHelperModel(picked)).toEqual(picked);
+    expect(sanitizeHelperModel({ ...picked, extra: 1 })).toEqual(picked);
+    for (const bad of [null, undefined, 'copilot', 3, [], {}, { profileId: '', model: 'm' }, { profileId: 'p', model: '' }, { profileId: 'p' }, { profileId: 1, model: 'm' }]) expect(sanitizeHelperModel(bad)).toBeNull();
+  });
+  it('sanitizePreferences keeps a saved choice, resets a broken one to null and leaves an absent one out', () => {
+    expect(sanitizePreferences({ helperModel: picked })).toEqual({ helperModel: picked });
+    expect(sanitizePreferences({ helperModel: { profileId: 'p' } })).toEqual({ helperModel: null });
+    expect(sanitizePreferences({})).toEqual({});
+    expect(DEFAULT_PREFERENCES.helperModel).toBeNull();
   });
 });
