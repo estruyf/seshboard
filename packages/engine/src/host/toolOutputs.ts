@@ -6,15 +6,35 @@ export type ToolOutputUpdate = { append: string } | { progress: string } | null;
 /** How often the windows hear a running tool's output, at most: a build can print thousands of lines a second. */
 export const TOOL_OUTPUT_MS = 150;
 
-/** Terminal escapes (colours, cursor moves), which the card shows as plain text. */
-const ESCAPES = /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[@-Z\\-_])/g;
+/** Terminal escapes (colours, cursor moves), which the card shows as plain text. An OSC (`ESC ]`) is only whole with its end. */
+const ESCAPES = /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[@-Z\\^_])/g;
+/** An escape the chunk cut off at its end: the next chunk completes it. */
+const PARTIAL = /\u001b(?:\[[0-?]*[ -/]*|\][^\u0007\u001b]*\u001b?)?$/;
+/** Longer than any escape a terminal sends unfinished: text, not an escape to wait for. */
+const PARTIAL_MAX = 256;
+/** Control characters other than tab, newline and carriage return (which `appendTail` reads), never shown. */
+const CONTROLS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
+
+/** The text to show: no escape waiting for its end, no control characters. */
+export function shownTail(text: string): string {
+  return text.replace(PARTIAL, '').replace(CONTROLS, '');
+}
 
 /**
- * The tail of a tool's output with `chunk` added: escapes left out, a line a progress bar redraws (`\r`) as it ends, and
- * only the last `max` characters, from a line's start where one is in them. Pure.
+ * The tail of a tool's output with `chunk` added: escapes and control characters left out, a line a progress bar
+ * redraws (`\r`) as it ends, and only the last `max` characters, from a line's start where one is in them. An escape the
+ * chunk cut off stays at the end until the next chunk ends it (`shownTail` leaves it out). Pure.
  */
 export function appendTail(tail: string, chunk: string, max = TOOL_OUTPUT_TAIL): string {
-  const text = (tail + chunk.replace(ESCAPES, '')).replace(/\r\n/g, '\n');
+  const all = (tail + chunk).replace(ESCAPES, '');
+  const partial = all.match(PARTIAL)?.[0] ?? '';
+  const held = partial.length > PARTIAL_MAX ? '' : partial;
+  return cutTail(all.slice(0, all.length - partial.length).replace(CONTROLS, ''), max) + held;
+}
+
+/** `raw` with its line breaks and redrawn lines read, cut to its last `max` characters. */
+function cutTail(raw: string, max: number): string {
+  const text = raw.replace(/\r\n/g, '\n');
   // A carriage return starts its line again: only what follows the last one stays (one at the very end waits for more).
   const lines = text.split('\n').map((line) => {
     const at = line.lastIndexOf('\r', line.length - 2);
@@ -55,7 +75,7 @@ export class ToolOutputs {
     const kept = tools.get(toolUseId);
     const next =
       'progress' in update
-        ? { kind: 'progress' as const, text: update.progress.replace(ESCAPES, '').slice(-TOOL_OUTPUT_TAIL) }
+        ? { kind: 'progress' as const, text: shownTail(update.progress.replace(ESCAPES, '')).slice(-TOOL_OUTPUT_TAIL) }
         : { kind: 'output' as const, text: appendTail(kept?.kind === 'output' ? kept.text : '', update.append) };
     if (kept && kept.kind === next.kind && kept.text === next.text) return;
     tools.set(toolUseId, next);
@@ -75,7 +95,7 @@ export class ToolOutputs {
 
   /** What the session's tools show now, for a window that starts watching mid-command. */
   current(sessionId: string): ToolOutput[] {
-    return [...(this.outputs.get(sessionId) ?? [])].map(([toolUseId, { kind, text }]) => ({ sessionId, toolUseId, kind, text }));
+    return [...(this.outputs.get(sessionId) ?? [])].map(([toolUseId, { kind, text }]) => ({ sessionId, toolUseId, kind, text: shownTail(text) }));
   }
 
   /** Sends what changed since the last time. */
@@ -87,7 +107,7 @@ export class ToolOutputs {
     for (const [sessionId, ids] of dirty) {
       for (const toolUseId of ids) {
         const output = this.outputs.get(sessionId)?.get(toolUseId);
-        if (output) this.emit({ sessionId, toolUseId, ...output });
+        if (output) this.emit({ sessionId, toolUseId, kind: output.kind, text: shownTail(output.text) });
       }
     }
   }

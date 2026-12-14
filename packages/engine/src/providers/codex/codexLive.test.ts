@@ -517,6 +517,10 @@ describe('CodexLive', () => {
     live.handle({ method: 'turn/completed', params: { threadId: th, turn: { id: 'lo', items: [], status: 'interrupted' } } });
     expect(seen.outputs.at(-1)).toEqual(['lo~m', null]);
     expect(seen.outputs).toHaveLength(4);
+    // Still running after its turn: what it prints has no card to go on.
+    live.handle(n('item/mcpToolCall/progress', { itemId: 'm', message: 'Indexing 3 of 9' }));
+    live.handle(n('item/commandExecution/outputDelta', { itemId: 'c', delta: 'late\n' }));
+    expect(seen.outputs).toHaveLength(4);
   });
 
   it('ends live output when Codex\'s thread breaks', () => {

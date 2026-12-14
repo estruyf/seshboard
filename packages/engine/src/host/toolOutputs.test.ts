@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ToolOutput } from '@seshboard/protocol';
-import { appendTail, ToolOutputs } from './toolOutputs.ts';
+import { appendTail, shownTail, ToolOutputs } from './toolOutputs.ts';
 
 describe('appendTail', () => {
   it('adds the chunk, without terminal colours, and keeps what a progress bar last drew', () => {
@@ -9,6 +9,17 @@ describe('appendTail', () => {
     // A carriage return at the end waits for what comes after it.
     expect(appendTail(appendTail('', 'step 1\r'), 'step 2\n')).toBe('step 2\n');
     expect(appendTail('', 'x\r\ny\r\n')).toBe('x\ny\n');
+  });
+
+  it('waits for the end of an escape a chunk cut off, and leaves out control characters', () => {
+    const first = appendTail('', 'ok \u001b[3');
+    expect(shownTail(first)).toBe('ok ');
+    expect(appendTail(first, '1mred\u001b[0m\n')).toBe('ok red\n');
+    // A link's escape (OSC 8) cut in its terminator.
+    expect(appendTail(appendTail('', 'see \u001b]8;;https://x.test\u001b'), '\\here')).toBe('see here');
+    expect(appendTail('', 'a\u0007b\u0000c\u0008\td\u007f\u001be\n')).toBe('abc\tde\n');
+    // An escape that never ends is text gone, not a wait that grows.
+    expect(appendTail('', `\u001b]${'x'.repeat(300)}`)).toBe('');
   });
 
   it('keeps only the last characters, from the start of a line', () => {
@@ -45,6 +56,20 @@ describe('ToolOutputs', () => {
     // An end of one that showed nothing says nothing.
     outputs.update('s', 'never', null);
     expect(sent).toHaveLength(3);
+  });
+
+  it('sends no escape a chunk cut off, nor control characters in a progress line', () => {
+    vi.useFakeTimers();
+    const sent: ToolOutput[] = [];
+    const outputs = new ToolOutputs((o) => sent.push(o), 150);
+    outputs.update('s', 't', { append: 'ok \u001b[3' });
+    outputs.update('s', 'm', { progress: 'Step\u0007 1\u001b[2K' });
+    vi.advanceTimersByTime(150);
+    expect(sent.map((o) => o.text)).toEqual(['ok ', 'Step 1']);
+    expect(outputs.current('s').map((o) => o.text)).toEqual(['ok ', 'Step 1']);
+    outputs.update('s', 't', { append: '1mred\n' });
+    vi.advanceTimersByTime(150);
+    expect(sent.at(-1)!.text).toBe('ok red\n');
   });
 
   it('drops a session\'s tools when its turn ends, with what was still to send', () => {

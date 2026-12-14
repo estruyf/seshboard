@@ -1,4 +1,4 @@
-import { useToolOutput } from '../../state/toolOutputStore.ts';
+import { useToolOutput, type LiveOutput } from '../../state/toolOutputStore.ts';
 import { lastLines } from './liveOutput.ts';
 
 /**
@@ -7,7 +7,11 @@ import { lastLines } from './liveOutput.ts';
  */
 export function LiveToolOutput({ sessionId, toolUseId, lines }: { sessionId: string; toolUseId: string; lines: number }) {
   const output = useToolOutput(sessionId, toolUseId);
-  if (!output) return null;
+  return output ? <LiveOutputView output={output} lines={lines} /> : null;
+}
+
+/** The output itself, apart from the store. */
+export function LiveOutputView({ output, lines }: { output: LiveOutput; lines: number }) {
   if (output.kind === 'progress') {
     return (
       <p className="truncate text-meta text-muted" data-live-output="progress">
@@ -17,9 +21,14 @@ export function LiveToolOutput({ sessionId, toolUseId, lines }: { sessionId: str
   }
   const text = lastLines(output.text, lines);
   if (!text) return null;
+  // A long token wraps in a narrow pane, and wrapped lines never make it taller than `lines` lines: the newest stay in view.
   return (
-    <pre className="overflow-hidden rounded bg-code px-2 py-1.5 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap text-muted select-text" data-live-output="output">
-      {text}
+    <pre
+      className="flex flex-col justify-end overflow-hidden rounded bg-code px-2 py-1.5 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap text-muted select-text [overflow-wrap:anywhere]"
+      style={{ maxHeight: `calc(${lines * 1.625}em + 0.75rem)` }}
+      data-live-output="output"
+    >
+      <span>{text}</span>
     </pre>
   );
 }

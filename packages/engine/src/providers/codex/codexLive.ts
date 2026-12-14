@@ -202,11 +202,12 @@ export class CodexLive {
         if (!this.summaries.has(itemId)) this.delta('thinking', params.delta);
         break;
       case 'item/commandExecution/outputDelta':
-        // What the command prints, on its card while it runs; its result has it all at the end.
-        if (turnId && itemId && typeof params.delta === 'string' && params.delta) this.output(codexItemId(turnId, itemId), { append: params.delta });
+        // What the command prints, on its card while it runs; its result has it all at the end. A command that outlived
+        // its turn has its card ended already: what it prints after waits for the next read.
+        if (turnId && this.items.has(itemId) && typeof params.delta === 'string' && params.delta) this.output(codexItemId(turnId, itemId), { append: params.delta });
         break;
       case 'item/mcpToolCall/progress':
-        if (turnId && itemId && str(params.message)?.trim()) this.output(codexItemId(turnId, itemId), { progress: str(params.message)!.trim() });
+        if (turnId && this.items.has(itemId) && str(params.message)?.trim()) this.output(codexItemId(turnId, itemId), { progress: str(params.message)!.trim() });
         break;
       case 'mcpServer/startupStatus/updated': {
         const name = str(params.name);
