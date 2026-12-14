@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { SdkRuntime } from '../host/hostManager.ts';
-import { ProviderAsker, preferredHelper, providerFallback } from './providerFallback.ts';
+import { ProviderAsker, preferredHelper, providerFallback, type ProviderAskerDeps } from './providerFallback.ts';
 import { claudeCannotRun, Summarizer, type SummarizerOptions } from './summary.ts';
 
 /** A Claude Code runtime that yields `events`, or throws `thrown` when started. */
@@ -264,6 +264,58 @@ describe('the helper model (Summarizer.preferred)', () => {
       expect(await summarizer(fakeSdk(haiku), { preferred }).ask.ask('p', 's1', 'i', 's')).toBe('haiku answer');
       expect(asked).toEqual([]);
     }
+  });
+
+  it('passes the caller\'s validator down, and gives the picked model only the start and answer time', async () => {
+    const seen: Array<{ timeoutMs: number; accept?: (text: string) => boolean }> = [];
+    const preferred: SummarizerOptions['preferred'] = async (_s, _i, _y, timeoutMs, accept) => (seen.push({ timeoutMs, accept }), null);
+    await summarizer(fakeSdk(haiku), { preferred, startMs: 1_000, answerMs: 2_000 }).ask.ask('p', 's1', 'i', 's', (t) => t.startsWith('{'));
+    expect(seen[0]!.timeoutMs).toBe(3_000);
+    expect(seen[0]!.accept!('{"a":1}')).toBe(true);
+    expect(seen[0]!.accept!('prose')).toBe(false);
+  });
+
+  it('asks Haiku for an answer the validator refuses, still records the picked model\'s tokens, and rests it for a minute', async () => {
+    let at = 0;
+    const { asked, asker } = setup({ answer: 'not json' });
+    const preferred = preferredHelper({ asker, choice: () => ({ profileId: 'copilot', model: 'gpt-6-luna' }), now: () => at });
+    const { ask, record } = summarizer(fakeSdk(haiku), { preferred });
+    const json = (t: string) => t.startsWith('{');
+    expect(await ask.ask('p', 's1', 'i', 's', json)).toBe('haiku answer');
+    expect(record).toHaveBeenCalledWith('copilot', expect.objectContaining({ model: 'gpt-6-luna' }));
+    // Resting: Haiku asks directly, the provider is not asked again.
+    at = 30_000;
+    expect(await ask.ask('p', 's2', 'i', 's', json)).toBe('haiku answer');
+    expect(asked).toHaveLength(1);
+    // After the minute it is tried again.
+    at = 61_000;
+    await ask.ask('p', 's3', 'i', 's', json);
+    expect(asked).toHaveLength(2);
+  });
+
+  it('rests the picked model after a failed call too, but not when it was only skipped', async () => {
+    let at = 0;
+    const failing = setup({ answer: null, error: 'not signed in' });
+    const preferred = preferredHelper({ asker: failing.asker, choice: () => ({ profileId: 'copilot', model: 'gpt-6-luna' }), now: () => at });
+    await preferred('a', 'i', 's', 5_000);
+    expect(await preferred('b', 'i', 's', 5_000)).toBeNull();
+    expect(failing.asked).toHaveLength(1);
+    at = 61_000;
+    await preferred('c', 'i', 's', 5_000);
+    expect(failing.asked).toHaveLength(2);
+  });
+
+  it('does not ask for a saved model the profile no longer has, and asks when the list cannot be read', async () => {
+    const asked: Array<string | null> = [];
+    const asker = (models: ProviderAskerDeps['models']) =>
+      new ProviderAsker({ canAnswerOnce: () => true, cheapModel: async () => 'cheap', answerOnce: async (p) => (asked.push(p.model), { answer: 'ok', usage: [] }), models, log: () => {} });
+    const gone = preferredHelper({ asker: asker(async () => ['gpt-6-luna']), choice: () => ({ profileId: 'copilot', model: 'old-model' }) });
+    expect(await gone('a', 'i', 's', 5_000)).toBeNull();
+    expect(asked).toEqual([]);
+    const there = preferredHelper({ asker: asker(async () => ['gpt-6-luna']), choice: () => ({ profileId: 'copilot', model: 'gpt-6-luna' }) });
+    expect(await there('a', 'i', 's', 5_000)).toMatchObject({ answer: 'ok' });
+    const unknown = preferredHelper({ asker: asker(async () => { throw new Error('runtime gone'); }), choice: () => ({ profileId: 'copilot', model: 'old-model' }) });
+    expect(await unknown('a', 'i', 's', 5_000)).toMatchObject({ answer: 'ok' });
   });
 
   it('shares the two-at-once limit with the fallback', async () => {

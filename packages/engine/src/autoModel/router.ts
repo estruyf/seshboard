@@ -141,8 +141,8 @@ export interface ModelRouterOptions {
    * Null when none is picked or it wasn't asked; an unusable or missing answer falls through to Haiku. Its tokens are
    * recorded on its own profile.
    */
-  preferred?: (sessionId: string, input: string, system: string, timeoutMs: number) => Promise<PreferredAnswer | null>;
-  /** How long the picked model has in all (10 seconds: the session waits for the pick, and Haiku still has its turn after). */
+  preferred?: (sessionId: string, input: string, system: string, timeoutMs: number, accept?: (text: string) => boolean) => Promise<PreferredAnswer | null>;
+  /** How long the picked model has in all (5 seconds: the session waits for the pick, and Haiku still has its turn after). */
   preferredMs?: number;
 }
 
@@ -264,13 +264,21 @@ export class ModelRouter {
   private async askPreferred(params: RouteParams, allowed: readonly AutoTier[], lean: AutoModelPrefs['lean']): Promise<{ routeId: string; route: Route; tokens: number } | null> {
     if (!this.options.preferred) return null;
     try {
-      const result = await this.options.preferred('auto-model', routingUserMessage(params.prompt, params.imageCount), routingSystemPrompt(allowed, lean), this.options.preferredMs ?? 10_000);
+      const result = await this.options.preferred('auto-model', routingUserMessage(params.prompt, params.imageCount), routingSystemPrompt(allowed, lean), this.options.preferredMs ?? 5_000, (text) => parseRoute(text, allowed) !== null);
       if (!result) return null;
       const route = result.answer === null ? null : parseRoute(result.answer, allowed);
       const tokens = emptyTokens();
       for (const usage of result.usage) for (const key of Object.keys(tokens) as Array<keyof TokenCounts>) tokens[key] += usage.tokens[key];
       const routeId = randomUUID();
-      if (sum(tokens) > 0) this.options.record(result.profileId, { id: routeId, at: Date.now(), model: result.usage[0]?.model ?? 'unknown', picked: route?.model ?? null, tokens });
+      // A row that can't be kept must not throw away a good pick.
+      try {
+        // The pick, on the session's own profile with no tokens, so "by Auto" in Usage finds it there; the tokens go
+        // to the profile that spent them, one row per model.
+        if (route) this.options.record(params.profileId, { id: routeId, at: Date.now(), model: result.usage[0]?.model ?? 'unknown', picked: route.model, tokens: emptyTokens() });
+        for (const usage of result.usage) if (sum(usage.tokens) > 0) this.options.record(result.profileId, { id: randomUUID(), at: Date.now(), model: usage.model, picked: null, tokens: usage.tokens });
+      } catch (error) {
+        this.options.log('debug', `Auto model routing: the helper model's usage was not recorded (${(error as Error).message})`);
+      }
       if (!route) {
         this.options.log('debug', `Auto model routing: the helper model gave no usable pick, Haiku asks instead`);
         return null;

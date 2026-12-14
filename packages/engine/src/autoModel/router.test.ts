@@ -150,7 +150,31 @@ describe('ModelRouter with a helper model', () => {
     expect(result).toMatchObject({ ok: true, model: 'opus', effort: 'high', tokens: 420 });
     expect(asked).toEqual([{ input: routingUserMessage('Plan the migration', 1), system: routingSystemPrompt(DEFAULT_AUTO_MODEL.allowed, DEFAULT_AUTO_MODEL.lean) }]);
     expect(calls).toEqual([]);
-    expect(records).toEqual([{ profileId: 'copilot', entry: expect.objectContaining({ model: 'gpt-6-luna', picked: 'opus' }) }]);
+    // The pick on the session's own profile (no tokens), so "by Auto" finds it; the tokens on the provider's.
+    expect(records).toEqual([
+      { profileId: 'work', entry: expect.objectContaining({ picked: 'opus', tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }) },
+      { profileId: 'copilot', entry: expect.objectContaining({ model: 'gpt-6-luna', picked: null, tokens: usage[0]!.tokens }) },
+    ]);
+    expect(result.ok && result.routeId).toBe(records[0]!.entry.id);
+  });
+
+  it('gives the picked model 5 seconds and asks the helper to refuse an answer that is no pick', async () => {
+    let seen: { timeoutMs: number; accept?: (text: string) => boolean } | null = null;
+    const { router } = routerFor(routerSdk([], { text: '{"model":"sonnet"}' }), DEFAULT_AUTO_MODEL, { preferred: async (_id, _input, _system, timeoutMs, accept) => ((seen = { timeoutMs, accept }), null) });
+    await router.route({ profileId: 'work', prompt: 'Rename it', imageCount: 0 });
+    expect(seen!.timeoutMs).toBe(5_000);
+    expect(seen!.accept!('{"model":"opus","reason":"Big."}')).toBe(true);
+    expect(seen!.accept!('maybe sonnet?')).toBe(false);
+  });
+
+  it('keeps a good pick when a usage row cannot be recorded, and records a row per model', async () => {
+    const two = [...usage, { model: 'gpt-6-mini', tokens: { input: 5, output: 1, cacheRead: 0, cacheWrite: 0 } }];
+    const rows: string[] = [];
+    const { router } = routerFor(routerSdk([], {}), DEFAULT_AUTO_MODEL, { preferred: async () => ({ profileId: 'copilot', answer: '{"model":"opus"}', usage: two }), record: (profileId, entry) => void rows.push(`${profileId}:${entry.model}`) });
+    expect(await router.route({ profileId: 'work', prompt: 'Plan it', imageCount: 0 })).toMatchObject({ ok: true, model: 'opus' });
+    expect(rows.filter((r) => r.startsWith('copilot'))).toEqual(['copilot:gpt-6-luna', 'copilot:gpt-6-mini']);
+    const broken = routerFor(routerSdk([], {}), DEFAULT_AUTO_MODEL, { preferred: async () => ({ profileId: 'copilot', answer: '{"model":"opus"}', usage }), record: () => { throw new Error('no scope'); } });
+    expect(await broken.router.route({ profileId: 'work', prompt: 'Plan it', imageCount: 0 })).toMatchObject({ ok: true, model: 'opus' });
   });
 
   it('asks Haiku when the picked model fails, gives nothing usable, or was not asked', async () => {

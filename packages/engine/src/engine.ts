@@ -1381,6 +1381,7 @@ export function createEngine(options: EngineOptions): Engine {
     canAnswerOnce: (id) => providerHosts.canAnswerOnce(id),
     cheapModel: (id) => providerHosts.cheapModel(id),
     answerOnce: (params) => providerHosts.answerOnce(params),
+    models: (id) => providerHosts.modelIds(id),
     log,
   });
   /** Asks the picked provider model in place of Haiku (`Summarizer.preferred`, `ModelRouter.preferred`). */
@@ -2776,6 +2777,7 @@ export function createEngine(options: EngineOptions): Engine {
     ...(options.stubCatchUp ? { stub: stubAnswer } : {}),
   });
   /** Ask Claude to commit: Haiku reads the change (up to about 10,000 tokens), so it has longer than a summary. */
+  const usableCommitMessage = (text: string) => parseCommitMessage(text) !== null;
   const commitWriter = new Summarizer({
     fallback: catchUpFallback,
     sdk,
@@ -2874,7 +2876,7 @@ export function createEngine(options: EngineOptions): Engine {
     profileOf: sessionProfile,
     agentOf: (id) => agentName(providerAdapterOf(id)?.id),
     changes: (cwd) => gitStatus.changes(cwd, 'uncommitted').catch(() => null),
-    summarize: (profileId, sessionId, input, system) => summarizer.ask(profileId, sessionId, input, system),
+    summarize: (profileId, sessionId, input, system, accept) => summarizer.ask(profileId, sessionId, input, system, accept),
     useModel: () => catchUpSummaries,
     emit: (sessionId, card) => broadcast('catchup.changed', { sessionId, catchUp: card }),
     log,
@@ -3930,7 +3932,7 @@ export function createEngine(options: EngineOptions): Engine {
       if (options.stubQueueStarts) return { message: stubCommitMessage(''), files: 0, branch: null, base: null, problem: null };
       const profileId = claudeProfileOf(run);
       const about = run.parentSessionId ?? runStore.steps(run.id).findLast((s) => s.sessionId)?.sessionId ?? run.id;
-      return previewPush(run.cwd, async (context) => parseCommitMessage(await commitWriter.ask(profileId, about, commitMessageInput(context), COMMIT_SYSTEM_PROMPT)), {
+      return previewPush(run.cwd, async (context) => parseCommitMessage(await commitWriter.ask(profileId, about, commitMessageInput(context), COMMIT_SYSTEM_PROMPT, usableCommitMessage)), {
         env: (await shell.ready).env,
         gh: defaultGh(),
         projectBase: projectPrBase(listProjects().find((p) => p.root === run.projectRoot)?.defaults ?? {}),
@@ -6952,7 +6954,7 @@ export function createEngine(options: EngineOptions): Engine {
         throw new RpcError('GIT_FAILED', error.message);
       });
       if (!context) throw new RpcError('NOTHING_TO_COMMIT', 'There is nothing to commit.');
-      const message = parseCommitMessage(await commitWriter.ask(sessionProfile(sessionId), sessionId, commitMessageInput(context), COMMIT_SYSTEM_PROMPT));
+      const message = parseCommitMessage(await commitWriter.ask(sessionProfile(sessionId), sessionId, commitMessageInput(context), COMMIT_SYSTEM_PROMPT, usableCommitMessage));
       if (!message) throw new RpcError('NO_MESSAGE', "Claude didn't write a commit message in time. Try again, or use Commit… to write one.");
       return { message };
     },

@@ -450,6 +450,13 @@ export class ProviderHosts {
     return !!this.adapterOf(profileId)?.driver?.answerOnce;
   }
 
+  /** The ids of the models this provider profile's account offers; rejects when its driver can't list them. */
+  async modelIds(profileId: string): Promise<string[]> {
+    const driver = this.adapterOf(profileId)?.driver;
+    if (!driver) throw new Error('no driver');
+    return (await driver.models()).map((m) => m.value);
+  }
+
   /** The cheapest model this provider profile's account has, null when its driver can't tell. A failed lookup rejects: the caller tells that from "none" and doesn't keep it long. */
   async cheapModel(profileId: string): Promise<string | null> {
     return (await this.adapterOf(profileId)?.driver?.cheapModel?.()) ?? null;

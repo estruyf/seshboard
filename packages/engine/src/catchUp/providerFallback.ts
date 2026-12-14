@@ -8,6 +8,8 @@ export interface ProviderAskerDeps {
   /** The cheapest model the profile's account has; null when it can't tell (its default then). */
   cheapModel(profileId: string): Promise<string | null>;
   answerOnce(params: { profileId: string; model: string | null; system: string; prompt: string; timeoutMs: number }): Promise<AskResult>;
+  /** The model ids the profile's account offers; a picked model that is not among them is not asked. Left out: no check. */
+  models?(profileId: string): Promise<string[]>;
   log(level: LogLevel, message: string): void;
   /** For tests: the clock, and how long the model list may take. */
   now?: () => number;
@@ -30,6 +32,7 @@ const MAX_AT_ONCE = 2;
  */
 export class ProviderAsker {
   private readonly models = new Map<string, { model: string | null; until: number }>();
+  private readonly lists = new Map<string, { ids: string[] | null; until: number }>();
   private running = 0;
   private readonly now: () => number;
 
@@ -59,6 +62,23 @@ export class ProviderAsker {
     }
   }
 
+  /** The model ids of a profile, remembered a few minutes; null when they can't be read in time (then nothing is ruled out). */
+  private async listed(profileId: string): Promise<string[] | null> {
+    if (!this.deps.models) return null;
+    const known = this.lists.get(profileId);
+    if (known && known.until > this.now()) return known.ids;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const ids = await Promise.race([this.deps.models(profileId), new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error('timed out')), this.deps.modelMs ?? MODEL_MS)))]);
+      this.lists.set(profileId, { ids, until: this.now() + MODEL_TTL_MS });
+      return ids;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   /**
    * One question on a profile. `model` left out: its cheapest. Null when it wasn't asked (the limit is reached, or the
    * provider can't answer); else what the provider said, with its tokens. Never throws on the provider's own failures.
@@ -72,6 +92,12 @@ export class ProviderAsker {
     this.running++;
     try {
       const started = this.now();
+      // A saved choice whose model the account no longer has: nothing is asked, and the caller's own model runs.
+      const ids = params.model ? await this.listed(params.profileId) : null;
+      if (params.model && ids && !ids.includes(params.model)) {
+        this.deps.log('debug', `A question for ${params.profileId} (${params.sessionId}): ${params.model} is not among its models, skipped`);
+        return null;
+      }
       const model = params.model ?? (await this.cheapest(params.profileId));
       // Finding the model is part of the time the helper has.
       const result = await this.deps.answerOnce({ profileId: params.profileId, model, system: params.system, prompt: params.input, timeoutMs: Math.max(1_000, params.timeoutMs - (this.now() - started)) });
@@ -112,7 +138,7 @@ export function providerFallback(deps: ProviderFallbackDeps): NonNullable<Summar
   };
 }
 
-/** What a picked provider model answered: the profile it ran on, its answer (null: none) and the tokens it used. */
+/** What a picked provider model answered: the profile it ran on, its answer (null: none, or one the caller can't use) and the tokens it used. */
 export interface PreferredAnswer {
   profileId: string;
   answer: string | null;
@@ -123,19 +149,31 @@ export interface PreferredHelperDeps {
   asker: ProviderAsker;
   /** Settings › Conversation › Helper model: the profile and model to ask in place of Claude Haiku, or null. */
   choice(): HelperModel | null;
+  /** For tests. */
+  now?: () => number;
 }
+
+/** How long Haiku asks directly after the picked model failed, timed out or gave an unusable answer. */
+export const PREFERRED_COOLDOWN_MS = 60_000;
 
 /**
  * `Summarizer.preferred` and `ModelRouter.preferred`: the profile and model picked in Settings answer in place of Haiku.
- * Null (Haiku asks) when none is picked or it wasn't asked (the profile can't answer one question any more, or the
- * limit is reached). A failed call is logged by the asker and comes back with no answer, so Haiku asks then too; its
- * tokens, if any, are still the caller's to record.
+ * Null (Haiku asks) when none is picked, it wasn't asked (the profile can't answer one question, the model is gone, the
+ * limit is reached) or it is cooling down after a failure. A failed call, or an answer `accept` refuses, comes back with
+ * no answer (its tokens are still the caller's to record) and starts the cooldown for that profile and model.
  */
-export function preferredHelper(deps: PreferredHelperDeps): (sessionId: string, input: string, system: string, timeoutMs: number) => Promise<PreferredAnswer | null> {
-  return async (sessionId, input, system, timeoutMs) => {
+export function preferredHelper(deps: PreferredHelperDeps): (sessionId: string, input: string, system: string, timeoutMs: number, accept?: (text: string) => boolean) => Promise<PreferredAnswer | null> {
+  const now = deps.now ?? Date.now;
+  const coolUntil = new Map<string, number>();
+  return async (sessionId, input, system, timeoutMs, accept) => {
     const choice = deps.choice();
     if (!choice) return null;
+    const key = `${choice.profileId}\0${choice.model}`;
+    if ((coolUntil.get(key) ?? 0) > now()) return null;
     const result = await deps.asker.ask({ profileId: choice.profileId, model: choice.model, sessionId, system, input, timeoutMs });
-    return result && { profileId: choice.profileId, ...result };
+    if (!result) return null;
+    if (result.answer !== null && (!accept || accept(result.answer))) return { profileId: choice.profileId, ...result };
+    coolUntil.set(key, now() + PREFERRED_COOLDOWN_MS);
+    return { profileId: choice.profileId, answer: null, usage: result.usage };
   };
 }

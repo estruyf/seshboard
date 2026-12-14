@@ -482,10 +482,10 @@ function SectionPage({ section, scrollRef }: { section: SettingsSection; scrollR
           <Section title="Catch-up">
             <CatchUpSettings />
           </Section>
-          <Section title="Auto model" description="Haiku reads the first prompt of a new session and picks the model it starts on. Picked once; after that, Auto only suggests.">
+          <Section title="Auto model" description="The helper model (Claude Haiku by default) reads the first prompt of a new session and picks the model it starts on. Picked once; after that, Auto only suggests.">
             <AutoModelSettings />
           </Section>
-          <Section title="Helper model" description="Haiku writes the small helper answers by default. Pick a model from another profile to use it instead.">
+          <Section title="Helper model" description="Claude Haiku writes the small helper answers by default. Pick a model from another profile to use it instead.">
             <HelperModelSettings />
           </Section>
         </>

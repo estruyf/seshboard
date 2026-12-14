@@ -12,7 +12,7 @@ export function HelperModelSettings() {
   const profiles = useTriggersCopy((s) => s.fitProfiles);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
-    loadFitProfiles().catch(() => setFailed(true));
+    loadFitProfiles(true).catch(() => setFailed(true));
   }, []);
   const options = useMemo(() => helperModelOptions(profiles ?? [], choice), [profiles, choice]);
   return (
@@ -22,9 +22,11 @@ export function HelperModelSettings() {
         <span className="block text-meta text-muted">
           {failed
             ? 'The models of your other profiles could not be read.'
-            : options.length === 1
-              ? 'Add a GitHub Copilot profile in Settings › Profiles to pick one of its models here.'
-              : 'Catch-ups, commit messages, the day in short and Auto model. If it fails, Haiku writes them.'}
+            : !profiles
+              ? 'Loading the models of your other profiles…'
+              : options.length === 1
+                ? 'Add a GitHub Copilot profile in Settings › Profiles to pick one of its models here.'
+                : 'Catch-ups, commit messages, the day in short and Auto model. What they read, such as your prompt and parts of the transcript, goes to the picked provider instead of Claude, and its tokens count there. If it fails, Haiku writes them.'}
         </span>
       </span>
       <Select<string>
@@ -33,6 +35,7 @@ export function HelperModelSettings() {
         value={helperModelValue(choice)}
         onChange={(value) => update({ helperModel: helperModelOf(value) })}
         options={options}
+        disabled={!profiles && !failed && !choice}
         dataAttrs={{ 'data-helper-model': true }}
       />
     </div>
