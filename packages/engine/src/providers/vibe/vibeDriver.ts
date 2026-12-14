@@ -337,7 +337,7 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
           // A tool Vibe's own config let run with no callback, that the fork may not use: the turn stops, and says why.
           entry: (entry) => {
             if (unaskedRan) return;
-            const tool = vibeRanUnasked(entry, (name, card) => allows(name, card) || vibeReadsOnly(card));
+            const tool = vibeRanUnasked(entry, (name, card) => allows(name, card) || vibeReadsOnly(card, cwd));
             if (!tool) return;
             unaskedRan = true;
             error = unaskedMessage(tool, 'this turn');
@@ -411,12 +411,12 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
     sessions: () => new Set(running.keys()),
 
     // Ask's tokens stay off the person's usage (the fork is Seshboard's own question), as Codex's do.
-    ask: ({ sessionId, cwd, prompt, onText, onFork }) => forkTurn({ sessionId, cwd, prompt, onText, onFork, servers: [], allows: (_tool, card) => isReadOnlyTool(card.name, card.input) }).then(({ usage: _usage, ...answered }) => answered),
+    ask: ({ sessionId, cwd, prompt, onText, onFork }) => forkTurn({ sessionId, cwd, prompt, onText, onFork, servers: [], allows: (_tool, card) => isReadOnlyTool(card.name, card.input, cwd) }).then(({ usage: _usage, ...answered }) => answered),
 
     // A companion's look: the same throwaway fork, with the look's server for the fork alone, and its tools allowed.
     // What it spent is recorded under the companion's chat, as Claude Code's look is.
     look: ({ sessionId, cwd, prompt, server, tools, onFork }) =>
-      forkTurn({ sessionId, cwd, prompt, onText: () => {}, onFork, servers: vibeServers({ [server.name]: server.config }), allows: (tool, card) => isReadOnlyTool(card.name, card.input) || tools.some((t) => toolNames(server.name, t).includes(tool)) }),
+      forkTurn({ sessionId, cwd, prompt, onText: () => {}, onFork, servers: vibeServers({ [server.name]: server.config }), allows: (tool, card) => isReadOnlyTool(card.name, card.input, cwd) || tools.some((t) => toolNames(server.name, t).includes(tool)) }),
 
     status: (open) => options.status(open),
 
@@ -489,7 +489,7 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
           ? {
               entry: (entry: Loose) => {
                 if (unasked !== null) return;
-                const tool = vibeRanUnasked(entry);
+                const tool = vibeRanUnasked(entry, (_tool, card) => vibeReadsOnly(card, config.cwd));
                 if (!tool) return;
                 unasked = unaskedMessage(tool);
                 log('warn', `Vibe ${sessionId}: ${unasked}`);

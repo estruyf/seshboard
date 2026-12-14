@@ -10,6 +10,7 @@ import { openCacheDatabase, type CacheDatabase } from '../db/database.ts';
 import { LimitStore } from '../usageLimit/limitStore.ts';
 import { UsageLimits } from '../usageLimit/usageLimits.ts';
 import { ProviderHosts, type ProviderHostsDeps } from './providerHosts.ts';
+import { plainRepo } from '../system/testing.ts';
 
 const ID = 'c0ffee00-0000-4000-8000-000000000002';
 
@@ -435,8 +436,9 @@ describe('ProviderHosts session actions', () => {
   });
 
   it('lets a read-only step only read: it answers each request itself, with the read-only rule', async () => {
+    const repo = plainRepo();
     const { hosts, calls, events, last } = setup();
-    await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'Review it', attachments: [], model: null, readOnly: true });
+    await hosts.create({ profileId: 'work-copilot', cwd: repo, prompt: 'Review it', attachments: [], model: null, readOnly: true });
     expect(calls[0]).toBe('start:new:default:read-only');
     const ask = (requestId: string, toolName: string, input: Record<string, string>) =>
       events().permission({ requestId, toolName, input, toolUseId: null, title: null, description: null, decisionReason: null, blockedPath: null, alwaysLabel: null, agentId: null, createdAt: 0 });

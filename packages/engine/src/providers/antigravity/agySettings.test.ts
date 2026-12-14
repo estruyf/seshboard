@@ -1,7 +1,9 @@
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { plainRepo } from '../../system/testing.ts';
 import { agySettingsFile, agyUnsafeSetting, agyUnsafeSettingIn } from './agySettings.ts';
 
 describe('agyUnsafeSetting', () => {
@@ -29,6 +31,11 @@ describe('agyUnsafeSetting', () => {
 
   it('lets an allow rule for a read tool only through', () => {
     expect(agyUnsafeSetting('{"permissions":{"allow":["read(src/**)","command(git status)"]}}')).toBeNull();
+    // Not where the repository's own config makes git status run a program.
+    const risky = plainRepo();
+    execFileSync('git', ['config', 'core.fsmonitor', './watch'], { cwd: risky });
+    expect(agyUnsafeSetting('{"permissions":{"allow":["command(git status)"]}}', risky)).toBe('the allow rule "command(git status)"');
+    expect(agyUnsafeSetting('{"permissions":{"allow":["command(git status)"]}}', plainRepo())).toBeNull();
     // A fetch or a web page can carry the repository out in a URL.
     expect(agyUnsafeSetting('{"permissions":{"allow":["fetch(*)"]}}')).toBe('the allow rule "fetch(*)"');
     expect(agyUnsafeSetting('{"permissions":{"allow":["web"]}}')).toBe('the allow rule "web"');

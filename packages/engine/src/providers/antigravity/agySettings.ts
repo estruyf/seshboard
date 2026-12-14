@@ -1,6 +1,6 @@
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { isReadOnlyTool } from '../../host/sideQuestions.ts';
+import { isReadGit, repoConfigRunsPrograms } from '../../host/sideQuestions.ts';
 import { agyDataDir } from './agyFiles.ts';
 
 /** Antigravity's settings file: `<gemini-dir>/antigravity-cli/settings.json`. Seshboard only reads it. */
@@ -17,9 +17,10 @@ const COMMAND_NAMES: ReadonlySet<string> = new Set(['command', 'bash', 'run_comm
  * ("Tool Permission is always-proceed"), or null when none does, or when the file is missing, doesn't parse or has a shape
  * not known here (then nothing is claimed: the backstop in `unaskedGuard` still stops a tool that runs unasked).
  * Checked live (agy 1.5.30): `toolPermission: "always-proceed"` and an allow entry `command(<exact command>)` or `command(*)`
- * make a command run with no request, in `<gemini-dir>/antigravity-cli/settings.json`.
+ * make a command run with no request, in `<gemini-dir>/antigravity-cli/settings.json`. With `cwd`, a git read's rule is
+ * safe only where the repository's config makes git run no program (`repoConfigRunsPrograms`).
  */
-export function agyUnsafeSetting(text: string | null): string | null {
+export function agyUnsafeSetting(text: string | null, cwd?: string): string | null {
   if (!text) return null;
   let settings: unknown;
   try {
@@ -40,20 +41,20 @@ export function agyUnsafeSetting(text: string | null): string | null {
     const pattern = match[2];
     if (READ_NAMES.has(name)) continue;
     // A command is as safe as the command it names: one without a wildcard that only reads (`git status`).
-    if (COMMAND_NAMES.has(name) && pattern !== undefined && !/[*?[\]{}]/.test(pattern) && isReadOnlyTool('Bash', { command: pattern.trim() })) continue;
+    if (COMMAND_NAMES.has(name) && pattern !== undefined && !/[*?[\]{}]/.test(pattern) && isReadGit(pattern) && (cwd === undefined || !repoConfigRunsPrograms(cwd))) continue;
     return `the allow rule "${entry.trim()}"`;
   }
   return null;
 }
 
 /** The unsafe setting of this profile's file now, read each time (it is small, and a change takes effect at once). Null when there is no file or it can't be read. */
-export function agyUnsafeSettingIn(geminiDir: string): string | null {
+export function agyUnsafeSettingIn(geminiDir: string, cwd?: string): string | null {
   try {
     const file = agySettingsFile(geminiDir);
     // A pipe or /dev/zero behind the name must not freeze the engine: only a regular file that is small.
     const stat = statSync(file);
     if (!stat.isFile() || stat.size > MAX_SETTINGS_BYTES) return null;
-    return agyUnsafeSetting(readFileSync(file, 'utf8'));
+    return agyUnsafeSetting(readFileSync(file, 'utf8'), cwd);
   } catch {
     return null;
   }

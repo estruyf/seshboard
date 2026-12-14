@@ -1,4 +1,7 @@
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { ASK_THREADS_KEPT, threadTitle, type AskEvent, type AskItem, type AskThread, type AskThreadList, type LogLevel, type TokenCounts } from '@seshboard/protocol';
 
@@ -24,19 +27,115 @@ export const ASK_HISTORY = 20;
 
 /** Tools that only read. */
 const READ_TOOLS = new Set(['Read', 'Grep', 'Glob', 'LS']);
-/** `git status`, `diff`, `log` or `show`, without anything a shell would run or redirect. */
+/** `git status`, `diff`, `log` or `show`, without anything a shell would run or redirect (`git -c` included). */
 const READ_GIT = /^git[ \t]+(?:--no-pager[ \t]+)?(?:status|diff|log|show)(?:[ \t]+[^;&|`$<>()\\\n\r]*)?$/;
 
-/** Whether a tool call only reads: Read, Grep, Glob, or a git status, diff, log or show that writes no file. */
-export function isReadOnlyTool(name: string, input: Record<string, unknown>): boolean {
+/**
+ * Whether a tool call only reads: Read, Grep, Glob, or a git status, diff, log or show that writes no file, in a
+ * folder whose repository config doesn't make git run a program (`repoConfigRunsPrograms`). `cwd` is the folder the
+ * call runs in; without one, no git command counts as a read.
+ */
+export function isReadOnlyTool(name: string, input: Record<string, unknown>, cwd: string | null): boolean {
   if (READ_TOOLS.has(name)) return true;
-  if (name !== 'Bash') return false;
-  const command = typeof input.command === 'string' ? input.command.trim() : '';
-  if (!READ_GIT.test(command)) return false;
-  const words = shellWords(command);
+  if (name !== 'Bash' || typeof input.command !== 'string' || !isReadGit(input.command)) return false;
+  return cwd !== null && !repoConfigRunsPrograms(cwd);
+}
+
+/** Whether a command is a git status, diff, log or show that writes no file, by its words alone (not the repository's config). */
+export function isReadGit(command: string): boolean {
+  const trimmed = command.trim();
+  if (!READ_GIT.test(trimmed)) return false;
+  const words = shellWords(trimmed);
   // `--output` writes the diff or log to a file. It is looked for in the words the shell hands git, so quotes
   // (`"--output=x"`) don't hide it.
   return words !== null && !words.some((word) => word === '--output' || word.startsWith('--output='));
+}
+
+/** What a gate says when it refuses a git read for the repository's own config, or for a folder that isn't one (`refusalFor`). */
+export const GIT_CONFIG_REASON = 'Git commands are off here: this repository’s own git config (or a hook) makes git status, diff, log and show run a program, or the folder is not a git repository. Read the files instead.';
+
+/**
+ * The message for a tool call a read-only gate refused: `reason`, or `GIT_CONFIG_REASON` for a git read, which the gate
+ * only refuses for the folder's repository.
+ */
+export function refusalFor(name: string, input: Record<string, unknown>, reason: string): string {
+  return name === 'Bash' && typeof input.command === 'string' && isReadGit(input.command) ? GIT_CONFIG_REASON : reason;
+}
+
+/**
+ * Keys that make status, diff, log or show run a program: a diff tool or textconv, a filter (status and diff run its
+ * clean), a pager, a signature check's program, and what a partial clone's fetch of a missing object runs (its
+ * transport, credentials and alternates). As
+ * `git config --list` names them (section and key in lower case, subsection as written).
+ */
+const RISKY_KEY = /^(?:core\.(?:pager|sshcommand|gitproxy|askpass|alternaterefscommand)|pager\..+|diff\.external|diff\..+\.(?:command|textconv)|filter\..+\.(?:clean|smudge|process)|gpg\.(?:.+\.)?program|credential\.(?:.+\.)?helper|remote\..+\.uploadpack|protocol\.(?:.+\.)?allow)$/;
+/** `core.fsmonitor` as a boolean is git's own daemon; any other value is a program it runs. */
+const GIT_BOOL = /^(?:true|false|yes|no|on|off|1|0|)$/i;
+/** Folders checked lately, with the answer. */
+const configChecks = new Map<string, { at: number; risky: boolean }>();
+// shortcut: a change to the config shows up only after this, upgrade to watching the config files if a gate needs it at once.
+const CONFIG_CHECK_MS = 2000;
+// shortcut: the check runs git synchronously in the engine's process (Copilot's, Vibe's and Antigravity's guards and
+// agy's unasked guard can't await), three calls per repository, each up to this long, for at most `MAX_SUBMODULES`
+// submodules (more count as running a program); make the gates async to lift both.
+const GIT_TIMEOUT_MS = 1000;
+const MAX_SUBMODULES = 20;
+
+/**
+ * Whether the repository at `cwd` makes a git read run a program, through its own config (`.git/config`, a worktree's
+ * `config.worktree` and the files they include) or a post-index-change hook, which git status runs when it refreshes
+ * the index. Its submodules count the same way, each checked in its own folder: git status goes into each one checked out. Someone else, or an agent's earlier write, can put these there. The user's own global and system config
+ * are their choices (git-lfs's filter, a global difftastic) and don't count. Reading the config runs nothing. A folder
+ * that can't be read, or isn't in a repository, counts as one that does.
+ */
+export function repoConfigRunsPrograms(cwd: string): boolean {
+  const seen = configChecks.get(cwd);
+  if (seen && Date.now() - seen.at < CONFIG_CHECK_MS) return seen.risky;
+  let risky = true;
+  try {
+    risky = readRepoConfigRuns(cwd, { left: MAX_SUBMODULES });
+  } catch {
+    // Not a repository, no git, a config git can't parse: not a read we can vouch for.
+  }
+  configChecks.set(cwd, { at: Date.now(), risky });
+  return risky;
+}
+
+/** A repository's config entries as `git config --list --show-scope -z` gives them. */
+function configEntries(output: string): Array<{ scope: string; key: string; value: string }> {
+  // `-z`: each entry is its scope, then the key and value split by a newline.
+  const fields = output.split('\0');
+  const entries: Array<{ scope: string; key: string; value: string }> = [];
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const entry = fields[i + 1]!;
+    const newline = entry.indexOf('\n');
+    entries.push({ scope: fields[i]!, key: newline < 0 ? entry : entry.slice(0, newline), value: newline < 0 ? '' : entry.slice(newline + 1) });
+  }
+  return entries;
+}
+
+/** The index's gitlinks are its submodules, with each one's path from the top of the work tree. */
+const GITLINK = /^160000 [0-9a-f]+ \d\t/;
+
+function readRepoConfigRuns(cwd: string, submodules: { left: number }): boolean {
+  const git = (args: string[], where = cwd) => execFileSync('git', args, { cwd: where, encoding: 'utf8', timeout: GIT_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  let hooksScope: string | null = null;
+  for (const { scope, key, value } of configEntries(git(['config', '--list', '--show-scope', '--includes', '-z']))) {
+    if (key === 'core.hookspath') hooksScope = scope;
+    if ((scope === 'local' || scope === 'worktree') && (RISKY_KEY.test(key) || (key === 'core.fsmonitor' && !GIT_BOOL.test(value)))) return true;
+  }
+  const [top = '', hook = ''] = git(['rev-parse', '--show-toplevel', '--git-path', 'hooks/post-index-change']).split('\n');
+  // A hooks folder the user's own config names is theirs; the repository's own, or one its config names, is not.
+  if (hooksScope !== 'global' && hooksScope !== 'system' && hooksScope !== 'command' && existsSync(resolve(cwd, hook))) return true;
+  // Each checked-out submodule in its own folder, so its worktree's git folder, a git folder kept in place and its
+  // `includeIf` are git's own answer, and its submodules in turn.
+  for (const line of git(['ls-files', '--stage', '-z'], top).split('\0')) {
+    if (!GITLINK.test(line)) continue;
+    const path = join(top, line.slice(line.indexOf('\t') + 1));
+    if (!existsSync(join(path, '.git'))) continue;
+    if (--submodules.left < 0 || readRepoConfigRuns(path, submodules)) return true;
+  }
+  return false;
 }
 
 /**

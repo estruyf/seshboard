@@ -13,8 +13,8 @@ export const LOOK_TOOL_NAMES: readonly string[] = LOOK_TOOLS.map((tool) => `mcp_
  * tools (`LOOK_TOOLS`: its read tools, suggest, read_notes, write_notes, find_notes and notify_me). Everything else is refused: edits, other commands, other servers' tools, and the companion's tools that start,
  * message or save.
  */
-export function lookAllows(name: string, input: Record<string, unknown>): boolean {
-  return isReadOnlyTool(name, input) || name === TOOL_SEARCH || LOOK_TOOL_NAMES.includes(name);
+export function lookAllows(name: string, input: Record<string, unknown>, cwd: string | null): boolean {
+  return isReadOnlyTool(name, input, cwd) || name === TOOL_SEARCH || LOOK_TOOL_NAMES.includes(name);
 }
 
 /**
@@ -43,9 +43,9 @@ export const WORK_REASON = 'This run can only read and use the tools it was give
  * (`report_action`), another server's as the agent names it (`mcp__gmail__search_threads`), and agent tools as they are
  * (`Skill`). Everything else is refused.
  */
-export function workAllows(allowed: readonly string[]): (name: string, input: Record<string, unknown>) => boolean {
+export function workAllows(allowed: readonly string[]): (name: string, input: Record<string, unknown>, cwd: string | null) => boolean {
   const names = new Set(allowed.map((tool) => (tool.includes('__') || /^[A-Z]/.test(tool) ? tool : `mcp__${SESSIONS_SERVER}__${tool}`)));
   // GitHub's built-in source: gh only, to read at Read (`Bash(gh:read)`), any gh command at Act (`Bash(gh)`).
   const command = (input: Record<string, unknown>) => (typeof input.command === 'string' ? input.command : '');
-  return (name, input) => isReadOnlyTool(name, input) || name === TOOL_SEARCH || names.has(name) || (name === 'Bash' && ((names.has('Bash(gh)') && isGh(command(input))) || (names.has('Bash(gh:read)') && isGhRead(command(input)))));
+  return (name, input, cwd) => isReadOnlyTool(name, input, cwd) || name === TOOL_SEARCH || names.has(name) || (name === 'Bash' && ((names.has('Bash(gh)') && isGh(command(input))) || (names.has('Bash(gh:read)') && isGhRead(command(input)))));
 }

@@ -43,7 +43,7 @@ import { SUGGESTION_MAX, type TurnOutcome } from '../host/sessionHost.ts';
 import type { LimitStop } from '../usageLimit/usageLimit.ts';
 import { summarise, type StoredUpNext } from '../host/upNextStore.ts';
 import { settledForMove } from '../host/hostManager.ts';
-import { isReadOnlyTool, READ_ONLY_REASON, type AskResult, type AskText } from '../host/sideQuestions.ts';
+import { isReadOnlyTool, READ_ONLY_REASON, refusalFor, type AskResult, type AskText } from '../host/sideQuestions.ts';
 import type { DriverSession, DriverSessionConfig, McpStdioServer, ProviderAdapter, ProviderDriver } from './provider.ts';
 import { mcpAppToolPolicy } from './mcpApps.ts';
 
@@ -1000,7 +1000,7 @@ export class ProviderHosts {
         // A read-only step answers by itself, with the same rule as Claude Code's read-only hook: reads run, the rest not.
         if (host.readOnly && host.session) {
           const input = request.input && typeof request.input === 'object' && !Array.isArray(request.input) ? (request.input as Record<string, unknown>) : {};
-          host.session.respond(request.requestId, isReadOnlyTool(request.toolName, input) ? { behavior: 'allow' } : { behavior: 'deny', message: READ_ONLY_REASON });
+          host.session.respond(request.requestId, isReadOnlyTool(request.toolName, input, host.startedIn ?? host.info.cwd) ? { behavior: 'allow' } : { behavior: 'deny', message: refusalFor(request.toolName, input, READ_ONLY_REASON) });
           return;
         }
         const full = { ...request, sessionId: id() };

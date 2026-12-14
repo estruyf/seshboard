@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import type { Effort, ImageAttachment, LogLevel, PermissionDecision, PermissionMode, PermissionRequest, SlashCommand, TokenCounts } from '@seshboard/protocol';
-import { ASK_TIMEOUT_MS, isReadOnlyTool, READ_ONLY_REASON, READ_ONLY_STEP_REASON, type AskText, type AskUsage } from '../../host/sideQuestions.ts';
+import { ASK_TIMEOUT_MS, isReadOnlyTool, READ_ONLY_REASON, READ_ONLY_STEP_REASON, refusalFor, type AskText, type AskUsage } from '../../host/sideQuestions.ts';
 import type { RawSessionMessage } from '../../claude/transcript.ts';
 import type { DriverEvents, DriverSession, DriverSessionConfig, DriverStatus, McpStdioServer, ProviderDriver } from '../provider.ts';
 import { AcpError, AUTH_REQUIRED, type AcpConnection } from '../acp/acpConnection.ts';
@@ -300,7 +300,7 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
         async permission(request) {
           guard.asked(request.toolCall.toolCallId);
           const card = agyToolCard(request.toolCall, noServers);
-          return acpOutcome(p.allows(request.toolCall, card) ? { behavior: 'allow' } : { behavior: 'deny', message: p.reason }, request.options ?? []);
+          return acpOutcome(p.allows(request.toolCall, card) ? { behavior: 'allow' } : { behavior: 'deny', message: refusalFor(card.toolName, card.input, p.reason) }, request.options ?? []);
         },
         crashed() {
           error = 'Antigravity stopped';
@@ -357,9 +357,9 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
     async ask({ sessionId, cwd, model, prompt, onText, onFork }) {
       if (askOff) throw new Error(ASK_OFF);
       // Read on each Ask: a change in agy's settings takes effect without a restart.
-      const unsafe = agyUnsafeSettingIn(geminiDir);
+      const unsafe = agyUnsafeSettingIn(geminiDir, cwd);
       if (unsafe) throw new Error(`Antigravity's own settings let tools run without asking, so Ask is off for this profile (${unsafe}).`);
-      const { usage: _usage, ...answered } = await forkTurn({ sessionId, cwd, model, prompt, onText, onFork, timeoutMs: ASK_TIMEOUT_MS, reason: READ_ONLY_REASON, allows: (_call, card) => isReadOnlyTool(card.toolName, card.input) });
+      const { usage: _usage, ...answered } = await forkTurn({ sessionId, cwd, model, prompt, onText, onFork, timeoutMs: ASK_TIMEOUT_MS, reason: READ_ONLY_REASON, allows: (_call, card) => isReadOnlyTool(card.toolName, card.input, cwd) });
       return answered;
     },
 
@@ -471,7 +471,7 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
       const guard = unaskedGuard(
         (call) => {
           const card = agyToolCard(call, ownServers);
-          return { toolName: card.toolName, allowed: isReadOnlyTool(card.toolName, card.input) };
+          return { toolName: card.toolName, allowed: isReadOnlyTool(card.toolName, card.input, config.cwd) };
         },
         (toolName) => {
           unasked = `Antigravity ran ${toolName} without asking (its own permission settings allow it), so this read-only step was stopped.`;
@@ -495,7 +495,7 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
           guard.asked(request.toolCall.toolCallId);
           const card = agyToolCard(request.toolCall, ownServers);
           // A read-only session: what only reads goes through, the rest is declined without a card.
-          if (readOnly) return Promise.resolve(acpOutcome(isReadOnlyTool(card.toolName, card.input) ? { behavior: 'allow' } : { behavior: 'deny', message: READ_ONLY_STEP_REASON }, request.options ?? []));
+          if (readOnly) return Promise.resolve(acpOutcome(isReadOnlyTool(card.toolName, card.input, config.cwd) ? { behavior: 'allow' } : { behavior: 'deny', message: refusalFor(card.toolName, card.input, READ_ONLY_STEP_REASON) }, request.options ?? []));
           const requestId = `${sessionId}~p${++cards}`;
           let shown: Omit<PermissionRequest, 'sessionId'>;
           try {

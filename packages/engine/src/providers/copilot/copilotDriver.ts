@@ -7,7 +7,7 @@ import type { Effort, ImageAttachment, ModelOption, PermissionDecision, Permissi
 import type { DriverEvents, DriverSession, DriverSessionConfig, DriverStatus, ProviderDriver } from '../provider.ts';
 import { backgroundTasks, cannotRewind, effortsOf, rewindOutcome, rewindPreview, rewindProblem, type CopilotTask } from './copilotActions.ts';
 import { mentionAttachments, type CopilotFileAttachment } from './copilotAttachments.ts';
-import { ASK_TIMEOUT_MS, isReadOnlyTool, NO_TOOLS_REASON, READ_ONLY_REASON, sumByModel, type AskText, type AskUsage } from '../../host/sideQuestions.ts';
+import { ASK_TIMEOUT_MS, isReadOnlyTool, NO_TOOLS_REASON, READ_ONLY_REASON, refusalFor, sumByModel, type AskText, type AskUsage } from '../../host/sideQuestions.ts';
 import type { ElicitationReply } from '../../host/elicitation.ts';
 import type { CopilotEvent } from './copilotEvents.ts';
 import { CopilotLive } from './copilotLive.ts';
@@ -378,7 +378,7 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
         onPermissionRequest: async (request) => {
           const asked = toPermissionRequest('fork', request);
           const input = asked.input && typeof asked.input === 'object' && !Array.isArray(asked.input) ? (asked.input as Record<string, unknown>) : {};
-          return params.allows(request, { name: asked.toolName, input }) ? { kind: 'approve-once' } : toCopilotDecision({ behavior: 'deny', message: params.reason });
+          return params.allows(request, { name: asked.toolName, input }) ? { kind: 'approve-once' } : toCopilotDecision({ behavior: 'deny', message: refusalFor(asked.toolName, input, params.reason) });
         },
       });
       try {
@@ -530,7 +530,7 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
 
     async ask({ sessionId, cwd, model, prompt, onText, onFork }) {
       // Ask's tokens stay off your usage: the fork is Seshboard's own question.
-      const { usage: _usage, ...answered } = await forkTurn({ sessionId, cwd, model, prompt, onText, onFork, timeoutMs: ASK_TIMEOUT_MS, tooLate: 'Copilot took too long to answer', reason: READ_ONLY_REASON, allows: (_request, card) => isReadOnlyTool(card.name, card.input) });
+      const { usage: _usage, ...answered } = await forkTurn({ sessionId, cwd, model, prompt, onText, onFork, timeoutMs: ASK_TIMEOUT_MS, tooLate: 'Copilot took too long to answer', reason: READ_ONLY_REASON, allows: (_request, card) => isReadOnlyTool(card.name, card.input, cwd) });
       return answered;
     },
 
@@ -553,7 +553,7 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
         tooLate: 'The look took too long.',
         reason,
         servers: { [server.name]: { type: 'local', ...server.config, tools: ['*'] } },
-        allows: (request, card) => allowed(card.name, card.input) || (request.kind === 'mcp' && request.serverName === server.name && typeof request.toolName === 'string' && tools.includes(request.toolName)),
+        allows: (request, card) => allowed(card.name, card.input, cwd) || (request.kind === 'mcp' && request.serverName === server.name && typeof request.toolName === 'string' && tools.includes(request.toolName)),
       });
     },
 

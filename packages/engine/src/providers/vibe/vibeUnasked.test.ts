@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { plainRepo } from '../../system/testing.ts';
 import { vibeCommandReadsOnly, vibeRanUnasked, vibeReadsOnly } from './vibeUnasked.ts';
 
 /** An `effect` entry as Vibe 3.2.3 leaves it once the tool ran (`fixtures/liveTurn.json`). */
@@ -12,7 +13,13 @@ const effect = (toolName: string, input: Record<string, unknown>, approvalSource
 
 describe('vibeCommandReadsOnly', () => {
   it("takes Vibe's own readers, piped and chained, and git's reads", () => {
-    for (const line of ["grep '#' f", 'sort -k2 a', 'ls', 'ls -la src', 'cat a.txt | wc -l', 'grep -rn "a|b" src && head -5 x', "grep 'end$' f", 'find . -name "*.ts"', 'git status', 'git log --oneline -5', 'sort -u a', 'uniq a']) expect(vibeCommandReadsOnly(line, 'darwin'), line).toBe(true);
+    for (const line of ["grep '#' f", 'sort -k2 a', 'ls', 'ls -la src', 'cat a.txt | wc -l', 'grep -rn "a|b" src && head -5 x', "grep 'end$' f", 'find . -name "*.ts"', 'sort -u a', 'uniq a']) expect(vibeCommandReadsOnly(line, 'darwin'), line).toBe(true);
+    const repo = plainRepo();
+    for (const line of ['git status', 'git log --oneline -5']) expect(vibeCommandReadsOnly(line, 'darwin', repo), line).toBe(true);
+  });
+
+  it('refuses a git read with no folder, whose config it cannot check', () => {
+    expect(vibeCommandReadsOnly('git status', 'darwin')).toBe(false);
   });
 
   it('refuses anything that writes, runs or expands', () => {
@@ -45,21 +52,22 @@ describe('vibeCommandReadsOnly', () => {
   });
 
   it('on Windows takes only one command of plain words', () => {
-    for (const line of ['type a.txt', 'dir src', 'findstr /s foo *.ts', 'git status']) expect(vibeCommandReadsOnly(line, 'win32'), line).toBe(true);
+    for (const line of ['type a.txt', 'dir src', 'findstr /s foo *.ts']) expect(vibeCommandReadsOnly(line, 'win32'), line).toBe(true);
+    expect(vibeCommandReadsOnly('git status', 'win32', plainRepo())).toBe(true);
     for (const line of ["type 'a & del x'", 'type "a" & del x', 'type a | more', 'type a; del x', 'type %TEMP%', 'type a^&b', 'type `$(rm x)', 'type @a', 'del x']) expect(vibeCommandReadsOnly(line, 'win32'), line).toBe(false);
   });
 });
 
 describe('vibeReadsOnly', () => {
   it("is a reader, Vibe's to-dos, a skill, a question, its explore subagent; never an unknown tool", () => {
-    expect(vibeReadsOnly({ name: 'Read', input: { file_path: 'a' } })).toBe(true);
-    expect(vibeReadsOnly({ name: 'TodoWrite', input: {} })).toBe(true);
-    expect(vibeReadsOnly({ name: 'Agent', input: { subagent_type: 'explore' } })).toBe(true);
-    expect(vibeReadsOnly({ name: 'Agent', input: { subagent_type: 'default' } })).toBe(false);
-    expect(vibeReadsOnly({ name: 'Write', input: { file_path: 'a' } })).toBe(false);
-    expect(vibeReadsOnly({ name: 'WebFetch', input: { url: 'https://x' } })).toBe(false);
-    expect(vibeReadsOnly({ name: 'mcp__db__drop', input: {} })).toBe(false);
-    expect(vibeReadsOnly({ name: 'file_system.something_new', input: {} })).toBe(false);
+    expect(vibeReadsOnly({ name: 'Read', input: { file_path: 'a' } }, null)).toBe(true);
+    expect(vibeReadsOnly({ name: 'TodoWrite', input: {} }, null)).toBe(true);
+    expect(vibeReadsOnly({ name: 'Agent', input: { subagent_type: 'explore' } }, null)).toBe(true);
+    expect(vibeReadsOnly({ name: 'Agent', input: { subagent_type: 'default' } }, null)).toBe(false);
+    expect(vibeReadsOnly({ name: 'Write', input: { file_path: 'a' } }, null)).toBe(false);
+    expect(vibeReadsOnly({ name: 'WebFetch', input: { url: 'https://x' } }, null)).toBe(false);
+    expect(vibeReadsOnly({ name: 'mcp__db__drop', input: {} }, null)).toBe(false);
+    expect(vibeReadsOnly({ name: 'file_system.something_new', input: {} }, null)).toBe(false);
   });
 });
 
