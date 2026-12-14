@@ -1,6 +1,7 @@
 /**
  * Real OpenAI Codex through its driver, with the user's own `codex` and login (their `CODEX_HOME`, used as it is): a
- * reply, a command approved in Ask before edits, a file written in Accept edits, Plan mode and a stop. Costs a few small
+ * reply, a command approved in Ask before edits, a file written in Accept edits, Plan mode and a stop, and a slow
+ * command's card before its end. Costs a few small
  * turns on the cheapest model at low effort. Opt-in, in a throwaway git repository only:
  * SESHBOARD_LIVE_CODEX_CWD=/path/to/throwaway/repo npx vitest run codexDriver.live
  * (SESHBOARD_LIVE_CODEX_MODEL picks the model.)
@@ -103,4 +104,39 @@ describe.skipIf(!cwd)('live Codex through its driver', () => {
       await adapter.dispose!();
     }
   }, 600_000);
+
+  it("shows a command's card while it runs, and its result when it ends", async () => {
+    const adapter = codexProvider({ profileId: 'live', codexHome: codexHome(process.env, homedir()), userHome: homedir(), log: (level, message) => console.log(`[${level}] ${message}`) });
+    const driver = adapter.driver!;
+    const states: string[] = [];
+    /** When each message came, by its uuid. */
+    const came = new Map<string, { at: number; message: RawSessionMessage }>();
+    const events: DriverEvents = {
+      stream: () => {},
+      messages: (m) => m.forEach((message) => came.set(message.uuid, { at: Date.now(), message })),
+      state: (state, error) => void states.push(error ? `${state}: ${error}` : state),
+      permission: () => {},
+      permissionDone: () => {},
+      usage: () => {},
+      model: () => {},
+    };
+    try {
+      const models = await driver.models();
+      const model = process.env.SESHBOARD_LIVE_CODEX_MODEL ?? (models.find((m) => /mini|nano|luna/i.test(m.value)) ?? models.at(-1)!).value;
+      const session = await driver.start({ cwd: cwd!, model, effort: 'low', permissionMode: 'default' }, events);
+      console.log(`thread ${session.sessionId}`);
+      await session.send('Run the shell command `sleep 5; echo slow` once. Then say done. Do nothing else.', []);
+      await until(() => states.some((s) => s === 'idle' || s.startsWith('error')));
+      const card = [...came.values()].find(({ message }) => JSON.stringify(message.message).includes('sleep 5') && message.type === 'assistant');
+      expect(card).toBeDefined();
+      const result = came.get(`${card!.message.uuid}~result`);
+      expect(result).toBeDefined();
+      // The card came when the command started, seconds before its result.
+      expect(result!.at - card!.at).toBeGreaterThan(3000);
+      await session.close();
+    } finally {
+      await driver.dispose();
+      await adapter.dispose!();
+    }
+  }, 300_000);
 });

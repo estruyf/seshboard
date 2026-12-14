@@ -7,7 +7,7 @@ import type { DriverEvents, DriverSession, DriverSessionConfig, DriverStatus, Pr
 import { AppServerError, type AppServer } from './appServer.ts';
 import { codexInput } from './codexInput.ts';
 import { codexItemId } from './codexEvents.ts';
-import { codexCardId, CodexLive } from './codexLive.ts';
+import { CODEX_THREADLESS_NOTES, codexCardId, CodexLive } from './codexLive.ts';
 import { CODEX_MODES, codexModeOf, codexModeSettings, modeOfSettings, sandboxPolicy, workspaceWriteConfig } from './codexModes.ts';
 import { COMPACT_COMMAND, codexCapabilities, configuredMcp, isCompact, isCompactWithMore, MCP_RECONNECT_BUSY, MCP_RECONNECT_NOT_LOADED, MCP_TOGGLE_REFUSED, COMPACT_NO_INSTRUCTIONS, COMPACT_NOT_STEERED, codexBackgroundTasks, REVIEW_COMMAND, REVIEW_NO_IMAGES, REVIEW_NOT_STEERED, reviewTarget } from './codexTools.ts';
 import { codexAnswer, codexPermissionRequest, codexPlanCard } from './codexPermissions.ts';
@@ -200,6 +200,8 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
     wired = [
       server.onNotification((notification) => {
         const threadId = threadOf(notification.params);
+        // A warning about Codex's config or a feature going away names no thread: every session here shows it.
+        if (!threadId && CODEX_THREADLESS_NOTES.has(notification.method)) for (const session of running.values()) session.notify(notification);
         const session = threadId ? running.get(threadId) : undefined;
         session?.notify(notification);
       }),

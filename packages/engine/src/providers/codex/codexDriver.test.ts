@@ -645,6 +645,16 @@ describe('codexDriver', () => {
     expect(logged).toEqual([expect.stringMatching(/converter failed/)]);
   });
 
+  it("hands Codex's warnings that name no thread to every session, and nothing else without a thread", async () => {
+    const { server, driver, handled } = setup();
+    await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+    await driver.start({ cwd: CWD, model: null, permissionMode: 'default', resume: OTHER }, recorder().events);
+    server.notify('configWarning', { summary: 'Unknown key' });
+    server.notify('deprecationNotice', { summary: 'Going away' });
+    server.notify('warning', { threadId: null, message: 'For no one' });
+    expect(handled.map((n) => n.method)).toEqual([`${T} configWarning`, `${OTHER} configWarning`, `${T} deprecationNotice`, `${OTHER} deprecationNotice`]);
+  });
+
   it('reports a crash on each session, and resumes the thread with the next message', async () => {
     const { server, driver, turnStarts, lives } = setup();
     await driver.models();
