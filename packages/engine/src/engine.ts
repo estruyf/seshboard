@@ -2705,8 +2705,12 @@ export function createEngine(options: EngineOptions): Engine {
    */
   const forkProviderStep = async (params: { from: string; prompt: string; model: string | null; effort: Effort | null; permissionMode: PermissionMode; readOnly: boolean }): Promise<string> => {
     if (!source.fork) throw new Error('Forking is not available');
-    const last = (await source.messages(params.from)).at(-1)?.uuid;
+    // At the agent's own last message: a turn can end on a tool's result (a read-only step whose edit was refused), which Antigravity and Vibe can't fork at.
+    const messages = await source.messages(params.from);
+    const last = (messages.findLast((m) => m.type === 'assistant') ?? messages.at(-1))?.uuid;
     if (!last) throw new Error('That step has no conversation to fork yet.');
+    // Its turn is over: let go of it first, since Vibe refuses to fork a session that is open (the next send resumes it).
+    await providerHosts.close(params.from);
     const forked = await source.fork(params.from, last);
     owned.add(forked);
     markOwned.run(forked, Date.now());
