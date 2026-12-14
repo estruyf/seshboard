@@ -69,7 +69,8 @@ function retryCause(info: unknown): Pick<ApiRetry, 'status' | 'noResponse'> {
  * A tool's card goes when it starts, as Claude Code's does, and its result when it ends: nothing waits for a tool that
  * runs long. Replies, thinking and notes go when they complete, and your own message as soon as it starts (the driver
  * sends it but doesn't report it). A turn starts with your prompt, even when its item comes late (Codex starts its MCP
- * servers first): what is ready before it waits for it, or for the turn's end in a turn without one (compact, review). The cards come in the order the thread read back has them; a result can come later
+ * servers first): what is ready before it waits for it. A turn the driver started without one (a review, a compaction)
+ * waits for nothing (`withoutPrompt`); one it never heard of waits for its end. The cards come in the order the thread read back has them; a result can come later
  * than there, and the transcript puts it on its card by id. A tool still running when its turn ends gets the result the
  * reader gives it then ("Interrupted"). Codex's plan steps (`turn/plan/updated`) and its warnings aren't in the thread
  * Codex keeps, so they go as notes Seshboard keeps (`keep`).
@@ -347,6 +348,14 @@ export class CodexLive {
     this.summaries.clear();
     this.clear();
     if (out.length) this.events.messages(out);
+  }
+
+  /** A turn the driver started without a prompt (a review, a compaction): nothing in it waits for one. */
+  withoutPrompt(turnId: string): void {
+    this.prompted.add(turnId);
+    const early = this.early.get(turnId);
+    this.early.delete(turnId);
+    if (early?.length) this.emit(early);
   }
 
   /** The turn's messages: now once its prompt went, else after it. */

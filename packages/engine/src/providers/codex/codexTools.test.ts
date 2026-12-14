@@ -75,7 +75,7 @@ describe('codexCapabilities', () => {
 });
 
 /** A running session over a fake app-server that has Tools, rename and compact. */
-async function running(options: { hooksFail?: boolean } = {}) {
+async function running(options: { hooksFail?: boolean; withoutPrompt?: string[] } = {}) {
   let started = 0;
   const fake = fakeAppServer({
     // The first session is T, a second one OTHER.
@@ -96,7 +96,7 @@ async function running(options: { hooksFail?: boolean } = {}) {
     'review/start': () => ({ turn: { id: 'review-1', items: [], itemsView: 'notLoaded', status: 'inProgress', error: null, startedAt: null, completedAt: null, durationMs: null }, reviewThreadId: T }),
     'turn/interrupt': () => ({}),
   });
-  const driver = codexDriver({ server: fake, status: async () => ({ binary: '/fake/codex', version: '0.167.0', signedIn: true, account: null, login: null, problem: null }), live: () => ({ handle: () => {} }) });
+  const driver = codexDriver({ server: fake, status: async () => ({ binary: '/fake/codex', version: '0.167.0', signedIn: true, account: null, login: null, problem: null }), live: () => ({ handle: () => {}, withoutPrompt: (id) => void options.withoutPrompt?.push(id) }) });
   const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, events());
   return { fake, driver, session };
 }
@@ -194,6 +194,22 @@ describe("a Codex session's Tools, rename and compact", () => {
     await expect(session.send('/review', [{ data: 'aGk=', mediaType: 'image/png' } as never])).rejects.toThrow(REVIEW_NO_IMAGES);
     await session.send('work', []);
     await expect(session.send('/review', [], true)).rejects.toThrow(REVIEW_NOT_STEERED);
+  });
+
+  it("tells the live reader that a compaction's and a review's turns have no prompt, and a message's turn does", async () => {
+    const withoutPrompt: string[] = [];
+    const { fake, session } = await running({ withoutPrompt });
+    const started = (id: string) => fake.notify('turn/started', { threadId: T, turn: { id, items: [], status: 'inProgress' } });
+    await session.send('/compact', []);
+    started('c-1');
+    fake.notify('turn/completed', { threadId: T, turn: { id: 'c-1', status: 'completed' } });
+    // The review's turn known from its answer, before or without its turn/started.
+    await session.send('/review', []);
+    started('review-1');
+    fake.notify('turn/completed', { threadId: T, turn: { id: 'review-1', status: 'completed' } });
+    await session.send('work', []);
+    started('turn-1');
+    expect(withoutPrompt).toEqual(['c-1', 'review-1']);
   });
 
   it('refuses /compact with instructions or an image, and steered into a running turn', async () => {

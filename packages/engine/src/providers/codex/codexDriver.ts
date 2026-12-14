@@ -21,6 +21,8 @@ export interface CodexLiveHandler {
   item?(itemId: string): ThreadItem | null;
   /** The process went: what still runs never ends by itself, so its cards end now ("Interrupted"). */
   abandon?(): void;
+  /** A turn Seshboard started without a prompt (a review, a compaction): its cards go at once, nothing waits for one. */
+  withoutPrompt?(turnId: string): void;
 }
 
 export interface CodexDriverOptions {
@@ -582,6 +584,8 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
        * turn's id, which comes with `turn/started`. Stop pressed meanwhile waits for it, as for `starting`.
        */
       let compacting = false;
+      /** A review was asked for and its turn hasn't started yet: like a compaction, a turn without your prompt. */
+      let reviewing = false;
       /** It crashed: the next message resumes it, with a new `CodexLive` (the old one's running items are gone). */
       let crashed = false;
       /** Loaded in the app-server process now; false after a crash, until the next message resumes it. */
@@ -770,6 +774,9 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
           if (notification.method === 'turn/started') {
             const id = str(obj(params.turn).id);
             if (id) turnKnown(id);
+            // A compaction's or a review's turn has no prompt of yours for its cards to wait for.
+            if (id && (compacting || reviewing)) live.withoutPrompt?.(id);
+            reviewing = false;
             compacting = false;
             plan = null;
             // A turn that starts meanwhile (Up next, a message you typed) leaves the plan behind.
@@ -994,10 +1001,15 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
             if (attachments.length) throw new Error(REVIEW_NO_IMAGES);
             if (steer && session.busy()) throw new Error(REVIEW_NOT_STEERED);
             starting = true;
+            reviewing = true;
             try {
-              turnKnown((await server.request('review/start', { threadId, target: review, delivery: 'inline' })).turn.id);
+              const { turn } = await server.request('review/start', { threadId, target: review, delivery: 'inline' });
+              // Its turn may start after the answer, or may have already.
+              if (reviewing) live.withoutPrompt?.(turn.id);
+              turnKnown(turn.id);
             } finally {
               starting = false;
+              reviewing = false;
             }
             return `codex-review-${randomUUID()}`;
           }

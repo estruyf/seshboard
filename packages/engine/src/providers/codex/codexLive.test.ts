@@ -432,6 +432,21 @@ describe('CodexLive', () => {
     expect(seen.messages[0]).toMatchObject({ message: { subtype: 'compact_boundary' } });
   });
 
+  it("sends a review's or a compaction's cards at once when the driver says its turn has no prompt", () => {
+    const { live, seen } = record();
+    const th = LIVE.threadId;
+    const turn = { id: 'rv', items: [], itemsView: 'notLoaded', status: 'inProgress', error: null, startedAt: 1, completedAt: null, durationMs: null };
+    live.handle({ method: 'turn/started', params: { threadId: th, turn } });
+    // Something came before the driver knew the turn's id: it goes then.
+    live.handle({ method: 'item/started', params: { threadId: th, turnId: 'rv', item: { type: 'commandExecution', id: 'c1', command: 'git diff', cwd: '/w', processId: null, source: 'agent', status: 'inProgress', commandActions: [], aggregatedOutput: null, exitCode: null, durationMs: null }, startedAtMs: 1000 } });
+    expect(seen.messages).toEqual([]);
+    live.withoutPrompt('rv');
+    expect(seen.messages.map((m) => m.uuid)).toEqual(['rv~c1']);
+    // What comes after goes as it starts, not at the turn's end.
+    live.handle({ method: 'item/started', params: { threadId: th, turnId: 'rv', item: { type: 'commandExecution', id: 'c2', command: 'git log', cwd: '/w', processId: null, source: 'agent', status: 'inProgress', commandActions: [], aggregatedOutput: null, exitCode: null, durationMs: null }, startedAtMs: 2000 } });
+    expect(seen.messages.map((m) => m.uuid)).toEqual(['rv~c1', 'rv~c2']);
+  });
+
   it('keeps Codex\'s guardian warnings as notes, and shows its config and deprecation warnings, which name no thread', () => {
     const { live, seen } = record();
     live.handle({ method: 'guardianWarning', params: { threadId: LIVE.threadId, message: 'Auto-review is off' } });
