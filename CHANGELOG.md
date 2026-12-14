@@ -187,6 +187,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **Codex sessions keep your own sandbox settings.** A Codex session now gets the network access and extra writable folders you set under `[sandbox_workspace_write]` in Codex's `config.toml`. Before, Seshboard turned the network off and dropped those folders on every message, so `gh` or `curl` failed in Auto mode.
 - **A companion's duties, brief and events cost far less, and a duty's Try it now works.** Each run now starts fresh, from the companion's role, its notes and what the run needs, instead of its whole chat: a GitHub duty's try takes about 70k tokens, not 500k or more. Runs could not reach the tool that reports their result, so a try failed with "It ended without a result". A GitHub duty may now filter with `--jq`, and gets your projects' repositories. On Codex, a companion's runs start fresh too. When a run ends without a result, it says why, such as "The run couldn't use GitHub: `gh pr list | head` was refused", and what it tried last.
 - **Mistral Vibe sessions start with the login from `vibe --setup`.** A Vibe signed in through the Keychain or the new Mistral sign-in no longer fails with "Missing MISTRAL_API_KEY" when Seshboard starts a session.
 - **Forked Mistral Vibe sessions show in the sidebar.** A session you fork, here or in Vibe's own CLI, was left out of the list as if it were a subagent's. Subagents stay out.

@@ -90,10 +90,22 @@ describe('codexDriver', () => {
     // In a mode that writes (the read-only sandbox has no writable roots; writing there asks, as anywhere).
     const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'acceptEdits', instructions: 'Project rules.', personalMemory: { text: '## Personal memory\n- [A](/m/a.md)', dir: '/m' } }, recorder().events);
     // `sandbox_workspace_write.writable_roots`, as in Codex's config.toml.
-    expect(server.calls[0]).toMatchObject({ method: 'thread/start', params: { developerInstructions: 'Project rules.\n\n## Personal memory\n- [A](/m/a.md)', config: { sandbox_workspace_write: { writable_roots: ['/m'] } } } });
+    expect(server.calls.find((c) => c.method === 'thread/start')).toMatchObject({ method: 'thread/start', params: { developerInstructions: 'Project rules.\n\n## Personal memory\n- [A](/m/a.md)', config: { sandbox_workspace_write: { writable_roots: ['/m'] } } } });
     await session.send('hi', []);
     const turnStart = server.calls.find((c) => c.method === 'turn/start');
     expect(turnStart?.params).toMatchObject({ sandboxPolicy: { type: 'workspaceWrite', writableRoots: ['/m'] } });
+    await session.close();
+  });
+
+  it("keeps Codex's own workspace sandbox settings on every turn: the network and its writable roots", async () => {
+    const workspace = { writable_roots: ['/brain'], network_access: true, exclude_tmpdir_env_var: false, exclude_slash_tmp: true };
+    const { server, driver, turnStarts } = setup({ mcp: () => ({ config: { sandbox_workspace_write: workspace } }) });
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'auto', personalMemory: { text: 'm', dir: '/m' } }, recorder().events);
+    expect(server.calls.find((c) => c.method === 'config/read')?.params).toEqual({ cwd: CWD });
+    // The thread's table replaces the config's own: it keeps its roots, plus the memory's.
+    expect(server.calls.find((c) => c.method === 'thread/start')?.params).toMatchObject({ config: { sandbox_workspace_write: { ...workspace, writable_roots: ['/brain', '/m'] } } });
+    await session.send('hi', []);
+    expect(turnStarts()[0]).toMatchObject({ approvalPolicy: 'never', sandboxPolicy: { type: 'workspaceWrite', writableRoots: ['/brain', '/m'], networkAccess: true, excludeSlashTmp: true } });
     await session.close();
   });
 
@@ -101,7 +113,7 @@ describe('codexDriver', () => {
     const { server, driver } = setup();
     const visualize = { command: '/Apps/Seshboard', args: ['/Apps/visualize.js'], env: { ELECTRON_RUN_AS_NODE: '1' } };
     const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default', mcpServers: { visualize } }, recorder().events);
-    expect(server.calls[0]).toMatchObject({ method: 'thread/start', params: { config: { mcp_servers: { visualize: { ...visualize, tool_timeout_sec: OWN_TOOL_TIMEOUT_SEC, default_tools_approval_mode: 'approve' } } } } });
+    expect(server.calls.find((c) => c.method !== 'config/read')!).toMatchObject({ method: 'thread/start', params: { config: { mcp_servers: { visualize: { ...visualize, tool_timeout_sec: OWN_TOOL_TIMEOUT_SEC, default_tools_approval_mode: 'approve' } } } } });
     await session.close();
   });
 
@@ -111,7 +123,7 @@ describe('codexDriver', () => {
     const rec = recorder();
     const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default', instructions: 'You are Nova.', mcpServers: { seshboard } }, rec.events);
     // Without the mode Codex asks before each call (its default `auto`, the tools carry no read-only hint).
-    expect(server.calls[0]).toMatchObject({ method: 'thread/start', params: { developerInstructions: 'You are Nova.', config: { mcp_servers: { seshboard: { ...seshboard, default_tools_approval_mode: 'approve' } } } } });
+    expect(server.calls.find((c) => c.method !== 'config/read')!).toMatchObject({ method: 'thread/start', params: { developerInstructions: 'You are Nova.', config: { mcp_servers: { seshboard: { ...seshboard, default_tools_approval_mode: 'approve' } } } } });
     const approval = (serverName: string) => ({ threadId: T, turnId: 'turn-1', serverName, mode: 'form', message: 'Allow start_session?', requestedSchema: { type: 'object', properties: {} }, _meta: { codex_approval_kind: 'mcp_tool_call', tool_name: 'start_session' } });
     await expect(server.ask('mcpServer/elicitation/request', approval('seshboard'))).resolves.toEqual({ action: 'accept', content: null, _meta: null });
     expect(rec.permissions).toHaveLength(0);
@@ -143,7 +155,7 @@ describe('codexDriver', () => {
   it('puts the skim marks first in the developer instructions', async () => {
     const { server, driver } = setup();
     const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default', appendSystem: 'Skim marks.', instructions: 'Project rules.' }, recorder().events);
-    expect(server.calls[0]).toMatchObject({ method: 'thread/start', params: { developerInstructions: 'Skim marks.\n\nProject rules.' } });
+    expect(server.calls.find((c) => c.method !== 'config/read')!).toMatchObject({ method: 'thread/start', params: { developerInstructions: 'Skim marks.\n\nProject rules.' } });
     await session.close();
   });
 
@@ -152,7 +164,7 @@ describe('codexDriver', () => {
     const { events } = recorder();
     const session = await driver.start({ cwd: CWD, model: 'gpt-5-mini', permissionMode: 'acceptEdits' }, events);
     expect(session.sessionId).toBe(T);
-    expect(server.calls[0]).toEqual({ method: 'thread/start', params: { cwd: CWD, approvalPolicy: 'on-request', sandbox: 'workspace-write', model: 'gpt-5-mini' } });
+    expect(server.calls.find((c) => c.method !== 'config/read')!).toEqual({ method: 'thread/start', params: { cwd: CWD, approvalPolicy: 'on-request', sandbox: 'workspace-write', model: 'gpt-5-mini' } });
     expect(server.holds).toBe(1);
     expect(server.handling()).toBe(true);
     await session.close();
@@ -165,7 +177,7 @@ describe('codexDriver', () => {
     const { server, driver } = setup();
     const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default', resume: OTHER }, recorder().events);
     expect(session.sessionId).toBe(OTHER);
-    expect(server.calls[0]).toEqual({ method: 'thread/resume', params: { threadId: OTHER, cwd: CWD, approvalPolicy: 'on-request', sandbox: 'read-only', excludeTurns: true } });
+    expect(server.calls.find((c) => c.method !== 'config/read')!).toEqual({ method: 'thread/resume', params: { threadId: OTHER, cwd: CWD, approvalPolicy: 'on-request', sandbox: 'read-only', excludeTurns: true } });
   });
 
   it("follows the model and mode Codex changes by itself, and ignores the echo of its own turns", async () => {
@@ -479,7 +491,7 @@ describe('codexDriver', () => {
     // A session that may write keeps its MCP servers (it asks before they run).
     const plain = setup();
     await plain.driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
-    expect(plain.server.calls[0]!.params).not.toHaveProperty('config');
+    expect(plain.server.calls.find((c) => c.method !== 'config/read')!.params).not.toHaveProperty('config');
   });
 
   it("won't start a read-only thread when Codex doesn't say which MCP servers it has", async () => {

@@ -152,7 +152,7 @@ describe('forking a Codex session', () => {
     });
     const driver2 = codexDriver({ server: other, status: async () => ({}) as never, live: () => ({ handle: () => {} }), closingRetryMs: 1 });
     await expect(driver2.start({ cwd: '/work', model: null, permissionMode: 'default', resume: F }, { stream() {}, messages() {}, state() {}, permission() {}, permissionDone() {}, usage() {}, model() {} })).rejects.toThrow('database');
-    expect(other.calls).toHaveLength(1);
+    expect(other.calls.filter((c) => c.method === 'thread/resume')).toHaveLength(1);
   });
 });
 

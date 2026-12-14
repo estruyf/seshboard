@@ -1,5 +1,5 @@
 import type { PermissionMode, ProviderMode } from '@seshboard/protocol';
-import type { AskForApproval, SandboxMode, SandboxPolicy } from './protocol.ts';
+import type { AskForApproval, SandboxMode, SandboxPolicy, WorkspaceWriteConfig } from './protocol.ts';
 
 /**
  * Seshboard's modes for a Codex session, named as Claude Code's. Codex splits each into a sandbox (what a command may
@@ -38,9 +38,24 @@ export function codexModeSettings(mode: PermissionMode, readOnly = false): Codex
   return mode in MODES ? MODES[mode as keyof typeof MODES] : MODES.default;
 }
 
-/** A sandbox as `turn/start` takes it: Codex's own defaults, with the network off as in its CLI. */
-export function sandboxPolicy(sandbox: SandboxMode, writableRoots: readonly string[] = []): SandboxPolicy {
-  return sandbox === 'read-only' ? { type: 'readOnly', networkAccess: false } : { type: 'workspaceWrite', writableRoots: [...writableRoots], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false };
+/**
+ * A sandbox as `turn/start` takes it. The workspace sandbox keeps what the user set in Codex's own config
+ * (`[sandbox_workspace_write]`: the network, more writable roots, the temp folders), since a turn's policy replaces it.
+ * Without it, Codex's defaults: the network off, as in its CLI.
+ */
+export function sandboxPolicy(sandbox: SandboxMode, writableRoots: readonly string[] = [], workspace: WorkspaceWriteConfig | null = null): SandboxPolicy {
+  if (sandbox === 'read-only') return { type: 'readOnly', networkAccess: false };
+  const roots = [...new Set([...(workspace?.writable_roots ?? []), ...writableRoots])];
+  return { type: 'workspaceWrite', writableRoots: roots, networkAccess: workspace?.network_access === true, excludeTmpdirEnvVar: workspace?.exclude_tmpdir_env_var === true, excludeSlashTmp: workspace?.exclude_slash_tmp === true };
+}
+
+/** `[sandbox_workspace_write]` in Codex's config, as `config/read` gives it; anything else in it is dropped. */
+export function workspaceWriteConfig(config: Record<string, unknown> | null | undefined): WorkspaceWriteConfig | null {
+  const table = config?.sandbox_workspace_write;
+  if (!table || typeof table !== 'object') return null;
+  const t = table as Record<string, unknown>;
+  const roots = Array.isArray(t.writable_roots) ? t.writable_roots.filter((root): root is string => typeof root === 'string') : [];
+  return { writable_roots: roots, network_access: t.network_access === true, exclude_tmpdir_env_var: t.exclude_tmpdir_env_var === true, exclude_slash_tmp: t.exclude_slash_tmp === true };
 }
 
 /**
