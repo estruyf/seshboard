@@ -144,6 +144,11 @@ export class CodexUsage {
     return (this.options.now ?? Date.now)();
   }
 
+  /** The limits as last read or updated, without reading: null before the first. */
+  current(): UsageSnapshot | null {
+    return this.snapshot;
+  }
+
   /** The limits now: the last read when it is fresh, else a new one. */
   get(refresh = false): Promise<CodexPlanUsage> {
     if (!refresh && this.readAt && this.now() - this.readAt < (this.options.maxAgeMs ?? MAX_AGE_MS)) return Promise.resolve({ usage: this.snapshot, error: this.error });
@@ -201,4 +206,19 @@ export class CodexUsage {
       }
     }
   }
+}
+
+/** The `codexErrorInfo` of a turn a plan's usage limit stopped (`TurnError`); the spend limits of an API key or a project have no reset. */
+export const USAGE_LIMIT_INFO = 'usageLimitExceeded';
+
+/**
+ * What a usage limit that stopped a turn says about itself, from the limits Codex last reported: the window that is
+ * full and, when more than one is, the one that resets last (the turn can't go on before). Without a full window the
+ * reset is unknown; the stop still counts, and resuming is by hand. The 5-hour window is Claude Code's `five_hour`, the
+ * week `seven_day`, so the notice names them the same.
+ */
+export function codexLimitStop(usage: UsageSnapshot | null, message: string | null): { kind: string | null; resetsAt: number | null; message: string | null } {
+  const full = (usage?.limits ?? []).filter((l) => l.isActive && l.resetsAt !== null).sort((a, b) => b.resetsAt! - a.resetsAt!)[0];
+  const kind = full?.group === 'session' ? 'five_hour' : full?.group === 'weekly' ? 'seven_day' : null;
+  return { kind, resetsAt: full?.resetsAt ?? null, message };
 }

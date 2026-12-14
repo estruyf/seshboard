@@ -4,7 +4,7 @@ import type { DriverStatus } from '../provider.ts';
 import { codexDriver } from './codexDriver.ts';
 import { fakeAppServer } from './codexFakes.ts';
 import { AppServerError } from './appServer.ts';
-import { CodexUsage, codexUsageSnapshot, mergeRateLimits, NO_LIMITS, readFailure, SIGNED_OUT } from './codexUsage.ts';
+import { CodexUsage, codexLimitStop, codexUsageSnapshot, mergeRateLimits, NO_LIMITS, readFailure, SIGNED_OUT } from './codexUsage.ts';
 import type { GetAccountRateLimitsResponse } from './protocol.ts';
 
 /** Made up, in the shape `account/rateLimits/read` answers with (codex-cli 0.167, a ChatGPT login): Codex's bucket and a model's. */
@@ -141,5 +141,32 @@ describe('the driver\'s plan usage', () => {
     await driver.dispose();
     server.notify('account/rateLimits/updated', { rateLimits: { limitId: 'codex', primary: { usedPercent: 50, windowDurationMins: 300, resetsAt: 1 } } });
     expect(heard).toEqual([12, 20]);
+  });
+});
+
+describe('codexLimitStop', () => {
+  const window = (over: Record<string, unknown>) => ({ percent: 100, severity: 'critical', isActive: true, scope: null, ...over });
+  const snapshot = (limits: unknown[]) => ({ fetchedAt: NOW, extraUsage: null, limits }) as never;
+
+  it("takes the reset of the window that is full, named as Claude Code's windows are", () => {
+    expect(codexLimitStop(snapshot([window({ kind: 'session', group: 'session', resetsAt: NOW + 3_600_000 }), window({ kind: 'weekly_all', group: 'weekly', percent: 41, isActive: false, resetsAt: NOW + 9e8 })]), 'Limit')).toEqual({ kind: 'five_hour', resetsAt: NOW + 3_600_000, message: 'Limit' });
+    expect(codexLimitStop(snapshot([window({ kind: 'weekly_all', group: 'weekly', resetsAt: NOW + 9e8 })]), null)).toMatchObject({ kind: 'seven_day', resetsAt: NOW + 9e8 });
+  });
+
+  it('waits for the last reset when more than one window is full', () => {
+    const both = snapshot([window({ kind: 'session', group: 'session', resetsAt: NOW + 3_600_000 }), window({ kind: 'weekly_all', group: 'weekly', resetsAt: NOW + 9e8 })]);
+    expect(codexLimitStop(both, null)).toMatchObject({ kind: 'seven_day', resetsAt: NOW + 9e8 });
+  });
+
+  it('has no reset to give when nothing is full, or Codex reported nothing yet', () => {
+    expect(codexLimitStop(snapshot([window({ kind: 'session', group: 'session', percent: 40, isActive: false, resetsAt: NOW + 1 })]), 'x')).toEqual({ kind: null, resetsAt: null, message: 'x' });
+    expect(codexLimitStop(null, null)).toEqual({ kind: null, resetsAt: null, message: null });
+  });
+
+  it('is what a CodexUsage holds after an update that fills a window', () => {
+    const usage = new CodexUsage({ read: async () => LIMITS, now: () => NOW });
+    expect(usage.current()).toBeNull();
+    usage.update({ rateLimits: { limitId: 'codex', primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: 1793990000 } } });
+    expect(codexLimitStop(usage.current(), null)).toMatchObject({ kind: 'five_hour', resetsAt: 1_793_990_000_000 });
   });
 });

@@ -3,6 +3,9 @@ import type { DriverEvents } from '../provider.ts';
 import { claudeTool, CopilotConverter, isHiddenTool, type CopilotEvent } from './copilotEvents.ts';
 import { modelOfChange } from './copilotFusion.ts';
 
+/** `session.error`'s `errorType` for the account's quota being used up (HTTP 402); a rate limit (429) is another type and passes. */
+export const QUOTA_ERROR_TYPE = 'quota';
+
 /** Events that show a model call got through, or the turn is over. */
 const PROGRESS = new Set(['assistant.message_delta', 'assistant.reasoning_delta', 'assistant.usage', 'assistant.message', 'tool.execution_start', 'session.idle', 'session.error', 'abort']);
 
@@ -29,7 +32,7 @@ export class CopilotLive {
   /** Premium requests this session has used while it ran here. */
   private spent = 0;
 
-  constructor(private readonly events: Pick<DriverEvents, 'stream' | 'messages' | 'state' | 'usage' | 'model' | 'compacting' | 'apiRetry' | 'step' | 'suggestion'>) {}
+  constructor(private readonly events: Pick<DriverEvents, 'stream' | 'messages' | 'state' | 'usage' | 'model' | 'compacting' | 'apiRetry' | 'step' | 'suggestion' | 'limit'>) {}
 
   handle(event: CopilotEvent): void {
     const data = (event.data ?? {}) as Record<string, unknown>;
@@ -129,11 +132,15 @@ export class CopilotLive {
         // A guess that came before the turn ended is offered now.
         if (this.reply) this.events.suggestion?.(this.reply);
         break;
-      case 'session.error':
+      case 'session.error': {
         this.endStep();
         this.clear();
-        this.events.state('error', str(data.message) ?? 'GitHub Copilot stopped with an error');
+        const message = str(data.message) ?? 'GitHub Copilot stopped with an error';
+        // The account's premium requests are used up (a 402): they reset monthly, so nothing waits for them by itself.
+        if (data.errorType === QUOTA_ERROR_TYPE) this.events.limit?.({ kind: 'premium_requests', resetsAt: null, message, resumes: false });
+        this.events.state('error', message);
         break;
+      }
       default:
         break;
     }

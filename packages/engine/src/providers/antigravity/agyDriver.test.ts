@@ -28,12 +28,13 @@ function recorder() {
     usage: () => {},
     model: () => {},
     mode: (m) => modes.push(m),
+    limit: (stop) => states.push(`limit: ${stop.message} resets ${stop.resetsAt}`),
   };
   return { events, states, messages, cards, done, modes };
 }
 
 /** An `agy acp` that starts sessions and answers prompts when the test says. */
-function fakeAgy(extra: Record<string, unknown> = {}) {
+function fakeAgy(extra: Record<string, unknown> = {}, driverOptions: { readUsage?: () => Promise<unknown> } = {}) {
   const prompts: Array<{ resolve: (value: unknown) => void; reject: (error: Error) => void; params: Record<string, unknown> }> = [];
   const fake = fakeAcpConnection({
     'session/new': { sessionId: ID, configOptions: AGY_DEMO_CONFIG, _meta: { antigravity: { tier: { name: 'Google AI Pro' } } } },
@@ -44,7 +45,7 @@ function fakeAgy(extra: Record<string, unknown> = {}) {
     ...extra,
   });
   const geminiDir = mkdtempSync(join(tmpdir(), 'seshboard-agy-driver-'));
-  const driver = agyDriver({ connection: fake.connection, geminiDir, binary: async () => ({ path: '/bin/agy', version: '1.5.12' }), has: async (id) => id === ID });
+  const driver = agyDriver({ connection: fake.connection, geminiDir, binary: async () => ({ path: '/bin/agy', version: '1.5.12' }), has: async (id) => id === ID, ...driverOptions });
   return { fake, driver, prompts, geminiDir };
 }
 
@@ -97,6 +98,22 @@ describe('agyDriver', () => {
     await session.close();
     expect(fake.requests.at(-1)!.method).toBe('session/close');
     expect(fake.holds()).toBe(0);
+  });
+
+  it("says a used-up quota stopped the turn, with the reset from a fresh read of it, before the failure; any other failure is none", async () => {
+    const week = { command: { data: { groups: [{ name: 'Gemini Models', buckets: [{ name: 'Weekly', window: 'weekly', remaining_fraction: 0, reset_time: '2026-12-20T13:35:34Z' }] }] } } };
+    const { driver, prompts } = fakeAgy({}, { readUsage: async () => week });
+    const r = recorder();
+    const session = await driver.start({ cwd: '/w', model: null, permissionMode: 'default' }, r.events);
+    await session.send('Hello', []);
+    prompts[0]!.reject(new AcpError('You have exhausted your quota on this model.', 'rpc', -32603));
+    await vi.waitFor(() => expect(r.states.at(-1)).toBe('error: You have exhausted your quota on this model.'));
+    expect(r.states.slice(-2)).toEqual([`limit: You have exhausted your quota on this model. resets ${Date.parse('2026-12-20T13:35:34Z')}`, 'error: You have exhausted your quota on this model.']);
+    await session.send('Again', []);
+    prompts[1]!.reject(new AcpError('Something else broke', 'rpc', -32603));
+    await tick();
+    expect(r.states.at(-1)).toBe('error: Something else broke');
+    expect(r.states.at(-2)).toMatch(/^running/);
   });
 
   it('loads a session it has, counting the prompts so far, and refuses one it does not', async () => {

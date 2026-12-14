@@ -20,6 +20,11 @@ export function resumeLine(resumeAt: number, now: number): string {
   return `Resumes at ${clockTime(resumeAt, now)}`;
 }
 
+/** The line for a limit that resumes nothing by itself (Copilot's monthly premium requests); null for one that does. */
+export function noResumeLine(limit: Pick<RemoteLimitStanding, 'resumes'>): string | null {
+  return limit.resumes === false ? 'It won’t resume by itself. Resume now tries again.' : null;
+}
+
 /** "2 messages held": queued messages waiting for the limit. Null when none are. */
 export function heldLine(count: number): string | null {
   if (count === 0) return null;

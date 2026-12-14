@@ -4103,6 +4103,21 @@ async function runSettingsSearchStep(win: BrowserWindow): Promise<string> {
  * demo-user, with one session in `~/.copilot`. Elsewhere, without Copilot CLI or its login, the step is skipped. The
  * profile is removed again, which puts the project back on the default profile.
  */
+/**
+ * Puts a session at a usage limit through the demo's limit file (the engine's `demoLimit`, watched every 200 ms), or
+ * takes it off again with null. Nothing is sent to a provider. False when this run has no demo file (a real home).
+ */
+function setDemoLimit(wanted: { sessionId: string; kind: string; resetsAt: number | null; resumes?: boolean } | null): boolean {
+  try {
+    const file = (JSON.parse(readFileSync(process.env.SESHBOARD_DEMO_USAGE ?? '', 'utf8')) as { limitFile?: string }).limitFile;
+    if (!file) return false;
+    writeFileSync(file, JSON.stringify(wanted));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function runProvidersStep(win: BrowserWindow): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const demo = !!process.env.SESHBOARD_SMOKE_DEMO;
@@ -4295,6 +4310,18 @@ async function runProvidersStep(win: BrowserWindow): Promise<string> {
     await shot(win, 'copilot-session-menu.png');
     pressKey(win, 'Escape');
     if (!menuOk) return "the Copilot session's ⋯ menu isn't Copilot's (Open in with Copilot CLI, Rename, Note, Agents, Start after, Link, Keep awake and Done, with no Claude Code only line)";
+    // Copilot's premium requests used up: the session says so and offers Resume now, with nothing to resume by itself.
+    if (!setDemoLimit({ sessionId: id, kind: 'premium_requests', resetsAt: null, resumes: false })) return 'the demo has no limit file to put the Copilot session at its quota';
+    {
+      const notice = `${view}.querySelector('[data-limit-notice="stopped"]')`;
+      if (!(await waitInPage(win, `!!${notice} && ${notice}.textContent.includes('Premium requests quota reached') && ${notice}.textContent.includes('won’t resume by itself') && !!${notice}.querySelector('[data-limit-notice-resume]') && !${notice}.querySelector('[data-limit-notice-arm]')`, 5_000))) {
+        const text = String(await js(`${notice}?.textContent ?? 'no notice'`));
+        setDemoLimit(null);
+        return `the Copilot session at its quota shows no notice with Resume now alone (${text})`;
+      }
+      setDemoLimit(null);
+      if (!(await waitInPage(win, `!${notice}`, 5_000))) return "the Copilot session's quota notice stayed after the limit was cleared";
+    }
     // Copilot's own fork and rewind on its messages (in its words), and Rename… and Delete… in its row's menu. Nothing is
     // picked: the demo's Copilot can't run them.
     const toolbar = (await js(
@@ -4519,6 +4546,21 @@ async function runCodexStep(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, `document.querySelector('[data-new-session-view] [data-profile-select]')?.dataset.value === ${JSON.stringify(profileId)}`, 5_000))) return "Start after this one… on a Codex session did not open New session on the Codex profile";
     await js(`document.querySelector('[data-session-id="${id}"]')?.click()`);
     if (!(await waitInPage(win, `!!${view}?.querySelector('[data-composer]')`, 10_000))) return 'the Codex session did not come back after Start after this one…';
+    // A usage limit of Codex's, with the reset it gave: the session offers Resume now and Resume when it resets, which arms it.
+    if (!setDemoLimit({ sessionId: id, kind: 'five_hour', resetsAt: Date.now() + 3_600_000 })) return 'the demo has no limit file to put the Codex session at its limit';
+    {
+      const notice = `${view}.querySelector('[data-limit-notice="stopped"]')`;
+      if (!(await waitInPage(win, `!!${notice} && ${notice}.textContent.includes('5-hour limit reached') && !!${notice}.querySelector('[data-limit-notice-resume]') && !!${notice}.querySelector('[data-limit-notice-arm]')`, 5_000))) {
+        const text = String(await js(`${notice}?.textContent ?? 'no notice'`));
+        setDemoLimit(null);
+        return `the Codex session at its limit shows no notice with Resume now and Resume when it resets (${text})`;
+      }
+      await js(`${notice}.querySelector('[data-limit-notice-arm]').click()`);
+      const armed = await waitInPage(win, `!!${notice}.querySelector('[data-limit-notice-resumes]') && ${notice}.textContent.includes('Resumes at')`, 5_000);
+      setDemoLimit(null);
+      if (!armed) return "Resume when it resets did not arm the Codex session";
+      if (!(await waitInPage(win, `!${notice}`, 5_000))) return "the Codex session's limit notice stayed after the limit was cleared";
+    }
 
     // 4b. Its other session draws the CI server's MCP App in the conversation (#289).
     const appProblem = await checkCodexMcpApp(win);

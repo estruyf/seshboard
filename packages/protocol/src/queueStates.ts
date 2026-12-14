@@ -102,6 +102,7 @@ const KIND_NAME: Record<string, string> = {
   seven_day_sonnet: 'Weekly Sonnet limit',
   seven_day_overage_included: 'Weekly limit',
   overage: 'Extra usage limit',
+  premium_requests: 'Premium requests quota',
 };
 
 /** "5-hour limit", "Weekly Opus limit"; "Usage limit" when Claude Code didn't say which. */

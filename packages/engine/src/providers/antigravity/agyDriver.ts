@@ -12,7 +12,7 @@ import { agyMcpCall, agyPromptId, agyReplayInfo, agyToolCard } from './agyEvents
 import { agyAbilities } from './agyInit.ts';
 import { AgyLive } from './agyLive.ts';
 import { AGY_MODES, agyModeId, agyModels, agyThoughtLevel, currentValue } from './agyModes.ts';
-import { AgyUsage } from './agyUsage.ts';
+import { agyLimitReset, agyLimitText, AgyUsage } from './agyUsage.ts';
 import { AGY_MCP_REFUSED, agyCapabilities, agyCommands, isOwnServerTool } from './agyTools.ts';
 
 export interface AgyDriverOptions {
@@ -573,7 +573,14 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
               if (error instanceof AcpError && (error.code === 'exited' || error.code === 'disposed')) return;
               const failed = unasked;
               unasked = null;
-              events.state('error', failed ?? startError(error).message);
+              const message = failed ?? startError(error).message;
+              if (!agyLimitText(message)) return events.state('error', message);
+              // The quota is used up: its reset comes from a fresh read of it (no tokens), said before the failure.
+              void (quota ? quota.get(true).then((read) => read.usage, () => null) : Promise.resolve(null)).then((usage) => {
+                if (closed) return;
+                events.limit?.({ ...agyLimitReset(usage), message });
+                events.state('error', message);
+              });
             },
           );
       };

@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { AGY_NO_LIMITS, AGY_USAGE_SIGNED_OUT, AgyUsage, agyUsageSnapshot, runAgyUsage } from './agyUsage.ts';
+import { AGY_NO_LIMITS, AGY_USAGE_SIGNED_OUT, AgyUsage, agyLimitReset, agyLimitText, agyUsageSnapshot, runAgyUsage } from './agyUsage.ts';
 
 /** `agy usage --json` as agy 1.5.30 printed it (a Google AI Pro account), shortened. */
 const PRO = {
@@ -79,5 +79,22 @@ describe.skipIf(process.platform === 'win32')('runAgyUsage', () => {
   it("fails with agy's own words, also when it says so with a zero exit code", async () => {
     await expect(runAgyUsage(fakeAgy('echo "Authentication required" >&2; exit 1'), {})).rejects.toThrow('Authentication required');
     await expect(runAgyUsage(fakeAgy(`echo '{"status":"ERROR","response":"quota service down"}'`), {})).rejects.toThrow('quota service down');
+  });
+});
+
+describe('a used-up quota', () => {
+  it("is recognised by agy's own words for it, and nothing else", () => {
+    expect(agyLimitText('You have exhausted your quota on this model.')).toBe(true);
+    expect(agyLimitText('Your AI credits balance is too low to continue.')).toBe(true);
+    expect(agyLimitText('rpc error: code = ResourceExhausted desc = RESOURCE_EXHAUSTED')).toBe(true);
+    expect(agyLimitText('Agent execution terminated due to error.')).toBe(false);
+    expect(agyLimitText(null)).toBe(false);
+  });
+
+  it('resets when the full bucket does, the weekly one named as Claude Code names it', () => {
+    const snapshot = agyUsageSnapshot({ command: { data: { groups: [{ name: 'Gemini Models', buckets: [{ name: 'Weekly', window: 'weekly', remaining_fraction: 0, reset_time: '2026-12-20T13:35:34Z' }] }] } } })!;
+    expect(agyLimitReset(snapshot)).toEqual({ kind: 'seven_day', resetsAt: Date.parse('2026-12-20T13:35:34Z') });
+    expect(agyLimitReset(agyUsageSnapshot(PRO))).toEqual({ kind: null, resetsAt: null });
+    expect(agyLimitReset(null)).toEqual({ kind: null, resetsAt: null });
   });
 });

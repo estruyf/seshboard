@@ -109,3 +109,18 @@ export class AgyUsage {
     return { usage: this.snapshot, error: this.error };
   }
 }
+
+/**
+ * Whether a failed turn's message says the account's quota is used up, in the words agy's own release notes give for it
+ * ("You have exhausted your quota on this model.", "Your AI credits balance is too low to continue."), or the status
+ * code behind them. Not checked against a real limit: agy is not known to send anything more.
+ */
+export function agyLimitText(message: string | null | undefined): boolean {
+  return !!message && /exhausted your quota|AI credits balance is too low|RESOURCE_EXHAUSTED/i.test(message);
+}
+
+/** When the quota that stopped a turn resets: the full bucket that resets last, else unknown (`kind` as Claude Code's, for the notice's name). */
+export function agyLimitReset(usage: UsageSnapshot | null): { kind: string | null; resetsAt: number | null } {
+  const full = (usage?.limits ?? []).filter((l) => l.isActive && l.resetsAt !== null).sort((a, b) => b.resetsAt! - a.resetsAt!)[0];
+  return { kind: full?.group === 'weekly' ? 'seven_day' : null, resetsAt: full?.resetsAt ?? null };
+}

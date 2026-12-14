@@ -88,7 +88,7 @@ if (process.argv.includes('--demo')) {
   const demoUsage = join(world.home, 'smoke-demo-usage.json');
   // One session a phone started, for Activity's Started by.
   const fromPhone = world.history['Write a getting started guide']?.id;
-  writeFileSync(demoUsage, JSON.stringify({ profiles: [], autoPicks: autoSuggest.autoPicks, remoteStarts: fromPhone ? [{ sessionId: fromPhone, deviceId: 'smoke-phone', deviceName: 'Smoke phone' }] : [] }));
+  writeFileSync(demoUsage, JSON.stringify({ profiles: [], limitFile: join(world.home, 'smoke-demo-limit.json'), autoPicks: autoSuggest.autoPicks, remoteStarts: fromPhone ? [{ sessionId: fromPhone, deviceId: 'smoke-phone', deviceName: 'Smoke phone' }] : [] }));
   Object.assign(childEnv, { SESHBOARD_DEMO_USAGE: demoUsage, SESHBOARD_SMOKE_AUTO_SUGGEST: JSON.stringify({ effort: autoSuggest.effort, model: autoSuggest.model }) });
 }
 

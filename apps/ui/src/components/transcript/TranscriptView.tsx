@@ -3219,7 +3219,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                 )}
                 <SyncRestartNotice sessionId={sessionId} />
                 {profileId && !otherProvider && <SignInNotice sessionId={sessionId} profileId={profileId} busy={running || live?.status === 'running' || live?.status === 'needs-you'} />}
-                {profileId && !otherProvider && <UsageLimitNotice sessionId={sessionId} profileId={profileId} busy={running || live?.status === 'running' || live?.status === 'needs-you'} held={upNext.length} resumeAllowed={resumeAllowed} />}
+                {profileId && <UsageLimitNotice sessionId={sessionId} profileId={profileId} busy={running || live?.status === 'running' || live?.status === 'needs-you'} held={upNext.length} resumeAllowed={resumeAllowed} />}
                 {/* A queued item that starts by itself once this session finishes: next to Up next, under mods' bands. */}
                 <StartsAfterBand sessionId={sessionId} />
                 <UpNext queue={upNext} hold={upNextHold} limited={limitHeld} actions={upNextActions} />

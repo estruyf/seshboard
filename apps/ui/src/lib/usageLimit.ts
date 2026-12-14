@@ -28,6 +28,14 @@ export function resumeLine(resume: Pick<LimitResume, 'at'> & Partial<LimitResume
   return `Resumes at ${clockTime(resume.at, now, locale)}`;
 }
 
+/**
+ * The line for a limit that resumes nothing by itself (Copilot's premium requests reset monthly): what a session can do
+ * instead. Null for a limit that does resume. Shared with the remote app's notice.
+ */
+export function noResumeLine(limit: Pick<UsageLimitHit, 'resumes'>): string | null {
+  return limit.resumes === false ? 'It won’t resume by itself. Resume now tries again.' : null;
+}
+
 /** "2 messages held": queued messages waiting for the limit. Null when none are. */
 export function heldLine(count: number): string | null {
   if (count === 0) return null;

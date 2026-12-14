@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { vibeAccountLabel, vibePlanUsage } from './vibeAccount.ts';
+import { vibeAccountLabel, vibeLimitReset, vibePlanUsage } from './vibeAccount.ts';
 
 /** `account/read` and `identity/read` as Vibe 3.2.3 answered them (checked live, a free plan). */
 const free = {
@@ -42,5 +42,19 @@ describe('vibeAccountLabel', () => {
     expect(vibeAccountLabel({ ...free, identity: { identity: { id: 'i1', email: 'ada@example.com' } } })?.label).toBe('ada@example.com (Free)');
     expect(vibeAccountLabel({ ...free, identity: { identity: null } })).toEqual({ label: 'Free', email: null });
     expect(vibeAccountLabel({ account: {}, identity: {} })).toBeNull();
+  });
+});
+
+describe('vibeLimitReset', () => {
+  const budget = (usagePercentage: number, resetAt: string | null = '2027-01-01T00:00:00Z') => ({ ...free, account: { account: { ...free.account.account, budget: { usagePercentage, resetAt, paygEnabled: false } } } });
+
+  it("is the budget's reset once the allowance is used up", () => {
+    expect(vibeLimitReset(budget(100))).toBe(Date.parse('2027-01-01T00:00:00Z'));
+  });
+
+  it('is unknown while the budget has room (the refusal was for another reason), without a reset, or before any read', () => {
+    expect(vibeLimitReset(budget(40))).toBeNull();
+    expect(vibeLimitReset(budget(100, null))).toBeNull();
+    expect(vibeLimitReset(null)).toBeNull();
   });
 });

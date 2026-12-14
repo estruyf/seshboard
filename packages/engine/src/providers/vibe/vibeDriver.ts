@@ -8,7 +8,7 @@ import type { VibeAppServer, VibeServerRequest } from './vibeAppServer.ts';
 import { VibeLive } from './vibeLive.ts';
 import { VIBE_MODES, vibeModeOf, vibePolicy } from './vibeModes.ts';
 import { vibeAnswer, vibePermissionRequest } from './vibePermissions.ts';
-import { vibePlanUsage, type VibeAccountRead } from './vibeAccount.ts';
+import { vibeLimitReset, vibePlanUsage, type VibeAccountRead } from './vibeAccount.ts';
 import type { CallbackOutput, ContentBlock, HistoryItem, ModelConfigView, SessionState, VibeTurn } from './vibeProtocol.ts';
 import { COMPACT_BUSY, COMPACT_COMMAND, COMPACTING, compactInstructions, MCP_OWN_SERVER, vibeCapabilities, vibeSkills } from './vibeTools.ts';
 
@@ -459,7 +459,9 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
       let sessionId = '';
       // A connection of its own: Vibe attaches one session to a connection, and a second one would shut this one down.
       const { conn, end } = connectOne(() => sessionId || null);
-      let live = makeLive('', events);
+      // A usage limit that stopped a turn: when it resets comes from the last account read (a read starts a process, so none is made now).
+      const liveEvents: DriverEvents = { ...events, limit: (stop) => events.limit?.({ ...stop, resetsAt: vibeLimitReset(account?.read ?? null) }) };
+      let live = makeLive('', liveEvents);
       /** Vibe's callbacks waiting on a card, by the card's id. */
       const pending = new Map<string, { callback: Loose; cardId: string }>();
 
@@ -531,7 +533,7 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
         await end();
         throw failed;
       });
-      live = makeLive(sessionId, events);
+      live = makeLive(sessionId, liveEvents);
       live.setSession(obj(state.session), state.history);
 
       /** The turn's id is known now: a Stop pressed while it started goes out. */
@@ -647,7 +649,7 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
       const ensureLoaded = async () => {
         if (loaded) return;
         const state = await open(sessionId);
-        if (crashed) live = makeLive(sessionId, events);
+        if (crashed) live = makeLive(sessionId, liveEvents);
         live.setSession(obj(state.session), state.history);
         crashed = false;
         running.set(sessionId, session_);

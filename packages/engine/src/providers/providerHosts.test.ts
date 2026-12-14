@@ -1,8 +1,14 @@
-import { describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Effort, PermissionDecision, PermissionMode, PermissionRequest, SessionHostInfo } from '@seshboard/protocol';
 import type { TurnOutcome } from '../host/sessionHost.ts';
 import type { StoredUpNext } from '../host/upNextStore.ts';
 import type { DriverEvents, DriverSession, ProviderAdapter, ProviderDriver } from './provider.ts';
+import { openCacheDatabase, type CacheDatabase } from '../db/database.ts';
+import { LimitStore } from '../usageLimit/limitStore.ts';
+import { UsageLimits } from '../usageLimit/usageLimits.ts';
 import { ProviderHosts, type ProviderHostsDeps } from './providerHosts.ts';
 
 const ID = 'c0ffee00-0000-4000-8000-000000000002';
@@ -845,5 +851,116 @@ describe('ProviderHosts move, context and retry', () => {
     turn.end();
     await vi.waitFor(() => expect(started.at(-1)).toBe('/second'));
     expect(started).not.toContain('/first');
+  });
+});
+
+describe('ProviderHosts usage limits', () => {
+  const dirs: string[] = [];
+  const caches: CacheDatabase[] = [];
+  afterEach(() => {
+    for (const cache of caches.splice(0)) cache.close();
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  /** A provider session on real `UsageLimits` (a real SQLite file), as the engine wires them: a limit change reaches `limitChanged`. */
+  function limited(mode: 'ask' | 'always' = 'ask') {
+    const dir = mkdtempSync(join(tmpdir(), 'sb-provider-limits-'));
+    dirs.push(dir);
+    const cache = openCacheDatabase(join(dir, 'cache.sqlite'));
+    caches.push(cache);
+    const resumed: string[] = [];
+    let hosts!: ProviderHosts;
+    const limits = new UsageLimits({
+      store: new LimitStore(cache.db),
+      resume: async (sessionId) => void resumed.push(sessionId),
+      profileOf: () => 'work-copilot',
+      mode: () => mode,
+      onChange: () => {},
+      onLimitChanged: (profileId) => hosts.limitChanged(profileId),
+      onResumed: () => {},
+      log: () => {},
+    });
+    const t = setup([], { limits });
+    hosts = t.hosts;
+    return { ...t, limits, resumed };
+  }
+  const stop = (over: Partial<{ resetsAt: number | null; resumes: boolean }> = {}) => ({ kind: 'five_hour', resetsAt: Date.now() + 3_600_000, message: 'Limit reached', ...over });
+
+  it('sets the profile\'s limit when a turn ends on one, shows it on the session, and holds Up next for it instead of for an error', async () => {
+    const { hosts, calls, last, turn, events, limits } = limited();
+    await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null });
+    turn.start();
+    await send(hosts, 'second');
+    events().limit!(stop());
+    events().state('error', 'Limit reached');
+    expect(limits.of('work-copilot')).toMatchObject({ profileId: 'work-copilot', kind: 'five_hour', sessionIds: [ID] });
+    expect(last()).toMatchObject({ state: 'error', queueHold: null, usageLimit: { profileId: 'work-copilot' } });
+    await Promise.resolve();
+    // Up next waits for the limit, not for you.
+    expect(calls).not.toContain('send:second');
+    expect(last().queue.map((q) => q.text)).toEqual(['second']);
+  });
+
+  it('goes on with Up next once a turn gets through, and clears the limit', async () => {
+    const { hosts, calls, last, turn, events, limits } = limited();
+    await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null });
+    turn.start();
+    await send(hosts, 'second');
+    events().limit!(stop());
+    events().state('error', 'Limit reached');
+    // Another turn (you sent something yourself) gets through.
+    turn.start();
+    turn.end();
+    expect(limits.of('work-copilot')).toBeNull();
+    expect(last().usageLimit).toBeNull();
+    await vi.waitFor(() => expect(calls).toContain('send:second'));
+  });
+
+  it('lets Up next go as soon as the limit is cleared from elsewhere (Resume now)', async () => {
+    const { hosts, calls, turn, events, limits } = limited();
+    await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null });
+    turn.start();
+    await send(hosts, 'second');
+    events().limit!(stop());
+    events().state('error', 'Limit reached');
+    limits.ok('work-copilot', ID);
+    await vi.waitFor(() => expect(calls).toContain('send:second'));
+  });
+
+  it('arms a session to resume by itself after the reset, through the same limits as Claude Code', async () => {
+    const { hosts, turn, events, limits } = limited('always');
+    await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null });
+    turn.start();
+    events().limit!(stop());
+    events().state('error', 'Limit reached');
+    expect(limits.state().resumes.map((r) => r.sessionId)).toEqual([ID]);
+  });
+
+  it('never arms a limit that resets too slowly to wait for (Copilot\'s monthly quota), and says so when you try', async () => {
+    const { hosts, turn, events, limits } = limited('always');
+    await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null });
+    turn.start();
+    events().limit!({ kind: 'premium_requests', resetsAt: null, message: 'Quota used up', resumes: false });
+    events().state('error', 'Quota used up');
+    expect(limits.of('work-copilot')).toMatchObject({ kind: 'premium_requests', resumes: false });
+    expect(limits.state().resumes).toEqual([]);
+    expect(() => limits.arm(ID, true)).toThrow(/too slowly/);
+  });
+
+  it('treats a turn that fails for another reason, or that you stopped, as no limit and no all-clear', async () => {
+    const { hosts, last, turn, events, limits } = limited();
+    await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null });
+    turn.start();
+    await send(hosts, 'second');
+    events().state('error', 'Something else');
+    expect(limits.of('work-copilot')).toBeNull();
+    expect(last().queueHold).toBe('error');
+    // A limit is set; a stopped turn doesn't clear it.
+    turn.start();
+    events().limit!(stop());
+    events().state('error', 'Limit reached');
+    turn.start();
+    await hosts.interrupt(ID);
+    expect(limits.of('work-copilot')).not.toBeNull();
   });
 });

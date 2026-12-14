@@ -455,7 +455,8 @@ export interface DemoUsage {
   remoteStarts?: Array<{ sessionId: string; deviceId: string; deviceName: string }>;
   /**
    * A file the screenshot tour writes to show a usage limit on one session, only for its picture: `{ sessionId, kind,
-   * resetsAt, held }` sets it (with `held` messages in its Up next), anything else (or no file) clears it.
+   * resetsAt, held, resumes }` sets it (with `held` messages in its Up next; `resumes: false` for a limit that resumes
+   * nothing by itself), anything else (or no file) clears it.
    */
   limitFile?: string;
   /**
@@ -1166,6 +1167,8 @@ export function createEngine(options: EngineOptions): Engine {
     sessions.get(sessionId)?.profileId ??
     liveList().find((l) => l.sessionId === sessionId)?.profileId ??
     source.ownerOf(sessionId) ??
+    // Another provider's session not indexed yet: the profile of the host running it.
+    providerProfileOf(sessionId) ??
     profiles.defaultId();
   /** The profile new sessions in a folder's project use. */
   const folderProfile = (cwd: string) => profiles.forProject(resolver.resolve(cwd).root);
@@ -2592,6 +2595,7 @@ export function createEngine(options: EngineOptions): Engine {
     links: hostLinks,
     ephemeral,
     keepNotes: (id, messages) => providerNotes.add(id, messages),
+    limits,
     settings: sessionSettings,
     upNext,
     onUpNext: (sessionId, queue) => broadcast('upNext.changed', { sessionId, queue }),
@@ -2690,9 +2694,9 @@ export function createEngine(options: EngineOptions): Engine {
   const demoLimitFile = options.demoUsage?.limitFile;
   /** The session the screenshot tour stopped on a made-up limit, to clear it again. */
   let demoLimited: string | null = null;
-  const readDemoLimit = (): { sessionId?: string; kind: string; resetsAt: number; held?: string[] } | null => {
+  const readDemoLimit = (): { sessionId?: string; kind: string; resetsAt: number | null; held?: string[]; resumes?: boolean } | null => {
     try {
-      return JSON.parse(readFileSync(demoLimitFile!, 'utf8')) as { sessionId?: string; kind: string; resetsAt: number; held?: string[] } | null;
+      return JSON.parse(readFileSync(demoLimitFile!, 'utf8')) as { sessionId?: string; kind: string; resetsAt: number | null; held?: string[]; resumes?: boolean } | null;
     } catch {
       return null;
     }
@@ -2710,7 +2714,7 @@ export function createEngine(options: EngineOptions): Engine {
     const held = (wanted.held ?? []).map((text, i) => ({ id: `demo-held-${i}`, text, attachments: [], createdAt: Date.now() }));
     upNext.save(wanted.sessionId, held);
     broadcast('upNext.changed', { sessionId: wanted.sessionId, queue: held.map(summarise) });
-    limits.hit(sessionProfile(wanted.sessionId), wanted.sessionId, { kind: wanted.kind, resetsAt: wanted.resetsAt, message: null });
+    limits.hit(sessionProfile(wanted.sessionId), wanted.sessionId, { kind: wanted.kind, resetsAt: wanted.resetsAt, message: null, ...(wanted.resumes === false ? { resumes: false } : {}) });
   };
   if (demoLimitFile) watchFile(demoLimitFile, { interval: 200 }, demoLimit);
 

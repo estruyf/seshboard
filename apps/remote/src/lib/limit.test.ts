@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { clockTime } from '@seshboard/protocol/remote-client';
-import { heldLine, limitHeadline, limitHolds, resumeLine } from './limit.ts';
+import { heldLine, limitHeadline, limitHolds, noResumeLine, resumeLine } from './limit.ts';
 
 const NOW = new Date(2026, 9, 15, 14, 0).getTime();
 const MINUTE = 60_000;
@@ -29,5 +29,13 @@ describe('the usage limit notice', () => {
     expect(limitHolds({ resetsAt: NOW + MINUTE }, NOW)).toBe(true);
     expect(limitHolds({ resetsAt: null }, NOW)).toBe(true);
     expect(limitHolds({ resetsAt: NOW - MINUTE }, NOW)).toBe(false);
+  });
+});
+
+describe('a limit that resumes nothing by itself', () => {
+  it('says so, and names the quota without a reset time', () => {
+    expect(noResumeLine({ resumes: false })).toBe('It won’t resume by itself. Resume now tries again.');
+    expect(noResumeLine({})).toBeNull();
+    expect(limitHeadline({ kind: 'premium_requests', resetsAt: null }, NOW)).toBe('Premium requests quota reached.');
   });
 });

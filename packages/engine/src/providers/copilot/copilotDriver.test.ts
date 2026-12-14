@@ -131,6 +131,7 @@ function recorder() {
     apiRetry: (r) => log.retries.push(r),
     step: (s) => log.steps.push(s),
     suggestion: (t) => log.suggestions.push(t),
+    limit: (stop) => log.states.push(`limit:${stop.kind}:${stop.resetsAt}:${stop.resumes}`),
   };
   return { log, events };
 }
@@ -152,6 +153,18 @@ describe('copilotDriver', () => {
     void sdk.options().onPermissionRequest({ kind: 'shell', fullCommandText: 'rm -rf /m' }, { sessionId: 's' }).then(() => (asked = true));
     await new Promise((r) => setTimeout(r, 10));
     expect(asked).toBe(false);
+  });
+
+  it("says the account's quota is used up before the failure, with nothing to resume by itself; a rate limit or any other error is none", async () => {
+    const sdk = fakeSdk();
+    const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
+    const { log, events } = recorder();
+    const session = await driver.start({ cwd: '/work/demo', model: null, permissionMode: 'default' }, events);
+    await session.send('Go', []);
+    sdk.emit({ type: 'session.error', data: { errorType: 'quota', statusCode: 402, message: 'You have no quota left' } });
+    expect(log.states.slice(-2)).toEqual(['limit:premium_requests:null:false', 'error:You have no quota left']);
+    for (const errorType of ['rate_limit', 'authentication', 'query']) sdk.emit({ type: 'session.error', data: { errorType, message: 'Nope' } });
+    expect(log.states.filter((s) => s.startsWith('limit:'))).toHaveLength(1);
   });
 
   it('runs a turn: streams, asks before a tool, and ends with complete messages', async () => {

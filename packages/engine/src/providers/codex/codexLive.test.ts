@@ -19,6 +19,7 @@ function record(threadId = LIVE.threadId, requestId?: (codexId: string | number)
     usage: [] as unknown[],
     models: [] as string[],
     done: [] as string[],
+    limits: [] as string[],
   };
   const events: CodexLiveEvents = {
     stream: (delta) => seen.stream.push(delta),
@@ -27,6 +28,8 @@ function record(threadId = LIVE.threadId, requestId?: (codexId: string | number)
     usage: (usage) => seen.usage.push(usage),
     model: (model) => seen.models.push(model),
     permissionDone: (requestId) => seen.done.push(requestId),
+    // The number of states reported when it came: a limit is said before the turn's failure.
+    limit: (stop) => seen.limits.push(`${seen.states.length}:${stop.message}`),
   };
   return { live: new CodexLive(threadId, events, { now, ...(requestId ? { requestId } : {}) }), seen };
 }
@@ -107,6 +110,28 @@ describe('CodexLive', () => {
     live.handle({ method: 'turn/completed', params: { threadId: LIVE.threadId, turn: t('failed', { message: 'Bad request' }) } });
     expect(seen.states.at(-1)).toEqual(['error', 'Bad request']);
     expect(seen.messages.at(-1)).toMatchObject({ type: 'system', message: { content: [{ text: 'Codex stopped with an error: Bad request' }] } });
+  });
+
+  it('says a usage limit stopped the turn, before the failure, from its error info on the turn or on the last error', () => {
+    const { live, seen } = record();
+    const limits = seen.limits;
+    const t = (status: string, error: unknown) => ({ id: 't1', items: [], itemsView: 'notLoaded', status, error, startedAt: 1, completedAt: 2, durationMs: 1000 });
+    live.handle({ method: 'turn/started', params: { threadId: LIVE.threadId, turn: t('inProgress', null) } });
+    live.handle({ method: 'turn/completed', params: { threadId: LIVE.threadId, turn: t('failed', { message: 'You hit your usage limit', codexErrorInfo: 'usageLimitExceeded' }) } });
+    // Said first: one state (the turn's start) had been reported when it came.
+    expect(limits).toEqual(['1:You hit your usage limit']);
+    expect(seen.states.at(-1)).toEqual(['error', 'You hit your usage limit']);
+    // The info on the error Codex gave up on counts when the turn's own error has none.
+    live.handle({ method: 'turn/started', params: { threadId: LIVE.threadId, turn: t('inProgress', null) } });
+    live.handle({ method: 'error', params: { threadId: LIVE.threadId, turnId: 't1', willRetry: false, error: { message: 'Limit', codexErrorInfo: 'usageLimitExceeded' } } });
+    live.handle({ method: 'turn/completed', params: { threadId: LIVE.threadId, turn: t('failed', null) } });
+    expect(limits).toHaveLength(2);
+    // Another failure, a spend limit, or a rate limit that passes, is no usage limit.
+    for (const info of ['rateLimitExceeded', 'apiKeySpendLimitExceeded', 'unauthorized', null]) {
+      live.handle({ method: 'turn/started', params: { threadId: LIVE.threadId, turn: t('inProgress', null) } });
+      live.handle({ method: 'turn/completed', params: { threadId: LIVE.threadId, turn: t('failed', { message: 'No', codexErrorInfo: info }) } });
+    }
+    expect(limits).toHaveLength(2);
   });
 
   it('keeps plan steps as a to-do list and warnings as notes, which Codex does not', () => {

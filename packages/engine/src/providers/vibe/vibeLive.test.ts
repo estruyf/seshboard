@@ -11,14 +11,16 @@ function live() {
   const states: string[] = [];
   const usages: Array<{ contextTokens?: number; contextMax?: number; spent?: { amount: number; unit: string } }> = [];
   const models: string[] = [];
+  const limits: string[] = [];
   const events = {
     stream: (delta: Omit<StreamDelta, 'sessionId'>) => void deltas.push({ ...delta, sessionId: 's1' }),
     messages: (m: RawSessionMessage[]) => void messages.push(m),
     state: (state: 'running' | 'idle' | 'error', error?: string) => void states.push(error ? `${state}: ${error}` : state),
     usage: (usage: { contextTokens?: number; contextMax?: number; spent?: { amount: number; unit: string } }) => void usages.push(usage),
     model: (model: string) => void models.push(model),
+    limit: (stop: { message: string | null }) => void limits.push(`${states.length}:${stop.message}`),
   };
-  return { events, messages, deltas, states, usages, models };
+  return { events, messages, deltas, states, usages, models, limits };
 }
 
 const entry = (extra: Record<string, unknown> = {}) => ({
@@ -138,6 +140,19 @@ describe('VibeLive', () => {
     session.handle({ method: 'turn/completed', params: { sessionId: 's1', turn: { id: 't1', status: 'completed' } } });
     session.handle({ method: 'turn/completed', params: { sessionId: 's1', turn: { id: 't2', status: 'failed', error: { message: 'No key' } } } });
     expect(v.states).toEqual(['running', 'idle', 'error: No key']);
+  });
+
+  it('says an account out of allowance stopped the turn, before the failure, and nothing for other errors', () => {
+    const v = live();
+    const session = new VibeLive(v.events);
+    const fail = (id: string, code: string | null) => session.handle({ method: 'turn/completed', params: { sessionId: 's1', turn: { id, status: 'failed', error: { message: `Failed ${code}`, code } } } });
+    fail('t1', 'usage_limit');
+    fail('t2', 'model_billing_denied');
+    fail('t3', 'rate_limit');
+    fail('t4', 'invalid_api_key');
+    fail('t5', null);
+    // The limit comes first: no state had been reported when it did.
+    expect(v.limits).toEqual(['0:Failed usage_limit', '1:Failed model_billing_denied']);
   });
 
   it('flushes a finished turn\'s entries in order, so the transcript is what a later read gives', () => {

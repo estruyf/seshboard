@@ -11,7 +11,7 @@ import { codexCardId, CodexLive } from './codexLive.ts';
 import { CODEX_MODES, codexModeOf, codexModeSettings, modeOfSettings, sandboxPolicy, workspaceWriteConfig } from './codexModes.ts';
 import { COMPACT_COMMAND, codexCapabilities, configuredMcp, isCompact, isCompactWithMore, MCP_RECONNECT_BUSY, MCP_RECONNECT_NOT_LOADED, MCP_TOGGLE_REFUSED, COMPACT_NO_INSTRUCTIONS, COMPACT_NOT_STEERED, codexBackgroundTasks, REVIEW_COMMAND, REVIEW_NO_IMAGES, REVIEW_NOT_STEERED, reviewTarget } from './codexTools.ts';
 import { codexAnswer, codexPermissionRequest, codexPlanCard } from './codexPermissions.ts';
-import { CodexUsage } from './codexUsage.ts';
+import { CodexUsage, codexLimitStop } from './codexUsage.ts';
 import type { CollaborationMode, HookMetadata, McpServerStatus, Methods, Model, ServerNotification, ServerRequest, SkillMetadata, ThreadItem, ThreadStartResponse, TurnStartParams, UserInput, WorkspaceWriteConfig } from './protocol.ts';
 
 /** What turns one running thread's notifications into a session's events (`CodexLive`; tests fake it). */
@@ -634,7 +634,11 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
         throw failed;
       });
       const threadId = started.thread.id;
-      let live = makeLive(threadId, events);
+      // A usage limit that stopped a turn: the reset comes from the limits Codex last reported. Its rolling updates are
+      // followed from here on (no read of its own: that would be one more request per session).
+      followUsage();
+      const liveEvents: DriverEvents = { ...events, limit: (stop) => events.limit?.({ ...stop, ...codexLimitStop(usage.current(), stop.message) }) };
+      let live = makeLive(threadId, liveEvents);
       /** The turn's id is known now: a Stop pressed while it started goes out. */
       const turnKnown = (id: string) => {
         turnId = id;
@@ -905,7 +909,7 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
       const ensureLoaded = async () => {
         if (loaded) return;
         await open(threadId);
-        if (crashed) live = makeLive(threadId, events);
+        if (crashed) live = makeLive(threadId, liveEvents);
         crashed = false;
       };
 

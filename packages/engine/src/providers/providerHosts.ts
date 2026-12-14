@@ -18,6 +18,7 @@ import {
   type RewindResult,
   type SendMode,
   type SessionHostInfo,
+  type UsageLimitHit,
   type SlashCommand,
   type StreamDelta,
   ORCHESTRATOR_SERVER,
@@ -39,6 +40,7 @@ import {
 } from '@seshboard/protocol';
 import type { RawSessionMessage } from '../claude/transcript.ts';
 import { SUGGESTION_MAX, type TurnOutcome } from '../host/sessionHost.ts';
+import type { LimitStop } from '../usageLimit/usageLimit.ts';
 import { summarise, type StoredUpNext } from '../host/upNextStore.ts';
 import { settledForMove } from '../host/hostManager.ts';
 import { isReadOnlyTool, READ_ONLY_REASON, type AskResult, type AskText } from '../host/sideQuestions.ts';
@@ -104,6 +106,11 @@ export interface ProviderHostsDeps {
   onPermission(request: PermissionRequest): void;
   onPermissionResolved(requestId: string, sessionId: string): void;
   onTurnEnd?(sessionId: string, outcome: TurnOutcome): void;
+  /**
+   * Usage limits per profile (`UsageLimits`), as Claude Code's hosts have them: a turn a limit stopped sets one, a turn
+   * that gets through clears it, and while one is set the profile's Up next waits.
+   */
+  limits?: { of(profileId: string): UsageLimitHit | null; hit(profileId: string, sessionId: string, stop: LimitStop): void; ok(profileId: string, sessionId: string): void };
   /** A session this app started (it counts as a Seshboard session), and the folder it was started in. */
   onCreated(sessionId: string, cwd: string): void;
   /** You sent a message to a session started elsewhere. */
@@ -135,6 +142,8 @@ interface Host {
   startedIn: string | null;
   /** What the provider last said fills the context, by category (Copilot's `session.usage_info`); empty when it only gives a total. */
   contextCategories: Array<{ name: string; tokens: number }>;
+  /** A usage limit the turn under way is about to end on (`DriverEvents.limit`), taken when its state arrives. */
+  limitStop: LimitStop | null;
 }
 
 /**
@@ -836,7 +845,7 @@ export class ProviderHosts {
 
   /** Sends the first message of Up next, when there is one and nothing holds it. */
   private async next(host: Host): Promise<void> {
-    if (host.inTurn || host.info.queueHold || !host.queue.length || !host.session) return;
+    if (host.inTurn || host.info.queueHold || !host.queue.length || !host.session || this.deps.limits?.of(host.info.profileId)) return;
     const message = host.queue.shift()!;
     this.queueChanged(host);
     await this.deliver(host, message.text, message.attachments).catch((error: Error) => this.deps.log('warn', `Up next for ${host.info.sessionId}: ${error.message}`));
@@ -877,6 +886,7 @@ export class ProviderHosts {
       appendSystem: null,
       early: [],
       contextCategories: [],
+      limitStop: null,
       startedIn: null,
       info: {
         sessionId,
@@ -910,25 +920,35 @@ export class ProviderHosts {
         if (options?.keep) this.deps.keepNotes?.(id(), messages);
         this.deps.onMessages(id(), messages);
       },
+      limit: (stop: LimitStop) => {
+        host.limitStop = stop;
+      },
       state: (state: 'running' | 'idle' | 'error', error?: string) => {
         if (state === 'running') {
           host.inTurn = true;
+          host.limitStop = null;
           // A suggestion answers the turn before: a new one leaves nothing to answer.
           this.update(host, { state: host.permissions.size ? 'needs-you' : 'running', ...(host.info.suggestion ? { suggestion: undefined } : {}) });
           return;
         }
         const ended = host.inTurn;
         const stopped = host.stopping;
+        const limitStop = state === 'error' ? host.limitStop : null;
+        host.limitStop = null;
         host.inTurn = false;
         host.stopping = false;
-        // Stop holds Up next, and so does a failed turn; Send now (`continue`) goes on with it.
-        const queueHold = !host.queue.length ? null : state === 'error' ? 'error' : stopped === 'hold' ? 'stopped' : host.info.queueHold;
+        // A usage limit sets the profile's limit before anything reports the turn: its queues wait for the limit instead of being held.
+        if (limitStop) this.deps.limits?.hit(host.info.profileId, id(), limitStop);
+        // Stop holds Up next, and so does a failed turn (not one a usage limit stopped, which waits for the limit); Send now (`continue`) goes on with it.
+        const queueHold = !host.queue.length ? null : state === 'error' && !limitStop ? 'error' : stopped === 'hold' ? 'stopped' : host.info.queueHold;
         this.update(host, { ...(state === 'error' ? { state: 'error' as const, error: error ?? null, queueHold } : { state: 'idle' as const, queueHold }), ...(host.info.compacting ? { compacting: false } : {}), ...(host.info.apiRetry ? { apiRetry: undefined } : {}), ...(host.info.step ? { step: undefined } : {}), ...(state === 'error' && host.info.suggestion ? { suggestion: undefined } : {}) });
         if (ended) {
           const outcome: TurnOutcome =
             state === 'error'
               ? { ok: false, error: error ?? null }
               : { ok: true, error: null, ...(stopped ? { stopped: true } : {}), ...(stopped === 'continue' && host.queue.length ? { superseded: true } : {}) };
+          // A turn that got through clears the profile's limit (one you stopped says nothing).
+          if (outcome.ok && !stopped) this.deps.limits?.ok(host.info.profileId, id());
           this.deps.onTurnEnd?.(id(), outcome);
         }
         if (state === 'idle') void this.next(host);
@@ -1009,8 +1029,17 @@ export class ProviderHosts {
   }
 
   private update(host: Host, change: Partial<SessionHostInfo>): void {
-    host.info = { ...host.info, ...change };
+    host.info = { ...host.info, ...change, ...(this.deps.limits ? { usageLimit: this.deps.limits.of(host.info.profileId) } : {}) };
     this.deps.onInfo(host.info);
+  }
+
+  /** A profile hit or left a usage limit: its sessions report it, and their Up next goes on once it is cleared. */
+  limitChanged(profileId: string): void {
+    for (const host of this.hosts.values()) {
+      if (host.info.profileId !== profileId) continue;
+      this.update(host, {});
+      void this.next(host);
+    }
   }
 
   private adapterOf(profileId: string | undefined): ProviderAdapter | undefined {
