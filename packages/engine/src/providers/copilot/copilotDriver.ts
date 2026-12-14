@@ -126,6 +126,28 @@ export interface CopilotModelInfo {
   capabilities?: { supports?: { reasoningEffort?: boolean } };
   defaultReasoningEffort?: string;
   policy?: { state?: string };
+  /** What a call costs: a premium-request `multiplier` (older runtimes) or `tokenPrices` (per million tokens). */
+  billing?: { multiplier?: number; tokenPrices?: { inputPrice?: number; outputPrice?: number } };
+}
+
+/**
+ * The cheapest model the account has: the lowest premium-request multiplier (0 is free) where the runtime gives one, else
+ * the lowest input plus output price. Disabled models, `auto` and models that say nothing of their cost are left out;
+ * of equals the first listed wins. Null when none says.
+ */
+export function cheapestModel(models: readonly CopilotModelInfo[]): string | null {
+  const cost = (m: CopilotModelInfo): number | null => {
+    const prices = m.billing?.tokenPrices;
+    if (typeof m.billing?.multiplier === 'number') return m.billing.multiplier;
+    return prices && typeof prices.inputPrice === 'number' && typeof prices.outputPrice === 'number' ? prices.inputPrice + prices.outputPrice : null;
+  };
+  let best: { id: string; cost: number } | null = null;
+  for (const m of models) {
+    const c = cost(m);
+    if (m.policy?.state === 'disabled' || m.id === 'auto' || c === null) continue;
+    if (!best || c < best.cost) best = { id: m.id, cost: c };
+  }
+  return best?.id ?? null;
 }
 
 /** The subset of the Copilot SDK's `CopilotClient` the driver uses (tests fake it). */
@@ -459,6 +481,12 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
         return { value: m.id, displayName: m.name, description: '', supportsEffort: m.capabilities?.supports?.reasoningEffort === true, ...(efforts ? { efforts } : {}) };
       });
       return withFusion(options, fusionModels(listed?.auto?.tiers));
+    },
+
+    async cheapModel() {
+      const sdk = await connect();
+      const listed = await sdk.rpc?.models?.list({}).catch(() => null);
+      return cheapestModel(listed?.models?.length ? listed.models : await sdk.listModels());
     },
 
     readEvents,

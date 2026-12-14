@@ -274,6 +274,8 @@ export interface ProviderDriver {
    * none. Only a provider that can turn every tool off has it; Fit with AI is unavailable on the others.
    */
   answerOnce?(params: { model: string | null; system: string; prompt: string; timeoutMs: number; onStart(sessionId: string): void }): Promise<{ answer: string | null; error?: string; usage: AskUsage[] | null }>;
+  /** The cheapest model the account has (for a small helper question such as a catch-up summary), null when it can't tell: then `answerOnce` takes the default. */
+  cheapModel?(): Promise<string | null>;
   /**
    * MCP Apps (pages an MCP server draws for its tool calls), when the provider shows them (Codex's, Copilot's). A page can be read
    * for any of its sessions; a tool call needs the session running here.

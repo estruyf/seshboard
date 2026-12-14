@@ -450,6 +450,11 @@ export class ProviderHosts {
     return !!this.adapterOf(profileId)?.driver?.answerOnce;
   }
 
+  /** The cheapest model this provider profile's account has, null when its driver can't tell. */
+  async cheapModel(profileId: string): Promise<string | null> {
+    return (await this.adapterOf(profileId)?.driver?.cheapModel?.().catch(() => null)) ?? null;
+  }
+
   /**
    * One question without a session (Fit with AI) on this provider profile, through its own CLI and login, with no tools.
    * Its throwaway session is ephemeral. Refused for a provider without `answerOnce`: never Claude Code instead.

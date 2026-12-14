@@ -14,7 +14,7 @@ import { ProviderProfiles } from '../providerProfiles.ts';
 import { ProviderSources } from '../providerSources.ts';
 import { claudeTool, CopilotConverter, copilotMessages, copilotSubagent, userText, type CopilotEvent } from './copilotEvents.ts';
 import { lockPids, liveStatusOf, openSessions } from './copilotInUse.ts';
-import type { CopilotSdkClient } from './copilotDriver.ts';
+import { cheapestModel, type CopilotSdkClient } from './copilotDriver.ts';
 import { copilotProvider } from './copilotProvider.ts';
 import { copilotHome, copilotSessionSource } from './copilotSource.ts';
 
@@ -217,6 +217,15 @@ describe('copilotMessages', () => {
   it('keeps what was typed when there is no request wrapper', () => {
     expect(userText('Fix the build <reminder>\nctx\n</reminder>')).toBe('Fix the build');
     expect(userText('Plain prompt')).toBe('Plain prompt');
+  });
+});
+
+describe('cheapestModel', () => {
+  const prices = (inputPrice: number, outputPrice: number) => ({ tokenPrices: { inputPrice, outputPrice } });
+  it('takes the lowest multiplier, else the lowest token price, and skips auto, disabled and unpriced models', () => {
+    expect(cheapestModel([{ id: 'auto', name: 'Auto', billing: {} }, { id: 'big', name: 'Big', billing: prices(200, 1000) }, { id: 'small', name: 'Small', billing: prices(10, 50) }, { id: 'small2', name: 'Small 2', billing: prices(10, 50) }, { id: 'off', name: 'Off', billing: prices(1, 1), policy: { state: 'disabled' } }, { id: 'none', name: 'None' }])).toBe('small');
+    expect(cheapestModel([{ id: 'one', name: 'One', billing: { multiplier: 1 } }, { id: 'free', name: 'Free', billing: { multiplier: 0 } }, { id: 'priced', name: 'Priced', billing: prices(1, 1) }])).toBe('free');
+    expect(cheapestModel([{ id: 'none', name: 'None' }])).toBeNull();
   });
 });
 

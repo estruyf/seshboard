@@ -9,6 +9,7 @@ import { needKind, needOf, type Summary } from './fallback.ts';
 import type { Signals } from './signals.ts';
 import { oneLine, type Turn } from './turn.ts';
 import { declineElicitation } from '../host/elicitation.ts';
+import { isSignInError } from '../signIn/signInError.ts';
 
 /**
  * What Haiku is told. It sees your prompt, Claude's last reply, a list of the tool calls (tool, file or command, exit
@@ -183,6 +184,23 @@ export interface SummarizerOptions {
   stub?: (input: string, system: string) => string | null;
   /** What the log calls a call ("Catch-up summary"). */
   what?: string;
+  /**
+   * Another agent's answer for a session that is not Claude Code's, tried when Claude Code can't run at all (not a
+   * timeout, not a bad answer). Null when the session has none (Claude Code's own never does).
+   */
+  fallback?: (sessionId: string, input: string, system: string, timeoutMs: number) => Promise<string | null>;
+}
+
+/** What the SDK throws when it can't start `claude` (a missing or unrunnable binary). */
+const CANNOT_START = /\bENOENT\b|\bEACCES\b|executable (was )?not found|native binary not found|failed to spawn|not installed/i;
+
+/**
+ * Whether a failed call means Claude Code can't run: no `claude` to start, or no working login (signed out, expired,
+ * revoked). A timeout, a rate limit or an answer that doesn't parse says nothing about that. Pure, so it is tested without Claude Code.
+ */
+export function claudeCannotRun(failure: { thrown: string | null; code: string | null; text: string | null; noBinary: boolean }): boolean {
+  if (failure.thrown !== null && (failure.noBinary || CANNOT_START.test(failure.thrown) || isSignInError(null, failure.thrown))) return true;
+  return isSignInError(failure.code, failure.text);
 }
 
 const emptyTokens = (): TokenCounts => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
@@ -212,10 +230,13 @@ export class Summarizer {
     };
     let text: string | null = null;
     let model = 'haiku';
+    // What a failure says, to tell "Claude Code can't run" from a slow or poor answer.
+    const failure: { thrown: string | null; code: string | null; text: string | null; noBinary: boolean } = { thrown: null, code: null, text: null, noBinary: false };
     const tokens = emptyTokens();
     try {
       arm(this.options.startMs ?? 10_000);
       const [env, claudePath, sdk] = await Promise.all([this.options.env(profileId), this.options.claudePath(), this.options.sdk()]);
+      failure.noBinary = claudePath === undefined;
       const prompt: AsyncIterable<SDKUserMessage> = {
         async *[Symbol.asyncIterator]() {
           yield { type: 'user', message: { role: 'user', content: input }, parent_tool_use_id: null };
@@ -245,8 +266,10 @@ export class Summarizer {
       for await (const event of query) {
         // Claude Code is up: from here Haiku has its few seconds.
         if (event.type === 'system' && 'subtype' in event && event.subtype === 'init') arm(this.options.answerMs ?? 6_000);
+        if (event.type === 'assistant' && event.error) failure.code = event.error;
         if (event.type === 'result') {
           if (event.subtype === 'success' && !event.is_error) text = event.result;
+          else failure.text = ('errors' in event && event.errors[0]) || (event.subtype === 'success' ? event.result : null) || null;
           for (const [id, usage] of Object.entries(event.modelUsage ?? {})) {
             model = id;
             tokens.input += usage.inputTokens;
@@ -258,7 +281,10 @@ export class Summarizer {
         }
       }
     } catch (error) {
-      if (!timedOut) this.options.log('debug', `${this.options.what ?? 'Catch-up summary'} failed: ${(error as Error).message}`);
+      if (!timedOut) {
+        failure.thrown = (error as Error).message;
+        this.options.log('debug', `${this.options.what ?? 'Catch-up summary'} failed: ${failure.thrown}`);
+      }
     } finally {
       clearTimeout(timer);
       query?.close();
@@ -267,7 +293,21 @@ export class Summarizer {
     }
     if (sum(tokens) > 0) this.options.record(profileId, { id: randomUUID(), at: Date.now(), model, sessionId, tokens });
     if (timedOut) this.options.log('debug', `${this.options.what ?? 'Catch-up summary'} for ${sessionId}: Haiku didn't answer in time`);
+    if (text === null && !timedOut && this.options.fallback && claudeCannotRun(failure)) return this.fallBack(sessionId, input, system);
     return text;
+  }
+
+  /** The session's own agent answers instead: Claude Code can't run here. Never throws. */
+  private async fallBack(sessionId: string, input: string, system: string): Promise<string | null> {
+    const what = this.options.what ?? 'Catch-up summary';
+    try {
+      const text = await this.options.fallback!(sessionId, input, system, (this.options.startMs ?? 10_000) + (this.options.answerMs ?? 6_000) + 30_000);
+      if (text !== null) this.options.log('info', `${what} for ${sessionId}: Claude Code can't run, the session's own agent wrote it`);
+      return text;
+    } catch (error) {
+      this.options.log('debug', `${what} for ${sessionId}: the session's own agent failed too: ${(error as Error).message}`);
+      return null;
+    }
   }
 }
 

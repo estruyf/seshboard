@@ -223,6 +223,7 @@ import { AttentionRecorder } from './attention/attentionRecorder.ts';
 import { ActivityService } from './activity/activityService.ts';
 import { stubDaySummary } from './activity/daySummary.ts';
 import { CatchUpStore, CatchUpUsageStore } from './catchUp/catchUpStore.ts';
+import { providerFallback } from './catchUp/providerFallback.ts';
 import { stubAnswer, Summarizer } from './catchUp/summary.ts';
 import { COMMIT_SYSTEM_PROMPT, commitContext, commitMessageInput, parseCommitMessage, stubCommitMessage } from './git/commitMessage.ts';
 import { ProjectRegistry, type FolderActivity } from './projects/projectRegistry.ts';
@@ -2722,7 +2723,26 @@ export function createEngine(options: EngineOptions): Engine {
   /** Main sends Settings › Conversation › Catch-up's "Write catch-up summaries with Haiku" at start and after each change. */
   let catchUpSummaries = true;
   const catchUpUsage = new CatchUpUsageStore(cache.db);
+  /** When Claude Code can't run, a provider session's own agent writes the helper's answer (`Summarizer.fallback`). */
+  const catchUpFallback = providerFallback({
+    // A provider profile only: a Claude Code session never falls back to a provider.
+    providerProfileOf: (id) => {
+      const profileId = providerProfileOf(id);
+      return profileId && profiles.providerOf(profileId) !== 'claude' ? profileId : undefined;
+    },
+    canAnswerOnce: (id) => providerHosts.canAnswerOnce(id),
+    cheapModel: (id) => providerHosts.cheapModel(id),
+    answerOnce: (params) => providerHosts.answerOnce(params),
+    // On the provider profile's scope (its folder), as Fit with AI's tokens are.
+    record: (profileId, sessionId, usage) => {
+      const home = profiles.providerProfiles().find((p) => p.id === profileId)?.home;
+      if (!home) return;
+      for (const { model, tokens } of usage) catchUpUsage.record({ id: `catchup-${randomUUID()}:${model}`, scope: scopeOf(home), at: Date.now(), model, sessionId, tokens });
+      broadcast('usage.tokens', { profileIds: [profileId], scan: null });
+    },
+  });
   const summarizer = new Summarizer({
+    fallback: catchUpFallback,
     sdk,
     env: envFor,
     claudePath: async () => (await claude)?.path,
@@ -2737,6 +2757,7 @@ export function createEngine(options: EngineOptions): Engine {
   });
   /** Ask Claude to commit: Haiku reads the change (up to about 10,000 tokens), so it has longer than a summary. */
   const commitWriter = new Summarizer({
+    fallback: catchUpFallback,
     sdk,
     env: envFor,
     claudePath: async () => (await claude)?.path,
