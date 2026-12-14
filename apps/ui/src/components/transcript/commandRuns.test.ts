@@ -78,6 +78,18 @@ describe('commandRuns', () => {
     expect(commandRuns([call('e', 'Bash', { command: 'x' }, started('b1'), true), inside], true, null)).toEqual([]);
   });
 
+  it('finds the commands an agent started from the live list, with their output next to the other tasks', () => {
+    const live = [{ taskId: 'b7', type: 'local_bash', description: 'Rerun the tests', startedAt: 42, parentTaskId: 'a1' }, { taskId: 'a1', type: 'local_agent', description: 'Fix it', startedAt: 1 }];
+    // The folder comes from a notification when no call in this transcript named one.
+    const note = agentReport(`<task-notification>\n<task-id>a0</task-id>\n<output-file>${WIN_DIR}\\a0.output</output-file>\n<status>completed</status>\n<summary>Done</summary>\n</task-notification>`)!;
+    const [run, ...rest] = commandRuns([{ kind: 'agent-report', key: 'n', at: null, ...note } as DisplayItem], true, live);
+    expect(rest).toEqual([]);
+    expect(run).toMatchObject({ item: null, taskId: 'b7', kind: 'shell', what: 'Rerun the tests', command: null, startedAt: 42, state: 'running', outputFile: `${WIN_DIR}\\b7.output` });
+    expect(commandForTask(live[0]!, [run!])?.taskId).toBe('b7');
+    // A call in this transcript wins over the live list, and it is listed once.
+    expect(commandRuns([call('a', 'Bash', { command: 'npm test' }, started('b7'))], true, live).map((r) => [r.taskId, r.command])).toEqual([['b7', 'npm test']]);
+  });
+
   it('picks, splits and matches tasks', () => {
     const runs = commandRuns([call('a', 'Bash', { command: 'a' }, started('b1')), call('b', 'Bash', { command: 'b' }, started('b2')), end('b1', 'completed', 'done')], true, null).reverse();
     expect(splitCommands(runs).active.map((r) => r.taskId)).toEqual(['b2']);
