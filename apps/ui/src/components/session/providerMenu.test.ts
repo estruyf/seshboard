@@ -1,13 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
-import { providerEntries } from './MoreMenu.tsx';
-
-// The menu's imports read window.seshboard and localStorage when they load; only providerEntries runs here.
-vi.hoisted(() => {
-  Object.assign(globalThis, { window: { addEventListener: () => {}, matchMedia: () => ({ matches: false, addEventListener: () => {} }) }, localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} } });
-});
-
-// The engine connection needs the preload's window.seshboard; these tests only read the store and the entries.
-vi.mock('../../engine/useEngine.ts', () => ({ useEngineConnection: () => ({ status: 'connecting' }) }));
+import { describe, expect, it } from 'vitest';
+import { providerEntries } from './providerMenu.tsx';
 
 const labels = (entries: ReturnType<typeof providerEntries>) => entries.flatMap((e) => (typeof e === 'object' && 'label' in e ? [e.label] : []));
 
