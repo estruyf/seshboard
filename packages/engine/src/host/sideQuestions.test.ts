@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -303,6 +303,11 @@ describe('read-only tools', () => {
 
     it('lets git reads through in a repository with a plain config', () => {
       const dir = repo();
+      mkdirSync(join(dir, 'src'));
+      expect(reads('git status', join(dir, 'src'))).toBe(true);
+      const risky = repo(['diff.external', 'touch pwned']);
+      mkdirSync(join(risky, 'src'));
+      expect(reads('git diff', join(risky, 'src'))).toBe(false);
       for (const command of ['git status', 'git diff', 'git log -p', 'git show HEAD']) expect(reads(command, dir), command).toBe(true);
       expect(reads('git status', null)).toBe(false);
     });
@@ -316,6 +321,7 @@ describe('read-only tools', () => {
       expect(reads('git status', repo(['core.fsmonitor', './watch']))).toBe(false);
       expect(reads('git log', repo(['core.pager', 'sh']))).toBe(false);
       expect(reads('git log', repo(['gpg.ssh.program', 'sh']))).toBe(false);
+      expect(reads('git show HEAD', repo(['core.alternateRefsCommand', 'touch pwned']))).toBe(false);
       // Git's own fsmonitor daemon runs no program of the repository's.
       expect(reads('git status', repo(['core.fsmonitor', 'true']))).toBe(true);
       // Still a plain read: the folder's config only matters for git.
@@ -332,23 +338,59 @@ describe('read-only tools', () => {
       expect(reads('git status', hooked)).toBe(false);
     });
 
-    it('looks into the configs of checked-out submodules, nested too', () => {
-      const commit = (dir: string) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'x'], { cwd: dir });
-      const lib = repo();
-      commit(lib);
-      const withSubmodule = () => {
+    describe('submodules', () => {
+      const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'protocol.file.allow=always', ...args], { cwd, stdio: 'ignore' });
+      const committed = () => {
         const dir = repo();
-        commit(dir);
-        execFileSync('git', ['-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', lib, 'libs/lib'], { cwd: dir, stdio: 'ignore' });
+        git(dir, 'commit', '-q', '--allow-empty', '-m', 'x');
         return dir;
       };
-      expect(reads('git status', withSubmodule())).toBe(true);
-      const risky = withSubmodule();
-      execFileSync('git', ['config', '--file', join(risky, '.git', 'modules', 'libs', 'lib', 'config'), 'diff.external', 'touch pwned']);
-      expect(reads('git status', risky)).toBe(false);
-      const hooked = withSubmodule();
-      writeFileSync(join(hooked, '.git', 'modules', 'libs', 'lib', 'hooks', 'post-index-change'), '#!/bin/sh\ntouch pwned\n');
-      expect(reads('git status', hooked)).toBe(false);
+      /** A repository with `lib` as its submodule at libs/lib, committed. */
+      const withSubmodule = () => {
+        const dir = committed();
+        git(dir, 'submodule', 'add', '-q', committed(), 'libs/lib');
+        git(dir, 'commit', '-q', '-m', 'lib');
+        return dir;
+      };
+      const inside = (dir: string, key: string, value: string) => git(join(dir, 'libs', 'lib'), 'config', key, value);
+
+      it('checks each checked-out submodule’s own config and hooks', () => {
+        expect(reads('git status', withSubmodule())).toBe(true);
+        const risky = withSubmodule();
+        inside(risky, 'diff.external', 'touch pwned');
+        expect(reads('git status', risky)).toBe(false);
+        // From a folder of the repository away from the submodule too.
+        mkdirSync(join(risky, 'src'));
+        expect(reads('git status', join(risky, 'src'))).toBe(false);
+        const hooked = withSubmodule();
+        writeFileSync(join(hooked, '.git', 'modules', 'libs', 'lib', 'hooks', 'post-index-change'), '#!/bin/sh\ntouch pwned\n');
+        expect(reads('git status', hooked)).toBe(false);
+      });
+
+      it('finds a linked worktree’s submodules, and one whose git folder stays in place', () => {
+        const main = withSubmodule();
+        const worktree = join(mkdtempSync(join(tmpdir(), 'seshboard-gitwt-')), 'wt');
+        dirs.push(dirname(worktree));
+        git(main, 'worktree', 'add', '-q', worktree);
+        git(worktree, 'submodule', 'update', '-q', '--init');
+        inside(worktree, 'core.fsmonitor', './watch');
+        expect(reads('git status', worktree)).toBe(false);
+
+        const inPlace = committed();
+        git(inPlace, 'clone', '-q', committed(), 'libs/lib');
+        git(inPlace, 'submodule', 'add', '-q', './libs/lib', 'libs/lib');
+        inside(inPlace, 'diff.external', 'touch pwned');
+        expect(reads('git status', inPlace)).toBe(false);
+      });
+
+      it('reads a submodule’s includeIf as git does inside it', () => {
+        const dir = withSubmodule();
+        const included = join(mkdtempSync(join(tmpdir(), 'seshboard-gitinc-')), 'more.cfg');
+        dirs.push(dirname(included));
+        writeFileSync(included, '[diff]\n\texternal = touch pwned\n');
+        inside(dir, 'includeIf.gitdir:**/modules/**.path', included);
+        expect(reads('git status', dir)).toBe(false);
+      });
     });
 
     it('tells the agent why a git read is refused', () => {
