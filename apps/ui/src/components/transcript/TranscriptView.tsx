@@ -131,7 +131,7 @@ import { commandForTask } from './commandRuns.ts';
 import { useCommandRuns } from './useCommandRuns.ts';
 import { backgroundSummary } from './backgroundTasks.ts';
 import { PromptExpansionContext, type PromptExpansion } from './ClampedPrompt.tsx';
-import { buildDisplayItems, groupActivity, withCompanionAsks, withTimed, type RenderItem } from './displayItems.ts';
+import { buildDisplayItems, groupActivity, isOwnThinking, withCompanionAsks, withTimed, type RenderItem } from './displayItems.ts';
 import { useCompanionAnswers } from '../../state/companionAnswersStore.ts';
 import { inlineQuestions, showsInline } from '../../state/companionQuestions.ts';
 import { useCompanionRelays, useCompanionReplies } from '../../state/companionReplyStore.ts';
@@ -553,6 +553,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   /** Your earlier messages here, for ↑ in the message box. */
   const promptHistory = useMemo(() => sessionHistory(items), [items]);
   const toolActivity = usePreferences((s) => s.prefs.toolActivity);
+  const showThinking = usePreferences((s) => s.prefs.showThinking);
   // A memory Claude saved shows as its own line, also between summarised runs of tool calls.
   useMemoryFoldersSync();
   const memoryFolders = useKnownMemoryFolders();
@@ -992,8 +993,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const companionCards = useCompanionCards(chatCompanion?.id ?? null, chatCompanion !== null);
   const cardItems = useMemo(() => companionCards.map((card) => ({ kind: 'companion-card' as const, key: `companion-card:${card.id}`, at: card.at, card })), [companionCards]);
   const allRenderItems = useMemo<RenderItem[]>(
-    () => withTimed(withCompanionAsks(toolActivity === 'summary' ? groupActivity(items, (item) => item.kind === 'tool' && memoryWriteOf(item.name, item.input, memoryFolders) !== null, folded) : items, companionAsks), [...inlineItems, ...relayItems, ...cardItems]),
-    [items, toolActivity, memoryFolders, folded, companionAsks, inlineItems, relayItems, cardItems],
+    () => withTimed(withCompanionAsks(toolActivity === 'summary' ? groupActivity(items, (item) => (showThinking && isOwnThinking(item)) || (item.kind === 'tool' && memoryWriteOf(item.name, item.input, memoryFolders) !== null), folded) : items, companionAsks), [...inlineItems, ...relayItems, ...cardItems]),
+    [items, toolActivity, showThinking, memoryFolders, folded, companionAsks, inlineItems, relayItems, cardItems],
   );
   const started = chatCompanion?.started;
   const jobs = useMemo(() => {

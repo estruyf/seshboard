@@ -2879,6 +2879,13 @@ describe('buildOptions', () => {
     expect(buildOptions(config, () => {}).systemPrompt).toEqual({ type: 'preset', preset: 'claude_code' });
   });
 
+  it("asks for summarised thinking only when Show thinking is on, and leaves the user's own setting otherwise", () => {
+    expect(buildOptions({ ...config, showThinking: true }, () => {}).thinking).toEqual({ type: 'adaptive', display: 'summarized' });
+    expect(buildOptions(config, () => {})).not.toHaveProperty('thinking');
+    // Nothing of the user's settings files is written for it: it is an option of the run.
+    expect(buildOptions({ ...config, showThinking: true }, () => {}).settingSources).toEqual(['user', 'project', 'local']);
+  });
+
   it("gives an orchestrator Seshboard's orchestrator server with its tools allowed, and its role after the prompt", () => {
     const orchestrator = { command: '/Apps/Seshboard', args: ['/Apps/orchestrator-mcp.js'], env: { ELECTRON_RUN_AS_NODE: '1' } };
     const options = buildOptions({ ...config, orchestrator, appendSystem: 'You are the orchestrator.', skimMarks: true }, () => {});

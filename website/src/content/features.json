@@ -5102,6 +5102,11 @@
       "page": "sessions/skim"
     },
     {
+      "id": "feature:show-thinking",
+      "name": "Show thinking: the agent's thinking shows open in the conversation, in Settings, Conversation",
+      "page": "sessions/conversation"
+    },
+    {
       "id": "feature:tool-activity",
       "name": "Tool activity: Summarised or Every step",
       "page": "settings"

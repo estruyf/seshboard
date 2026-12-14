@@ -326,6 +326,11 @@ process.parentPort.on('message', (event) => {
     engine.setSkimMarks((data as { enabled?: unknown }).enabled !== false);
     return;
   }
+  // Settings › Conversation › Show thinking.
+  if (data?.type === 'showThinking') {
+    engine.setShowThinking((data as { enabled?: unknown }).enabled === true);
+    return;
+  }
   // Settings › Browser › Allow Seshboard to control the browser: the `browser` server to start, or null.
   if (data?.type === 'browserControl') {
     const server = (data as { server?: { command?: unknown; args?: unknown; env?: unknown } | null }).server;

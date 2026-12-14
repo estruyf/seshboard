@@ -138,6 +138,8 @@ export interface HostConfig {
   scopeGuard?: (toolName: string, input: Record<string, unknown>, toolUseId: string | null) => { decision: 'deny' | 'ask'; reason: string } | null;
   /** Let the agent mark its key sentences (Settings › Conversation): `SKIM_MARKS_PROMPT` goes after Claude Code's prompt. */
   skimMarks?: boolean;
+  /** Show thinking (Settings › Conversation): Claude Code sends its thinking as text, whatever `showThinkingSummaries` says. */
+  showThinking?: boolean;
   /** The orchestrator's tools (docs/orchestrator.md): Seshboard's `orchestrator` MCP server, tied to this session. */
   orchestrator?: McpStdioServer | null;
   /** Any other session's start_session (docs/orchestrator.md): Seshboard's `seshboard` MCP server, tied to this session. */
@@ -260,6 +262,8 @@ export function buildOptions(config: HostConfig, log: HostEvents['log']): Option
   };
   if (config.model) options.model = config.model;
   if (config.effort) options.effort = claudeEffort(config.effort);
+  // Asked for in the options, so no settings file of the user's is touched; off leaves their own setting in charge.
+  if (config.showThinking) options.thinking = { type: 'adaptive', display: 'summarized' };
   const fallback = usableFallback(config.fallbackModel, config.model);
   if (fallback) options.fallbackModel = fallback;
   if (config.planModeInstructions?.trim()) options.planModeInstructions = config.planModeInstructions.trim();

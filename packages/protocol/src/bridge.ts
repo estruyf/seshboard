@@ -796,6 +796,12 @@ export interface Preferences {
    */
   skimMarks: boolean;
   /**
+   * Settings › Conversation: "Show thinking". On, each thinking item shows open in the conversation as a faint, italic
+   * block of its own, outside the folded activity line, whatever the agent; and Claude Code sessions Seshboard starts or
+   * resumes send their thinking as text (`thinking.display: 'summarized'`). Off: thinking stays folded, and Claude Code's own setting decides.
+   */
+  showThinking: boolean;
+  /**
    * Settings › Conversation: "Show catch-ups folded". On, a finished session's catch-up starts as the strip, even unread;
    * a turn that ended with an error still opens in full.
    */
@@ -970,6 +976,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   catchUpSummaries: true,
   activitySummaries: true,
   skimMarks: true,
+  showThinking: false,
   catchUpFolded: false,
   resumeAtLimit: "ask",
   showCost: true,
@@ -1238,6 +1245,7 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
   if (typeof raw.catchUpSummaries === "boolean") out.catchUpSummaries = raw.catchUpSummaries;
   if (typeof raw.activitySummaries === "boolean") out.activitySummaries = raw.activitySummaries;
   if (typeof raw.skimMarks === "boolean") out.skimMarks = raw.skimMarks;
+  if (typeof raw.showThinking === "boolean") out.showThinking = raw.showThinking;
   if (typeof raw.catchUpFolded === "boolean") out.catchUpFolded = raw.catchUpFolded;
   if (oneOf(["ask", "always"] as const, raw.resumeAtLimit))
     out.resumeAtLimit = raw.resumeAtLimit;

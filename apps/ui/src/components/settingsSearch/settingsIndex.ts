@@ -318,6 +318,14 @@ export function settingsIndex(): SettingEntry[] {
       target: '[data-skim-marks-setting]',
     },
     {
+      id: 'show-thinking',
+      page: 'conversation',
+      label: 'Show thinking',
+      detail: "The agent's thinking shows open in the conversation, in faint italics, instead of folded into the activity line.",
+      keywords: 'thinking thoughts reasoning thought summary fold open italic claude codex copilot',
+      target: '[data-show-thinking-setting]',
+    },
+    {
       id: 'prompt-outline',
       page: 'conversation',
       label: 'Show prompt outline',

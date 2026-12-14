@@ -417,6 +417,8 @@ function sendEngineSettings(prefs: Preferences): void {
   engine?.sendStanding({ type: 'chrome', enabled: prefs.chrome });
   // Settings › Conversation › Let the agent mark its key sentences: sessions started or resumed from now on.
   engine?.sendStanding({ type: 'skimMarks', enabled: prefs.skimMarks });
+  // Settings › Conversation › Show thinking: Claude Code sessions started or resumed from now on send their thinking as text.
+  engine?.sendStanding({ type: 'showThinking', enabled: prefs.showThinking });
   // Settings › General › Visuals in replies: sessions started or resumed from now on get the visualize server.
   engine?.sendStanding({ type: 'visuals', server: prefs.agentVisuals ? visualizeServer() : null });
   // Settings › Browser › Allow Seshboard to control the browser: sessions started or resumed from now on get
@@ -10163,6 +10165,39 @@ async function runSkimMarksStep(win: BrowserWindow): Promise<string> {
     if (!(await js(`${faded}.some((el) => el.innerText.includes('I kept the hook small'))`))) return 'failed: a sentence the line left out did not fade';
     return `ok: ${await js(`${faded}.length`)} faded by the keep line, the line hidden`;
   } finally {
+    if (back && back !== id) await open(back);
+  }
+}
+
+/**
+ * Show thinking: the demo's checkout session has a thought. Off it is folded in the activity line (no block in the
+ * conversation); On it is a block of its own, open and outside the fold. Read-only: the switch goes back as it was.
+ */
+async function runShowThinkingStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const view = '[data-current-session]';
+  const open = (id: string) => js(`document.querySelector('[data-session-id="${id}"]')?.click()`);
+  const back = (await js(`document.querySelector('${view}')?.dataset.currentSession ?? null`)) as string | null;
+  const id = (await js(`[...document.querySelectorAll('[data-session-id]')].find((row) => row.textContent.includes('Speed up the checkout page'))?.dataset.sessionId ?? null`)) as string | null;
+  if (!id) return 'ok: not the demo home, so no session with a thought';
+  const was = preferences.get().showThinking;
+  const block = `document.querySelector('${view} [data-thinking-block]')`;
+  try {
+    updatePreferences({ showThinking: false });
+    await open(id);
+    if (!(await waitInPage(win, `document.querySelector('${view}')?.dataset.currentSession === ${JSON.stringify(id)} && !!document.querySelector('${view} [data-transcript]')`, 5_000))) return 'failed: the checkout session did not open';
+    if (await js(`!!${block}`)) return 'failed: thinking is a block with Show thinking off';
+    updatePreferences({ showThinking: true });
+    if (!(await waitInPage(win, `!!${block}`, 5_000))) return 'failed: Show thinking on shows no thinking block';
+    const text = (await js(`${block}.innerText`)) as string;
+    if (!text.includes('Let me count the requests')) return `failed: the block reads ${JSON.stringify(text)}`;
+    if (!(await js(`getComputedStyle(${block}.firstElementChild).fontStyle === 'italic'`))) return 'failed: the thinking is not italic';
+    if (await js(`!!${block}.closest('[data-step]')`)) return 'failed: the thinking block is inside the activity line';
+    updatePreferences({ showThinking: false });
+    if (!(await waitInPage(win, `!${block}`, 5_000))) return 'failed: thinking stays a block after Show thinking goes off';
+    return 'ok: folded with Show thinking off, an open italic block outside the activity line with it on';
+  } finally {
+    updatePreferences({ showThinking: was });
     if (back && back !== id) await open(back);
   }
 }
@@ -19991,6 +20026,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('under each reply: the turn line on hover with the actions, its tokens, Nothing hides it', () => runTurnMetaStep(win), { timeoutMs: 60_000 });
   await step('conversation view: Skim folds, shows the stats and fades by the keep line, Show all text, find, reading mode, Full from the palette, Skim from Settings', () => runConversationViewStep(win), { timeoutMs: 60_000 });
   await step('skim marks: a reply\'s keep line fades the rest and never shows', () => runSkimMarksStep(win));
+  await step('show thinking: folded by default, an open italic block outside the activity line when on', () => runShowThinkingStep(win));
   await step('markdown in replies: a quote, a break in a table cell, an alert and a task list', () => runMarkdownRepliesStep(win), { timeoutMs: 60_000 });
   await step('reading mode: Read, outline, Esc and back land on the reply', () => runReadModeStep(win), { timeoutMs: 60_000 });
   await step('answered question: the question and your answer stay in the conversation', () => runAnsweredQuestionStep(win));

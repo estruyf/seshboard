@@ -588,6 +588,8 @@ export interface Engine {
   setChrome(enabled: boolean): void;
   /** Settings › Conversation › Let the agent mark its key sentences: for sessions started or resumed from now on. */
   setSkimMarks(enabled: boolean): void;
+  /** Settings › Conversation › Show thinking: Claude Code sessions started or resumed from now on send their thinking as text. */
+  setShowThinking(enabled: boolean): void;
   /** Visuals in replies: the `visualize` server new and resumed sessions get, or null when it is off. */
   setVisuals(server: McpStdioServer | null): void;
   /**
@@ -7673,6 +7675,7 @@ export function createEngine(options: EngineOptions): Engine {
       skimMarksOn = enabled;
       hosts.setSkimMarks(enabled);
     },
+    setShowThinking: (enabled) => hosts.setShowThinking(enabled),
     setVisuals: (server) => hosts.setVisuals(server),
     setBrowserControl: (server) => {
       if (JSON.stringify(server) === JSON.stringify(browserBase)) return;

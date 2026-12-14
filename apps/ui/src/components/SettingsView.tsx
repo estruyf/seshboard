@@ -360,6 +360,13 @@ function SectionPage({ section, scrollRef }: { section: SettingsSection; scrollR
               onChange={(skimMarks) => update({ skimMarks })}
             />
             <Toggle
+              label="Show thinking"
+              detail="The agent's thinking shows open in the conversation, in faint italics, instead of folded into the activity line. For Claude Code it also asks for the thinking text, which it leaves out unless its own setting says otherwise: that applies to sessions started or resumed from now on, so restart a running session to get it. Other agents show the thinking they send."
+              checked={prefs.showThinking}
+              attr="data-show-thinking-setting"
+              onChange={(showThinking) => update({ showThinking })}
+            />
+            <Toggle
               label="Show prompt outline"
               detail="A thin rail beside the conversation with a mark for each of your prompts. Click a mark to go back to it."
               checked={prefs.promptOutline}

@@ -277,6 +277,12 @@ const isActivity = (item: DisplayItem) =>
   (item.kind === 'tool' && item.name !== 'ExitPlanMode' && item.name !== VISUAL_TOOL && !(item.app && !item.subagent) && answeredQuestions(item) === null) ||
   ((item.kind === 'text' || item.kind === 'user') && item.subagent);
 
+/**
+ * Show thinking (Settings › Conversation): the agent's own thinking stays in the conversation, open, outside the
+ * activity line. A subagent's thinking (its replies carry the Agent call they belong to) stays a step of the line.
+ */
+export const isOwnThinking = (item: DisplayItem): boolean => item.kind === 'thinking' && (item.usage?.agent ?? null) === null;
+
 const NO_FOLDED: ReadonlySet<string> = new Set();
 
 /** A message of Claude's that was folded into an activity group: only Skim puts one there. */
