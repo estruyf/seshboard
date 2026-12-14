@@ -59,7 +59,7 @@ function siblingOutput(known: string | null, taskId: string): string | null {
 
 /**
  * The commands Claude ran in the background in this session (shell commands and monitors), in the order they started,
- * and how each ended. One counts as running until Claude Code reports its end; the session's live task list, when
+ * then the running ones its agents started (only the live list has those), and how each ended. One counts as running until Claude Code reports its end; the session's live task list, when
  * there is one, has the last word (a command that ended while nothing listened leaves it). Nothing runs in a closed session.
  */
 export function commandRuns(items: readonly DisplayItem[], sessionOpen: boolean, live: readonly BackgroundTask[] | null): CommandRun[] {
@@ -92,8 +92,8 @@ export function commandRuns(items: readonly DisplayItem[], sessionOpen: boolean,
     if ((kind !== 'shell' && kind !== 'monitor') || found.some((f) => f.taskId === task.taskId)) continue;
     found.push({ item: null, startedAt: task.startedAt, taskId: task.taskId, kind, command: null, what: task.description || (kind === 'monitor' ? 'Monitor' : 'Shell command'), outputFile: null });
   }
-  // Every task of a session writes to the same folder: any path Claude Code named (a call's result, a notification) finds the rest.
-  const knownFile = found.find((f) => f.outputFile)?.outputFile ?? items.find((i): i is Extract<DisplayItem, { kind: 'agent-report' }> => i.kind === 'agent-report' && !!i.outputFile)?.outputFile ?? null;
+  // Every task of a session writes to the same folder: any path Claude Code named (a call's result, the newest notification) finds the rest.
+  const knownFile = found.find((f) => f.outputFile)?.outputFile ?? items.findLast((i): i is Extract<DisplayItem, { kind: 'agent-report' }> => i.kind === 'agent-report' && !!i.outputFile)?.outputFile ?? null;
 
   return found.map((run) => {
     const end = ends.get(run.taskId);

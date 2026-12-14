@@ -86,6 +86,8 @@ describe('commandRuns', () => {
     expect(rest).toEqual([]);
     expect(run).toMatchObject({ item: null, taskId: 'b7', kind: 'shell', what: 'Rerun the tests', command: null, startedAt: 42, state: 'running', outputFile: `${WIN_DIR}\\b7.output` });
     expect(commandForTask(live[0]!, [run!])?.taskId).toBe('b7');
+    // With no path known, a monitor still gets its row, without an output file.
+    expect(commandRuns([], true, [{ taskId: 'm1', type: 'monitor', description: '', startedAt: 7 }])).toMatchObject([{ taskId: 'm1', kind: 'monitor', what: 'Monitor', outputFile: null, state: 'running' }]);
     // A call in this transcript wins over the live list, and it is listed once.
     expect(commandRuns([call('a', 'Bash', { command: 'npm test' }, started('b7'))], true, live).map((r) => [r.taskId, r.command])).toEqual([['b7', 'npm test']]);
   });
