@@ -6685,6 +6685,11 @@
       "id": "feature:phone-provider-chips",
       "name": "A running Copilot, Codex, Antigravity or Mistral Vibe session on your phone has the model, effort and mode chips, with that tool's own models (in your order), effort levels and modes; a pick changes the running session, and a chip the tool can't change while it runs is left out; New session with such a profile offers its effort too",
       "page": "settings/other-agents"
+    },
+    {
+      "id": "feature:run-pipeline-with-agent",
+      "name": "An agent's Run pipeline approval card says which tool the steps run with (Claude Code by default) and has a Steps run with picker for GitHub Copilot, OpenAI Codex, Google Antigravity and Mistral Vibe profiles; Run as in New session and Run pipeline in a Codex, Antigravity or Vibe session put the run on that tool",
+      "page": "settings/other-agents"
     }
   ]
 }

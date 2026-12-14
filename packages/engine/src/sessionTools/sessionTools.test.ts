@@ -46,6 +46,8 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
       return { pipeline: saved };
     },
     'pipelines.delete': ({ id }) => ({ pipeline: pipelines.find((p) => p.id === id) ?? null }),
+    'profiles.list': () => ({ profiles: [{ id: 'default', name: 'Personal', provider: 'claude' }, { id: 'cop', name: 'Work', provider: 'copilot' }, { id: 'cdx', name: 'Codex', provider: 'codex' }], defaultId: 'default' }),
+    'providers.list': () => ({ providers: [{ id: 'copilot', canStart: true, supports: ['pipeline'] }, { id: 'codex', canStart: true, supports: [] }] }),
     'pipelines.run': ({ pipelineId }) => ({ state: { run: { id: `run-${pipelineId}`, status: 'running' }, steps: [] } }),
     'triggers.list': () => ({
       triggers,
@@ -260,6 +262,28 @@ describe('a companion acting in a project', () => {
 });
 
 describe('run_pipeline', () => {
+  it('offers Claude Code and each provider profile that runs pipelines, set to Claude Code', async () => {
+    const { tools, asks } = setup();
+    await tools.run('s1', 'run_pipeline', { pipeline: 'review', task: 'x' });
+    expect(asks[0]!.card.choices).toEqual([{ key: 'runOn', label: 'Steps run with', value: 'claude', options: [{ value: 'claude', label: 'Claude Code', detail: null }, { value: 'cop', label: 'GitHub Copilot', detail: null }] }]);
+    expect(asks[0]!.description).toContain('Steps run with Claude Code.');
+  });
+
+  it('puts the run on the provider profile the answer picked, and says so', async () => {
+    const { tools, calls, answer } = setup();
+    answer({ reply: { choices: { runOn: 'cop' } } });
+    const run = await tools.run('s1', 'run_pipeline', { pipeline: 'review', task: 'x' });
+    expect(calls.at(-1)).toEqual({ method: 'pipelines.run', params: { pipelineId: 'builtin-review', parentSessionId: 's1', task: 'x', project: null, runOn: 'copilot', profileId: 'cop' } });
+    expect(run.text).toContain('its steps with GitHub Copilot');
+  });
+
+  it('stays on Claude Code for a pick the card never offered', async () => {
+    const { tools, calls, answer } = setup();
+    answer({ reply: { choices: { runOn: 'cdx' } } });
+    await tools.run('s1', 'run_pipeline', { pipeline: 'review', task: 'x' });
+    expect((calls.at(-1)!.params as Record<string, unknown>).runOn).toBeUndefined();
+  });
+
   it('asks, then runs under the session; an orchestrator runs a run row without a card', async () => {
     const { tools, asks, calls } = setup();
     const run = await tools.run('s1', 'run_pipeline', { pipeline: 'review', task: 'the login fix' });

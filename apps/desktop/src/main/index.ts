@@ -12920,6 +12920,7 @@ async function runElicitationStep(win: BrowserWindow): Promise<string> {
     if (replies()[2]!.action !== 'decline') return `the refused form sent ${JSON.stringify(replies()[2])}`;
     return 'ok: the form showed its fields and the server’s markup as text, said what was missing, Escape in a field kept it and ⌘↵ sent project and urgent; the page showed login.example.com and Decline declined; a password form offered Decline only';
   } finally {
+    engine.send({ type: 'smokeProviderProfile', on: false, provider: 'copilot', dir: join(folder, '.copilot-smoke') });
     host('closed');
     await js(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
     await waitInPage(win, `document.querySelector('[data-current-session="${smokeSessionId}"]')`, 5_000);
@@ -12967,6 +12968,8 @@ async function runSeshboardToolsStep(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, `!!document.querySelector('[data-session-list] [data-session-id="${standIn}"]')`, 5_000))) return 'the stand-in session did not show';
     await js(`document.querySelector('[data-session-list] [data-session-id="${standIn}"]').click()`);
     if (!(await waitInPage(win, `!!document.querySelector('[data-current-session="${standIn}"]')`, 5_000))) return 'the stand-in session did not open';
+    // A Copilot profile for run_pipeline's card to offer, added now so it is there long before that card (removed at the end).
+    engine.send({ type: 'smokeProviderProfile', on: true, provider: 'copilot', dir: join(folder, '.copilot-smoke') });
     engine.send({ type: 'smokeSessionTool', sessionId: standIn, tool: 'save_pipeline', args: { pipeline } });
     if (!(await waitInPage(win, `!!${card('pipeline')}`, 8_000))) return 'save_pipeline raised no approval card';
     const look = (await js(`(() => { const c = ${card('pipeline')}; return { lines: c.querySelector('[data-approval-lines]')?.innerText ?? '', prompts: c.querySelectorAll('[data-approval-block]').length, autoPush: c.querySelector('[data-approval-option="autoPush"]')?.getAttribute('aria-checked'), editor: !!c.querySelector('[data-approval-editor]') }; })()`)) as { lines: string; prompts: number; autoPush: string | null; editor: boolean };
@@ -12994,6 +12997,26 @@ async function runSeshboardToolsStep(win: BrowserWindow): Promise<string> {
     const edited = answers().filter((a) => a.tool === 'save_pipeline')[1]!.result.text;
     if (!edited.includes('saved it as "Smoke: edited first"')) return `save_pipeline after the editor said: ${edited}`;
     if (!(await waitInPage(win, `!${dialog} && !${card('pipeline')}`, 3_000))) return 'the editor or its card stayed after Save';
+    // run_pipeline: the card says which tool the steps run with, set to Claude Code, and lets you pick a provider's
+    // profile before Run (every provider that runs pipelines with a profile here is listed). Denied: nothing starts.
+    engine.send({ type: 'smokeSessionTool', sessionId: standIn, tool: 'run_pipeline', args: { pipeline: id, task: 'Smoke: nothing starts' } });
+    if (!(await waitInPage(win, `!!${card('run')}`, 8_000))) return 'run_pipeline raised no approval card';
+    const picker = `${card('run')}.querySelector('[data-approval-choice-select="runOn"]')`;
+    if (!(await waitInPage(win, `!!${picker}`, 3_000))) return 'the run card had no Steps run with picker';
+    if ((await js(`${picker}.dataset.value`)) !== 'claude') return `the picker started on ${String(await js(`${picker}.dataset.value`))}, not Claude Code`;
+    await js(`${picker}.click()`);
+    const toolOptions = "[...document.querySelectorAll('[role=listbox] [role=option]')]";
+    if (!(await waitInPage(win, `${toolOptions}.length > 1`, 3_000))) return 'the picker listed only Claude Code, with provider profiles here';
+    const toolNames = (await js(`${toolOptions}.map((o) => o.innerText.trim()).join(' | ')`)) as string;
+    if (!toolNames.startsWith('Claude Code')) return `the picker listed ${toolNames}`;
+    await js(`${toolOptions}.find((o) => !o.innerText.startsWith('Claude Code')).click()`);
+    if (!(await waitInPage(win, `${picker}.dataset.value !== 'claude'`, 3_000))) return 'picking a provider did not change the picker';
+    await js(`${card('run')}.scrollIntoView({ block: 'center' })`);
+    await shot(win, 'seshboard-tools-run-card.png');
+    await js(`${card('run')}.querySelector('[data-permission-deny]').click()`);
+    if (!(await until(() => answers().some((a) => a.tool === 'run_pipeline'), 8_000))) return 'run_pipeline did not answer after Deny';
+    if (!answers().find((a) => a.tool === 'run_pipeline')!.result.text.includes('did not run the pipeline')) return `run_pipeline after Deny said: ${answers().find((a) => a.tool === 'run_pipeline')!.result.text}`;
+    if (!(await waitInPage(win, `!${card('run')}`, 3_000))) return 'the run card stayed after Deny';
     // Deny keeps it: the delete card goes, and the agent hears no.
     engine.send({ type: 'smokeSessionTool', sessionId: standIn, tool: 'delete', args: { kind: 'pipeline', id } });
     if (!(await waitInPage(win, `!!${card('delete')}`, 8_000))) return 'delete raised no approval card';
@@ -13002,7 +13025,7 @@ async function runSeshboardToolsStep(win: BrowserWindow): Promise<string> {
     const denied = answers().find((a) => a.tool === 'delete')!.result.text;
     if (!denied.includes('did not delete it')) return `delete after Deny said: ${denied}`;
     if (!(await waitInPage(win, `!${card('delete')}`, 3_000))) return 'the delete card stayed after Deny';
-    return 'ok: save_pipeline showed its steps, three prompts and Open the pull request without me unticked, and Save saved it; Open in editor saved one from the editor; delete asked too, and Deny kept it';
+    return `ok: save_pipeline showed its steps, three prompts and Open the pull request without me unticked, and Save saved it; Open in editor saved one from the editor; run_pipeline's card offered Steps run with (${toolNames}), starting on Claude Code, and Deny started nothing; delete asked too, and Deny kept it`;
   } finally {
     host('closed');
     await js(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);

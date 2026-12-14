@@ -252,6 +252,14 @@ describe('PipelineRunner', () => {
     expect(bare.last()).toMatchObject({ settings: { provider: 'copilot', model: null, effort: null } });
   });
 
+  it("keeps the profile a run was put on under a session of another tool, else the session's", async () => {
+    const w = world();
+    const { run } = await w.runner.start({ pipelineId: planExecute, parentSessionId: 'parent', profileId: 'cop2', provider: 'copilot' });
+    expect(run.profileId).toBe('cop2');
+    const plain = await world().runner.start({ pipelineId: planExecute, parentSessionId: 'parent', profileId: 'cop2' });
+    expect(plain.run.profileId).not.toBe('cop2');
+  });
+
   it('links @parent and @<step> as sessions, with the labels in the text', async () => {
     const w = world({ actions: [{ name: 'Test', exitCode: 0, tail: '214 passed', ms: 10 }, { name: 'Lint', exitCode: 1, tail: '2 problems', ms: 10 }] });
     const { run } = await w.runner.start({ pipelineId: executeValidate, parentSessionId: 'parent' });

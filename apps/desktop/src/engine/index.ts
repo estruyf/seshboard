@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createEngine, demoAntigravity, demoCodex, demoCopilot, demoVibe, type DemoUsage, type TrashScope } from '@seshboard/engine';
-import { ApiRetry, RemoteAppUpdate, type BrowserToolRequest, type BrowserToolResult } from '@seshboard/protocol';
+import { ApiRetry, RemoteAppUpdate, type BrowserToolRequest, type OptionalProvider, type BrowserToolResult } from '@seshboard/protocol';
 import { appIconKey, ARCHIVE_AFTER_DAYS, CANVAS_IDLE_MINUTES, clampDays, DEFAULT_AUTO_MODEL, DELETE_AFTER_DAYS, sanitizeAutoModel, sanitizeCanvasPrefs, sanitizeHelperModel, type CanvasIdleMinutes } from '@seshboard/protocol/bridge';
 import { LOGS_FOLDER, LogFile, teeConsole } from '../shared/logFile.ts';
 import { mainPortTransport } from '../shared/mainPortTransport.ts';
@@ -228,6 +228,12 @@ process.parentPort.on('message', (event) => {
   if (data?.type === 'smokeSessionTool') {
     const { sessionId, tool, args } = data as { sessionId?: unknown; tool?: unknown; args?: unknown };
     if (typeof sessionId === 'string' && typeof tool === 'string') void engine.smokeSessionTool({ sessionId, tool, args: args && typeof args === 'object' ? (args as Record<string, unknown>) : {} });
+    return;
+  }
+  // The smoke run's seshboard tools step: a profile of another provider is there for a card to offer, or gone.
+  if (data?.type === 'smokeProviderProfile') {
+    const { on, provider, dir } = data as { on?: unknown; provider?: unknown; dir?: unknown };
+    if (typeof on === 'boolean' && typeof provider === 'string' && typeof dir === 'string') void engine.smokeProviderProfile({ on, provider: provider as OptionalProvider, dir });
     return;
   }
   // The smoke run's MCP elicitation step: an MCP server asks a stand-in session something; the answer goes to a file.

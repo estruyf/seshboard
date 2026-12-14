@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { claudeProfileFor, limitProfileFor, triggerRunTarget } from './runTarget.ts';
+import { claudeProfileFor, limitProfileFor, pickedRunTool, runTools, triggerRunTarget } from './runTarget.ts';
 
 const profiles = {
   forProject: (root: string) => (root === '/copilot-project' ? 'work-copilot' : 'default'),
@@ -39,5 +39,46 @@ describe('limitProfileFor', () => {
     // A provider with no profile has no limit to wait on: the step fails to start by itself.
     expect(limitProfileFor({ provider: 'codex' }, 'work', providerProfile)).toBeNull();
     expect(limitProfileFor({ provider: 'codex' }, 'work')).toBeNull();
+  });
+});
+
+describe('runTools', () => {
+  const claude = { id: 'default', name: 'Personal', provider: 'claude' as const };
+  const providers = [
+    { id: 'copilot' as const, canStart: true, supports: ['pipeline' as const] },
+    { id: 'codex' as const, canStart: true, supports: [] },
+    { id: 'vibe' as const, canStart: false, supports: ['pipeline' as const] },
+    { id: 'antigravity' as const, canStart: true, supports: ['pipeline' as const] },
+  ];
+
+  it('offers Claude Code first, then each profile of a provider that can start sessions and runs pipelines', () => {
+    const tools = runTools([claude, { id: 'cop', name: 'Work', provider: 'copilot' }, { id: 'cdx', name: 'Codex', provider: 'codex' }, { id: 'vb', name: 'Vibe', provider: 'vibe' }], providers);
+    expect(tools).toEqual([
+      { value: 'claude', provider: null, profileId: null, label: 'Claude Code' },
+      { value: 'cop', provider: 'copilot', profileId: 'cop', label: 'GitHub Copilot' },
+    ]);
+  });
+
+  it('names a provider’s profile when there are several of it', () => {
+    const tools = runTools([{ id: 'a', name: 'Work', provider: 'copilot' }, { id: 'b', name: 'Home', provider: 'copilot' }], providers);
+    expect(tools.map((t) => t.label)).toEqual(['Claude Code', 'GitHub Copilot (Work)', 'GitHub Copilot (Home)']);
+  });
+
+  it('offers only Claude Code with no provider profile', () => {
+    expect(runTools([claude], providers).map((t) => t.value)).toEqual(['claude']);
+  });
+});
+
+describe('pickedRunTool', () => {
+  const tools = runTools([{ id: 'cop', name: 'Work', provider: 'copilot' }], [{ id: 'copilot', canStart: true, supports: ['pipeline'] }]);
+
+  it('takes the profile the answer picked', () => {
+    expect(pickedRunTool(tools, 'cop')).toMatchObject({ provider: 'copilot', profileId: 'cop' });
+  });
+
+  it('is Claude Code for nothing, for Claude Code, and for what the card never offered', () => {
+    expect(pickedRunTool(tools, undefined).provider).toBeNull();
+    expect(pickedRunTool(tools, 'claude').provider).toBeNull();
+    expect(pickedRunTool(tools, 'codex-profile').provider).toBeNull();
   });
 });

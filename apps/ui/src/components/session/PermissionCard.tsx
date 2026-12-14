@@ -6,6 +6,7 @@ import { createContext, useContext, useEffect, useId, useRef, useState, type Rea
 import { agentName, midSentence, type ApprovalCard, type ElicitationCard, type PermissionDecision, type PermissionRequest } from '@seshboard/protocol/client';
 import { openApprovalEditor, useApprovalEditor } from '../../state/approvalEditorStore.ts';
 import { ApprovalBody } from './ApprovalCard.tsx';
+import { approvalInput, initialChoices } from './approvalChoices.ts';
 import { ElicitationBody } from './ElicitationCard.tsx';
 import { formAnswer, initialValues, type FormValues } from './elicitationForm.ts';
 import { useEngineConnection } from '../../engine/useEngine.ts';
@@ -592,16 +593,17 @@ function ApprovalPermission({ request, card, titleId, cardRef }: CardProps & { c
   const agent = useAgentName(request.sessionId);
   const [feedback, setFeedback] = useFeedbackDraft(request.requestId);
   const [ticked, setTicked] = useState<Record<string, boolean>>(() => Object.fromEntries(card.options.map((o) => [o.key, o.checked])));
+  const [picked, setPicked] = useState<Record<string, string>>(() => initialChoices(card));
   const editing = useApprovalEditor((s) => s.open?.requestId === request.requestId);
   const allowRef = useFocusIfIdle();
-  const allow = () => void respond({ behavior: 'allow', updatedInput: { options: ticked } });
+  const allow = () => void respond({ behavior: 'allow', updatedInput: approvalInput(ticked, picked) });
   const deny = () => void respond({ behavior: 'deny', message: feedback.trim() || DECLINED });
   useCardShortcuts(cardRef, 'tool', 0, busy || editing, { allow, deny });
   return (
     <div className={CARD_GRID} data-approval-card={card.kind}>
       <Header request={request} icon={<ShieldQuestion size={15} />} title={request.title ?? `${agent} wants to use Seshboard`} titleId={titleId} createdAt={request.createdAt} />
       {!useContext(CardLookContext).inline && request.description && <p className="text-ui text-muted [overflow-wrap:anywhere]">{request.description}</p>}
-      <ApprovalBody card={card} ticked={ticked} onTick={(key, on) => setTicked((t) => ({ ...t, [key]: on }))} />
+      <ApprovalBody card={card} ticked={ticked} onTick={(key, on) => setTicked((t) => ({ ...t, [key]: on }))} picked={picked} onPick={(key, value) => setPicked((p) => ({ ...p, [key]: value }))} />
       {editing && <Notice tone="info">Open in the editor. Save there, or close it to deny.</Notice>}
       <div className="flex flex-wrap items-center gap-1.5">
         <Button ref={allowRef} variant="primary" size="lg" shortcut="permission.allow" data-permission-allow disabled={busy || editing} onClick={allow}>

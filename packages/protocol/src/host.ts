@@ -290,6 +290,12 @@ export const ApprovalCard = z.object({
   blocks: z.array(z.object({ label: z.string().max(80), text: z.string().max(40_000) })).max(12),
   /** Choices that change what is saved, each unticked unless `checked`: what goes without you, or watches at once. */
   options: z.array(z.object({ key: z.string().max(60), label: z.string().max(200), detail: z.string().max(300).nullable(), checked: z.boolean() })).max(12),
+  /**
+   * Pickers that change what is started: one value out of a few, set to `value` until you pick another (run_pipeline's
+   * tool for the steps). The answer sends the picked values by `key` (`ApprovalReply.choices`); the engine checks them
+   * against what it offered.
+   */
+  choices: z.array(z.object({ key: z.string().max(60), label: z.string().max(200), value: z.string().max(100), options: z.array(z.object({ value: z.string().max(100), label: z.string().max(200), detail: z.string().max(300).nullable() })).min(1).max(12) })).max(4).optional(),
   /** Open in editor: the editor it opens, filled in with `draft`. Null: none. */
   editor: z.enum(APPROVAL_EDITORS).nullable(),
   /** What the editor opens with: the draft as the save RPC takes it, plus its project. */
@@ -302,6 +308,8 @@ export type ApprovalCard = z.infer<typeof ApprovalCard>;
 /** How you answered an approval card: the options you ticked, or what the editor saved (`saved`). Sent as `updatedInput`. */
 export interface ApprovalReply {
   options?: Record<string, boolean>;
+  /** What you picked in the card's pickers, by key (`ApprovalCard.choices`). */
+  choices?: Record<string, string>;
   /** Open in editor: you saved it there; its id and name. */
   saved?: { id: string; name: string };
 }
@@ -330,8 +338,10 @@ export function approvalReplyOf(input: unknown): ApprovalReply {
   const record = input && typeof input === 'object' ? (input as Record<string, unknown>) : {};
   const options: Record<string, boolean> = {};
   if (record.options && typeof record.options === 'object') for (const [key, value] of Object.entries(record.options)) if (typeof value === 'boolean') options[key] = value;
+  const choices: Record<string, string> = {};
+  if (record.choices && typeof record.choices === 'object') for (const [key, value] of Object.entries(record.choices)) if (typeof value === 'string' && value.length <= 100) choices[key] = value;
   const saved = record.saved && typeof record.saved === 'object' ? (record.saved as Record<string, unknown>) : null;
-  return { options, ...(saved && typeof saved.id === 'string' ? { saved: { id: saved.id, name: typeof saved.name === 'string' ? saved.name : saved.id } } : {}) };
+  return { options, ...(Object.keys(choices).length ? { choices } : {}), ...(saved && typeof saved.id === 'string' ? { saved: { id: saved.id, name: typeof saved.name === 'string' ? saved.name : saved.id } } : {}) };
 }
 
 /** One field of an MCP server's form: flat values only, as the MCP spec allows. Every text is the server's, untrusted. */

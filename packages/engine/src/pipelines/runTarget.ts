@@ -1,4 +1,4 @@
-import type { OptionalProvider, SessionProvider } from '@seshboard/protocol';
+import { PROVIDER_NAMES, type OptionalProvider, type ProviderFeature, type SessionProvider } from '@seshboard/protocol';
 
 /**
  * The profile a trigger's pipeline run uses, and the provider it moves the steps to. The trigger's own profile, else
@@ -31,4 +31,34 @@ export function claudeProfileFor(runProfileId: string | null, projectProfileId: 
  */
 export function limitProfileFor(step: { provider?: OptionalProvider } | undefined, claudeProfile: string, providerProfile: (provider: OptionalProvider) => string | null = () => null): string | null {
   return step?.provider ? providerProfile(step.provider) : claudeProfile;
+}
+
+/** A tool a run's steps can run with, as an approval card offers it: Claude Code, or one provider's profile. */
+export interface RunTool {
+  /** `claude`, or the provider profile's id. */
+  value: string;
+  provider: OptionalProvider | null;
+  profileId: string | null;
+  label: string;
+}
+
+export const CLAUDE_RUN_TOOL: RunTool = { value: 'claude', provider: null, profileId: null, label: PROVIDER_NAMES.claude };
+
+/**
+ * The tools a run can be put on: Claude Code first, then each profile of a provider that can start sessions and runs
+ * pipelines (`pipeline` in its `supports`), named by its provider, with the profile's name when the provider has several.
+ */
+export function runTools(profiles: ReadonlyArray<{ id: string; name: string; provider: SessionProvider }>, providers: ReadonlyArray<{ id: OptionalProvider; canStart: boolean; supports: readonly ProviderFeature[] }>): RunTool[] {
+  const tools: RunTool[] = [CLAUDE_RUN_TOOL];
+  for (const info of providers) {
+    if (!info.canStart || !info.supports.includes('pipeline')) continue;
+    const own = profiles.filter((p) => p.provider === info.id);
+    for (const profile of own) tools.push({ value: profile.id, provider: info.id, profileId: profile.id, label: own.length > 1 ? `${PROVIDER_NAMES[info.id]} (${profile.name})` : PROVIDER_NAMES[info.id] });
+  }
+  return tools;
+}
+
+/** The tool a card's answer picked, among those it offered: anything else (or nothing) is Claude Code, the default of an inferred start. */
+export function pickedRunTool(tools: readonly RunTool[], value: string | undefined): RunTool {
+  return tools.find((t) => t.value === value) ?? CLAUDE_RUN_TOOL;
 }

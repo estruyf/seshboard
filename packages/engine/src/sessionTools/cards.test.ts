@@ -58,4 +58,19 @@ describe('runCard', () => {
     expect(tools([step('Plan'), step('Execute', 'copilot')])).toBe('Claude Code and GitHub Copilot');
     expect(tools([step('Plan', 'copilot')])).toBe('GitHub Copilot');
   });
+
+  it('says the tool in the description too, for a phone that shows no picker', () => {
+    expect(runCard({ name: 'P', steps: [step('Plan')], autoPush: false }, 'task', null).description).toContain('Steps run with Claude Code.');
+  });
+
+  it('offers the tools in a picker set to Claude Code, in place of the line, when a provider can run it', () => {
+    const { card } = runCard({ name: 'P', steps: [step('Plan')], autoPush: false }, 'task', null, [{ value: 'claude', label: 'Claude Code' }, { value: 'cop', label: 'GitHub Copilot' }]);
+    expect(card.choices).toEqual([{ key: 'runOn', label: 'Steps run with', value: 'claude', options: [{ value: 'claude', label: 'Claude Code', detail: null }, { value: 'cop', label: 'GitHub Copilot', detail: null }] }]);
+    expect(card.lines.some((l) => l.text === 'Steps run with')).toBe(false);
+  });
+
+  it('has no picker with only Claude Code to pick', () => {
+    const { card } = runCard({ name: 'P', steps: [step('Plan')], autoPush: false }, 'task', null, [{ value: 'claude', label: 'Claude Code' }]);
+    expect(card.choices).toBeUndefined();
+  });
 });

@@ -44,7 +44,8 @@ import { CANVAS_GUIDE,
 } from '@seshboard/protocol';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { parseRemoteKey } from '../orchestrator/remoteStart.ts';
-import { actionCard, afterResumeWords, applyPipelineOptions, applyTriggerOptions, pipelineCard, runCard, scheduleCard, settingsLines, simpleCard, sourceWords, stepDetail, triggerCard } from './cards.ts';
+import { runTools, pickedRunTool } from '../pipelines/runTarget.ts';
+import { actionCard, afterResumeWords, applyPipelineOptions, applyTriggerOptions, pipelineCard, RUN_TOOL_KEY, runCard, scheduleCard, settingsLines, simpleCard, sourceWords, stepDetail, triggerCard } from './cards.ts';
 
 /*
  * The `seshboard` server's tools (docs/seshboard-tools.md, #374), for any session: read and set up Seshboard's automation,
@@ -817,12 +818,26 @@ export class SessionTools {
     // An orchestrator runs it as one of its tasks: a run row of its own, without a card, as its starts go.
     const under = !orchestrator && args.under_this_session !== false;
     if (!under && !task) return fail('A run row needs a task.');
+    // An inferred start stays on Claude Code; the card lets the user put the run on a provider's profile before allowing.
+    let tool = pickedRunTool([], undefined);
     if (!orchestrator) {
-      const answer = await this.ask(sessionId, 'run_pipeline', args, runCard(pipeline as { name: string; steps: PipelineStep[]; autoPush: boolean }, task, under ? sessionId : null));
+      const tools = await this.runToolsFor();
+      const answer = await this.ask(sessionId, 'run_pipeline', args, runCard(pipeline as { name: string; steps: PipelineStep[]; autoPush: boolean }, task, under ? sessionId : null, tools));
       if (!answer.allowed) return DENIED('run the pipeline', answer);
+      tool = pickedRunTool(tools, answer.reply.choices?.[RUN_TOOL_KEY]);
     }
-    const { state } = await this.deps.call('pipelines.run', { pipelineId: pipeline.id, parentSessionId: under ? sessionId : null, task, project: under ? null : project.root });
-    return { text: `${orchestrator ? '' : 'The user allowed it. '}"${pipeline.name}" runs as run ${state.run.id}${under ? ', under this session' : ''}: ${state.run.status}. get_run follows it.` };
+    const { state } = await this.deps.call('pipelines.run', { pipelineId: pipeline.id, parentSessionId: under ? sessionId : null, task, project: under ? null : project.root, ...(tool.provider ? { runOn: tool.provider, profileId: tool.profileId } : {}) });
+    return { text: `${orchestrator ? '' : 'The user allowed it. '}"${pipeline.name}" runs as run ${state.run.id}${under ? ', under this session' : ''}${tool.provider ? `, its steps with ${tool.label}` : ''}: ${state.run.status}. get_run follows it.` };
+  }
+
+  /** The tools a run can be put on (Claude Code, then each provider profile that runs pipelines); only Claude Code when they can't be read. */
+  private async runToolsFor() {
+    try {
+      const [{ profiles }, { providers }] = await Promise.all([this.deps.call('profiles.list', {}), this.deps.call('providers.list', {})]);
+      return runTools(profiles, providers);
+    } catch {
+      return runTools([], []);
+    }
   }
 
   // --- Triggers and schedules ----------------------------------------------------------------------------------------

@@ -621,6 +621,11 @@ export interface Engine {
    */
   smokeSessionTool(call: { sessionId: string; tool: string; args: Record<string, unknown> }): Promise<void>;
   /**
+   * The smoke test (`stubQueueStarts` only): a profile of another provider ("Smoke <provider>", in `dir`) is there (`on`)
+   * or gone, so a step can see a card offer it. Nothing of the provider runs.
+   */
+  smokeProviderProfile(call: { on: boolean; provider: OptionalProvider; dir: string }): Promise<void>;
+  /**
    * The smoke test (`stubQueueStarts` only): an MCP server asks a stand-in session something (an elicitation, as Claude
    * Code's `onElicitation` passes it on); the answer goes to `smoke-elicitations.jsonl`.
    */
@@ -7755,6 +7760,13 @@ export function createEngine(options: EngineOptions): Engine {
       const companion = companionStore.get(companionId);
       if (!companion) return;
       await companions.handleFire(companion, { event, key: `smoke:${randomUUID()}`, title: 'A smoke job waits in To follow up', line: 'Not pushed, for 3 hours.', sessionId: null, projectRoot: null, url: null });
+    },
+    smokeProviderProfile: async ({ on, provider, dir }) => {
+      if (!options.stubQueueStarts || !callRpc) return;
+      const name = `Smoke ${provider}`;
+      const existing = profiles.snapshot().profiles.find((p) => p.name === name);
+      if (on && !existing) await callRpc('profiles.add', { name, color: 'blue', configDir: dir, provider });
+      else if (!on && existing) await callRpc('profiles.remove', { id: existing.id });
     },
     smokeSessionTool: async ({ sessionId, tool, args }) => {
       if (!options.stubQueueStarts) return;

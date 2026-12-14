@@ -149,6 +149,15 @@ function askReason(step: string, toolName: string): string {
  *
  * Calls for one run are made one at a time, so a turn that ends while a step starts can't start two.
  */
+/**
+ * The profile a run keeps: its parent session's, else the one New session picked. A run put on a provider with a
+ * profile of its own (the approval card's pick) keeps that one, since the parent's is another tool's.
+ */
+export function runProfile(parentProfileId: string | null | undefined, pickedProfileId: string | null | undefined, provider: OptionalProvider | null | undefined): string | null {
+  if (provider && pickedProfileId) return pickedProfileId;
+  return parentProfileId ?? pickedProfileId ?? null;
+}
+
 export class PipelineRunner {
   /** How each session's last turn ended, for a step whose session id comes back after its turn did. */
   /** Sessions whose plan was approved by hand, until their turn ends (or the step is left): see `planApproved`. */
@@ -266,7 +275,7 @@ export class PipelineRunner {
     const title = input.trigger?.title || parent?.title || linkLabel(task ?? pipeline.name);
     const from = parent?.cwd ?? projectRoot;
     const cwd = await this.deps.workspace({ from, projectRoot, parentSessionId: parent?.id ?? null, name: title });
-    const run = this.deps.runs.create({ pipeline, parentSessionId: parent?.id ?? null, task, title, projectRoot, cwd, profileId: parent?.profileId ?? input.profileId ?? null, attachments: input.attachments, context: input.trigger?.context ?? null, unattended: !!input.trigger?.unattended });
+    const run = this.deps.runs.create({ pipeline, parentSessionId: parent?.id ?? null, task, title, projectRoot, cwd, profileId: runProfile(parent?.profileId, input.profileId, input.provider), attachments: input.attachments, context: input.trigger?.context ?? null, unattended: !!input.trigger?.unattended });
     this.deps.log('info', `Pipelines: started “${pipeline.name}” for “${title}” in ${cwd}`);
     await this.serial(run.id, () => this.apply(run.id, enterStep(pipeline.steps, 0, pipeline.autoPush)));
     return this.state(run.id)!;
