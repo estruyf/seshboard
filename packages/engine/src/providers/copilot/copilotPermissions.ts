@@ -1,5 +1,6 @@
-import { claudeServerName, isSameOrInside, type PermissionDecision, type PermissionRequest } from '@seshboard/protocol';
+import { claudeServerName, ELICITATION_TOOL, isSameOrInside, type ElicitationCard, type PermissionDecision, type PermissionRequest } from '@seshboard/protocol';
 import { clipJson, LIMITS } from '../../claude/transcript.ts';
+import { elicitationCard, elicitationReply, elicitationText, looksSecret, type ElicitationReply } from '../../host/elicitation.ts';
 
 const str = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
 
@@ -112,6 +113,74 @@ export function questionAnswer(question: CopilotQuestion, decision: PermissionDe
   const given = answers && typeof answers === 'object' ? str((answers as Record<string, unknown>)[question.question])?.trim() : null;
   if (!given) return { answer: NO_ANSWER, wasFreeform: true };
   return { answer: given, wasFreeform: !(question.choices ?? []).includes(given) };
+}
+
+/** An MCP server's form or page, as the SDK's `onElicitationRequest` hands it (`ElicitationContext`). */
+export interface CopilotElicitation {
+  requestId?: string;
+  message: string;
+  mode?: string;
+  requestedSchema?: unknown;
+  /** The MCP server's name; absent when Copilot itself asks. */
+  elicitationSource?: string;
+  url?: string;
+}
+
+const elicitationOf = (e: CopilotElicitation) => elicitationCard({ server: e.elicitationSource ?? 'GitHub Copilot', message: e.message, mode: e.mode ?? 'form', url: e.url ?? null, schema: e.requestedSchema });
+
+/** The elicitation card for it (docs/providers.md#mcp-elicitations). */
+export function elicitationRequest(requestId: string, e: CopilotElicitation, now = Date.now()): Omit<PermissionRequest, 'sessionId'> {
+  const elicitation = elicitationOf(e);
+  return { ...card(requestId, ELICITATION_TOOL, {}, now), ...elicitationText('GitHub Copilot', elicitation), elicitation };
+}
+
+/** The card's answer as the MCP answer: accept with the form's values, decline, or cancel. Never accepted unchecked. */
+export const elicitationAnswer = (e: CopilotElicitation, decision: PermissionDecision): ElicitationReply => elicitationReply(elicitationOf(e), decision);
+
+/** A shell command Copilot runs asks for an answer (`onShellAuthenticationRequest`): sudo, ssh or git. */
+export interface CopilotShellAsk {
+  requestId: string;
+  program: string;
+  prompt: string;
+  inputKind: 'secret' | 'text' | 'confirm' | (string & {});
+  command: string;
+}
+
+/** The note a session shows for a password a command asked for (`displayItems.ts` has its words). */
+export const SHELL_PASSWORD_NOTE = 'shell_password';
+
+/**
+ * Whether it asks for a password or passphrase: never shown, cancelled at once. A visible answer that reads like one
+ * counts too, and so does a kind this doesn't know.
+ */
+export const shellAsksSecret = (ask: CopilotShellAsk): boolean => (ask.inputKind !== 'text' && ask.inputKind !== 'confirm') || (ask.inputKind === 'text' && looksSecret(ask.prompt));
+
+/** A confirm (an ssh host key) as a card with Accept, a text (a user name) with one field. The program's words as text. */
+const shellCard = (ask: CopilotShellAsk): ElicitationCard => ({
+  server: (ask.program || 'A command').slice(0, 200),
+  message: ask.prompt.trim().slice(0, 4000),
+  mode: 'form',
+  fields: ask.inputKind === 'text' ? [{ key: 'answer', label: 'Answer', description: null, kind: 'text', required: true, default: null }] : [],
+  url: null,
+  host: null,
+  refused: null,
+  source: 'command',
+});
+
+/** The card for a confirm or a text a shell command asks for. */
+export function shellRequest(requestId: string, ask: CopilotShellAsk, now = Date.now()): Omit<PermissionRequest, 'sessionId'> {
+  const elicitation = shellCard(ask);
+  const command = ask.command.trim().split('\n')[0]!.slice(0, 300);
+  return { ...card(requestId, ELICITATION_TOOL, {}, now), title: ask.inputKind === 'confirm' ? `${elicitation.server} asks you to confirm` : `${elicitation.server} asks for an answer`, description: command ? `From a command GitHub Copilot runs: ${command}` : null, elicitation };
+}
+
+/** The card's answer for the program: Accept is "yes" for a confirm, or what you typed; anything else cancels. */
+export function shellAnswer(ask: CopilotShellAsk, decision: PermissionDecision): { action: 'accept'; value: string } | { action: 'cancel' } {
+  const reply = elicitationReply(shellCard(ask), decision);
+  if (reply.action !== 'accept') return { action: 'cancel' };
+  if (ask.inputKind === 'confirm') return { action: 'accept', value: 'yes' };
+  const value = reply.content?.answer;
+  return typeof value === 'string' && value.trim() ? { action: 'accept', value } : { action: 'cancel' };
 }
 
 /** Copilot's plan as Claude Code's ExitPlanMode card: the whole plan when Copilot has it, else its summary. */

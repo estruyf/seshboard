@@ -111,6 +111,9 @@ export class RunStore {
       setParent: db.prepare('INSERT INTO session_parents (session_id, parent_id, run_id) VALUES (?, ?, ?) ON CONFLICT (session_id) DO UPDATE SET parent_id = excluded.parent_id, run_id = excluded.run_id'),
       reparent: db.prepare('UPDATE session_parents SET parent_id = ? WHERE parent_id = ?'),
       removeParents: db.prepare('DELETE FROM session_parents WHERE run_id = ?'),
+      moveSteps: db.prepare('UPDATE pipeline_run_steps SET session_id = ? WHERE session_id = ?'),
+      moveParent: db.prepare('UPDATE session_parents SET session_id = ? WHERE session_id = ?'),
+      moveRunParent: db.prepare('UPDATE pipeline_runs SET parent_session_id = ? WHERE parent_session_id = ?'),
     };
   }
 
@@ -281,6 +284,23 @@ export class RunStore {
   /** The sessions under a parent. */
   childrenOf(parentId: string): string[] {
     return [...this.parentMap()].filter(([, parent]) => parent === parentId).map(([id]) => id);
+  }
+
+  /**
+   * A session went on under another id (/clear starts a new transcript): the steps it ran, its place under a run, the
+   * runs it is the parent of and its own sub-sessions follow it. The ids of the runs this touched.
+   */
+  moveSession(from: string, to: string): string[] {
+    const runs = new Set<string>();
+    for (const row of this.list()) if (row.parentSessionId === from) runs.add(row.id);
+    const step = this.stepOf(from);
+    if (step) runs.add(step.runId);
+    this.statements.moveSteps.run(to, from);
+    this.statements.moveParent.run(to, from);
+    this.statements.reparent.run(to, from);
+    this.statements.moveRunParent.run(to, from);
+    this.parents = null;
+    return [...runs];
   }
 
   private parentMap(): Map<string, string> {

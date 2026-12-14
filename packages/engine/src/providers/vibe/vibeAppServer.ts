@@ -51,7 +51,8 @@ type RequestHandler = (request: VibeServerRequest, signal: AbortSignal) => Promi
  * stopped when idle. A crash fails the requests in flight and the next request starts it again.
  */
 export interface VibeAppServer {
-  request<M extends keyof Methods>(method: M, params: Methods[M]['params']): Promise<Methods[M]['result']>;
+  /** `timeoutMs`: a request that answers only when its work is done (a compaction) may take longer than the default. */
+  request<M extends keyof Methods>(method: M, params: Methods[M]['params'], options?: { timeoutMs?: number }): Promise<Methods[M]['result']>;
   /** The process's notifications (a running session's events), until the listener is removed. */
   onNotification(listener: (notification: VibeNotification) => void): () => void;
   /** The process's requests (a card to show), answered by the handler; null lets the requests go. */
@@ -74,6 +75,8 @@ export class VibeServerError extends Error {
     message: string,
     readonly code: 'notInstalled' | 'timeout' | 'exited' | 'rpc' | 'disposed',
     readonly rpcCode?: number,
+    /** The error's own `data` (Vibe's `reason`, such as `background_processes_running`). */
+    readonly data?: unknown,
   ) {
     super(message);
     this.name = 'VibeServerError';
@@ -114,7 +117,7 @@ const stripAnsi = (text: string) => text.replace(/\x1b\[[0-9;]*m/g, '');
 
 export function createVibeAppServer(options: VibeAppServerOptions): VibeAppServer {
   const idleMs = options.idleMs ?? DEFAULT_IDLE_MS;
-  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const defaultTimeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const killGraceMs = options.killGraceMs ?? KILL_GRACE_MS;
   let nextId = 1;
   let disposed = false;
@@ -193,7 +196,7 @@ export function createVibeAppServer(options: VibeAppServerOptions): VibeAppServe
     } catch {}
   };
 
-  const send = (running: Running, method: string, params: unknown): Promise<unknown> =>
+  const send = (running: Running, method: string, params: unknown, timeoutMs = defaultTimeoutMs): Promise<unknown> =>
     new Promise((resolve, reject) => {
       if (running.exited) {
         reject(exitError(running));
@@ -217,7 +220,7 @@ export function createVibeAppServer(options: VibeAppServerOptions): VibeAppServe
     });
 
   const onMessage = (running: Running, line: string) => {
-    let message: { id?: unknown; method?: unknown; params?: unknown; result?: unknown; error?: { code?: unknown; message?: unknown } };
+    let message: { id?: unknown; method?: unknown; params?: unknown; result?: unknown; error?: { code?: unknown; message?: unknown; data?: unknown } };
     try {
       message = JSON.parse(line);
     } catch {
@@ -258,7 +261,7 @@ export function createVibeAppServer(options: VibeAppServerOptions): VibeAppServe
     clearTimeout(entry.timer);
     if (message.error) {
       const text = typeof message.error.message === 'string' ? message.error.message : 'unknown error';
-      entry.reject(new VibeServerError(`Vibe ${entry.method}: ${text}`, 'rpc', typeof message.error.code === 'number' ? message.error.code : undefined));
+      entry.reject(new VibeServerError(`Vibe ${entry.method}: ${text}`, 'rpc', typeof message.error.code === 'number' ? message.error.code : undefined, message.error.data));
     } else {
       entry.resolve(message.result);
     }
@@ -347,7 +350,7 @@ export function createVibeAppServer(options: VibeAppServerOptions): VibeAppServe
     });
 
     try {
-      const init: InitializeParams = { clientInfo: { name: 'seshboard', version: options.clientVersion ?? '0' }, ...(options.capabilities ? { capabilities: options.capabilities } : {}) };
+      const init: InitializeParams = { clientInfo: { name: 'seshboard', version: options.clientVersion ?? '0', entrypoint: 'programmatic' }, ...(options.capabilities ? { capabilities: options.capabilities } : {}) };
       await send(running, 'initialize', init);
       write(running, { jsonrpc: '2.0', method: 'initialized', params: {} });
     } catch (error) {
@@ -377,14 +380,14 @@ export function createVibeAppServer(options: VibeAppServerOptions): VibeAppServe
   };
 
   return {
-    async request(method, params) {
+    async request(method, params, requestOptions) {
       inFlight++;
       clearIdle();
       try {
         const running = await started();
         // Disposed while the start's answer was on its way.
         if (disposed) throw disposedError();
-        return (await send(running, method, params)) as never;
+        return (await send(running, method, params, requestOptions?.timeoutMs)) as never;
       } finally {
         inFlight--;
         scheduleIdle();

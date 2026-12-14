@@ -42,6 +42,17 @@ export function toolSummary(name: string, input: unknown, cwd: string | null): T
       const done = todos.filter((t) => (t as { status?: unknown })?.status === 'completed').length;
       return { label: 'Todos', detail: `${done}/${todos.length} done` };
     }
+    // The to-do tools exist in Claude Code in a terminal; the SDK doesn't offer them, so only a session read here shows them.
+    case 'TaskCreate':
+      return { label: 'New task', detail: str(i.subject) ?? str(i.description)?.slice(0, 120) ?? '' };
+    case 'TaskUpdate':
+      return { label: 'Task', detail: [str(i.taskId) && `#${i.taskId}`, str(i.status)?.replace('_', ' ') ?? str(i.subject)].filter(Boolean).join(' ') };
+    case 'TaskGet':
+      return { label: 'Task', detail: str(i.taskId) ? `#${i.taskId}` : '' };
+    case 'TaskList':
+      return { label: 'Tasks', detail: 'the task list' };
+    case 'TaskStop':
+      return { label: 'Stop task', detail: str(i.task_id) ?? str(i.shell_id) ?? '' };
     case 'Skill':
       return { label: 'Skill', detail: str(i.skill) ?? str(i.command) ?? '' };
     case 'AskUserQuestion': {
@@ -129,6 +140,15 @@ export function activitySummary(items: ReadonlyArray<{ kind: string; name?: stri
   if (parts.length === 0) return thoughts ? 'Thought it through' : 'Worked on it';
   const sentence = parts.length === 1 ? parts[0]! : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
   return sentence.charAt(0).toUpperCase() + sentence.slice(1);
+}
+
+/**
+ * A thought's own heading, as Copilot's reasoning starts ("**Looking up code meaning**"), with the text after it. Null
+ * for a thought without one.
+ */
+export function thinkingHeading(text: string): { heading: string; rest: string } | null {
+  const match = /^\s*\*\*([^*\n]+)\*\*[ \t]*(?:\n+|$)/.exec(text);
+  return match ? { heading: match[1]!.trim(), rest: text.slice(match[0].length) } : null;
 }
 
 const short = (text: string, max = 80) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);

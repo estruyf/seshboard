@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
-import { existsSync, realpathSync } from 'node:fs';
+import { createReadStream, existsSync, realpathSync } from 'node:fs';
 import { open, readdir, stat } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
+import { pipeline } from 'node:stream';
+import { createZstdDecompress } from 'node:zlib';
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
 import { longPromptOver, type SessionProvider } from '@seshboard/protocol';
 import { ANTIGRAVITY_USAGE_MARKERS, antigravityUsage, CODEX_USAGE_MARKERS, codexUsage, COPILOT_USAGE_MARKERS, copilotUsage } from './providerUsage.ts';
@@ -19,8 +21,8 @@ export interface ScanTarget {
 const LAYOUT: Record<SessionProvider, { dirs: string[]; file: (name: string) => boolean }> = {
   claude: { dirs: ['projects'], file: (name) => name.endsWith('.jsonl') },
   copilot: { dirs: ['session-state'], file: (name) => name === 'events.jsonl' },
-  // A thread that is archived moves to `archived_sessions/`: its responses are already counted, by their ids.
-  codex: { dirs: ['sessions', 'archived_sessions'], file: (name) => name.startsWith('rollout-') && name.endsWith('.jsonl') },
+  // Codex compresses old rollouts to `.jsonl.zst`; one is read whole, as every rollout is. A thread that is archived moves to `archived_sessions/`: its responses are already counted, by their ids.
+  codex: { dirs: ['sessions', 'archived_sessions'], file: (name) => name.startsWith('rollout-') && (name.endsWith('.jsonl') || name.endsWith('.jsonl.zst')) },
   // Each conversation's step log; the reader takes only the one in `.system_generated/logs/`, not a file the agent wrote.
   antigravity: { dirs: [join('antigravity-cli', 'brain')], file: (name) => name === 'transcript.jsonl' },
   // Vibe's journal files are its own format and are never parsed: nothing of its usage is read from them.
@@ -190,6 +192,31 @@ export class UsageScanner {
     const mtime = Math.floor(info.mtimeMs);
     const known = this.statements.file.get(path) as { size: number; mtime: number; offset: number; tail_hash: string | null } | undefined;
     if (known && known.size === size && known.mtime === mtime) return false;
+
+    if (reader && path.endsWith('.zst')) {
+      // Compressed whole by Codex and never appended to: streamed through the decompressor, and only the marked lines are decoded, as for a plain rollout.
+      const raw: string[] = [];
+      let pending: Buffer[] = [];
+      const take = (line: Buffer) => {
+        if (reader.markers.some((marker) => line.indexOf(marker) !== -1)) raw.push(line.toString('utf8'));
+      };
+      try {
+        for await (const chunk of pipeline(createReadStream(path), createZstdDecompress(), () => {}) as AsyncIterable<Buffer>) {
+          let from = 0;
+          for (let newline = chunk.indexOf(10); newline !== -1; newline = chunk.indexOf(10, from)) {
+            const piece = chunk.subarray(from, newline);
+            take(pending.length ? Buffer.concat([...pending, piece]) : piece);
+            pending = [];
+            from = newline + 1;
+          }
+          if (from < chunk.length) pending.push(Buffer.from(chunk.subarray(from)));
+        }
+      } catch {
+        return false;
+      }
+      if (pending.length) take(Buffer.concat(pending));
+      return this.store(scope, path, { size, mtime, offset: 0, tailHash: null }, reader.read(raw, path), []);
+    }
 
     let handle;
     try {

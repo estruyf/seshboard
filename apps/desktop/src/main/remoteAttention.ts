@@ -42,7 +42,7 @@ export class RemoteAttention {
     const events: AttentionEvent[] = [];
     for (const prompt of list.prompts) {
       if (before.prompts.has(prompt.requestId) || !kept(prompt.sessionId)) continue;
-      events.push({ kind: 'needs-you', sessionId: remoteRowId(computer.id, prompt.sessionId), title: askWords(prompt.toolName, agent(prompt.sessionId)), body: where(prompt.sessionId) });
+      events.push({ kind: 'needs-you', sessionId: remoteRowId(computer.id, prompt.sessionId), title: askWords(prompt, agent(prompt.sessionId)), body: where(prompt.sessionId) });
     }
     if (computer.notify === 'needs-you') return events;
     // A job a companion there started: its companion tells you it finished, so its end sends nothing of its own (as here).

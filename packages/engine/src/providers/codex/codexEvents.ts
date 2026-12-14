@@ -355,9 +355,11 @@ export function codexMessages(turns: readonly Turn[]): RawSessionMessage[] {
  */
 export interface CodexContext {
   spawns: Map<string, { toolUseId: string; reported: string | null }>;
+  /** A review's findings the thread showed as a reply already: Codex adds them as its message too, right after. */
+  reviewShown: string | null;
 }
 
-export const codexContext = (): CodexContext => ({ spawns: new Map() });
+export const codexContext = (): CodexContext => ({ spawns: new Map(), reviewShown: null });
 
 /**
  * One item's messages (`codexMessages` for one item): what the reader makes of it in a thread read back, and what a
@@ -410,7 +412,9 @@ function convertItem(turn: Turn, item: Loose, id: string, context: CodexContext,
     }
     case 'agentMessage': {
       const text = str(item.text);
-      if (text?.trim()) assistant([{ type: 'text', text }]);
+      // The review's findings come twice (checked live, codex-cli 0.177): as its end and as Codex's message.
+      if (text?.trim() && context.reviewShown !== text.trim()) assistant([{ type: 'text', text }]);
+      context.reviewShown = null;
       break;
     }
     case 'reasoning': {
@@ -499,7 +503,10 @@ function convertItem(turn: Turn, item: Loose, id: string, context: CodexContext,
       // The review's findings are in `review`: they read as a reply.
       note('Review finished');
       const review = str(item.review);
-      if (review?.trim()) out.push(message('assistant', `${id}${ID_JOIN}review`, ended, { role: 'assistant', content: [{ type: 'text', text: review }] }));
+      if (review?.trim()) {
+        out.push(message('assistant', `${id}${ID_JOIN}review`, ended, { role: 'assistant', content: [{ type: 'text', text: review }] }));
+        context.reviewShown = review.trim();
+      }
       break;
     }
     case 'collabAgentToolCall': {

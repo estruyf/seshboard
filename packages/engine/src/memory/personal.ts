@@ -90,9 +90,11 @@ export function blockBody(text: string, markers: BlockMarkers): string | null {
 }
 
 /**
- * CLAUDE.md with the block holding `line`: the block replaced where it is, or added at the end after exactly one blank
- * line. Everything else stays byte for byte, in the file's line endings. `markers` puts another file's block (Codex's
- * AGENTS.md), whose body can be several lines.
+ * CLAUDE.md with the block holding `line`: the block replaced where it is, or added at the end after one line break
+ * (so a file that ends in a newline gets one blank line before it). Everything else stays byte for byte, in the file's
+ * line endings: nothing is trimmed, so `withoutBlock` gives back exactly what was there, a file without a final newline,
+ * blank lines at its end and an empty file included. `markers` puts another file's block (Codex's AGENTS.md), whose body
+ * can be several lines.
  */
 export function withBlock(text: string, line: string, markers: BlockMarkers = CLAUDE_MARKERS): string {
   const eol = detectEol(text);
@@ -100,20 +102,21 @@ export function withBlock(text: string, line: string, markers: BlockMarkers = CL
   const block = `${markers.start}${eol}${body}${eol}${markers.end}${eol}`;
   const found = findBlock(text, markers);
   if (found) return text.slice(0, found.start) + block + text.slice(found.end);
-  const kept = text.replace(/(?:\r?\n[ \t]*)+$/, '');
-  return kept === '' ? block : `${kept}${eol}${eol}${block}`;
+  return text === '' ? block : `${text}${eol}${block}`;
 }
 
 /**
- * CLAUDE.md without the block. A block at the end takes the blank line before it along (the one `withBlock` added), so
- * adding and removing gives the file back as it was.
+ * CLAUDE.md without the block. A block at the end takes the line break before it along (the one `withBlock` added), so
+ * adding and removing gives the file back byte for byte.
  */
 export function withoutBlock(text: string, markers: BlockMarkers = CLAUDE_MARKERS): string {
   const found = findBlock(text, markers);
   if (!found) return text;
   let before = text.slice(0, found.start);
   const after = text.slice(found.end);
-  if (after === '') before = before.replace(/(\r?\n)\r?\n$/, '$1');
+  // The break `withBlock` added is the one the block itself uses, so a file that ends in a lone `\r` keeps it.
+  const eol = text.startsWith('\r\n', found.start + markers.start.length) ? '\r\n' : '\n';
+  if (after === '' && before.endsWith(eol)) before = before.slice(0, -eol.length);
   return before + after;
 }
 

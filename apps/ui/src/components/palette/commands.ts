@@ -58,6 +58,7 @@ import {
   ListFilter,
   Rows3,
   Keyboard,
+  Layers,
   ListChecks,
   ListEnd,
   ListPlus,
@@ -303,6 +304,7 @@ export interface PaletteApi {
   continueInVSCode(): void;
   closeSession(): void;
   deleteSession(): void;
+  background(): void;
   stop(): void;
   goToWaiting(): void;
   sessionRequest(kind: SessionRequest): void;
@@ -1147,6 +1149,7 @@ export const COMMANDS: PaletteCommand[] = [
     when: (ctx) => (session(ctx)?.unsent ?? 0) > 0 && ctx.connected,
     run: (api) => api.sessionRequest('retry'),
   },
+  { id: 'background', title: 'Run in background', group: 'session', shortcut: keysFor('claude.background'), icon: Layers, keywords: 'ctrl+b send command agent', when: (ctx) => !!session(ctx)?.host?.canBackground && ctx.connected, run: (api) => api.background() },
   { id: 'stop', title: 'Stop Claude', group: 'session', shortcut: keysFor('claude.stop'), icon: StopCircle, keywords: 'interrupt cancel', when: (ctx) => !!session(ctx)?.running && !!session(ctx)?.host && ctx.connected, run: (api) => api.stop() },
   {
     id: 'go-to-waiting',

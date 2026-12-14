@@ -2,15 +2,15 @@ import { randomUUID } from 'node:crypto';
 import type { Effort, ImageAttachment, LogLevel, ModelOption, PermissionDecision, PermissionMode, PermissionRequest } from '@seshboard/protocol';
 import { RpcError } from '@seshboard/protocol';
 import { effortsOf } from '../copilot/copilotActions.ts';
-import { ASK_TIMEOUT_MS, READ_ONLY_REASON } from '../../host/sideQuestions.ts';
+import { ASK_TIMEOUT_MS, PLAN_APPROVED_MESSAGE, READ_ONLY_REASON, type AskText, type AskUsage } from '../../host/sideQuestions.ts';
 import type { DriverEvents, DriverSession, DriverSessionConfig, DriverStatus, ProviderDriver } from '../provider.ts';
 import { AppServerError, type AppServer } from './appServer.ts';
 import { codexInput } from './codexInput.ts';
 import { codexItemId } from './codexEvents.ts';
 import { codexCardId, CodexLive } from './codexLive.ts';
-import { CODEX_MODES, codexModeSettings, sandboxPolicy } from './codexModes.ts';
-import { COMPACT_COMMAND, codexCapabilities, configuredMcp, isCompact, isCompactWithMore, MCP_RECONNECT_BUSY, MCP_RECONNECT_NOT_LOADED, MCP_TOGGLE_REFUSED, COMPACT_NO_INSTRUCTIONS, COMPACT_NOT_STEERED } from './codexTools.ts';
-import { codexAnswer, codexPermissionRequest } from './codexPermissions.ts';
+import { CODEX_MODES, codexModeOf, codexModeSettings, modeOfSettings, sandboxPolicy } from './codexModes.ts';
+import { COMPACT_COMMAND, codexCapabilities, configuredMcp, isCompact, isCompactWithMore, MCP_RECONNECT_BUSY, MCP_RECONNECT_NOT_LOADED, MCP_TOGGLE_REFUSED, COMPACT_NO_INSTRUCTIONS, COMPACT_NOT_STEERED, codexBackgroundTasks, REVIEW_COMMAND, REVIEW_NO_IMAGES, REVIEW_NOT_STEERED, reviewTarget } from './codexTools.ts';
+import { codexAnswer, codexPermissionRequest, codexPlanCard } from './codexPermissions.ts';
 import { CodexUsage } from './codexUsage.ts';
 import type { CollaborationMode, HookMetadata, McpServerStatus, Methods, Model, ServerNotification, ServerRequest, SkillMetadata, ThreadItem, ThreadStartResponse, TurnStartParams, UserInput } from './protocol.ts';
 
@@ -47,6 +47,24 @@ export interface CodexDriver extends ProviderDriver {
    */
   fork(threadId: string, lastTurnId: string, model?: string | null): Promise<string>;
   ask: NonNullable<ProviderDriver['ask']>;
+}
+
+/** How long a companion's look may run, as Claude Code's (`HostManager.lookAround`). */
+const LOOK_TIMEOUT_MS = 10 * 60_000;
+
+/** A thread's token totals as Codex counts them (`input` includes the cached ones and the cache writes). */
+interface TokenBreakdown {
+  input: number;
+  cached: number;
+  cacheWrite: number;
+  output: number;
+}
+
+/** One of `thread/tokenUsage/updated`'s breakdowns; null when it isn't one. */
+function tokenBreakdown(value: Record<string, unknown>): TokenBreakdown | null {
+  const count = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
+  if (typeof value.inputTokens !== 'number' || typeof value.outputTokens !== 'number') return null;
+  return { input: count(value.inputTokens), cached: count(value.cachedInputTokens), cacheWrite: count(value.cacheWriteInputTokens), output: count(value.outputTokens) };
 }
 
 /** How long `send` waits for the `userMessage` item that names the message it sent. */
@@ -99,6 +117,21 @@ export function ownToolApproval(request: ServerRequest, servers: Record<string, 
 /** How long a call to one of Seshboard's own MCP servers may take in Codex: it can wait on a card until you answer. */
 export const OWN_TOOL_TIMEOUT_SEC = 3600;
 
+/** What Codex's own client sends to carry out an approved plan. */
+export const IMPLEMENT_PLAN = 'Implement the plan.';
+
+/**
+ * How long an approved plan waits before its turn starts: the card's "Approve and accept edits" sets the mode right
+ * after the approval, and the turn takes the mode it finds (the sandbox goes with each turn). A mode change cuts it short.
+ */
+const IMPLEMENT_GRACE_MS = 400;
+
+/**
+ * Seshboard's own words for a declined plan card (the UI's plain decline, a read-only session's refusal, a pipeline
+ * step that kept the plan): never sent to Codex as a message of yours.
+ */
+const OWN_WORDS: ReadonlySet<string> = new Set(['The user declined this action.', READ_ONLY_REASON, PLAN_APPROVED_MESSAGE]);
+
 /** Codex's answer to resuming a thread it is still unloading (codex-cli 0.167). */
 const CLOSING = /\bthread \S+ is closing; retry thread\/resume after the thread is closed\b/;
 
@@ -111,6 +144,7 @@ const CRASHED = 'Codex stopped. Send a message to continue the session.';
 
 const obj = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
 const str = (value: unknown): string | null => (typeof value === 'string' ? value : null);
+const num = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null);
 
 /** The thread a notification or a request of Codex's is about. */
 const threadOf = (params: unknown): string | null => str(obj(params).threadId) ?? str(obj(obj(params).thread).id);
@@ -310,6 +344,109 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
     return found?.defaultReasoningEffort ?? null;
   };
 
+  /**
+   * One turn in a throwaway fork of a session (Ask about this session, a companion's look): never written to disk,
+   * read-only, without the user's MCP servers or hooks (`noMcpConfig`; `config` may add to that), and asking nothing:
+   * `request` answers whatever Codex asks anyway. The fork's tokens are what its thread's totals grew by, null when
+   * Codex sent none.
+   */
+  const forkTurn = async (params: {
+    sessionId: string;
+    cwd: string;
+    model: string | null;
+    prompt: string;
+    onText(text: AskText): void;
+    onFork(forkId: string): void;
+    timeoutMs: number;
+    tooLate: string;
+    config?: (base: Record<string, unknown>) => Record<string, unknown>;
+    request: Running['request'];
+  }): Promise<{ answer: string | null; error?: string; spent: number; usage: AskUsage[] | null }> => {
+    const { sessionId, cwd, model, prompt, onText, onFork } = params;
+    const done = use();
+    const { sandbox, approvalPolicy } = codexModeSettings('default', true);
+    // A throwaway fork answers: never written to disk, read-only, without MCP servers or hooks, and asking nothing.
+    const { thread, model: ran } = await withoutMcp(cwd, (config) => server.request('thread/fork', { threadId: sessionId, ephemeral: true, excludeTurns: true, cwd, approvalPolicy, sandbox, config: params.config?.(config) ?? config, ...(model ? { model } : {}) })).catch((failed: unknown) => {
+      done();
+      throw failed;
+    });
+    const forkId = thread.id;
+    onFork(forkId);
+    const release = server.hold();
+    let answer: string | null = null;
+    let error: string | undefined;
+    let turnId: string | null = null;
+    /** The process ended: the fork went with it, and asking a new one to let go would only start it. */
+    let sawCrash = false;
+    /** The reply being written: a new one starts the text over (Codex's commentary before its final answer). */
+    let writing: string | null = null;
+    /** The fork's token totals before its first request (the total of its first update less that request's) and now. */
+    const seen: { before: TokenBreakdown | null; after: TokenBreakdown | null } = { before: null, after: null };
+    let finish: () => void = () => {};
+    const finished = new Promise<void>((resolve) => (finish = resolve));
+    const listener: Running = {
+      threadId: forkId,
+      notify({ method, params: raw }) {
+        const notified = obj(raw);
+        const item = obj(notified.item);
+        if (method === 'turn/started') turnId = str(obj(notified.turn).id) ?? turnId;
+        else if (method === 'item/started' && item.type === 'agentMessage') {
+          if (writing !== null) onText({ reset: true });
+          writing = str(item.id);
+        } else if (method === 'item/agentMessage/delta' && typeof notified.delta === 'string') onText({ delta: notified.delta });
+        else if (method === 'item/completed' && item.type === 'agentMessage' && str(item.text)?.trim()) answer = str(item.text);
+        else if (method === 'thread/tokenUsage/updated') {
+          const total = tokenBreakdown(obj(obj(notified.tokenUsage).total));
+          const last = tokenBreakdown(obj(obj(notified.tokenUsage).last));
+          if (total && last) {
+            seen.before ??= { input: total.input - last.input, cached: total.cached - last.cached, cacheWrite: total.cacheWrite - last.cacheWrite, output: total.output - last.output };
+            seen.after = total;
+          }
+        } else if (method === 'error' && !obj(notified).willRetry) error = str(obj(notified.error).message) ?? 'Codex stopped with an error';
+        else if (method === 'turn/completed') {
+          const ended = obj(notified.turn);
+          if (ended.status === 'failed') error ??= str(obj(ended.error).message) ?? 'Codex stopped with an error';
+          finish();
+        }
+      },
+      request: params.request,
+      // Its turn runs in this process: reconnecting MCP servers would cut it off too.
+      busy: () => true,
+      crashed() {
+        error = 'Codex stopped';
+        sawCrash = true;
+        finish();
+      },
+      letGo() {
+        finish();
+      },
+    };
+    running.set(forkId, listener);
+    try {
+      const { turn } = await server.request('turn/start', { threadId: forkId, input: [{ type: 'text', text: prompt, text_elements: [] }], approvalPolicy, sandboxPolicy: sandboxPolicy(sandbox), ...(model ? { model } : {}) });
+      turnId ??= turn.id;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<'late'>((resolve) => (timer = setTimeout(() => resolve('late'), params.timeoutMs)));
+      if ((await Promise.race([finished, late])) === 'late') {
+        error = params.tooLate;
+        if (turnId) await server.request('turn/interrupt', { threadId: forkId, turnId }).catch(() => {});
+      }
+      clearTimeout(timer);
+    } catch (failed) {
+      error = (failed as Error).message;
+    } finally {
+      running.delete(forkId);
+      // Ephemeral: once nobody listens, Codex drops it, and nothing of it was written.
+      if (!sawCrash) await server.request('thread/unsubscribe', { threadId: forkId }).catch(() => {});
+      release();
+      done();
+    }
+    const { before, after } = seen;
+    const grown = before && after ? { input: after.input - before.input, cached: after.cached - before.cached, cacheWrite: after.cacheWrite - before.cacheWrite, output: after.output - before.output } : null;
+    const usage = grown && (grown.input || grown.output) ? [{ model: ran || model || 'codex', tokens: { input: Math.max(0, grown.input - grown.cached - grown.cacheWrite), output: grown.output, cacheRead: grown.cached, cacheWrite: grown.cacheWrite } }] : null;
+    return { answer, ...(error ? { error } : {}), spent: 0, usage };
+  };
+
   return {
     modes: CODEX_MODES,
 
@@ -322,79 +459,33 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
       return thread.id;
     },
 
-    async ask({ sessionId, cwd, model, prompt, onText, onFork }) {
-      const done = use();
-      const { sandbox, approvalPolicy } = codexModeSettings('default', true);
-      // A throwaway fork answers: never written to disk, read-only, without MCP servers or hooks, and asking nothing.
-      const { thread } = await withoutMcp(cwd, (config) => server.request('thread/fork', { threadId: sessionId, ephemeral: true, excludeTurns: true, cwd, approvalPolicy, sandbox, config, ...(model ? { model } : {}) })).catch((failed: unknown) => {
-        done();
-        throw failed;
+    // Ask's tokens stay off the person's usage (the fork is Seshboard's own question), and Codex has no unit like
+    // Copilot's premium requests: its use shows in the account's limits.
+    ask: ({ sessionId, cwd, model, prompt, onText, onFork }) =>
+      forkTurn({ sessionId, cwd, model, prompt, onText, onFork, timeoutMs: ASK_TIMEOUT_MS, tooLate: 'Codex took too long to answer', request: () => Promise.reject(new Error(READ_ONLY_REASON)) }).then(({ usage: _usage, ...answered }) => answered),
+
+    // A companion's look and its runs of its own (#424): the same throwaway fork, on the model its chat runs on, with
+    // the look's server for the fork alone and only its `tools` enabled in it. The sandbox is read-only and nothing is
+    // asked, so only reading and those tools work; its calls are approved, anything else Codex asks is declined. Its
+    // tokens go to Usage under the companion's chat, as Claude Code's look's do.
+    async look({ sessionId, cwd, prompt, server: own, tools, onFork }) {
+      const model = await server.request('thread/read', { threadId: sessionId }).then((r) => r.thread.model ?? null, () => null);
+      // Seshboard's own tools by their plain name: another server's (`mcp__gmail__…`) and agent tools aren't in this fork.
+      const enabled = tools.filter((tool) => !tool.includes('__') && !/^[A-Z]/.test(tool));
+      const entry = { ...own.config, enabled_tools: enabled, tool_timeout_sec: OWN_TOOL_TIMEOUT_SEC, default_tools_approval_mode: 'approve' };
+      const servers = { [own.name]: entry };
+      return forkTurn({
+        sessionId,
+        cwd,
+        model,
+        prompt,
+        onText: () => {},
+        onFork,
+        timeoutMs: LOOK_TIMEOUT_MS,
+        tooLate: 'The look took too long.',
+        config: (base) => ({ ...base, mcp_servers: { ...obj(base.mcp_servers), ...servers } }),
+        request: (request) => (ownToolApproval(request, servers) ? Promise.resolve({ action: 'accept', content: null, _meta: null }) : Promise.reject(new Error(READ_ONLY_REASON))),
       });
-      const forkId = thread.id;
-      onFork(forkId);
-      const release = server.hold();
-      let answer: string | null = null;
-      let error: string | undefined;
-      let turnId: string | null = null;
-      /** The process ended: the fork went with it, and asking a new one to let go would only start it. */
-      let sawCrash = false;
-      /** The reply being written: a new one starts the text over (Codex's commentary before its final answer). */
-      let writing: string | null = null;
-      let finish: () => void = () => {};
-      const finished = new Promise<void>((resolve) => (finish = resolve));
-      const listener: Running = {
-        threadId: forkId,
-        notify({ method, params: raw }) {
-          const params = obj(raw);
-          const item = obj(params.item);
-          if (method === 'turn/started') turnId = str(obj(params.turn).id) ?? turnId;
-          else if (method === 'item/started' && item.type === 'agentMessage') {
-            if (writing !== null) onText({ reset: true });
-            writing = str(item.id);
-          } else if (method === 'item/agentMessage/delta' && typeof params.delta === 'string') onText({ delta: params.delta });
-          else if (method === 'item/completed' && item.type === 'agentMessage' && str(item.text)?.trim()) answer = str(item.text);
-          else if (method === 'error' && !obj(params).willRetry) error = str(obj(params.error).message) ?? 'Codex stopped with an error';
-          else if (method === 'turn/completed') {
-            const turn = obj(params.turn);
-            if (turn.status === 'failed') error ??= str(obj(turn.error).message) ?? 'Codex stopped with an error';
-            finish();
-          }
-        },
-        // Read-only and asking nothing: anything Codex asks anyway is declined.
-        request: () => Promise.reject(new Error(READ_ONLY_REASON)),
-        // Its turn runs in this process: reconnecting MCP servers would cut it off too.
-        busy: () => true,
-        crashed() {
-          error = 'Codex stopped';
-          sawCrash = true;
-          finish();
-        },
-        letGo() {
-          finish();
-        },
-      };
-      running.set(forkId, listener);
-      try {
-        const { turn } = await server.request('turn/start', { threadId: forkId, input: [{ type: 'text', text: prompt, text_elements: [] }], approvalPolicy, sandboxPolicy: sandboxPolicy(sandbox), ...(model ? { model } : {}) });
-        turnId ??= turn.id;
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const late = new Promise<'late'>((resolve) => (timer = setTimeout(() => resolve('late'), ASK_TIMEOUT_MS)));
-        if ((await Promise.race([finished, late])) === 'late') {
-          error = 'Codex took too long to answer';
-          if (turnId) await server.request('turn/interrupt', { threadId: forkId, turnId }).catch(() => {});
-        }
-        clearTimeout(timer);
-      } catch (failed) {
-        error = (failed as Error).message;
-      } finally {
-        running.delete(forkId);
-        // Ephemeral: once nobody listens, Codex drops it, and nothing of it was written.
-        if (!sawCrash) await server.request('thread/unsubscribe', { threadId: forkId }).catch(() => {});
-        release();
-        done();
-      }
-      // Codex has no unit like Copilot's premium requests: its use shows in the account's limits.
-      return { answer, ...(error ? { error } : {}), spent: 0 };
     },
 
     status: () => options.status(),
@@ -407,8 +498,8 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
       return (await listModels()).filter((m) => !m.hidden).map(codexModelOption);
     },
 
-    // Codex's slash commands are its TUI's: only Compact goes through the app-server (`thread/compact/start`).
-    commands: async () => [COMPACT_COMMAND],
+    // Codex's slash commands are its TUI's: Compact (`thread/compact/start`) and Review (`review/start`) go through the app-server.
+    commands: async () => [COMPACT_COMMAND, REVIEW_COMMAND],
 
     capabilities: (cwd: string) => folderCapabilities(cwd),
 
@@ -439,6 +530,22 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
       let threadModel: string | null = null;
       /** Plan mode went with the last turn: leaving it says so once. */
       let planSent = false;
+      /**
+       * The model and mode the last turn went out with. Codex answers each turn with `thread/settings/updated`: settings
+       * that differ are another client's or Codex's own change, which the session follows. None before the first turn.
+       */
+      let sent: { model: string | null; mode: PermissionMode } | null = null;
+      /** When each running command's item started, by item id: its start time as a background task. */
+      const commandStarts = new Map<string, number>();
+      /** Each read of the background terminals gets a number: only the latest answer counts. */
+      let tasksSeq = 0;
+      /** The plan item a Plan mode turn wrote, until the turn ends and its card goes up. */
+      let plan: string | null = null;
+      /** The plan card on screen (its id), and the approved plan's turn waiting for the mode to settle. */
+      let planCard: string | null = null;
+      /** The last turn went out in Plan mode (its own mode: a settings echo after it doesn't change that). */
+      let planTurn = false;
+      let implementTimer: ReturnType<typeof setTimeout> | null = null;
       /** The turn under way, which steering and Stop name. */
       let turnId: string | null = null;
       /** A `turn/start` waits for its answer: Stop pressed meanwhile waits for the turn's id (`stopAsked`). */
@@ -481,7 +588,7 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
         // An orchestrator's role and a project's instructions (docs/orchestrator.md) go as developer instructions.
         // The personal memory (docs/device-sync.md) goes with them, and its folder is a writable root of the sandbox:
         // `sandbox_workspace_write.writable_roots` in the thread's config, as in Codex's config.toml.
-        const instructions = [config.instructions, config.personalMemory?.text].filter(Boolean).join('\n\n');
+        const instructions = [config.appendSystem, config.instructions, config.personalMemory?.text].filter(Boolean).join('\n\n');
         const common = { cwd: config.cwd, approvalPolicy, sandbox, ...(model ? { model } : {}), ...(instructions ? { developerInstructions: instructions } : {}) };
         const memoryRoot = config.personalMemory ? { sandbox_workspace_write: { writable_roots: [config.personalMemory.dir] } } : null;
         const request = (extra: { config?: Record<string, unknown> }) => {
@@ -491,8 +598,8 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
         // Seshboard's own servers (Visuals in replies) join the ones in Codex's config, for this thread. Their calls can
         // wait on a card of Seshboard's (a browser site, a session to start) longer than Codex's 60 seconds per call.
         // Codex asks before any MCP tool without a read-only hint (`default_tools_approval_mode` `auto`), as an
-        // elicitation the driver refuses: their tools are approved here, as Claude Code's `allowedTools` has them,
-        // since what saves or starts asks on Seshboard's own card. Other servers keep Codex's own approvals.
+        // elicitation: their tools are approved here, as Claude Code's `allowedTools` has them, since what saves or
+        // starts asks on Seshboard's own card. Other servers keep Codex's own approvals, which come as a card.
         const own = config.mcpServers && Object.keys(config.mcpServers).length ? { config: { mcp_servers: Object.fromEntries(Object.entries(config.mcpServers).map(([name, server]) => [name, { ...server, tool_timeout_sec: OWN_TOOL_TIMEOUT_SEC, default_tools_approval_mode: 'approve' }])) } } : {};
         const response = config.readOnly ? await withoutMcp(config.cwd, (noMcp) => request({ config: noMcp })) : await request(own);
         threadModel = response.model ?? threadModel;
@@ -517,13 +624,102 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
         void server.request('turn/interrupt', { threadId, turnId: id }).catch((error: Error) => log('warn', `Stopping ${threadId}: ${error.message}`));
       };
 
+      /**
+       * Reads the thread's background terminals (a command Codex keeps running after its turn) for the pill and the
+       * panel. Only while no turn runs: during one the list also holds the commands the turn waits for.
+       */
+      const refreshTasks = () => {
+        if (!events.tasks || !loaded || turnId !== null || starting || compacting) return;
+        const seq = ++tasksSeq;
+        void server.request('thread/backgroundTerminals/list', { threadId }).then(
+          ({ data }) => {
+            if (seq === tasksSeq && !closed) events.tasks?.(codexBackgroundTasks(data, commandStarts));
+          },
+          // An older Codex without them: no tasks.
+          () => {},
+        );
+      };
+
+      /** The plan card goes (a turn started, Stop, the session closed), unanswered. */
+      const dropPlan = () => {
+        if (implementTimer) clearTimeout(implementTimer);
+        implementTimer = null;
+        if (!planCard) return;
+        const id = planCard;
+        planCard = null;
+        events.permissionDone(id);
+      };
+
       /** Answers every open request as declined (a stopped turn, a closed session, a crash) and takes its card away. */
       const dropAll = () => {
+        dropPlan();
         for (const [requestId, open] of pending) {
           answer(open, { behavior: 'deny', message: 'The turn was stopped.' });
           events.permissionDone(requestId);
         }
         pending.clear();
+      };
+
+      /** Codex changed the model or the mode (or another client did): the session shows and keeps it. */
+      const followSettings = (settings: Record<string, unknown>) => {
+        if (!sent) return;
+        const next = str(settings.model);
+        // A turn sent without a model name has nothing to compare: the first answer names it.
+        if (next && next !== sent.model) {
+          const own = sent.model === null;
+          sent.model = next;
+          if (!own) {
+            model = next;
+            threadModel = next;
+            modelChanged = false;
+            events.model(next);
+          }
+        }
+        const nextMode = modeOfSettings(settings);
+        if (nextMode && nextMode !== sent.mode) {
+          sent.mode = nextMode;
+          mode = nextMode;
+          events.mode?.(nextMode);
+        }
+      };
+
+      /** A Plan mode turn ended with a plan: its card, after the turn's end (the session is idle, waiting for you). */
+      const planReady = (turn: Record<string, unknown>) => {
+        const text = plan;
+        const wasPlan = planTurn;
+        plan = null;
+        planTurn = false;
+        // A read-only session answers its cards itself (it would decline this one): none is raised.
+        if (!text || turn.status !== 'completed' || !wasPlan || config.readOnly || closed) return;
+        dropPlan();
+        planCard = codexCardId(threadId, `plan-${str(turn.id) ?? randomUUID()}`);
+        events.permission(codexPlanCard(planCard, text));
+      };
+
+      /** Starts the approved plan's turn, in the mode it has now. */
+      const implement = () => {
+        if (implementTimer) clearTimeout(implementTimer);
+        implementTimer = null;
+        void handle.send(IMPLEMENT_PLAN, []).catch((error: Error) => events.state('error', error.message));
+      };
+
+      /**
+       * Your answer to the plan card. Approve leaves Plan mode and does the plan's work in a turn of its own, as Codex's
+       * own client does (it sends `Implement the plan.`); Keep planning stays, and its feedback is the next message.
+       */
+      const answerPlan = (decision: PermissionDecision) => {
+        const id = planCard;
+        planCard = null;
+        if (id) events.permissionDone(id);
+        if (decision.behavior === 'allow') {
+          if (mode === 'plan') {
+            mode = 'default';
+            events.mode?.('default');
+          }
+          implementTimer = setTimeout(implement, IMPLEMENT_GRACE_MS);
+        } else if (!decision.interrupt && decision.message?.trim() && !OWN_WORDS.has(decision.message)) {
+          void handle.send(decision.message, []).catch((error: Error) => events.state('error', error.message));
+        }
       };
 
       const session: Running = {
@@ -534,6 +730,14 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
             const id = str(obj(params.turn).id);
             if (id) turnKnown(id);
             compacting = false;
+            plan = null;
+            // A turn that starts meanwhile (Up next, a message you typed) leaves the plan behind.
+            dropPlan();
+          } else if (notification.method === 'item/completed' && obj(params.item).type === 'plan') {
+            plan = str(obj(params.item).text)?.trim() || null;
+          } else if (notification.method === 'item/started' && obj(params.item).type === 'commandExecution') {
+            const itemId = str(obj(params.item).id);
+            if (itemId) commandStarts.set(itemId, num(params.startedAtMs) ?? Date.now());
           } else if (notification.method === 'turn/completed') {
             if (str(obj(params.turn).id) === turnId) turnId = null;
             stopAsked = false;
@@ -545,16 +749,24 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
             const itemTurn = str(params.turnId) ?? turnId;
             if (name && itemId && itemTurn) name(codexItemId(itemTurn, itemId));
           }
+          if (notification.method === 'thread/settings/updated') followSettings(obj(params.threadSettings));
           try {
             live.handle(notification);
           } catch (error) {
             log('warn', `Codex ${notification.method} for ${threadId}: ${(error as Error).message}`);
           }
+          if (notification.method === 'turn/completed') planReady(obj(params.turn));
+          // A command still running when its turn ends stays listed until its own end (checked live: its item completes then).
+          if (notification.method === 'turn/completed' || (notification.method === 'item/completed' && obj(params.item).type === 'commandExecution')) {
+            refreshTasks();
+            const itemId = str(obj(params.item).id);
+            if (itemId && notification.method === 'item/completed') commandStarts.delete(itemId);
+          }
         },
         request(request, signal) {
           const requestId = codexCardId(threadId, request.id);
           // An approval Codex still asks for one of Seshboard's own tools (an older Codex, a config that overrides
-          // the mode): accepted, as the mode above means. Any other elicitation is refused, as before.
+          // the mode): accepted, as the mode above means. A call to another server's tool gets a card, and so do a server's forms and pages.
           if (ownToolApproval(request, config.mcpServers)) return Promise.resolve({ action: 'accept', content: null, _meta: null });
           let card: Omit<PermissionRequest, 'sessionId'> | null;
           try {
@@ -591,6 +803,10 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
           compacting = false;
           release?.();
           release = null;
+          // The terminals went with the process.
+          tasksSeq++;
+          commandStarts.clear();
+          events.tasks?.([]);
           dropAll();
           for (const name of naming.values()) name('');
           events.state('error', CRASHED);
@@ -617,6 +833,9 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
         if (out.model === null) delete out.model;
         if (out.effort === null) delete out.effort;
         const planModel = out.model ?? model ?? threadModel;
+        // What went out: Plan mode when the turn carries it, else the mode's sandbox (a read-only session's is its own).
+        sent = { model: planModel ?? null, mode: plan ? (noPlanMode() ? 'default' : 'plan') : mode === 'plan' ? 'default' : codexModeOf(mode) };
+        planTurn = plan && !noPlanMode();
         if (!noPlanMode() && planModel && (plan || planSent)) {
           const collaborationMode: CollaborationMode = { mode: plan ? 'plan' : 'default', settings: { model: planModel, reasoning_effort: out.effort ?? effort ?? null, developer_instructions: null } };
           out.collaborationMode = collaborationMode;
@@ -650,6 +869,8 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
             // Only a turn that then starts shows it was Plan mode Codex refused.
             ({ turn: started } = await server.request('turn/start', { threadId, input, clientUserMessageId: clientId, ...without }));
             refusedPlanIn = server.pid();
+            if (sent) sent.mode = 'default';
+            planTurn = false;
             log('warn', `Codex refused Plan mode (${(error as Error).message}): it runs in the read-only sandbox instead`);
           }
           turnKnown(started.id);
@@ -669,9 +890,9 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
         crashed = false;
       };
 
-      return {
+      const handle: DriverSession = {
         sessionId: threadId,
-        commands: async () => [COMPACT_COMMAND],
+        commands: async () => [COMPACT_COMMAND, REVIEW_COMMAND],
         async capabilities() {
           // Each list on its own: one Codex can't give leaves the others. A thread loaded here lists its own connections;
           // otherwise (it crashed) what the folder has, without starting anything.
@@ -724,6 +945,19 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
             }
             return `codex-compact-${randomUUID()}`;
           }
+          // Review: a turn of its own, in the thread, on what the thread was last set to. It starts as any turn does.
+          const review = reviewTarget(text);
+          if (review) {
+            if (attachments.length) throw new Error(REVIEW_NO_IMAGES);
+            if (steer && session.busy()) throw new Error(REVIEW_NOT_STEERED);
+            starting = true;
+            try {
+              turnKnown((await server.request('review/start', { threadId, target: review, delivery: 'inline' })).turn.id);
+            } finally {
+              starting = false;
+            }
+            return `codex-review-${randomUUID()}`;
+          }
           const input = codexInput(text, attachments, config.cwd);
           const clientId = randomUUID();
           const named = nameOf(clientId);
@@ -746,6 +980,8 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
         async setMode(next: PermissionMode) {
           // The sandbox and approval policy go with each turn: the next message runs in the new mode.
           mode = next;
+          // The approved plan's turn was waiting for this (Approve and accept edits).
+          if (implementTimer) implement();
         },
         async interrupt() {
           dropAll();
@@ -764,7 +1000,14 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
           effort = next;
           effortChanged = true;
         },
+        async stopTask(taskId: string) {
+          if (!loaded) throw new Error("Codex isn't running this session right now");
+          const { terminated } = await server.request('thread/backgroundTerminals/terminate', { threadId, processId: taskId });
+          if (!terminated) throw new Error('Codex could not stop that command');
+          refreshTasks();
+        },
         respond(requestId: string, decision: PermissionDecision) {
+          if (requestId === planCard) return answerPlan(decision);
           const open = pending.get(requestId);
           if (!open) return;
           pending.delete(requestId);
@@ -789,6 +1032,7 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
           }
         },
       };
+      return handle;
     },
 
     async dispose() {

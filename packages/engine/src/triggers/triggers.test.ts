@@ -106,10 +106,10 @@ function world(initial: FakeState = {}) {
   /** What the test does in the middle of a pass: before each gh call, at each start. */
   const hooks: { gh?: (args: string[]) => void; start?: (id: string) => Promise<void> | void } = {};
   /** Answers some gh calls itself (one item offline), before the fake gh sees them; null lets the call through. */
-  const intercept: { answer: ((args: string[]) => RunResult | null) | null } = { answer: null };
+  const intercept: { answer: ((args: string[]) => RunResult | null | Promise<RunResult | null>) | null } = { answer: null };
   const gh: GhRun = async (args, cwd, timeout) => {
     hooks.gh?.(args);
-    return intercept.answer?.(args) ?? runGh({ file: process.execPath, args: [FAKE_GH] }, args, { cwd, env: { FAKE_GH_TRIGGERS: ghFile }, timeout });
+    return (await intercept.answer?.(args)) ?? runGh({ file: process.execPath, args: [FAKE_GH] }, args, { cwd, env: { FAKE_GH_TRIGGERS: ghFile }, timeout });
   };
   const sessions = new Map<string, 'working' | 'waiting' | null>();
   /** Sessions that failed before Claude Code started, with why. */
@@ -232,6 +232,10 @@ function world(initial: FakeState = {}) {
     setRun: (id: string, status: PipelineRunStatus, extra: { pr?: { number: number; url: string }; stepSession?: string } = {}) => runs.set(id, fakeRun(id, status, extra)),
     fake,
     intercept,
+    /** Moves the clock on without a check. */
+    advance: (ms: number) => void (now += ms),
+    /** The watcher's cached gh read, as a read outside its checks makes it (a start's, a window's). */
+    read: (args: string[]) => (watcher as unknown as { reads_gh: GhRun }).reads_gh(args, dir),
     /** Moves the clock on and runs the tick. */
     tick: async (ms = 5 * MINUTE) => {
       now += ms;
@@ -501,6 +505,55 @@ describe('the watcher', () => {
     await w.tick();
     const byKey = Object.fromEntries(w.store.events().map((e) => [e.key, e.status]));
     expect(byKey).toEqual({ 'lint@aaa': 'started', 'test@bbb': 'replaced', 'test@ccc': 'waiting' });
+  });
+
+  it('Check now reads gh again even when a read that was already under way fills the cache after the call', async () => {
+    const w = world();
+    const t = w.save({ source: { kind: 'issues', label: 'seshboard' } });
+    await w.tick();
+    expect(w.store.get(t.id)).toMatchObject({ seededAt: START + 5 * MINUTE, failures: 0 });
+    // The tick's read answers with the signed-in list while gh signs out and Check now is called meanwhile.
+    let once = true;
+    w.intercept.answer = (args) => {
+      if (!once || args[0] !== 'issue' || args[1] !== 'list') return null;
+      once = false;
+      void w.watcher.checkNow(t.id);
+      w.fake.write((s) => (s.fail = 'signed-out'));
+      return { code: 0, stdout: '[]', stderr: '', missing: false };
+    };
+    await w.tick();
+    expect(w.store.get(t.id)).toMatchObject({ failures: 1, lastError: 'gh is signed out' });
+  });
+
+  it("Check now doesn't take a read from before it, even one that lands while the check waits for gh's account", async () => {
+    const w = world();
+    const t = w.save({ source: { kind: 'reviews' } });
+    await w.tick();
+    const list = w.fake.calls().filter((c) => c[0] === 'pr' && c[1] === 'list').at(-1)!;
+    // The account is kept an hour: the check asks for it again first, and waits for it.
+    w.advance(2 * 60 * MINUTE);
+    let landOutside!: () => void;
+    let releaseAccount!: () => void;
+    let outsideAnswered = false;
+    w.intercept.answer = (args) => {
+      if (args[0] === 'pr' && args[1] === 'list') {
+        if (!outsideAnswered) {
+          outsideAnswered = true;
+          return new Promise((resolve) => (landOutside = () => resolve({ code: 0, stdout: '[]', stderr: '', missing: false })));
+        }
+        return { code: 1, stdout: '', stderr: 'gh auth login', missing: false };
+      }
+      if (!releaseAccount) return new Promise((resolve) => (releaseAccount = () => resolve(null)));
+      return null;
+    };
+    const outside = w.read(list);
+    const check = w.watcher.checkNow(t.id);
+    await vi.waitFor(() => expect(releaseAccount).toBeDefined());
+    landOutside();
+    await outside;
+    releaseAccount();
+    await check;
+    expect(w.store.get(t.id)!.failures).toBe(1);
   });
 
   it('pauses a trigger after five failed checks in a row, with the reason, and a success resets the count', async () => {

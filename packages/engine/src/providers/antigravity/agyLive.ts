@@ -2,7 +2,8 @@ import type { RawSessionMessage } from '../../claude/transcript.ts';
 import type { AcpContentBlock } from '../acp/acpTypes.ts';
 import type { DriverEvents } from '../provider.ts';
 import { AGY_ID_JOIN, agyMessages, agyToolCard } from './agyEvents.ts';
-import { currentValue } from './agyModes.ts';
+import type { PermissionMode } from '@seshboard/protocol';
+import { agyModeFrom, currentValue } from './agyModes.ts';
 
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
@@ -10,6 +11,8 @@ const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFi
 
 /** What `AgyLive` reports. */
 export type AgyLiveEvents = Pick<DriverEvents, 'stream' | 'messages' | 'usage' | 'model'> & {
+  /** Antigravity changed the session's mode (`current_mode_update`, or its `mode` option). */
+  mode?(mode: PermissionMode): void;
   /** Antigravity named the session (`session_info_update`). */
   title?(title: string): void;
 };
@@ -118,6 +121,13 @@ export class AgyLive {
       case 'config_option_update': {
         const model = currentValue(update.configOptions, 'model');
         if (model) this.events.model(model);
+        const mode = agyModeFrom(currentValue(update.configOptions, 'mode'));
+        if (mode) this.events.mode?.(mode);
+        return;
+      }
+      case 'current_mode_update': {
+        const mode = agyModeFrom(str(update.currentModeId));
+        if (mode) this.events.mode?.(mode);
         return;
       }
       default:

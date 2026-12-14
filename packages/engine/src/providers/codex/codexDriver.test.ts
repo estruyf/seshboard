@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PermissionDecision, PermissionRequest } from '@seshboard/protocol';
+import { PLAN_APPROVED_MESSAGE, READ_ONLY_REASON } from '../../host/sideQuestions.ts';
 import type { DriverEvents, DriverStatus } from '../provider.ts';
 import { AppServerError } from './appServer.ts';
 import { codexDriver, codexModelOption, OWN_TOOL_TIMEOUT_SEC, type CodexDriverOptions } from './codexDriver.ts';
 import { fakeAppServer, thread } from './codexFakes.ts';
+import { codexAnswer, codexPermissionRequest } from './codexPermissions.ts';
 import type { Model, ServerNotification, ServerRequest, Turn } from './protocol.ts';
 
 const T = '019a0000-0000-7000-8000-00000000000a';
@@ -34,13 +36,15 @@ function recorder() {
     permission: (request) => void permissions.push(request),
     permissionDone: (requestId) => void log.push(`done ${requestId}`),
     usage: () => {},
-    model: () => {},
+    model: (model) => void log.push(`model ${model}`),
+    mode: (mode) => void log.push(`mode ${mode}`),
+    tasks: (tasks) => void log.push(`tasks ${tasks.map((t) => `${t.taskId}:${t.description}`).join(',')}`),
   };
   return { events, log, permissions };
 }
 
 /** A driver over a fake app-server, with a live handler and permission cards that only record what they get. */
-function setup(extra: { turnStart?: (params: Record<string, unknown>) => unknown; steer?: () => unknown; mcp?: () => unknown; options?: Partial<CodexDriverOptions> } = {}) {
+function setup(extra: { turnStart?: (params: Record<string, unknown>) => unknown; steer?: () => unknown; mcp?: () => unknown; terminals?: () => unknown[]; options?: Partial<CodexDriverOptions> } = {}) {
   let turns = 0;
   const server = fakeAppServer({
     'thread/start': () => ({ thread: thread(T, { source: 'appServer' }), model: 'gpt-5.5', reasoningEffort: 'medium', approvalPolicy: 'on-request', sandbox: {} }),
@@ -49,6 +53,8 @@ function setup(extra: { turnStart?: (params: Record<string, unknown>) => unknown
     'turn/steer': () => (extra.steer?.() as never) ?? { turnId: 'turn-1' },
     'turn/interrupt': () => ({}),
     'thread/unsubscribe': () => ({}),
+    'thread/backgroundTerminals/list': () => ({ data: (extra.terminals?.() ?? []) as never, nextCursor: null }),
+    'thread/backgroundTerminals/terminate': ({ processId }) => ({ terminated: processId === 'p1' }),
     'config/read': () => (extra.mcp?.() as never) ?? { config: {} },
     'model/list': () => ({ data: [model('gpt-5.5', { isDefault: true }), model('gpt-5-mini', { defaultReasoningEffort: 'low' }), model('secret', { hidden: true })], nextCursor: null }),
   });
@@ -117,6 +123,30 @@ describe('codexDriver', () => {
     await session.close();
   });
 
+  it("shows an approval for the user's own MCP tool as a card and answers Codex from the decision", async () => {
+    const { server, driver } = setup({ options: { permissions: { request: codexPermissionRequest, answer: codexAnswer } } });
+    const { events, permissions } = recorder();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, events);
+    const params = { threadId: T, turnId: 'turn-1', serverName: 'github', mode: 'form', message: 'Allow the github MCP server to run tool "create_issue"?', requestedSchema: {}, _meta: { codex_approval_kind: 'mcp_tool_call', tool_params: { title: 'Bug' } } };
+    const asked = server.ask('mcpServer/elicitation/request', params);
+    await vi.waitFor(() => expect(permissions).toHaveLength(1));
+    expect(permissions[0]).toMatchObject({ toolName: 'mcp__github__create_issue', input: { title: 'Bug' } });
+    session.respond(permissions[0]!.requestId, { behavior: 'allow' });
+    expect(await asked).toEqual({ action: 'accept', content: null, _meta: null });
+    const declined = server.ask('mcpServer/elicitation/request', params);
+    await vi.waitFor(() => expect(permissions).toHaveLength(2));
+    session.respond(permissions[1]!.requestId, { behavior: 'deny' });
+    expect(await declined).toEqual({ action: 'decline', content: null, _meta: null });
+    await session.close();
+  });
+
+  it('puts the skim marks first in the developer instructions', async () => {
+    const { server, driver } = setup();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default', appendSystem: 'Skim marks.', instructions: 'Project rules.' }, recorder().events);
+    expect(server.calls[0]).toMatchObject({ method: 'thread/start', params: { developerInstructions: 'Skim marks.\n\nProject rules.' } });
+    await session.close();
+  });
+
   it('starts a thread in the folder with the mode, holds the server while it runs, and lets go when closed', async () => {
     const { server, driver } = setup();
     const { events } = recorder();
@@ -136,6 +166,172 @@ describe('codexDriver', () => {
     const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default', resume: OTHER }, recorder().events);
     expect(session.sessionId).toBe(OTHER);
     expect(server.calls[0]).toEqual({ method: 'thread/resume', params: { threadId: OTHER, cwd: CWD, approvalPolicy: 'on-request', sandbox: 'read-only', excludeTurns: true } });
+  });
+
+  it("follows the model and mode Codex changes by itself, and ignores the echo of its own turns", async () => {
+    const { server, driver, turnStarts } = setup();
+    const { events, log } = recorder();
+    const session = await driver.start({ cwd: CWD, model: 'gpt-5-mini', permissionMode: 'default' }, events);
+    const settings = (extra: Record<string, unknown>) => ({ threadId: T, threadSettings: { model: 'gpt-5-mini', approvalPolicy: 'on-request', sandboxPolicy: { type: 'readOnly' }, collaborationMode: { mode: 'default', settings: {} }, ...extra } });
+    // Before a turn of ours there is nothing to compare with.
+    server.notify('thread/settings/updated', settings({ model: 'other' }));
+    await session.send('a', []);
+    server.notify('thread/settings/updated', settings({}));
+    expect(log).toEqual([]);
+    // Codex moved to Plan mode and another model.
+    server.notify('thread/settings/updated', settings({ model: 'gpt-5.5', collaborationMode: { mode: 'plan', settings: {} } }));
+    expect(log).toEqual(['model gpt-5.5', 'mode plan']);
+    server.notify('thread/settings/updated', settings({ model: 'gpt-5.5', collaborationMode: { mode: 'plan', settings: {} } }));
+    expect(log).toHaveLength(2);
+    // What it changed is what the next turn sends, not what Seshboard had before.
+    await session.send('b', []);
+    expect(turnStarts()[1]).toMatchObject({ model: 'gpt-5.5', collaborationMode: { mode: 'plan' }, sandboxPolicy: { type: 'readOnly' } });
+    // A mode Seshboard has no name for changes nothing.
+    server.notify('thread/settings/updated', settings({ model: 'gpt-5.5', sandboxPolicy: { type: 'dangerFullAccess' }, approvalPolicy: 'never', collaborationMode: { mode: 'default', settings: {} } }));
+    expect(log).toHaveLength(2);
+  });
+
+  describe("a plan Codex finishes in Plan mode", () => {
+    /** A Plan mode turn that wrote a plan and ended. */
+    const planTurn = async (setupExtra: Parameters<typeof setup>[0] = {}) => {
+      const s = setup(setupExtra);
+      const rec = recorder();
+      const session = await s.driver.start({ cwd: CWD, model: 'gpt-5-mini', permissionMode: 'plan' }, rec.events);
+      await session.send('plan it', []);
+      s.server.notify('turn/started', { threadId: T, turn: turn('turn-1') });
+      s.server.notify('item/completed', { threadId: T, turnId: 'turn-1', item: { type: 'plan', id: 'p', text: '# Plan\n\n- do it' }, completedAtMs: 1 });
+      s.server.notify('turn/completed', { threadId: T, turn: { ...turn('turn-1'), status: 'completed' } });
+      return { ...s, rec, session };
+    };
+
+    it('asks to approve it on the plan card', async () => {
+      const { rec } = await planTurn();
+      expect(rec.permissions).toHaveLength(1);
+      expect(rec.permissions[0]).toMatchObject({ toolName: 'ExitPlanMode', input: { plan: '# Plan\n\n- do it' } });
+    });
+
+    it('asks nothing for a turn that was not in Plan mode, or that did not complete', async () => {
+      const s = setup();
+      const rec = recorder();
+      const session = await s.driver.start({ cwd: CWD, model: 'gpt-5-mini', permissionMode: 'default' }, rec.events);
+      await session.send('do it', []);
+      s.server.notify('item/completed', { threadId: T, turnId: 'turn-1', item: { type: 'plan', id: 'p', text: 'x' }, completedAtMs: 1 });
+      s.server.notify('turn/completed', { threadId: T, turn: { ...turn('turn-1'), status: 'completed' } });
+      await session.setMode('plan');
+      await session.send('plan', []);
+      s.server.notify('item/completed', { threadId: T, turnId: 'turn-2', item: { type: 'plan', id: 'q', text: 'y' }, completedAtMs: 1 });
+      s.server.notify('turn/completed', { threadId: T, turn: { ...turn('turn-2'), status: 'interrupted' } });
+      expect(rec.permissions).toHaveLength(0);
+    });
+
+    it('leaves Plan mode on approval and carries the plan out in the mode you pick, in a turn of its own', async () => {
+      const { rec, session, turnStarts } = await planTurn();
+      session.respond(rec.permissions[0]!.requestId, { behavior: 'allow' });
+      expect(rec.log).toContain('mode default');
+      expect(rec.log).toContain(`done ${rec.permissions[0]!.requestId}`);
+      // "Approve and accept edits": the mode comes right after the approval, and the turn takes it.
+      await session.setMode('acceptEdits');
+      await vi.waitFor(() => expect(turnStarts()).toHaveLength(2));
+      expect(turnStarts()[1]).toMatchObject({ input: [{ type: 'text', text: 'Implement the plan.' }], collaborationMode: { mode: 'default' }, sandboxPolicy: { type: 'workspaceWrite' } });
+    });
+
+    it('carries it out in Ask before edits when no other mode follows the approval', async () => {
+      const { rec, session, turnStarts } = await planTurn();
+      session.respond(rec.permissions[0]!.requestId, { behavior: 'allow' });
+      expect(turnStarts()).toHaveLength(1);
+      await vi.waitFor(() => expect(turnStarts()).toHaveLength(2));
+      expect(turnStarts()[1]).toMatchObject({ input: [{ text: 'Implement the plan.' }], sandboxPolicy: { type: 'readOnly' } });
+    });
+
+    it('stays in Plan mode on Keep planning, and sends what you wrote as the next message', async () => {
+      const { rec, session, turnStarts } = await planTurn();
+      session.respond(rec.permissions[0]!.requestId, { behavior: 'deny', message: 'Also cover Windows.' });
+      await vi.waitFor(() => expect(turnStarts()).toHaveLength(2));
+      expect(turnStarts()[1]).toMatchObject({ input: [{ text: 'Also cover Windows.' }], collaborationMode: { mode: 'plan' } });
+      expect(rec.log).not.toContain('mode default');
+    });
+
+    it("never sends Seshboard's own words to Codex as your feedback: a pipeline step that kept the plan, a read-only refusal", async () => {
+      const { rec, session, turnStarts } = await planTurn();
+      session.respond(rec.permissions[0]!.requestId, { behavior: 'deny', message: PLAN_APPROVED_MESSAGE });
+      const other = await planTurn();
+      other.session.respond(other.rec.permissions[0]!.requestId, { behavior: 'deny', message: READ_ONLY_REASON });
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(turnStarts()).toHaveLength(1);
+      expect(other.turnStarts()).toHaveLength(1);
+    });
+
+    it('raises no card for a read-only session', async () => {
+      const s = setup();
+      const rec = recorder();
+      const session = await s.driver.start({ cwd: CWD, model: 'gpt-5-mini', permissionMode: 'plan', readOnly: true }, rec.events);
+      await session.send('plan it', []);
+      s.server.notify('item/completed', { threadId: T, turnId: 'turn-1', item: { type: 'plan', id: 'p', text: 'x' }, completedAtMs: 1 });
+      s.server.notify('turn/completed', { threadId: T, turn: { ...turn('turn-1'), status: 'completed' } });
+      expect(rec.permissions).toHaveLength(0);
+    });
+
+    it("decides by the plan turn's own mode, whatever settings Codex reports after it", async () => {
+      const s = setup();
+      const rec = recorder();
+      const session = await s.driver.start({ cwd: CWD, model: 'gpt-5-mini', permissionMode: 'plan' }, rec.events);
+      await session.send('plan it', []);
+      s.server.notify('thread/settings/updated', { threadId: T, threadSettings: { model: 'gpt-5-mini', approvalPolicy: 'on-request', sandboxPolicy: { type: 'workspaceWrite' }, collaborationMode: { mode: 'default', settings: {} } } });
+      s.server.notify('item/completed', { threadId: T, turnId: 'turn-1', item: { type: 'plan', id: 'p', text: 'x' }, completedAtMs: 1 });
+      s.server.notify('turn/completed', { threadId: T, turn: { ...turn('turn-1'), status: 'completed' } });
+      expect(rec.permissions).toHaveLength(1);
+    });
+
+    it('says nothing to Codex for a plain Keep planning, and drops the card when another turn starts', async () => {
+      const first = await planTurn();
+      first.session.respond(first.rec.permissions[0]!.requestId, { behavior: 'deny', message: 'The user declined this action.' });
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(first.turnStarts()).toHaveLength(1);
+      const second = await planTurn();
+      second.server.notify('turn/started', { threadId: T, turn: turn('turn-2') });
+      expect(second.rec.log).toContain(`done ${second.rec.permissions[0]!.requestId}`);
+    });
+  });
+
+  describe('background terminals', () => {
+    it('lists the commands Codex keeps running after a turn as background tasks, and drops them when they end', async () => {
+      let terminals: unknown[] = [];
+      const { server, driver } = setup({ terminals: () => terminals });
+      const rec = recorder();
+      const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'auto' }, rec.events);
+      await session.send('run it', []);
+      server.notify('turn/started', { threadId: T, turn: turn('turn-1') });
+      server.notify('item/started', { threadId: T, turnId: 'turn-1', item: { type: 'commandExecution', id: 'exec-1', command: 'sleep 240', processId: 'p1' }, startedAtMs: 1000 });
+      // Not while the turn runs: the list would hold what the turn waits for.
+      server.notify('item/completed', { threadId: T, turnId: 'turn-1', item: { type: 'commandExecution', id: 'exec-0' } });
+      terminals = [{ itemId: 'exec-1', processId: 'p1', command: 'sleep 240', cwd: CWD }];
+      server.notify('turn/completed', { threadId: T, turn: { ...turn('turn-1'), status: 'completed' } });
+      await vi.waitFor(() => expect(rec.log).toContain('tasks p1:sleep 240'));
+      expect(rec.log.filter((l) => l.startsWith('tasks'))).toHaveLength(1);
+      // It ended on its own: its item completes, and the list is read again.
+      terminals = [];
+      server.notify('item/completed', { threadId: T, turnId: 'turn-1', item: { type: 'commandExecution', id: 'exec-1' } });
+      await vi.waitFor(() => expect(rec.log.at(-1)).toBe('tasks '));
+    });
+
+    it('stops one through Codex, and says when Codex could not', async () => {
+      const { server, driver } = setup();
+      const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'auto' }, recorder().events);
+      await session.stopTask!('p1');
+      expect(server.calls.find((c) => c.method === 'thread/backgroundTerminals/terminate')).toEqual({ method: 'thread/backgroundTerminals/terminate', params: { threadId: T, processId: 'p1' } });
+      await expect(session.stopTask!('p2')).rejects.toThrow(/could not stop/);
+      // The list is read again at once, not left for Codex's item to complete.
+      await vi.waitFor(() => expect(server.calls.filter((c) => c.method === 'thread/backgroundTerminals/list').length).toBeGreaterThan(0));
+    });
+
+    it('has no tasks after Codex stopped, since its terminals went with it', async () => {
+      const { server, driver } = setup();
+      const rec = recorder();
+      const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'auto' }, rec.events);
+      server.exit();
+      expect(rec.log).toContain('tasks ');
+      await expect(session.stopTask!('p1')).rejects.toThrow(/isn't running/);
+    });
   });
 
   it("sends each message with the mode's sandbox and approval policy, the model and the effort", async () => {
@@ -426,6 +622,13 @@ describe('codexDriver', () => {
     expect(server.calls.filter((c) => c.method === 'model/list')).toHaveLength(2);
   });
 
+  it('sends Codex\'s minimal effort as it is', async () => {
+    const { driver, turnStarts } = setup();
+    const session = await driver.start({ cwd: CWD, model: 'gpt-5-mini', effort: 'minimal', permissionMode: 'default' }, recorder().events);
+    await session.send('a', []);
+    expect(turnStarts()[0]).toMatchObject({ model: 'gpt-5-mini', effort: 'minimal' });
+  });
+
   it('sends a model or effort change with the next turn, and Codex\'s default when set back', async () => {
     const { driver, turnStarts } = setup();
     const session = await driver.start({ cwd: CWD, model: 'gpt-5-mini', effort: 'high', permissionMode: 'default' }, recorder().events);
@@ -444,12 +647,12 @@ describe('codexDriver', () => {
   it("lists Codex's visible models, with the effort levels Seshboard names", async () => {
     const { driver } = setup();
     expect(await driver.models()).toEqual([
-      { value: 'gpt-5.5', displayName: 'GPT-5.5', description: 'About gpt-5.5', supportsEffort: true, efforts: ['low', 'high'] },
-      { value: 'gpt-5-mini', displayName: 'GPT-5-MINI', description: 'About gpt-5-mini', supportsEffort: true, efforts: ['low', 'high'] },
+      { value: 'gpt-5.5', displayName: 'GPT-5.5', description: 'About gpt-5.5', supportsEffort: true, efforts: ['minimal', 'low', 'high'] },
+      { value: 'gpt-5-mini', displayName: 'GPT-5-MINI', description: 'About gpt-5-mini', supportsEffort: true, efforts: ['minimal', 'low', 'high'] },
     ]);
     expect(codexModelOption(model('plain', { supportedReasoningEfforts: [] }))).toEqual({ value: 'plain', displayName: 'PLAIN', description: 'About plain', supportsEffort: false });
     // Only Compact: Codex's other slash commands are its TUI's.
-    expect((await driver.commands()).map((c) => c.name)).toEqual(['compact']);
+    expect((await driver.commands()).map((c) => c.name)).toEqual(['compact', 'review']);
     expect(await driver.status()).toMatchObject({ signedIn: true, login: 'me@example.com' });
   });
 

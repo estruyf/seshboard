@@ -77,11 +77,11 @@ const withNote = (title: string, use: BoxChoiceUse | undefined) => (use ? `${tit
 
 /** Three bars that fill with the effort level; above High they turn to the accent. */
 function EffortBars({ effort }: { effort: Effort | '' }) {
-  const { filled, strong } = effortBars(effort);
+  const { filled, strong, faint } = effortBars(effort);
   return (
     <span aria-hidden className={`flex h-3 shrink-0 items-end gap-[1.5px] ${strong ? 'text-accent-ink' : ''}`}>
       {[5, 8, 11].map((height, i) => (
-        <span key={height} className={`w-[2.5px] rounded-[1px] ${i < filled ? 'bg-current' : 'bg-current/25'}`} style={{ height }} />
+        <span key={height} className={`w-[2.5px] rounded-[1px] ${i < filled ? 'bg-current' : faint && i === 0 ? 'bg-current/60' : 'bg-current/25'}`} style={{ height }} />
       ))}
     </span>
   );

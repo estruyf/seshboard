@@ -63,6 +63,7 @@ import { CREATE_CANVAS } from '../savedPrompts/builtInPrompts.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
 import { startLinkedSession } from '../newSession/linkedSession.ts';
 import { toast, useToasts } from '../../state/toastStore.ts';
+import { runInBackground } from '../../state/runInBackground.ts';
 import { lastLimit } from '../focus/focusLimit.ts';
 import { addDoNotDisturb, setDoNotDisturb } from '../notifications/doNotDisturb.ts';
 import { syncStep } from '../git/gitPlan.ts';
@@ -360,6 +361,7 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
       else closeSession();
     },
     deleteSession: () => session && usePaletteBus.getState().showDialog({ kind: 'delete-session', sessionId, title: session.title }),
+    background: () => runInBackground(client, sessionId),
     stop: () => call('stop Claude', (c) => c.call('session.interrupt', { sessionId })),
     goToWaiting: () => {
       // After the palette has closed and handed focus back, or that would take it again.

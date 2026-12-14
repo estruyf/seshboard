@@ -7,13 +7,16 @@ import { unifiedDiff } from './textEdit.ts';
 
 /**
  * The personal memory folder in every tool (docs/device-sync.md, Shared memory for every tool). Claude Code loads it
- * through the import line in each profile's CLAUDE.md (`memoryService.ts`); Codex and Copilot CLI get what this module
- * writes from the folder's MEMORY.md: the index with full paths and where to save a new memory.
+ * through the import line in each profile's CLAUDE.md (`memoryService.ts`); Codex, Copilot CLI, Antigravity CLI and Mistral Vibe get
+ * what this module writes from the folder's MEMORY.md: the index with full paths and where to save a new memory.
  *
  * - Sessions Seshboard starts get it from their driver: Codex's developer instructions (plus the folder as a writable
- *   root of the thread's sandbox), Copilot's appended system message (plus the folder allowed by Seshboard's own answer).
- * - Sessions started in a terminal read a file: a marked block in each Codex profile's `AGENTS.md`, and Seshboard's own
- *   `instructions/seshboard-memory.instructions.md` in each Copilot profile's folder.
+ *   root of the thread's sandbox), Copilot's appended system message (plus the folder allowed by Seshboard's own answer),
+ *   Antigravity's appended system prompt. Vibe reads the block below for every session, Seshboard's too, so its
+ *   driver takes only the folder (`accessRoots`: readable and writable without a prompt, never opened as a project).
+ * - Sessions started in a terminal read a file: a marked block in each Codex profile's `AGENTS.md` and each Antigravity
+ *   profile's `GEMINI.md` (its global rules), each Vibe profile's `AGENTS.md` (its user-level instructions), and Seshboard's own `instructions/seshboard-memory.instructions.md` in
+ *   each Copilot profile's folder.
  *
  * Each device writes its own, with its own paths; sync never carries any of it (the block is taken out of AGENTS.md on
  * the way out, and the Copilot file is never read).
@@ -23,19 +26,23 @@ export const CODEX_MARKERS: BlockMarkers = { start: '<!-- seshboard:memory start
 export const COPILOT_MEMORY_FILE = 'seshboard-memory.instructions.md';
 /** Codex's `project_doc_max_bytes` when its config doesn't set it: it stops adding instruction files past this. */
 export const CODEX_DOC_MAX_BYTES = 32 * 1024;
+/** Antigravity reads at most 24,000 bytes of each rule file (GEMINI.md, AGENTS.md) and cuts the rest. */
+export const ANTIGRAVITY_RULE_MAX_BYTES = 24_000;
 /** What Claude Code loads of MEMORY.md (`loadOrder.ts`). */
 export const CLAUDE_INDEX_LINES = 200;
 export const CLAUDE_INDEX_BYTES = 25 * 1024;
 
-export type SharedTool = 'codex' | 'copilot';
-const KEY: Record<SharedTool, string> = { codex: 'memory.shared.codex', copilot: 'memory.shared.copilot' };
+export type SharedTool = 'codex' | 'copilot' | 'antigravity' | 'vibe';
+const KEY: Record<SharedTool, string> = { codex: 'memory.shared.codex', copilot: 'memory.shared.copilot', antigravity: 'memory.shared.antigravity', vibe: 'memory.shared.vibe' };
+/** The tools that read a marked block in a rules file of their own (the others get a file of Seshboard's). */
+const BLOCK_FILE: Partial<Record<SharedTool, string>> = { codex: 'AGENTS.md', antigravity: 'GEMINI.md', vibe: 'AGENTS.md' };
 
-/** Links in the index as full paths: the personal index writes `~/…`, which Codex and Copilot don't expand. */
+/** Links in the index as full paths: the personal index writes `~/…`, which Codex, Copilot and Antigravity don't expand. */
 export function fullPathIndex(index: string, home: string): string {
   return index.replace(/\]\((~[^)\s]*)\)/g, (_m, path: string) => `](${expandHome(path, home)})`);
 }
 
-/** What Codex and Copilot read about the personal folder: where it is, how to add to it, and its index. */
+/** What Codex, Copilot and Antigravity read about the personal folder: where it is, how to add to it, and its index. */
 export function memoryInstructions(dir: string, index: string, home: string): string {
   const indexPath = joinPath(dir, 'MEMORY.md');
   const lines = fullPathIndex(index, home).trim();
@@ -83,7 +90,7 @@ export interface SharedMemoryOptions {
   /** The personal folder now. */
   personalDir(): string;
   home: string;
-  /** Codex's and Copilot's profiles: their config folders (`CODEX_HOME`, `COPILOT_HOME`). */
+  /** Codex's, Copilot's and Antigravity's profiles: their config folders (`CODEX_HOME`, `COPILOT_HOME`, `--gemini-dir`, `VIBE_HOME`). */
   homes(tool: SharedTool): Array<{ profileId: string; name: string; home: string }>;
   /** Takes Seshboard's Copilot file away (to the Trash, through main), when Copilot stops using the personal memory. */
   trashCopilotFile(path: string, copilotHome: string): Promise<void>;
@@ -96,6 +103,8 @@ export interface SharedFile {
   path: string;
   installed: boolean;
   upToDate: boolean;
+  /** Another tool that reads this file too (Gemini CLI reads `~/.gemini/GEMINI.md`), else null. */
+  alsoReadBy: string | null;
 }
 
 export class SharedMemory {
@@ -126,20 +135,22 @@ export class SharedMemory {
   }
 
   private target(tool: SharedTool, home: string): string {
-    return tool === 'codex' ? join(home, 'AGENTS.md') : join(home, 'instructions', COPILOT_MEMORY_FILE);
+    const block = BLOCK_FILE[tool];
+    return block ? join(home, block) : join(home, 'instructions', COPILOT_MEMORY_FILE);
   }
 
   /** The file's text with the memory in it as it is now. */
   private next(tool: SharedTool, before: string | null): string {
-    return tool === 'codex' ? withBlock(before ?? '', this.text(), CODEX_MARKERS) : copilotMemoryFile(this.text());
+    return BLOCK_FILE[tool] ? withBlock(before ?? '', this.text(), CODEX_MARKERS) : copilotMemoryFile(this.text());
   }
 
   files(tool: SharedTool): SharedFile[] {
     return this.o.homes(tool).map(({ profileId, name, home }) => {
       const path = this.target(tool, home);
       const before = readText(path);
-      const installed = tool === 'codex' ? before !== null && blockBody(before, CODEX_MARKERS) !== null : before !== null;
-      return { profileId, name, path, installed, upToDate: installed && before === this.next(tool, before) };
+      const installed = BLOCK_FILE[tool] ? before !== null && blockBody(before, CODEX_MARKERS) !== null : before !== null;
+      const alsoReadBy = tool === 'antigravity' && path === join(this.o.home, '.gemini', 'GEMINI.md') ? 'Gemini CLI' : null;
+      return { profileId, name, path, installed, upToDate: installed && before === this.next(tool, before), alsoReadBy };
     });
   }
 
@@ -164,7 +175,7 @@ export class SharedMemory {
       const path = this.target(tool, home);
       const before = readText(path);
       if (before === null) continue;
-      if (tool === 'codex') {
+      if (BLOCK_FILE[tool]) {
         if (blockBody(before, CODEX_MARKERS) !== null && writable(path)) writeFileSync(path, withoutBlock(before, CODEX_MARKERS));
       } else await this.o.trashCopilotFile(path, home);
     }
@@ -172,7 +183,7 @@ export class SharedMemory {
 
   /** Writes what changed for every tool that uses the personal memory (after the index changed). Never throws. */
   refresh(): void {
-    for (const tool of ['codex', 'copilot'] as const) {
+    for (const tool of ['codex', 'copilot', 'antigravity', 'vibe'] as const) {
       if (!this.enabled(tool)) continue;
       for (const { home } of this.o.homes(tool)) {
         const path = this.target(tool, home);
@@ -192,7 +203,8 @@ export class SharedMemory {
   /**
    * The smallest limit on the index among the tools that use it: Claude Code reads 200 lines or 25 KB of MEMORY.md;
    * Codex stops adding instruction files at `project_doc_max_bytes`, which the rest of its AGENTS.md and the
-   * instructions around the index take part of.
+   * instructions around the index take part of; Antigravity cuts a rule file at 24,000 bytes, the rest of its GEMINI.md and
+   * the instructions around the index counting too.
    */
   limit(claudeOn: boolean): { lines: number | null; bytes: number; by: string } | null {
     const limits: Array<{ lines: number | null; bytes: number; by: string }> = [];
@@ -204,6 +216,16 @@ export class SharedMemory {
       for (const { home } of this.o.homes('codex')) {
         const others = Buffer.byteLength(withoutBlock(readText(join(home, 'AGENTS.md')) ?? '', CODEX_MARKERS));
         limits.push({ lines: null, bytes: Math.max(0, codexDocMaxBytes(readText(join(home, 'config.toml'))) - others - around - 100), by: 'Codex' });
+      }
+    }
+    if (this.enabled('antigravity')) {
+      const dir = this.o.personalDir();
+      const index = readText(join(dir, 'MEMORY.md')) ?? '';
+      const around = Buffer.byteLength(this.text()) - Buffer.byteLength(fullPathIndex(index, this.o.home).trim());
+      for (const { home } of this.o.homes('antigravity')) {
+        // The block goes at the end of GEMINI.md, so past the cap it is what Antigravity cuts first.
+        const others = Buffer.byteLength(withoutBlock(readText(join(home, 'GEMINI.md')) ?? '', CODEX_MARKERS));
+        limits.push({ lines: null, bytes: Math.max(0, ANTIGRAVITY_RULE_MAX_BYTES - others - around - 100), by: 'Antigravity' });
       }
     }
     return limits.sort((a, b) => a.bytes - b.bytes)[0] ?? null;

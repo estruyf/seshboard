@@ -1,4 +1,4 @@
-import { LOOK_TOOLS, RpcError, type ApprovalAnswer, type ApprovalAsk, type BrowserAnswer, type BrowserAsk, type Capabilities, type SessionStartAsk, type Effort, type ImageAttachment, type PermissionDecision, type PermissionMode, type PermissionRequest, type QueuedMessage, type RewindResult, type SendMode, type SessionHostInfo, type SlashCommand } from '@seshboard/protocol';
+import { LOOK_TOOLS, RpcError, type ContextUsage, type ApprovalAnswer, type ApprovalAsk, type BrowserAnswer, type BrowserAsk, type Capabilities, type SessionStartAsk, type Effort, type ImageAttachment, type PermissionDecision, type PermissionMode, type PermissionRequest, type QueuedMessage, type RewindResult, type SendMode, type SessionHostInfo, type SlashCommand } from '@seshboard/protocol';
 import { HostManager } from '../host/hostManager.ts';
 import type { AskResult, AskText } from '../host/sideQuestions.ts';
 import type { ProviderHosts } from './providerHosts.ts';
@@ -35,9 +35,23 @@ export class RoutedHostManager extends HostManager {
     return other.send(params);
   }
 
-  override async interrupt(sessionId: string, upNext: 'hold' | 'continue' = 'hold'): Promise<void> {
+  override async interrupt(sessionId: string, upNext: 'hold' | 'continue' = 'hold', background: 'spare' | 'stop' = 'spare'): Promise<void> {
     const other = this.providerRunning(sessionId);
-    return other ? other.interrupt(sessionId, upNext) : super.interrupt(sessionId, upNext);
+    if (!other) return super.interrupt(sessionId, upNext, background);
+    if (background === 'stop') await other.stopBackground(sessionId);
+    return other.interrupt(sessionId, upNext);
+  }
+
+  override inTurn(sessionId: string): boolean {
+    const other = this.providerRunning(sessionId);
+    if (!other) return super.inTurn(sessionId);
+    const state = other.list().hosts.find((h) => h.sessionId === sessionId)?.state;
+    return state === 'starting' || state === 'running' || state === 'needs-you';
+  }
+
+  override stopBackground(sessionId: string): Promise<void> {
+    const other = this.providerRunning(sessionId);
+    return other ? other.stopBackground(sessionId) : super.stopBackground(sessionId);
   }
 
   override respond(requestId: string, decision: PermissionDecision): void {
@@ -95,6 +109,11 @@ export class RoutedHostManager extends HostManager {
     return other ? other.lookAround(sessionId, prompt, server, allowed ?? LOOK_TOOLS) : super.lookAround(sessionId, prompt, server, timeoutMs, allowed);
   }
 
+  /** Only Claude Code has a background to send a command to. */
+  override background(sessionId: string): Promise<boolean> {
+    return this.providerRunning(sessionId) ? Promise.resolve(false) : super.background(sessionId);
+  }
+
   override stopTask(sessionId: string, taskId: string): Promise<void> {
     const other = this.providerRunning(sessionId);
     return other ? other.stopTask(sessionId, taskId) : super.stopTask(sessionId, taskId);
@@ -105,6 +124,24 @@ export class RoutedHostManager extends HostManager {
     const other = this.providerRunning(sessionId);
     if (other) return other.close(sessionId);
     return super.restart(sessionId);
+  }
+
+  /** Another provider's session starts again in its new folder, as Claude Code's process does. */
+  override async move(sessionId: string, cwd: string): Promise<'now' | 'after-turn' | 'not-running'> {
+    // Not `providerRunning`: between the close and the resume of a move the session is in no host list, but it is still theirs.
+    const other = this.providerFor(sessionId);
+    return other ? other.move(sessionId, cwd) : super.move(sessionId, cwd);
+  }
+
+  override async context(sessionId: string): Promise<ContextUsage> {
+    const other = this.providerRunning(sessionId);
+    return other ? other.context(sessionId) : super.context(sessionId);
+  }
+
+  /** Sends a provider's failed message again; a session that isn't running has no failed message of its own (`lastPrompt`). */
+  override async retry(sessionId: string): Promise<void> {
+    const other = this.providerFor(sessionId);
+    return other ? other.retry(sessionId) : super.retry(sessionId);
   }
 
   override async release(sessionId: string): Promise<void> {
@@ -140,7 +177,7 @@ export class RoutedHostManager extends HostManager {
 
   override async capabilities(sessionId: string | undefined, cwd: string, refresh: boolean, profileId: string, reload = false): Promise<Capabilities> {
     const other = sessionId ? this.providerFor(sessionId) : null;
-    return other ? other.capabilities(sessionId!, cwd) : super.capabilities(sessionId, cwd, refresh, profileId, reload);
+    return other ? other.capabilities(sessionId!, cwd, reload) : super.capabilities(sessionId, cwd, refresh, profileId, reload);
   }
 
   override async mcp(sessionId: string, server: string, action: 'enable' | 'disable' | 'reconnect'): Promise<void> {

@@ -12,6 +12,8 @@ import { useEngineConnection } from '../../engine/useEngine.ts';
 import { countRender, RENDER_COUNTS } from '../../lib/renderCounts.ts';
 import { clearFindHighlights, rangesIn, setFindHighlights } from '../../lib/findHighlights.ts';
 import { fastCommand, fastModeFace } from '../../lib/fastMode.ts';
+import { canBackground } from '../../lib/backgroundable.ts';
+import { runInBackground } from '../../state/runInBackground.ts';
 import { basename, shortAge, tildify } from '../../lib/format.ts';
 import { findModelOption } from '../../lib/models.ts';
 import { nextMode } from '../../lib/modes.ts';
@@ -2362,6 +2364,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     [whileWorking],
   );
   const interrupt = useStableCallback(() => void client?.call('session.interrupt', { sessionId }));
+  const background = useStableCallback(() => runInBackground(client, sessionId));
   const askInBox = useStableCallback(askHere);
   const openAskInBox = useStableCallback(() => void openAsk(client, sessionId));
   const boxAsk = useMemo(() => (canAsk ? { onAsk: askInBox, onOpen: openAskInBox, open: ask.open, ready: ask.ready } : undefined), [canAsk, askInBox, openAskInBox, ask.open, ask.ready]);
@@ -2456,12 +2459,12 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const boxMeter = useMemo(
     () =>
       foldFooter ? (
-        <ContextMeter sessionId={sessionId} live={contextLive} messages={messages} onCompact={compact} compact usage={usageLines} />
+        <ContextMeter sessionId={sessionId} live={contextLive} messages={messages} onCompact={compact} compact usage={usageLines} spent={activeHost?.providerUsage} />
       ) : (
         // Another provider's context shows once it reports it; Compact sends its /compact, as for Claude Code.
-        (!otherProvider || contextLive) && <ContextMeter sessionId={sessionId} live={contextLive} messages={messages} onCompact={compact} />
+        (!otherProvider || contextLive) && <ContextMeter sessionId={sessionId} live={contextLive} messages={messages} onCompact={compact} spent={activeHost?.providerUsage} />
       ),
-    [foldFooter, sessionId, contextLive, messages, compact, usageLines, otherProvider],
+    [foldFooter, sessionId, contextLive, messages, compact, usageLines, otherProvider, activeHost?.providerUsage],
   );
   const closeChangesHere = useStableCallback(() => closeChanges(sessionId));
   const changesShared = right.tabs || halfPanel;
@@ -3271,8 +3274,9 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                   onRecallQueued={recallQueued}
                   submitControl={canSendNow ? queueControl : undefined}
                   onInterrupt={interrupt}
+                  onBackground={canBackground(activeHost) ? background : undefined}
                   agent={agentName}
-                  reply={activeHost && !otherProvider ? activeHost.suggestion : null}
+                  reply={activeHost ? activeHost.suggestion : null}
                   ask={boxAsk}
                   onEscape={escapeBox}
                   onCycleMode={canCycleMode ? cycleMode : undefined}

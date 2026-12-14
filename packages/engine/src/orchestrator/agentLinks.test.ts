@@ -30,6 +30,20 @@ describe('AgentLinks', () => {
     expect(again.between('a', 'c')).toBeNull();
   });
 
+  it('moves a session’s links, and the links to it on this computer, when it goes on under another id', () => {
+    const links = new AgentLinks(tempDb());
+    links.add({ sessionId: 'a', peerSessionId: 'b', peerTitle: 'B', kind: 'link', createdBy: 'you' });
+    links.add({ sessionId: 'c', peerSessionId: 'a', peerTitle: 'A', kind: 'link', createdBy: 'you' });
+    links.add({ sessionId: 'a', peerSessionId: 'remote:c1:a', peerComputerId: 'c1', peerTitle: 'There', kind: 'link', createdBy: 'you' });
+    expect(links.moveSession('x', 'y')).toBe(false);
+    expect(links.moveSession('a', 'a2')).toBe(true);
+    expect(links.between('a2', 'b')).not.toBeNull();
+    expect(links.between('c', 'a2')).not.toBeNull();
+    expect(links.between('a', 'b')).toBeNull();
+    // A peer on another computer that happens to share the id is not this session.
+    expect(links.all().find((l) => l.peerComputerId === 'c1')).toMatchObject({ sessionId: 'a2', peerRawId: 'a' });
+  });
+
   it('keeps a session on another computer by its key, and finds who started it', () => {
     const links = new AgentLinks(tempDb());
     links.add({ sessionId: 'a', peerSessionId: 'remote:c1:r1', peerComputerId: 'c1', peerTitle: 'There', kind: 'started', createdBy: 'agent', reportBack: true });

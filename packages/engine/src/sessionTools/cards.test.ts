@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { settingsLines, simpleCard } from './cards.ts';
+import type { PipelineStep } from '@seshboard/protocol';
+import { runCard, settingsLines, simpleCard } from './cards.ts';
 
 describe('settingsLines', () => {
   it('has no lines for no settings', () => {
@@ -45,5 +46,16 @@ describe('simpleCard', () => {
       { text: 'Its own settings', detail: '1 setting', depth: 0 },
       { text: 'tag', detail: 'ai', depth: 1 },
     ]);
+  });
+});
+
+describe('runCard', () => {
+  const step = (name: string, provider?: 'copilot'): PipelineStep => ({ kind: 'claude', name, start: 'fresh', model: null, effort: null, permissionMode: null, readOnly: false, prompt: 'Do it', actionsFirst: [], verdict: null, confirmBefore: false, approvePlan: false, ...(provider ? { provider } : {}) }) as PipelineStep;
+
+  it('names the tool that runs the steps: Claude Code unless a step names another', () => {
+    const tools = (steps: PipelineStep[]) => runCard({ name: 'P', steps, autoPush: false }, 'task', null).card.lines.find((l) => l.text === 'Steps run with')?.detail;
+    expect(tools([step('Plan'), step('Execute')])).toBe('Claude Code');
+    expect(tools([step('Plan'), step('Execute', 'copilot')])).toBe('Claude Code and GitHub Copilot');
+    expect(tools([step('Plan', 'copilot')])).toBe('GitHub Copilot');
   });
 });

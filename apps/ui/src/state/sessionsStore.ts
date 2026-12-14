@@ -85,6 +85,8 @@ interface SessionsState {
   closeSession(): void;
   /** Closes the panes showing any of these sessions (after archiving them); the others take the space, and with none left, Home shows. */
   closeSessions(ids: readonly string[]): void;
+  /** A session went on under another id (/clear): its pane shows the new one. */
+  followSession(from: string, to: string): void;
   /** Shows Home: what needs you, what is working, and your projects. */
   goHome(): void;
   /** Makes the pane showing a session the active one. */
@@ -180,6 +182,7 @@ export const useSessions = create<SessionsState>()((set) => ({
   closeOtherPanes: () => set((s) => apply(s, panes.closeOthers(now(s)))),
   closeSession: () => set((s) => ({ ...apply(s, panes.NO_PANES), view: 'session' })),
   closeSessions: (ids) => set((s) => apply(s, panes.closeSessions(now(s), ids))),
+  followSession: (from, to) => set((s) => apply(s, panes.followSession(now(s), from, to))),
   goHome: () => set((s) => ({ ...apply(s, panes.NO_PANES), view: 'session' })),
   focusPane: (id) => set((s) => apply(s, panes.focusPane(now(s), id))),
   focusWay: (way) => set((s) => apply(s, panes.focusWay(now(s), way))),

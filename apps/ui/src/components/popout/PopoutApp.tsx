@@ -11,6 +11,7 @@ import { useOverlay } from '../../state/overlayStore.ts';
 import { usePreferencesSync } from '../../state/preferencesStore.ts';
 import { useProfilesSync } from '../../state/profilesStore.ts';
 import { useProjectsSync } from '../../state/projectsStore.ts';
+import { useFollowedSessionId } from '../../state/sessionMoved.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { useTerminalsSync } from '../../state/terminalsStore.ts';
 import { useThemesSync } from '../../state/themeStore.ts';
@@ -73,7 +74,9 @@ const MAIN_WINDOW_KEYS: readonly ShortcutId[] = [
  * Settings, Usage, project pages and New session open in the main window (`showInMain`), as do Go to, Search and the
  * palette's commands that start or find another session. The palette and the shortcuts sheet open here, for this session.
  */
-export function PopoutApp({ sessionId }: { sessionId: string }) {
+export function PopoutApp({ sessionId: opened }: { sessionId: string }) {
+  // /clear starts a new transcript under a new id: the window goes on with it.
+  const sessionId = useFollowedSessionId(opened);
   useSessionsSync();
   useHostsSync();
   useRemoteSync();

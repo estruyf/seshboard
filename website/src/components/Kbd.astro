@@ -17,15 +17,16 @@ interface Props {
 }
 
 const { shortcut, keys, first = false } = Astro.props;
-let combos: readonly string[];
-if (shortcut) {
-  const def = shortcutById(shortcut);
-  if (!def) throw new Error(`<Kbd>: no shortcut "${shortcut}" in the registry`);
-  combos = first ? def.keys.slice(0, 1) : def.keys;
-} else if (keys) combos = keys.split('|').map((k) => k.trim());
-else throw new Error('<Kbd> needs `shortcut` or `keys`');
+if (shortcut && !shortcutById(shortcut)) throw new Error(`<Kbd>: no shortcut "${shortcut}" in the registry`);
+if (!shortcut && !keys) throw new Error('<Kbd> needs `shortcut` or `keys`');
+// Read per OS: a shortcut can have other keys on a Mac than on Windows (`keys` is a getter).
+const combosFor = (): readonly string[] => (shortcut ? (first ? shortcutById(shortcut).keys.slice(0, 1) : shortcutById(shortcut).keys) : keys!.split('|').map((k) => k.trim()));
 
-const render = (os: Os) => asOs(os, () => ({ spoken: combos.map(spokenKeys).join(' or '), combos: combos.map((combo) => keyPieces(combo)) }));
+const render = (os: Os) =>
+  asOs(os, () => {
+    const combos = combosFor();
+    return { spoken: combos.map(spokenKeys).join(' or '), combos: combos.map((combo) => keyPieces(combo)) };
+  });
 const variants = OSES.map((os) => ({ os, ...render(os) }));
 // Keys such as Esc, / or F2 read the same everywhere: one copy is enough.
 const same = JSON.stringify(variants[0]!.combos) === JSON.stringify(variants[1]!.combos);

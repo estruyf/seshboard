@@ -1,5 +1,5 @@
 import type { NotificationPrefs, SoundEvent, SoundPrefs } from "./bridge.ts";
-import type { HostState, PermissionRequest } from "./host.ts";
+import type { ElicitationCard, HostState, PermissionRequest } from "./host.ts";
 import type { LiveSession, SessionSummary } from "./sessions.ts";
 import { isSnoozed } from "./retention.ts";
 
@@ -168,8 +168,21 @@ export const ATTENTION_LABEL: Record<AttentionState, string> = { question: "Ques
 /** The mode's name. */
 export const ATTENTION_MODE_LABEL: Record<AttentionMode, string> = { all: "All", push: "Push", quiet: "Quiet", pull: "Pull", custom: "Custom" };
 
-/** A waiting request's state: a question (AskUserQuestion), else an OK (a permission, or a plan to approve). */
-export const requestAttention = (toolName: string | null | undefined): "question" | "permission" => (toolName === "AskUserQuestion" ? "question" : "permission");
+/** The tool name of an MCP server's question (an elicitation, `ElicitationCard`) on the permission card it rides on. */
+export const ELICITATION_TOOL = "McpElicitation";
+
+/**
+ * What an MCP server's card asks, in a few words for a notification, the phone, the list and the catch-up. Never the
+ * server's own text: it is untrusted, and could pass for Seshboard's.
+ */
+export function elicitationWords(card: Pick<ElicitationCard, "mode" | "source"> & { fields?: readonly unknown[] } | null | undefined): string {
+  // A command's prompt is never in the words either: a confirm has no field, an answer has one.
+  if (card?.source === "command") return card.fields?.length ? "A command asks for an answer" : "A command asks you to confirm";
+  return card?.mode === "url" ? "An MCP server asks you to open a page" : "An MCP server has a question";
+}
+
+/** A waiting request's state: a question (AskUserQuestion, an MCP server's), else an OK (a permission, or a plan to approve). */
+export const requestAttention = (toolName: string | null | undefined): "question" | "permission" => (toolName === "AskUserQuestion" || toolName === ELICITATION_TOOL ? "question" : "permission");
 
 /**
  * The state of a session with open requests: the oldest decides. No request (a Terminal session waiting, say): an OK.

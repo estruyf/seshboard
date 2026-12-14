@@ -127,6 +127,8 @@ const VAPID_KEY = 'remote.vapid';
 /** Each paired device's push subscription and the moments it wants, by device id. */
 const PUSH_KEY = 'remote.push';
 const CATCH_UP_WAIT_MS = 8_000;
+/** How long a phone waits for a cleared session's new transcript to be listed before it stays on the old one. */
+const MOVE_WAIT_MS = 60_000;
 
 type PushEntry = {
   deviceId: string;
@@ -371,6 +373,8 @@ export interface RemoteHubOptions {
   brief?(sessionId: string, label: string): Promise<string>;
   /** Puts an agent's message in a session's Up next (`session.message`), as a message of its own, not a person's. */
   agentMessage?(sessionId: string, text: string): Promise<void>;
+  /** The session an id went on as after /clear (itself when it didn't): an agent elsewhere still messages the id its link knows. */
+  followedSession?(sessionId: string): string;
   /** A session's last reply (`session.reply`). */
   lastReply?(sessionId: string): Promise<string | null>;
   /**
@@ -490,6 +494,8 @@ export class RemoteHub {
   private readonly askedBy = new Map<string, Set<HandlerContext<RemoteContract>>>();
   /** Messages sent from a phone, by session, for the label (kept while the engine runs). */
   private readonly sentFrom = new Map<string, Map<string, string>>();
+  /** Sessions that went on under another id (/clear), by the old id, until the new one is listed for the phones. */
+  private readonly moved = new Map<string, { to: string; at: number }>();
   /**
    * Sessions and runs a phone archived, by which phone and when: that phone may take it back (Undo) for a while,
    * although an archived session has left its list and nothing else may touch it. Another phone may not.
@@ -700,6 +706,7 @@ export class RemoteHub {
       // A session that left the list (archived, out of scope) is no longer a phone's to follow: its watch ends, so
       // nothing more of it is sent.
       const listed = new Set(snapshot.sessions.map((s) => s.id));
+      this.announceMoves(listed);
       for (const [phone, watch] of this.watches) {
         if (listed.has(watch.sessionId)) continue;
         watch.stop();
@@ -720,6 +727,37 @@ export class RemoteHub {
 
   upNextChanged(sessionId: string, queue: QueuedMessage[]): void {
     for (const [phone, watch] of this.watches) if (watch.sessionId === sessionId) phone.emit('upNext.changed', { sessionId, queue });
+  }
+
+  /**
+   * A session went on under another id (/clear): phones watching it are told, so they show the new one (and watch it) and
+   * never send to the old transcript. What the hub keeps for it moves.
+   */
+  sessionIdChanged(from: string, to: string): void {
+    const labels = this.sentFrom.get(from);
+    if (labels) {
+      this.sentFrom.delete(from);
+      this.sentFrom.set(to, labels);
+    }
+    // A second /clear before the phones heard of the first: they go to the last one.
+    for (const entry of this.moved.values()) if (entry.to === from) entry.to = to;
+    this.moved.set(from, { to, at: Date.now() });
+    this.announceMoves(new Set(this.list().sessions.map((s) => s.id)));
+    // The new transcript is listed a moment later: the phones hear then.
+    this.sessionsChanged();
+  }
+
+  /**
+   * Tells the phones watching a session that went on under another id, once the new one is in their list: before that
+   * they would ask for a session they can't see yet (NOT_FOUND). One that doesn't show up in a minute is dropped.
+   */
+  private announceMoves(listed: ReadonlySet<string>): void {
+    for (const [from, { to, at }] of this.moved) {
+      if (listed.has(to)) {
+        for (const [phone, watch] of this.watches) if (watch.sessionId === from) phone.emit('session.idChanged', { from, to });
+        this.moved.delete(from);
+      } else if (Date.now() - at > MOVE_WAIT_MS) this.moved.delete(from);
+    }
   }
 
   /** An answer to Ask about this session: to phones watching the session, and to the one that asked. */
@@ -1727,7 +1765,8 @@ export class RemoteHub {
         this.log('info', `Remote: "${agent.title}" on ${device.name} looked for sessions in ${project.name}`);
         return { sessions: found.map((s) => ({ ...s, did: this.options.catchUp(s.id)?.did[0]?.replace(/\s+/g, ' ').slice(0, 200) ?? null })) };
       },
-      'session.message': async ({ sessionId, text, agent, waits, approval }) => {
+      'session.message': async ({ sessionId: asked, text, agent, waits, approval }) => {
+        const sessionId = this.options.followedSession?.(asked) ?? asked;
         const listed = this.agentTarget(device, agent, sessionId);
         // A relayed approval: refused unless this computer's own records and settings allow it, never sent as an agent's.
         if (approval) this.checkRelay(device, agent, sessionId, listed);

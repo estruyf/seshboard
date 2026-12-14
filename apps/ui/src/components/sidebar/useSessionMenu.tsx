@@ -153,24 +153,30 @@ export function useSessionMenu(order: readonly string[], onDeleted?: () => void)
     then?.();
   };
 
-  /** Stop, as the session's own Stop does: Claude's turn, or a pipeline's run that goes on. */
-  const stop = async (data: SessionRowData) => {
-    if (data.remote) return stopRemote(client, data.remote);
+  /**
+   * Stop, as the session's own Stop does: Claude's turn, or a pipeline's run that goes on. Its background tasks keep
+   * running, unless `tasks` (Stop and archive: nothing may go on in a session that is put away).
+   */
+  const stop = async (data: SessionRowData, tasks = false) => {
+    if (data.remote) return stopRemote(client, data.remote, tasks);
     for (const state of treeRunsOf(usePipelines.getState().runs.values(), data.id).filter(runGoesOn)) await stopRun(state.run.id);
-    if (!isRunRowId(data.id) && isActiveHost(useHosts.getState().hosts.get(data.id))) await client?.call('session.interrupt', { sessionId: data.id });
+    if (!isRunRowId(data.id) && isActiveHost(useHosts.getState().hosts.get(data.id))) await client?.call('session.interrupt', { sessionId: data.id, ...(tasks ? { stopTasks: true } : {}) });
   };
 
   /**
    * Archive, from the menu or a quick action. A run row or a pipeline's parent goes as one tree (which asks itself when
-   * its run goes on); a session that works or waits for you asks first (Stop and archive), so nothing keeps running
-   * out of sight.
+   * its run goes on); a session that works, waits for you or still runs background tasks asks first (Stop and
+   * archive), so nothing keeps running out of sight.
    */
   const archive = (data: SessionRowData, then?: () => void) => {
     const status = rowStatus(data);
     if (!data.remote && archiveTree(data.id, true, data.title, then)) return;
-    if (status === 'running' || status === 'needs-you') return setStopping({ data, then });
+    if (status === 'running' || status === 'needs-you' || backgroundTasksOf(data)) return setStopping({ data, then });
     archiveNow(data, then);
   };
+
+  /** How many background tasks (agents, commands) a session of this computer still runs after its turn. */
+  const backgroundTasksOf = (data: SessionRowData) => (data.remote ? 0 : useHosts.getState().hosts.get(data.id)?.backgroundTasks.length ?? 0);
 
   /** Archives without asking: a finished session, or one Stop and archive has stopped. */
   const archiveNow = (data: SessionRowData, then?: () => void) => {
@@ -371,7 +377,7 @@ export function useSessionMenu(order: readonly string[], onDeleted?: () => void)
           onClose={() => setDeleting(null)}
         />
       )}
-      {stopping && <StopAndArchive data={stopping.data} hosted={isActiveHost(hosts.get(stopping.data.id))} stop={() => stop(stopping.data)} archive={() => archiveNow(stopping.data, stopping.then)} onClose={() => setStopping(null)} />}
+      {stopping && <StopAndArchive data={stopping.data} hosted={isActiveHost(hosts.get(stopping.data.id))} stop={() => stop(stopping.data, true)} archive={() => archiveNow(stopping.data, stopping.then)} onClose={() => setStopping(null)} />}
       {renaming && <RenameSessionDialog sessionId={renaming.id} title={renaming.title} onClose={() => setRenaming(null)} />}
       {projectIcons.overlays}
     </>
@@ -429,16 +435,19 @@ function untilStopped(sessionId: string, timeoutMs = 5_000): Promise<void> {
  */
 function StopAndArchive({ data, hosted, stop, archive, onClose }: { data: SessionRowData; hosted: boolean; stop(): Promise<void>; archive(): void; onClose(): void }) {
   const title = data.title.length > 60 ? `${data.title.slice(0, 59)}…` : data.title;
-  const state = rowStatus(data) === 'needs-you' ? 'waiting for you' : 'still working';
+  const status = rowStatus(data);
+  // Idle with background tasks: there is no turn to stop, and archiving ends the tasks itself (the engine does).
+  const working = status === 'running' || status === 'needs-you';
+  const state = status === 'needs-you' ? 'waiting for you' : working ? 'still working' : 'still running tasks in the background';
   const stoppable = hosted || !!data.remote;
   return (
     <ConfirmDialog
       title={stoppable ? 'Stop it and mark it done?' : 'Mark it done while it works?'}
-      body={stoppable ? `“${title}” is ${state}. It is stopped first, then moved to Done.` : `“${title}” is ${state} in another app. It keeps running there after you mark it done.`}
+      body={stoppable ? `“${title}” is ${state}. ${working ? 'It is stopped first, then moved to Done.' : 'They are stopped, then it is moved to Done.'}` : `“${title}” is ${state} in another app. It keeps running there after you mark it done.`}
       confirmLabel={stoppable ? 'Stop and mark done' : 'Mark done'}
       data={{ 'data-stop-archive-confirm': stoppable ? 'stop' : 'archive' }}
       onConfirm={async () => {
-        if (stoppable) {
+        if (stoppable && (working || data.remote)) {
           await stop();
           if (!data.remote) await untilStopped(data.id);
         }

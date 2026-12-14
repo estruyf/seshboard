@@ -1,4 +1,4 @@
-import type { AutoTier, CopilotClient, CopilotSession, CreateSessionOptions } from '@microsoft/copilot-sdk';
+import type { AutoTier, CopilotClient, CopilotSession, CreateSessionOptions, FusionTier } from '@microsoft/copilot-sdk';
 import type { CopilotEvent } from './copilotEvents.ts';
 import type { CopilotSdkClient, CopilotSdkSession, CopilotSessionOptions, CreateCopilotClient } from './copilotDriver.ts';
 
@@ -14,7 +14,7 @@ export function sdkSessionOptions(o: CopilotSessionOptions): CreateSessionOption
     workingDirectory: o.workingDirectory,
     clientName: o.clientName,
     model: o.model,
-    github: o.autoTier ? { capi: { autoTier: o.autoTier as AutoTier } } : undefined,
+    github: o.fusionTier ? { capi: { fusionTier: o.fusionTier as FusionTier } } : o.autoTier ? { capi: { autoTier: o.autoTier as AutoTier } } : undefined,
     inference: o.reasoningEffort ? { reasoningEffort: o.reasoningEffort } : undefined,
     events: { streaming: o.streaming },
     filesystem: o.enableFileChangeTracking ? { trackFileChanges: true } : undefined,
@@ -24,7 +24,7 @@ export function sdkSessionOptions(o: CopilotSessionOptions): CreateSessionOption
     instructions: o.skipCustomInstructions ? { skipCustomInstructions: true } : undefined,
     // The driver reads requests by their fields, whatever their kind.
     permissions: { onRequest: (request, invocation) => o.onPermissionRequest(request as unknown as Record<string, unknown>, invocation), mode: o.permissionMode },
-    interaction: { onUserInputRequest: o.onUserInputRequest, onExitPlanModeRequest: o.onExitPlanModeRequest },
+    interaction: { onUserInputRequest: o.onUserInputRequest, onExitPlanModeRequest: o.onExitPlanModeRequest, onElicitationRequest: o.onElicitationRequest, onShellAuthenticationRequest: o.onShellAuthenticationRequest },
   };
 }
 
@@ -39,7 +39,7 @@ function wrapSession(s: CopilotSession): CopilotSdkSession {
     on: (handler) => s.on((event) => handler(event as unknown as CopilotEvent)),
     send: (options) => s.send(options),
     abort: () => s.abort(),
-    setModel: (model, options) => s.setModel(model, options ? { ...(options.reasoningEffort ? { reasoningEffort: options.reasoningEffort } : {}), ...(options.autoTier !== undefined ? { autoTier: options.autoTier as AutoTier | null } : {}) } : undefined),
+    setModel: (model, options) => s.setModel(model, options ? { ...(options.reasoningEffort ? { reasoningEffort: options.reasoningEffort } : {}), ...(options.autoTier !== undefined ? { autoTier: options.autoTier as AutoTier | null } : {}), ...(options.fusionTier ? { fusionTier: options.fusionTier as FusionTier } : {}) } : undefined),
     disconnect: () => s.disconnect(),
     rpc: {
       mode: { set: (params) => s.rpc.mode.set(params) },
@@ -59,7 +59,7 @@ function wrapSession(s: CopilotSession): CopilotSdkSession {
           callTool: (params) => s.rpc.mcp.apps.callTool(params as Parameters<CopilotSession['rpc']['mcp']['apps']['callTool']>[0]),
         },
       },
-      skills: { list: () => s.rpc.skills.list() },
+      skills: { list: () => s.rpc.skills.list(), reload: () => s.rpc.skills.reload() },
       agent: { list: () => s.rpc.agent.list() },
       name: { set: (params) => s.rpc.name.set(params) },
       history: {
@@ -67,6 +67,8 @@ function wrapSession(s: CopilotSession): CopilotSdkSession {
         previewRewind: (params) => s.rpc.history.previewRewind(params),
         rewind: (params) => s.rpc.history.rewind(params),
       },
+      plugins: { list: () => s.rpc.plugins.list() },
+      options: { update: (params) => s.rpc.options.update(params) },
       tasks: {
         list: () => s.rpc.tasks.list() as Promise<Awaited<ReturnType<CopilotSdkSession['rpc']['tasks']['list']>>>,
         cancel: (params) => s.rpc.tasks.cancel(params),

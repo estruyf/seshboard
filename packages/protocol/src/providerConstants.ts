@@ -100,6 +100,10 @@ export function switchNotice(losses: readonly SwitchLoss[], provider: SessionPro
 /** A control another provider doesn't have yet says why: "Not with GitHub Copilot yet". */
 export const notWithYet = (provider: SessionProvider): string => `Not with ${PROVIDER_NAMES[provider]} yet`;
 
+/** Why a companion can't Check in or be Proactive on an agent: Antigravity's own settings can let tools run unasked, so a look can't be kept read-only. The others have none yet. */
+export const noLookLine = (agent: string): string =>
+  agent === PROVIDER_NAMES.antigravity ? `Check in and Proactive are off with ${agent}, because its own settings can let tools run without asking.` : `Check in and Proactive are not available with ${agent} yet.`;
+
 /** A session's provider: summaries from before providers existed (and the phone's) have none, and are Claude's. */
 export const providerOf = (session: { provider?: SessionProvider | null | undefined }): SessionProvider => session.provider ?? 'claude';
 

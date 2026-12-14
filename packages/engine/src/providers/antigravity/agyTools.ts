@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Capabilities, McpServerInfo, SlashCommand } from '@seshboard/protocol';
+import type { AcpToolCall } from '../acp/acpTypes.ts';
+import { agyMcpCall } from './agyEvents.ts';
 
 /** Antigravity's MCP servers, as `agy mcp add` writes them: `<gemini-dir>/config/mcp_config.json`. */
 export const agyMcpConfig = (geminiDir: string) => join(geminiDir, 'config', 'mcp_config.json');
@@ -32,8 +34,17 @@ export function agyMcpServers(geminiDir: string): McpServerInfo[] {
     }));
 }
 
-/** Whether a call is to one of the MCP servers Seshboard gave the session: Antigravity names their tools `mcp_<server>_<tool>`. */
-export const isOwnServerTool = (name: string | null, servers: readonly string[]): boolean => !!name && servers.some((server) => name.startsWith(`mcp_${server}_`));
+/**
+ * Whether a call is to one of the MCP servers Seshboard gave the session. Since agy 1.5.26 their tools load lazily
+ * through `call_mcp_tool` (checked live with 1.5.30: never eagerly, as `mcp_<server>_<tool>`), which names the server
+ * and the tool. `aliases` are the names this session's servers were given (`aliased` in `agyDriver.ts`: a name nothing else has,
+ * so no plugin's or config's server can be one of them): only an exact `ServerName` of one of them counts, read from an
+ * input with no other key than Antigravity's own (`agyMcpCall`'s `exact`).
+ */
+export function isOwnServerTool(call: AcpToolCall, aliases: ReadonlySet<string>): boolean {
+  const mcp = agyMcpCall(call);
+  return !!mcp && mcp.exact && aliases.has(mcp.alias);
+}
 
 /** Turning a server on or off, or connecting it again, is Antigravity's own: `agy mcp` writes its config. */
 export const AGY_MCP_REFUSED = 'Antigravity keeps its MCP servers in its own config. Use `agy mcp enable` or `agy mcp disable`, then start the session again.';

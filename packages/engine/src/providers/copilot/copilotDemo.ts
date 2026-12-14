@@ -24,8 +24,9 @@ export function demoCopilot(): { createClient: CreateCopilotClient; binary: () =
         list: async () => ({
           auto: {
             tiers: [
-              { id: 'fusion-standard', displayName: 'Copilot Fusion Standard', description: 'Balances quality, speed and cost', type: 'fusion', status: { enabled: true } },
-              { id: 'fusion-max', displayName: 'Copilot Fusion Max', description: 'Prioritizes quality', type: 'fusion', status: { enabled: true } },
+              { id: 'balance', displayName: 'Standard', description: 'Prioritizes versatile models for efficient everyday coding.', type: 'auto', fusionTier: 'standard', status: { enabled: true, pickerVisible: true } },
+              { id: 'hydrafusion', displayName: 'High', description: 'Prioritizes capable models for challenging tasks and deeper reasoning.', type: 'fusion', fusionTier: 'high', status: { enabled: true, pickerVisible: true } },
+              { id: 'hydrafusion-max', displayName: 'Max', description: 'Prioritizes the most capable models for the most demanding tasks and complex reasoning.', type: 'fusion', fusionTier: 'max', status: { enabled: true, pickerVisible: true } },
             ],
           },
         }),
@@ -39,8 +40,8 @@ export function demoCopilot(): { createClient: CreateCopilotClient; binary: () =
   };
   return {
     createClient: async () => client,
-    binary: async () => ({ path: '/usr/local/bin/copilot', version: '1.0.4' }),
+    binary: async () => ({ path: '/usr/local/bin/copilot', version: '1.0.125' }),
     // Up to date: Settings › About shows the check without a toast over the other steps.
-    version: async () => 'GitHub Copilot CLI 1.0.4\n',
+    version: async () => 'GitHub Copilot CLI 1.0.125\n',
   };
 }

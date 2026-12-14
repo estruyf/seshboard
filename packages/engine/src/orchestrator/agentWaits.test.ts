@@ -15,6 +15,20 @@ describe('AgentWaits', () => {
     expect(await c).toEqual({ end: 'waiting', card: null });
   });
 
+  it('follows a session that went on under another id (/clear), the one waited for and the one waiting', async () => {
+    const waits = new AgentWaits();
+    const a = waits.wait('a', 'b', 60_000);
+    waits.moved('b', 'b2');
+    waits.ended('b', 'finished', null);
+    expect(waits.waitedOn('b2')).toBe(true);
+    waits.ended('b2', 'finished', null);
+    expect(await a).toEqual({ end: 'finished', card: null });
+    const c = waits.wait('c', 'd', 60_000);
+    waits.moved('c', 'c2');
+    waits.ended('c2', 'stopped', null);
+    expect(await c).toEqual({ end: 'cancelled', card: null });
+  });
+
   it('stops a wait when the waiting session’s own turn ends, and at its timeout', async () => {
     vi.useFakeTimers();
     const waits = new AgentWaits();

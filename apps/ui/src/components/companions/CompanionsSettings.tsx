@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, Plus, X } from 'lucide-react';
-import { ALL_PROJECTS_ONLY, ALWAYS_ASK, ruleChoicesFor, BUILTIN_PROFILE_ID, LOOK_HOURS, lookSkipLine, type LookSchedule, companionNameError, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, MAX_COMPANION_PERSONA, RULE_TOOL_LABELS, RULE_TOOLS, ruleLine, type CompanionReach, type CompanionVoice, type Effort, type NamedCompanion, type RuleChoice, type RuleTool } from '@seshboard/protocol/client';
+import { ALL_PROJECTS_ONLY, menuChoices, ALWAYS_ASK, ruleChoicesFor, BUILTIN_PROFILE_ID, LOOK_HOURS, lookSkipLine, type LookSchedule, companionNameError, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, MAX_COMPANION_PERSONA, RULE_TOOL_LABELS, RULE_TOOLS, ruleLine, type CompanionReach, type CompanionVoice, type Effort, type NamedCompanion, type RuleChoice, type RuleTool } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { pinCompanion, unpinCompanion, useCompanions } from '../../state/companionsStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
@@ -276,7 +276,7 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
           <Row label="Agent" help={(profileId === BUILTIN_PROFILE_ID ? null : profileId) !== companion.profileId ? 'Its next message starts a new chat on this agent, with its notes and a brief of this one.' : undefined}>
             <div className="flex flex-wrap items-center gap-2">
               {agent.profiles.length > 1 && <Select label="Agent" value={profileId} options={agent.profiles} onChange={pickAgent} className={SELECT_FIELD} dataAttrs={{ 'data-companion-settings-profile': profileId }} />}
-              <Select label="Model" value={model} options={[{ value: '', label: 'Default model' }, ...agent.models.map((m) => ({ value: m.value, label: m.displayName }))]} onChange={setModel} className={SELECT_FIELD} dataAttrs={{ 'data-companion-settings-model': true }} />
+              <Select label="Model" value={model} options={[{ value: '', label: 'Default model' }, ...menuChoices(agent.models, model).map((m) => ({ value: m.value, label: m.displayName }))]} onChange={setModel} className={SELECT_FIELD} dataAttrs={{ 'data-companion-settings-model': true }} />
               {agent.efforts.length > 0 && <Select label="Effort" value={effort} options={[{ value: '', label: 'Default effort' }, ...agent.efforts.map((e) => ({ value: e, label: e === 'xhigh' ? 'Extra high' : e[0]!.toUpperCase() + e.slice(1) }))]} onChange={setEffort} className={SELECT_FIELD} />}
             </div>
           </Row>

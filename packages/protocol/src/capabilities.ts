@@ -11,6 +11,8 @@ export const McpServerInfo = z.object({
   toolInfo: z.array(z.object({ name: z.string(), description: z.string().nullable(), readOnly: z.boolean().optional(), destructive: z.boolean().optional() })).optional(),
   error: z.string().nullable(),
   version: z.string().nullable(),
+  /** False for a server that can't be switched on or off (Seshboard's own, in Vibe): Tools shows no switch for it. Left out: it can. */
+  switchable: z.boolean().optional(),
 });
 export type McpServerInfo = z.infer<typeof McpServerInfo>;
 

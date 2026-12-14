@@ -100,6 +100,15 @@ export function closeOthers(state: PaneState): PaneState {
   return state.layout && state.active && leafIds(state.layout).length > 1 ? settled(leaf(state.active), state.active) : state;
 }
 
+/**
+ * A session went on under another id (/clear): its pane shows the new one, and stays active if it was. Nothing changes
+ * when no pane shows it, or the new id is open in another pane already.
+ */
+export function followSession(state: PaneState, from: string, to: string): PaneState {
+  if (!state.layout || !hasLeaf(state.layout, from) || hasLeaf(state.layout, to)) return state;
+  return settled(replaceLeaf(state.layout, from, to), state.active === from ? to : state.active);
+}
+
 /** Closes the panes showing any of these sessions (they were archived or deleted); with none left, Home shows. */
 export function closeSessions(state: PaneState, ids: readonly string[]): PaneState {
   const before = leafIds(state.layout);

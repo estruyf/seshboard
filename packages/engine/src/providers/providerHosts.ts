@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import {
   RpcError,
+  type ApiRetry,
   type BackgroundTask,
   type Capabilities,
   type Effort,
   type HostState,
   type ImageAttachment,
+  type LiveStep,
   type LogLevel,
   type OptionalProvider,
   type PermissionDecision,
@@ -32,10 +34,12 @@ import {
   browserPromptText,
   type BrowserAnswer,
   type BrowserAsk,
+  type ContextUsage,
 } from '@seshboard/protocol';
 import type { RawSessionMessage } from '../claude/transcript.ts';
-import type { TurnOutcome } from '../host/sessionHost.ts';
+import { SUGGESTION_MAX, type TurnOutcome } from '../host/sessionHost.ts';
 import { summarise, type StoredUpNext } from '../host/upNextStore.ts';
+import { settledForMove } from '../host/hostManager.ts';
 import { isReadOnlyTool, READ_ONLY_REASON, type AskResult, type AskText } from '../host/sideQuestions.ts';
 import type { DriverSession, DriverSessionConfig, McpStdioServer, ProviderAdapter, ProviderDriver } from './provider.ts';
 import { mcpAppToolPolicy } from './mcpApps.ts';
@@ -77,6 +81,8 @@ export interface ProviderHostsDeps {
   personalMemory?(provider: OptionalProvider): { text: string; dir: string } | null;
   /** Seshboard's own throwaway sessions (Ask's forks), which the sidebar never lists. */
   ephemeral?: { add(sessionId: string): void };
+  /** A session's reload of its skills finished after Reload skills gave up on it: the windows read their `/` lists again. */
+  commandsChanged?(): void;
   /** A session is a pipeline's read-only step: when it resumes, only tools that read run. */
   readOnly?(sessionId: string): boolean;
   /** A pipeline's plan step had its plan approved: what its agent gets instead (the next step builds it), as Claude Code's. */
@@ -124,6 +130,10 @@ interface Host {
   appendSystem: string | null;
   /** Requests the provider raised while it started, before `session` was set: handled once it is. */
   early: Array<() => void>;
+  /** The folder its provider session was started in (`info.cwd` is where it should be: they differ after a move that waits). */
+  startedIn: string | null;
+  /** What the provider last said fills the context, by category (Copilot's `session.usage_info`); empty when it only gives a total. */
+  contextCategories: Array<{ name: string; tokens: number }>;
 }
 
 /**
@@ -136,10 +146,21 @@ interface Host {
  */
 export class ProviderHosts {
   private readonly hosts = new Map<string, Host>();
+  /** How long one session may take to reload its skills (tests shorten it). */
+  reloadMs = 5000;
   /** Permission request id → session. */
   private readonly requests = new Map<string, string>();
   /** Prompts Seshboard raised itself (a browser site, a session to start), not the provider: where their answer goes. */
   private readonly ownPrompts = new Map<string, { resolve(decision: PermissionDecision): void }>();
+
+  /** Sessions that start again in their new folder once their turn is over (`move`). */
+  private readonly moveWhenIdle = new Set<string>();
+  /** A message that never reached the provider (the start or the send failed), until one does: `retry` sends it again. */
+  private readonly undelivered = new Map<string, { text: string; attachments: ImageAttachment[] }>();
+  /** Sessions being started (a resume, or a move's restart): everything that needs the session waits for the same start. */
+  private readonly starting = new Map<string, Promise<Host>>();
+  /** The folder the last move asked for while the session was starting. */
+  private readonly wantedCwd = new Map<string, string>();
 
   constructor(private readonly deps: ProviderHostsDeps) {}
 
@@ -168,7 +189,7 @@ export class ProviderHosts {
   }
 
   /** Starts a session with a provider in `cwd` and sends the first message. Returns its id. */
-  async create(params: { profileId: string; cwd: string; prompt: string; attachments: ImageAttachment[]; model: string | null; effort?: Effort | null; permissionMode?: PermissionMode; readOnly?: boolean; orchestrator?: boolean; appendSystem?: string | null; beforeFirstMessage?: (sessionId: string) => Promise<void> }): Promise<string> {
+  async create(params: { profileId: string; cwd: string; prompt: string; attachments: ImageAttachment[]; model: string | null; effort?: Effort | null; permissionMode?: PermissionMode; readOnly?: boolean; unattended?: boolean; orchestrator?: boolean; appendSystem?: string | null; beforeFirstMessage?: (sessionId: string) => Promise<void> }): Promise<string> {
     const adapter = this.adapterOf(params.profileId);
     if (!adapter?.driver) throw new RpcError('PROVIDER_UNAVAILABLE', 'This profile is not one of a provider that can start sessions');
     const permissionMode = this.modeFor(adapter, params.permissionMode);
@@ -182,14 +203,15 @@ export class ProviderHosts {
     host.appendSystem = params.appendSystem?.trim() || null;
     let session: DriverSession;
     try {
-      session = await adapter.driver.start({ cwd: params.cwd, model: params.model, effort, permissionMode, readOnly: host.readOnly, ...(await this.ownServers(host)), ...this.appended(host), ...this.memoryFor(adapter) }, this.eventsFor(host));
+      session = await adapter.driver.start({ cwd: params.cwd, model: params.model, effort, permissionMode, readOnly: host.readOnly, ...(params.unattended ? { unattended: true } : {}), ...(await this.ownServers(host)), ...this.appended(host), ...this.memoryFor(adapter) }, this.eventsFor(host));
     } catch (error) {
       throw new RpcError('PROVIDER_FAILED', (error as Error).message);
     }
     host.session = session;
     host.info = { ...host.info, sessionId: session.sessionId };
     this.hosts.set(session.sessionId, host);
-    this.deps.settings?.set(session.sessionId, { model: params.model, effort, permissionMode });
+    if (params.unattended) this.unattended.add(session.sessionId);
+    this.deps.settings?.set(session.sessionId, { model: params.model, effort, permissionMode: host.info.permissionMode });
     this.deps.onCreated(session.sessionId, params.cwd);
     this.deps.onInfo(host.info);
     // Once the session is known: a card for it never comes before it.
@@ -208,10 +230,12 @@ export class ProviderHosts {
     // The provider reads its instructions only when the session starts: when they are out of date (a companion's projects
     // changed), an idle session closes here and resumes below with the text as it is now.
     const running = this.hosts.get(params.sessionId);
-    if (running && !running.inTurn && this.deps.systemOutdated?.(params.sessionId, running.appendSystem)) await this.close(params.sessionId);
-    const [host] = await Promise.all([this.hosts.get(params.sessionId) ?? this.resume(params.sessionId), this.warm(params.text)]);
+    if (!running?.inTurn) this.undelivered.set(params.sessionId, { text: params.text, attachments: params.attachments });
+    if (running && !running.inTurn && !running.adapter.driver?.keepsSystemText && this.deps.systemOutdated?.(params.sessionId, running.appendSystem)) await this.close(params.sessionId);
+    const [host] = await Promise.all([this.hostFor(params.sessionId), this.warm(params.text)]);
     const mode = params.mode ?? 'queue';
-    if (host.inTurn && mode !== 'steer') {
+    if (host.inTurn && (mode !== 'steer' || host.session?.canSteer?.() === false)) {
+      this.undelivered.delete(params.sessionId);
       const message: StoredUpNext = { id: randomUUID(), text: params.text, attachments: params.attachments, createdAt: Date.now() };
       if (mode === 'now') {
         host.queue.unshift(message);
@@ -255,6 +279,89 @@ export class ProviderHosts {
     this.deps.settings?.set(sessionId, { effort });
   }
 
+  /**
+   * How full a running session's context is, from what its driver reported (`DriverEvents.usage`), with the categories
+   * when the provider splits it (Copilot's system prompt, conversation and tool definitions). Not before it has reported.
+   */
+  async context(sessionId: string): Promise<ContextUsage> {
+    const host = this.hosts.get(sessionId);
+    if (!host?.session) throw new RpcError('NOT_RUNNING', 'This session is not running in Seshboard');
+    const { contextTokens, contextMax, contextPercent, model } = host.info;
+    if (contextTokens == null || !contextMax) throw new RpcError('CONTEXT_FAILED', 'The provider has not reported the context yet. Send a message first.');
+    // No colour: the UI picks one from its palette when a colour isn't one it can use.
+    const categories = host.contextCategories.filter((c) => c.tokens > 0).map((c) => ({ ...c, color: '', kind: 'used' }));
+    return { totalTokens: contextTokens, maxTokens: contextMax, percentage: contextPercent ?? Math.round((contextTokens / contextMax) * 100), model: model ?? '', categories };
+  }
+
+  /**
+   * Moves a session to another folder, as `HostManager.move` does: the folder it reports changes at once, and the
+   * provider starts again there (same session, resumed) now when it is not in a turn (an idle one with nothing about
+   * to be sent from Up next, or a failed one), else once its turn is over. One that is still starting moves when the
+   * start is done. A session not running here starts in the new folder with its next message (`deps.sessionCwd`).
+   */
+  async move(sessionId: string, cwd: string): Promise<'now' | 'after-turn' | 'not-running'> {
+    const host = this.hosts.get(sessionId);
+    if (host && cwd !== host.info.cwd) this.update(host, { cwd });
+    const starting = this.starting.get(sessionId);
+    if (starting) {
+      // It started in the old folder: restart it in the new one once it runs.
+      // Two moves during one start go to the last folder: the first to find the wish takes it.
+      this.wantedCwd.set(sessionId, cwd);
+      void starting
+        .then((started) => {
+          const wanted = this.wantedCwd.get(sessionId);
+          this.wantedCwd.delete(sessionId);
+          return wanted !== undefined && started.startedIn !== wanted && this.hosts.get(sessionId) === started ? this.move(sessionId, wanted) : undefined;
+        })
+        .catch(() => void this.wantedCwd.delete(sessionId));
+      return 'after-turn';
+    }
+    if (!host?.session) return 'not-running';
+    if (!this.movable(host)) {
+      this.moveWhenIdle.add(sessionId);
+      return 'after-turn';
+    }
+    await this.moveNow(host);
+    return 'now';
+  }
+
+  /** A session that can restart without cutting a turn short: not in one, and when idle, with nothing Up next is about to send. */
+  private movable(host: Host): boolean {
+    return !host.inTurn && (host.info.state !== 'idle' || settledForMove(host.info));
+  }
+
+  /**
+   * Closes the session and resumes it in the folder its info now has. The start is held from the close to the resume, so a
+   * message sent meanwhile waits for the new session. A resume that fails leaves it closed: the next message tries again.
+   */
+  private async moveNow(host: Host): Promise<void> {
+    const id = host.info.sessionId;
+    const { cwd, state, error, unsent } = host.info;
+    this.moveWhenIdle.delete(id);
+    this.deps.log('info', `Restarting ${id} in ${cwd}: its folder moved`);
+    try {
+      const moved = await this.start(id, async () => {
+        await this.close(id);
+        return this.resume(id, cwd ?? undefined);
+      });
+      // A failed send keeps its Try again.
+      if (state === 'error' && unsent) this.update(moved, { state: 'error', error, unsent });
+    } catch (e) {
+      this.deps.log('warn', `Restarting ${id} in its new folder failed: ${(e as Error).message}`);
+    }
+  }
+
+  /**
+   * Sends a message again that never reached the provider (the start or the send failed), the way `send` does. A message
+   * the provider got is not sent again, even when its turn failed: it has the prompt, and a resend could run its tools twice.
+   */
+  async retry(sessionId: string): Promise<void> {
+    const prompt = this.undelivered.get(sessionId);
+    if (!prompt || this.hosts.get(sessionId)?.inTurn) throw new RpcError('NOT_RUNNING', 'Nothing to send again: the provider got your last message. Send a new one to go on.');
+    await this.close(sessionId);
+    await this.send({ sessionId, ...prompt });
+  }
+
   /** Renames a session running here, through it. False when it isn't running here (the provider's source renames it). */
   async rename(sessionId: string, title: string): Promise<boolean> {
     const session = this.hosts.get(sessionId)?.session;
@@ -269,7 +376,7 @@ export class ProviderHosts {
    * since are restored (`dryRun` says what would change). Resumes the session here first when it isn't running.
    */
   async rewind(sessionId: string, messageId: string, dryRun: boolean): Promise<RewindResult> {
-    const host = this.hosts.get(sessionId) ?? (await this.resume(sessionId));
+    const host = await this.hostFor(sessionId);
     if (!host.session?.rewind) throw new RpcError('UNSUPPORTED', 'Rewinding is not available for this provider');
     if (host.inTurn) return { canRewind: false, error: 'Wait until it finishes, then rewind.', files: [], insertions: 0, deletions: 0 };
     try {
@@ -350,6 +457,13 @@ export class ProviderHosts {
     await session.stopTask(taskId);
   }
 
+  /** Stops all of a session's background tasks. One that ended meanwhile or hangs doesn't hold the rest up. */
+  async stopBackground(sessionId: string): Promise<void> {
+    const timeout = () => new Promise<void>((resolve) => setTimeout(resolve, 3_000).unref?.());
+    const tasks = this.hosts.get(sessionId)?.info.backgroundTasks ?? [];
+    await Promise.allSettled(tasks.map((task) => Promise.race([this.stopTask(sessionId, task.taskId), timeout()])));
+  }
+
   async setPermissionMode(sessionId: string, mode: PermissionMode): Promise<void> {
     const host = this.hosts.get(sessionId);
     if (!host?.session) {
@@ -375,8 +489,9 @@ export class ProviderHosts {
    * What a session can use (Tools): its own lists once it runs here; before that, what its driver reads for the folder
    * without starting anything (Codex's), else only its commands. Read-only either way.
    */
-  async capabilities(sessionId: string, cwd?: string): Promise<Capabilities> {
+  async capabilities(sessionId: string, cwd?: string, reload = false): Promise<Capabilities> {
     const host = this.hosts.get(sessionId);
+    if (host?.session && reload) await this.reloadSkillsOf(sessionId, host.session);
     if (host?.session) return host.session.capabilities();
     const driver = this.adapterOf(this.deps.profileOf(sessionId))?.driver;
     if (driver?.capabilities && cwd) {
@@ -384,6 +499,36 @@ export class ProviderHosts {
       if (read) return { ...read, live: false };
     }
     return { live: false, mcp: [], agents: [], commands: await this.commands(sessionId), plugins: [] };
+  }
+
+  /** Reload skills: every session running here has its provider read its skills again. One that can't doesn't stop the rest. */
+  async reloadSkills(): Promise<void> {
+    await Promise.all([...this.hosts].map(([id, host]) => (host.session ? this.reloadSkillsOf(id, host.session) : undefined)));
+  }
+
+  /** Sessions a scheduled run started with nobody to watch (no next-action prediction), so a resume after a close stays that way. */
+  private readonly unattended = new Set<string>();
+
+  /** Sessions whose reload already failed once: a CLI without `skills.reload` is logged once, not on every reload. */
+  private readonly reloadFailed = new Set<string>();
+
+  /** One session's reload, given `reloadMs`: a slow one is logged and left, so Reload skills never waits on it. If it finishes later, the windows are told once. */
+  private async reloadSkillsOf(sessionId: string, session: DriverSession): Promise<void> {
+    if (!session.reloadSkills) return;
+    let timer: NodeJS.Timeout | undefined;
+    const timedOut = new Promise<'timeout'>((resolve) => (timer = setTimeout(() => resolve('timeout'), this.reloadMs)));
+    const reload = session.reloadSkills();
+    try {
+      if ((await Promise.race([reload.then(() => 'done' as const), timedOut])) === 'timeout') {
+        this.deps.log('warn', `Reload skills for ${sessionId}: no answer in ${this.reloadMs / 1000}s, going on`);
+        reload.then(() => this.deps.commandsChanged?.(), () => {});
+      }
+    } catch (error) {
+      if (!this.reloadFailed.has(sessionId)) this.deps.log('warn', `Reload skills for ${sessionId}: ${(error as Error).message}`);
+      this.reloadFailed.add(sessionId);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async mcp(sessionId: string, server: string, action: 'enable' | 'disable' | 'reconnect'): Promise<void> {
@@ -555,7 +700,7 @@ export class ProviderHosts {
 
   /** Up next goes on after Stop, a failed turn, or a restart. */
   async resumeQueue(sessionId: string): Promise<void> {
-    const host = this.hosts.get(sessionId) ?? (this.deps.upNext?.list(sessionId).length ? await this.resume(sessionId) : undefined);
+    const host = this.starting.has(sessionId) || this.hosts.has(sessionId) || this.deps.upNext?.list(sessionId).length ? await this.hostFor(sessionId) : undefined;
     if (!host) return;
     this.update(host, { queueHold: null });
     if (!host.inTurn) await this.next(host);
@@ -566,6 +711,8 @@ export class ProviderHosts {
     const host = this.hosts.get(sessionId);
     if (!host) return;
     this.hosts.delete(sessionId);
+    this.reloadFailed.delete(sessionId);
+    this.moveWhenIdle.delete(sessionId);
     await host.session?.close().catch((error: Error) => this.deps.log('warn', `Closing ${sessionId}: ${error.message}`));
     this.update(host, { state: 'closed' });
   }
@@ -574,26 +721,46 @@ export class ProviderHosts {
     await Promise.all([...this.hosts.keys()].map((id) => this.close(id)));
   }
 
-  private async resume(sessionId: string): Promise<Host> {
+  /** The session's host: the one running, the one being started, or a new start (a resume). */
+  private hostFor(sessionId: string): Promise<Host> {
+    const host = this.hosts.get(sessionId);
+    if (host?.session) return Promise.resolve(host);
+    return this.start(sessionId, () => this.resume(sessionId));
+  }
+
+  /** One start per session at a time: a second caller gets the first one's host. */
+  private start(sessionId: string, run: () => Promise<Host>): Promise<Host> {
+    const current = this.starting.get(sessionId);
+    if (current) return current;
+    const promise: Promise<Host> = run().finally(() => {
+      if (this.starting.get(sessionId) === promise) this.starting.delete(sessionId);
+    });
+    this.starting.set(sessionId, promise);
+    return promise;
+  }
+
+  private async resume(sessionId: string, folder?: string): Promise<Host> {
     const adapter = this.adapterOf(this.deps.profileOf(sessionId));
     if (!adapter?.driver) throw new RpcError('READ_ONLY_SESSION', 'Sending is only available for Claude Code sessions');
     if (await this.deps.openElsewhere?.(adapter, sessionId)) {
       throw new RpcError('SESSION_BUSY_ELSEWHERE', 'This session is open in its own app right now. Close it there first.');
     }
-    const cwd = this.deps.sessionCwd(sessionId);
+    const cwd = folder ?? this.deps.sessionCwd(sessionId);
     if (!cwd) throw new RpcError('NOT_FOUND', 'Unknown session, or its folder is not recorded');
     const saved = this.deps.settings?.get(sessionId);
     const model = saved?.model ?? null;
     const effort = model ? (saved?.effort ?? null) : null;
     const permissionMode = this.modeFor(adapter, saved?.permissionMode);
     const host = this.track(sessionId, adapter, cwd, model, permissionMode, 'starting', effort);
+    host.startedIn = cwd;
     host.readOnly = this.deps.readOnly?.(sessionId) ?? false;
     host.orchestrator = this.deps.isOrchestrator?.(sessionId) ?? false;
     host.appendSystem = this.deps.appendSystemFor?.(sessionId) ?? null;
     try {
-      host.session = await adapter.driver.start({ cwd, model, effort, permissionMode, resume: sessionId, readOnly: host.readOnly, ...(await this.ownServers(host)), ...this.appended(host), ...this.memoryFor(adapter) }, this.eventsFor(host));
+      host.session = await adapter.driver.start({ cwd, model, effort, permissionMode, resume: sessionId, readOnly: host.readOnly, ...(this.unattended.has(sessionId) ? { unattended: true } : {}), ...(await this.ownServers(host)), ...this.appended(host), ...this.memoryFor(adapter) }, this.eventsFor(host));
     } catch (error) {
       this.hosts.delete(sessionId);
+      this.reloadFailed.delete(sessionId);
       this.update(host, { state: 'closed' });
       throw new RpcError('PROVIDER_FAILED', (error as Error).message);
     }
@@ -613,13 +780,17 @@ export class ProviderHosts {
     if (!steer) {
       host.inTurn = true;
       host.stopping = false;
+      this.undelivered.set(host.info.sessionId, { text, attachments: [...attachments] });
     }
-    this.update(host, { state: host.permissions.size ? 'needs-you' : 'running', promptedAt: Date.now(), error: null });
+    this.update(host, { state: host.permissions.size ? 'needs-you' : 'running', promptedAt: Date.now(), error: null, unsent: undefined, suggestion: undefined });
     try {
-      return await host.session!.send(this.expand(host.info.sessionId, text), attachments, steer);
+      const sent = await host.session!.send(this.expand(host.info.sessionId, text), attachments, steer);
+      if (!steer) this.undelivered.delete(host.info.sessionId);
+      return sent;
     } catch (error) {
       if (!steer) host.inTurn = false;
-      this.update(host, { state: 'error', error: (error as Error).message });
+      // `unsent` shows Try again: the message never reached the provider.
+      this.update(host, { state: 'error', error: (error as Error).message, ...(steer ? {} : { unsent: 1 }) });
       throw new RpcError('PROVIDER_FAILED', (error as Error).message);
     }
   }
@@ -690,6 +861,8 @@ export class ProviderHosts {
       orchestrator: false,
       appendSystem: null,
       early: [],
+      contextCategories: [],
+      startedIn: null,
       info: {
         sessionId,
         cwd,
@@ -725,7 +898,8 @@ export class ProviderHosts {
       state: (state: 'running' | 'idle' | 'error', error?: string) => {
         if (state === 'running') {
           host.inTurn = true;
-          this.update(host, { state: host.permissions.size ? 'needs-you' : 'running' });
+          // A suggestion answers the turn before: a new one leaves nothing to answer.
+          this.update(host, { state: host.permissions.size ? 'needs-you' : 'running', ...(host.info.suggestion ? { suggestion: undefined } : {}) });
           return;
         }
         const ended = host.inTurn;
@@ -734,7 +908,7 @@ export class ProviderHosts {
         host.stopping = false;
         // Stop holds Up next, and so does a failed turn; Send now (`continue`) goes on with it.
         const queueHold = !host.queue.length ? null : state === 'error' ? 'error' : stopped === 'hold' ? 'stopped' : host.info.queueHold;
-        this.update(host, state === 'error' ? { state: 'error', error: error ?? null, queueHold } : { state: 'idle', queueHold });
+        this.update(host, { ...(state === 'error' ? { state: 'error' as const, error: error ?? null, queueHold } : { state: 'idle' as const, queueHold }), ...(host.info.compacting ? { compacting: false } : {}), ...(host.info.apiRetry ? { apiRetry: undefined } : {}), ...(host.info.step ? { step: undefined } : {}), ...(state === 'error' && host.info.suggestion ? { suggestion: undefined } : {}) });
         if (ended) {
           const outcome: TurnOutcome =
             state === 'error'
@@ -743,6 +917,8 @@ export class ProviderHosts {
           this.deps.onTurnEnd?.(id(), outcome);
         }
         if (state === 'idle') void this.next(host);
+        // A move that waited for the turn: after Up next had its say (it sends the next message as the session goes idle; a held queue waits for you).
+        if (this.moveWhenIdle.has(id()) && this.hosts.get(id()) === host && this.movable(host)) void this.moveNow(host);
       },
       permission: (request: Omit<PermissionRequest, 'sessionId'>) => {
         // Raised while the provider started (a resume's pending plan): the answers below need the session, and its id.
@@ -774,12 +950,13 @@ export class ProviderHosts {
         this.deps.onPermissionResolved(requestId, id());
         if (host.info.state === 'needs-you' && host.permissions.size === 0) this.update(host, { state: host.inTurn ? 'running' : 'idle' });
       },
-      usage: (usage: { contextTokens?: number; contextMax?: number; spent?: { amount: number; unit: string } }) => {
+      usage: (usage: { contextTokens?: number; contextMax?: number; categories?: Array<{ name: string; tokens: number }>; spent?: { amount: number; unit: string } }) => {
         const change: Partial<SessionHostInfo> = {};
         if (usage.contextTokens !== undefined && usage.contextMax) {
           change.contextTokens = usage.contextTokens;
           change.contextMax = usage.contextMax;
           change.contextPercent = Math.round((usage.contextTokens / usage.contextMax) * 100);
+          host.contextCategories = usage.categories ?? [];
         }
         if (usage.spent) change.providerUsage = usage.spent;
         this.update(host, change);
@@ -789,11 +966,28 @@ export class ProviderHosts {
       },
       mode: (mode: PermissionMode) => {
         if (host.info.permissionMode === mode) return;
-        this.deps.settings?.set(id(), { permissionMode: mode });
+        // A new session has no id yet while its driver starts: `create` saves the mode it ends up with.
+        if (id()) this.deps.settings?.set(id(), { permissionMode: mode });
         this.update(host, { permissionMode: mode });
+      },
+      compacting: (on: boolean) => {
+        if ((host.info.compacting === true) !== on) this.update(host, { compacting: on });
+      },
+      apiRetry: (retry: ApiRetry | null) => {
+        if (retry || host.info.apiRetry) this.update(host, { apiRetry: retry ?? undefined });
+      },
+      suggestion: (text: string | null) => {
+        // One that comes while a turn runs answers nothing yet.
+        const suggestion = host.inTurn ? undefined : text?.trim().slice(0, SUGGESTION_MAX) || undefined;
+        if (suggestion !== host.info.suggestion) this.update(host, { suggestion });
+      },
+      step: (step: LiveStep | null) => {
+        if (step || host.info.step) this.update(host, { step: step ?? undefined });
       },
       tasks: (tasks: BackgroundTask[]) => {
         if (JSON.stringify(tasks) !== JSON.stringify(host.info.backgroundTasks)) this.update(host, { backgroundTasks: tasks });
+        // A move that waited for the last task to end (a task keeps the session from moving, and nothing else wakes it).
+        if (this.moveWhenIdle.has(id()) && this.hosts.get(id()) === host && this.movable(host)) void this.moveNow(host);
       },
     };
     return events;

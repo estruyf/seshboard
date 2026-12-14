@@ -673,6 +673,7 @@ export function Connected({
         initialChanges={route.changes ?? false}
         computerName={multi ? computer || 'Your computer' : undefined}
         onOpenSession={(sessionId) => openSession(id, sessionId)}
+        onMoved={(sessionId) => swap({ ...route, sessionId })}
       />
     ) : route.kind === 'settings' ? (
       <SettingsView

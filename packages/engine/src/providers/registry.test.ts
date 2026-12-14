@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { demoCopilot } from './copilot/copilotDemo.ts';
 import { fakeAppServer } from './codex/codexFakes.ts';
 import { appStateFake } from '../system/testing.ts';
-import { createProviderUpdater, detectProvider, providerCatalog } from './registry.ts';
+import { createProvider, createProviderUpdater, detectProvider, providerCatalog } from './registry.ts';
 
 const home = () => realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-detect-')));
 const shellEnv = async () => ({});
@@ -20,7 +20,7 @@ describe('detecting a provider without a profile', () => {
     }
     const options = { env: { COPILOT_HOME: copilotHome }, home: userHome, shellEnv, copilot: demoCopilot() };
     const [info] = providerCatalog(options);
-    expect(await detectProvider(info!, options)).toEqual({ id: 'copilot', installed: true, version: '1.0.4', folder: copilotHome, folderExists: true, sessions: 2, signedIn: true, login: 'demo-user' });
+    expect(await detectProvider(info!, options)).toEqual({ id: 'copilot', installed: true, version: '1.0.125', folder: copilotHome, folderExists: true, sessions: 2, signedIn: true, login: 'demo-user' });
   });
 
   it('says when its CLI is missing, without starting anything', async () => {
@@ -72,5 +72,52 @@ describe('update checks of providers', () => {
     codex!.close();
     agy!.close();
     vibe!.close();
+  });
+});
+
+describe('a CLI older than Seshboard needs', () => {
+  const codex = (version: string | null) => {
+    const userHome = home();
+    const server = fakeAppServer({ 'account/read': () => ({ account: { type: 'chatgpt', email: 'me@example.com', planType: 'plus', workspaceName: null }, requiresOpenaiAuth: true }) });
+    const options = { env: {}, home: userHome, shellEnv, codex: { binary: async () => ({ path: '/fake/codex', version }), createAppServer: () => server } };
+    return { adapter: createProvider({ id: 'work-codex', provider: 'codex', home: join(userHome, '.codex') } as never, options), server };
+  };
+  const config = { cwd: '/w', model: null, effort: null, permissionMode: 'default' as const };
+
+  it('shows as the status problem, even when it is signed in, and refuses a start with the same text', async () => {
+    const { adapter, server } = codex('0.150.0');
+    const problem = 'Seshboard needs OpenAI Codex 0.151.0 or newer. You have 0.150.0. Update it in Settings › About.';
+    expect(await adapter.driver!.status()).toMatchObject({ version: '0.150.0', signedIn: true, problem });
+    await expect(adapter.driver!.start(config, {} as never)).rejects.toThrow(problem);
+    expect(server.calls.some((c) => c.method === 'thread/start')).toBe(false);
+  });
+
+  it('looks the CLI up again after an update, without a restart, and starts its server again', async () => {
+    const userHome = home();
+    const servers: Array<ReturnType<typeof fakeAppServer>> = [];
+    const make = () => {
+      const server = fakeAppServer({ 'account/read': () => ({ account: { type: 'chatgpt', email: 'me@example.com', planType: 'plus', workspaceName: null }, requiresOpenaiAuth: true }) });
+      servers.push(server);
+      return server;
+    };
+    let installed = '0.150.0';
+    const options = { env: {}, home: userHome, shellEnv, codex: { binary: async () => ({ path: '/fake/codex', version: installed }), createAppServer: make } };
+    const adapter = createProvider({ id: 'work-codex', provider: 'codex', home: join(userHome, '.codex') } as never, options);
+    expect((await adapter.driver!.status()).problem).toContain('0.150.0');
+    expect(servers).toHaveLength(1);
+    installed = '0.151.0';
+    expect(await adapter.driver!.status()).toMatchObject({ version: '0.151.0', problem: null });
+    // The client stays (the listeners on it, plan usage's among them): only its process of the old version is stopped.
+    expect(servers).toHaveLength(1);
+    expect(servers[0]!.restarted).toBe(1);
+    expect(servers[0]!.disposed).toBe(0);
+    expect(servers[0]!.calls.filter((c) => c.method === 'account/read')).toHaveLength(2);
+  });
+
+  it('never blocks a version at the minimum or newer, or one that cannot be read', async () => {
+    for (const version of ['0.151.0', '0.167.0', null, 'nightly']) {
+      const { adapter } = codex(version);
+      expect(await adapter.driver!.status()).toMatchObject({ problem: null });
+    }
   });
 });

@@ -44,6 +44,33 @@ describe('vibeHome', () => {
   });
 });
 
+describe('vibeProvider after an update', () => {
+  it('stops the reading server of the old version when the CLI is found again as another one, and asks a new one', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'vibe-provider-'));
+    try {
+      const servers: Array<ReturnType<typeof fakeVibeServer>> = [];
+      let installed = '2.25.0';
+      const adapter = ownProvider(home, {
+        binary: async () => binary({ version: installed }),
+        createAppServer: (serverOptions) => {
+          const server = fakeVibeServer({ ...recordEnv(serverOptions) } as never);
+          // The reading servers only: the account is read through a session's own connection (which declares callbacks).
+          if (!serverOptions.capabilities) servers.push(server);
+          return server;
+        },
+      });
+      expect(await adapter.driver!.status()).toMatchObject({ version: '2.25.0' });
+      expect(servers).toHaveLength(1);
+      installed = '2.26.0';
+      expect(await adapter.driver!.status()).toMatchObject({ version: '2.26.0', problem: null });
+      expect(servers[0]!.disposed).toBe(1);
+      expect(servers).toHaveLength(2);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('vibeProvider', () => {
   it('has the resume command, the Sign in command, a driver, and its sessions watched in logs/session/unified', () => {
     const home = mkdtempSync(join(tmpdir(), 'vibe-provider-'));
@@ -211,6 +238,209 @@ describe('vibeProvider files', () => {
       expect(await provider.inUse?.(A)).toBe(true);
       await session.close();
       expect((await provider.inUse?.(A)) ?? false).toBe(false);
+    } finally {
+      await provider.dispose?.();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('vibeProvider requests of a session', () => {
+  it("passes a request's own timeout on to its app-server (a compaction answers only when it is done)", async () => {
+    const home = mkdtempSync(join(tmpdir(), 'vibe-timeout-'));
+    const servers: ReturnType<typeof fakeVibeServer>[] = [];
+    const provider = ownProvider(home, {
+      createAppServer: () => {
+        const server = fakeVibeServer({
+          'session/list': () => ({ items: [], nextCursor: null }),
+          'session/start': () => ({ state: { session: { id: A, title: null, preview: null, cwd: '/work', createdAt: 1, updatedAt: 2, model: 'mistral-large-latest', parentSessionId: null, rootSessionId: A, archivedAt: null, tokenUsage: null }, history: [], turns: [] } }),
+          'session/context/read': () => ({ breakdown: { contextWindow: 0, usedTokens: 0, measured: false } }),
+          'session/compact': () => ({}),
+          'session/stop': () => ({ closed: true }),
+        } as never);
+        servers.push(server);
+        return server;
+      },
+    });
+    try {
+      const events: DriverEvents = { stream: () => {}, messages: () => {}, state: () => {}, permission: () => {}, permissionDone: () => {}, usage: () => {}, model: () => {} };
+      const session = await provider.driver!.start({ cwd: '/work', model: 'mistral-large-latest', permissionMode: 'default' }, events);
+      await session.send('/compact', []);
+      const compact = servers.flatMap((server) => server.calls).find((call) => call.method === 'session/compact');
+      expect(compact?.options).toEqual({ timeoutMs: 300_000 });
+      await session.close();
+    } finally {
+      await provider.dispose?.();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('vibeProvider sessions open elsewhere', () => {
+  const B = 'vibe-session-b';
+  const C = 'vibe-session-c';
+  const elsewhere = (held: Array<{ sessionId: string; leaseHolder: { processId: number } | null }>, status: Record<string, string>, strays: string[] = []) => {
+    const home = mkdtempSync(join(tmpdir(), 'vibe-live-'));
+    // A journal written just now: a Vibe in use, so its server is asked.
+    mkdirSync(join(vibeSessionsDir(home), A, 'journal'), { recursive: true });
+    writeFileSync(join(vibeSessionsDir(home), A, 'journal', '0001.jsonl'), '{}\n');
+    let asked = 0;
+    const provider = ownProvider(home, {
+      createAppServer: () =>
+        fakeVibeServer({
+          'session/lease/subscribe': () => {
+            asked++;
+            return { held };
+          },
+          'session/list': (params: { sessionIds?: string[] }) => ({ items: [...(params.sessionIds ?? []), ...strays].map((id) => ({ ...session(id), status: { type: status[id] ?? 'idle' } })), nextCursor: null }),
+        } as never),
+    });
+    return { provider, home, asked: () => asked };
+  };
+  const session = (id: string) => ({ id, title: null, preview: null, cwd: '/work', createdAt: 1, updatedAt: 5, model: null, parentSessionId: null, rootSessionId: id, archivedAt: null, tokenUsage: null });
+
+  it('shows the sessions another process holds as working, waiting for you or between turns, with the holder\'s pid', async () => {
+    const { provider, home } = elsewhere(
+      [
+        { sessionId: A, leaseHolder: { processId: 700 } },
+        { sessionId: B, leaseHolder: { processId: 701 } },
+        { sessionId: C, leaseHolder: { processId: 702 } },
+        // The reading server's own process (pid 4242 in the fake): not another app's.
+        { sessionId: 'own', leaseHolder: { processId: 4242 } },
+      ],
+      { [A]: 'running', [B]: 'blocked', [C]: 'idle' },
+    );
+    try {
+      const live = await provider.live!([A, B, C, 'own', 'unheld']);
+      expect(live.map((l) => [l.sessionId, l.pid, l.status]).sort()).toEqual([[A, 700, 'running'], [B, 701, 'needs-you'], [C, 702, 'idle']]);
+      expect(await provider.inUse?.(C)).toBe(true);
+      expect(await provider.inUse?.('unheld')).toBe(false);
+    } finally {
+      await provider.dispose?.();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('lists only what a process holds, even from a server that ignores the ids it was asked for', async () => {
+    const { provider, home } = elsewhere([{ sessionId: A, leaseHolder: { processId: 700 } }], { [A]: 'running' }, ['stray']);
+    try {
+      expect((await provider.live!([A, 'stray'])).map((l) => l.sessionId)).toEqual([A]);
+    } finally {
+      await provider.dispose?.();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('asks again only every few seconds, and starts nothing while no session of it was written lately', async () => {
+    const { provider, home, asked } = elsewhere([{ sessionId: A, leaseHolder: { processId: 700 } }], { [A]: 'running' });
+    try {
+      await provider.live!([A]);
+      await provider.live!([A]);
+      expect(asked()).toBe(1);
+      // A session whose journal is not there: nothing written lately, and the server is not running (no pid).
+      const quiet = ownProvider(mkdtempSync(join(tmpdir(), 'vibe-live-quiet-')), { createAppServer: () => ({ ...fakeVibeServer({} as never), pid: () => null }) });
+      expect(await quiet.live!(['gone'])).toEqual([]);
+      await quiet.dispose?.();
+    } finally {
+      await provider.dispose?.();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('vibeProvider account', () => {
+  const account = { account: { status: 'ready', plan: { kind: 'chat', name: 'FREE', title: 'Free' }, budget: { usagePercentage: 12.5, resetAt: '2027-01-01T00:00:00Z', paygEnabled: false } } };
+  const identity = { identity: { id: 'i1', email: 'ada@example.com', firstName: 'Ada', lastName: 'Lovelace' } };
+
+  const withAccount = (home: string, fail = false, extra: Partial<VibeProviderOptions> = {}) => {
+    const calls: Array<{ method: string; params: unknown }> = [];
+    const provider = ownProvider(home, {
+      ...extra,
+      createAppServer: (serverOptions) => {
+        const server = fakeVibeServer({
+          ...recordEnv(serverOptions),
+          'session/start': () => (fail ? Promise.reject(new Error('Missing MISTRAL_API_KEY environment variable')) : { state: { session: { id: 'acct-1' } } }),
+          'account/read': () => account,
+          'identity/read': () => identity,
+          'session/stop': () => ({ closed: true }),
+        } as never);
+        const request = server.request.bind(server);
+        server.request = ((method: string, params: unknown) => (calls.push({ method, params }), (request as (m: string, p: unknown) => Promise<unknown>)(method, params))) as never;
+        return server;
+      },
+    });
+    return { provider, calls };
+  };
+
+  it('says who it is signed in as and the plan, and has the monthly budget as plan usage, from one session opened and stopped', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'vibe-account-'));
+    const { provider, calls } = withAccount(home);
+    try {
+      expect(await provider.driver!.status(true)).toMatchObject({ signedIn: true, account: 'Ada Lovelace (Free)', login: 'ada@example.com' });
+      const usage = await provider.driver!.planUsage!(false, undefined, true);
+      expect(usage.error).toBeNull();
+      expect(usage.usage!.limits).toMatchObject([{ kind: 'window', scope: 'Monthly', percent: 12.5 }]);
+      // Kept: one session for both, opened in the profile's own folder (no project), and stopped.
+      expect(calls.filter((c) => c.method === 'session/start')).toEqual([{ method: 'session/start', params: { agentConfig: { cwd: home }, sessionOnly: true } }]);
+      expect(calls.filter((c) => c.method === 'session/stop')).toHaveLength(1);
+    } finally {
+      await provider.dispose?.();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('reads nothing by itself: only a view that is open, or Refresh, starts the session, and the last read answers with its age', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'vibe-account-open-'));
+    const { provider, calls } = withAccount(home);
+    const starts = () => calls.filter((c) => c.method === 'session/start').length;
+    try {
+      // Nothing open: no read, no session, whatever asks (a band, Home, the status check, a trigger's guard).
+      expect(await provider.driver!.planUsage!(false)).toEqual({ usage: null, error: null });
+      expect(await provider.driver!.planUsage!(false, 10 * 60_000)).toEqual({ usage: null, error: null });
+      expect(await provider.driver!.status()).toMatchObject({ signedIn: true, account: 'os_keyring' });
+      expect(starts()).toBe(0);
+      // The Usage view opens: one read.
+      const opened = await provider.driver!.planUsage!(false, undefined, true);
+      expect(opened.usage!.limits).toMatchObject([{ scope: 'Monthly', percent: 12.5 }]);
+      expect(starts()).toBe(1);
+      // Closed again: the last read answers, with the time it was made, and nothing reads.
+      const later = await provider.driver!.planUsage!(false);
+      expect(later.usage!.fetchedAt).toBe(opened.usage!.fetchedAt);
+      expect(await provider.driver!.status()).toMatchObject({ account: 'Ada Lovelace (Free)' });
+      expect(starts()).toBe(1);
+      // Refresh reads at once.
+      await provider.driver!.planUsage!(true, 0);
+      expect(starts()).toBe(2);
+    } finally {
+      await provider.dispose?.();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("names the account read's throwaway session as ephemeral, and reads again only when the caller's age says so", async () => {
+    const home = mkdtempSync(join(tmpdir(), 'vibe-account-eph-'));
+    const named: string[] = [];
+    const { provider, calls } = withAccount(home, false, { ephemeral: { add: (id) => void named.push(id), delete: () => {} } });
+    try {
+      await provider.driver!.planUsage!(true, 10 * 60_000);
+      await provider.driver!.planUsage!(true, 10 * 60_000);
+      expect(named).toEqual(['acct-1']);
+      expect(calls.filter((c) => c.method === 'session/start')).toHaveLength(1);
+      // A caller that takes nothing older than 0 ms reads again.
+      await provider.driver!.planUsage!(true, 0);
+      expect(calls.filter((c) => c.method === 'session/start')).toHaveLength(2);
+    } finally {
+      await provider.dispose?.();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps the credential source as the account when Vibe cannot say, and says why there is no plan usage', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'vibe-account-fail-'));
+    const { provider } = withAccount(home, true);
+    try {
+      expect(await provider.driver!.status(true)).toMatchObject({ signedIn: true, account: 'os_keyring', login: null });
+      expect(await provider.driver!.planUsage!(true)).toEqual({ usage: null, error: 'Not signed in to Mistral Vibe' });
     } finally {
       await provider.dispose?.();
       rmSync(home, { recursive: true, force: true });

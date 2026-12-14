@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Lock } from 'lucide-react';
-import { briefDays, briefRule, briefStatusLine, doingLine, effectiveAct, MAX_TOKENS, MAX_WAKES, RULE_TOOL_LABELS, WAKE_EVENT_TEXT, WAKE_EVENTS, wakeRuleNeeds, WEEK_ORDER, WORK_MODE_TEXT, WORK_MODES, type CompanionWork, type NamedCompanion, type RuleTool, type WakeEvent, type WakeSetting, type WorkLimits } from '@seshboard/protocol/client';
+import { briefDays, briefRule, briefStatusLine, doingLine, effectiveAct, MAX_TOKENS, MAX_WAKES, noLookLine, RULE_TOOL_LABELS, WAKE_EVENT_TEXT, WAKE_EVENTS, wakeRuleNeeds, WEEK_ORDER, WORK_MODE_TEXT, WORK_MODES, type CompanionWork, type NamedCompanion, type RuleTool, type WakeEvent, type WakeSetting, type WorkLimits } from '@seshboard/protocol/client';
 import { useComputers } from '../../state/computersStore.ts';
 import { useCompanionCards } from '../../state/companionCardsStore.ts';
 import { openRow } from '../../state/useRemoteRows.ts';
@@ -104,7 +104,7 @@ export function CompanionWorkSettings({ companion }: { companion: NamedCompanion
       </RadioGroup>
       {!companion.lookAvailable && (
         <p className="text-meta text-muted" data-companion-work-unavailable>
-          Check in and Proactive are not available with {companion.agent} yet.
+          {noLookLine(companion.agent)}
         </p>
       )}
       {off && (

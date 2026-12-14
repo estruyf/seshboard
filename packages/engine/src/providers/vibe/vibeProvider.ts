@@ -1,10 +1,11 @@
 import { statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import type { LogLevel } from '@seshboard/protocol';
+import { tooOldNotice, type LiveStatus, type LogLevel } from '@seshboard/protocol';
 import type { DriverStatus, ProviderAdapter, ProviderFiles } from '../provider.ts';
 import { createVibeAppServer, VibeServerError, type VibeAppServer, type VibeAppServerOptions } from './vibeAppServer.ts';
 import { findVibe, type VibeBinary } from './vibeBinary.ts';
-import { vibeSessionFiles, vibeSessionsDir, vibeTrashPaths } from './vibeFiles.ts';
+import { vibeSubagentCheck, vibeSessionFiles, vibeSessionsDir, vibeTrashPaths } from './vibeFiles.ts';
+import { vibeAccountLabel } from './vibeAccount.ts';
 import { vibeDriver } from './vibeDriver.ts';
 import { vibeSessionSource } from './vibeSource.ts';
 
@@ -18,6 +19,10 @@ export const VIBE_INSTALL = 'uv tool install mistral-vibe';
 export function vibeHome(env: Record<string, string | undefined>, home: string): string {
   return env.VIBE_HOME || join(home, '.vibe');
 }
+
+/** The account is looked at again after this long, and Settings waits this long for it the first time. */
+const ACCOUNT_AGE_MS = 5 * 60_000;
+const ACCOUNT_WAIT_MS = 2_500;
 
 const INSTALL = 'Install Mistral Vibe to see its sessions here (`uv tool install mistral-vibe`).';
 const NO_APP_SERVER = 'Vibe is installed, but its `vibe-app-server` is missing, so its sessions cannot be read here.';
@@ -42,6 +47,8 @@ export interface VibeProviderOptions {
   createAppServer?: (options: VibeAppServerOptions) => VibeAppServer;
   /** Moves one of the driver's throwaway sessions to the Trash, by its id (Ask about this session's fork). */
   discard?: (sessionId: string) => Promise<void>;
+  /** Ids of the throwaway sessions the account read opens, so no list shows them. */
+  ephemeral?: { add(sessionId: string): void; delete(sessionId: string): void };
   log?: (level: LogLevel, message: string) => void;
 }
 
@@ -71,12 +78,16 @@ function journalChanges(files: ProviderFiles): string {
  * its journal files (`logs/session/unified/<id>/journal/`) watched for changes. Its driver runs sessions, each on an
  * app-server connection of its own (`vibeDriver.ts`).
  */
-export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = async () => process.env, env = process.env, binary, createAppServer: create = createVibeAppServer, discard, log = () => {} }: VibeProviderOptions): ProviderAdapter {
+export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = async () => process.env, env = process.env, binary, createAppServer: create = createVibeAppServer, discard, ephemeral, log = () => {} }: VibeProviderOptions): ProviderAdapter {
   const lookup = binary ?? (async () => findVibe(await shellEnv(), userHome));
   // Kept once found (`vibe --version` is a process of its own), and looked up again when it isn't there any more:
-  // until found, each time, so installing Vibe works without restarting Seshboard.
+  // until found, each time, so installing Vibe works without restarting Seshboard. Also while it is older than Seshboard
+  // needs, so an update works without a restart too.
   let found: VibeBinary | null = null;
-  const findBinary = async () => (found ??= await lookup());
+  const findBinary = async () => {
+    if (found && tooOldNotice('vibe', found.version)) found = null;
+    return (found ??= await lookup());
+  };
   // The profile's folder is Vibe's own default (`~/.vibe`, or wherever the user's `VIBE_HOME` points): leave the
   // variable unset, so the CLI and the app-server find it themselves.
   const isDefaultHome = (e: Record<string, string | undefined>) => resolve(home) === resolve(vibeHome(e, userHome));
@@ -96,10 +107,10 @@ export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = a
   // The reading server (no callback kinds: it only reads) and the running sessions' one, separate so a read never
   // blocks a turn. Made here: no process starts until its first request, and a profile whose sessions are never read
   // starts nothing. Both reset `found` when Vibe isn't there, so installing it works without restarting Seshboard.
-  const readingApp = create(serverOptions);
+  let readingApp = create(serverOptions);
   const server: VibeAppServer = {
-    request: (method, params) =>
-      readingApp.request(method, params).catch((error: unknown) => {
+    request: (method, params, options) =>
+      readingApp.request(method, params, options).catch((error: unknown) => {
         if (error instanceof VibeServerError && error.code === 'notInstalled') found = null;
         throw error;
       }),
@@ -111,19 +122,36 @@ export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = a
     dispose: () => readingApp.dispose(),
   };
   /** Whether `vibe` is there, and whether it is signed in (`setup/status`, which needs no open session). */
-  const status = async (): Promise<DriverStatus> => {
+  const status = async (open?: boolean): Promise<DriverStatus> => {
+    const before = found;
     const vibe = await findBinary().catch(() => null);
+    // Found again after an update: the reading process still running is the old one's (a session's own starts fresh).
+    if (before && vibe && vibe.version !== before.version) {
+      const old = readingApp;
+      readingApp = create(serverOptions);
+      await old.dispose();
+    }
     if (!vibe) return { binary: null, version: null, signedIn: false, account: null, login: null, problem: INSTALL };
     if (!vibe.appServer) return { binary: vibe.path, version: vibe.version, signedIn: false, account: null, login: null, problem: NO_APP_SERVER };
     try {
-      return vibeAccountStatus(vibe, await server.request('setup/status', {}));
+      const base = vibeAccountStatus(vibe, await server.request('setup/status', {}));
+      if (!base.signedIn) return base;
+      // Who it is and its plan, for Settings › Profiles. Asking opens a session for a moment, so the first time waits
+      // only so long: the answer is kept, and the next status has it.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const wait = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), ACCOUNT_WAIT_MS)));
+      // Only while Settings shows the profile: a read starts the config's MCP servers. Otherwise the last read's name stands.
+      const last = driver.lastAccount();
+      const who = await Promise.race([open ? driver.account(ACCOUNT_AGE_MS).then(vibeAccountLabel, () => null) : last ? vibeAccountLabel(last.read) : null, wait]);
+      clearTimeout(timer);
+      return who ? { ...base, account: who.label, login: who.email } : base;
     } catch (error) {
       if (error instanceof VibeServerError && error.code === 'notInstalled') return { binary: null, version: null, signedIn: false, account: null, login: null, problem: INSTALL };
       return { binary: vibe.path, version: vibe.version, signedIn: false, account: null, login: null, problem: (error as Error).message };
     }
   };
   const files = vibeSessionFiles(folder);
-  const source = vibeSessionSource(server, { log, changes: () => journalChanges(files) });
+  const source = vibeSessionSource(server, { log, changes: () => journalChanges(files), subagent: vibeSubagentCheck(folder) });
   // The running sessions' app-servers, separate from the reading one so a read never blocks a turn: one connection
   // (one process) per running session and per Ask, because Vibe attaches a single session to a connection and starting
   // another shuts the first down. Each declares both callback kinds: without them Vibe refuses to deliver its approval
@@ -132,8 +160,8 @@ export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = a
   const connect = (): VibeAppServer => {
     const app = create({ ...serverOptions, capabilities: { callbackKinds: ['approval', 'user_input'] } });
     return {
-      request: (method, params) =>
-        app.request(method, params).catch((error: unknown) => {
+      request: (method, params, options) =>
+        app.request(method, params, options).catch((error: unknown) => {
           if (error instanceof VibeServerError && error.code === 'notInstalled') found = null;
           throw error;
         }),
@@ -145,7 +173,31 @@ export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = a
       dispose: () => app.dispose(),
     };
   };
-  const driver = vibeDriver({ server, connect, status, ...(discard ? { discard } : {}), log });
+  const driver = vibeDriver({ server, connect, status, home, ...(discard ? { discard } : {}), ...(ephemeral ? { ephemeral } : {}), log });
+  /**
+   * The sessions another process holds (a Vibe CLI window, another app), by the pid of the holder: Vibe's own lease, not
+   * a file. Seshboard's own sessions are left out, whichever of its processes holds them.
+   */
+  const heldElsewhere = async (): Promise<Map<string, number>> => {
+    const { held } = await server.request('session/lease/subscribe', {});
+    const mine = driver.sessions();
+    const own = server.pid();
+    return new Map(held.flatMap((h) => (h.leaseHolder && !mine.has(h.sessionId) && h.leaseHolder.processId !== own ? [[h.sessionId, h.leaseHolder.processId ?? 0] as const] : [])));
+  };
+  /** A turn under way is working, one waiting on an approval or a question needs you, anything else is between turns. */
+  const LIVE: Record<string, LiveStatus> = { running: 'running', blocked: 'needs-you' };
+  /** The leases are looked at this often at most, and only while something could be open: the reading server runs, or a journal was written lately. */
+  const LIVE_EVERY_MS = 8_000;
+  const LIVE_ACTIVE_MS = 5 * 60_000;
+  let lastLive: { at: number; open: Array<{ sessionId: string; pid: number; status: LiveStatus; updatedAt: number | null }> } = { at: 0, open: [] };
+  const wroteLately = (ids: readonly string[]) => {
+    const known = files.files();
+    return ids.some((id) => {
+      const path = known.get(id);
+      const stat = path ? statSync(path, { throwIfNoEntry: false }) : undefined;
+      return !!stat && Date.now() - stat.mtimeMs < LIVE_ACTIVE_MS;
+    });
+  };
   return {
     id: 'vibe',
     profileId,
@@ -160,7 +212,28 @@ export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = a
     status,
     // Seshboard's own attachments (a running session's app-server): Vibe keeps no locks, so an open `vibe` CLI window
     // cannot be seen, and delete there is the person's to close first.
-    inUse: async (sessionId) => driver.sessions().has(sessionId),
+    inUse: async (sessionId) => driver.sessions().has(sessionId) || (await heldElsewhere().catch(() => new Map<string, number>())).has(sessionId),
+    // Sessions a Vibe CLI window (or another process) has open, working or waiting for you or between turns, from
+    // Vibe's leases and the status `session/list` gives. A Vibe nobody uses stays stopped: the server is not started
+    // for this unless a journal was written in the last minutes (a turn in the CLI writes as it goes).
+    live: async (sessionIds) => {
+      if (!sessionIds.length) return [];
+      if (Date.now() - lastLive.at < LIVE_EVERY_MS) return lastLive.open.filter((o) => sessionIds.includes(o.sessionId));
+      if (server.pid() === null && !wroteLately(sessionIds)) return [];
+      const at = Date.now();
+      try {
+        const held = await heldElsewhere();
+        const open = sessionIds.filter((id) => held.has(id));
+        const listed = open.length ? (await server.request('session/list', { sessionIds: open, limit: 500 })).items : [];
+        // Only what a process holds: a server that ignores `sessionIds` would otherwise list sessions nobody has open.
+        lastLive = { at, open: listed.filter((item) => held.has(item.id)).map((item) => ({ sessionId: item.id, pid: held.get(item.id) ?? 0, status: LIVE[item.status?.type ?? ''] ?? 'idle', updatedAt: item.updatedAt ?? null })) };
+      } catch (error) {
+        // A server that fails keeps the last answer for a moment; the list says why when it fails too.
+        log('warn', `Vibe's open sessions: ${(error as Error).message}`);
+        lastLive = { ...lastLive, at };
+      }
+      return lastLive.open.filter((o) => sessionIds.includes(o.sessionId));
+    },
     // Its folder under `logs/session/unified/` to the Trash, in main, behind the guard; never Vibe's `session/delete`,
     // which deletes for good.
     trashPaths: (sessionId) => vibeTrashPaths(home, sessionId),

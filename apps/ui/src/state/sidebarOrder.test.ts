@@ -147,6 +147,9 @@ describe('waitingDetail and statusLine', () => {
     expect(waitingDetail({ toolName: 'ExitPlanMode', input: {} })).toBe('a plan to review');
     expect(waitingDetail({ toolName: 'Bash', input: {} })).toBe('allow Bash');
     expect(waitingDetail(null)).toBeNull();
+    // An MCP server's card is worded by its kind, never by the server's text.
+    expect(waitingDetail({ toolName: 'McpElicitation', input: {}, elicitation: { mode: 'form' } })).toBe('An MCP server has a question');
+    expect(waitingDetail({ toolName: 'McpElicitation', input: {}, elicitation: { mode: 'url' } })).toBe('An MCP server asks you to open a page');
   });
 
   it('says the state in its colour', () => {

@@ -858,6 +858,32 @@ describe('TranscriptHub notices and retractions', () => {
     hub.stop();
   });
 
+  it('replaces a notice that comes again under its uuid, in the open window too, and reads the file for none of it', async () => {
+    const { source, messages } = fakeSource([]);
+    messages.set(ID_A, [at('1', 1000)]);
+    let reads = 0;
+    const counting = { ...source, messages: (...args: Parameters<typeof source.messages>) => (reads++, source.messages(...args)) } as typeof source;
+    const hub = new TranscriptHub(counting, () => {});
+    const updates: TranscriptUpdate[] = [];
+    hub.watch(ID_A, (u) => updates.push(u));
+    await until(() => updates.length === 1);
+    hub.notice(ID_A, notice(1500));
+    expect(updates).toHaveLength(2);
+    const readsBefore = reads;
+    // The text changes: the window gets that one line in place, with no read.
+    hub.notice(ID_A, { ...notice(1600), message: { content: 'Later text' } });
+    expect(updates).toHaveLength(3);
+    expect(updates[2]).toMatchObject({ mode: 'splice', at: 1 });
+    expect(JSON.stringify(updates[2]!.messages)).toContain('Later text');
+    // The same text again: nothing at all.
+    hub.notice(ID_A, { ...notice(1700), message: { content: 'Later text' } });
+    await new Promise((r) => setTimeout(r, 150));
+    expect(updates).toHaveLength(3);
+    expect(reads).toBe(readsBefore);
+    expect(JSON.stringify(await hub.read(ID_A))).toContain('Later text');
+    hub.stop();
+  });
+
   it('keeps a notice in place across file reloads, a reopened session and a plain read', async () => {
     const { source, messages } = fakeSource([]);
     messages.set(ID_A, [at('1', 1000), at('2', 2000)]);

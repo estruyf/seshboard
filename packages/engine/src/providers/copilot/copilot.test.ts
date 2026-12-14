@@ -179,6 +179,9 @@ describe('copilotMessages', () => {
     expect(claudeTool('view', { path: '/a', view_range: [1, 2] })).toEqual({ name: 'Read', input: { file_path: '/a' } });
     expect(claudeTool('apply_patch', '*** Begin Patch')).toEqual({ name: 'apply_patch', input: { input: '*** Begin Patch' } });
     expect(claudeTool('github-mcp-server-get_file_contents', { owner: 'o' })).toEqual({ name: 'github-mcp-server-get_file_contents', input: { owner: 'o' } });
+    // A tool without a Claude Code counterpart leads with Copilot's line for the call; one with a counterpart keeps its own input.
+    expect(claudeTool('read_bash', { shellId: '302', delay: 15 }, { intentionSummary: 'Waiting up to 15 seconds for command output' })).toEqual({ name: 'read_bash', input: { intentionSummary: 'Waiting up to 15 seconds for command output', shellId: '302', delay: 15 } });
+    expect(claudeTool('view', { path: '/a' }, { intentionSummary: 'view the file at /a.' })).toEqual({ name: 'Read', input: { file_path: '/a' } });
   });
 
   it("names an MCP server's tool as Claude Code does, so a visual draws", () => {

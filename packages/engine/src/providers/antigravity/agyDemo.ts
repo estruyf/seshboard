@@ -152,7 +152,8 @@ function demoConnection(options: AcpConnectionOptions, geminiDir: string): AcpCo
   return {
     request: (method, params) => answer(method, (params ?? {}) as Record<string, unknown>) as never,
     notify: () => {},
-    initialized: () => ({ protocolVersion: 1, agentInfo: { name: 'Antigravity ACP Server', version: DEMO_VERSION } }),
+    initialized: () => DEMO_INIT,
+    ready: async () => DEMO_INIT,
     onNotification(listener) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
@@ -168,12 +169,22 @@ function demoConnection(options: AcpConnectionOptions, geminiDir: string): AcpCo
 /** The demo's Antigravity CLI version. */
 const DEMO_VERSION = '1.5.12';
 
+/** What `agy usage --json` says in the demo: the weekly limit of one group, a third used. */
+export const AGY_DEMO_USAGE = {
+  status: 'SUCCESS',
+  command: { name: 'usage', data: { groups: [{ name: 'Gemini Models', buckets: [{ id: 'gemini-weekly', name: 'Weekly Limit Remaining', window: 'weekly', remaining_fraction: 0.66, reset_time: '2099-01-01T00:00:00Z' }] }] } },
+};
+
+/** What the demo's `agy acp` says to `initialize`: no fork, so nothing of it runs. */
+const DEMO_INIT = { protocolVersion: 1, agentInfo: { name: 'Antigravity ACP Server', version: DEMO_VERSION } };
+
 /**
  * The made-up Antigravity CLI, as `ProviderOptions['antigravity']`. Its connection reads the profile's folder from the
  * `--gemini-dir` it is started with, and the demo home's `~/.gemini` without one.
  */
-export function demoAntigravity(home: string): { binary: () => Promise<AgyBinary>; createConnection: (options: AcpConnectionOptions) => AcpConnection; latestVersion: AgyLatestVersion } {
+export function demoAntigravity(home: string): { binary: () => Promise<AgyBinary>; createConnection: (options: AcpConnectionOptions) => AcpConnection; readUsage: () => Promise<unknown>; latestVersion: AgyLatestVersion } {
   return {
+    readUsage: async () => AGY_DEMO_USAGE,
     binary: async () => ({ path: '/demo/bin/agy', version: DEMO_VERSION }),
     // Up to date, so the demo never asks the network.
     latestVersion: async () => DEMO_VERSION,
@@ -208,6 +219,7 @@ export function demoAntigravity(home: string): { binary: () => Promise<AgyBinary
         },
         notify: () => {},
         initialized: () => null,
+        ready: async () => DEMO_INIT,
         onNotification(listener) {
           listeners.add(listener);
           return () => void listeners.delete(listener);

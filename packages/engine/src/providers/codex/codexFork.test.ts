@@ -257,3 +257,59 @@ describe('Ask about this session', () => {
     expect(refused.server.holds).toBe(0);
   });
 });
+
+describe("a companion's look", () => {
+  const seshboard = { command: '/Apps/Seshboard', args: ['/Apps/orchestrator-mcp.js'], env: { SESHBOARD_ORCHESTRATOR_ROLE: 'work' } };
+  function setup() {
+    const server = fakeAppServer({
+      'config/read': () => ({ config: { mcp_servers: { github: { url: 'https://example.com' }, seshboard: { url: 'https://example.com/theirs' } } } }),
+      'thread/read': () => ({ thread: thread(T, { model: 'gpt-5-mini' }) }),
+      'thread/fork': () => started(ASK),
+      'turn/start': () => ({ turn: turn('ask-turn') }),
+      'turn/interrupt': () => ({}),
+      'thread/unsubscribe': () => ({}),
+    });
+    const driver = codexDriver({ server, status: async () => ({}) as never, live: () => ({ handle: () => {} }) });
+    return { server, driver };
+  }
+  const usage = (total: number, last: number) => ({ tokenUsage: { total: { inputTokens: total, cachedInputTokens: total / 2, outputTokens: total / 10, reasoningOutputTokens: 0, totalTokens: total, cacheWriteInputTokens: 0 }, last: { inputTokens: last, cachedInputTokens: last / 2, outputTokens: last / 10, reasoningOutputTokens: 0, totalTokens: last }, modelContextWindow: 1000 } });
+
+  it("forks on the chat's model with the look's server alone, its plain tools enabled, and approves only its own calls", async () => {
+    const { server, driver } = setup();
+    const forks: string[] = [];
+    const looking = driver.look!({ sessionId: T, cwd: '/work', prompt: 'Look around', server: { name: 'seshboard', config: seshboard }, tools: ['read_notes', 'brief_card', 'mcp__gmail__search', 'Skill'], onFork: (id) => void forks.push(id) });
+    await vi.waitFor(() => expect(server.calls.some((c) => c.method === 'turn/start')).toBe(true), { interval: 2 });
+    expect(forks).toEqual([ASK]);
+    // Everything of the user's off (the same name as Seshboard's server included), Seshboard's on for this fork alone.
+    expect(server.calls.find((c) => c.method === 'thread/fork')!.params).toMatchObject({
+      ephemeral: true,
+      approvalPolicy: 'never',
+      sandbox: 'read-only',
+      model: 'gpt-5-mini',
+      config: { features: { apps: false, hooks: false, plugins: false }, mcp_servers: { github: { enabled: false }, seshboard: { ...seshboard, enabled_tools: ['read_notes', 'brief_card'], default_tools_approval_mode: 'approve' } } },
+    });
+    expect(server.calls.find((c) => c.method === 'turn/start')!.params).toMatchObject({ threadId: ASK, input: [{ text: 'Look around' }], sandboxPolicy: { type: 'readOnly' } });
+    // Its own tool's approval goes through; a command, or another server's tool, is declined.
+    const approval = (serverName: string) => ({ threadId: ASK, turnId: 'ask-turn', serverName, mode: 'form', message: 'Allow?', requestedSchema: { type: 'object', properties: {} }, _meta: { codex_approval_kind: 'mcp_tool_call', tool_name: 'x' } });
+    await expect(server.ask('mcpServer/elicitation/request', approval('seshboard'))).resolves.toEqual({ action: 'accept', content: null, _meta: null });
+    await expect(server.ask('mcpServer/elicitation/request', approval('github'))).rejects.toThrow(/can only read/);
+    await expect(server.ask('item/commandExecution/requestApproval', { threadId: ASK, turnId: 'ask-turn', itemId: 'c' })).rejects.toThrow(/can only read/);
+    // Two requests, the fork's history already in its totals: only what the look used counts.
+    server.notify('thread/tokenUsage/updated', { threadId: ASK, turnId: 'ask-turn', ...usage(1100, 100) });
+    server.notify('thread/tokenUsage/updated', { threadId: ASK, turnId: 'ask-turn', ...usage(1300, 200) });
+    server.notify('item/completed', { threadId: ASK, turnId: 'ask-turn', item: { type: 'agentMessage', id: 'm', text: 'Nothing to do.' } });
+    server.notify('turn/completed', { threadId: ASK, turn: turn('ask-turn') });
+    // The fork's total grew from 1000 to 1300: 150 cached, 150 fresh, 30 out.
+    expect(await looking).toEqual({ answer: 'Nothing to do.', spent: 0, usage: [{ model: 'gpt-5.5', tokens: { input: 150, output: 30, cacheRead: 150, cacheWrite: 0 } }] });
+    expect(server.holds).toBe(0);
+    expect(server.handling()).toBe(false);
+  });
+
+  it('reports no tokens when Codex sent none, never zero', async () => {
+    const { server, driver } = setup();
+    const looking = driver.look!({ sessionId: T, cwd: '/work', prompt: 'Look', server: { name: 'seshboard', config: seshboard }, tools: [], onFork: () => {} });
+    await vi.waitFor(() => expect(server.calls.some((c) => c.method === 'turn/start')).toBe(true), { interval: 2 });
+    server.notify('turn/completed', { threadId: ASK, turn: turn('ask-turn') });
+    expect(await looking).toMatchObject({ usage: null });
+  });
+});

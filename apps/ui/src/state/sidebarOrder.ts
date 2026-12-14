@@ -1,5 +1,5 @@
 import type { SessionRowData } from './sessionsStore.ts';
-import type { SidebarSort } from '@seshboard/protocol/bridge';
+import { elicitationWords, ELICITATION_TOOL, type SidebarSort } from '@seshboard/protocol/bridge';
 import type { PipelineRunState, RunView } from '@seshboard/protocol/client';
 import { sidebarForest } from './pipelineTree.ts';
 import { remoteTreeRunsNow, startedNow, treeRuns, usePipelineTree } from './pipelineTreeStore.ts';
@@ -11,6 +11,8 @@ export interface WaitingRequest {
   toolName: string;
   input: unknown;
   createdAt: number;
+  /** An MCP server's card: worded by its kind, never by the server's text. */
+  elicitation?: { mode: 'form' | 'url'; source?: 'mcp' | 'command' | undefined; fields?: readonly unknown[] } | null;
 }
 
 /**
@@ -106,8 +108,9 @@ export function needsYouPill(rows: readonly SessionRowData[], requests: Iterable
 }
 
 /** What a waiting request asks, in a few words: the question itself, a plan, or the tool. */
-export function waitingDetail(request: Pick<WaitingRequest, 'toolName' | 'input'> | null): string | null {
+export function waitingDetail(request: Pick<WaitingRequest, 'toolName' | 'input' | 'elicitation'> | null): string | null {
   if (!request) return null;
+  if (request.elicitation || request.toolName === ELICITATION_TOOL) return elicitationWords(request.elicitation);
   if (request.toolName === 'AskUserQuestion') {
     const questions = (request.input as { questions?: Array<{ question?: unknown }> } | null)?.questions;
     const question = Array.isArray(questions) ? questions[0]?.question : null;

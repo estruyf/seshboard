@@ -110,7 +110,7 @@ function runOf(id: string, parent: string | null): PipelineRunState {
   };
 }
 
-async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string } = {}) {
+async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; followed?: Record<string, string> } = {}) {
   const pushes: Array<{ url: string; urgency: string }> = [];
   /** Each push's VAPID header and body, apart so the tests that only count pushes stay as they are. */
   const pushBodies: Array<{ authorization: string; body: Uint8Array }> = [];
@@ -135,6 +135,8 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
   const created: Array<{ root: string; prompt: string; model: string | null; choice?: SessionChoice; images?: RemoteImage[]; orchestrator?: boolean; title?: string }> = [];
   const queued: Array<{ root: string; prompt: string; choice: SessionChoice }> = [];
   const calls: string[] = [];
+  /** Sessions listed from now on (a cleared session's new transcript turning up). */
+  const late: SessionSummary[] = [];
   /** Agent links the fake orchestrator keeps: `<session here>\n<session there>`. */
   const linked = new Set<string>();
   /** How often the triggers list was built for a phone. */
@@ -183,7 +185,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     filesDir: join(dir, 'remote-files'),
     logFile: join(dir, 'remote.log'),
     identity: async () => identity,
-    sources: () => ({ summaries: [summary(SESSION, true), summary(HIDDEN, false)].map((s) => (options.archived?.has(s.id) ? { ...s, archivedAt: Date.now() } : s)), live: [], hosts: options.hosts ?? [], permissions }),
+    sources: () => ({ summaries: [summary(SESSION, true), summary(HIDDEN, false), ...late].map((s) => (options.archived?.has(s.id) ? { ...s, archivedAt: Date.now() } : s)), live: [], hosts: options.hosts ?? [], permissions }),
     archiveAfterDays: () => 7,
     scope: () => 'switchboard',
     projects: () => [
@@ -303,6 +305,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     },
     brief: async (sessionId, label) => `Brief of ${label} (${sessionId})`,
     agentMessage: async (sessionId, text) => void calls.push(`agent message to ${sessionId}: ${text}`),
+    followedSession: (id) => options.followed?.[id] ?? id,
     lastReply: async () => 'myapp://auth/callback',
     ...(options.links ? { links: () => options.links! } : {}),
     pairBack: async (link) => (calls.push(`pair back ${link}`), link !== 'known'),
@@ -363,7 +366,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
   });
   const port = await freePort();
   const on = (change: Partial<RemoteSettings> = {}) => hub.configure({ enabled: true, port, ...change });
-  return { hub, db: cache.db, dir, port, updateRuns, on, watching, transcriptListeners, sent, sentImages, answered, created, queued, calls, reads: () => automationReads, limitOf, repo, appState, pushes, pushBodies, permissions, fromDevice, ran };
+  return { hub, late, db: cache.db, dir, port, updateRuns, on, watching, transcriptListeners, sent, sentImages, answered, created, queued, calls, reads: () => automationReads, limitOf, repo, appState, pushes, pushBodies, permissions, fromDevice, ran };
 }
 
 /** Pairs a phone through the hub, as Settings › Remote and the phone would. */
@@ -1401,6 +1404,60 @@ describe('Remote hub', () => {
     await until(() => heard.length >= 2);
     expect(heard).toEqual([`${SESSION}:Then the tests`, `${SESSION}:Then the tests`]);
     expect(calls).toContain(`dequeue ${SESSION} gone`);
+  });
+
+  it('sends an agent elsewhere\'s message for a session that /clear left to the session it went on as', async () => {
+    const cleared = '33333333-3333-4333-8333-333333333333';
+    const { hub, db, port, on, calls, late } = await setup({ followed: { [SESSION]: cleared } });
+    await on();
+    const { remote } = await pair(hub, port);
+    const device = hub.status().devices[0]!;
+    hub.agentAccess.set('in', device.id, { level: 'message', projects: 'all', modeCap: 'acceptEdits' });
+    // The engine moved what it keeps for the session to the new id (its origin row, here).
+    late.push(summary(cleared, true));
+    db.prepare('INSERT INTO remote_session_origins (session_id, device_id, device_name, started_at, agent_session_id, agent_title) VALUES (?, ?, ?, 1, ?, ?)').run(cleared, device.id, device.name, 'a1', 'Windows login fix');
+    await remote.call('session.message', { sessionId: SESSION, text: 'Still there?', agent: { sessionId: 'a1', title: 'Windows login fix' } });
+    expect(calls.at(-1)).toContain(`agent message to ${cleared}:`);
+  });
+
+  it('points a phone that has not heard of a first /clear at the session of a second one', async () => {
+    const { hub, port, on, late } = await setup();
+    await on();
+    const { remote } = await pair(hub, port);
+    const heard: string[] = [];
+    remote.on('session.idChanged', (event) => heard.push(`${event.from}>${event.to}`));
+    const b = '33333333-3333-4333-8333-333333333333';
+    const c = '44444444-4444-4444-8444-444444444444';
+    await remote.call('transcript.watch', { sessionId: SESSION });
+    hub.sessionIdChanged(SESSION, b);
+    hub.sessionIdChanged(b, c);
+    late.push(summary(c, true));
+    hub.sessionsChanged();
+    await until(() => heard.length >= 1);
+    expect(heard).toEqual([`${SESSION}>${c}`]);
+  });
+
+  it('tells a phone that watches a session that /clear moved it to a new id once that is listed, and no other phone', async () => {
+    const { hub, port, on, late } = await setup();
+    await on();
+    const { remote } = await pair(hub, port);
+    const heard: string[] = [];
+    remote.on('session.idChanged', (event) => heard.push(`${event.from}>${event.to}`));
+    const cleared = '33333333-3333-4333-8333-333333333333';
+    await remote.call('transcript.watch', { sessionId: SESSION });
+    hub.sessionIdChanged('somebody-else', 'x');
+    // The new transcript isn't in the phone's list yet: it would ask for a session it can't see, so nothing is sent.
+    hub.sessionIdChanged(SESSION, cleared);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(heard).toEqual([]);
+    late.push(summary(cleared, true));
+    hub.sessionsChanged();
+    await until(() => heard.length >= 1);
+    expect(heard).toEqual([`${SESSION}>${cleared}`]);
+    // And only once.
+    hub.sessionsChanged();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(heard).toHaveLength(1);
   });
 
   it('sends a message from Up next now, only for a session in the list', async () => {

@@ -74,6 +74,7 @@ import { IdlePanel, PANEL_IDLE_MS } from './idlePanel.ts';
 import { QuickStartPress } from './quickStartPress.ts';
 import { QuickStartActions } from './quickStartActions.ts';
 import { QuickStartUse, shouldPrewarm } from './quickStartUse.ts';
+import { keyOf, rekey } from './rekey.ts';
 import { fitsWhereSaved, placePopout, placeWindow, POPOUT_MIN, POPOUT_SIZE, WindowStateStore } from './windowState.ts';
 import { MOD_KEY_PROPERTY, MOD_MODIFIER, platformModifiers } from './smokeKeys.ts';
 import { emulateFocus, focusWindow, keepInBackground, presentWindow, stealAppFocus } from './windowFront.ts';
@@ -712,6 +713,15 @@ const WINDOW_BUTTONS = { main: { x: 16, y: 13 }, popout: { x: 16, y: 18 } } as c
 ipcMain.on(IpcChannel.focusSession, (event, sessionId: unknown) => {
   focusedSessions.set(event.sender.id, typeof sessionId === 'string' ? sessionId : null);
 });
+
+/** A session went on under another id (/clear): its pop-out and its browser window are the new id's, and so are their panels. */
+function sessionMoved(from: string, to: string): void {
+  if (rekey(popouts, from, to)) broadcastPopouts();
+  rekey(popoutViews, from, to);
+  if (rekey(browserPopouts, from, to)) broadcastBrowserPopouts();
+  rekey(browserPopoutTabs, from, to);
+  for (const [windowId, id] of focusedSessions) if (id === from) focusedSessions.set(windowId, to);
+}
 
 // A companion's view came on, switched or went (#424): the notifier holds what comes from outside its world.
 ipcMain.on(IpcChannel.companionView, (_event, view: unknown) => {
@@ -1631,7 +1641,7 @@ function selectAllInFocused(from?: unknown): void {
 function reloadInFocused(from: unknown, hard: boolean): void {
   const win = from instanceof BrowserWindow ? from : BrowserWindow.getFocusedWindow();
   if (!win) return;
-  const reloadWindow = () => (hard ? win.webContents.reloadIgnoringCache() : win.webContents.reload());
+  const reloadWindow = () => reloadPage(win, hard);
   win.webContents
     .executeJavaScript(`(() => { const detail = { hard: ${hard}, handled: false }; window.dispatchEvent(new CustomEvent('seshboard:reload-page', { detail })); return detail.handled; })()`)
     .then((handled: boolean) => !handled && reloadWindow(), reloadWindow);
@@ -1871,6 +1881,18 @@ function createWindow(): BrowserWindow {
 }
 
 /** What every window's page needs: ready tracking, a reload after a crash, links in the browser, and the page itself. */
+/**
+ * Reloads a window's page. A pop-out or browser window loads its session's address again as the session is now: it may
+ * have gone on under another id since (/clear), which the address it was opened with doesn't say.
+ */
+function reloadPage(win: BrowserWindow, hard = false): void {
+  const popout = keyOf(popouts, win);
+  const browser = keyOf(browserPopouts, win);
+  if (popout || browser) return loadRendererPage(win, popout, null, browser, hard);
+  if (hard) win.webContents.reloadIgnoringCache();
+  else win.webContents.reload();
+}
+
 function loadRenderer(win: BrowserWindow, popout?: string, panelPage: 'menubar' | 'quickstart' | null = null, browserPopout?: string): void {
   const contentsId = win.webContents.id;
   // Only a new page in the window itself: `did-start-loading` also fires for frames inside it (a previewed HTML file),
@@ -1889,7 +1911,7 @@ function loadRenderer(win: BrowserWindow, popout?: string, panelPage: 'menubar' 
     if (win.isDestroyed()) return;
     if (reloads.shouldReload(details.reason)) {
       console.error(`[main] renderer gone (${details.reason}); reloading`);
-      win.webContents.reload();
+      reloadPage(win);
     } else if (details.reason !== 'clean-exit') {
       console.error(`[main] renderer gone (${details.reason}); not reloading, it crashed too often`);
     }
@@ -1912,13 +1934,19 @@ function loadRenderer(win: BrowserWindow, popout?: string, panelPage: 'menubar' 
     if (!details.isMainFrame && isVisualFrameUrl(details.frame?.url) && !isVisualFrameUrl(details.url)) details.preventDefault();
   });
 
+  loadRendererPage(win, popout, panelPage, browserPopout);
+}
+
+/** Loads the renderer into a window: the app, or the page a pop-out, a browser window or a panel shows. */
+function loadRendererPage(win: BrowserWindow, popout?: string, panelPage: 'menubar' | 'quickstart' | null = null, browserPopout?: string, hard = false): void {
   const devUrl = process.env.ELECTRON_RENDERER_URL;
   if (devUrl) {
     const url = new URL(devUrl);
     if (popout) url.searchParams.set(POPOUT_QUERY, popout);
     if (browserPopout) url.searchParams.set(BROWSER_POPOUT_QUERY, browserPopout);
     if (panelPage) url.searchParams.set(panelPage === 'menubar' ? MENU_BAR_QUERY : QUICK_START_QUERY, '1');
-    void win.loadURL(url.toString());
+    // A hard reload (⌘⇧R) asks the dev server for the page again, as `reloadIgnoringCache` does; the packaged app's files are never cached.
+    void win.loadURL(url.toString(), hard ? { extraHeaders: 'pragma: no-cache\n' } : undefined);
   } else {
     const query: Record<string, string> | null = popout ? { [POPOUT_QUERY]: popout } : browserPopout ? { [BROWSER_POPOUT_QUERY]: browserPopout } : panelPage ? { [panelPage === 'menubar' ? MENU_BAR_QUERY : QUICK_START_QUERY]: '1' } : null;
     void win.loadFile(join(here, '../renderer/index.html'), query ? { query } : undefined);
@@ -1959,12 +1987,14 @@ function popOut(sessionId: string, view: unknown = null): void {
   // Looking at a pop-out is looking at Seshboard: the main window's taskbar button stops flashing (Notifier).
   if (process.platform !== 'darwin') win.on('focus', () => mainWindow?.flashFrame(false));
   win.on('closed', () => {
-    if (popouts.get(sessionId) !== win) return;
-    popouts.delete(sessionId);
+    // Its session may have gone on under another id since (/clear).
+    const id = keyOf(popouts, win);
+    if (!id) return;
+    popouts.delete(id);
     broadcastPopouts();
     // Closed with the window's button, the header's ×, or by archiving: the main window gets the panels as they were left
     // (it has none to get when it is closing, which is why the pop-outs close: `mainWindow` is null by then).
-    if (!quitting) returnView(sessionId, false);
+    if (!quitting) returnView(id, false);
   });
   loadRenderer(win, sessionId);
   broadcastPopouts();
@@ -2109,11 +2139,12 @@ function popOutBrowser(sessionId: string, tabs: unknown = null, url: unknown = n
   // Looking at a browser window is looking at Seshboard: the main window's taskbar button stops flashing (Notifier).
   if (process.platform !== 'darwin') win.on('focus', () => mainWindow?.flashFrame(false));
   win.on('closed', () => {
-    if (browserPopouts.get(sessionId) !== win) return;
-    browserPopouts.delete(sessionId);
+    const id = keyOf(browserPopouts, win);
+    if (!id) return;
+    browserPopouts.delete(id);
     broadcastBrowserPopouts();
     // Closed with the window's button or its last tab: the session's window gets the tabs back, for the next open.
-    if (!quitting) returnBrowser(sessionId, false);
+    if (!quitting) returnBrowser(id, false);
   });
   loadRenderer(win, undefined, null, sessionId);
   if (typeof url === 'string' && url) sendToWindow(win, IpcChannel.browserOpenUrl, url);
@@ -4115,6 +4146,18 @@ async function runProvidersStep(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, `!!document.querySelector(${JSON.stringify(`${defaultsCard} [data-default-model]`)})`, 3_000))) return 'the Copilot profile has no new session defaults';
     if (!(await chooseOption(win, `${defaultsCard} [data-default-model]`, 'gpt-5'))) return "the Copilot profile's model default does not offer Copilot's models";
     if (!(await waitInPage(win, `document.querySelector(${JSON.stringify(`${defaultsCard} [data-profile-defaults-summary]`)})?.innerText.includes('gpt-5')`, 3_000))) return "the Copilot profile's model default was not saved";
+    // Models in the menu: a move saves your order, and Use Copilot's order puts it back for the steps after.
+    const menuCard = `[data-profile="${profileId}"] [data-model-menu="${profileId}"]`;
+    await js(`document.querySelector(${JSON.stringify(`${menuCard} [data-model-menu-toggle]`)})?.click()`);
+    const firstModel = `document.querySelector(${JSON.stringify(`${menuCard} [data-model-menu-row]`)})`;
+    if (!(await waitInPage(win, `!!${firstModel}`, 5_000))) return "the Copilot profile's Models in the menu lists no models";
+    const first = String(await js(`${firstModel}.dataset.modelMenuRow`));
+    await js(`${firstModel}.querySelector('[data-model-menu-down]').click()`);
+    const menuSummary = `document.querySelector(${JSON.stringify(`${menuCard} [data-model-menu-summary]`)})`;
+    if (!(await waitInPage(win, `${firstModel}?.dataset.modelMenuRow !== ${JSON.stringify(first)} && ${menuSummary}?.innerText.includes('your order')`, 3_000))) return 'moving a model in Models in the menu did not save the order';
+    await shot(win, 'copilot-model-menu.png');
+    await js(`document.querySelector(${JSON.stringify(`${menuCard} [data-model-menu-reset]`)})?.click()`);
+    if (!(await waitInPage(win, `${firstModel}?.dataset.modelMenuRow === ${JSON.stringify(first)} && ${menuSummary}?.innerText.includes('Copilot’s order')`, 3_000))) return "Use Copilot's order did not put the models back";
 
     // 4. Start a Copilot session: New session, on the Copilot profile, for this session.
     await js(`${ready}.querySelector('[data-profile-ready-start]').click()`);
@@ -4122,9 +4165,13 @@ async function runProvidersStep(win: BrowserWindow): Promise<string> {
     const chip = `document.querySelector('${nsv} [data-profile-select]')`;
     if (!(await waitInPage(win, `${chip}?.dataset.value === ${JSON.stringify(profileId)}`, 5_000))) return 'Start a Copilot session did not open New session on the Copilot profile';
     // No project open yet (the throwaway profile has none): one with sessions is added and picked, which keeps the
-    // Copilot profile. It is removed again at the end.
+    // Copilot profile. It is removed again at the end. In the full run New session keeps the folder the profiles step
+    // left, which is no project any more (the projects step removes its own): that one is added the same way, or the
+    // link to make Copilot the project's is not offered.
     const folderOf = `document.querySelector('${nsv} [data-folder-select]')?.dataset.value`;
-    if (!(await js(`!!${folderOf}`))) {
+    const notProject = `!!document.querySelector('${nsv} [data-add-as-project]')`;
+    await waitInPage(win, `!${folderOf} || ${notProject}`, 2_000);
+    if (!(await js(`!!${folderOf} && !${notProject}`))) {
       await js(`document.querySelector('${nsv} [data-add-folder]')?.click()`);
       if (!(await waitInPage(win, "!!document.querySelector('[data-add-project-dialog] [data-known-project][data-added=\"false\"]')", 5_000))) return 'New session has no project to add';
       addedProject = (await js(
@@ -4295,7 +4342,7 @@ async function runProvidersStep(win: BrowserWindow): Promise<string> {
     await js(`${copilotUpdates}.scrollIntoView({ block: 'center' })`);
     await shot(win, 'about-copilot.png');
     await js("document.querySelector('[data-close-settings]')?.click()");
-    return `ok: offered, added in two screens without a sign in, Copilot is ready, Start opened New session on it; ${switchChecked}; ${JSON.stringify(linkText)} made it the project's; Add to queue, Schedule… and Start when… offered; Usage shows its premium requests; its session has Copilot's ⋯ menu with Rename, Fork and Rewind on its messages, and Rename… and Delete… on its row; About: ${JSON.stringify(copilotCheck)}`;
+    return `ok: offered, added in two screens without a sign in, Copilot is ready, its model menu reordered and put back, Start opened New session on it; ${switchChecked}; ${JSON.stringify(linkText)} made it the project's; Add to queue, Schedule… and Start when… offered; Usage shows its premium requests; its session has Copilot's ⋯ menu with Rename, Fork and Rewind on its messages, and Rename… and Delete… on its row; About: ${JSON.stringify(copilotCheck)}`;
   } finally {
     // Back as it was: the Copilot profile removed (its folder and sessions stay on disk; the project is on the default
     // profile again), and the sidebar's scope.
@@ -4610,6 +4657,16 @@ async function runAntigravityStep(win: BrowserWindow): Promise<string> {
     pressKey(win, 'Escape');
     if (!menuOk) return "the Antigravity session's ⋯ menu doesn't have Tools and Open in Antigravity CLI without Rename";
     if (!(await waitInPage(win, `!!${view}.querySelector('[data-toggle-ask]')`, 5_000))) return 'the Antigravity session has no Ask';
+    // Its quota (`agy usage`, the demo's weekly limit a third used) as a plan window, in the tray and in Usage's Limits.
+    const band = `(${view}.querySelector('[data-usage-band]')?.getAttribute('aria-label') ?? '')`;
+    if (!(await waitInPage(win, `${band}.includes('Weekly limit: 34% used')`, 10_000))) return `the Antigravity session's tray doesn't show its weekly limit (${JSON.stringify(await js(band))})`;
+    await js(`${view}.querySelector('[data-usage-band]').click()`);
+    await waitInPage(win, "!!document.querySelector('[data-usage-view] [data-usage-tab]')", 5_000);
+    await js("document.querySelector('[data-usage-tab=\"limits\"]')?.click()");
+    const usageOk = await waitInPage(win, "document.querySelectorAll('[data-usage-view] [data-usage-plan-windows] > *').length === 1", 10_000);
+    await js("document.querySelector('[data-usage-close]')?.click()");
+    await waitInPage(win, "!document.querySelector('[data-usage-view]')", 3_000);
+    if (!usageOk) return "Usage for the Antigravity profile doesn't show its one weekly window";
 
     // 3. New session on the Antigravity profile: its mark, models, thinking levels and modes; Start refused by the demo.
     await js("document.querySelector('[data-new-session]')?.click()");
@@ -4667,7 +4724,7 @@ async function runAntigravityStep(win: BrowserWindow): Promise<string> {
     const said = refused ? '' : String(await js("[...document.querySelectorAll('[role=alert], [role=status], [data-toast]')].map((e) => e.textContent).join(' | ')"));
     await setFieldValue(win, `${nsv} [data-composer]`, '');
     if (!refused) return `Start with the demo's Antigravity didn't say it has no Antigravity CLI to run sessions (${said || 'nothing said'})`;
-    return `ok: offered, added without a sign in, Antigravity is ready on Google AI Pro; its session has the mark, its steps, a message box, Ask, Tools and Open in Antigravity CLI; New session on it with its models (${models.filter(Boolean).join(', ')}), thinking levels and modes, and Start said the demo has no Antigravity CLI`;
+    return `ok: offered, added without a sign in, Antigravity is ready on Google AI Pro; its session has the mark, its steps, a message box, Ask, Tools, Open in Antigravity CLI and its weekly limit; New session on it with its models (${models.filter(Boolean).join(', ')}), thinking levels and modes, and Start said the demo has no Antigravity CLI`;
   } finally {
     if (profileId) {
       await openPage('profiles');
@@ -4798,7 +4855,7 @@ async function runVibeStep(win: BrowserWindow): Promise<string> {
     const efforts = await menuChoices('effort');
     if (efforts.join(',') !== ',low,medium,high') return `New session's effort menu with Vibe lists ${JSON.stringify(efforts)}`;
     const modes = await menuChoices('mode');
-    if (modes.join(',') !== 'default,acceptEdits,bypassPermissions') return `New session's mode menu with Vibe lists ${JSON.stringify(modes)}`;
+    if (modes.join(',') !== 'default,acceptEdits,auto,bypassPermissions') return `New session's mode menu with Vibe lists ${JSON.stringify(modes)}`;
     await shot(win, 'new-session-vibe.png');
     const toggle = `document.querySelector('${nsv} [data-worktree-switch]')`;
     if (await js(`${toggle}?.getAttribute('aria-checked') === 'true'`)) await js(`${toggle}.click()`);
@@ -12669,6 +12726,81 @@ async function runRunAsStep(win: BrowserWindow): Promise<string> {
  * every session it starts. No prompt reaches an agent: starts and messages are recorded, not sent.
  */
 /**
+ * MCP elicitations (docs/providers.md#mcp-elicitations): an MCP server asks a stand-in session something, as Claude Code's
+ * `onElicitation` passes it on (the engine's `smokeElicitation`). A form shows its fields and the server's markup as text,
+ * and Accept sends what was typed; a page shows its host, and Decline declines (Open would open the system browser);
+ * a form that asks for a password shows why it won't and offers Decline only. The answers come back in a file.
+ */
+async function runElicitationStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-elicitation-')));
+  const standIn = `smoke-elicit-${randomUUID()}`;
+  const host = (state: 'running' | 'closed') => engine.send({ type: 'smokeQueueHost', sessionId: standIn, cwd: folder, state });
+  const logFile = join(app.getPath('userData'), 'smoke-elicitations.jsonl');
+  const replies = (): Array<{ action: string; content?: Record<string, unknown> }> => {
+    try {
+      return readFileSync(logFile, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as { sessionId: string; reply: { action: string; content?: Record<string, unknown> } }).filter((a) => a.sessionId === standIn).map((a) => a.reply);
+    } catch {
+      return [];
+    }
+  };
+  const card = (mode: string) => `document.querySelector('[data-current-session="${standIn}"] [data-elicitation-card="${mode}"]')`;
+  const ask = (request: Record<string, unknown>) => engine.send({ type: 'smokeElicitation', sessionId: standIn, request });
+  try {
+    if (!smokeSessionId) return 'no session to switch to';
+    host('running');
+    if (!(await waitInPage(win, `!!document.querySelector('[data-session-list] [data-session-id="${standIn}"]')`, 5_000))) return 'the stand-in session did not show';
+    await js(`document.querySelector('[data-session-list] [data-session-id="${standIn}"]').click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-current-session="${standIn}"]')`, 5_000))) return 'the stand-in session did not open';
+    ask({ serverName: 'tickets', message: 'Which <b>project</b>?', mode: 'form', requestedSchema: { type: 'object', properties: { project: { type: 'string', title: 'Project' }, urgent: { type: 'boolean', title: 'Urgent' } }, required: ['project'] } });
+    if (!(await waitInPage(win, `!!${card('form')}`, 8_000))) return 'the form raised no card';
+    const look = (await js(`(() => { const c = ${card('form')}; return { message: c.querySelector('[data-elicitation-message]')?.innerHTML ?? '', fields: c.querySelectorAll('[data-elicitation-field]').length }; })()`)) as { message: string; fields: number };
+    if (!look.message.includes('&lt;b&gt;')) return `the server's message was not shown as text: ${look.message}`;
+    if (look.fields !== 2) return `the form showed ${look.fields} fields, not 2`;
+    // Accept with Project empty says what is missing and sends nothing.
+    await js(`${card('form')}.querySelector('[data-elicitation-accept]').click()`);
+    if (!(await waitInPage(win, `${card('form')}?.innerText.includes('Fill in Project')`, 3_000))) return 'Accept with an empty required field did not say so';
+    await js(`(() => { const input = ${card('form')}.querySelector('[data-elicitation-field="project"] input'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(input, 'seshboard'); input.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await js(`${card('form')}.querySelector('[data-elicitation-field="urgent"] [role=checkbox]').click()`);
+    await shot(win, 'mcp-elicitation-form.png');
+    // A form is a question: Escape in a field keeps what you typed, and ⌘↵ from the field sends it.
+    const keyInField = (key: string, mod: boolean) =>
+      js(`(() => { const input = ${card('form')}.querySelector('[data-elicitation-field="project"] input'); input.focus(); input.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, metaKey: ${mod && process.platform === 'darwin'}, ctrlKey: ${mod && process.platform !== 'darwin'}, bubbles: true, cancelable: true })); })()`);
+    await keyInField('Escape', false);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    if (replies().length || !(await js(`!!${card('form')}`))) return 'Escape in a field of the form declined it';
+    await keyInField('Enter', true);
+    if (!(await until(() => replies().length === 1, 8_000))) return '⌘↵ in a field of the form did not answer the server';
+    const accepted = replies()[0]!;
+    if (accepted.action !== 'accept' || accepted.content?.project !== 'seshboard' || accepted.content?.urgent !== true) return `Accept sent ${JSON.stringify(accepted)}`;
+    if (!(await waitInPage(win, `!${card('form')}`, 3_000))) return 'the form card stayed after Accept';
+    ask({ serverName: 'docs', message: 'Sign in to Docs', mode: 'url', url: 'https://login.example.com/auth?state=1', elicitationId: 'e1' });
+    if (!(await waitInPage(win, `!!${card('url')}`, 8_000))) return 'the page raised no card';
+    const pageHost = (await js(`${card('url')}.querySelector('[data-elicitation-host]')?.innerText ?? ''`)) as string;
+    if (pageHost !== 'login.example.com') return `the page card showed host ${JSON.stringify(pageHost)}`;
+    await js(`${card('url')}.querySelector('[data-permission-deny]').click()`);
+    if (!(await until(() => replies().length === 2, 8_000))) return 'Decline on the page did not answer the server';
+    if (replies()[1]!.action !== 'decline') return `Decline on the page sent ${JSON.stringify(replies()[1])}`;
+    ask({ serverName: 'vault', message: 'Unlock', mode: 'form', requestedSchema: { type: 'object', properties: { password: { type: 'string', title: 'Password' } } } });
+    if (!(await waitInPage(win, `!!${card('form')}?.querySelector('[data-elicitation-refused]')`, 8_000))) return 'a form asking for a password was not refused';
+    if (await js(`!!${card('form')}.querySelector('[data-elicitation-accept], [data-elicitation-field]')`)) return 'the refused form still showed a field or Accept';
+    await js(`${card('form')}.querySelector('[data-permission-deny]').click()`);
+    if (!(await until(() => replies().length === 3, 8_000))) return 'Decline on the refused form did not answer the server';
+    if (replies()[2]!.action !== 'decline') return `the refused form sent ${JSON.stringify(replies()[2])}`;
+    return 'ok: the form showed its fields and the server’s markup as text, said what was missing, Escape in a field kept it and ⌘↵ sent project and urgent; the page showed login.example.com and Decline declined; a password form offered Decline only';
+  } finally {
+    host('closed');
+    await js(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
+    await waitInPage(win, `document.querySelector('[data-current-session="${smokeSessionId}"]')`, 5_000);
+    try {
+      rmSync(folder, { recursive: true, force: true });
+    } catch {
+      // A temp folder left behind is harmless.
+    }
+  }
+}
+
+/**
  * The `seshboard` tools (docs/seshboard-tools.md): a stand-in session asks to save a demo pipeline, as its MCP server
  * would (the engine's `smokeSessionTool`). The approval card shows the steps and the risky choice unticked; Save saves
  * it. Then it asks to delete it, and Deny keeps it. The answers come back in `smoke-session-tools.jsonl`.
@@ -19941,6 +20073,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('orchestrator: instructions saved in a project, Run as › Orchestrator, three sessions in the overview and under its row, the groups follow, the way back', () => runOrchestratorStep(win), { timeoutMs: 60_000 });
   await step('claude app sub-sessions: a session the Claude app spawned and a fork nest under their parent, the row counts them, Started by and Forked from lead back', () => runClaudeAppSubSessionsStep(win));
   await step('seshboard tools: an approval card for a pipeline a session drafted, Save saves it, Open in editor saves it from there, Deny keeps it', () => runSeshboardToolsStep(win));
+  await step('mcp elicitation: an MCP server’s form, page and secret on one card, as text, ⌘↵ sends the values from a field, a secret offers Decline only', () => runElicitationStep(win));
   await step('agent links: Link with a session… links two sessions, the header chip, Pause and Unlink', () => runAgentLinksStep(win));
   await step('companions: New companion from the palette, its row opens its session, start_session asks on a card, Started by on the new session, Delete', () =>
     runCompanionsStep(win, {
@@ -20323,6 +20456,7 @@ app.whenReady().then(() => {
       return !!win && !win.isMinimized();
     },
     focusedSession: sessionOnScreen,
+    sessionMoved,
     openSession,
     openUpcoming: (scheduleId) => sendToWindow(showWindow(), IpcChannel.mainRequested, { kind: 'upcoming', filter: null, scheduleId } satisfies MainWindowRequest),
     openSyncSettings: () => openSettings('sync'),

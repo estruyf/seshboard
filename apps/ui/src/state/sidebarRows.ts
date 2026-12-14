@@ -1,4 +1,4 @@
-import { archivedSince as archivedSinceOf, isSnoozed, listedInMainList, type ListingState, type SessionScope, type SidebarSort, type StartupView } from '@seshboard/protocol/bridge';
+import { archivedSince as archivedSinceOf, ELICITATION_TOOL, isSnoozed, listedInMainList, type ListingState, type SessionScope, type SidebarSort, type StartupView } from '@seshboard/protocol/bridge';
 import { isHeldRead } from './heldRead.ts';
 import type { QueueEntry } from './queue.ts';
 import type { SessionRowData } from './sessionsStore.ts';
@@ -493,7 +493,7 @@ export function sectionOfSession(rows: readonly SessionRowData[], id: string, no
 /** What a waiting session asks for, in a few words for its row: the question, a plan, or the tool it wants to run. */
 export function waitingLabel(toolName: string | null): string {
   if (toolName === null) return 'Waiting for you';
-  if (toolName === 'AskUserQuestion') return 'Question';
+  if (toolName === 'AskUserQuestion' || toolName === ELICITATION_TOOL) return 'Question';
   if (toolName === 'ExitPlanMode') return 'Plan to review';
   return `Permission: ${toolName}`;
 }

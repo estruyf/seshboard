@@ -273,6 +273,11 @@ export class SessionIndex {
     this.written.delete(sessionId);
   }
 
+  /** Whether a session is pinned, whether or not its transcript is listed yet. */
+  isPinned(sessionId: string): boolean {
+    return this.flags.get(sessionId)?.pinned ?? false;
+  }
+
   /**
    * Pins or archives a session (or undoes it) and tells every window. Unarchiving keeps the session in the main
    * list until it has new activity: one quiet for longer than the archive days would otherwise stay under Archived.

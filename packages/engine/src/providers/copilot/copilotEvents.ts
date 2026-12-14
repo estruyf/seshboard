@@ -56,11 +56,11 @@ export const isHiddenTool = (name: string) => HIDDEN_TOOLS.has(name);
  * Copilot's tools with a Claude Code counterpart, renamed (and their input reshaped) so the transcript shows them with
  * the same cards: the command of a shell call, the diff of an edit, the file of a read.
  */
-export function claudeTool(name: string, args: unknown, mcp?: { mcpServerName?: unknown; mcpToolName?: unknown }): { name: string; input: Record<string, unknown> } {
+export function claudeTool(name: string, args: unknown, request?: { mcpServerName?: unknown; mcpToolName?: unknown; intentionSummary?: unknown }): { name: string; input: Record<string, unknown> } {
   const a = obj(args);
   // An MCP server's tool takes Claude Code's name for it, so it reads the same (and a visual draws, `mcp__visualize__…`).
-  const server = str(mcp?.mcpServerName);
-  const tool = str(mcp?.mcpToolName);
+  const server = str(request?.mcpServerName);
+  const tool = str(request?.mcpToolName);
   if (server && tool) return { name: `mcp__${claudeServerName(server)}__${tool}`, input: a };
   const path = str(a.path);
   switch (name) {
@@ -93,9 +93,13 @@ export function claudeTool(name: string, args: unknown, mcp?: { mcpServerName?: 
     }
     case 'exit_plan_mode':
       return { name: 'ExitPlanMode', input: { plan: str(a.summary) ?? '' } };
-    default:
+    default: {
       // A custom tool (apply_patch) takes its input as one string.
-      return { name, input: typeof args === 'string' ? { input: args } : a };
+      const input = typeof args === 'string' ? { input: args } : a;
+      // Copilot's own line for the call ("Waiting up to 15 seconds for command output") comes first: its row shows the first text.
+      const intent = str(request?.intentionSummary);
+      return { name, input: intent ? { intentionSummary: intent, ...input } : input };
+    }
   }
 }
 
@@ -220,6 +224,14 @@ export class CopilotConverter {
         // A call that never started or ended (declined, stopped) still shows, where it was made. Idle isn't written to
         // disk, so a stop, a shutdown and a resume end them too.
         return this.flush();
+      case 'session.compaction_complete':
+        // Claude Code's note for it. A compaction that failed changed nothing: no note.
+        return data.success === false ? [] : [{ ...base, type: 'system', message: { subtype: 'compact_boundary' } }];
+      case 'session.warning': {
+        // Copilot's own warning for the timeline (a model's rate limit, a policy): a notice, as Claude Code's are.
+        const text = str(data.message)?.trim();
+        return text ? [{ ...base, type: 'system', message: { role: 'system', content: [{ type: 'text', text }] } }] : [];
+      }
       case 'tool.execution_complete': {
         const id = str(data.toolCallId) ?? '';
         if (this.hidden.has(id)) return [];

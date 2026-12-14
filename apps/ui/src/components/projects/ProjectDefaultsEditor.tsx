@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AUTO_MODEL, branchOfBase, isBranchBase, PROVIDER_SHORT_NAMES, remoteOnlyBranches, type BranchBase, type ClaudeProfile, type Effort, type ModelOption, type PermissionMode, type ProfileDefaults, type ProjectDefaults, type ProviderMode, type WorktreeBase } from '@seshboard/protocol/client';
+import { AUTO_MODEL, menuChoices, branchOfBase, isBranchBase, PROVIDER_SHORT_NAMES, remoteOnlyBranches, type BranchBase, type ClaudeProfile, type Effort, type ModelOption, type PermissionMode, type ProfileDefaults, type ProjectDefaults, type ProviderMode, type WorktreeBase } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { globalModeLabel, MODE_CHOICES, MODE_LABEL } from '../../lib/modes.ts';
 import { useHosts } from '../../state/hostsStore.ts';
@@ -357,7 +357,7 @@ function ProviderModelSelects({
         onChange={(value) => clearGlobal({ model: value === UNSET ? null : value })}
         options={[
           { value: UNSET, label: inProject ? `Profile default (${profileModel ? nameOf(profileModel) : ownModel})` : ownModel },
-          ...provider.models.map((m) => ({ value: m.value, label: m.displayName })),
+          ...menuChoices(provider.models, defaults.model).map((m) => ({ value: m.value, label: m.displayName })),
           // A saved model stays listed while the provider's list is being asked, or no longer has it.
           ...(defaults.model && !provider.models.some((m) => m.value === defaults.model) ? [{ value: defaults.model, label: defaults.model }] : []),
         ]}

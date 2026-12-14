@@ -9,7 +9,7 @@ import { isWorktreeBase, type WorktreeBase } from './worktreeBase.ts';
 export const PermissionMode = z.enum(['default', 'acceptEdits', 'plan', 'auto', 'dontAsk', 'bypassPermissions']);
 export type PermissionMode = z.infer<typeof PermissionMode>;
 
-export const Effort = z.enum(['low', 'medium', 'high', 'xhigh', 'max']);
+export const Effort = z.enum(['minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
 export type Effort = z.infer<typeof Effort>;
 
 /** One of the models Auto can pick. */
@@ -65,6 +65,8 @@ export const BackgroundTask = z.object({
   description: z.string(),
   /** When this app first saw it running (Claude Code doesn't report the start of tasks begun before a restart). */
   startedAt: z.number(),
+  /** A one-line status of what the task does now (an agent's progress summary). Missing: none yet. */
+  summary: z.string().optional(),
 });
 export type BackgroundTask = z.infer<typeof BackgroundTask>;
 
@@ -235,6 +237,8 @@ export const SessionHostInfo = z.object({
    * (`liveLine`). Missing: between calls, or a session Seshboard doesn't run.
    */
   step: LiveStepSchema.optional(),
+  /** A command or an agent the turn waits for runs in the foreground: Run in background (Ctrl+B) has something to send. Missing: nothing does. */
+  canBackground: z.boolean().optional(),
   /** Claude Code is compacting the conversation (a `/compact` or an automatic one). Missing: it isn't. */
   compacting: z.boolean().optional(),
   /**
@@ -328,6 +332,37 @@ export function approvalReplyOf(input: unknown): ApprovalReply {
   return { options, ...(saved && typeof saved.id === 'string' ? { saved: { id: saved.id, name: typeof saved.name === 'string' ? saved.name : saved.id } } : {}) };
 }
 
+/** One field of an MCP server's form: flat values only, as the MCP spec allows. Every text is the server's, untrusted. */
+export const ElicitationField = z.object({
+  key: z.string().max(200),
+  label: z.string().max(200),
+  description: z.string().max(1000).nullable(),
+  kind: z.enum(['text', 'number', 'integer', 'boolean', 'choice']),
+  required: z.boolean(),
+  /** A choice's values and their labels. */
+  options: z.array(z.object({ value: z.string().max(500), label: z.string().max(200) })).max(100).optional(),
+  default: z.union([z.string().max(2000), z.number(), z.boolean()]).nullable(),
+});
+export type ElicitationField = z.infer<typeof ElicitationField>;
+
+/**
+ * An MCP server asks you something in the middle of a tool call (an elicitation): a form to fill in, or a page to open
+ * (`url`, `host`: its full host, shown before Open). Accept sends the form's values as the decision's `updatedInput`;
+ * Deny declines. `refused`: why Seshboard won't show it (a secret, a field it can't show), so Decline is the only answer.
+ */
+export const ElicitationCard = z.object({
+  server: z.string().max(200),
+  message: z.string().max(4000),
+  mode: z.enum(['form', 'url']),
+  fields: z.array(ElicitationField).max(30),
+  url: z.string().max(4096).nullable(),
+  host: z.string().max(300).nullable(),
+  refused: z.string().max(300).nullable(),
+  /** Who asks: an MCP server (the default), or a command the agent runs (a Copilot shell prompt: `server` is the program). */
+  source: z.enum(['mcp', 'command']).optional(),
+});
+export type ElicitationCard = z.infer<typeof ElicitationCard>;
+
 export const PermissionRequest = z.object({
   requestId: z.string(),
   sessionId: z.string(),
@@ -359,6 +394,8 @@ export const PermissionRequest = z.object({
   createdAt: z.number(),
   /** Seshboard's approval card for one of its own tools: the card shows this instead of the tool's input. */
   approval: ApprovalCard.optional(),
+  /** An MCP server's question (`ELICITATION_TOOL` in attention.ts): the card shows its form or link instead of a tool's input. */
+  elicitation: ElicitationCard.optional(),
 });
 export type PermissionRequest = z.infer<typeof PermissionRequest>;
 

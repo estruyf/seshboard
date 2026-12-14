@@ -4,11 +4,13 @@ import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import {
   SKIM_MARKS_PROMPT,
+  tooOldProblem,
   capMode,
   ORCHESTRATOR_TOKEN_ENV,
   COMPANION_GREETING,
   companionMessageFrom,
   type AgentLevel,
+  type PipelineRun,
   COMPANIONS_FOLDER,
   writeStub,
   agentName,
@@ -129,6 +131,7 @@ import {
   type RemoteAppUpdate,
   type AgentMessageApproval,
   RELAY_STARTED_ONLY,
+  inMenuOrder,
 } from '@seshboard/protocol';
 import { ClaudeAppLinks, claudeAppDirs } from './claude/claudeAppLinks.ts';
 import { LiveRegistry } from './claude/liveRegistry.ts';
@@ -243,6 +246,7 @@ import { BrowserVisits } from './browser/visits.ts';
 import { BrowserBookmarks } from './browser/bookmarks.ts';
 import { BrowserProfileError, BrowserProfiles } from './browser/profiles.ts';
 import { PinnedTabs } from './browser/pinnedTabs.ts';
+import { ContinuedSessions, moveSessionRows } from './sessions/sessionIdMove.ts';
 import { BrowserBridge } from './browser/browserBridge.ts';
 import { RoutedHostManager } from './providers/routedHosts.ts';
 import { ProviderSources } from './providers/providerSources.ts';
@@ -291,6 +295,7 @@ import { SignIns } from './signIn/signIns.ts';
 import { PipelineStore } from './pipelines/pipelineStore.ts';
 import { isRunId, RunStore } from './pipelines/runStore.ts';
 import { PipelineRunner, type StepHold } from './pipelines/runner.ts';
+import { claudeProfileFor, limitProfileFor, triggerRunTarget } from './pipelines/runTarget.ts';
 import { findNamed, runActionsFirst, runCommand } from './pipelines/actionsFirst.ts';
 import { checkoutStamp, commitAndOpen, nothingToPush, previewPush } from './pipelines/push.ts';
 import pkg from '../package.json' with { type: 'json' };
@@ -609,6 +614,11 @@ export interface Engine {
    * would (docs/seshboard-tools.md). The answer goes to `smoke-session-tools.jsonl` in the data folder.
    */
   smokeSessionTool(call: { sessionId: string; tool: string; args: Record<string, unknown> }): Promise<void>;
+  /**
+   * The smoke test (`stubQueueStarts` only): an MCP server asks a stand-in session something (an elicitation, as Claude
+   * Code's `onElicitation` passes it on); the answer goes to `smoke-elicitations.jsonl`.
+   */
+  smokeElicitation(call: { sessionId: string; request: Record<string, unknown> }): Promise<void>;
   /** The smoke test (`stubQueueStarts` only): one event a companion wakes on happens now, as its check would find it. */
   smokeCompanionEvent(call: { companionId: string; event: string }): Promise<void>;
   /** Settings › Theme › App icon, from main: the colourway paired phones show (an `AppIconKey`, Graphite with the phone's switch off). */
@@ -754,6 +764,7 @@ export function createEngine(options: EngineOptions): Engine {
     // Phones only hear these for the session they watch.
     if (name === 'session.stream') remote?.stream(payload as StreamDelta);
     if (name === 'limits.changed') remote?.limitsChanged();
+    if (name === 'session.idChanged') remote?.sessionIdChanged((payload as { from: string }).from, (payload as { to: string }).to);
     if (name === 'upNext.changed') {
       const { sessionId, queue } = payload as { sessionId: string; queue: QueuedMessage[] };
       remote?.upNextChanged(sessionId, queue);
@@ -842,6 +853,8 @@ export function createEngine(options: EngineOptions): Engine {
     ...(options.codex ? { codex: options.codex } : {}),
     ...(options.antigravity ? { antigravity: options.antigravity } : {}),
     ...(options.vibe ? { vibe: options.vibe } : {}),
+    // Vibe's account read opens a throwaway session: it is no session of the person's.
+    ephemeral: { add: (id) => void ephemeral.add(id), delete: (id) => void ephemeral.delete(id) },
     // Antigravity has no fork and Vibe's fork is a session on disk: Ask's throwaway goes to the Trash after, in main,
     // behind the guard for that provider. Without a Trash (tests), it stays.
     discard: async (provider, home, paths) => {
@@ -1155,6 +1168,7 @@ export function createEngine(options: EngineOptions): Engine {
     profiles.defaultId();
   /** The profile new sessions in a folder's project use. */
   const folderProfile = (cwd: string) => profiles.forProject(resolver.resolve(cwd).root);
+  const isClaudeProfile = (id: string) => profiles.has(id) && profiles.providerOf(id) === 'claude';
   const requireProfile = (id: string) => {
     if (!profiles.has(id)) throw new RpcError('NOT_FOUND', 'That Claude profile no longer exists');
     return id;
@@ -1188,6 +1202,10 @@ export function createEngine(options: EngineOptions): Engine {
 
   // Found again by the Claude Code updater (after an update, and on each check), so new sessions use the version installed now.
   let claude = shell.forLookup().then((env) => findClaude(env, options.claudeBinary));
+  /** A session put away (Done) keeps no background tasks (agents, commands) running where no session shows them. */
+  const endBackgroundWork = (sessionId: string) => void hosts.stopBackground(sessionId).catch(() => {});
+  const TOO_OLD_CACHE_MS = 5_000;
+  let tooOldAnswer: { at: number; problem: string | null } | null = null;
   const findClaudeAgain = () => (claude = shell.forLookup().then((env) => findClaude(env, options.claudeBinary)));
   const claudeUpdater = new ClaudeUpdater({
     store: appState,
@@ -1300,7 +1318,7 @@ export function createEngine(options: EngineOptions): Engine {
    */
   /** The last plan usage a provider's driver reported (Codex's windows), for the cost of its windows. */
   const providerSnapshots = new Map<string, UsageSnapshot | null>();
-  const planUsage = async (profileId: string, refresh: boolean, maxAgeMs?: number): Promise<{ usage: UsageSnapshot | null; error: string | null } | null> => {
+  const planUsage = async (profileId: string, refresh: boolean, maxAgeMs?: number, open?: boolean): Promise<{ usage: UsageSnapshot | null; error: string | null } | null> => {
     if (!profiles.has(profileId) || profiles.providerOf(profileId) === 'claude') return usageFor(profileId).get(refresh, maxAgeMs);
     const driver = providerProfiles.adapter(profileId)?.driver;
     if (!driver?.planUsage) return null;
@@ -1314,7 +1332,7 @@ export function createEngine(options: EngineOptions): Engine {
       providerUsageWatch.set(profileId, { driver, off });
     }
     return driver
-      .planUsage(refresh)
+      .planUsage(refresh, maxAgeMs, open)
       .then((result) => {
         if (result.usage) providerSnapshots.set(profileId, result.usage);
         return result;
@@ -1559,6 +1577,72 @@ export function createEngine(options: EngineOptions): Engine {
       markContinued.run(id, Date.now());
       sessions.republish(id);
     },
+  };
+  /**
+   * A session went on under another id: /clear starts a new transcript, and Claude Code keeps the old one as a session of
+   * its own (it stays listed and can be resumed, as with `/resume` in a terminal). What Seshboard kept for the running
+   * session follows it, and the windows move from the old id to the new one.
+   */
+  /** Which session each one that /clear left went on as, while the engine runs: agents elsewhere still know the old id. */
+  const continuedAs = new ContinuedSessions();
+  const sessionContinuedAs = (from: string, to: string) => {
+    try {
+      continuedAs.set(from, to);
+      // Read before anything moves. A second /clear comes before the first one's transcript is listed, so the name may
+      // still wait in `pendingTitles` and the pin only in the flags.
+      const pinned = sessions.isPinned(from);
+      const title = pendingTitles.get(from) ?? sessions.get(from)?.customTitle ?? null;
+      // What the database keeps moves in one transaction, or not at all; the session goes on either way.
+      let moved = false;
+      let limitsMoved = false;
+      let runIds: string[] = [];
+      cache.db.exec('BEGIN');
+      try {
+        const skipped = moveSessionRows(cache.db, from, to);
+        runIds = runner?.moveSession(from, to) ?? [];
+        orchestrator.moveLinks(from, to);
+        cache.db.exec('COMMIT');
+        moved = true;
+        limitsMoved = !skipped.includes('limit_resumes.session_id');
+        if (skipped.length > 0) log('warn', `Session ${from} went on as ${to}, which already had ${skipped.join(', ')}: those stay where they were`);
+      } catch (error) {
+        try {
+          cache.db.exec('ROLLBACK');
+        } catch {
+          // No transaction left to undo.
+        }
+        log('warn', `Moving what is kept for ${from} to ${to} failed: ${(error as Error).message}`);
+      }
+      if (owned.has(from)) hostEvents.onCreated(to);
+      else if (continued.has(from)) hostEvents.onContinued(to);
+      // Keep awake until done: the flag moves, and the old id's ends with the closing update that follows.
+      const host = hosts.list().hosts.find((h) => h.sessionId === to);
+      if (awake.has(from) && host) awake.set(to, true, host);
+      terminals.moveSession(from, to);
+      // What a terminal reports back to, and what Restart looks up, is the new id's.
+      for (const [id, report] of runReports) if (report.sessionId === from) runReports.set(id, { ...report, sessionId: to });
+      for (const [id, run] of actionRuns) if (run.sessionId === from) actionRuns.set(id, { ...run, sessionId: to });
+      orchestrator.sessionIdChanged(from, to);
+      companions.sessionIdChanged(from, to);
+      if (moved) runner?.sessionMoved(from, to, runIds);
+      if (limitsMoved) limits.sessionMoved(from, to);
+      signIns.moved(from, to);
+      // The pin and the name go with the conversation: the old transcript stays listed without them, so the sidebar has
+      // no twin. Last, and apart: a write that fails must not undo what moved above.
+      try {
+        pendingTitles.delete(from);
+        if (title) pendingTitles.set(to, title);
+        if (pinned) {
+          sessions.setFlags(to, { pinned: true });
+          sessions.setFlags(from, { pinned: false });
+        }
+      } catch (error) {
+        log('warn', `Could not move the pin and name of ${from} to ${to}: ${(error as Error).message}`);
+      }
+      log('info', `Session ${from} went on as ${to}`);
+    } finally {
+      broadcast('session.idChanged', { from, to });
+    }
   };
   /** What each session last ran with: Claude Code's and other providers' alike. */
   const sessionSettings = createSessionSettingsStore(cache.db);
@@ -2380,6 +2464,18 @@ export function createEngine(options: EngineOptions): Engine {
     onRateLimit: (profileId, sessionId, info) => insights.recordRateLimit(profileId, sessionId, info),
     env: envFor,
     claudePath: async () => (await claude)?.path,
+    // Claude Code may have been updated in a terminal since it was found (up to the updater's next check): look again,
+    // through the updater so Settings shows the version too. A too old answer stands for a few seconds, so a start
+    // that checks twice doesn't run `claude --version` twice.
+    claudeProblem: async () => {
+      if (!tooOldProblem('claude', (await claude)?.version)) return null;
+      if (tooOldAnswer && Date.now() - tooOldAnswer.at < TOO_OLD_CACHE_MS) return tooOldAnswer.problem;
+      const looked = await claudeUpdater.refresh();
+      const problem = tooOldProblem('claude', (await claude)?.version);
+      // A busy updater looked at nothing: the answer comes from the old lookup, and is not kept.
+      if (looked) tooOldAnswer = { at: Date.now(), problem };
+      return problem;
+    },
     isOpenElsewhere: (id) => !hosts.has(id) && liveList().some((l) => l.sessionId === id),
     stopLeftover: (id) => {
       const leftover = liveList().find((l) => l.sessionId === id && l.leftover);
@@ -2400,6 +2496,7 @@ export function createEngine(options: EngineOptions): Engine {
     },
     sessionProfile,
     ...hostEvents,
+    onIdChanged: (from, to) => sessionContinuedAs(from, to),
     installedPlugins: (profileId) => installedPlugins(profiles.runtime(profileId).configDir),
     // Mods draw only in this app's windows: none of these reach paired phones or the companion.
     mods: {
@@ -2496,6 +2593,7 @@ export function createEngine(options: EngineOptions): Engine {
     settings: sessionSettings,
     upNext,
     onUpNext: (sessionId, queue) => broadcast('upNext.changed', { sessionId, queue }),
+    commandsChanged: () => broadcast('commands.changed', {}),
     ...hostEvents,
     onCreated: (id, cwd) => {
       hostEvents.onCreated(id);
@@ -2544,7 +2642,7 @@ export function createEngine(options: EngineOptions): Engine {
    * Starts a session with another provider in `cwd` (a worktree `createSession` made, or the folder as it checked it
    * out): only the message, the model (with its effort), the mode and the worktree's setup apply.
    */
-  const createProviderSession = async (params: Pick<CreateSessionParams, 'cwd' | 'prompt' | 'attachments' | 'model' | 'effort' | 'permissionMode'> & { profileId: string; readOnly?: boolean; orchestrator?: boolean; appendSystem?: string | null; beforeFirstMessage?: (sessionId: string) => Promise<void> }) => {
+  const createProviderSession = async (params: Pick<CreateSessionParams, 'cwd' | 'prompt' | 'attachments' | 'model' | 'effort' | 'permissionMode'> & { profileId: string; readOnly?: boolean; unattended?: boolean; orchestrator?: boolean; appendSystem?: string | null; beforeFirstMessage?: (sessionId: string) => Promise<void> }) => {
     // A model or mode from Claude Code's defaults (a project's, a schedule's) is left out when the provider has no such one.
     const driver = providerProfiles.adapter(params.profileId)?.driver;
     const models = params.model && driver ? await driver.models().catch(() => []) : [];
@@ -2552,13 +2650,17 @@ export function createEngine(options: EngineOptions): Engine {
     const model = picked?.value ?? null;
     // An effort only for a model that takes it, and at a level it has.
     const effort = picked?.supportsEffort && params.effort && (picked.efforts ?? [params.effort]).includes(params.effort) ? params.effort : null;
-    const sessionId = await providerHosts.create({ profileId: params.profileId, cwd: params.cwd, prompt: params.prompt, attachments: params.attachments, model, effort, permissionMode: params.permissionMode, ...(params.readOnly ? { readOnly: true } : {}), ...(params.orchestrator ? { orchestrator: true } : {}), ...(params.appendSystem ? { appendSystem: params.appendSystem } : {}), ...(params.beforeFirstMessage ? { beforeFirstMessage: params.beforeFirstMessage } : {}) });
+    const sessionId = await providerHosts.create({ profileId: params.profileId, cwd: params.cwd, prompt: params.prompt, attachments: params.attachments, model, effort, permissionMode: params.permissionMode, ...(params.readOnly ? { readOnly: true } : {}), ...(params.unattended ? { unattended: true } : {}), ...(params.orchestrator ? { orchestrator: true } : {}), ...(params.appendSystem ? { appendSystem: params.appendSystem } : {}), ...(params.beforeFirstMessage ? { beforeFirstMessage: params.beforeFirstMessage } : {}) });
     void sessions.refresh();
     return { sessionId };
   };
-  /** The profile a pipeline step of another provider runs with: the first of that provider's (Settings › Profiles). */
-  const stepProviderProfile = (provider: OptionalProvider): string => {
-    const profile = profiles.providerProfiles().find((p) => p.provider === provider);
+  /**
+   * The profile a pipeline step of another provider runs with: the run's own when New session picked one of that
+   * provider's, else the first of that provider's (Settings › Profiles).
+   */
+  const stepProviderProfile = (provider: OptionalProvider, runProfileId: string | null = null): string => {
+    const all = profiles.providerProfiles();
+    const profile = all.find((p) => p.provider === provider && p.id === runProfileId) ?? all.find((p) => p.provider === provider);
     if (!profile) throw new Error(`Add a ${PROVIDER_NAMES[provider]} profile in Settings › Profiles to run this step.`);
     return profile.id;
   };
@@ -3339,7 +3441,7 @@ export function createEngine(options: EngineOptions): Engine {
       effort: draft.effort ?? null,
       profileId: draft.profileId && profiles.has(draft.profileId) ? draft.profileId : null,
       ...draftWorkspace(draft),
-    });
+    }, { unattended: true });
     // A schedule or a trigger records its session as started only once its worktree is there (#390). One that can't be
     // made fails the start, so the trigger tries again and the run says why, instead of a session that never ran and
     // that nothing finds after a restart.
@@ -3467,6 +3569,7 @@ export function createEngine(options: EngineOptions): Engine {
         const states = 'runId' in target && runner ? runner.archive(target.runId, true) : [];
         const ids = 'sessionId' in target ? (sessions.setFlags(target.sessionId, { archived: true }), [target.sessionId]) : states.map((s) => s.run.id);
         for (const id of ids) {
+          endBackgroundWork(id);
           triggerWatcher?.released(id);
           checksWatcher.release(id);
         }
@@ -3496,7 +3599,9 @@ export function createEngine(options: EngineOptions): Engine {
     // A run row is the parent, as for a pipeline started from New session (#185).
     startRun: async ({ pipelineId, projectRoot, profileId, task, title, context, unattended, autoPush }) => {
       if (!runner) throw new Error('Pipelines aren’t ready yet');
-      const state = await runner.start({ pipelineId, task, projectRoot, profileId, trigger: { title, context, unattended, autoPush } });
+      // The profile its editor shows (its own, else the project's): a Copilot one runs the steps on Copilot.
+      const target = triggerRunTarget(profileId, projectRoot, profiles);
+      const state = await runner.start({ pipelineId, task, projectRoot, profileId: target.profileId, provider: target.provider, trigger: { title, context, unattended, autoPush } });
       return state.run.id;
     },
     projectName: (root) => listProjects().find((p) => p.root === root)?.name ?? basename(root),
@@ -3648,10 +3753,15 @@ export function createEngine(options: EngineOptions): Engine {
       throw error instanceof RpcError ? error : new RpcError('PIPELINE_FAILED', (error as Error).message);
     }
   };
+  /** The Claude Code profile a run's Claude Code work uses: never a provider's profile, whatever its parent session runs. */
+  const claudeProfileOf = (run: { cwd: string; profileId: string | null }): string => claudeProfileFor(run.profileId, folderProfile(run.cwd), isClaudeProfile, BUILTIN_PROFILE_ID);
   /** What holds a run's next step: the focus limit (it never asks), or its profile's usage limit. */
-  const runHold = (run: { cwd: string; profileId: string | null }): StepHold | null => {
+  const runHold = (run: PipelineRun): StepHold | null => {
     if (queueFocus.limit !== null && focusCount() >= queueFocus.limit) return { kind: 'focus' };
-    const hit = limits.of(run.profileId && profiles.has(run.profileId) ? run.profileId : folderProfile(run.cwd));
+    // A step on another provider has no usage limit to wait on: only Claude Code's host records one.
+    const step = run.pipeline.steps[run.step];
+    const limitProfile = limitProfileFor(step?.kind === 'claude' ? step : undefined, claudeProfileOf(run));
+    const hit = limitProfile ? limits.of(limitProfile) : null;
     return hit && limitAhead(hit) ? { kind: 'limit', resetsAt: hit.resetsAt } : null;
   };
   /** The project's own setup actions (npm install and the like), in a run's new worktree, before its first step. */
@@ -3702,9 +3812,9 @@ export function createEngine(options: EngineOptions): Engine {
     },
     create: async ({ cwd, prompt, attachments, profileId, model, effort, permissionMode, readOnly, provider }) => {
       if (options.stubQueueStarts) return smokeStep({ kind: 'fresh', cwd, text: prompt });
-      // A step another provider runs starts with its first profile, its own model and mode, in the run's folder.
-      if (provider) return (await createProviderSession({ cwd, prompt, attachments, model, effort, permissionMode, readOnly, profileId: stepProviderProfile(provider) })).sessionId;
-      return hosts.create({ cwd, prompt, attachments, model, effort, permissionMode, readOnly, worktree: null, profileId: requireProfile(profileId && profiles.has(profileId) ? profileId : folderProfile(cwd)) });
+      // A step another provider runs starts with the run's profile when it is that provider's, else its first, with its own model and mode, in the run's folder.
+      if (provider) return (await createProviderSession({ cwd, prompt, attachments, model, effort, permissionMode, readOnly, unattended: true, profileId: stepProviderProfile(provider, profileId) })).sessionId;
+      return hosts.create({ cwd, prompt, attachments, model, effort, permissionMode, readOnly, worktree: null, profileId: requireProfile(claudeProfileFor(profileId, folderProfile(cwd), isClaudeProfile, BUILTIN_PROFILE_ID)) });
     },
     fork: async ({ from, prompt, model, effort, permissionMode, readOnly, provider }) => {
       if (options.stubQueueStarts) return smokeStep({ kind: 'fork', from, cwd: smokeHosts.get(from)?.cwd ?? options.dataDir, text: prompt });
@@ -3722,10 +3832,12 @@ export function createEngine(options: EngineOptions): Engine {
       await hosts.send({ sessionId, text, attachments: [], fork: false, mode: 'queue' });
       sessions.wake(sessionId);
     },
+    // Also for a session with no turn: a task Claude is told was stopped could wake it. Only a turn that works makes its end yours.
     interrupt: async (sessionId) => {
-      catchUp.interrupt(sessionId);
+      if (hosts.inTurn(sessionId)) catchUp.interrupt(sessionId);
       await hosts.interrupt(sessionId);
     },
+    stopBackground: (sessionId) => hosts.stopBackground(sessionId),
     title: (sessionId, title) => {
       pendingTitles.set(sessionId, title);
       applyTitles([sessionId]);
@@ -3734,7 +3846,7 @@ export function createEngine(options: EngineOptions): Engine {
     republishSessions: (sessionIds) => sessions.republishMany(sessionIds),
     archiveSessions: (sessionIds, archived) => {
       sessions.setArchivedMany(sessionIds, archived);
-      if (archived) for (const sessionId of sessionIds) checksWatcher.release(sessionId);
+      if (archived) for (const sessionId of sessionIds) (endBackgroundWork(sessionId), checksWatcher.release(sessionId));
     },
     hideSessions: (sessionIds) => sessions.hide(sessionIds),
     removed: (runId) => broadcast('runs.removed', { runId }),
@@ -3749,7 +3861,7 @@ export function createEngine(options: EngineOptions): Engine {
         expand: (action) => expandCommand(action.command, actionVars(sessionId, run.projectRoot, run.cwd), userShell),
         cwd: (action) => (action.cwd === 'project-root' ? run.projectRoot : run.cwd),
         shell: userShell,
-        env: { ...env, ...profileEnv(run.profileId && profiles.has(run.profileId) ? run.profileId : folderProfile(run.cwd)) },
+        env: { ...env, ...profileEnv(claudeProfileOf(run)) },
       });
     },
     lastReply: async (id) => smokeReplies.get(id) ?? lastTurn(await source.messages(id))?.finalText ?? null,
@@ -3759,11 +3871,15 @@ export function createEngine(options: EngineOptions): Engine {
       return state === 'starting' || state === 'running' ? 'working' : state === 'needs-you' ? 'waiting' : null;
     },
     asks: (id) => hosts.list().permissions.some((p) => p.sessionId === id),
-    backgroundWork: (id) => (hosts.list().hosts.find((h) => h.sessionId === id)?.backgroundTasks.length ?? 0) > 0,
+    // A Codex step doesn't wait for its terminals: they never report back to the step, and a dev server never ends. Copilot's agents and shells still write in the folder.
+    backgroundWork: (id) => {
+      const host = hosts.list().hosts.find((h) => h.sessionId === id);
+      return host?.provider !== 'codex' && (host?.backgroundTasks.length ?? 0) > 0;
+    },
     checkoutStamp: async (run) => (options.stubQueueStarts ? '' : checkoutStamp(run.cwd)),
     pushPreview: async (run) => {
       if (options.stubQueueStarts) return { message: stubCommitMessage(''), files: 0, branch: null, base: null, problem: null };
-      const profileId = run.profileId && profiles.has(run.profileId) ? run.profileId : folderProfile(run.cwd);
+      const profileId = claudeProfileOf(run);
       const about = run.parentSessionId ?? runStore.steps(run.id).findLast((s) => s.sessionId)?.sessionId ?? run.id;
       return previewPush(run.cwd, async (context) => parseCommitMessage(await commitWriter.ask(profileId, about, commitMessageInput(context), COMMIT_SYSTEM_PROMPT)), {
         env: (await shell.ready).env,
@@ -3799,7 +3915,7 @@ export function createEngine(options: EngineOptions): Engine {
     const { run } = state;
     // The brief of the run first, so Claude knows what the steps did.
     const prompt = `${text.trim()}\n\n${writeRunStub(run.pipeline.name, run.id)}`;
-    const profileId = requireProfile(run.profileId && profiles.has(run.profileId) ? run.profileId : folderProfile(run.cwd));
+    const profileId = requireProfile(claudeProfileOf(run));
     const sessionId = await hosts.create({ cwd: run.cwd, prompt, attachments: [], model: null, effort: null, permissionMode: 'default', worktree: null, profileId });
     runner!.adopt(runId, sessionId);
     pendingTitles.set(sessionId, run.title);
@@ -3897,7 +4013,7 @@ export function createEngine(options: EngineOptions): Engine {
     clearTimeout(memorySyncTimer);
     memorySyncTimer = setTimeout(() => {
       syncMemorySearch();
-      // What Codex and Copilot read of the personal memory follows its index.
+      // What Codex, Copilot and Antigravity read of the personal memory follows its index.
       sharedMemory.refresh();
     }, 500);
     memorySyncTimer.unref?.();
@@ -3905,7 +4021,7 @@ export function createEngine(options: EngineOptions): Engine {
   const startupMemorySync = setTimeout(() => syncMemorySearch(), 2_000);
   startupMemorySync.unref?.();
   /** Claude writes memory during sessions, and sync tools bring in other Macs': follow the folders that are on screen. */
-  // --- Shared memory for every tool (docs/device-sync.md): the personal folder in Codex and Copilot too ---------------
+  // --- Shared memory for every tool (docs/device-sync.md): the personal folder in Codex, Copilot and Antigravity too ---------------
   const sharedMemory = new SharedMemory({
     appState,
     personalDir: () => memory.personal().dir,
@@ -3913,8 +4029,8 @@ export function createEngine(options: EngineOptions): Engine {
     homes: (tool) => profiles.exportEntries().flatMap((e) => (e.provider === tool && e.dir ? [{ profileId: e.id, name: e.name, home: e.dir }] : [])),
     trashCopilotFile: (path, copilotHome) => trash([path], { copilotMemoryFile: copilotHome }),
   });
-  personalMemoryFor = (provider) => (provider === 'codex' || provider === 'copilot' ? sharedMemory.forDriver(provider) : null);
-  // The index changed (a memory written, by Seshboard, Claude or a sync): what Codex and Copilot read follows it.
+  personalMemoryFor = (provider) => (provider === 'codex' || provider === 'copilot' || provider === 'antigravity' || provider === 'vibe' ? sharedMemory.forDriver(provider) : null);
+  // The index changed (a memory written, by Seshboard, Claude or a sync): what Codex, Copilot and Antigravity read follows it.
   const sharedRefresh = setTimeout(() => sharedMemory.refresh(), 2_500);
   sharedRefresh.unref?.();
   /** Settings › Memory's switches: each tool, whether it uses the personal memory, and the smallest limit on the index. */
@@ -3924,7 +4040,7 @@ export function createEngine(options: EngineOptions): Engine {
     return {
       tools: [
         { tool: 'claude' as const, enabled: claudeOn, available: true, offerDismissed: true, files: claude.map((p) => ({ profileId: p.profileId, name: profiles.exportEntries().find((e) => e.id === p.profileId)?.name ?? p.profileId, path: p.claudeMd, installed: p.installed, upToDate: p.upToDate })) },
-        ...(['codex', 'copilot'] as const).map((tool) => {
+        ...(['codex', 'copilot', 'antigravity', 'vibe'] as const).map((tool) => {
           const files = sharedMemory.files(tool);
           return { tool, enabled: sharedMemory.enabled(tool), available: files.length > 0, offerDismissed: sharedMemory.offerDismissed(tool), files };
         }),
@@ -4230,7 +4346,7 @@ export function createEngine(options: EngineOptions): Engine {
   type CreateSessionParams = Parameters<Handlers<Contract>['session.create']>[0];
   /** `smokeStubCreate`: the starts the smoke test asked for, while it is on. */
   let stubCreate = false;
-  const createSession = async (params: CreateSessionParams, extra: { appendSystem?: string | null; title?: string | null } = {}) => {
+  const createSession = async (params: CreateSessionParams, extra: { appendSystem?: string | null; title?: string | null; unattended?: boolean } = {}) => {
     // Another device's new settings, skills and memory: pulled in the background, never waited for (New session pulled already).
     sync.service.pullSoon();
     // An orchestrator belongs to a project: the folder's repository, or the folder itself outside git.
@@ -4358,7 +4474,7 @@ export function createEngine(options: EngineOptions): Engine {
       : worktreeSetupFor;
     // What it reads after its agent's system prompt: an orchestrator its role, a session one started the project's instructions.
     const appendSystem = orchestratorRoot ? orchestrator.systemTextForNew(orchestratorRoot) : (extra.appendSystem ?? null);
-    const own = { ...(orchestratorRoot ? { orchestrator: true } : {}), ...(appendSystem ? { appendSystem } : {}) };
+    const own = { ...(orchestratorRoot ? { orchestrator: true } : {}), ...(appendSystem ? { appendSystem } : {}), ...(extra.unattended ? { unattended: true } : {}) };
     let sessionId: string;
     if (provider !== 'claude') {
       ({ sessionId } = await createProviderSession({ ...create, ...own, cwd, profileId, ...(setup ? { beforeFirstMessage: setup } : {}) }));
@@ -4400,8 +4516,8 @@ export function createEngine(options: EngineOptions): Engine {
       infoDir: join(options.dataDir, COMPANION_DIR),
       appVersion: options.companion.appVersion,
       ...(options.companion.socketParent ? { socketParent: options.companion.socketParent } : {}),
-      // Another provider's sessions (Copilot) take no context from the editor: Seshboard can't send to them.
-      sources: () => ({ summaries: sessions.snapshot().sessions.filter((s) => !isOtherProviderSession(s)), live: liveList(), ...hosts.list(), kept: keptSessions() }),
+      // A provider's session without a driver (it can't run here) takes no context from the editor: Seshboard can't send to it.
+      sources: () => ({ summaries: sessions.snapshot().sessions.filter((s) => !isOtherProviderSession(s) || providerHosts.handles(s.id)), live: liveList(), ...hosts.list(), kept: keptSessions() }),
       archiveAfterDays: () => retention.archiveAfterDays,
       windows: () => servers.size,
       // The browser extension's list of projects: the ones on disk, most recently active first.
@@ -4575,7 +4691,7 @@ export function createEngine(options: EngineOptions): Engine {
         if (!driver) return { problem: "This profile can't start sessions here", models: [] };
         const status = await driver.status();
         if (status.problem) return { problem: status.problem, models: [] };
-        const models = await driver.models().catch(() => []);
+        const models = inMenuOrder(await driver.models().catch(() => []), profiles.defaultsOf(profileId).modelMenu);
         return { problem: null, models: models.map(({ value, displayName, description, supportsEffort }) => ({ value, displayName, description, supportsEffort })) };
       },
       create: async (root, prompt, choice, images, orchestrator, title) => {
@@ -4642,6 +4758,7 @@ export function createEngine(options: EngineOptions): Engine {
       catchUp: (sessionId) => catchUp.get(sessionId),
       findSessions,
       brief: (sessionId, label) => links.briefElsewhere(label, sessionId),
+      followedSession: (sessionId) => continuedAs.resolve(sessionId),
       agentMessage: async (sessionId, text) => {
         // Queued as an agent's message: not a person's prompt, so it doesn't reset the target's message limits.
         await hosts.send({ sessionId, text, attachments: [], fork: false, mode: 'queue' });
@@ -4901,6 +5018,7 @@ export function createEngine(options: EngineOptions): Engine {
         title = runner?.state(sessionId)?.run.title ?? title;
       }
       // As Done by hand: a trigger's issue loses its labels, and the checks stop being followed.
+      endBackgroundWork(sessionId);
       triggerWatcher?.released(sessionId);
       checksWatcher.release(sessionId);
       mergedPending.push({ id: sessionId, title, pr });
@@ -5272,6 +5390,7 @@ export function createEngine(options: EngineOptions): Engine {
       });
       // Archived: a trigger's issue loses its working or needs input label, and its checks stop being followed.
       if (archived === true) {
+        endBackgroundWork(sessionId);
         triggerWatcher?.released(sessionId);
         checksWatcher.release(sessionId);
       }
@@ -5442,9 +5561,9 @@ export function createEngine(options: EngineOptions): Engine {
       return {};
     },
     'providers.list': () => ({ providers: providerCatalog(providerOptions) }),
-    'providers.status': async ({ profileId }) => {
+    'providers.status': async ({ profileId, open }) => {
       const adapter = providerProfiles.adapter(profileId);
-      const status = adapter && providerStatus(adapter);
+      const status = adapter && providerStatus(adapter, open);
       if (!status) return { binary: null, version: null, signedIn: false, account: null, login: null, problem: 'This profile is not one of a provider that can start sessions.' };
       return status;
     },
@@ -5748,11 +5867,13 @@ export function createEngine(options: EngineOptions): Engine {
       }
       return result;
     },
-    'session.interrupt': async ({ sessionId }) => {
-      catchUp.interrupt(sessionId);
-      await hosts.interrupt(sessionId);
+    'session.interrupt': async ({ sessionId, stopTasks }) => {
+      // With no turn to stop, nothing ends: the next turn of Claude's own would otherwise end with no catch-up card.
+      if (hosts.inTurn(sessionId)) catchUp.interrupt(sessionId);
+      await hosts.interrupt(sessionId, 'hold', stopTasks ? 'stop' : 'spare');
       return {};
     },
+    'session.background': async ({ sessionId }) => ({ backgrounded: await hosts.background(sessionId) }),
     'session.stopTask': async ({ sessionId, taskId }) => {
       await hosts.stopTask(sessionId, taskId);
       return {};
@@ -5869,8 +5990,10 @@ export function createEngine(options: EngineOptions): Engine {
     }),
     'session.capabilities': ({ sessionId, cwd, refresh, reload, profileId }) =>
       hosts.capabilities(sessionId, cwd, refresh, profileId ?? (sessionId ? sessionProfile(sessionId) : folderProfile(cwd)), reload),
-    'skills.reload': () => {
+    'skills.reload': async () => {
       hosts.reloadSkills(profiles.runtimes().map((p) => p.id));
+      // Running sessions of other agents (Copilot) read their skills again too, before the windows ask for the lists.
+      await providerHosts.reloadSkills();
       broadcast('commands.changed', {});
       return {};
     },
@@ -5909,10 +6032,10 @@ export function createEngine(options: EngineOptions): Engine {
       return {};
     },
     'models.list': () => ({ models: withStandInModel(hosts.listModels()) }),
-    'usage.get': async ({ refresh, profileId, maxAgeMs }) => {
+    'usage.get': async ({ refresh, profileId, maxAgeMs, open }) => {
       // Plan usage is Claude Code's, and a provider's whose driver reports windows of its own (Codex's rate limits).
       // Copilot's premium requests are `providers.quota`.
-      const usage = await planUsage(profileId && profiles.has(profileId) ? profileId : profiles.defaultId(), refresh, maxAgeMs);
+      const usage = await planUsage(profileId && profiles.has(profileId) ? profileId : profiles.defaultId(), refresh, maxAgeMs, open);
       if (!usage) throw new RpcError('NOT_CLAUDE_PROFILE', `${PROVIDER_NAMES[profiles.providerOf(profileId!)]} has premium requests, not plan usage`);
       return usage;
     },
@@ -6595,11 +6718,12 @@ export function createEngine(options: EngineOptions): Engine {
       pipelinesBroadcast();
       return { pipeline: pipelineStore.get(pipeline.id) ?? pipeline };
     },
-    'pipelines.run': async ({ pipelineId, parentSessionId, task, attachments, project, profileId, choices }) => {
+    'pipelines.run': async ({ pipelineId, parentSessionId, task, attachments, project, profileId, runOn, choices }) => {
       if (parentSessionId && isRunId(parentSessionId)) throw new RpcError('INVALID', 'Run a pipeline from a session.');
       if (!parentSessionId && project && !statSafe(project)?.isDirectory()) throw new RpcError('NOT_FOUND', `Folder not found: ${project}`);
       try {
-        const state = await runner!.start({ pipelineId, parentSessionId, task, attachments, ...(project ? { projectRoot: resolver.resolve(project).root ?? project } : {}), profileId, choices });
+        // Without a pick the run stays on Claude Code, whatever its parent session runs (no login: Claude Code's own error).
+        const state = await runner!.start({ pipelineId, parentSessionId, task, attachments, ...(project ? { projectRoot: resolver.resolve(project).root ?? project } : {}), profileId, provider: runOn, choices });
         return { state };
       } catch (error) {
         throw new RpcError('PIPELINE_FAILED', (error as Error).message);
@@ -7575,6 +7699,11 @@ export function createEngine(options: EngineOptions): Engine {
       const server = await orchestratorBridge.serverFor({ command: '', args: [], env: {} }, () => sessionId, companion ? 'companion' : 'session', 'all', companion?.id);
       const result = await orchestratorBridge.handle({ id: 0, token: server.env[ORCHESTRATOR_TOKEN_ENV] ?? '', tool, args });
       appendFileSync(join(options.dataDir, 'smoke-session-tools.jsonl'), `${JSON.stringify({ sessionId, tool, result })}\n`);
+    },
+    smokeElicitation: async ({ sessionId, request }) => {
+      if (!options.stubQueueStarts) return;
+      const reply = await hosts.elicit(sessionId, { serverName: String(request.serverName ?? ''), message: String(request.message ?? ''), ...request }, new AbortController().signal);
+      appendFileSync(join(options.dataDir, 'smoke-elicitations.jsonl'), `${JSON.stringify({ sessionId, reply })}\n`);
     },
     smokeOrchestrator: async ({ sessionId, projectRoot, tool, args }) => {
       if (!options.stubQueueStarts) return null;

@@ -89,6 +89,7 @@ export function SessionView({
   computerName,
   computerId,
   onOpenSession,
+  onMoved,
 }: {
   client: Client;
   /** The paired computer it is on (drafts are kept per computer). */
@@ -111,6 +112,8 @@ export function SessionView({
   computerName?: string | undefined;
   /** Opens another session (or run row) of this computer: a pipeline run's parent or one of its steps. */
   onOpenSession?: (sessionId: string) => void;
+  /** The session went on under another id (/clear): show that one. */
+  onMoved?: (sessionId: string) => void;
 }) {
   const session = sessions.sessions.find((s) => s.id === sessionId) ?? null;
   // Pipelines (#179): the run this session started, or the run and step it is a sub-session of.
@@ -267,6 +270,7 @@ export function SessionView({
       }),
       client.on('session.stream', (delta) => delta.sessionId === sessionId && setStreaming((current) => applyStream(current, delta))),
       client.on('upNext.changed', (event) => event.sessionId === sessionId && setQueue(event.queue)),
+      client.on('session.idChanged', (event) => event.from === sessionId && onMoved?.(event.to)),
       client.on('limits.changed', (event) => event.sessionId === sessionId && setLimit(event.limit)),
       client.on('catchup.changed', (event) => event.sessionId === sessionId && setCatchUp(event.catchUp)),
     ];
@@ -808,7 +812,7 @@ export function SessionView({
               working={working}
               elsewhere={jobThread && threadTarget === 'companion'}
               answering={Boolean(open)}
-              reply={session?.provider ? null : (session?.suggestion ?? null)}
+              reply={session?.suggestion ?? null}
               idle={replyDraft?.to.job ? `Reply about ${replyDraft.to.job.title}` : jobFilter && chat ? `Reply about ${chat.titles.get(jobFilter) ?? 'this job'}` : jobThread && starter ? (threadTarget === 'session' ? 'Message the session' : `Ask ${starter.name} about this job`) : idlePlaceholder}
               who={ownCompanion?.name ?? 'Claude'}
               focus={replyFocus}

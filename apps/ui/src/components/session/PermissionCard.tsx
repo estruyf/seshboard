@@ -1,11 +1,13 @@
-import { Check, CircleHelp, ClipboardList, MessageCircleQuestion, PencilLine, ShieldQuestion, SquareTerminal } from 'lucide-react';
+import { Check, CircleHelp, ClipboardList, ExternalLink, MessageCircleQuestion, PencilLine, Plug, ShieldQuestion, SquareTerminal } from 'lucide-react';
 import { requestAttention } from '@seshboard/protocol/client';
 import { CARD_LABEL, STATE_BORDER, STATE_TEXT } from '../attention/AttentionLook.tsx';
 import { useStateColour } from '../attention/useAttention.ts';
 import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { agentName, midSentence, type ApprovalCard, type PermissionDecision, type PermissionRequest } from '@seshboard/protocol/client';
+import { agentName, midSentence, type ApprovalCard, type ElicitationCard, type PermissionDecision, type PermissionRequest } from '@seshboard/protocol/client';
 import { openApprovalEditor, useApprovalEditor } from '../../state/approvalEditorStore.ts';
 import { ApprovalBody } from './ApprovalCard.tsx';
+import { ElicitationBody } from './ElicitationCard.tsx';
+import { formAnswer, initialValues, type FormValues } from './elicitationForm.ts';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { useHosts } from '../../state/hostsStore.ts';
 import { useWhy } from '../../state/whyStore.ts';
@@ -662,6 +664,55 @@ function PlanApproval({ request, titleId, cardRef }: CardProps) {
 }
 
 /**
+ * An MCP server asks you something mid-call: fill in its form and Accept, or open its page (in the system browser, never
+ * the session's) with Open. Decline says no. A refused one (a secret, a field Seshboard can't show) offers Decline only.
+ */
+function ElicitationPermission({ request, card, titleId, cardRef }: CardProps & { card: ElicitationCard }) {
+  const { respond, busy, error } = useRespond(request);
+  const [values, setValues] = useState<FormValues>(() => initialValues(card.fields));
+  const [problem, setProblem] = useState<string | null>(null);
+  const primaryRef = useFocusIfIdle();
+  const decline = () => void respond({ behavior: 'deny', message: DECLINED });
+  const accept = () => {
+    if (card.refused) return;
+    if (card.mode === 'url') {
+      // The window's open handler hands web links to the system browser.
+      window.open(card.url ?? '', '_blank', 'noopener,noreferrer');
+      void respond({ behavior: 'allow' });
+      return;
+    }
+    const answer = formAnswer(card.fields, values);
+    if ('problem' in answer) return setProblem(answer.problem);
+    void respond({ behavior: 'allow', updatedInput: answer.content });
+  };
+  // A form is a question: ⌘↵ sends it from inside a field, and Escape there keeps what you typed.
+  useCardShortcuts(cardRef, card.mode === 'form' && !card.refused ? 'question' : 'tool', 0, busy, { allow: accept, deny: decline });
+  return (
+    <div className={CARD_GRID} data-elicitation-card={card.mode}>
+      <Header request={request} icon={card.source === 'command' ? <SquareTerminal size={15} /> : <Plug size={15} />} title={request.title ?? `${card.server} has a question`} titleId={titleId} createdAt={request.createdAt} sub={request.description} />
+      <ElicitationBody
+        card={card}
+        values={values}
+        busy={busy}
+        onChange={(key, value) => {
+          setProblem(null);
+          setValues((v) => ({ ...v, [key]: value }));
+        }}
+      />
+      <div className="flex flex-wrap items-center gap-1.5">
+        {!card.refused && (
+          <Button ref={primaryRef} variant="primary" size="lg" shortcut="permission.allow" disabled={busy} onClick={accept} data-elicitation-accept icon={card.mode === 'url' ? <ExternalLink size={13} aria-hidden /> : undefined}>
+            {card.mode === 'url' ? 'Open' : 'Accept'}
+          </Button>
+        )}
+        <DenyButton label="Decline" busy={busy} onClick={decline} />
+      </div>
+      <ErrorLine error={problem ?? error} />
+    </div>
+  );
+}
+
+/**
  * A pending permission prompt, rendered above the composer. It's a labelled region, so VoiceOver
  * users can jump to it; the session view announces it when it appears.
  */
@@ -697,5 +748,7 @@ export function PermissionBody({ request, cwd, titleId, cardRef }: { request: Pe
   if (request.toolName === 'AskUserQuestion') return <AskUserQuestion request={request} titleId={titleId} cardRef={cardRef} />;
   if (request.toolName === 'ExitPlanMode') return <PlanApproval request={request} titleId={titleId} cardRef={cardRef} />;
   if (request.approval) return <ApprovalPermission request={request} card={request.approval} titleId={titleId} cardRef={cardRef} />;
+  // Keyed by request: a card that stays mounted (a job's or companion's question) starts the next form empty.
+  if (request.elicitation) return <ElicitationPermission key={request.requestId} request={request} card={request.elicitation} titleId={titleId} cardRef={cardRef} />;
   return <ToolPermission request={request} cwd={cwd} titleId={titleId} cardRef={cardRef} />;
 }

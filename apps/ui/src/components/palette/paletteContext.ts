@@ -25,7 +25,7 @@ export interface PaletteSession {
   projectRoot: string | null;
   isWorktree: boolean;
   /** Running in this app (its model, effort and mode can change); null otherwise. */
-  host: { state: HostState; contextTokens: number | null; supportsEffort: boolean; keepAwake?: boolean; supportsFastMode?: boolean; fastMode?: 'off' | 'on' | 'cooldown' } | null;
+  host: { state: HostState; contextTokens: number | null; supportsEffort: boolean; keepAwake?: boolean; supportsFastMode?: boolean; fastMode?: 'off' | 'on' | 'cooldown'; canBackground?: boolean } | null;
   /** Claude is working or waiting for you here, so it can be stopped. */
   running: boolean;
   /** What it is waiting for. */

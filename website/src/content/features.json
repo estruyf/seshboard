@@ -27,6 +27,16 @@
       "page": "sessions/sidebar"
     },
     {
+      "id": "feature:mcp-elicitation",
+      "name": "MCP servers' questions: a form or a page to open, on one card for every agent",
+      "page": "permissions"
+    },
+    {
+      "id": "feature:copilot-shell-prompts",
+      "name": "A command Copilot runs asks to confirm or for a user name: a card; a password: a note to use a terminal",
+      "page": "permissions"
+    },
+    {
       "id": "feature:note-panel",
       "name": "Note in the session header and the Note panel",
       "page": "sessions/sidebar"
@@ -862,6 +872,11 @@
       "page": "terminal-changes-git/changes"
     },
     {
+      "id": "palette:background",
+      "name": "Run in background",
+      "page": "sessions/conversation"
+    },
+    {
       "id": "palette:stop",
       "name": "Stop Claude",
       "page": "sessions/conversation"
@@ -1465,6 +1480,11 @@
       "id": "shortcut:claude.stop",
       "name": "claude.stop",
       "page": "command-palette"
+    },
+    {
+      "id": "shortcut:claude.background",
+      "name": "claude.background",
+      "page": "sessions/conversation"
     },
     {
       "id": "shortcut:composer.add-context",
@@ -2238,7 +2258,7 @@
     },
     {
       "id": "feature:copilot-sessions",
-      "name": "GitHub Copilot sessions: Settings: Profiles offers Copilot CLI when it finds it (Add Copilot profile, Not now); Add profile asks which tool runs its sessions, uses Copilot CLI's own folder and skips sign in when it is signed in already, and ends on Copilot is ready (Start a Copilot session, Use Copilot for a project, Make it the default); New session groups profiles by tool, says what switching to Copilot turned off (Back to), offers Use Copilot for the project from now on and shows its premium requests; a Copilot session's ⋯ menu (Compact, Tools, Copy the last reply, Open in Copilot CLI, Done); its models, with Copilot Fusion's tiers (Standard, High, Max) after Auto; the same permission modes as Claude, Auto mode without asking; its questions and its finished plan on the same question and plan cards as Claude's; signed in with Copilot CLI's own login",
+      "name": "GitHub Copilot sessions: Settings: Profiles offers Copilot CLI when it finds it (Add Copilot profile, Not now); Add profile asks which tool runs its sessions, uses Copilot CLI's own folder and skips sign in when it is signed in already, and ends on Copilot is ready (Start a Copilot session, Use Copilot for a project, Make it the default); New session groups profiles by tool, says what switching to Copilot turned off (Back to), offers Use Copilot for the project from now on and shows its premium requests; a Copilot session's ⋯ menu (Compact, Tools, Copy the last reply, Open in Copilot CLI, Done); its models, with Copilot Fusion's tiers (Standard, High, Max) after Auto, in your order with Models in the menu (drag, arrows, hide a model, Use Copilot's order); the same permission modes as Claude, Auto mode without asking; its questions and its finished plan on the same question and plan cards as Claude's; signed in with Copilot CLI's own login",
       "page": "settings/other-agents"
     },
     {
@@ -2258,7 +2278,32 @@
     },
     {
       "id": "feature:vibe-sessions",
-      "name": "Mistral Vibe sessions: Settings: Profiles offers Mistral Vibe when it finds the vibe CLI, uses its own folder (~/.vibe), and ends on whether Vibe is installed and signed in, with Sign in running vibe --setup in the profile's terminal; its sessions show in the sidebar with Vibe's mark, with title, folder, model and last activity, and their transcript shows prompts, replies and tool calls; New session starts one with Vibe's models and the Ask before edits, Accept edits and Bypass permissions modes, and the message box continues a session, steers a running turn, and shows Vibe's permission and question cards; Rename, Fork, Rewind (it restores the files too) and Delete to the Trash work on Vibe's sessions, effort and the model change mid-session, and Ask about this session answers from a throwaway fork; Settings: About checks the installed version against PyPI and updates with uv tool upgrade mistral-vibe, and a session shows and continues on a paired phone with a Vibe profile in New session there; the read-only notice shows the resume command, vibe --resume <id>, for sessions Seshboard isn't running",
+      "name": "Mistral Vibe sessions: Settings: Profiles offers Mistral Vibe when it finds the vibe CLI, uses its own folder (~/.vibe), and ends on whether Vibe is installed and signed in, with Sign in running vibe --setup in the profile's terminal; its sessions show in the sidebar with Vibe's mark, with title, folder, model and last activity, and their transcript shows prompts, replies and tool calls; New session starts one with Vibe's models and the Ask before edits, Accept edits, Auto mode (Vibe's Smart Approve) and Bypass permissions modes, and the message box continues a session, steers a running turn, and shows Vibe's permission and question cards; Rename, Fork, Rewind (it restores the files too) and Delete to the Trash work on Vibe's sessions, effort and the model change mid-session, and Ask about this session answers from a throwaway fork; Settings: About checks the installed version against PyPI and updates with uv tool upgrade mistral-vibe, and a session shows and continues on a paired phone with a Vibe profile in New session there; the read-only notice shows the resume command, vibe --resume <id>, for sessions Seshboard isn't running",
+      "page": "settings/other-agents"
+    },
+    {
+      "id": "feature:vibe-tools",
+      "name": "Mistral Vibe Tools: a running Vibe session lists its MCP servers with a switch (saved in Vibe's own config, so it holds for every Vibe session) and Reconnect, and its skills, which also show in the / list",
+      "page": "settings/other-agents"
+    },
+    {
+      "id": "feature:vibe-compact",
+      "name": "Compact for Mistral Vibe: the More menu or /compact with what to keep summarises the conversation in place; it shows the session as working until the summary is written",
+      "page": "settings/other-agents"
+    },
+    {
+      "id": "feature:vibe-plan-usage",
+      "name": "Mistral Vibe's plan and account: Settings › Profiles names who Vibe is signed in as and the plan, and its monthly budget shows as plan usage under the message box, in Usage, New session and Home, with what a session has spent so far on its context meter",
+      "page": "settings/other-agents"
+    },
+    {
+      "id": "feature:vibe-live-status",
+      "name": "Mistral Vibe sessions open in a Vibe window of their own show in the sidebar as working, waiting for you or between turns, and can't be deleted while open",
+      "page": "settings/other-agents"
+    },
+    {
+      "id": "feature:vibe-personal-memory",
+      "name": "Use your personal memory in Mistral Vibe: a switch in Settings › Memory writes a block into the profile's AGENTS.md, and Vibe sessions may read and write the memory folder without asking",
       "page": "settings/other-agents"
     },
     {
@@ -4808,7 +4853,7 @@
     },
     {
       "id": "shortcut:triggers.project-move",
-      "name": "Move a project in Settings › Triggers › Projects in order",
+      "name": "Move a project in Settings › Triggers › Projects in order, or a model in Settings › Profiles › Models in the menu",
       "page": "projects/triggers"
     },
     {
@@ -6558,7 +6603,7 @@
     },
     {
       "id": "feature:shared-memory-tools",
-      "name": "Use your personal memory in Codex and GitHub Copilot: offered once per tool in Settings › Memory with a preview (Turn on, Not now), a switch per tool, kept up to date, and the smallest limit on the meter",
+      "name": "Use your personal memory in Codex, GitHub Copilot, Antigravity and Mistral Vibe: offered once per tool in Settings › Memory with a preview (Turn on, Not now), a switch per tool, kept up to date, and the smallest limit on the meter",
       "page": "settings"
     },
     {

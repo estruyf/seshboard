@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BROWSER_OWNER, cleanTabName, closeTabButton, favoriteTab, linkFavorite, listedTabs, nextZoom, zoomLabel, closeTab, livePages, moveTab, NO_TABS, openTab, ownerTabs, pinTab, rememberClosed, restore, rowIndicators, sameAddress, sameGroup, showTab, stepTab, switchTabProfile, tabName, tabsOfProfile, takeClosed, unpinTab, updateTab, type TabsState } from './browserTabs.ts';
+import { BROWSER_OWNER, cleanTabName, closeTabButton, favoriteTab, linkFavorite, listedTabs, nextZoom, zoomLabel, closeTab, livePages, moveOwner, moveTab, NO_TABS, openTab, ownerTabs, pinTab, rememberClosed, restore, rowIndicators, sameAddress, sameGroup, showTab, stepTab, switchTabProfile, tabName, tabsOfProfile, takeClosed, unpinTab, updateTab, type TabsState } from './browserTabs.ts';
 
 let n = 0;
 const open = (state: TabsState, owner: string, url: string | null, focus = true) => openTab(state, owner, url, { id: `t${++n}`, now: ++n, seq: n, focus });
@@ -15,6 +15,20 @@ function three(owner = 's1') {
   }
   return { state, made };
 }
+
+describe('moveOwner', () => {
+  it('gives a session’s tabs and its tab in front to its new id', () => {
+    const { state, made } = three('s1');
+    const other = open(state, 's2', 'https://d.test/').state;
+    const moved = moveOwner(other, 's1', 's1b');
+    expect(ids(moved, 's1')).toEqual([]);
+    expect(ids(moved, 's1b')).toEqual(made);
+    expect(moved.active.get('s1b')).toBe(other.active.get('s1'));
+    expect(moved.active.has('s1')).toBe(false);
+    expect(ids(moved, 's2')).toHaveLength(1);
+    expect(moveOwner(moved, 'nobody', 'x')).toBe(moved);
+  });
+});
 
 describe('browser profiles', () => {
   it('opens the same address again in another profile, and keeps the profile when restored', () => {

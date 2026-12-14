@@ -403,4 +403,17 @@ describe("New session's choices in a run", () => {
     expect(push).toEqual(full!.steps[3]);
     expect(withRunChoices(full!, null)).toBe(full);
   });
+
+  it('puts the steps that name no tool on the provider of the run, and keeps the ones that do', () => {
+    const named = { steps: full!.steps.map((s, i) => (s.kind === 'claude' && i === 1 ? { ...s, provider: 'codex' as const } : s)) };
+    const run = withRunChoices(named, null, 'copilot');
+    expect(run.steps.filter((s) => s.kind === 'claude').map((s) => (s as { provider?: string }).provider)).toEqual(['copilot', 'codex', 'copilot']);
+    // With the box's choices too: the open ones are filled in, the tool goes along.
+    expect(withRunChoices(full!, choices, 'copilot').steps[1]).toMatchObject({ provider: 'copilot', model: 'haiku', effort: 'low' });
+    // A moved step's Claude model and effort (the built-in Plan's Opus and high) are open: the choice, else the provider's default.
+    const [plan] = withRunChoices(full!, { model: 'gpt-5-mini', effort: null, permissionMode: null }, 'copilot').steps;
+    expect(plan).toMatchObject({ provider: 'copilot', model: 'gpt-5-mini', effort: null, permissionMode: 'plan' });
+    expect(withRunChoices(full!, null, 'copilot').steps[0]).toMatchObject({ provider: 'copilot', model: null, effort: null });
+    expect(withRunChoices(full!, null, null)).toBe(full);
+  });
 });

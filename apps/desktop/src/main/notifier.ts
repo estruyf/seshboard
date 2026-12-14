@@ -32,6 +32,8 @@ export interface NotifierOptions {
   /** The session the user is looking at in the window in front (reported by its renderer). */
   focusedSession: () => string | null;
   openSession: (sessionId: string) => void;
+  /** A session went on under another id (/clear): main keeps what it holds by id (pop-outs, browser windows) under the new one. */
+  sessionMoved?: (from: string, to: string) => void;
   /** Upcoming, with a schedule's run in view (a scheduled run that went to the queue, was skipped or didn't start). */
   openUpcoming?: (scheduleId: string) => void;
   /** A trigger's project on its Triggers tab (an issue picked up, a trigger that paused). */
@@ -236,6 +238,7 @@ export class Notifier {
       this.handle(this.attention.onHost(info));
       this.cache.onHost(info);
     });
+    on('session.idChanged', ({ from, to }) => this.options.sessionMoved?.(from, to));
     on('session.permission', (request) => this.handle(this.attention.onPermission(request)));
     on('session.permissionResolved', ({ requestId }) => {
       this.attention.onPermissionResolved(requestId);

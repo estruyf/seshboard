@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CODEX_MODES, codexModeSettings, sandboxPolicy } from './codexModes.ts';
+import { CODEX_MODES, codexModeOf, codexModeSettings, modeOfSettings, sandboxPolicy } from './codexModes.ts';
 
 describe('codexModeSettings', () => {
   it('maps each of Seshboard\'s modes to a sandbox and an approval policy', () => {
@@ -25,5 +25,27 @@ describe('codexModeSettings', () => {
   it('never gives full access', () => {
     expect(sandboxPolicy('read-only')).toEqual({ type: 'readOnly', networkAccess: false });
     expect(sandboxPolicy('workspace-write').type).toBe('workspaceWrite');
+  });
+});
+
+describe('modeOfSettings', () => {
+  const read = { type: 'readOnly' };
+  const write = { type: 'workspaceWrite' };
+  it('reads back the mode each of the four sends', () => {
+    expect(modeOfSettings({ collaborationMode: { mode: 'default' }, sandboxPolicy: read, approvalPolicy: 'on-request' })).toBe('default');
+    expect(modeOfSettings({ collaborationMode: { mode: 'default' }, sandboxPolicy: write, approvalPolicy: 'on-request' })).toBe('acceptEdits');
+    expect(modeOfSettings({ collaborationMode: { mode: 'default' }, sandboxPolicy: write, approvalPolicy: 'never' })).toBe('auto');
+    expect(modeOfSettings({ collaborationMode: { mode: 'plan' }, sandboxPolicy: read, approvalPolicy: 'on-request' })).toBe('plan');
+  });
+
+  it('says nothing for settings that are none of them', () => {
+    expect(modeOfSettings({ sandboxPolicy: { type: 'dangerFullAccess' }, approvalPolicy: 'never' })).toBeNull();
+    expect(modeOfSettings({ sandboxPolicy: read, approvalPolicy: 'never' })).toBeNull();
+    expect(modeOfSettings({})).toBeNull();
+  });
+
+  it("names Claude Code's other modes as Ask before edits", () => {
+    expect(codexModeOf('dontAsk')).toBe('default');
+    expect(codexModeOf('auto')).toBe('auto');
   });
 });

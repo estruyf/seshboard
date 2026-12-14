@@ -42,3 +42,19 @@ export function codexModeSettings(mode: PermissionMode, readOnly = false): Codex
 export function sandboxPolicy(sandbox: SandboxMode, writableRoots: readonly string[] = []): SandboxPolicy {
   return sandbox === 'read-only' ? { type: 'readOnly', networkAccess: false } : { type: 'workspaceWrite', writableRoots: [...writableRoots], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false };
 }
+
+/**
+ * The mode a thread's settings (`thread/settings/updated`) stand for, as Seshboard names them; null for settings that
+ * match none of the four (a sandbox Seshboard never asks for), so the mode shown stays. Plan mode is the collaboration
+ * mode; the rest is the sandbox and the approval policy, as `MODES` has them.
+ */
+export function modeOfSettings(settings: { collaborationMode?: { mode?: unknown } | null; sandboxPolicy?: { type?: unknown } | null; approvalPolicy?: unknown }): PermissionMode | null {
+  if (settings.collaborationMode?.mode === 'plan') return 'plan';
+  const sandbox = settings.sandboxPolicy?.type;
+  if (sandbox === 'readOnly') return settings.approvalPolicy === 'on-request' ? 'default' : null;
+  if (sandbox === 'workspaceWrite') return settings.approvalPolicy === 'never' ? 'auto' : settings.approvalPolicy === 'on-request' ? 'acceptEdits' : null;
+  return null;
+}
+
+/** A mode as Codex has it: the four it offers, and Ask before edits for any other (`codexModeSettings`). */
+export const codexModeOf = (mode: PermissionMode): PermissionMode => (mode === 'acceptEdits' || mode === 'plan' || mode === 'auto' ? mode : 'default');

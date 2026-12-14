@@ -642,8 +642,12 @@ export const contract = {
     // --- Providers: agents besides Claude Code that a profile can use -------------------------
     'providers.list': { params: z.object({}), result: ProvidersSnapshot },
     /** Whether a provider profile's CLI is installed and signed in there (it starts the profile's runtime to ask). */
-    'providers.status': { params: z.object({ profileId: ProfileId }), result: ProviderStatus },
-    /** The models a provider profile's account offers. */
+    'providers.status': {
+      /** `open`: Settings shows the profile: Vibe's account (its plan) is read then, else its last read is used. */
+      params: z.object({ profileId: ProfileId, open: z.boolean().optional() }),
+      result: ProviderStatus,
+    },
+    /** The models a provider profile's account offers: every one, in the provider's order. The UI puts them in the profile's menu order (`inMenuOrder`, `ProfileDefaults.modelMenu`). */
     'providers.models': { params: z.object({ profileId: ProfileId }), result: z.object({ models: z.array(ModelOption) }) },
     /** The slash commands a new session with a provider profile has (New session's `/` list). */
     'providers.commands': { params: z.object({ profileId: ProfileId }), result: z.object({ commands: z.array(SlashCommand) }) },
@@ -907,7 +911,13 @@ export const contract = {
     },
     /** The threads kept for a session, newest first. */
     'session.askThreads': { params: z.object({ sessionId: SessionId }), result: AskThreadList },
-    'session.interrupt': { params: z.object({ sessionId: SessionId }), result: z.object({}) },
+    /** Stops Claude's turn. Its background tasks keep running unless `stopTasks` (Stop and archive, Run again) ends them too; Stop all in the tasks list is `session.stopTask` for each. */
+    'session.interrupt': { params: z.object({ sessionId: SessionId, stopTasks: z.boolean().optional() }), result: z.object({}) },
+    /**
+     * Sends the shell command or subagent Claude waits for to the background, as Ctrl+B does in the terminal: the turn
+     * goes on and a notification comes when it ends. `backgrounded` is false when none of the calls Seshboard knew in the foreground was still there (it ended meanwhile). Throws when background tasks are turned off for the session.
+     */
+    'session.background': { params: z.object({ sessionId: SessionId }), result: z.object({ backgrounded: z.boolean() }) },
     /** Stops one of the session's background tasks (a shell command, subagent or workflow); Claude is told it was stopped. */
     'session.stopTask': { params: z.object({ sessionId: SessionId, taskId: z.string() }), result: z.object({}) },
     /**
@@ -1035,6 +1045,8 @@ export const contract = {
         profileId: ProfileId.optional(),
         /** Without `refresh`: how old cached numbers may be before this fetches again (default a minute). The window coming back into focus passes two minutes. */
         maxAgeMs: z.number().int().positive().optional(),
+        /** The Usage view is open on the profile: Vibe's plan is read then (else its last read answers, with its age in `fetchedAt`). */
+        open: z.boolean().optional(),
       }),
       result: z.object({ usage: UsageSnapshot.nullable(), error: z.string().nullable() }),
     },
@@ -1832,6 +1844,12 @@ export const contract = {
         attachments: z.array(ImageAttachment).max(20).default([]),
         project: AbsolutePath.nullable().default(null),
         profileId: z.string().min(1).max(100).nullable().default(null),
+        /**
+         * The provider the user put the run on (New session on a Copilot profile, Run pipeline in a Copilot session): the
+         * steps that name no tool of their own run there. Null: they stay as the pipeline has them (Claude Code), whatever
+         * the parent session or profile is.
+         */
+        runOn: OptionalProviderSchema.nullable().default(null),
         /** New session's model, effort and mode: the steps that don't set their own take them. Null: none. */
         choices: z.object({ model: z.string().max(200).nullable(), effort: Effort.nullable(), permissionMode: PermissionMode.nullable() }).nullable().default(null),
       }),
@@ -2259,13 +2277,13 @@ export const contract = {
     'memory.shared': { params: z.object({}), result: SharedMemoryStatus },
     /** What turning a tool's use of the personal memory on would change in each of its profiles' files, before anything is written. */
     'memory.sharedPreview': {
-      params: z.object({ tool: z.enum(['codex', 'copilot']) }),
+      params: z.object({ tool: z.enum(['codex', 'copilot', 'antigravity', 'vibe']) }),
       result: z.object({ files: z.array(z.object({ profileId: z.string(), path: z.string(), exists: z.boolean(), diff: z.string() })) }),
     },
     /** Not now on Settings › Memory's one-time card ("Use your personal memory in Codex too"): it isn't offered again here. */
-    'memory.dismissSharedOffer': { params: z.object({ tool: z.enum(['codex', 'copilot']) }), result: SharedMemoryStatus },
-    /** Codex or Copilot uses the personal memory, or stops: its files written, or taken out again (Copilot's file to the Trash). */
-    'memory.setShared': { params: z.object({ tool: z.enum(['codex', 'copilot']), enabled: z.boolean() }), result: SharedMemoryStatus },
+    'memory.dismissSharedOffer': { params: z.object({ tool: z.enum(['codex', 'copilot', 'antigravity', 'vibe']) }), result: SharedMemoryStatus },
+    /** Codex, Copilot or Antigravity uses the personal memory, or stops: its files written, or taken out again (Copilot's file to the Trash). */
+    'memory.setShared': { params: z.object({ tool: z.enum(['codex', 'copilot', 'antigravity', 'vibe']), enabled: z.boolean() }), result: SharedMemoryStatus },
     /** Remove from Claude Code: takes only the marked block out of every profile's CLAUDE.md; the memory files stay. */
     'memory.removeBlock': { params: z.object({}), result: PersonalMemory },
     /** Moves a memory between the project's folder and the personal one, with both MEMORY.md lines. NAME_TAKEN when the name is. */
@@ -2473,6 +2491,11 @@ export const contract = {
     /** A watched checkout's changes (`git.watch`), for the cwd and base it was watched with; null and `error` outside git. */
     'git.changed': z.object({ cwd: z.string(), base: ChangesBase, changes: GitChanges.nullable(), error: z.string().nullable() }),
     'session.host': SessionHostInfo,
+    /**
+     * A running session went on under another id: /clear (and leaving plan mode with a clean context) starts a new
+     * transcript. Its windows follow it from `from` to `to`; `from` stays listed as a session of its own.
+     */
+    'session.idChanged': z.object({ from: SessionId, to: SessionId }),
     /** Claude Code reported a new model list (replaces the one from `models.list`). */
     'models.changed': z.object({ models: z.array(ModelOption) }),
     'session.stream': StreamDelta,

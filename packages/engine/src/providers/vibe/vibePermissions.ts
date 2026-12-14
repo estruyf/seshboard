@@ -14,11 +14,11 @@ const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const fileName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 
 /** What the callback's effect would run, as the card shows the tool. */
-function effectOf(detail: Loose): { toolName: string; input: Loose } | null {
+function effectOf(detail: Loose): { toolName: string; input: Loose; kind: string | null } | null {
   const effect = obj(detail.effect);
   const name = str(effect.toolName)?.trim();
   if (!name) return null;
-  return { toolName: name, input: obj(effect.input) };
+  return { toolName: name, input: obj(effect.input), kind: str(effect.kind) };
 }
 
 /** Whether Vibe takes this answer: all of them when it doesn't list them (`choices`). */
@@ -43,10 +43,10 @@ export function vibePermissionRequest(requestId: string, request: VibeServerRequ
     case 'approval': {
       const effect = effectOf(detail);
       if (!effect) return null;
-      const { name, input: mapped } = vibeToolCard(effect.toolName, effect.input);
+      const { name, input: mapped } = vibeToolCard(effect.toolName, effect.input, { kind: effect.kind, agentName: str(obj(detail.effect).agentName) });
       toolName = name;
       input = mapped;
-      const verb = { Bash: 'run a command', Edit: `edit ${fileName(str(mapped.file_path) ?? '')}`, Write: `create ${fileName(str(mapped.file_path) ?? '')}`, Read: `read ${fileName(str(mapped.file_path) ?? '')}` }[name];
+      const verb = { Bash: 'run a command', Edit: `edit ${fileName(str(mapped.file_path) ?? '')}`, Write: `create ${fileName(str(mapped.file_path) ?? '')}`, Read: `read ${fileName(str(mapped.file_path) ?? '')}`, MultiEdit: `edit ${fileName(str(mapped.file_path) ?? '')}`, WebFetch: 'fetch a page', WebSearch: 'search the web' }[name];
       title = verb ? `Vibe wants to ${verb}` : `Vibe wants to use ${name}`;
       description = str(detail.reason);
       // Vibe's "for this session" keeps asking nothing until the session ends; a grant for every session to come

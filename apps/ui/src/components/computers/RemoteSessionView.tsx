@@ -975,7 +975,7 @@ function RemoteComposer({ client, computer, session, working, answering, onSent,
   // sends it, and grey text that Tab puts in the box (Settings › Conversation › Suggested replies, this computer's).
   const quickRepliesOn = usePreferences((p) => p.prefs.quickReplies);
   const reply = quickReplyOf({
-    reply: session.provider ? null : session.suggestion,
+    reply: session.suggestion,
     enabled: quickRepliesOn,
     text: draft,
     chips: 0,

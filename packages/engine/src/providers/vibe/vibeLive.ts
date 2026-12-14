@@ -1,6 +1,6 @@
 import type { RawSessionMessage } from '../../claude/transcript.ts';
 import type { DriverEvents } from '../provider.ts';
-import { vibeMessages } from './vibeEvents.ts';
+import { vibeContext, vibeMessages, type VibeContext } from './vibeEvents.ts';
 import type { HistoryItem } from './vibeProtocol.ts';
 
 type Loose = Record<string, unknown>;
@@ -12,6 +12,22 @@ const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 
 /** What one running session's notifications report (`DriverEvents` without the cards, which the driver asks for). */
 export type VibeLiveEvents = Pick<DriverEvents, 'stream' | 'messages' | 'state' | 'usage' | 'model'>;
+
+/**
+ * What a session has cost in dollars, from its `session/statsUpdated` totals as Vibe's own `session_cost` counts it:
+ * prompt tokens less the cached ones at the input price, the cached ones at the cached price (the input price when
+ * Vibe names none), and the completion at the output price. Null when the prices or tokens are missing.
+ */
+export function sessionCost(stats: Loose): number | null {
+  const prompt = num(stats.sessionPromptTokens);
+  const completion = num(stats.sessionCompletionTokens);
+  const input = num(stats.inputPricePerMillion);
+  const output = num(stats.outputPricePerMillion);
+  if (prompt === null || completion === null || input === null || output === null) return null;
+  const cached = Math.min(num(stats.sessionCachedTokens) ?? 0, prompt);
+  const cachedPrice = num(stats.cachedInputPricePerMillion) ?? input;
+  return ((prompt - cached) * input + cached * cachedPrice + completion * output) / 1_000_000;
+}
 
 /** A JSON Patch token's target: the key of an object, or the index of an array (`-`: the end). */
 function stepOf(value: unknown, token: string): { parent: unknown; key: string | number } | null {
@@ -107,15 +123,21 @@ export class VibeLive {
   /** The session as `session/updated`'s patches last left it (its model is the one reported). */
   private session: Loose | null = null;
   private streaming = false;
+  /** What entries need of the ones before them (a subagent's report goes to the card that spawned it). */
+  private readonly context: VibeContext = vibeContext();
 
   constructor(
     private readonly events: VibeLiveEvents,
     private model: string | null = null,
   ) {}
 
-  /** The session as `session/start` or `session/resume` answered it: its model is what the replies carry. */
-  setSession(session: unknown): void {
+  /**
+   * The session as `session/start` or `session/resume` answered it: its model is what the replies carry. `history`, on a
+   * resume, is what was said before: the entries that come later (a subagent's report) find their cards in it.
+   */
+  setSession(session: unknown, history: readonly HistoryItem[] = []): void {
     this.session = obj(session);
+    if (history.length) vibeMessages(history, str(this.session.model) ?? this.model, this.context);
     const model = str(this.session.model);
     if (model && model !== this.model) {
       this.model = model;
@@ -159,7 +181,7 @@ export class VibeLive {
         // The turn's whole conversation goes out once more, in order: what a later read gives, however the patches
         // arrived. The transcript replaces by id, so the messages it already has stay as they are.
         if (turnId) {
-          const messages = [...this.entries.values()].filter((entry) => str(entry.turnId) === turnId).flatMap((entry) => vibeMessages([entry as unknown as HistoryItem], this.model));
+          const messages = [...this.entries.values()].filter((entry) => str(entry.turnId) === turnId).flatMap((entry) => vibeMessages([entry as unknown as HistoryItem], this.model, this.context));
           this.emit(messages);
         }
         if (turn.status === 'failed') this.events.state('error', str(obj(turn.error).message) ?? 'Vibe stopped with an error');
@@ -167,9 +189,16 @@ export class VibeLive {
         return;
       }
       case 'session/statsUpdated': {
-        const tokens = num(obj(params.stats).contextTokens);
+        const stats = obj(params.stats);
+        const tokens = num(stats.contextTokens);
         const max = num(params.contextWindow);
-        if (tokens !== null && max !== null && max > 0) this.events.usage({ contextTokens: tokens, contextMax: max });
+        const cost = sessionCost(stats);
+        // The context meter, and what the session has cost so far (a free model costs nothing, so says nothing).
+        const usage = {
+          ...(tokens !== null && max !== null && max > 0 ? { contextTokens: tokens, contextMax: max } : {}),
+          ...(cost !== null && cost > 0 ? { spent: { amount: cost, unit: 'USD' } } : {}),
+        };
+        if (Object.keys(usage).length) this.events.usage(usage);
         return;
       }
       case 'session/updated': {
@@ -190,29 +219,33 @@ export class VibeLive {
     }
   }
 
-  /** An entry changed: a reply still being written streams, everything else goes out complete. */
+  /** An entry changed: a reply or thinking still being written streams, everything else goes out complete. */
   private changed(id: string): void {
     const entry = this.entries.get(id);
     if (!entry) return;
-    const writing = str(entry.type) === 'message' && str(entry.role) === 'assistant' && str(entry.generationStatus) === 'in_progress';
+    const kind = str(entry.type) === 'reasoning' ? 'thinking' : str(entry.type) === 'message' && str(entry.role) === 'assistant' ? 'text' : null;
+    const writing = kind !== null && str(entry.generationStatus) === 'in_progress';
     if (!writing) {
       this.texts.delete(id);
-      this.emit(vibeMessages([entry as unknown as HistoryItem], this.model));
+      this.emit(vibeMessages([entry as unknown as HistoryItem], this.model, this.context));
       return;
     }
-    const text = arr(entry.content)
-      .map(obj)
-      .filter((block) => str(block.type) === 'text')
-      .map((block) => str(block.text) ?? '')
-      .join('\n\n');
+    const text =
+      kind === 'thinking'
+        ? (str(entry.text) ?? '')
+        : arr(entry.content)
+            .map(obj)
+            .filter((block) => str(block.type) === 'text')
+            .map((block) => str(block.text) ?? '')
+            .join('\n\n');
     const before = this.texts.get(id) ?? '';
     this.texts.set(id, text);
     if (text === before) return;
-    if (text.startsWith(before)) this.delta('text', text.slice(before.length));
+    if (text.startsWith(before)) this.delta(kind, text.slice(before.length));
     else {
       // Text replaced from the start (a retry): the next complete message takes the streamed one's place.
       this.clear();
-      this.delta('text', text);
+      this.delta(kind, text);
     }
   }
 
@@ -223,7 +256,7 @@ export class VibeLive {
     this.events.messages(messages);
   }
 
-  private delta(kind: 'text', text: string): void {
+  private delta(kind: 'text' | 'thinking', text: string): void {
     if (!text) return;
     this.streaming = true;
     this.events.stream({ kind, text });

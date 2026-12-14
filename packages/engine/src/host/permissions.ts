@@ -1,4 +1,5 @@
 import type { PermissionUpdate } from '@anthropic-ai/claude-agent-sdk';
+import { ELICITATION_TOOL } from '@seshboard/protocol';
 
 const DESTINATION: Record<string, string> = {
   session: 'for this session',
@@ -188,7 +189,7 @@ export function commandPrograms(command: string): string[] {
 }
 
 /** Tools that ask the person something rather than for permission: no mode answers them. */
-const QUESTION_TOOLS = new Set(['AskUserQuestion', 'ExitPlanMode']);
+const QUESTION_TOOLS = new Set(['AskUserQuestion', 'ExitPlanMode', ELICITATION_TOOL]);
 const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit']);
 
 /**
