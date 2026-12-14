@@ -450,9 +450,9 @@ export class ProviderHosts {
     return !!this.adapterOf(profileId)?.driver?.answerOnce;
   }
 
-  /** The cheapest model this provider profile's account has, null when its driver can't tell. */
+  /** The cheapest model this provider profile's account has, null when its driver can't tell. A failed lookup rejects: the caller tells that from "none" and doesn't keep it long. */
   async cheapModel(profileId: string): Promise<string | null> {
-    return (await this.adapterOf(profileId)?.driver?.cheapModel?.().catch(() => null)) ?? null;
+    return (await this.adapterOf(profileId)?.driver?.cheapModel?.()) ?? null;
   }
 
   /**

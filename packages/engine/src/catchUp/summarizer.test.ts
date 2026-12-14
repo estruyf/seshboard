@@ -104,6 +104,16 @@ describe('Summarizer with a fallback', () => {
     expect(starts).toBe(2);
   });
 
+  it('asks the fallback once for a call, even when it had no answer and Claude Code fails again', async () => {
+    const other = vi.fn(async () => null);
+    const { ask } = summarizer(fakeSdk(signedOut), { fallback: other, answerMs: 1_000, startMs: 1_000 });
+    expect(await ask.ask('p', 'copilot-session', 'i', 's')).toBeNull();
+    expect(other).toHaveBeenCalledTimes(1);
+    // Within the minute the early try runs first, and Claude Code's second failure doesn't ask again.
+    expect(await ask.ask('p', 'copilot-session', 'i', 's')).toBeNull();
+    expect(other).toHaveBeenCalledTimes(2);
+  });
+
   it('does nothing without a fallback', async () => {
     expect(await summarizer(fakeSdk(signedOut)).ask.ask('p', 's1', 'i', 's')).toBeNull();
   });
@@ -141,18 +151,39 @@ describe('providerFallback', () => {
     expect(await codex.fallback('copilot-session', 'in', 'sys', 5_000)).toBeNull();
     expect(codex.asked).toEqual([]);
   });
-  it('uses the default model when the model list hangs or fails, and does not remember that', async () => {
+  it('uses the default model when the model list hangs or fails, and remembers that only for a minute', async () => {
     let calls = 0;
-    const hang = deps({ modelMs: 20, cheapModel: () => (calls++, new Promise<string | null>(() => {})) });
+    let skew = 0;
+    const hang = deps({ now: () => Date.now() + skew, modelMs: 20, cheapModel: () => (calls++, new Promise<string | null>(() => {})) });
     expect(await hang.fallback('copilot-session', 'in', 'sys', 5_000)).toBe('the card');
     expect(hang.asked[0]!.model).toBeNull();
     // The wait is part of the helper's time.
     expect(hang.asked[0]!.timeoutMs).toBeLessThan(5_000);
+    // A burst during an outage doesn't start a lookup each.
+    await hang.fallback('copilot-session', 'in', 'sys', 5_000);
+    expect(calls).toBe(1);
+    skew = 61_000;
     await hang.fallback('copilot-session', 'in', 'sys', 5_000);
     expect(calls).toBe(2);
     const reject = deps({ cheapModel: async () => { throw new Error('runtime gone'); } });
     expect(await reject.fallback('copilot-session', 'in', 'sys', 5_000)).toBe('the card');
     expect(reject.asked[0]!.model).toBeNull();
+  });
+
+  it('asks again after a minute when the lookup failed or found nothing, not after five', async () => {
+    let at = 0;
+    const answers: Array<string | null | Error> = [new Error('runtime not ready'), null, 'gpt-6-luna'];
+    const { fallback, asked } = deps({ now: () => at, cheapModel: async () => { const a = answers.shift()!; if (a instanceof Error) throw a; return a; } });
+    await fallback('copilot-session', 'in', 'sys', 5_000);
+    at += 61_000;
+    await fallback('copilot-session', 'in', 'sys', 5_000);
+    at += 61_000;
+    await fallback('copilot-session', 'in', 'sys', 5_000);
+    expect(asked.map((a) => a.model)).toEqual([null, null, 'gpt-6-luna']);
+    at += 4 * 60_000;
+    await fallback('copilot-session', 'in', 'sys', 5_000);
+    expect(answers).toEqual([]);
+    expect(asked.at(-1)!.model).toBe('gpt-6-luna');
   });
 
   it('remembers a profile’s cheapest model for a few minutes', async () => {

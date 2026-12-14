@@ -854,6 +854,18 @@ describe('ProviderHosts move, context and retry', () => {
   });
 });
 
+describe('ProviderHosts cheapModel', () => {
+  it('rejects when the driver\'s lookup fails, so a failure is not taken for "none"', async () => {
+    const { hosts, driver } = setup();
+    driver.cheapModel = async () => { throw new Error('runtime not ready'); };
+    await expect(hosts.cheapModel('work-copilot')).rejects.toThrow('runtime not ready');
+    driver.cheapModel = async () => 'gpt-6-luna';
+    expect(await hosts.cheapModel('work-copilot')).toBe('gpt-6-luna');
+    driver.cheapModel = undefined;
+    expect(await hosts.cheapModel('work-copilot')).toBeNull();
+  });
+});
+
 describe('ProviderHosts usage limits', () => {
   const dirs: string[] = [];
   const caches: CacheDatabase[] = [];

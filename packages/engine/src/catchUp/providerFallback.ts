@@ -22,6 +22,8 @@ export interface ProviderFallbackDeps {
 const MODEL_MS = 5_000;
 /** How long a profile's cheapest model is remembered. */
 const MODEL_TTL_MS = 5 * 60_000;
+/** How long a lookup that failed, hung or found nothing is remembered (the default model meanwhile), so calls don't each wait for another one. */
+const MISS_TTL_MS = 60_000;
 /** Fallbacks that run at once, across the summaries, the "why"s and the commit messages: a burst of turns ending can't start a Copilot runtime each. */
 const MAX_AT_ONCE = 2;
 
@@ -36,17 +38,18 @@ export function providerFallback(deps: ProviderFallbackDeps): NonNullable<Summar
   const models = new Map<string, { model: string | null; until: number }>();
   let running = 0;
 
-  /** The cheapest model, remembered a few minutes. One that hangs or fails is null (the default model) and not remembered. */
+  /** The cheapest model, remembered a few minutes. One that hangs, fails or isn't found is null (the default model), remembered for a minute only. */
   const modelOf = async (profileId: string): Promise<string | null> => {
     const known = models.get(profileId);
     if (known && known.until > now()) return known.model;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const model = await Promise.race([deps.cheapModel(profileId), new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error('timed out')), deps.modelMs ?? MODEL_MS)))]);
-      models.set(profileId, { model, until: now() + MODEL_TTL_MS });
+      models.set(profileId, { model, until: now() + (model ? MODEL_TTL_MS : MISS_TTL_MS) });
       return model;
     } catch (error) {
       deps.log('debug', `The cheapest model of ${profileId} isn't known (${(error as Error).message}): its default model is used`);
+      models.set(profileId, { model: null, until: now() + MISS_TTL_MS });
       return null;
     } finally {
       clearTimeout(timer);

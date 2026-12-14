@@ -224,7 +224,9 @@ export class Summarizer {
     if (this.options.stub) return this.options.stub(input, system);
     // Claude Code just failed to run for this profile: a session of another agent goes straight to its own, as the call would.
     // Only a failure that was seen counts, and one that has no fallback (Claude Code's own session) still tries.
+    let triedFallback = false;
     if (this.options.fallback && (this.cannotRunUntil.get(profileId) ?? 0) > Date.now()) {
+      triedFallback = true;
       const text = await this.fallBack(sessionId, input, system);
       if (text !== null) return text;
     }
@@ -307,7 +309,8 @@ export class Summarizer {
     if (timedOut) this.options.log('debug', `${this.options.what ?? 'Catch-up summary'} for ${sessionId}: Haiku didn't answer in time`);
     if (text === null && !timedOut && claudeCannotRun(failure)) {
       this.cannotRunUntil.set(profileId, Date.now() + CANNOT_RUN_MS);
-      if (this.options.fallback) return this.fallBack(sessionId, input, system);
+      // Not asked twice for one call: the early try above already got no answer.
+      if (this.options.fallback && !triedFallback) return this.fallBack(sessionId, input, system);
     }
     return text;
   }
