@@ -183,11 +183,11 @@ describe('Orchestrator: its sessions', () => {
     expect(await orchestrator.run('not-an-orchestrator', 'list_sessions', {})).toMatchObject({ error: true });
   });
 
-  it('reports a started session’s turns to the session that asked with report_back, and only then (#419)', async () => {
+  it('reports a started session’s turns to the session that started it, unless it said report_back: false (#419)', async () => {
     const { orchestrator, sent, asks } = setup();
-    expect((await orchestrator.startChild('plain', { title: 'Fix login', prompt: 'x', report_back: true })).text).toContain('sends you a Session update each time its turn ends');
+    expect((await orchestrator.startChild('plain', { title: 'Fix login', prompt: 'x' })).text).toContain('sends you a Session update each time its turn ends');
     expect(asks[0]!.ask.reportBack).toBe(true);
-    expect((await orchestrator.startChild('plain', { title: 'Quiet', prompt: 'y' })).text).toContain('does not report back to you');
+    expect((await orchestrator.startChild('plain', { title: 'Quiet', prompt: 'y', report_back: false })).text).toContain('does not report back to you');
     orchestrator.turnEnded('worker-1', 'clean', card('finished', ['Changed 2 files']));
     orchestrator.turnEnded('worker-1', 'stopped', null);
     orchestrator.turnEnded('worker-2', 'clean', card('finished'));
@@ -423,17 +423,17 @@ describe('OrchestratorStore', () => {
 });
 
 describe('Orchestrator: a session that asks to start another', () => {
-  it('asks on a card, then starts the session under the one that asked, without instructions or updates', async () => {
+  it('asks on a card, then starts the session under the one that asked, without instructions, and reports its turns', async () => {
     const { orchestrator, started, parents, asks, store, sent } = setup({ session: (id) => ({ projectRoot: ROOT, profileId: id === 'plain' ? 'copilot-1' : 'default' }) });
     const result = await orchestrator.startChild('plain', { title: 'Fix lint', prompt: 'Fix the lint errors.' });
-    expect(asks).toEqual([{ sessionId: 'plain', ask: { title: 'Fix lint', prompt: 'Fix the lint errors.', agent: 'Copilot', workspace: 'worktree' } }]);
+    expect(asks).toEqual([{ sessionId: 'plain', ask: { title: 'Fix lint', prompt: 'Fix the lint errors.', agent: 'Copilot', workspace: 'worktree', reportBack: true } }]);
     expect(result).toEqual({ text: expect.stringContaining('The user allowed it. Started "Fix lint" as session worker-1, in its own worktree, with Copilot') });
     expect(started[0]).toMatchObject({ title: 'Fix lint', instructions: null, draft: { cwd: ROOT, workspace: 'worktree', profileId: 'copilot-1', permissionMode: 'acceptEdits' } });
     expect(parents.get('worker-1')).toBe('plain');
-    // Not an orchestrator's worker: its turns tell no one.
+    // Not an orchestrator's worker, but its turns report back by default.
     expect(store.workersOf('plain')).toEqual([]);
     orchestrator.turnEnded('worker-1', 'clean', null);
-    expect(sent).toEqual([]);
+    expect(sent).toEqual([{ sessionId: 'plain', text: expect.stringContaining('"Fix lint" (worker-1) finished its turn') }]);
     expect(orchestrator.systemTextFor('worker-1')).toBeNull();
   });
 
@@ -527,7 +527,7 @@ describe('Orchestrator: a session that asks to start one on another computer', (
     const { computers, calls, localProject } = remote();
     const { orchestrator, asks, started, parents } = setup({ computers, localProject });
     const result = await orchestrator.startChild('plain', { title: 'Windows smoke', prompt: 'Run the smoke.', computer: 'MYSTIC', agent: 'copilot', workspace: 'current', model: 'sonnet' });
-    expect(asks).toEqual([{ sessionId: 'plain', ask: { title: 'Windows smoke', prompt: 'Run the smoke.', agent: 'Copilot', workspace: 'current', computer: 'mystic', project: 'Work app' } }]);
+    expect(asks).toEqual([{ sessionId: 'plain', ask: { title: 'Windows smoke', prompt: 'Run the smoke.', agent: 'Copilot', workspace: 'current', computer: 'mystic', project: 'Work app', reportBack: true } }]);
     expect(calls.at(-1)).toEqual({ computerId: 'c1', method: 'session.create', params: { projectId: '0000000000000a02', prompt: 'Run the smoke.', title: 'Windows smoke', profileId: 'prof-cop', model: 'sonnet', worktree: false, agent: { sessionId: 'plain', title: 'A session' } } });
     expect(result).toEqual({ text: expect.stringContaining('Started "Windows smoke" on mystic as session remote:c1:remote-1, in its project "Work app".') });
     // Nothing starts here, and nothing nests: a parent works within one computer.
