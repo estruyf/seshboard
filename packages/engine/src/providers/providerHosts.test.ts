@@ -282,6 +282,30 @@ describe('ProviderHosts MCP Apps', () => {
 });
 
 describe('ProviderHosts session actions', () => {
+  it('refuses a model or an effort the provider does not list, and lets anything through when its list is empty or fails', async () => {
+    const { hosts, driver, calls, settings } = setup();
+    await send(hosts, 'go');
+    // An empty list (or one that fails to load) checks nothing.
+    await hosts.setModel(ID, 'anything');
+    driver.models = async () => {
+      throw new Error('signed out');
+    };
+    await hosts.setModel(ID, 'also-anything');
+    driver.models = async () => [
+      { value: 'gpt-5', displayName: 'GPT', description: '', supportsEffort: true, efforts: ['low', 'high'] },
+      { value: 'any', displayName: 'Any', description: '', supportsEffort: true },
+    ];
+    await expect(hosts.setModel(ID, 'nope')).rejects.toMatchObject({ code: 'INVALID' });
+    await hosts.setModel(ID, null);
+    await hosts.setModel(ID, 'gpt-5');
+    await expect(hosts.setEffort(ID, 'max')).rejects.toMatchObject({ code: 'INVALID' });
+    await hosts.setEffort(ID, 'high');
+    await hosts.setModel(ID, 'any');
+    await hosts.setEffort(ID, 'max');
+    expect(calls.filter((c) => c.startsWith('effort:'))).toEqual(['effort:high', 'effort:max']);
+    expect(settings.get(ID)).toMatchObject({ model: 'any', effort: 'max' });
+  });
+
   it('keeps the effort while it is not running and resumes with it; another model drops it', async () => {
     const { hosts, calls, settings, last } = setup();
     settings.set(ID, { model: 'gpt-5-mini' });

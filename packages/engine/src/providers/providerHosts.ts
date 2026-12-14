@@ -9,6 +9,7 @@ import {
   type ImageAttachment,
   type LiveStep,
   type LogLevel,
+  type ModelOption,
   type OptionalProvider,
   type PermissionDecision,
   type PermissionMode,
@@ -260,15 +261,29 @@ export class ProviderHosts {
   async setModel(sessionId: string, model: string | null): Promise<void> {
     const host = this.hosts.get(sessionId);
     if (!host?.session) throw new RpcError('NOT_RUNNING', 'This session is not running in Seshboard');
+    const known = await this.knownModels(host.adapter);
+    if (model && known.length && !known.some((m) => m.value === model)) throw new RpcError('INVALID', 'This provider has no such model');
     await host.session.setModel(model);
     // Another model starts on its own default effort.
     this.deps.settings?.set(sessionId, { model, effort: null });
     this.update(host, { model, effort: null });
   }
 
+  /**
+   * The models the session's provider lists, to check a pick from the phone or another client against. A list that is
+   * empty or fails to load (it can be slow, or the CLI signed out) checks nothing: better to allow than to block the user.
+   */
+  private async knownModels(adapter: ProviderAdapter | undefined): Promise<ModelOption[]> {
+    return (await adapter?.driver?.models().catch(() => [])) ?? [];
+  }
+
   /** Sets the effort of a session's model; while it isn't running, the next resume starts with it. */
   async setEffort(sessionId: string, effort: Effort | null): Promise<void> {
     const host = this.hosts.get(sessionId);
+    // A model that lists its levels takes only those; one that doesn't (or one not in the list) is left to the provider.
+    const model = host?.info.model ?? this.deps.settings?.get(sessionId)?.model;
+    const levels = model ? (await this.knownModels(host?.adapter ?? this.adapterOf(this.deps.profileOf(sessionId)))).find((m) => m.value === model)?.efforts : undefined;
+    if (effort && levels && !levels.includes(effort)) throw new RpcError('INVALID', 'This model has no such effort');
     if (host?.session) {
       if (!host.session.setEffort) throw new RpcError('UNSUPPORTED', 'This provider has no effort setting');
       await host.session.setEffort(effort).catch((error: Error) => {
