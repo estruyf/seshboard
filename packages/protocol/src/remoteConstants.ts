@@ -224,7 +224,7 @@ export const REMOTE_FEATURE_PROVIDER_EFFORT = 'providers.effort';
 /**
  * In `hello`'s `features`: an agent's Run pipeline approval card reaches the phone as a prompt with its `choices` (the
  * tool the steps run with), and `session.respond`'s `updatedInput.choices` answers them. Other approval cards stay on the
- * computer. A phone from before shows the prompt without the picker and allows it on Claude Code.
+ * computer. A phone from before gets no approval card at all: it can't show the picker.
  */
 export const REMOTE_FEATURE_APPROVAL_CHOICES = 'approval.choices';
 

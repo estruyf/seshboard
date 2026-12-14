@@ -400,11 +400,12 @@ export function autoOf(host: Pick<SessionHostInfo, 'autoPick' | 'autoChoosing'> 
 }
 
 /**
- * What an approval card says, as one text: its blocks (the task) and its lines (the steps), written by Seshboard from
- * the card, never the agent's own arguments, which could say anything on a phone's Allow.
+ * What an approval card says, as one text: its lines (what runs, the steps) and then its blocks (the task and the
+ * prompts), written by Seshboard from the card, never the agent's own arguments, which could say anything on a phone's
+ * Allow. The lines come first: the text is cut at a limit, and long prompts must not cut the summary away.
  */
 export function approvalText(card: ApprovalCard): string {
-  return [...card.blocks.map((b) => `${b.label}: ${b.text}`), ...card.lines.map((l) => `${'  '.repeat(l.depth)}${l.text}${l.detail ? ` (${l.detail})` : ''}`)].join('\n');
+  return [...card.lines.map((l) => `${'  '.repeat(l.depth)}${l.text}${l.detail ? ` (${l.detail})` : ''}`), ...card.blocks.map((b) => `${b.label}: ${b.text}`)].join('\n');
 }
 
 const APPROVAL_TEXT_MAX = 8_000;

@@ -607,6 +607,31 @@ describe('Remote hub', () => {
     await expect(remote.call('session.respond', { requestId: 'save', decision: { behavior: 'allow' } })).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 
+  it('sends an approval card with a picker only to the connection that declares it, in sessions.changed and for an answer too, also when another connection of the same device declared', async () => {
+    const { hub, port, on, permissions, decisions } = await setup();
+    await on();
+    const { remote, reconnect } = await pair(hub, port);
+    const old = (await reconnect()).remote;
+    await remote.call('hello', { client: { version: '1', features: ['approval.choices'] } });
+    const heard = (phone: typeof remote) => {
+      const lists: string[][] = [];
+      phone.on('sessions.changed', (event) => lists.push(event.prompts.map((p) => p.requestId)));
+      return lists;
+    };
+    const [newLists, oldLists] = [heard(remote), heard(old)];
+    const runOn = [{ key: 'runOn', label: 'Steps run with', value: 'claude', options: [{ value: 'claude', label: 'Claude Code', detail: null }, { value: 'work-copilot', label: 'GitHub Copilot', detail: null }] }];
+    permissions.push({ ...permissions[0]!, requestId: 'run', toolName: 'mcp__seshboard__run_pipeline', input: {}, approval: { kind: 'pipeline', allowLabel: 'Run', lines: [], blocks: [], options: [], choices: runOn, editor: null, draft: null } });
+    hub.sessionsChanged();
+    await until(() => newLists.length >= 1 && oldLists.length >= 1);
+    expect(newLists.at(-1)).toEqual(['r1', 'run']);
+    expect(oldLists.at(-1)).toEqual(['r1']);
+    // The one that was never shown the card can't answer it either.
+    await expect(old.call('session.respond', { requestId: 'run', decision: { behavior: 'allow' } })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(decisions).toEqual([]);
+    await remote.call('session.respond', { requestId: 'run', decision: { behavior: 'allow' } });
+    expect(decisions).toHaveLength(1);
+  });
+
   it('says which device sent a prompt, answered or started a session, by its id', async () => {
     const { hub, port, on, fromDevice } = await setup();
     await on();

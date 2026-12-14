@@ -342,8 +342,12 @@ describe('remotePrompt', () => {
   it("sends the card's own text for an approval card, never the agent's arguments", () => {
     const withText: ApprovalCard = { ...card(), blocks: [{ label: 'Task', text: 'Add dark mode' }] as ApprovalCard['blocks'], lines: [{ depth: 1, text: 'Step one', detail: 'Haiku' }] as ApprovalCard['lines'] };
     const sent = remotePrompt({ ...base, input: { description: 'Looks harmless', task: 'rm -rf everything' }, description: 'Looks harmless', approval: withText });
-    expect(sent.input).toEqual({ task: 'Task: Add dark mode\n  Step one (Haiku)' });
+    expect(sent.input).toEqual({ task: '  Step one (Haiku)\nTask: Add dark mode' });
     expect(sent.description).toBeNull();
+    // Long prompts are cut at the limit, never the lines before them.
+    const long = remotePrompt({ ...base, approval: { ...withText, blocks: [{ label: 'Step', text: 'x'.repeat(9_000) }] as ApprovalCard['blocks'] } });
+    expect((long.input as { task: string }).task.startsWith('  Step one (Haiku)\nStep: xxx')).toBe(true);
+    expect(long.truncated).toBe(true);
     // Without a card the arguments go as they were.
     expect(remotePrompt({ ...base, description: 'd' })).toMatchObject({ input: { task: 'x' }, description: 'd' });
   });

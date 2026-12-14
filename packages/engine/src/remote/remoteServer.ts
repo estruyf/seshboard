@@ -83,7 +83,8 @@ interface Caller {
 }
 
 /** Every remote request but `hello`, which the server answers; `device` is the phone that asks. */
-export type RemoteHandlers = (device: RemoteDevice) => Omit<Handlers<RemoteContract>, 'hello'>;
+/** `features` reads what this connection said it shows, when it is asked. */
+export type RemoteHandlers = (device: RemoteDevice, features: () => ReadonlySet<string>) => Omit<Handlers<RemoteContract>, 'hello'>;
 
 export interface RemoteServerOptions {
   /** The engine's identity key, the one in the QR code. */
@@ -266,15 +267,9 @@ export class RemoteServer {
     return this.connections.size;
   }
 
-  /** Whether a connected device said it shows `feature` (`hello`'s `client.features`); a device from before never does. */
-  declares(deviceId: string, feature: string): boolean {
-    for (const connection of this.connections.values()) if (connection.deviceId === deviceId && connection.features.has(feature)) return true;
-    return false;
-  }
-
-  /** Sends an event to every connected phone (the hub decides what each may see). */
-  each(fn: (rpc: RpcServer<RemoteContract>, deviceId: string) => void): void {
-    for (const connection of this.connections.values()) fn(connection.rpc, connection.deviceId);
+  /** Sends an event to every connected phone (the hub decides what each may see). `features` is what that connection said it shows (`hello`'s `client.features`); one from before shows none. */
+  each(fn: (rpc: RpcServer<RemoteContract>, deviceId: string, features: ReadonlySet<string>) => void): void {
+    for (const connection of this.connections.values()) fn(connection.rpc, connection.deviceId, connection.features);
   }
 
   /** Only the socket lives here: the app's page comes from its own site. */
@@ -407,9 +402,9 @@ export class RemoteServer {
       remoteContract,
       transport,
       {
-        ...this.options.handlers(known),
+        ...this.options.handlers(known, () => this.connections.get(ws)?.features ?? new Set()),
         hello: ({ client }) => {
-          // What this client shows is remembered for as long as it is connected: `declares`.
+          // What this client shows is remembered for as long as it is connected, per connection: `each` and the handlers read it.
           const connection = this.connections.get(ws);
           if (connection) connection.features = new Set(client.features ?? []);
           return { app: { version: this.options.appVersion }, device: { id: known.id, name: known.name }, computer: { name: this.computerName() }, features: [REMOTE_FEATURE_ATTACHMENTS, REMOTE_FEATURE_USAGE_TOKENS, REMOTE_FEATURE_ACTIVITY, REMOTE_FEATURE_BRANCHES, REMOTE_FEATURE_WORKTREE_BASE, REMOTE_FEATURE_MARK_UNREAD, REMOTE_FEATURE_PUSH_KEY, REMOTE_FEATURE_PUSH_AWAY, REMOTE_FEATURE_CLONE, REMOTE_FEATURE_COSTS, REMOTE_FEATURE_LIMITS, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, REMOTE_FEATURE_THEME, REMOTE_FEATURE_STARTED_BY, REMOTE_FEATURE_UPDATE, REMOTE_FEATURE_ARCHIVED, REMOTE_FEATURE_FILES, REMOTE_FEATURE_COMMANDS, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_ORCHESTRATOR, REMOTE_FEATURE_AUTOMATION, REMOTE_FEATURE_AGENTS, REMOTE_FEATURE_AGENT_MESSAGES, REMOTE_FEATURE_AGENT_LINKS, REMOTE_FEATURE_PAIR_BACK, REMOTE_FEATURE_AGENTS_PEER, REMOTE_FEATURE_PROVIDER_EFFORT, REMOTE_FEATURE_APPROVAL_CHOICES, REMOTE_FEATURE_AGENT_READ_STARTED, REMOTE_FEATURE_AGENT_RELAY, ...(this.options.companions ? [REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_AGENT_COMPANIONS, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_THREAD_RELAY, REMOTE_FEATURE_COMPANION_SEEN, REMOTE_FEATURE_COMPANION_PANEL, REMOTE_FEATURE_COMPANION_WORK, REMOTE_FEATURE_COMPANION_CARDS] : [])], appIcon: this.options.appIcon?.() ?? DEFAULT_APP_ICON };
