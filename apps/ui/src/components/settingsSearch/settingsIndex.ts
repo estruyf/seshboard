@@ -425,6 +425,7 @@ export function settingsIndex(): SettingEntry[] {
     { id: 'auto-model-allowed', page: 'conversation', label: 'Models it can pick', detail: 'Haiku, Sonnet and Opus. At least one.', keywords: 'auto model', target: '[data-auto-model-allowed]' },
     { id: 'auto-model-lean', page: 'conversation', label: 'When in doubt', detail: 'Which way to lean on a close call: Cheaper, Balanced or Stronger.', keywords: 'auto model cost', target: '[data-auto-model-lean]' },
     { id: 'auto-model-suggest', page: 'conversation', label: 'Suggest a stronger model later', detail: 'More effort first, then the next model, when a session grows past its first prompt. Never switches by itself.', keywords: 'auto model upgrade', target: '[data-auto-model-suggest]' },
+    { id: 'helper-model', page: 'conversation', label: 'Model for helper answers', detail: 'Claude Haiku by default; or a model from another profile, such as GitHub Copilot. For catch-ups, commit messages, the day in short and Auto model.', keywords: 'helper haiku catch-up commit message auto model copilot provider', target: '[data-helper-model-setting]' },
 
     // Attention: the modes, the table per state, the waiting time and the nudge
     { id: 'attention', page: 'notifications', label: 'Attention', detail: 'How Seshboard tells you a session is waiting: All, Push, Quiet or Pull.', keywords: 'attention mode waiting interrupt deep work focus banner sound dock count badge', target: '[data-attention-mode-card="push"]' },

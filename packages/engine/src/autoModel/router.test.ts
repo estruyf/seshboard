@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_AUTO_MODEL, type AutoModelPrefs } from '@seshboard/protocol';
 import type { SdkRuntime } from '../host/hostManager.ts';
-import { clampTier, ModelRouter, ONLY_MODEL_REASON, parseRoute, ROUTE_FAILURES, stubRoute, type RoutingRecord } from './router.ts';
+import { clampTier, ModelRouter, ONLY_MODEL_REASON, parseRoute, ROUTE_FAILURES, stubRoute, type ModelRouterOptions, type RoutingRecord } from './router.ts';
 import { ROUTING_PROMPT_MAX, routingSystemPrompt, routingUserMessage } from './routingRules.ts';
 
 describe('parseRoute', () => {
@@ -121,7 +121,7 @@ function routerSdk(calls: Call[], answer: { text?: string; hang?: boolean; fail?
   };
 }
 
-function routerFor(sdk: SdkRuntime, prefs: AutoModelPrefs = DEFAULT_AUTO_MODEL, extra: { answerMs?: number } = {}) {
+function routerFor(sdk: SdkRuntime, prefs: AutoModelPrefs = DEFAULT_AUTO_MODEL, extra: Partial<ModelRouterOptions> = {}) {
   const records: Array<{ profileId: string; entry: Omit<RoutingRecord, 'scope'> }> = [];
   const hidden: string[] = [];
   const router = new ModelRouter({
@@ -136,6 +136,39 @@ function routerFor(sdk: SdkRuntime, prefs: AutoModelPrefs = DEFAULT_AUTO_MODEL, 
   });
   return { router, records, hidden };
 }
+
+describe('ModelRouter with a helper model', () => {
+  const usage = [{ model: 'gpt-6-luna', tokens: { input: 400, output: 20, cacheRead: 0, cacheWrite: 0 } }];
+
+  it('asks the picked model with the same text, records on its profile and never starts Haiku', async () => {
+    const calls: Call[] = [];
+    const asked: Array<{ input: string; system: string }> = [];
+    const { router, records } = routerFor(routerSdk(calls, { text: '{"model":"haiku"}' }), DEFAULT_AUTO_MODEL, {
+      preferred: async (_id, input, system) => (asked.push({ input, system }), { profileId: 'copilot', answer: '{"model":"opus","effort":"high","reason":"Planning."}', usage }),
+    });
+    const result = await router.route({ profileId: 'work', prompt: 'Plan the migration', imageCount: 1 });
+    expect(result).toMatchObject({ ok: true, model: 'opus', effort: 'high', tokens: 420 });
+    expect(asked).toEqual([{ input: routingUserMessage('Plan the migration', 1), system: routingSystemPrompt(DEFAULT_AUTO_MODEL.allowed, DEFAULT_AUTO_MODEL.lean) }]);
+    expect(calls).toEqual([]);
+    expect(records).toEqual([{ profileId: 'copilot', entry: expect.objectContaining({ model: 'gpt-6-luna', picked: 'opus' }) }]);
+  });
+
+  it('asks Haiku when the picked model fails, gives nothing usable, or was not asked', async () => {
+    for (const preferred of [
+      async () => ({ profileId: 'copilot', answer: null, usage: [] }),
+      async () => ({ profileId: 'copilot', answer: 'maybe sonnet?', usage }),
+      async () => null,
+      async () => {
+        throw new Error('runtime gone');
+      },
+    ]) {
+      const calls: Call[] = [];
+      const { router } = routerFor(routerSdk(calls, { text: '{"model":"sonnet","reason":"Small."}' }), DEFAULT_AUTO_MODEL, { preferred });
+      expect(await router.route({ profileId: 'work', prompt: 'Rename it', imageCount: 0 })).toMatchObject({ ok: true, model: 'sonnet' });
+      expect(calls).toHaveLength(1);
+    }
+  });
+});
 
 describe('ModelRouter', () => {
   it('asks Haiku with only the prompt text and an image count, and no tools, settings or memory', async () => {

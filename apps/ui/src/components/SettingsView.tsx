@@ -33,6 +33,7 @@ import { ModsSettings } from './mods/ModsSettings.tsx';
 import { EngineDiagnostics } from './EngineDiagnostics.tsx';
 import { AutoModelSettings } from './session/AutoModelSettings.tsx';
 import { CatchUpSettings } from './catchUp/CatchUpSettings.tsx';
+import { HelperModelSettings } from './catchUp/HelperModelSettings.tsx';
 import { CloneSettings } from './clone/CloneSettings.tsx';
 import { FocusSettings } from './focus/FocusSettings.tsx';
 import { TriggersSettings } from './triggers/TriggersSettings.tsx';
@@ -483,6 +484,9 @@ function SectionPage({ section, scrollRef }: { section: SettingsSection; scrollR
           </Section>
           <Section title="Auto model" description="Haiku reads the first prompt of a new session and picks the model it starts on. Picked once; after that, Auto only suggests.">
             <AutoModelSettings />
+          </Section>
+          <Section title="Helper model" description="Haiku writes the small helper answers by default. Pick a model from another profile to use it instead.">
+            <HelperModelSettings />
           </Section>
         </>
       );

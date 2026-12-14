@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { SdkRuntime } from '../host/hostManager.ts';
-import { providerFallback } from './providerFallback.ts';
+import { ProviderAsker, preferredHelper, providerFallback } from './providerFallback.ts';
 import { claudeCannotRun, Summarizer, type SummarizerOptions } from './summary.ts';
 
 /** A Claude Code runtime that yields `events`, or throws `thrown` when started. */
@@ -221,5 +221,62 @@ describe('providerFallback', () => {
     const { fallback, logged } = deps({ answerOnce: async () => ({ answer: null, error: 'Copilot took too long to answer', usage: [] }) });
     expect(await fallback('copilot-session', 'in', 'sys', 5_000)).toBeNull();
     expect(logged.some((l) => l.includes('Copilot took too long to answer'))).toBe(true);
+  });
+});
+
+describe('the helper model (Summarizer.preferred)', () => {
+  const tokens = { input: 10, output: 5, cacheRead: 0, cacheWrite: 0 };
+  const setup = (over: { answer?: string | null; error?: string; canAnswer?: boolean; choice?: { profileId: string; model: string } | null } = {}) => {
+    const asked: Array<{ profileId: string; model: string | null; system: string; prompt: string }> = [];
+    const logged: string[] = [];
+    const asker = new ProviderAsker({
+      canAnswerOnce: () => over.canAnswer ?? true,
+      cheapModel: async () => 'cheap',
+      answerOnce: async (p) => (asked.push({ profileId: p.profileId, model: p.model, system: p.system, prompt: p.prompt }), { answer: over.answer === undefined ? 'picked answer' : over.answer, ...(over.error ? { error: over.error } : {}), usage: [{ model: 'gpt-6-luna', tokens }] }),
+      log: (level, message) => void logged.push(`${level}: ${message}`),
+    });
+    const choice = over.choice === undefined ? { profileId: 'copilot', model: 'gpt-6-luna' } : over.choice;
+    return { asked, logged, asker, preferred: preferredHelper({ asker, choice: () => choice }) };
+  };
+  const haiku = [{ type: 'system', subtype: 'init' }, { type: 'result', subtype: 'success', is_error: false, result: 'haiku answer', modelUsage: { 'claude-haiku-4-5': { inputTokens: 1, outputTokens: 1, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 } } }];
+
+  it('asks the picked profile and model with the same prompt and system, records its tokens on that profile, and never starts Haiku', async () => {
+    const { asked, preferred } = setup();
+    let starts = 0;
+    const counting: SdkRuntime = { query: () => (starts++, (fakeSdk(haiku) as SdkRuntime).query({} as never)) } as unknown as SdkRuntime;
+    const { ask, record } = summarizer(counting, { preferred });
+    expect(await ask.ask('claude-profile', 's1', 'the input', 'the system')).toBe('picked answer');
+    expect(asked).toEqual([{ profileId: 'copilot', model: 'gpt-6-luna', system: 'the system', prompt: 'the input' }]);
+    expect(record).toHaveBeenCalledWith('copilot', expect.objectContaining({ model: 'gpt-6-luna', sessionId: 's1', tokens }));
+    expect(starts).toBe(0);
+  });
+
+  it('asks Haiku when the picked model fails, and says so at debug', async () => {
+    const { preferred } = setup({ answer: null, error: 'not signed in' });
+    const { ask, log } = summarizer(fakeSdk(haiku), { preferred });
+    expect(await ask.ask('p', 's1', 'i', 's')).toBe('haiku answer');
+    expect(log).toHaveBeenCalledWith('debug', expect.stringContaining('Haiku asks instead'));
+  });
+
+  it('asks Haiku when none is picked or the profile cannot answer one question', async () => {
+    for (const over of [{ choice: null }, { canAnswer: false }]) {
+      const { asked, preferred } = setup(over);
+      expect(await summarizer(fakeSdk(haiku), { preferred }).ask.ask('p', 's1', 'i', 's')).toBe('haiku answer');
+      expect(asked).toEqual([]);
+    }
+  });
+
+  it('shares the two-at-once limit with the fallback', async () => {
+    const release: Array<() => void> = [];
+    const asker = new ProviderAsker({ canAnswerOnce: () => true, cheapModel: async () => 'cheap', answerOnce: () => new Promise((resolve) => release.push(() => resolve({ answer: 'late', usage: [] }))), log: () => {} });
+    const preferred = preferredHelper({ asker, choice: () => ({ profileId: 'copilot', model: 'm' }) });
+    const fallback = providerFallback({ providerProfileOf: () => 'copilot', canAnswerOnce: () => true, cheapModel: async () => 'cheap', answerOnce: async () => ({ answer: 'x', usage: [] }), record: () => {}, log: () => {}, asker });
+    const first = preferred('a', 'i', 's', 5_000);
+    const second = fallback('b', 'i', 's', 5_000);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(await preferred('c', 'i', 's', 5_000)).toBeNull();
+    expect(await fallback('d', 'i', 's', 5_000)).toBeNull();
+    release.forEach((r) => r());
+    await Promise.all([first, second]);
   });
 });

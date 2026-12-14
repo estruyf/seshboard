@@ -7,7 +7,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createEngine, demoAntigravity, demoCodex, demoCopilot, demoVibe, type DemoUsage, type TrashScope } from '@seshboard/engine';
 import { ApiRetry, RemoteAppUpdate, type BrowserToolRequest, type BrowserToolResult } from '@seshboard/protocol';
-import { appIconKey, ARCHIVE_AFTER_DAYS, CANVAS_IDLE_MINUTES, clampDays, DEFAULT_AUTO_MODEL, DELETE_AFTER_DAYS, sanitizeAutoModel, sanitizeCanvasPrefs, type CanvasIdleMinutes } from '@seshboard/protocol/bridge';
+import { appIconKey, ARCHIVE_AFTER_DAYS, CANVAS_IDLE_MINUTES, clampDays, DEFAULT_AUTO_MODEL, DELETE_AFTER_DAYS, sanitizeAutoModel, sanitizeCanvasPrefs, sanitizeHelperModel, type CanvasIdleMinutes } from '@seshboard/protocol/bridge';
 import { LOGS_FOLDER, LogFile, teeConsole } from '../shared/logFile.ts';
 import { mainPortTransport } from '../shared/mainPortTransport.ts';
 
@@ -329,6 +329,11 @@ process.parentPort.on('message', (event) => {
   // Settings › Conversation › Show thinking.
   if (data?.type === 'showThinking') {
     engine.setShowThinking((data as { enabled?: unknown }).enabled === true);
+    return;
+  }
+  // Settings › Conversation › Helper model.
+  if (data?.type === 'helperModel') {
+    engine.setHelperModel(sanitizeHelperModel((data as { choice?: unknown }).choice));
     return;
   }
   // Settings › Browser › Allow Seshboard to control the browser: the `browser` server to start, or null.

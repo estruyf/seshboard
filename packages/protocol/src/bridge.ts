@@ -12,7 +12,7 @@ import {
 } from "./retention.ts";
 
 import { DEFAULT_ATTENTION, deriveAttention, sanitizeAttention, withSoundColumn, type AttentionPrefs } from "./attention.ts";
-import { DEFAULT_AUTO_MODEL, sanitizeAutoModel, type AutoModelPrefs } from "./autoModel.ts";
+import { DEFAULT_AUTO_MODEL, sanitizeAutoModel, sanitizeHelperModel, type AutoModelPrefs, type HelperModel } from "./autoModel.ts";
 import { DEFAULT_CURRENCY, isCurrencyCode, type CurrencyCode } from "./costEstimate.ts";
 import { DEFAULT_APP_ICON, isAppIconKey, type AppIconKey } from "./appIcons.ts";
 import type { McpAppCsp } from "./visuals.ts";
@@ -802,6 +802,11 @@ export interface Preferences {
    */
   showThinking: boolean;
   /**
+   * Settings › Conversation › Helper model: the provider profile and model that write the helpers' answers in place
+   * of Claude Haiku. Null: Haiku, as before. If it fails, Haiku asks.
+   */
+  helperModel: HelperModel | null;
+  /**
    * Settings › Conversation: "Show catch-ups folded". On, a finished session's catch-up starts as the strip, even unread;
    * a turn that ended with an error still opens in full.
    */
@@ -977,6 +982,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   activitySummaries: true,
   skimMarks: true,
   showThinking: false,
+  helperModel: null,
   catchUpFolded: false,
   resumeAtLimit: "ask",
   showCost: true,
@@ -1246,6 +1252,7 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
   if (typeof raw.activitySummaries === "boolean") out.activitySummaries = raw.activitySummaries;
   if (typeof raw.skimMarks === "boolean") out.skimMarks = raw.skimMarks;
   if (typeof raw.showThinking === "boolean") out.showThinking = raw.showThinking;
+  if (raw.helperModel !== undefined) out.helperModel = sanitizeHelperModel(raw.helperModel);
   if (typeof raw.catchUpFolded === "boolean") out.catchUpFolded = raw.catchUpFolded;
   if (oneOf(["ask", "always"] as const, raw.resumeAtLimit))
     out.resumeAtLimit = raw.resumeAtLimit;

@@ -419,6 +419,8 @@ function sendEngineSettings(prefs: Preferences): void {
   engine?.sendStanding({ type: 'skimMarks', enabled: prefs.skimMarks });
   // Settings › Conversation › Show thinking: Claude Code sessions started or resumed from now on send their thinking as text.
   engine?.sendStanding({ type: 'showThinking', enabled: prefs.showThinking });
+  // Settings › Conversation › Helper model: the provider model the helpers ask in place of Haiku (null: Haiku).
+  engine?.sendStanding({ type: 'helperModel', choice: prefs.helperModel });
   // Settings › General › Visuals in replies: sessions started or resumed from now on get the visualize server.
   engine?.sendStanding({ type: 'visuals', server: prefs.agentVisuals ? visualizeServer() : null });
   // Settings › Browser › Allow Seshboard to control the browser: sessions started or resumed from now on get
@@ -2591,6 +2593,36 @@ async function runAutoModelStep(win: BrowserWindow): Promise<string> {
     return `ok: Auto leads the menu, the chip reads Auto; ${choosing}; off, it falls back with a note; settings keep a model`;
   } finally {
     await restore();
+  }
+}
+
+/** Settings › Conversation › Helper model: the setting shows, and its list starts with Claude Haiku, then the models of a profile that can answer one question. */
+async function runHelperModelStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const was = preferences.get().helperModel;
+  try {
+    await js("document.querySelector('[data-open-settings]').click()");
+    await waitInPage(win, "document.querySelector('[data-settings]')", 3_000);
+    await js("document.querySelector('[data-settings-section=\"conversation\"]').click()");
+    if (!(await waitInPage(win, "document.querySelector('[data-helper-model-setting] [data-helper-model]')", 3_000))) return 'Settings › Conversation has no Helper model setting';
+    if ((await js("document.querySelector('[data-helper-model]').dataset.value")) !== '') return 'Helper model does not start on Claude Haiku';
+    await js("document.querySelector('[data-helper-model]').click()");
+    if (!(await waitInPage(win, "document.querySelectorAll('[data-select-list] [role=option]').length >= 1", 3_000))) return 'the Helper model list did not open';
+    const labels = (await js("[...document.querySelectorAll('[data-select-list] [role=option]')].map((o) => o.dataset.optionLabel)")) as string[];
+    if (labels[0] !== 'Claude Haiku (default)') return `the list starts with ${JSON.stringify(labels[0])}`;
+    pressKey(win, 'Escape');
+    // Picking a model saves it; the engine takes it from the preference, and Haiku stays what a blank choice means.
+    if (labels.length > 1) {
+      await js("document.querySelector('[data-helper-model]').click()");
+      await waitInPage(win, "document.querySelectorAll('[data-select-list] [role=option]').length > 1", 3_000);
+      await js("document.querySelectorAll('[data-select-list] [role=option]')[1].click()");
+      if (!(await until(() => preferences.get().helperModel !== null))) return 'picking a model did not save';
+    }
+    await shot(win, 'helper-model-settings.png');
+    return `ok: Helper model starts on Claude Haiku, ${labels.length - 1} provider model${labels.length === 2 ? '' : 's'} listed`;
+  } finally {
+    updatePreferences({ helperModel: was });
+    await js("document.querySelector('[data-close-settings]')?.click()");
   }
 }
 
@@ -20081,6 +20113,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('conversation view: Skim folds, shows the stats and fades by the keep line, Show all text, find, reading mode, Full from the palette, Skim from Settings', () => runConversationViewStep(win), { timeoutMs: 60_000 });
   await step('skim marks: a reply\'s keep line fades the rest and never shows', () => runSkimMarksStep(win));
   await step('show thinking: folded by default, an open italic block outside the activity line when on (Full), folded in a Skim turn', () => runShowThinkingStep(win));
+  await step("helper model: the setting starts on Claude Haiku and lists a provider profile's models", () => runHelperModelStep(win));
   await step('markdown in replies: a quote, a break in a table cell, an alert and a task list', () => runMarkdownRepliesStep(win), { timeoutMs: 60_000 });
   await step('reading mode: Read, outline, Esc and back land on the reply', () => runReadModeStep(win), { timeoutMs: 60_000 });
   await step('answered question: the question and your answer stay in the conversation', () => runAnsweredQuestionStep(win));

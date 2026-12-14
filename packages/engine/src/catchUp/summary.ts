@@ -6,6 +6,7 @@ import { CatchUpNeedKind, type LogLevel, type PermissionRequest, type TokenCount
 import type { SdkRuntime } from '../host/hostManager.ts';
 import { SDK_DELIVERY } from '../host/sdkDelivery.ts';
 import { needKind, needOf, type Summary } from './fallback.ts';
+import type { PreferredAnswer } from './providerFallback.ts';
 import type { Signals } from './signals.ts';
 import { oneLine, type Turn } from './turn.ts';
 import { declineElicitation } from '../host/elicitation.ts';
@@ -189,6 +190,11 @@ export interface SummarizerOptions {
    * timeout, not a bad answer). Null when the session has none (Claude Code's own never does).
    */
   fallback?: (sessionId: string, input: string, system: string, timeoutMs: number) => Promise<string | null>;
+  /**
+   * The model picked in Settings › Conversation › Helper model, asked first in place of Haiku. Null when none is picked or
+   * it wasn't asked; an answer of null (it failed) falls through to Haiku. Its tokens are recorded on its own profile.
+   */
+  preferred?: (sessionId: string, input: string, system: string, timeoutMs: number) => Promise<PreferredAnswer | null>;
 }
 
 /** How long a real "Claude Code can't run" failure is remembered. */
@@ -222,6 +228,8 @@ export class Summarizer {
   /** `system`: what Haiku is told, the summary's prompt or the "why"'s. */
   async ask(profileId: string, sessionId: string, input: string, system: string = SUMMARY_SYSTEM_PROMPT): Promise<string | null> {
     if (this.options.stub) return this.options.stub(input, system);
+    const picked = await this.askPreferred(sessionId, input, system);
+    if (picked !== null) return picked;
     // Claude Code just failed to run for this profile: a session of another agent goes straight to its own, as the call would.
     // Only a failure that was seen counts, and one that has no fallback (Claude Code's own session) still tries.
     let triedFallback = false;
@@ -313,6 +321,22 @@ export class Summarizer {
       if (this.options.fallback && !triedFallback) return this.fallBack(sessionId, input, system);
     }
     return text;
+  }
+
+  /** The model picked in Settings answers instead of Haiku. Null when it didn't: Haiku asks next. Never throws. */
+  private async askPreferred(sessionId: string, input: string, system: string): Promise<string | null> {
+    if (!this.options.preferred) return null;
+    const what = this.options.what ?? 'Catch-up summary';
+    try {
+      const result = await this.options.preferred(sessionId, input, system, (this.options.startMs ?? 10_000) + (this.options.answerMs ?? 6_000) + 30_000);
+      if (!result) return null;
+      for (const { model, tokens } of result.usage) if (sum(tokens) > 0) this.options.record(result.profileId, { id: `catchup-${randomUUID()}:${model}`, at: Date.now(), model, sessionId, tokens });
+      if (result.answer === null) this.options.log('debug', `${what} for ${sessionId}: the helper model failed, Haiku asks instead`);
+      return result.answer;
+    } catch (error) {
+      this.options.log('debug', `${what} for ${sessionId}: the helper model failed (${(error as Error).message}), Haiku asks instead`);
+      return null;
+    }
   }
 
   /** The session's own agent answers instead: Claude Code can't run here. Never throws. */

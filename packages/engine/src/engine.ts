@@ -82,6 +82,7 @@ import {
   AUTO_MODEL,
   DEFAULT_AUTO_MODEL,
   type AutoModelPrefs,
+  type HelperModel,
   type PermissionMode,
   type ResumeAtLimit,
   type AutoPick,
@@ -222,8 +223,8 @@ import { CatchUpService } from './catchUp/catchUpService.ts';
 import { AttentionRecorder } from './attention/attentionRecorder.ts';
 import { ActivityService } from './activity/activityService.ts';
 import { stubDaySummary } from './activity/daySummary.ts';
-import { CatchUpStore, CatchUpUsageStore } from './catchUp/catchUpStore.ts';
-import { providerFallback } from './catchUp/providerFallback.ts';
+import { CatchUpStore, CatchUpUsageStore, type CatchUpUsageEntry } from './catchUp/catchUpStore.ts';
+import { ProviderAsker, preferredHelper, providerFallback } from './catchUp/providerFallback.ts';
 import { stubAnswer, Summarizer } from './catchUp/summary.ts';
 import { COMMIT_SYSTEM_PROMPT, commitContext, commitMessageInput, parseCommitMessage, stubCommitMessage } from './git/commitMessage.ts';
 import { ProjectRegistry, type FolderActivity } from './projects/projectRegistry.ts';
@@ -591,6 +592,8 @@ export interface Engine {
   setSkimMarks(enabled: boolean): void;
   /** Settings › Conversation › Show thinking: Claude Code sessions started or resumed from now on send their thinking as text. */
   setShowThinking(enabled: boolean): void;
+  /** Settings › Conversation › Helper model, from main: the provider profile and model the helpers ask in place of Haiku, or null. */
+  setHelperModel(choice: HelperModel | null): void;
   /** Visuals in replies: the `visualize` server new and resumed sessions get, or null when it is off. */
   setVisuals(server: McpStdioServer | null): void;
   /**
@@ -1371,6 +1374,19 @@ export function createEngine(options: EngineOptions): Engine {
   };
   for (const demo of options.demoUsage?.profiles ?? []) if (demo.history) insights.seedHistory(demo.configDir, demo.history);
   // --- Auto model -------------------------------------------------------------------------------------------------
+  /** Main sends Settings › Conversation › Helper model (null: Haiku) when the engine starts and after each change. */
+  let helperModel: HelperModel | null = null;
+  /** The one door every helper uses to ask a provider profile: two questions at once, the cheapest model remembered. */
+  const providerAsker = new ProviderAsker({
+    canAnswerOnce: (id) => providerHosts.canAnswerOnce(id),
+    cheapModel: (id) => providerHosts.cheapModel(id),
+    answerOnce: (params) => providerHosts.answerOnce(params),
+    log,
+  });
+  /** Asks the picked provider model in place of Haiku (`Summarizer.preferred`, `ModelRouter.preferred`). */
+  const preferred = preferredHelper({ asker: providerAsker, choice: () => helperModel });
+  /** A helper's usage scope: a provider profile's folder, or a Claude profile's config folder, as Fit with AI's tokens are. */
+  const helperScope = (profileId: string) => scopeOf(profiles.providerProfiles().find((p) => p.id === profileId)?.home ?? profiles.runtime(profileId).configDir);
   /** Main sends Settings › Conversation › Auto model when the engine starts and after each change. */
   let autoModel: AutoModelPrefs = DEFAULT_AUTO_MODEL;
   const routing = new RoutingStore(cache.db);
@@ -1382,9 +1398,10 @@ export function createEngine(options: EngineOptions): Engine {
     prefs: () => autoModel,
     // The call ran on the session's profile, so its tokens count on that login's usage.
     record: (profileId, entry) => {
-      routing.record({ ...entry, scope: scopeOf(profiles.runtime(profileId).configDir) });
+      routing.record({ ...entry, scope: helperScope(profileId) });
       broadcast('usage.tokens', { profileIds: [profileId], scan: null });
     },
+    preferred,
     log,
     ...(options.stubRouter ? { stub: stubRoute } : {}),
   });
@@ -2733,14 +2750,19 @@ export function createEngine(options: EngineOptions): Engine {
     canAnswerOnce: (id) => providerHosts.canAnswerOnce(id),
     cheapModel: (id) => providerHosts.cheapModel(id),
     answerOnce: (params) => providerHosts.answerOnce(params),
+    asker: providerAsker,
     // On the provider profile's scope (its folder), as Fit with AI's tokens are.
     record: (profileId, sessionId, usage) => {
-      const home = profiles.providerProfiles().find((p) => p.id === profileId)?.home ?? profiles.runtime(profileId).configDir;
-      for (const { model, tokens } of usage) catchUpUsage.record({ id: `catchup-${randomUUID()}:${model}`, scope: scopeOf(home), at: Date.now(), model, sessionId, tokens });
+      for (const { model, tokens } of usage) catchUpUsage.record({ id: `catchup-${randomUUID()}:${model}`, scope: helperScope(profileId), at: Date.now(), model, sessionId, tokens });
       broadcast('usage.tokens', { profileIds: [profileId], scan: null });
     },
     log,
   });
+  /** A helper's tokens for Usage's Catch-up summaries, on the profile the call ran on (Claude's, or the picked provider's). */
+  const recordCatchUp = (profileId: string, entry: Omit<CatchUpUsageEntry, 'scope'>) => {
+    catchUpUsage.record({ ...entry, scope: helperScope(profileId) });
+    broadcast('usage.tokens', { profileIds: [profileId], scan: null });
+  };
   const summarizer = new Summarizer({
     fallback: catchUpFallback,
     sdk,
@@ -2748,10 +2770,8 @@ export function createEngine(options: EngineOptions): Engine {
     claudePath: async () => (await claude)?.path,
     ephemeral,
     // The call ran on the session's profile, so its tokens count on that login's usage.
-    record: (profileId, entry) => {
-      catchUpUsage.record({ ...entry, scope: scopeOf(profiles.runtime(profileId).configDir) });
-      broadcast('usage.tokens', { profileIds: [profileId], scan: null });
-    },
+    record: recordCatchUp,
+    preferred,
     log,
     ...(options.stubCatchUp ? { stub: stubAnswer } : {}),
   });
@@ -2762,10 +2782,8 @@ export function createEngine(options: EngineOptions): Engine {
     env: envFor,
     claudePath: async () => (await claude)?.path,
     ephemeral,
-    record: (profileId, entry) => {
-      catchUpUsage.record({ ...entry, scope: scopeOf(profiles.runtime(profileId).configDir) });
-      broadcast('usage.tokens', { profileIds: [profileId], scan: null });
-    },
+    record: recordCatchUp,
+    preferred,
     log,
     what: 'Commit message',
     startMs: 15_000,
@@ -2781,10 +2799,8 @@ export function createEngine(options: EngineOptions): Engine {
     env: envFor,
     claudePath: async () => (await claude)?.path,
     ephemeral,
-    record: (profileId, entry) => {
-      catchUpUsage.record({ ...entry, scope: scopeOf(profiles.runtime(profileId).configDir) });
-      broadcast('usage.tokens', { profileIds: [profileId], scan: null });
-    },
+    record: recordCatchUp,
+    preferred,
     log,
     what: 'Day in short',
     startMs: 15_000,
@@ -7706,6 +7722,9 @@ export function createEngine(options: EngineOptions): Engine {
       hosts.setSkimMarks(enabled);
     },
     setShowThinking: (enabled) => hosts.setShowThinking(enabled),
+    setHelperModel: (choice) => {
+      helperModel = choice;
+    },
     setVisuals: (server) => hosts.setVisuals(server),
     setBrowserControl: (server) => {
       if (JSON.stringify(server) === JSON.stringify(browserBase)) return;

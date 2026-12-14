@@ -4597,6 +4597,11 @@
       "page": "sessions/catch-up"
     },
     {
+      "id": "feature:helper-model",
+      "name": "Helper model: a model from another profile (GitHub Copilot's) writes the catch-ups, commit messages, the day in short and Auto model's pick in place of Haiku, in Settings, Conversation",
+      "page": "sessions/catch-up"
+    },
+    {
       "id": "feature:catch-up-folded",
       "name": "Show catch-ups folded: start every catch-up as the strip (Settings › Conversation › Catch-up)",
       "page": "sessions/catch-up"
