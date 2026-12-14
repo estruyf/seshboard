@@ -327,6 +327,8 @@ export interface TurnStartParams {
   sandboxPolicy?: SandboxPolicy | null;
   model?: string | null;
   effort?: string | null;
+  /** How much of its thinking Codex tells (`ReasoningSummary`); left out, the user's `model_reasoning_summary` or the model's own default decides. */
+  summary?: 'auto' | 'concise' | 'detailed' | 'none' | null;
   /** Experimental (see `CollaborationMode`). */
   collaborationMode?: CollaborationMode | null;
 }

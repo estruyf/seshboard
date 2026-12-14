@@ -24,6 +24,7 @@ import {
   WorkflowRun,
   SlashCommand,
   StreamDelta,
+  ToolOutput,
   WorktreeRequest,
 } from './host.ts';
 import {
@@ -2522,6 +2523,8 @@ export const contract = {
     /** Claude Code reported a new model list (replaces the one from `models.list`). */
     'models.changed': z.object({ models: z.array(ModelOption) }),
     'session.stream': StreamDelta,
+    /** A running tool's live output, to the views that watch the session's stream (`stream.watch`), at most a few times a second. */
+    'session.toolOutput': ToolOutput,
     /** An answer coming in (`session.ask`), and its end. */
     'session.ask': AskEvent,
     'session.permission': PermissionRequest,

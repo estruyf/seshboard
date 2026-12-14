@@ -35,6 +35,7 @@ import { sentLine } from './turnFormat.ts';
 import type { LiveTurnInfo } from './TurnMeta.tsx';
 import { useRemote } from '../../state/remoteStore.ts';
 import { StartedSessionLine } from './StartedSessionLine.tsx';
+import { LiveToolOutput } from './LiveToolOutput.tsx';
 import { ToolDetails, ToolImages, type ToolItem } from './ToolDetails.tsx';
 import { messageImageSlots } from './imageLayout.ts';
 import { TranscriptImage } from './TranscriptImage.tsx';
@@ -161,6 +162,12 @@ function ToolCard({ item, cwd, sessionId }: { item: ToolItem; cwd: string | null
       {open && (
         <div id={detailsId} className={below}>
           <ToolDetails item={item} cwd={cwd} sessionId={sessionId} />
+        </div>
+      )}
+      {/* While it runs, the last lines it printed. */}
+      {!open && item.result === null && (
+        <div className="mt-0.5 ml-6">
+          <LiveToolOutput sessionId={sessionId} toolUseId={item.id} lines={4} />
         </div>
       )}
       {!open && failed && item.result && (

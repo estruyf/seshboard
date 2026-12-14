@@ -7,8 +7,8 @@ import type { DriverEvents, DriverSession, DriverSessionConfig, DriverStatus, Pr
 import { AppServerError, type AppServer } from './appServer.ts';
 import { codexInput } from './codexInput.ts';
 import { codexItemId } from './codexEvents.ts';
-import { codexCardId, CodexLive } from './codexLive.ts';
-import { CODEX_MODES, codexModeOf, codexModeSettings, modeOfSettings, sandboxPolicy, workspaceWriteConfig } from './codexModes.ts';
+import { CODEX_THREADLESS_NOTES, codexCardId, CodexLive } from './codexLive.ts';
+import { CODEX_MODES, codexModeOf, codexModeSettings, modeOfSettings, reasoningSummary, sandboxPolicy, workspaceWriteConfig } from './codexModes.ts';
 import { COMPACT_COMMAND, codexCapabilities, configuredMcp, isCompact, isCompactWithMore, MCP_RECONNECT_BUSY, MCP_RECONNECT_NOT_LOADED, MCP_TOGGLE_REFUSED, COMPACT_NO_INSTRUCTIONS, COMPACT_NOT_STEERED, codexBackgroundTasks, REVIEW_COMMAND, REVIEW_NO_IMAGES, REVIEW_NOT_STEERED, reviewTarget } from './codexTools.ts';
 import { codexAnswer, codexPermissionRequest, codexPlanCard } from './codexPermissions.ts';
 import { CodexUsage, codexLimitStop } from './codexUsage.ts';
@@ -19,6 +19,10 @@ export interface CodexLiveHandler {
   handle(notification: ServerNotification): void;
   /** The latest version of an item still running (a file change's diff, for its card); null once it completed. */
   item?(itemId: string): ThreadItem | null;
+  /** The process went: what still runs never ends by itself, so its cards end now ("Interrupted"). */
+  abandon?(): void;
+  /** A turn Seshboard started without a prompt (a review, a compaction): its cards go at once, nothing waits for one. */
+  withoutPrompt?(turnId: string): void;
 }
 
 export interface CodexDriverOptions {
@@ -168,6 +172,8 @@ interface Running {
   letGo(): void;
   /** A turn (a compaction too) runs or is starting. */
   busy(): boolean;
+  /** A session you see (not a throwaway fork for Ask or a look): Codex's warnings that name no thread go to it, once each (their keys). */
+  notesSaid?: Set<string>;
 }
 
 /**
@@ -193,6 +199,16 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
   let refusedPlanIn: number | null | undefined;
   const noPlanMode = () => refusedPlanIn !== undefined && refusedPlanIn === server.pid();
 
+  /** The warnings without a thread the app-server process that runs (by its pid) said, by key: a session that starts later gets them too. */
+  let warnings: { pid: number | null; said: Map<string, ServerNotification> } = { pid: null, said: new Map() };
+  const tellWarnings = (session: Running) => {
+    if (!session.notesSaid || warnings.pid !== server.pid()) return;
+    for (const [key, notification] of warnings.said) {
+      if (session.notesSaid.has(key)) continue;
+      session.notesSaid.add(key);
+      session.notify(notification);
+    }
+  };
   // Wired once, on the first session: the server is the profile's, shared with reading its sessions.
   let wired: Array<() => void> | null = null;
   const wire = () => {
@@ -200,6 +216,15 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
     wired = [
       server.onNotification((notification) => {
         const threadId = threadOf(notification.params);
+        // A warning about Codex's config or a feature going away names no thread, and Codex may say it at every thread's
+        // start: each one once per session you see, also one that starts later in the same process.
+        if (!threadId && CODEX_THREADLESS_NOTES.has(notification.method)) {
+          const pid = server.pid();
+          if (warnings.pid !== pid) warnings = { pid, said: new Map() };
+          warnings.said.set(`${notification.method}:${str(obj(notification.params).summary) ?? ''}`, notification);
+          for (const session of running.values()) tellWarnings(session);
+          return;
+        }
         const session = threadId ? running.get(threadId) : undefined;
         session?.notify(notification);
       }),
@@ -565,6 +590,8 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
        * turn's id, which comes with `turn/started`. Stop pressed meanwhile waits for it, as for `starting`.
        */
       let compacting = false;
+      /** A review was asked for and its turn hasn't started yet: like a compaction, a turn without your prompt. */
+      let reviewing = false;
       /** It crashed: the next message resumes it, with a new `CodexLive` (the old one's running items are gone). */
       let crashed = false;
       /** Loaded in the app-server process now; false after a crash, until the next message resumes it. */
@@ -596,6 +623,8 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
        * replaces it, so each turn carries it (the network, the user's writable roots). Null: Codex's defaults.
        */
       let workspace: WorkspaceWriteConfig | null = null;
+      /** `auto` for a turn unless Codex's config sets its own reasoning summary, so its thinking shows (`reasoningSummary`). */
+      let summary: 'auto' | undefined;
       /** Starts or resumes the thread; a read-only one without MCP servers (`noMcpConfig`). */
       const open = async (resume: string | null): Promise<ThreadStartResponse> => {
         const { sandbox, approvalPolicy } = settings();
@@ -604,10 +633,12 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
         // `sandbox_workspace_write.writable_roots` in the thread's config, as in Codex's config.toml.
         const instructions = [config.appendSystem, config.instructions, config.personalMemory?.text].filter(Boolean).join('\n\n');
         const common = { cwd: config.cwd, approvalPolicy, sandbox, ...(model ? { model } : {}), ...(instructions ? { developerInstructions: instructions } : {}) };
-        workspace = config.readOnly ? null : await server.request('config/read', { cwd: config.cwd }).then((r) => workspaceWriteConfig(r.config), (error: Error) => {
+        const codexConfig = config.readOnly ? null : await server.request('config/read', { cwd: config.cwd }).then((r) => r.config, (error: Error) => {
           log('warn', `Codex's sandbox settings: ${error.message}`);
           return null;
         });
+        workspace = workspaceWriteConfig(codexConfig);
+        summary = reasoningSummary(codexConfig);
         // The table replaces the config's own: its roots go with the memory's.
         const memoryRoot = config.personalMemory ? { sandbox_workspace_write: { ...workspace, writable_roots: [...(workspace?.writable_roots ?? []), config.personalMemory.dir] } } : null;
         const request = (extra: { config?: Record<string, unknown> }) => {
@@ -747,11 +778,15 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
 
       const session: Running = {
         threadId,
+        notesSaid: new Set(),
         notify(notification) {
           const params = obj(notification.params);
           if (notification.method === 'turn/started') {
             const id = str(obj(params.turn).id);
             if (id) turnKnown(id);
+            // A compaction's or a review's turn has no prompt of yours for its cards to wait for.
+            if (id && (compacting || reviewing)) live.withoutPrompt?.(id);
+            reviewing = false;
             compacting = false;
             plan = null;
             // A turn that starts meanwhile (Up next, a message you typed) leaves the plan behind.
@@ -832,6 +867,8 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
           events.tasks?.([]);
           dropAll();
           for (const name of naming.values()) name('');
+          // Its running tools went with the process: their cards end before a new `CodexLive` takes over.
+          live.abandon?.();
           events.state('error', CRASHED);
         },
         busy: () => turnId !== null || starting || compacting,
@@ -843,6 +880,8 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
         },
       };
       running.set(threadId, session);
+      // What Codex said before the thread was here (during its own `thread/start`, say).
+      tellWarnings(session);
 
       /** The mode's settings, the model and the effort, as each turn takes them. */
       const turnSettings = async (): Promise<Omit<TurnStartParams, 'threadId' | 'input'>> => {
@@ -853,6 +892,7 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
         else if (modelChanged) out.model = (await defaultModel())?.model ?? null;
         if (effort) out.effort = effort;
         else if (effortChanged || modelChanged) out.effort = await defaultEffort(out.model ?? model ?? threadModel);
+        if (summary) out.summary = summary;
         if (out.model === null) delete out.model;
         if (out.effort === null) delete out.effort;
         const planModel = out.model ?? model ?? threadModel;
@@ -974,10 +1014,15 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
             if (attachments.length) throw new Error(REVIEW_NO_IMAGES);
             if (steer && session.busy()) throw new Error(REVIEW_NOT_STEERED);
             starting = true;
+            reviewing = true;
             try {
-              turnKnown((await server.request('review/start', { threadId, target: review, delivery: 'inline' })).turn.id);
+              const { turn } = await server.request('review/start', { threadId, target: review, delivery: 'inline' });
+              // Its turn may start after the answer, or may have already.
+              if (reviewing) live.withoutPrompt?.(turn.id);
+              turnKnown(turn.id);
             } finally {
               starting = false;
+              reviewing = false;
             }
             return `codex-review-${randomUUID()}`;
           }

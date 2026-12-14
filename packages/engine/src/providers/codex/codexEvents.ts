@@ -92,8 +92,8 @@ export function codexFirstPrompt(turns: readonly Turn[]): string | undefined {
   return undefined;
 }
 
-/** Shells Codex wraps a command in (`/bin/zsh -lc '…'`): only this shape is unwrapped. */
-const SHELL_WRAP = /^(?:\/usr)?\/bin\/(?:zsh|bash|sh) -lc (.+)$/s;
+/** Shells Codex wraps a command in (`/bin/zsh -lc '…'`), and a model wraps its own in (`bash -c`): only this shape is unwrapped. */
+const SHELL_WRAP = /^(?:(?:\/usr)?\/bin\/)?(?:zsh|bash|sh) -l?c (.+)$/s;
 /** Characters a shell word may hold without quotes. */
 const PLAIN = /[\w@%+=:,./-]/;
 
@@ -130,21 +130,176 @@ function shellWord(text: string): string | null {
   return out;
 }
 
-/** The command Codex ran, without the login shell it wraps it in (`/bin/zsh -lc 'cat x'` is `cat x`). */
+/** The command Codex ran, without the login shell it wraps it in (`/bin/zsh -lc 'cat x'` is `cat x`). A model often wraps its own command again, so this repeats until none is left. */
 export function shellCommand(command: string): string {
-  const wrapped = SHELL_WRAP.exec(command);
-  const inner = wrapped ? shellWord(wrapped[1]!) : null;
-  return inner?.trim() ? inner : command;
+  let current = command;
+  for (let depth = 0; depth < 8; depth++) {
+    const wrapped = SHELL_WRAP.exec(current);
+    const inner = wrapped ? shellWord(wrapped[1]!) : null;
+    // Only spaces, tabs and a last newline are trimmed: any other whitespace (a `\r`) is part of the command.
+    const trimmed = inner?.replace(/^[ \t]+|[ \t\n]+$/g, '');
+    if (!trimmed) break;
+    current = trimmed;
+  }
+  return current;
+}
+
+const PIPE = Symbol('pipe');
+type Words = Array<string | typeof PIPE>;
+
+/**
+ * A command as its words, with each unquoted `|` as `PIPE`. Null when it uses anything else a shell would act on
+ * (`;`, `&&`, `||`, redirects, expansions, globs), so a card is never made for a command that does more than it says.
+ */
+function shellWords(command: string): Words | null {
+  const out: Words = [];
+  let raw = '';
+  const flush = () => {
+    if (!raw) return true;
+    // zsh expands a word that starts with `=` (`=ls` is the path of ls).
+    const word = raw.startsWith('=') ? null : shellWord(raw);
+    raw = '';
+    if (word === null) return false;
+    out.push(word);
+    return true;
+  };
+  // A newline outside quotes ends a command in sh, as `;` does, so only space and tab separate words.
+  const text = command.replace(/\n$/, '');
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!;
+    if (c === "'" || c === '"') {
+      const end = text.indexOf(c, i + 1);
+      if (end < 0) return null;
+      raw += text.slice(i, end + 1);
+      i = end;
+    } else if (c === '\\' && i + 1 < text.length) {
+      // A backslash before a newline is a line continuation, and before other whitespace a thing this does not read.
+      if (/\s/.test(text[i + 1]!) && text[i + 1] !== ' ' && text[i + 1] !== '\t') return null;
+      raw += text.slice(i, i + 2);
+      i++;
+    } else if (c === ' ' || c === '\t') {
+      if (!flush()) return null;
+    } else if (/\s/.test(c)) {
+      return null;
+    } else if (c === '|') {
+      if (text[i + 1] === '|' || !flush()) return null;
+      out.push(PIPE);
+    } else {
+      raw += c;
+    }
+  }
+  return flush() ? out : null;
 }
 
 /**
- * Whether a command prints one whole file and nothing else (`cat file`), so a Read card says what it did. Codex also
- * calls `sed -n 1,80p file` or `cat file | head` a read; the Read card shows only the path, as if the whole file was
- * read, so those stay Bash cards with their command.
+ * A path of a command as a card says it: `.` parts dropped (`./src/` is `src`, `.` is nothing). Null for an empty path
+ * and for one with `..`, which could leave the project while looking inside it.
  */
-function isWholeFileRead(command: string): boolean {
-  const cat = /^cat (.+)$/s.exec(command.trim());
-  return !!cat && !cat[1]!.startsWith('-') && shellWord(cat[1]!) !== null;
+function cleanPath(path: string): string | null {
+  const parts = path.split('/').filter((p) => p && p !== '.');
+  if (!path || parts.includes('..')) return null;
+  return (path.startsWith('/') ? '/' : '') + parts.join('/');
+}
+
+/** The words of each stage of a command of one or two stages (`a | b`). */
+function stages(words: Words): [string[], string[]?] | null {
+  const parts: string[][] = [[]];
+  for (const w of words) {
+    if (w === PIPE) parts.push([]);
+    else parts.at(-1)!.push(w);
+  }
+  return parts.length <= 2 && parts.every((p) => p.length > 0) ? (parts as [string[], string[]?]) : null;
+}
+
+/** The lines a Read card shows, as Claude Code's Read takes them (`offset` from line 1, `limit` in lines). Empty for the whole file. */
+interface Range { offset?: number; limit?: number }
+
+/** `-n 'A,Bp'`, `-n 'Ap'` or `-n 'A,$p'` (the arguments of `sed`): its range. */
+function sedRange(args: string[]): Range | null {
+  const m = args.length === 2 && args[0] === '-n' ? /^(\d+)(?:,(\d+|\$))?p$/.exec(args[1]!) : null;
+  const a = m ? Number(m[1]) : 0;
+  if (!m || a < 1) return null;
+  if (m[2] === undefined) return { offset: a, limit: 1 };
+  if (m[2] === '$') return { offset: a };
+  const b = Number(m[2]);
+  return b >= a ? { offset: a, limit: b - a + 1 } : null;
+}
+
+/** No arguments, `-n N`, `-nN` or `-N` (the arguments of `head`): its range, from the top. */
+function headRange(args: string[]): Range | null {
+  const count = args.length === 0 ? '10' : args.length === 1 ? /^-n?(\d+)$/.exec(args[0]!)?.[1] : args.length === 2 && args[0] === '-n' ? args[1] : undefined;
+  const n = count && /^\d+$/.test(count) ? Number(count) : 0;
+  return n > 0 ? { offset: 1, limit: n } : null;
+}
+
+/**
+ * The file and lines of a command that reads and does nothing else: `cat f`, `sed -n 'a,bp' f` or `head -n N f`, and
+ * the last two also after `cat f |` or `nl -ba f |` (the output then has line numbers). Null for anything more
+ * (several ranges, other pipes, writes, flags it does not know).
+ */
+function readCommand(words: Words): { file: string; range: Range } | null {
+  const parts = stages(words);
+  if (!parts) return null;
+  const [first, second] = parts;
+  const isFile = (file: string | undefined): file is string => !!file && !file.startsWith('-') && !!cleanPath(file);
+  const pick = (name: string | undefined, args: string[]) => (name === 'sed' ? sedRange(args) : name === 'head' ? headRange(args) : null);
+  if (!second) {
+    const [name, ...args] = first;
+    const file = args.at(-1);
+    const range = name === 'cat' ? (args.length === 1 ? {} : null) : pick(name, args.slice(0, -1));
+    return isFile(file) && range ? { file: cleanPath(file)!, range } : null;
+  }
+  const [feed, ...feedArgs] = first;
+  const file = feedArgs.at(-1);
+  const feeds = (feed === 'cat' && feedArgs.length === 1) || (feed === 'nl' && feedArgs.length === 2 && feedArgs[0] === '-ba');
+  const range = feeds ? pick(second[0], second.slice(1)) : null;
+  return isFile(file) && range ? { file: cleanPath(file)!, range } : null;
+}
+
+/**
+ * `rg` or `grep` with a pattern and at most one path, and only flags the Grep card can say (`-n`, `-i`, `-l`, one `-g
+ * glob` for rg). `grep` only with `-r` and a path, and a pattern with no character that means one thing to grep and
+ * another to ripgrep (`\|`, `\(`, `+`, `?`, `|`, `(`, `{`), as the card's search is ripgrep's.
+ */
+function searchCommand(words: Words): { pattern: string; path?: string; glob?: string; ignoreCase: boolean; filesOnly: boolean } | null {
+  const [tool, ...args] = words as string[];
+  if ((tool !== 'rg' && tool !== 'grep') || words.includes(PIPE)) return null;
+  const letters = tool === 'rg' ? /^-[nil]+$/ : /^-[nilrR]+$/;
+  const rest: string[] = [];
+  let ignoreCase = false;
+  let filesOnly = false;
+  let recursive = false;
+  let glob: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    const next = args[i + 1];
+    if (letters.test(a)) {
+      recursive ||= /[rR]/.test(a);
+      ignoreCase ||= a.includes('i');
+      filesOnly ||= a.includes('l');
+    } else if (tool === 'rg' && (a === '-g' || a === '--glob') && glob === undefined && next && !next.startsWith('-') && !next.startsWith('!')) {
+      glob = next;
+      i++;
+    } else if (a.startsWith('-')) {
+      return null;
+    } else {
+      rest.push(a);
+    }
+  }
+  if (rest.length < 1 || rest.length > 2) return null;
+  if (tool === 'grep' && (!recursive || rest.length !== 2 || /[\\+?|(){}]/.test(rest[0]!))) return null;
+  const path = rest[1] === undefined ? '' : cleanPath(rest[1]);
+  return path === null ? null : { pattern: rest[0]!, ...(path ? { path } : {}), ...(glob ? { glob } : {}), ignoreCase, filesOnly };
+}
+
+/** `ls`, with at most `-1aAlhF` flags and one folder (none: its own): the folder. Null for anything more. */
+function listCommand(words: Words): { path?: string } | null {
+  const [tool, ...args] = words as string[];
+  if (tool !== 'ls' || words.includes(PIPE)) return null;
+  const paths = args.filter((a) => !/^-[1aAlhF]+$/.test(a));
+  if (paths.length > 1 || paths[0]?.startsWith('-')) return null;
+  const path = paths[0] === undefined ? '' : cleanPath(paths[0]);
+  return path === null ? null : path ? { path } : {};
 }
 
 /**
@@ -438,11 +593,23 @@ function convertItem(turn: Turn, item: Loose, id: string, context: CodexContext,
         status === 'inProgress' ? null : { text: output || (status === 'declined' ? 'Declined' : ''), isError: FAILED.has(String(status)) || (exitCode !== null && exitCode !== 0) };
       const command = shellCommand(str(item.command) ?? '');
       const actions = arr(item.commandActions).map(obj);
-      const read = actions.length === 1 && actions[0]!.type === 'read' ? str(actions[0]!.path) : null;
-      if (read && isWholeFileRead(command)) {
-        // `cat file`: a Read card for the file, its output as the content.
-        const cwd = str(item.cwd);
-        tool({ name: 'Read', input: { file_path: !isAbsolutePath(read) && cwd ? joinPath(cwd, read) : read } }, result);
+      const cwd = str(item.cwd);
+      // A card says what ran, so it is made only when Codex sees one read, search or listing and the command is exactly
+      // that (no other pipe, no writes). The card does not depend on the result, so it keeps its name when the command fails.
+      const words = actions.length === 1 ? shellWords(command) : null;
+      const kind = words ? actions[0]!.type : null;
+      const absolute = (path: string) => (!isAbsolutePath(path) && cwd ? joinPath(cwd, path) : path);
+      const reading = kind === 'read' ? readCommand(words!) : null;
+      const searching = kind === 'search' ? searchCommand(words!) : null;
+      const listing = kind === 'listFiles' ? listCommand(words!) : null;
+      if (reading) {
+        // The output is the content: raw, or with the line numbers `nl` wrote.
+        tool({ name: 'Read', input: { file_path: absolute(reading.file), ...reading.range } }, result);
+      } else if (searching) {
+        const { pattern, path, glob, ignoreCase, filesOnly } = searching;
+        tool({ name: 'Grep', input: { pattern, ...(path ? { path: absolute(path) } : {}), ...(glob ? { glob } : {}), ...(ignoreCase ? { '-i': true } : {}), output_mode: filesOnly ? 'files_with_matches' : 'content' } }, result);
+      } else if (listing && (listing.path || cwd)) {
+        tool({ name: 'LS', input: { path: listing.path ? absolute(listing.path) : cwd } }, result);
       } else {
         tool({ name: 'Bash', input: { command } }, result);
       }

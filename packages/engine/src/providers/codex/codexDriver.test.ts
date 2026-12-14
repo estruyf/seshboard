@@ -143,6 +143,23 @@ describe('codexDriver', () => {
     await session.close();
   });
 
+  it("asks for reasoning summaries unless Codex's config sets its own", async () => {
+    const asks = async (mcp: () => unknown, extra: { readOnly?: true } = {}) => {
+      const { driver, turnStarts } = setup({ mcp: mcp as never });
+      const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default', ...extra }, recorder().events);
+      await session.send('hi', []);
+      await session.close();
+      return turnStarts()[0];
+    };
+    expect(await asks(() => ({ config: {} }))).toMatchObject({ summary: 'auto' });
+    expect(await asks(() => ({ config: { model_reasoning_summary: null } }))).toMatchObject({ summary: 'auto' });
+    expect(await asks(() => ({ config: { model_reasoning_summary: 'none' } }))).not.toHaveProperty('summary');
+    expect(await asks(() => ({ config: { model_reasoning_summary: 'detailed' } }))).not.toHaveProperty('summary');
+    // A config Seshboard could not read (or did not read, for a read-only session) leaves it to Codex.
+    expect(await asks(() => { throw new Error('nope'); })).not.toHaveProperty('summary');
+    expect(await asks(() => ({ config: {} }), { readOnly: true })).not.toHaveProperty('summary');
+  });
+
   it("gives a thread Seshboard's own MCP servers in its config", async () => {
     const { server, driver } = setup();
     const visualize = { command: '/Apps/Seshboard', args: ['/Apps/visualize.js'], env: { ELECTRON_RUN_AS_NODE: '1' } };
@@ -643,6 +660,35 @@ describe('codexDriver', () => {
     server.notify('boom', { threadId: T });
     expect(handled.map((n) => n.method)).toEqual([`${T} item/agentMessage/delta`]);
     expect(logged).toEqual([expect.stringMatching(/converter failed/)]);
+  });
+
+  it("hands each of Codex's warnings that name no thread to every session once, a session that starts later too, and nothing else without a thread", async () => {
+    const { server, driver, handled } = setup();
+    await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+    server.notify('configWarning', { summary: 'Unknown key' });
+    // Said while only T was here: OTHER gets it as it starts.
+    await driver.start({ cwd: CWD, model: null, permissionMode: 'default', resume: OTHER }, recorder().events);
+    server.notify('deprecationNotice', { summary: 'Going away' });
+    // Said again at the next thread's start: not again.
+    server.notify('deprecationNotice', { summary: 'Going away' });
+    server.notify('warning', { threadId: null, message: 'For no one' });
+    expect(handled.map((n) => n.method)).toEqual([`${T} configWarning`, `${OTHER} configWarning`, `${T} deprecationNotice`, `${OTHER} deprecationNotice`]);
+    // A new process says it again: each session keeps it already. A new warning goes.
+    server.pid = () => 5151;
+    server.notify('deprecationNotice', { summary: 'Going away' });
+    expect(handled).toHaveLength(4);
+    server.notify('deprecationNotice', { summary: 'Also going' });
+    expect(handled).toHaveLength(6);
+  });
+
+  it("ends the running tools' cards when Codex's process goes, before the next message brings a new live handler", async () => {
+    const abandoned: string[] = [];
+    const { server, driver, lives } = setup({ options: { live: (threadId) => (lives.push(threadId), { handle: () => {}, abandon: () => void abandoned.push(threadId) }) } });
+    const { events, log } = recorder();
+    await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, events);
+    server.exit();
+    expect(abandoned).toEqual([T]);
+    expect(log).toContain('error: Codex stopped. Send a message to continue the session.');
   });
 
   it('reports a crash on each session, and resumes the thread with the next message', async () => {

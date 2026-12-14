@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { RawSessionMessage } from '../../claude/transcript.ts';
 import { codexMessages } from './codexEvents.ts';
-import { CodexLive, codexCardId, type CodexLiveEvents } from './codexLive.ts';
+import { CODEX_WAIT_MCP, CODEX_WAIT_SAFETY, CodexLive, codexCardId, type CodexLiveEvents } from './codexLive.ts';
 import type { ServerNotification, Turn } from './protocol.ts';
 
 /** A made-up turn as `codex app-server` streams it (codex-cli 0.167 shapes), and the same turn read back with `thread/turns/list`. */
@@ -20,6 +20,11 @@ function record(threadId = LIVE.threadId, requestId?: (codexId: string | number)
     models: [] as string[],
     done: [] as string[],
     limits: [] as string[],
+    steps: [] as unknown[],
+    retries: [] as unknown[],
+    compacting: [] as boolean[],
+    outputs: [] as unknown[],
+    waits: [] as Array<string | null>,
   };
   const events: CodexLiveEvents = {
     stream: (delta) => seen.stream.push(delta),
@@ -30,6 +35,11 @@ function record(threadId = LIVE.threadId, requestId?: (codexId: string | number)
     permissionDone: (requestId) => seen.done.push(requestId),
     // The number of states reported when it came: a limit is said before the turn's failure.
     limit: (stop) => seen.limits.push(`${seen.states.length}:${stop.message}${stop.resumes === false ? `:${stop.kind}:no resume` : ''}`),
+    step: (step) => seen.steps.push(step),
+    apiRetry: (retry) => seen.retries.push(retry),
+    compacting: (on) => seen.compacting.push(on),
+    toolOutput: (toolUseId, update) => seen.outputs.push([toolUseId, update]),
+    waiting: (text) => seen.waits.push(text),
   };
   return { live: new CodexLive(threadId, events, { now, ...(requestId ? { requestId } : {}) }), seen };
 }
@@ -53,7 +63,7 @@ describe('CodexLive', () => {
     expect(seen.messages).toHaveLength(1);
   });
 
-  it('streams replies, thinking and running tools, and clears them when the message comes', () => {
+  it('streams replies and thinking, and a tool\'s name only until its card comes', () => {
     const { live, seen } = record();
     for (const notification of LIVE.notifications) live.handle(notification);
     expect(seen.stream).toEqual([
@@ -62,14 +72,11 @@ describe('CodexLive', () => {
       // Raw reasoning is left out once its summary streams.
       { kind: 'thinking', text: 'Then the tests' },
       { kind: 'clear', text: '' },
-      { kind: 'tool', text: 'Bash' },
-      { kind: 'clear', text: '' },
+      // The commands' cards come when they start; the file change has no changes yet, so its name shows until it ends.
       { kind: 'tool', text: 'Edit' },
       { kind: 'clear', text: '' },
       { kind: 'text', text: 'Added ' },
       { kind: 'text', text: 'GET /health.' },
-      { kind: 'clear', text: '' },
-      { kind: 'tool', text: 'Bash' },
       { kind: 'clear', text: '' },
     ]);
   });
@@ -173,35 +180,139 @@ describe('CodexLive', () => {
     expect(new Set(seen.kept.map((m) => m.uuid)).size).toBe(3);
   });
 
-  it('reports items in the order they started, as the thread reads back, while the stream shows what runs', () => {
-    const { live, seen } = record();
+  describe('cards when tools start', () => {
     const th = LIVE.threadId;
     const turn = { id: 'ov', items: [], itemsView: 'notLoaded', status: 'inProgress', error: null, startedAt: 1778600100, completedAt: null, durationMs: null };
-    const cmd = (id: string, status: string, at: number) => ({ type: 'commandExecution', id, command: `/bin/zsh -lc 'sleep ${id}'`, cwd: '/repo', status, commandActions: [], aggregatedOutput: status === 'completed' ? id : null, exitCode: status === 'completed' ? 0 : null, durationMs: null, startedAtMs: at, completedAtMs: status === 'completed' ? at + 500 : null });
+    const cmd = (id: string, status: string, at: number, end = at + 500) => ({ type: 'commandExecution', id, command: `/bin/zsh -lc 'sleep ${id}'`, cwd: '/repo', status, commandActions: [], aggregatedOutput: status === 'completed' ? id : null, exitCode: status === 'completed' ? 0 : null, durationMs: null, startedAtMs: at, completedAtMs: status === 'completed' ? end : null });
     const prompt = { type: 'userMessage', id: 'u1', clientId: null, content: [{ type: 'text', text: 'Run both', text_elements: [] }], startedAtMs: null, completedAtMs: 1778600100500 };
     const steer = { type: 'userMessage', id: 'u2', clientId: null, content: [{ type: 'text', text: 'Also add a test', text_elements: [] }], startedAtMs: null, completedAtMs: 1778600103000 };
+    const reply = (id: string, at: number) => ({ type: 'agentMessage', id, text: `Reply ${id}`, phase: null, memoryCitation: null, startedAtMs: at, completedAtMs: at + 100 });
     const n = (method: string, params: object) => ({ method, params: { threadId: th, turnId: 'ov', ...params } });
-    const stream: ServerNotification[] = [
-      n('turn/started', { turn }),
-      n('item/started', { item: prompt, startedAtMs: 1778600100500 }),
-      n('item/started', { item: cmd('a', 'inProgress', 1778600101000), startedAtMs: 1778600101000 }),
-      n('item/started', { item: cmd('b', 'inProgress', 1778600102000), startedAtMs: 1778600102000 }),
-      n('item/started', { item: steer, startedAtMs: 1778600103000 }),
-      n('item/completed', { item: steer, completedAtMs: 1778600103000 }),
-      n('item/completed', { item: cmd('b', 'completed', 1778600102000), completedAtMs: 1778600102500 }),
-    ];
-    for (const notification of stream) live.handle(notification);
-    // Nothing after your prompt goes before `a`, which started first and still runs; the stream shows both tools.
-    expect(seen.messages.map((m) => m.uuid)).toEqual(['ov~u1']);
-    expect(seen.stream.filter((d) => d.kind === 'tool')).toEqual([
-      { kind: 'tool', text: 'Bash' },
-      { kind: 'tool', text: 'Bash' },
-    ]);
-    live.handle(n('item/completed', { item: cmd('a', 'completed', 1778600101000), completedAtMs: 1778600101500 }));
-    expect(seen.messages.map((m) => m.uuid)).toEqual(['ov~u1', 'ov~a', 'ov~a~result', 'ov~b', 'ov~b~result', 'ov~u2']);
-    const done = { ...turn, status: 'completed', completedAt: 1778600104 };
-    live.handle({ method: 'turn/completed', params: { threadId: th, turn: done } });
-    expect(seen.messages).toEqual(codexMessages([{ ...done, itemsView: 'full', items: [prompt, cmd('a', 'completed', 1778600101000), cmd('b', 'completed', 1778600102000), steer] } as unknown as Turn]));
+    const started = (item: { startedAtMs: number | null; completedAtMs: number | null }) => n('item/started', { item: { ...item, status: 'inProgress', completedAtMs: null, ...('aggregatedOutput' in item ? { aggregatedOutput: null, exitCode: null } : {}) }, startedAtMs: item.startedAtMs ?? item.completedAtMs });
+    const completed = (item: { completedAtMs: number | null }) => n('item/completed', { item, completedAtMs: item.completedAtMs });
+    /** Only a tool's result. */
+    const isResult = (m: RawSessionMessage) => m.type === 'user' && ((m.message as { content: Array<{ type: string }> }).content ?? []).every((b) => b.type === 'tool_result');
+    /** The live messages and the thread read back: the same messages, every card in the same place; a result may come later live, and the transcript puts it on its card by id. */
+    const sameAsRead = (messages: RawSessionMessage[], items: object[], end: object) => {
+      const read = codexMessages([{ ...turn, ...end, itemsView: 'full', items } as unknown as Turn]);
+      expect(messages.filter((m) => !isResult(m))).toEqual(read.filter((m) => !isResult(m)));
+      const at = new Map(read.map((m, i) => [m.uuid, i]));
+      expect([...messages].sort((a, b) => at.get(a.uuid)! - at.get(b.uuid)!)).toEqual(read);
+    };
+
+    it('shows a long command\'s card at once, and what comes after it while it runs', () => {
+      const { live, seen } = record();
+      const long = cmd('long', 'completed', 1778600101000, 1778600109000);
+      const after = cmd('quick', 'completed', 1778600102000);
+      for (const notification of [n('turn/started', { turn }), started(prompt), completed(prompt), started(long)]) live.handle(notification);
+      expect(seen.messages.map((m) => m.uuid)).toEqual(['ov~u1', 'ov~long']);
+      expect(seen.messages[1]!.message).toMatchObject({ content: [{ type: 'tool_use', id: 'ov~long', name: 'Bash', input: { command: 'sleep long' } }] });
+      for (const notification of [started(reply('r1', 1778600101500)), completed(reply('r1', 1778600101500)), started(after), completed(after)]) live.handle(notification);
+      expect(seen.messages.map((m) => m.uuid)).toEqual(['ov~u1', 'ov~long', 'ov~r1', 'ov~quick', 'ov~quick~result']);
+      live.handle(completed(long));
+      live.handle({ method: 'turn/completed', params: { threadId: th, turn: { ...turn, status: 'completed', completedAt: 1778600110 } } });
+      sameAsRead(seen.messages, [prompt, long, reply('r1', 1778600101500), after], { status: 'completed', completedAt: 1778600110 });
+      // No tool name streams for a tool whose card is there.
+      expect(seen.stream.filter((d) => d.kind === 'tool')).toEqual([]);
+    });
+
+    it('shows two commands side by side, and a message you steer in while they run', () => {
+      const { live, seen } = record();
+      const a = cmd('a', 'completed', 1778600101000, 1778600104000);
+      const b = cmd('b', 'completed', 1778600102000);
+      for (const notification of [n('turn/started', { turn }), started(prompt), completed(prompt), started(a), started(b), started(steer), completed(steer), completed(b)]) live.handle(notification);
+      expect(seen.messages.map((m) => m.uuid)).toEqual(['ov~u1', 'ov~a', 'ov~b', 'ov~u2', 'ov~b~result']);
+      live.handle(completed(a));
+      live.handle({ method: 'turn/completed', params: { threadId: th, turn: { ...turn, status: 'completed', completedAt: 1778600104 } } });
+      expect(seen.messages.map((m) => m.uuid)).toEqual(['ov~u1', 'ov~a', 'ov~b', 'ov~u2', 'ov~b~result', 'ov~a~result']);
+      sameAsRead(seen.messages, [prompt, a, b, steer], { status: 'completed', completedAt: 1778600104 });
+    });
+
+    it('ends a tool still running when you stop the turn as the reader does', () => {
+      const { live, seen } = record();
+      const running = cmd('long', 'inProgress', 1778600101000);
+      for (const notification of [n('turn/started', { turn }), started(prompt), completed(prompt), started(running)]) live.handle(notification);
+      const end = { status: 'interrupted', completedAt: 1778600105 };
+      live.handle({ method: 'turn/completed', params: { threadId: th, turn: { ...turn, ...end } } });
+      expect(seen.messages.map((m) => m.uuid)).toEqual(['ov~u1', 'ov~long', 'ov~long~result', 'ov~end']);
+      expect(seen.messages[2]).toMatchObject({ message: { content: [{ tool_use_id: 'ov~long', is_error: true, content: 'Interrupted' }] } });
+      expect(seen.messages).toEqual(codexMessages([{ ...turn, ...end, itemsView: 'full', items: [prompt, running] } as unknown as Turn]));
+    });
+
+    it('sends a card whose input comes at the end (a web search, a patch that streams, an MCP App) when it ends, with its name streaming meanwhile', () => {
+      const { live, seen } = record();
+      const search = { type: 'webSearch', id: 'ws', query: 'codex app-server', action: { type: 'search', query: 'codex app-server' }, startedAtMs: 1778600101000, completedAtMs: 1778600102000 };
+      const patch = { type: 'fileChange', id: 'fc', status: 'completed', changes: [{ path: '/repo/a.txt', kind: { type: 'add' }, diff: 'hi\n' }], startedAtMs: 1778600103000, completedAtMs: 1778600104000 };
+      const app = { type: 'mcpToolCall', id: 'mcp', server: 'charts', tool: 'draw', status: 'completed', arguments: { data: [1] }, result: { content: [{ type: 'text', text: 'drawn' }] }, error: null, mcpAppResourceUri: 'ui://charts/draw', startedAtMs: 1778600105000, completedAtMs: 1778600106000 };
+      live.handle(n('turn/started', { turn }));
+      live.handle(n('item/started', { item: { ...search, query: '', action: { type: 'other' }, completedAtMs: null }, startedAtMs: search.startedAtMs }));
+      live.handle(n('item/started', { item: { ...patch, status: 'inProgress', changes: [], completedAtMs: null }, startedAtMs: patch.startedAtMs }));
+      live.handle(n('item/started', { item: { ...app, status: 'inProgress', result: null, completedAtMs: null }, startedAtMs: app.startedAtMs }));
+      expect(seen.messages).toEqual([]);
+      expect(seen.stream).toEqual([
+        { kind: 'tool', text: 'WebSearch' },
+        { kind: 'tool', text: 'Edit' },
+        { kind: 'tool', text: 'mcp__charts__draw' },
+      ]);
+      for (const item of [search, patch, app]) live.handle(completed(item));
+      live.handle({ method: 'turn/completed', params: { threadId: th, turn: { ...turn, status: 'completed', completedAt: 1778600107 } } });
+      expect(seen.messages).toEqual(codexMessages([{ ...turn, status: 'completed', completedAt: 1778600107, itemsView: 'full', items: [search, patch, app] } as unknown as Turn]));
+    });
+
+    it('puts the prompt first when its item comes after a tool\'s card and a finished thought', () => {
+      const { live, seen } = record();
+      const rs = { type: 'reasoning', id: 'rs', summary: ['Looking'], content: [], startedAtMs: 1778600100100, completedAtMs: 1778600100200 };
+      const early = cmd('ls', 'completed', 1778600100300);
+      const late = { ...prompt, completedAtMs: 1778600100400 };
+      for (const notification of [n('turn/started', { turn }), started(rs), completed(rs), started(early)]) live.handle(notification);
+      // Nothing goes before the prompt.
+      expect(seen.messages).toEqual([]);
+      live.handle(started(late));
+      expect(seen.messages.map((m) => m.uuid)).toEqual(['ov~u1', 'ov~rs', 'ov~ls']);
+      live.handle(completed(late));
+      live.handle(completed(early));
+      live.handle({ method: 'turn/completed', params: { threadId: th, turn: { ...turn, status: 'completed', completedAt: 1778600101 } } });
+      expect(seen.messages).toEqual(codexMessages([{ ...turn, status: 'completed', completedAt: 1778600101, itemsView: 'full', items: [late, rs, early] } as unknown as Turn]));
+    });
+
+    it('sends a file change\'s card at its end, as the patch it grew to, even one that started with changes', () => {
+      const { live, seen } = record();
+      const change = (path: string) => ({ path, kind: { type: 'add' }, diff: 'hi\n' });
+      const patch = { type: 'fileChange', id: 'fc', status: 'completed', changes: [change('/repo/a.txt'), change('/repo/b.txt')], startedAtMs: 1778600101000, completedAtMs: 1778600102000 };
+      for (const notification of [n('turn/started', { turn }), started(prompt), completed(prompt)]) live.handle(notification);
+      live.handle(n('item/started', { item: { ...patch, status: 'inProgress', changes: [change('/repo/a.txt')], completedAtMs: null }, startedAtMs: patch.startedAtMs }));
+      live.handle(n('item/fileChange/patchUpdated', { itemId: 'fc', changes: patch.changes }));
+      expect(seen.messages.map((m) => m.uuid)).toEqual(['ov~u1']);
+      expect(seen.stream.at(-1)).toEqual({ kind: 'tool', text: 'Write' });
+      live.handle(completed(patch));
+      live.handle({ method: 'turn/completed', params: { threadId: th, turn: { ...turn, status: 'completed', completedAt: 1778600103 } } });
+      expect(seen.messages).toEqual(codexMessages([{ ...turn, status: 'completed', completedAt: 1778600103, itemsView: 'full', items: [prompt, patch] } as unknown as Turn]));
+      // One card per file, each with its result.
+      expect((seen.messages[1]!.message as { content: Array<{ id: string }> }).content.map((b) => b.id)).toEqual(['ov~fc~0', 'ov~fc~1']);
+    });
+
+    it('ends every card that went without its result when Codex\'s thread breaks', () => {
+      const { live, seen } = record();
+      const running = cmd('long', 'inProgress', 1778600101000);
+      const reasoning = { type: 'reasoning', id: 'r2', summary: ['Thinking'], content: [], startedAtMs: 1778600101500, completedAtMs: null };
+      for (const notification of [n('turn/started', { turn }), started(prompt), completed(prompt), started(running), n('item/started', { item: reasoning, startedAtMs: 1778600101500 })]) live.handle(notification);
+      live.handle({ method: 'thread/status/changed', params: { threadId: th, status: { type: 'systemError' } } });
+      expect(seen.messages.map((m) => m.uuid)).toEqual(['ov~u1', 'ov~long', 'ov~long~result']);
+      expect(seen.messages.at(-1)).toMatchObject({ message: { content: [{ tool_use_id: 'ov~long', is_error: true, content: 'Interrupted' }] } });
+      expect(seen.states.at(-1)).toEqual(['error', 'Codex stopped with an error']);
+      // The next turn starts clean, and a crash's abandon has nothing left to end.
+      live.abandon();
+      expect(seen.messages).toHaveLength(3);
+    });
+
+    it('says what runs on the "now" line: the newest tool, until none is left', () => {
+      const { live, seen } = record();
+      const a = cmd('a', 'completed', 1778600101000);
+      const b = cmd('b', 'completed', 1778600102000);
+      for (const notification of [n('turn/started', { turn }), started(a), started(b), completed(b), completed(a), started(cmd('c', 'inProgress', 1778600103000))]) live.handle(notification);
+      live.handle({ method: 'turn/completed', params: { threadId: th, turn: { ...turn, status: 'interrupted', completedAt: 1778600104 } } });
+      expect(seen.steps).toEqual([{ tool: 'Bash', command: 'sleep a' }, { tool: 'Bash', command: 'sleep b' }, { tool: 'Bash', command: 'sleep a' }, null, { tool: 'Bash', command: 'sleep c' }, null]);
+    });
   });
 
   it('adds an agent\'s report to its spawn as the thread read back does', () => {
@@ -274,6 +385,179 @@ describe('CodexLive', () => {
     const all = [...ids(codexMessages([...turns, odd])), ...ids(seen.messages), ...ids(seen.kept), codexCardId(LIVE.threadId, 0), codexCardId(LIVE.threadId, 'x:y')];
     expect(all.length).toBeGreaterThan(50);
     expect(all.filter((id) => id.includes(':'))).toEqual([]);
+  });
+
+  it('shows Codex\'s retries on the retry line until the turn goes on or ends', () => {
+    const { live, seen } = record();
+    const th = LIVE.threadId;
+    const turn = { id: 'rt', items: [], itemsView: 'notLoaded', status: 'inProgress', error: null, startedAt: 1, completedAt: null, durationMs: null };
+    const at = Date.parse('2026-05-12T16:00:00.000Z');
+    const retry = (message: string, codexErrorInfo: unknown) => ({ method: 'error', params: { threadId: th, turnId: 'rt', willRetry: true, error: { message, codexErrorInfo } } });
+    live.handle({ method: 'turn/started', params: { threadId: th, turn } });
+    live.handle(retry('Reconnecting... 2/5', { responseStreamDisconnected: { httpStatusCode: null } }));
+    live.handle(retry('Reconnecting', 'serverOverloaded'));
+    // A command that runs meanwhile prints: the model's call still retries.
+    live.handle({ method: 'item/commandExecution/outputDelta', params: { threadId: th, turnId: 'rt', itemId: 'c', delta: 'tick' } });
+    live.handle({ method: 'item/mcpToolCall/progress', params: { threadId: th, turnId: 'rt', itemId: 'm', message: 'Indexing' } });
+    expect(seen.retries.at(-1)).not.toBeNull();
+    live.handle({ method: 'item/agentMessage/delta', params: { threadId: th, turnId: 'rt', itemId: 'm', delta: 'Hi' } });
+    live.handle(retry('Server error', { responseStreamConnectionFailed: { httpStatusCode: 502 } }));
+    live.handle({ method: 'turn/completed', params: { threadId: th, turn: { ...turn, status: 'completed', completedAt: 2 } } });
+    expect(seen.retries).toEqual([
+      { attempt: 2, maxRetries: 5, delayMs: 0, status: null, noResponse: true, at },
+      { attempt: 3, maxRetries: 0, delayMs: 0, status: 529, at },
+      null,
+      { attempt: 1, maxRetries: 0, delayMs: 0, status: 502, at },
+      null,
+    ]);
+    // A retry isn't the turn's error.
+    expect(seen.states).toEqual([
+      ['running', undefined],
+      ['idle', undefined],
+    ]);
+  });
+
+  it('says it compacts while its compaction item runs, and stops saying so when the turn ends', () => {
+    const { live, seen } = record();
+    const th = LIVE.threadId;
+    const item = { type: 'contextCompaction', id: 'cc' };
+    const turn = { id: 'cp', items: [], itemsView: 'notLoaded', status: 'inProgress', error: null, startedAt: 1, completedAt: null, durationMs: null };
+    live.handle({ method: 'turn/started', params: { threadId: th, turn } });
+    live.handle({ method: 'item/started', params: { threadId: th, turnId: 'cp', item, startedAtMs: 1000 } });
+    expect(seen.compacting).toEqual([true]);
+    live.handle({ method: 'item/completed', params: { threadId: th, turnId: 'cp', item, completedAtMs: 2000 } });
+    expect(seen.compacting).toEqual([true, false]);
+    // Stopped while it compacts: the turn's end takes it down.
+    live.handle({ method: 'item/started', params: { threadId: th, turnId: 'cp', item: { ...item, id: 'cc2' }, startedAtMs: 3000 } });
+    live.handle({ method: 'turn/completed', params: { threadId: th, turn: { ...turn, status: 'interrupted', completedAt: 4 } } });
+    expect(seen.compacting).toEqual([true, false, true, false]);
+    // A compaction's turn has no prompt: its notice goes at the turn's end.
+    expect(seen.messages.map((m) => m.uuid)).toEqual(['cp~cc', 'cp~cc2', 'cp~end']);
+    expect(seen.messages[0]).toMatchObject({ message: { subtype: 'compact_boundary' } });
+  });
+
+  it('sends the end of a command that outlived its turn at once, with nothing left waiting for a prompt', () => {
+    const { live, seen } = record();
+    const th = LIVE.threadId;
+    const cmd = { type: 'commandExecution', id: 'c1', command: 'sleep 99', cwd: '/w', processId: null, source: 'agent', status: 'inProgress', commandActions: [], aggregatedOutput: null, exitCode: null, durationMs: null };
+    live.handle({ method: 'turn/started', params: { threadId: th, turn: { id: 'ot', items: [], status: 'inProgress' } } });
+    live.handle({ method: 'item/started', params: { threadId: th, turnId: 'ot', item: { type: 'userMessage', id: 'u', content: [{ type: 'text', text: 'go', text_elements: [] }] }, startedAtMs: 1 } });
+    live.handle({ method: 'item/started', params: { threadId: th, turnId: 'ot', item: cmd, startedAtMs: 2 } });
+    live.handle({ method: 'turn/completed', params: { threadId: th, turn: { id: 'ot', items: [], status: 'interrupted' } } });
+    const before = seen.messages.length;
+    live.handle({ method: 'item/completed', params: { threadId: th, turnId: 'ot', item: { ...cmd, status: 'completed', aggregatedOutput: 'done', exitCode: 0, durationMs: 5 }, completedAtMs: 9 } });
+    expect(seen.messages.slice(before).map((m) => m.uuid)).toContain('ot~c1~result');
+    expect((live as unknown as { early: Map<string, unknown> }).early.size).toBe(0);
+  });
+
+  it("sends a review's or a compaction's cards at once when the driver says its turn has no prompt", () => {
+    const { live, seen } = record();
+    const th = LIVE.threadId;
+    const turn = { id: 'rv', items: [], itemsView: 'notLoaded', status: 'inProgress', error: null, startedAt: 1, completedAt: null, durationMs: null };
+    live.handle({ method: 'turn/started', params: { threadId: th, turn } });
+    // Something came before the driver knew the turn's id: it goes then.
+    live.handle({ method: 'item/started', params: { threadId: th, turnId: 'rv', item: { type: 'commandExecution', id: 'c1', command: 'git diff', cwd: '/w', processId: null, source: 'agent', status: 'inProgress', commandActions: [], aggregatedOutput: null, exitCode: null, durationMs: null }, startedAtMs: 1000 } });
+    expect(seen.messages).toEqual([]);
+    live.withoutPrompt('rv');
+    expect(seen.messages.map((m) => m.uuid)).toEqual(['rv~c1']);
+    // What comes after goes as it starts, not at the turn's end.
+    live.handle({ method: 'item/started', params: { threadId: th, turnId: 'rv', item: { type: 'commandExecution', id: 'c2', command: 'git log', cwd: '/w', processId: null, source: 'agent', status: 'inProgress', commandActions: [], aggregatedOutput: null, exitCode: null, durationMs: null }, startedAtMs: 2000 } });
+    expect(seen.messages.map((m) => m.uuid)).toEqual(['rv~c1', 'rv~c2']);
+  });
+
+  it('keeps Codex\'s guardian warnings as notes, and shows its config and deprecation warnings, which name no thread', () => {
+    const { live, seen } = record();
+    live.handle({ method: 'guardianWarning', params: { threadId: LIVE.threadId, message: 'Auto-review is off' } });
+    live.handle({ method: 'configWarning', params: { summary: 'Unknown key `foo`', details: 'Remove it from config.toml', path: '/home/me/.codex/config.toml', range: null } });
+    live.handle({ method: 'deprecationNotice', params: { summary: 'tools.web_search is deprecated', details: null } });
+    live.handle({ method: 'guardianWarning', params: { threadId: 'other', message: 'Not this one' } });
+    live.handle({ method: 'configWarning', params: { threadId: 'other', summary: 'Not this one either' } });
+    const text = (m: RawSessionMessage) => (m.message as { content: Array<{ text: string }> }).content[0]!.text;
+    expect(seen.kept.map(text)).toEqual(['Auto-review is off', 'Unknown key `foo`\n\nRemove it from config.toml\n\n/home/me/.codex/config.toml', 'tools.web_search is deprecated']);
+    // Those that name no thread have an id of their own per session and warning: said again in Codex's next process, it is the same note.
+    live.handle({ method: 'deprecationNotice', params: { summary: 'tools.web_search is deprecated', details: null } });
+    expect(seen.kept[3]!.uuid).toBe(seen.kept[2]!.uuid);
+    expect(seen.kept[2]!.uuid).toMatch(new RegExp(`^${LIVE.threadId}~note~deprecationNotice-[0-9a-f]{16}~0$`));
+    expect(seen.kept[1]!.uuid).not.toBe(seen.kept[2]!.uuid);
+  });
+
+  it('fails when Codex says the thread broke', () => {
+    const { live, seen } = record();
+    const th = LIVE.threadId;
+    live.handle({ method: 'turn/started', params: { threadId: th, turn: { id: 'se', items: [], status: 'inProgress' } } });
+    live.handle({ method: 'item/started', params: { threadId: th, turnId: 'se', item: { type: 'commandExecution', id: 'c', command: 'ls', status: 'inProgress', commandActions: [] }, startedAtMs: 1 } });
+    live.handle({ method: 'thread/status/changed', params: { threadId: th, status: { type: 'active', activeFlags: [] } } });
+    live.handle({ method: 'thread/status/changed', params: { threadId: th, status: { type: 'systemError' } } });
+    expect(seen.states.at(-1)).toEqual(['error', 'Codex stopped with an error']);
+    expect(seen.steps.at(-1)).toBeNull();
+  });
+
+  it('shows what a command prints and an MCP call\'s progress on its card while it runs, and ends it after the result', () => {
+    const { live, seen } = record();
+    const th = LIVE.threadId;
+    const n = (method: string, params: object) => ({ method, params: { threadId: th, turnId: 'lo', ...params } });
+    const cmd = { type: 'commandExecution', id: 'c', command: 'npm test', cwd: '/repo', status: 'inProgress', commandActions: [], aggregatedOutput: null, exitCode: null, startedAtMs: 1000, completedAtMs: null };
+    const mcp = { type: 'mcpToolCall', id: 'm', server: 'docs', tool: 'index', status: 'inProgress', arguments: {}, result: null, error: null, startedAtMs: 1000, completedAtMs: null };
+    live.handle(n('turn/started', { turn: { id: 'lo', items: [], status: 'inProgress' } }));
+    live.handle(n('item/started', { item: { type: 'userMessage', id: 'u', content: [{ type: 'text', text: 'Test it' }] }, startedAtMs: 900 }));
+    live.handle(n('item/started', { item: cmd, startedAtMs: 1000 }));
+    live.handle(n('item/started', { item: mcp, startedAtMs: 1000 }));
+    live.handle(n('item/commandExecution/outputDelta', { itemId: 'c', delta: 'PASS a.test.ts\n' }));
+    live.handle(n('item/mcpToolCall/progress', { itemId: 'm', message: ' Indexing 2 of 9 ' }));
+    expect(seen.outputs).toEqual([
+      ['lo~c', { append: 'PASS a.test.ts\n' }],
+      ['lo~m', { progress: 'Indexing 2 of 9' }],
+    ]);
+    const before = seen.messages.length;
+    live.handle(n('item/completed', { item: { ...cmd, status: 'completed', aggregatedOutput: 'PASS a.test.ts\n', exitCode: 0, completedAtMs: 2000 }, completedAtMs: 2000 }));
+    // The result came first, then the live output ended.
+    expect(seen.messages.slice(before).map((m) => m.uuid)).toEqual(['lo~c~result']);
+    expect(seen.outputs.at(-1)).toEqual(['lo~c', null]);
+    // The turn's end ends what is left.
+    live.handle({ method: 'turn/completed', params: { threadId: th, turn: { id: 'lo', items: [], status: 'interrupted' } } });
+    expect(seen.outputs.at(-1)).toEqual(['lo~m', null]);
+    expect(seen.outputs).toHaveLength(4);
+    // Still running after its turn: what it prints has no card to go on.
+    live.handle(n('item/mcpToolCall/progress', { itemId: 'm', message: 'Indexing 3 of 9' }));
+    live.handle(n('item/commandExecution/outputDelta', { itemId: 'c', delta: 'late\n' }));
+    expect(seen.outputs).toHaveLength(4);
+  });
+
+  it('ends live output when Codex\'s thread breaks', () => {
+    const { live, seen } = record();
+    const th = LIVE.threadId;
+    const n = (method: string, params: object) => ({ method, params: { threadId: th, turnId: 'br', ...params } });
+    live.handle(n('turn/started', { turn: { id: 'br', items: [], status: 'inProgress' } }));
+    live.handle(n('item/started', { item: { type: 'commandExecution', id: 'c', command: 'npm run build', status: 'inProgress', commandActions: [] }, startedAtMs: 1 }));
+    live.handle(n('item/commandExecution/outputDelta', { itemId: 'c', delta: 'building\n' }));
+    live.handle({ method: 'thread/status/changed', params: { threadId: th, status: { type: 'systemError' } } });
+    expect(seen.outputs.at(-1)).toEqual(['br~c', null]);
+  });
+
+  it('says on the working line when Codex starts its MCP servers before the first item, or checks its reply', () => {
+    const { live, seen } = record();
+    const th = LIVE.threadId;
+    const server = (name: string, status: string) => ({ method: 'mcpServer/startupStatus/updated', params: { threadId: th, name, status, environmentId: null, durationMs: null, error: null, failureReason: null } });
+    const n = (method: string, params: object) => ({ method, params: { threadId: th, turnId: 'wt', ...params } });
+    // As Codex sends them: the servers start with the thread, before its first turn.
+    live.handle(server('docs', 'starting'));
+    live.handle(server('apps', 'starting'));
+    live.handle(n('turn/started', { turn: { id: 'wt', items: [], status: 'inProgress' } }));
+    live.handle(server('docs', 'ready'));
+    expect(seen.waits).toEqual([CODEX_WAIT_MCP]);
+    live.handle(server('apps', 'failed'));
+    expect(seen.waits).toEqual([CODEX_WAIT_MCP, null]);
+    // The first item ends the wait too, even while a server still starts.
+    live.handle(server('slow', 'starting'));
+    live.handle(n('item/started', { item: { type: 'userMessage', id: 'u', content: [{ type: 'text', text: 'Go' }] }, startedAtMs: 1 }));
+    live.handle(server('other', 'starting'));
+    expect(seen.waits).toEqual([CODEX_WAIT_MCP, null, CODEX_WAIT_MCP, null]);
+    live.handle(n('model/safetyBuffering/updated', { model: 'gpt', reasons: [], useCases: [], showBufferingUi: true }));
+    live.handle(n('model/safetyBuffering/updated', { model: 'gpt', reasons: [], useCases: [], showBufferingUi: false }));
+    live.handle(n('model/safetyBuffering/updated', { model: 'gpt', reasons: [], useCases: [], showBufferingUi: true }));
+    expect(seen.waits.slice(4)).toEqual([CODEX_WAIT_SAFETY, null, CODEX_WAIT_SAFETY]);
+    live.handle({ method: 'turn/completed', params: { threadId: th, turn: { id: 'wt', items: [], status: 'completed' } } });
+    expect(seen.waits.at(-1)).toBeNull();
   });
 
   it('never throws on data it does not expect', () => {

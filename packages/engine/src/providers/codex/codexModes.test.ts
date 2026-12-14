@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CODEX_MODES, codexModeOf, codexModeSettings, modeOfSettings, sandboxPolicy, workspaceWriteConfig } from './codexModes.ts';
+import { CODEX_MODES, codexModeOf, codexModeSettings, modeOfSettings, reasoningSummary, sandboxPolicy, workspaceWriteConfig } from './codexModes.ts';
 
 describe('codexModeSettings', () => {
   it('maps each of Seshboard\'s modes to a sandbox and an approval policy', () => {
@@ -34,6 +34,15 @@ describe('codexModeSettings', () => {
     expect(sandboxPolicy('read-only', [], workspace)).toEqual({ type: 'readOnly', networkAccess: false });
     expect(workspaceWriteConfig({})).toBeNull();
     expect(sandboxPolicy('workspace-write', [], null)).toMatchObject({ networkAccess: false, writableRoots: [] });
+  });
+});
+
+describe('reasoningSummary', () => {
+  it('is auto unless the config sets one', () => {
+    expect(reasoningSummary({})).toBe('auto');
+    expect(reasoningSummary({ model_reasoning_summary: null })).toBe('auto');
+    expect(reasoningSummary({ model_reasoning_summary: 'concise' })).toBeUndefined();
+    expect(reasoningSummary(null)).toBeUndefined();
   });
 });
 

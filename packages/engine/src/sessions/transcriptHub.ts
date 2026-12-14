@@ -19,7 +19,9 @@ interface Watcher {
 /**
  * Works out the smallest update that brings a watcher from `sent` to `next`
  * (the file's current content). When the file is merely behind what was
- * already streamed live, nothing is sent: it will catch up. When the two part
+ * already streamed live, nothing is sent: it will catch up. That includes a
+ * file that lacks a live message in the middle (Codex's thread read mid-turn
+ * leaves out a tool that still runs, and has the ones that ended after it). When the two part
  * after a common start (a line only the file has, among messages that came
  * live), only what follows it is sent again (`splice`), with the messages that
  * came live and the file doesn't have yet (`liveMessage` finds them). Nothing
@@ -33,8 +35,7 @@ export function diffTranscript(
 ): Pick<TranscriptUpdate, 'mode' | 'messages' | 'at'> | null {
   const sentIsPrefix = next.length >= sent.length && sent.every((uuid, i) => next[i]!.uuid === uuid);
   if (sentIsPrefix) return next.length === sent.length ? null : { mode: 'append', messages: next.slice(sent.length) };
-  const fileIsBehind = next.every((m, i) => sent[i] === m.uuid) && sent.slice(next.length).every((uuid) => live.has(uuid));
-  if (fileIsBehind) return null;
+  if (fileIsBehind(sent, next, live)) return null;
   let at = 0;
   while (at < sent.length && at < next.length && sent[at] === next[at]!.uuid) at++;
   if (at === 0) return { mode: 'replace', messages: [...next] };
@@ -44,6 +45,16 @@ export function diffTranscript(
     return message ? [message] : [];
   });
   return { mode: 'splice', at, messages: [...next.slice(at), ...stillLive] };
+}
+
+/** Whether the file has only messages already sent, in their order, and what it lacks was all streamed live. */
+function fileIsBehind(sent: readonly string[], next: readonly TranscriptMessage[], live: ReadonlySet<string>): boolean {
+  let at = 0;
+  for (const uuid of sent) {
+    if (at < next.length && next[at]!.uuid === uuid) at++;
+    else if (!live.has(uuid)) return false;
+  }
+  return at === next.length;
 }
 
 /**
