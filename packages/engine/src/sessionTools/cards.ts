@@ -81,8 +81,8 @@ export function runCard(pipeline: { name: string; steps: PipelineStep[]; autoPus
   const where = under ? 'Its steps go under this session and work in its folder.' : 'It runs as a run row of its own, in a new worktree.';
   return {
     title: `wants to run a pipeline: "${pipeline.name}"`,
-    // The words are the phone's card: it shows the description, not the picker, so the tool is said here too.
-    description: `${where}${named.length ? ` Steps run with ${joinWords(named)}.` : ''}`,
+    // The words are the phone's card, which has no picker. With a picker they'd contradict a pick on the desktop's card, which shows them too, so they're left out (the phone runs the picker's default).
+    description: `${where}${named.length && !picker ? ` Steps run with ${joinWords(named)}.` : ''}`,
     card: {
       kind: 'run',
       allowLabel: 'Run',

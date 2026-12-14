@@ -67,6 +67,8 @@ describe('runCard', () => {
     const { card } = runCard({ name: 'P', steps: [step('Plan')], autoPush: false }, 'task', null, [{ value: 'claude', label: 'Claude Code' }, { value: 'cop', label: 'GitHub Copilot' }]);
     expect(card.choices).toEqual([{ key: 'runOn', label: 'Steps run with', value: 'claude', options: [{ value: 'claude', label: 'Claude Code', detail: null }, { value: 'cop', label: 'GitHub Copilot', detail: null }] }]);
     expect(card.lines.some((l) => l.text === 'Steps run with')).toBe(false);
+    // The description doesn't name a tool the picker may change.
+    expect(runCard({ name: 'P', steps: [step('Plan')], autoPush: false }, 'task', null, [{ value: 'claude', label: 'Claude Code' }, { value: 'cop', label: 'GitHub Copilot' }]).description).not.toContain('Steps run with');
   });
 
   it('has no picker with only Claude Code to pick', () => {

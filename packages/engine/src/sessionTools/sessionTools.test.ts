@@ -266,7 +266,7 @@ describe('run_pipeline', () => {
     const { tools, asks } = setup();
     await tools.run('s1', 'run_pipeline', { pipeline: 'review', task: 'x' });
     expect(asks[0]!.card.choices).toEqual([{ key: 'runOn', label: 'Steps run with', value: 'claude', options: [{ value: 'claude', label: 'Claude Code', detail: null }, { value: 'cop', label: 'GitHub Copilot', detail: null }] }]);
-    expect(asks[0]!.description).toContain('Steps run with Claude Code.');
+    expect(asks[0]!.description).not.toContain('Steps run with');
   });
 
   it('puts the run on the provider profile the answer picked, and says so', async () => {
