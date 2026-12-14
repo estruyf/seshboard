@@ -645,14 +645,30 @@ describe('codexDriver', () => {
     expect(logged).toEqual([expect.stringMatching(/converter failed/)]);
   });
 
-  it("hands Codex's warnings that name no thread to every session, and nothing else without a thread", async () => {
+  it("hands each of Codex's warnings that name no thread to every session once per process, and nothing else without a thread", async () => {
     const { server, driver, handled } = setup();
     await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
     await driver.start({ cwd: CWD, model: null, permissionMode: 'default', resume: OTHER }, recorder().events);
     server.notify('configWarning', { summary: 'Unknown key' });
     server.notify('deprecationNotice', { summary: 'Going away' });
+    // Said again at the next thread's start: not again.
+    server.notify('deprecationNotice', { summary: 'Going away' });
     server.notify('warning', { threadId: null, message: 'For no one' });
     expect(handled.map((n) => n.method)).toEqual([`${T} configWarning`, `${OTHER} configWarning`, `${T} deprecationNotice`, `${OTHER} deprecationNotice`]);
+    // A new process says it again.
+    server.pid = () => 5151;
+    server.notify('deprecationNotice', { summary: 'Going away' });
+    expect(handled).toHaveLength(6);
+  });
+
+  it("ends the running tools' cards when Codex's process goes, before the next message brings a new live handler", async () => {
+    const abandoned: string[] = [];
+    const { server, driver, lives } = setup({ options: { live: (threadId) => (lives.push(threadId), { handle: () => {}, abandon: () => void abandoned.push(threadId) }) } });
+    const { events, log } = recorder();
+    await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, events);
+    server.exit();
+    expect(abandoned).toEqual([T]);
+    expect(log).toContain('error: Codex stopped. Send a message to continue the session.');
   });
 
   it('reports a crash on each session, and resumes the thread with the next message', async () => {

@@ -550,6 +550,15 @@ describe('diffTranscript', () => {
     const live = new Map(t('r').map((m) => [m.uuid, m]));
     expect(diffTranscript(['a', 'p', 'r'], t('a', 's', 'p'), new Set(['p', 'r']), (uuid) => live.get(uuid))).toEqual({ mode: 'splice', at: 1, messages: t('s', 'p', 'r') });
   });
+
+  it('waits when the file lacks a live message in the middle, as Codex\'s thread read while a tool runs', () => {
+    // Live: the prompt, a long command's card, and a quick one that ended. Read mid-turn: the long one isn't there yet.
+    expect(diffTranscript(['u', 'long', 'quick', 'quick~result'], t('u', 'quick', 'quick~result'), new Set(['long', 'quick', 'quick~result']))).toBeNull();
+    // A message missing that didn't come live is a change.
+    expect(diffTranscript(['u', 'long', 'quick'], t('u', 'quick'), new Set(['quick']))).toEqual({ mode: 'splice', at: 1, messages: t('quick') });
+    // The file in another order is a change too.
+    expect(diffTranscript(['u', 'a', 'b'], t('u', 'b', 'a'), new Set(['a', 'b']))).toMatchObject({ mode: 'splice', at: 1 });
+  });
 });
 
 describe('TranscriptHub', () => {

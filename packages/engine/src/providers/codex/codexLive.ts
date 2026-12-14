@@ -33,12 +33,19 @@ const TODO_STATUS: Record<string, string> = { pending: 'pending', inProgress: 'i
 
 /**
  * Tools whose card goes when they start: their input is all there then. A web search's query and an image's prompt
- * and path come only at the end, so those cards go then, with the tool's name streaming meanwhile.
+ * and path come only at the end, and a file change's patch may still grow (`patchUpdated`, which can also split one
+ * card into one per file), so those cards go then, with the tool's name streaming meanwhile.
  */
-const CARD_AT_START = new Set(['commandExecution', 'mcpToolCall', 'collabAgentToolCall', 'dynamicToolCall', 'fileChange', 'imageView']);
+const CARD_AT_START = new Set(['commandExecution', 'mcpToolCall', 'collabAgentToolCall', 'dynamicToolCall', 'imageView']);
 
-/** Codex's warnings that name no thread (its config, a feature going away): every session it runs shows them. */
+/**
+ * Codex's warnings that name no thread (its config, a feature going away). The driver gives each one once per process
+ * to the sessions it runs, and they aren't kept: Codex says them again in a later process.
+ */
 export const CODEX_THREADLESS_NOTES = new Set(['configWarning', 'deprecationNotice']);
+
+/** What makes a call's try count as through for the retry line: the model answering, or the turn going on or ending. */
+const PROGRESS = new Set(['item/started', 'item/completed', 'item/agentMessage/delta', 'item/plan/delta', 'item/reasoning/summaryTextDelta', 'item/reasoning/summaryPartAdded', 'item/reasoning/textDelta', 'thread/tokenUsage/updated', 'turn/completed']);
 
 /** Codex's errors about the connection to the model: without an HTTP status, no response came at all. */
 const CONNECTION_ERRORS = ['httpConnectionFailed', 'responseStreamConnectionFailed', 'responseStreamDisconnected'];
@@ -61,7 +68,8 @@ function retryCause(info: unknown): Pick<ApiRetry, 'status' | 'noResponse'> {
  *
  * A tool's card goes when it starts, as Claude Code's does, and its result when it ends: nothing waits for a tool that
  * runs long. Replies, thinking and notes go when they complete, and your own message as soon as it starts (the driver
- * sends it but doesn't report it). The cards come in the order the thread read back has them; a result can come later
+ * sends it but doesn't report it). A turn starts with your prompt, even when its item comes late (Codex starts its MCP
+ * servers first): what is ready before it waits for it, or for the turn's end in a turn without one (compact, review). The cards come in the order the thread read back has them; a result can come later
  * than there, and the transcript puts it on its card by id. A tool still running when its turn ends gets the result the
  * reader gives it then ("Interrupted"). Codex's plan steps (`turn/plan/updated`) and its warnings aren't in the thread
  * Codex keeps, so they go as notes Seshboard keeps (`keep`).
@@ -86,6 +94,10 @@ export class CodexLive {
   private retrying = 0;
   /** A `contextCompaction` item runs. */
   private compacting = false;
+  /** Turns whose prompt went: their messages go as they come. */
+  private readonly prompted = new Set<string>();
+  /** Each turn's messages that were ready before its prompt, which go after it. */
+  private readonly early = new Map<string, RawSessionMessage[]>();
   /** The last error Codex gave up on, for a turn that fails without one. */
   private lastError: string | null = null;
   /** The `codexErrorInfo` of the last error Codex gave up on, for a turn that fails without one of its own. */
@@ -125,8 +137,9 @@ export class CodexLive {
     if (!threadless && str(params.threadId) !== this.threadId) return;
     const turnId = str(params.turnId) ?? '';
     const itemId = str(params.itemId) ?? '';
-    // A reply, an item or a call's tokens mean the try got through; the turn's end takes the line down too.
-    if (this.retrying && (method.startsWith('item/') || method === 'thread/tokenUsage/updated' || method === 'turn/completed')) this.retry(null);
+    // A reply, an item or a call's tokens mean the try got through; the turn's end takes the line down too. A terminal's
+    // output during a retry doesn't.
+    if (this.retrying && PROGRESS.has(method)) this.retry(null);
     switch (method) {
       case 'turn/started': {
         const turn = obj(params.turn) as unknown as Turn;
@@ -202,13 +215,13 @@ export class CodexLive {
       case 'deprecationNotice': {
         // A short summary, and what to do about it when Codex says.
         const text = [str(params.summary)?.trim(), str(params.details)?.trim(), str(params.path)?.trim()].filter(Boolean).join('\n\n');
-        if (text) this.note(turnId, [{ role: 'system', content: [{ type: 'text', text }] }]);
+        if (text) this.note(turnId, [{ role: 'system', content: [{ type: 'text', text }] }], false);
         break;
       }
       case 'thread/status/changed':
         // Codex's thread broke on its side: no `turn/completed` may follow to say so.
         if (obj(params.status).type === 'systemError') {
-          this.endLines();
+          this.abandon();
           this.events.state('error', this.lastError ?? 'Codex stopped with an error');
         }
         break;
@@ -239,8 +252,11 @@ export class CodexLive {
     this.items.set(itemId, item);
     this.itemTurns.set(itemId, turnId);
     if (item.type === 'userMessage') {
-      // Your message, as soon as Codex has it: the prompt first in its turn, a message you steered in where it came.
-      this.emit(this.unsent(codexItemMessages(this.turnOf(turnId), item, id)));
+      // Your message, as soon as Codex has it: the prompt first in its turn, then what was ready before it; a message
+      // you steered in where it came.
+      this.prompted.add(turnId);
+      this.emit([...this.unsent(codexItemMessages(this.turnOf(turnId), item, id)), ...(this.early.get(turnId) ?? [])]);
+      this.early.delete(turnId);
       return;
     }
     if (item.type === 'contextCompaction') {
@@ -258,9 +274,8 @@ export class CodexLive {
     if (!name) return;
     this.steps.set(itemId, liveStepOf(name, tool?.input));
     this.events.step?.(this.steps.get(itemId)!);
-    // An MCP App draws the call with its result, which the card carries: that card waits for the end. A file change
-    // whose patch streams (`patchUpdated`) starts without changes, so it has no card yet and goes at the end too.
-    if (card && CARD_AT_START.has(String(item.type)) && !tool?.app) this.emit(this.unsent([card]));
+    // An MCP App draws the call with its result, which the card carries: that card waits for the end too.
+    if (card && CARD_AT_START.has(String(item.type)) && !tool?.app) this.emitIn(turnId, this.unsent([card]));
     // Until its card comes, the tool's name shows, as Claude Code's does while it writes the call.
     else this.delta('tool', name);
   }
@@ -272,7 +287,7 @@ export class CodexLive {
     this.forget(itemId);
     if (raw.type === 'contextCompaction') this.compacted();
     const item = num(raw.startedAtMs) === null && num(raw.completedAtMs) === null ? { ...raw, startedAtMs: num(started?.startedAtMs), completedAtMs } : raw;
-    this.emit(this.unsent(codexItemMessages(this.turnOf(turnId), item, codexItemId(turnId, itemId), this.context)));
+    this.emitIn(turnId, this.unsent(codexItemMessages(this.turnOf(turnId), item, codexItemId(turnId, itemId), this.context)));
   }
 
   private turnCompleted(raw: Turn): void {
@@ -287,7 +302,10 @@ export class CodexLive {
       this.forget(itemId);
       left.push(...codexItemMessages(turn, item, codexItemId(turnId, itemId), this.context));
     }
-    const messages = [...this.unsent(left), ...codexTurnEnd(turn)];
+    // What waited for a prompt that never came (a compaction, a review) goes now, before the items the turn left running.
+    const messages = [...(this.early.get(turnId) ?? []), ...this.unsent(left), ...codexTurnEnd(turn)];
+    this.early.delete(turnId);
+    this.prompted.delete(turnId);
     this.clear();
     if (messages.length) this.events.messages(messages);
     this.turns.delete(turnId);
@@ -303,6 +321,40 @@ export class CodexLive {
     } else this.events.state('idle');
     this.lastError = null;
     this.lastErrorInfo = null;
+  }
+
+  /**
+   * Codex's thread broke, or its process went: nothing running will end by itself. Every card that went without its
+   * result gets the reader's "Interrupted", and what waited for a prompt goes, so nothing is left spinning. The next
+   * turn starts clean.
+   */
+  abandon(): void {
+    this.endLines();
+    const out: RawSessionMessage[] = [];
+    for (const early of this.early.values()) out.push(...early);
+    for (const [itemId, item] of this.items) {
+      const turnId = this.itemTurns.get(itemId) ?? '';
+      const id = codexItemId(turnId, itemId);
+      if (!this.sent.has(id)) continue;
+      out.push(...this.unsent(codexItemMessages({ ...this.turnOf(turnId), status: 'interrupted' } as Turn, item, id)));
+    }
+    this.items.clear();
+    this.itemTurns.clear();
+    this.early.clear();
+    this.prompted.clear();
+    this.turns.clear();
+    this.sent.clear();
+    this.summaries.clear();
+    this.clear();
+    if (out.length) this.events.messages(out);
+  }
+
+  /** The turn's messages: now once its prompt went, else after it. */
+  private emitIn(turnId: string, messages: RawSessionMessage[]): void {
+    if (!messages.length) return;
+    if (this.prompted.has(turnId)) return this.emit(messages);
+    const early = this.early.get(turnId) ?? [];
+    this.early.set(turnId, [...early, ...messages]);
   }
 
   /** An item that ended: off the running ones, and off the "now" line, which shows the newest tool left. */
@@ -358,7 +410,7 @@ export class CodexLive {
    * Messages Codex's thread doesn't have, which Seshboard keeps and puts back by their time when the session is read.
    * Their ids are new each time: Seshboard keeps a note once per id, and a session runs here again after a restart.
    */
-  private note(turnId: string, bodies: Array<{ role: 'user' | 'assistant' | 'system'; content: unknown[] }>): void {
+  private note(turnId: string, bodies: Array<{ role: 'user' | 'assistant' | 'system'; content: unknown[] }>, keep = true): void {
     const timestamp = new Date(this.now()).toISOString();
     const note = randomUUID();
     const messages: RawSessionMessage[] = bodies.map((body, i) => ({
@@ -369,7 +421,7 @@ export class CodexLive {
       timestamp,
     }));
     this.clear();
-    this.events.messages(messages, { keep: true });
+    this.events.messages(messages, keep ? { keep: true } : undefined);
   }
 
   private emit(messages: RawSessionMessage[]): void {

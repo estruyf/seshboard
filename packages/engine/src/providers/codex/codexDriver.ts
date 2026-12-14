@@ -19,6 +19,8 @@ export interface CodexLiveHandler {
   handle(notification: ServerNotification): void;
   /** The latest version of an item still running (a file change's diff, for its card); null once it completed. */
   item?(itemId: string): ThreadItem | null;
+  /** The process went: what still runs never ends by itself, so its cards end now ("Interrupted"). */
+  abandon?(): void;
 }
 
 export interface CodexDriverOptions {
@@ -168,6 +170,8 @@ interface Running {
   letGo(): void;
   /** A turn (a compaction too) runs or is starting. */
   busy(): boolean;
+  /** A session you see (not a throwaway fork for Ask or a look): Codex's warnings that name no thread go to it. */
+  notes?: boolean;
 }
 
 /**
@@ -193,6 +197,8 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
   let refusedPlanIn: number | null | undefined;
   const noPlanMode = () => refusedPlanIn !== undefined && refusedPlanIn === server.pid();
 
+  /** The warnings without a thread already said in the app-server process that runs (by its pid). */
+  let notesSaid: { pid: number | null; said: Set<string> } = { pid: null, said: new Set() };
   // Wired once, on the first session: the server is the profile's, shared with reading its sessions.
   let wired: Array<() => void> | null = null;
   const wire = () => {
@@ -200,8 +206,17 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
     wired = [
       server.onNotification((notification) => {
         const threadId = threadOf(notification.params);
-        // A warning about Codex's config or a feature going away names no thread: every session here shows it.
-        if (!threadId && CODEX_THREADLESS_NOTES.has(notification.method)) for (const session of running.values()) session.notify(notification);
+        // A warning about Codex's config or a feature going away names no thread, and Codex may say it at every thread's
+        // start: each one once per process, to the sessions you see.
+        if (!threadId && CODEX_THREADLESS_NOTES.has(notification.method)) {
+          const pid = server.pid();
+          if (notesSaid.pid !== pid) notesSaid = { pid, said: new Set() };
+          const key = `${notification.method}:${str(obj(notification.params).summary) ?? ''}`;
+          if (notesSaid.said.has(key)) return;
+          notesSaid.said.add(key);
+          for (const session of running.values()) if (session.notes) session.notify(notification);
+          return;
+        }
         const session = threadId ? running.get(threadId) : undefined;
         session?.notify(notification);
       }),
@@ -749,6 +764,7 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
 
       const session: Running = {
         threadId,
+        notes: true,
         notify(notification) {
           const params = obj(notification.params);
           if (notification.method === 'turn/started') {
@@ -834,6 +850,8 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
           events.tasks?.([]);
           dropAll();
           for (const name of naming.values()) name('');
+          // Its running tools went with the process: their cards end before a new `CodexLive` takes over.
+          live.abandon?.();
           events.state('error', CRASHED);
         },
         busy: () => turnId !== null || starting || compacting,
