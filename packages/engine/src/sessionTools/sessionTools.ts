@@ -42,6 +42,7 @@ import { CANVAS_GUIDE,
   type SeshboardTool,
   type StartSessionArgs,
 } from '@seshboard/protocol';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { parseRemoteKey } from '../orchestrator/remoteStart.ts';
 import { actionCard, afterResumeWords, applyPipelineOptions, applyTriggerOptions, pipelineCard, runCard, scheduleCard, settingsLines, simpleCard, sourceWords, stepDetail, triggerCard } from './cards.ts';
 
@@ -205,29 +206,27 @@ export class SessionTools {
 
   /**
    * Calls that act in another project than their session's (a companion's, #424): that project, and whether a rule
-   * already allowed what the call would ask on a card. By session and tool, for the length of the call.
+   * already allowed what the call would ask on a card. Kept per call, not per session: two calls of one companion's chat
+   * can overlap, and must not read each other's project or allowance.
    */
-  private readonly acting = new Map<string, { projectRoot: string; allowed: boolean }>();
+  private readonly acting = new AsyncLocalStorage<{ projectRoot: string; allowed: boolean } | undefined>();
 
   /**
    * One call of a `seshboard` tool. `orchestrator`: an orchestrator's extra tools, which start without a card.
    * `acting`: a companion's call, in one of its projects (its own folder is none), maybe allowed by its rule already.
    */
   async run(sessionId: string, tool: SeshboardTool, args: Record<string, unknown>, orchestrator = false, acting?: { projectRoot: string; allowed: boolean }): Promise<OrchestratorToolResult> {
-    if (acting) this.acting.set(sessionId, acting);
     try {
-      return await this.dispatch(sessionId, tool, args, orchestrator);
+      return await this.acting.run(acting, () => this.dispatch(sessionId, tool, args, orchestrator));
     } catch (error) {
       return fail((error as Error).message);
-    } finally {
-      if (acting) this.acting.delete(sessionId);
     }
   }
 
   /** The session as the tools see it: in the project a companion's call acts in, when it is one. */
   private own(sessionId: string): ToolSession | null {
     const session = this.deps.session(sessionId);
-    const acting = this.acting.get(sessionId);
+    const acting = this.acting.getStore();
     if (!acting) return session;
     return { projectRoot: acting.projectRoot, cwd: acting.projectRoot, profileId: null, title: session?.title ?? 'A companion' };
   }
@@ -340,7 +339,7 @@ export class SessionTools {
 
   private ask(sessionId: string, tool: string, input: Record<string, unknown>, built: { title: string; description: string; card: ApprovalCard }): Promise<ApprovalAnswer> {
     // A companion's rule said Allow: no card, with what the card would have had ticked.
-    if (this.acting.get(sessionId)?.allowed) return Promise.resolve({ allowed: true, message: null, reply: { options: Object.fromEntries(built.card.options.map((o) => [o.key, o.checked])) } });
+    if (this.acting.getStore()?.allowed) return Promise.resolve({ allowed: true, message: null, reply: { options: Object.fromEntries(built.card.options.map((o) => [o.key, o.checked])) } });
     return this.deps.ask(sessionId, { tool: TOOL(tool), input, title: built.title, description: built.description, card: built.card });
   }
 

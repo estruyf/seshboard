@@ -224,6 +224,39 @@ describe('save_pipeline', () => {
   });
 });
 
+describe('a companion acting in a project', () => {
+  it('keeps each overlapping call of one chat to its own project and its own rule', async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let listed = 0;
+    const saved: unknown[] = [];
+    const base = setup();
+    const { tools, asks } = setup({
+      call: (async (method: string, params: unknown) => {
+        if (method === 'pipelines.list') {
+          // The first call waits here while the second runs.
+          if (listed++ === 0) await gate;
+          return { pipelines: [{ id: 'mine', name: 'Mine', builtIn: false, scope: { kind: 'all' }, steps: [], autoPush: false, createdAt: 0, updatedAt: 0 }] };
+        }
+        if (method === 'pipelines.save') return (saved.push(params), { pipeline: { id: 'mine', name: 'Mine' } });
+        return base.calls.length as never;
+      }) as SessionToolsDeps['call'],
+    });
+    const mine = { ...PIPELINE, id: 'mine' };
+    // A rule allowed the first (in the other project); the second has no rule, and asks.
+    const first = tools.run('chat', 'save_pipeline', { pipeline: mine }, false, { projectRoot: OTHER, allowed: true });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const second = await tools.run('chat', 'save_pipeline', { pipeline: mine }, false, { projectRoot: ROOT, allowed: false });
+    expect(asks).toHaveLength(1);
+    expect(second.text).toContain('Saved');
+    release();
+    // The second one finished and let go of its entry: the first still has its allowance and asks nobody.
+    expect((await first).text).toContain('Saved');
+    expect(asks).toHaveLength(1);
+    expect(saved).toHaveLength(2);
+  });
+});
+
 describe('run_pipeline', () => {
   it('asks, then runs under the session; an orchestrator runs a run row without a card', async () => {
     const { tools, asks, calls } = setup();
