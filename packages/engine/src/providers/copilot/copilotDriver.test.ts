@@ -13,6 +13,7 @@ import type { CopilotAutoTier } from './copilotFusion.ts';
 import { commandList, commandOutcome, parseCommand } from './copilotCommands.ts';
 import { toCopilotDecision, toPermissionRequest } from './copilotPermissions.ts';
 import { sdkCopilotClient } from './copilotSdk.ts';
+import { plainRepo } from '../../system/testing.ts';
 
 /** A Copilot SDK that plays back events as the real one would, and records what it was asked. */
 function fakeSdk(auth: { isAuthenticated: boolean; statusMessage?: string; login?: string } = { isAuthenticated: true, statusMessage: 'octocat (via gh)', login: 'octocat' }) {
@@ -846,15 +847,16 @@ describe('Copilot session actions', () => {
   });
 
   it("takes a companion's look in a throwaway fork: reads and the look's tools only, its tokens counted, the fork deleted", async () => {
+    const repo = plainRepo();
     const sdk = fakeSdk();
     const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
     const forks: string[] = [];
-    const looked = driver.look!({ sessionId: 'abc', cwd: '/w', prompt: 'Look around.', server: { name: 'seshboard', config: { command: 'node', args: ['s.js'], env: { TOKEN: 't' } } }, tools: ['suggest', 'notify_me'], onFork: (id) => forks.push(id) });
+    const looked = driver.look!({ sessionId: 'abc', cwd: repo, prompt: 'Look around.', server: { name: 'seshboard', config: { command: 'node', args: ['s.js'], env: { TOKEN: 't' } } }, tools: ['suggest', 'notify_me'], onFork: (id) => forks.push(id) });
     await vi.waitFor(() => expect(sdk.calls).toContain('send:Look around.:0'));
     expect(sdk.calls.slice(0, 3)).toEqual(['start', 'fork:abc:-', 'resume:f0']);
     expect(forks).toEqual(['f0']);
     // The look's server is the fork's alone; the session keeps its own model.
-    expect(sdk.options()).toMatchObject({ workingDirectory: '/w', mcpServers: { seshboard: { type: 'local', command: 'node', args: ['s.js'], env: { TOKEN: 't' }, tools: ['*'] } } });
+    expect(sdk.options()).toMatchObject({ workingDirectory: repo, mcpServers: { seshboard: { type: 'local', command: 'node', args: ['s.js'], env: { TOKEN: 't' }, tools: ['*'] } } });
     expect(sdk.options().model).toBeUndefined();
     const ask = (request: Record<string, unknown>) => sdk.options().onPermissionRequest(request, { sessionId: 'f0' });
     await expect(ask({ kind: 'read', path: '/w/a.ts' })).resolves.toEqual({ kind: 'approve-once' });

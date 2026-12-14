@@ -1021,7 +1021,7 @@ export class HostManager {
     })();
     const guard: HookCallback = async (hook) => {
       const tool = hook as { tool_name?: string; tool_input?: unknown };
-      const allowed = isReadOnlyTool(tool.tool_name ?? '', (tool.tool_input ?? {}) as Record<string, unknown>);
+      const allowed = isReadOnlyTool(tool.tool_name ?? '', (tool.tool_input ?? {}) as Record<string, unknown>, cwd);
       return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: allowed ? 'allow' : 'deny', ...(allowed ? {} : { permissionDecisionReason: READ_ONLY_REASON }) } };
     };
     const query = sdk.query({
@@ -1045,7 +1045,7 @@ export class HostManager {
         permissionMode: 'default',
         hooks: { PreToolUse: [{ hooks: [guard] }] },
         // The hook already allowed or denied; this only answers what it let through that would otherwise prompt.
-        canUseTool: async (name, toolInput) => (isReadOnlyTool(name, toolInput) ? { behavior: 'allow', updatedInput: toolInput } : { behavior: 'deny', message: READ_ONLY_REASON }),
+        canUseTool: async (name, toolInput) => (isReadOnlyTool(name, toolInput, cwd) ? { behavior: 'allow', updatedInput: toolInput } : { behavior: 'deny', message: READ_ONLY_REASON }),
         ...(model ? { model } : {}),
         ...(effort ? { effort: claudeEffort(effort) } : {}),
         // So the question is answered while the main model is overloaded.
@@ -1117,7 +1117,7 @@ export class HostManager {
       const tool = hook as { tool_name?: string; tool_input?: unknown };
       const name = tool.tool_name ?? '';
       const toolInput = (tool.tool_input ?? {}) as Record<string, unknown>;
-      const ok = allows(name, toolInput);
+      const ok = allows(name, toolInput, cwd);
       if (!ok) refused.push({ name, input: toolInput });
       return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: ok ? 'allow' : 'deny', ...(ok ? {} : { permissionDecisionReason: reason }) } };
     };
@@ -1141,7 +1141,7 @@ export class HostManager {
         maxTurns: LOOK_MAX_TURNS,
         permissionMode: 'default',
         hooks: { PreToolUse: [{ hooks: [guard] }] },
-        canUseTool: async (name, toolInput) => (allows(name, toolInput) ? { behavior: 'allow', updatedInput: toolInput } : { behavior: 'deny', message: reason }),
+        canUseTool: async (name, toolInput) => (allows(name, toolInput, cwd) ? { behavior: 'allow', updatedInput: toolInput } : { behavior: 'deny', message: reason }),
         ...(model ? { model } : {}),
         stderr: (data) => this.deps.log('debug', `[claude look] ${data.trimEnd()}`),
       },

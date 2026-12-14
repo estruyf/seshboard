@@ -1000,7 +1000,7 @@ export class ProviderHosts {
         // A read-only step answers by itself, with the same rule as Claude Code's read-only hook: reads run, the rest not.
         if (host.readOnly && host.session) {
           const input = request.input && typeof request.input === 'object' && !Array.isArray(request.input) ? (request.input as Record<string, unknown>) : {};
-          host.session.respond(request.requestId, isReadOnlyTool(request.toolName, input) ? { behavior: 'allow' } : { behavior: 'deny', message: READ_ONLY_REASON });
+          host.session.respond(request.requestId, isReadOnlyTool(request.toolName, input, host.startedIn ?? host.info.cwd) ? { behavior: 'allow' } : { behavior: 'deny', message: READ_ONLY_REASON });
           return;
         }
         const full = { ...request, sessionId: id() };

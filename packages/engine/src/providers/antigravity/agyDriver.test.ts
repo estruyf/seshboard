@@ -9,6 +9,7 @@ import type { DriverEvents } from '../provider.ts';
 import { AGY_SIGN_IN, agyDriver, askContext } from './agyDriver.ts';
 import { AcpError } from '../acp/acpConnection.ts';
 import { AGY_DEMO_CONFIG } from './agyDemo.ts';
+import { plainRepo } from '../../system/testing.ts';
 
 const ID = '7a1c0e52-4b3d-4e8f-9a10-00000000aaaa';
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -264,9 +265,10 @@ describe('agyDriver', () => {
   });
 
   it('lets a read-only session read, and declines anything else without a card', async () => {
+    const repo = plainRepo();
     const { fake, driver } = fakeAgy();
     const r = recorder();
-    await driver.start({ cwd: '/w', model: null, permissionMode: 'auto', readOnly: true }, r.events);
+    await driver.start({ cwd: repo, model: null, permissionMode: 'auto', readOnly: true }, r.events);
     expect(fake.requests[1]!.params.modeId).toBe('default');
     const options = [
       { optionId: 'allow', kind: 'allow_once' },
@@ -398,16 +400,17 @@ describe('agyDriver', () => {
   }
 
   it('answers Ask about this session in a fork of it that asks before it acts, and goes to the Trash after', async () => {
+    const repo = plainRepo();
     const { fake, driver, FORK, discarded, outcomes } = forkingAgy([
       { toolCallId: 'a', name: 'run_command', args: { CommandLine: 'git status' } },
       { toolCallId: 'b', name: 'run_command', args: { CommandLine: 'rm -rf x' } },
     ]);
     const forks: string[] = [];
-    const result = await driver.ask({ sessionId: ID, cwd: '/w', model: 'gemini-3.8-flash', prompt: 'Did it work?', onFork: (id) => forks.push(id), onText: () => {} });
+    const result = await driver.ask({ sessionId: ID, cwd: repo, model: 'gemini-3.8-flash', prompt: 'Did it work?', onFork: (id) => forks.push(id), onText: () => {} });
     // A fork of the session itself: no conversation as text, and no tokens of Ask's on your usage.
     expect(result).toEqual({ answer: 'Looked.', spent: 0 });
     expect(fake.requests.map((r) => r.method)).toEqual(['session/fork', 'session/set_mode', 'session/set_config_option', 'session/prompt', 'session/close']);
-    expect(fake.requests[0]!.params).toEqual({ sessionId: ID, cwd: '/w', mcpServers: [] });
+    expect(fake.requests[0]!.params).toEqual({ sessionId: ID, cwd: repo, mcpServers: [] });
     expect(fake.requests[1]!.params.modeId).toBe('default');
     expect((fake.requests[3]!.params.prompt as Array<{ text: string }>)[0]!.text).toBe('Did it work?');
     expect(outcomes).toEqual([{ outcome: { outcome: 'selected', optionId: 'once' } }, { outcome: { outcome: 'selected', optionId: 'no' } }]);
@@ -460,6 +463,8 @@ describe('agyDriver', () => {
 
   /** An `agy acp` whose fork runs `script` in its turn, and answers the prompt when it returns. */
   function scriptedFork(script: (update: (u: Record<string, unknown>) => void) => void) {
+    // A real repository: the unasked git status counts as a read only where its config runs nothing.
+    const cwd = plainRepo();
     const FORK = '7a1c0e52-4b3d-4e8f-9a10-00000000bbbb';
     const fake = fakeAcpConnection(
       {
@@ -475,7 +480,7 @@ describe('agyDriver', () => {
     );
     const geminiDir = mkdtempSync(join(tmpdir(), 'seshboard-agy-fork-'));
     const driver = agyDriver({ connection: fake.connection, geminiDir, binary: async () => null, has: async () => true, discard: async () => {} });
-    const ask = () => driver.ask({ sessionId: ID, cwd: '/w', model: null, prompt: 'Did it work?', onFork: () => {}, onText: () => {} });
+    const ask = () => driver.ask({ sessionId: ID, cwd, model: null, prompt: 'Did it work?', onFork: () => {}, onText: () => {} });
     return { fake, driver, ask, geminiDir };
   }
 

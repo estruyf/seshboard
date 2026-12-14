@@ -530,7 +530,7 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
 
     async ask({ sessionId, cwd, model, prompt, onText, onFork }) {
       // Ask's tokens stay off your usage: the fork is Seshboard's own question.
-      const { usage: _usage, ...answered } = await forkTurn({ sessionId, cwd, model, prompt, onText, onFork, timeoutMs: ASK_TIMEOUT_MS, tooLate: 'Copilot took too long to answer', reason: READ_ONLY_REASON, allows: (_request, card) => isReadOnlyTool(card.name, card.input) });
+      const { usage: _usage, ...answered } = await forkTurn({ sessionId, cwd, model, prompt, onText, onFork, timeoutMs: ASK_TIMEOUT_MS, tooLate: 'Copilot took too long to answer', reason: READ_ONLY_REASON, allows: (_request, card) => isReadOnlyTool(card.name, card.input, cwd) });
       return answered;
     },
 
@@ -553,7 +553,7 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
         tooLate: 'The look took too long.',
         reason,
         servers: { [server.name]: { type: 'local', ...server.config, tools: ['*'] } },
-        allows: (request, card) => allowed(card.name, card.input) || (request.kind === 'mcp' && request.serverName === server.name && typeof request.toolName === 'string' && tools.includes(request.toolName)),
+        allows: (request, card) => allowed(card.name, card.input, cwd) || (request.kind === 'mcp' && request.serverName === server.name && typeof request.toolName === 'string' && tools.includes(request.toolName)),
       });
     },
 

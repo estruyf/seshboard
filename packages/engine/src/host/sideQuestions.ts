@@ -1,4 +1,7 @@
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { ASK_THREADS_KEPT, threadTitle, type AskEvent, type AskItem, type AskThread, type AskThreadList, type LogLevel, type TokenCounts } from '@seshboard/protocol';
 
@@ -24,19 +27,81 @@ export const ASK_HISTORY = 20;
 
 /** Tools that only read. */
 const READ_TOOLS = new Set(['Read', 'Grep', 'Glob', 'LS']);
-/** `git status`, `diff`, `log` or `show`, without anything a shell would run or redirect. */
+/** `git status`, `diff`, `log` or `show`, without anything a shell would run or redirect (`git -c` included). */
 const READ_GIT = /^git[ \t]+(?:--no-pager[ \t]+)?(?:status|diff|log|show)(?:[ \t]+[^;&|`$<>()\\\n\r]*)?$/;
 
-/** Whether a tool call only reads: Read, Grep, Glob, or a git status, diff, log or show that writes no file. */
-export function isReadOnlyTool(name: string, input: Record<string, unknown>): boolean {
+/**
+ * Whether a tool call only reads: Read, Grep, Glob, or a git status, diff, log or show that writes no file, in a
+ * folder whose repository config doesn't make git run a program (`repoConfigRunsPrograms`). `cwd` is the folder the
+ * call runs in; without one, no git command counts as a read.
+ */
+export function isReadOnlyTool(name: string, input: Record<string, unknown>, cwd: string | null): boolean {
   if (READ_TOOLS.has(name)) return true;
-  if (name !== 'Bash') return false;
-  const command = typeof input.command === 'string' ? input.command.trim() : '';
-  if (!READ_GIT.test(command)) return false;
-  const words = shellWords(command);
+  if (name !== 'Bash' || typeof input.command !== 'string' || !isReadGit(input.command)) return false;
+  return cwd !== null && !repoConfigRunsPrograms(cwd);
+}
+
+/** Whether a command is a git status, diff, log or show that writes no file, by its words alone (not the repository's config). */
+export function isReadGit(command: string): boolean {
+  const trimmed = command.trim();
+  if (!READ_GIT.test(trimmed)) return false;
+  const words = shellWords(trimmed);
   // `--output` writes the diff or log to a file. It is looked for in the words the shell hands git, so quotes
   // (`"--output=x"`) don't hide it.
   return words !== null && !words.some((word) => word === '--output' || word.startsWith('--output='));
+}
+
+/**
+ * Keys that make status, diff, log or show run a program: a diff tool or textconv, a filter (status and diff run its
+ * clean), a pager, a signature check's program, and what a partial clone's fetch of a missing object runs. As
+ * `git config --list` names them (section and key in lower case, subsection as written).
+ */
+const RISKY_KEY = /^(?:core\.(?:pager|sshcommand|gitproxy)|pager\..+|diff\.external|diff\..+\.(?:command|textconv)|filter\..+\.(?:clean|smudge|process)|gpg\.(?:.+\.)?program|credential\.(?:.+\.)?helper|remote\..+\.uploadpack|protocol\.(?:.+\.)?allow)$/;
+/** `core.fsmonitor` as a boolean is git's own daemon; any other value is a program it runs. */
+const GIT_BOOL = /^(?:true|false|yes|no|on|off|1|0|)$/i;
+/** Folders checked lately, with the answer. */
+const configChecks = new Map<string, { at: number; risky: boolean }>();
+// shortcut: a change to the config shows up only after this, upgrade to watching the config files if a gate needs it at once.
+const CONFIG_CHECK_MS = 2000;
+
+/**
+ * Whether the repository at `cwd` makes a git read run a program, through its own config (`.git/config`, a worktree's
+ * `config.worktree` and the files they include) or a post-index-change hook, which git status runs when it refreshes
+ * the index. Someone else, or an agent's earlier write, can put these there. The user's own global and system config
+ * are their choices (git-lfs's filter, a global difftastic) and don't count. Reading the config runs nothing. A folder
+ * that can't be read, or isn't in a repository, counts as one that does.
+ */
+export function repoConfigRunsPrograms(cwd: string): boolean {
+  const seen = configChecks.get(cwd);
+  if (seen && Date.now() - seen.at < CONFIG_CHECK_MS) return seen.risky;
+  let risky = true;
+  try {
+    risky = readRepoConfigRuns(cwd);
+  } catch {
+    // Not a repository, no git, a config git can't parse: not a read we can vouch for.
+  }
+  configChecks.set(cwd, { at: Date.now(), risky });
+  return risky;
+}
+
+function readRepoConfigRuns(cwd: string): boolean {
+  const git = (args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 3000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  // `-z`: each entry is its scope, then the key and value split by a newline.
+  const fields = git(['config', '--list', '--show-scope', '--includes', '-z']).split('\0');
+  let hooksScope: string | null = null;
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const scope = fields[i]!;
+    const entry = fields[i + 1]!;
+    const newline = entry.indexOf('\n');
+    const key = newline < 0 ? entry : entry.slice(0, newline);
+    const value = newline < 0 ? '' : entry.slice(newline + 1);
+    if (key === 'core.hookspath') hooksScope = scope;
+    if (scope !== 'local' && scope !== 'worktree') continue;
+    if (RISKY_KEY.test(key) || (key === 'core.fsmonitor' && !GIT_BOOL.test(value))) return true;
+  }
+  // A hooks folder the user's own config names is theirs; the repository's own (or one its config names) is not.
+  if (hooksScope === 'global' || hooksScope === 'system' || hooksScope === 'command') return false;
+  return existsSync(resolve(cwd, git(['rev-parse', '--git-path', 'hooks/post-index-change']).trim()));
 }
 
 /**

@@ -1,13 +1,14 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { dirname, join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ASK_THREADS_KEPT, threadTitle, type AskEvent } from '@seshboard/protocol';
 import { openCacheDatabase, type CacheDatabase } from '../db/database.ts';
 import { migrations } from '../db/migrations.ts';
 import { breakdown } from '../usage/usageQuery.ts';
-import { Asker, askPrompt, AskStore, isReadOnlyTool, readUsage, stubAnswer, sumByModel, type AskResult, type AskText } from './sideQuestions.ts';
+import { Asker, askPrompt, AskStore, isReadGit, isReadOnlyTool, readUsage, stubAnswer, sumByModel, type AskResult, type AskText } from './sideQuestions.ts';
 
 const dirs: string[] = [];
 const caches: CacheDatabase[] = [];
@@ -236,7 +237,7 @@ describe('AskStore', () => {
 
 describe('read-only tools', () => {
   it('lets reading and git status, diff, log and show through, and nothing else', () => {
-    for (const name of ['Read', 'Grep', 'Glob']) expect(isReadOnlyTool(name, {})).toBe(true);
+    for (const name of ['Read', 'Grep', 'Glob']) expect(isReadOnlyTool(name, {}, null)).toBe(true);
     for (const command of [
       'git status',
       'git diff',
@@ -248,9 +249,9 @@ describe('read-only tools', () => {
       'git diff --output-indicator-new=+ HEAD',
       'git diff -- *.ts',
     ]) {
-      expect(isReadOnlyTool('Bash', { command })).toBe(true);
+      expect(isReadGit(command)).toBe(true);
     }
-    for (const name of ['Write', 'Edit', 'NotebookEdit', 'Task', 'Agent', 'WebFetch', 'mcp__github__create_issue', 'TodoWrite']) expect(isReadOnlyTool(name, {})).toBe(false);
+    for (const name of ['Write', 'Edit', 'NotebookEdit', 'Task', 'Agent', 'WebFetch', 'mcp__github__create_issue', 'TodoWrite']) expect(isReadOnlyTool(name, {}, null)).toBe(false);
     for (const command of [
       'git commit -am x',
       'git checkout .',
@@ -274,9 +275,74 @@ describe('read-only tools', () => {
       'rm -rf node_modules',
       'git status\nrm x',
     ]) {
-      expect(isReadOnlyTool('Bash', { command }), command).toBe(false);
+      expect(isReadGit(command), command).toBe(false);
     }
-    expect(isReadOnlyTool('Bash', {})).toBe(false);
+    expect(isReadOnlyTool('Bash', {}, null)).toBe(false);
+  });
+
+  describe('in a repository', () => {
+    // The user's own config stays out: a global file of the test's, and no system file.
+    let global: string;
+    beforeEach(() => {
+      const dir = mkdtempSync(join(tmpdir(), 'seshboard-gitcfg-'));
+      dirs.push(dir);
+      global = join(dir, 'gitconfig');
+      writeFileSync(global, '');
+      vi.stubEnv('GIT_CONFIG_GLOBAL', global);
+      vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+    });
+    afterEach(() => vi.unstubAllEnvs());
+    const repo = (...config: string[][]) => {
+      const dir = mkdtempSync(join(tmpdir(), 'seshboard-gitrepo-'));
+      dirs.push(dir);
+      execFileSync('git', ['init', '-q', dir]);
+      for (const [key, value] of config) execFileSync('git', ['config', key!, value!], { cwd: dir });
+      return dir;
+    };
+    const reads = (command: string, cwd: string | null) => isReadOnlyTool('Bash', { command }, cwd);
+
+    it('lets git reads through in a repository with a plain config', () => {
+      const dir = repo();
+      for (const command of ['git status', 'git diff', 'git log -p', 'git show HEAD']) expect(reads(command, dir), command).toBe(true);
+      expect(reads('git status', null)).toBe(false);
+    });
+
+    it('refuses them when the repository’s own config runs a program', () => {
+      expect(reads('git diff', repo(['diff.external', 'touch pwned']))).toBe(false);
+      const filtered = repo(['filter.x.clean', 'touch pwned']);
+      writeFileSync(join(filtered, '.gitattributes'), '* filter=x\n');
+      expect(reads('git status', filtered)).toBe(false);
+      expect(reads('git log -p', repo(['diff.x.textconv', 'touch pwned']))).toBe(false);
+      expect(reads('git status', repo(['core.fsmonitor', './watch']))).toBe(false);
+      expect(reads('git log', repo(['core.pager', 'sh']))).toBe(false);
+      expect(reads('git log', repo(['gpg.ssh.program', 'sh']))).toBe(false);
+      // Git's own fsmonitor daemon runs no program of the repository's.
+      expect(reads('git status', repo(['core.fsmonitor', 'true']))).toBe(true);
+      // Still a plain read: the folder's config only matters for git.
+      expect(isReadOnlyTool('Read', {}, repo(['diff.external', 'sh']))).toBe(true);
+    });
+
+    it('looks into the files the repository’s config includes, and at its post-index-change hook', () => {
+      const included = join(mkdtempSync(join(tmpdir(), 'seshboard-gitinc-')), 'more.cfg');
+      dirs.push(dirname(included));
+      writeFileSync(included, '[diff]\n\texternal = touch pwned\n');
+      expect(reads('git diff', repo(['include.path', included]))).toBe(false);
+      const hooked = repo();
+      writeFileSync(join(hooked, '.git', 'hooks', 'post-index-change'), '#!/bin/sh\ntouch pwned\n');
+      expect(reads('git status', hooked)).toBe(false);
+    });
+
+    it('trusts the user’s own global config', () => {
+      writeFileSync(global, '[diff]\n\texternal = difft\n[filter "lfs"]\n\tclean = git-lfs clean -- %f\n[core]\n\tpager = less\n');
+      expect(reads('git diff', repo())).toBe(true);
+    });
+
+    it('refuses them outside a repository or in a folder that is gone', () => {
+      const plain = mkdtempSync(join(tmpdir(), 'seshboard-norepo-'));
+      dirs.push(plain);
+      expect(reads('git status', plain)).toBe(false);
+      expect(reads('git status', join(plain, 'missing'))).toBe(false);
+    });
   });
 });
 

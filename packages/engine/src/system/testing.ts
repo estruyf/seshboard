@@ -1,4 +1,17 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { onTestFinished } from 'vitest';
 import type { AppStateStore, JsonValue } from '../db/appState.ts';
+
+/** A fresh git repository with git's own config only, removed after the test: a folder where git reads are read-only. */
+export function plainRepo(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'seshboard-repo-'));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  execFileSync('git', ['init', '-q', dir]);
+  return dir;
+}
 
 /** In-memory AppStateStore for tests. */
 export function appStateFake(initial: Record<string, JsonValue> = {}): AppStateStore & { dump(): Record<string, JsonValue> } {

@@ -411,12 +411,12 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
     sessions: () => new Set(running.keys()),
 
     // Ask's tokens stay off the person's usage (the fork is Seshboard's own question), as Codex's do.
-    ask: ({ sessionId, cwd, prompt, onText, onFork }) => forkTurn({ sessionId, cwd, prompt, onText, onFork, servers: [], allows: (_tool, card) => isReadOnlyTool(card.name, card.input) }).then(({ usage: _usage, ...answered }) => answered),
+    ask: ({ sessionId, cwd, prompt, onText, onFork }) => forkTurn({ sessionId, cwd, prompt, onText, onFork, servers: [], allows: (_tool, card) => isReadOnlyTool(card.name, card.input, cwd) }).then(({ usage: _usage, ...answered }) => answered),
 
     // A companion's look: the same throwaway fork, with the look's server for the fork alone, and its tools allowed.
     // What it spent is recorded under the companion's chat, as Claude Code's look is.
     look: ({ sessionId, cwd, prompt, server, tools, onFork }) =>
-      forkTurn({ sessionId, cwd, prompt, onText: () => {}, onFork, servers: vibeServers({ [server.name]: server.config }), allows: (tool, card) => isReadOnlyTool(card.name, card.input) || tools.some((t) => toolNames(server.name, t).includes(tool)) }),
+      forkTurn({ sessionId, cwd, prompt, onText: () => {}, onFork, servers: vibeServers({ [server.name]: server.config }), allows: (tool, card) => isReadOnlyTool(card.name, card.input, cwd) || tools.some((t) => toolNames(server.name, t).includes(tool)) }),
 
     status: (open) => options.status(open),
 

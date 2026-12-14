@@ -1755,9 +1755,9 @@ describe('Companions: duties', () => {
     expect(allowed).toEqual(expect.arrayContaining(['Bash(gh:read)', 'duty_result']));
     expect(allowed).not.toContain('Bash(gh)');
     const allows = workAllows(allowed);
-    expect(allows('Bash', { command: "gh pr list --repo estruyf/seshboard --state open --json number,title --jq '.[] | .title'" })).toBe(true);
-    expect(allows('Bash', { command: 'gh pr merge 12 --repo estruyf/seshboard' })).toBe(false);
-    expect(allows('ToolSearch', { query: 'select:mcp__seshboard__duty_result' })).toBe(true);
+    expect(allows('Bash', { command: "gh pr list --repo estruyf/seshboard --state open --json number,title --jq '.[] | .title'" }, null)).toBe(true);
+    expect(allows('Bash', { command: 'gh pr merge 12 --repo estruyf/seshboard' }, null)).toBe(false);
+    expect(allows('ToolSearch', { query: 'select:mcp__seshboard__duty_result' }, null)).toBe(true);
     // The prompt is the duty, its source, its repositories and how to finish: no chat history rides along.
     expect(prompt).toContain('estruyf/seshboard');
     expect(prompt).toContain('--repo');

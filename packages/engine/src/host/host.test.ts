@@ -10,6 +10,7 @@ import { openCacheDatabase } from '../db/database.ts';
 import { HostManager, settledForMove, type HostManagerDeps, type SdkRuntime } from './hostManager.ts';
 import type { LimitStop } from '../usageLimit/usageLimit.ts';
 import { commandPrograms, describeSuggestions, RECHECK_MESSAGE } from './permissions.ts';
+import { plainRepo } from '../system/testing.ts';
 import { buildOptions, CLAUDE_MISSING_MESSAGE, failureMessage, isFallbackModel, resultOutcome, toModelOption, type HostConfig } from './sessionHost.ts';
 import { createMemorySessionSettings, createSessionSettingsStore, type SessionSettingsStore } from './sessionSettings.ts';
 import { summarise, type StoredUpNext } from './upNextStore.ts';
@@ -1147,7 +1148,8 @@ describe('HostManager', () => {
     });
 
     it('answers a question from a fork that writes nothing, with read-only tools, streaming, and its tokens', async () => {
-      const t = setup({ cwds: { 'old-1': '/work/app' }, openElsewhere: ['old-1'] });
+      const repo = plainRepo();
+      const t = setup({ cwds: { 'old-1': repo }, openElsewhere: ['old-1'] });
       const texts: unknown[] = [];
       const result = await t.manager.askAbout('old-1', '<side-question>\nframing\n</side-question>\n\nWhat changed?', (text) => texts.push(text));
       expect(result).toEqual({ answer: 'Answer to What changed?', usage: [{ model: 'fake', tokens: { input: 6, output: 40, cacheRead: 10_000, cacheWrite: 200 } }] });
@@ -1157,7 +1159,7 @@ describe('HostManager', () => {
       expect(t.manager.has('old-1')).toBe(false);
       expect(t.queries).toHaveLength(1);
       const q = t.queries[0]!;
-      expect(q.options).toMatchObject({ resume: 'old-1', forkSession: true, persistSession: false, cwd: '/work/app', includePartialMessages: true });
+      expect(q.options).toMatchObject({ resume: 'old-1', forkSession: true, persistSession: false, cwd: repo, includePartialMessages: true });
       expect(q.options.sessionId).not.toBe('old-1');
       expect(q.options.tools).toBeUndefined();
       // Reading goes through; anything else is denied by the hook.
@@ -3038,15 +3040,16 @@ describe('failureMessage', () => {
     };
 
     it('starts a read-only step behind the read-only hook, and keeps it on a resume', async () => {
-      const t = setup({ cwds: { s1: '/work/app' }, readOnly: (id) => id === 's1' });
-      await t.manager.prewarm('/work/app', 'default');
-      const id = await t.manager.create({ ...base, cwd: '/work/app', prompt: 'Check it', readOnly: true });
+      const repo = plainRepo();
+      const t = setup({ cwds: { s1: repo }, readOnly: (id) => id === 's1' });
+      await t.manager.prewarm(repo, 'default');
+      const id = await t.manager.create({ ...base, cwd: repo, prompt: 'Check it', readOnly: true });
       await until(() => lastState(t.infos, id) === 'idle');
       // Not the pre-warmed process: that one started without the hook.
       expect(t.queries[0]!.options.sessionId).toBe(id);
-      expect(await decide(t.queries[0]!, 'Read', { file_path: '/work/app/a.ts' })).toBe('allow');
+      expect(await decide(t.queries[0]!, 'Read', { file_path: join(repo, 'a.ts') })).toBe('allow');
       expect(await decide(t.queries[0]!, 'Bash', { command: 'git diff main' })).toBe('allow');
-      expect(await decide(t.queries[0]!, 'Write', { file_path: '/work/app/a.ts' })).toBe('deny');
+      expect(await decide(t.queries[0]!, 'Write', { file_path: join(repo, 'a.ts') })).toBe('deny');
       expect(await decide(t.queries[0]!, 'Bash', { command: 'rm -rf .' })).toBe('deny');
 
       await t.manager.send({ sessionId: 's1', text: 'And this?', attachments: [], fork: false });
