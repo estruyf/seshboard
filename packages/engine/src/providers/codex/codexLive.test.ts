@@ -432,6 +432,20 @@ describe('CodexLive', () => {
     expect(seen.messages[0]).toMatchObject({ message: { subtype: 'compact_boundary' } });
   });
 
+  it('sends the end of a command that outlived its turn at once, with nothing left waiting for a prompt', () => {
+    const { live, seen } = record();
+    const th = LIVE.threadId;
+    const cmd = { type: 'commandExecution', id: 'c1', command: 'sleep 99', cwd: '/w', processId: null, source: 'agent', status: 'inProgress', commandActions: [], aggregatedOutput: null, exitCode: null, durationMs: null };
+    live.handle({ method: 'turn/started', params: { threadId: th, turn: { id: 'ot', items: [], status: 'inProgress' } } });
+    live.handle({ method: 'item/started', params: { threadId: th, turnId: 'ot', item: { type: 'userMessage', id: 'u', content: [{ type: 'text', text: 'go', text_elements: [] }] }, startedAtMs: 1 } });
+    live.handle({ method: 'item/started', params: { threadId: th, turnId: 'ot', item: cmd, startedAtMs: 2 } });
+    live.handle({ method: 'turn/completed', params: { threadId: th, turn: { id: 'ot', items: [], status: 'interrupted' } } });
+    const before = seen.messages.length;
+    live.handle({ method: 'item/completed', params: { threadId: th, turnId: 'ot', item: { ...cmd, status: 'completed', aggregatedOutput: 'done', exitCode: 0, durationMs: 5 }, completedAtMs: 9 } });
+    expect(seen.messages.slice(before).map((m) => m.uuid)).toContain('ot~c1~result');
+    expect((live as unknown as { early: Map<string, unknown> }).early.size).toBe(0);
+  });
+
   it("sends a review's or a compaction's cards at once when the driver says its turn has no prompt", () => {
     const { live, seen } = record();
     const th = LIVE.threadId;
@@ -455,9 +469,12 @@ describe('CodexLive', () => {
     live.handle({ method: 'guardianWarning', params: { threadId: 'other', message: 'Not this one' } });
     live.handle({ method: 'configWarning', params: { threadId: 'other', summary: 'Not this one either' } });
     const text = (m: RawSessionMessage) => (m.message as { content: Array<{ text: string }> }).content[0]!.text;
-    expect(seen.kept.map(text)).toEqual(['Auto-review is off']);
-    // Those that name no thread aren't kept: Codex says them again in its next process.
-    expect(seen.messages.map(text)).toEqual(['Unknown key `foo`\n\nRemove it from config.toml\n\n/home/me/.codex/config.toml', 'tools.web_search is deprecated']);
+    expect(seen.kept.map(text)).toEqual(['Auto-review is off', 'Unknown key `foo`\n\nRemove it from config.toml\n\n/home/me/.codex/config.toml', 'tools.web_search is deprecated']);
+    // Those that name no thread have an id of their own per session and warning: said again in Codex's next process, it is the same note.
+    live.handle({ method: 'deprecationNotice', params: { summary: 'tools.web_search is deprecated', details: null } });
+    expect(seen.kept[3]!.uuid).toBe(seen.kept[2]!.uuid);
+    expect(seen.kept[2]!.uuid).toMatch(new RegExp(`^${LIVE.threadId}~note~deprecationNotice-[0-9a-f]{16}~0$`));
+    expect(seen.kept[1]!.uuid).not.toBe(seen.kept[2]!.uuid);
   });
 
   it('fails when Codex says the thread broke', () => {

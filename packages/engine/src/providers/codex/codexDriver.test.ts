@@ -645,19 +645,22 @@ describe('codexDriver', () => {
     expect(logged).toEqual([expect.stringMatching(/converter failed/)]);
   });
 
-  it("hands each of Codex's warnings that name no thread to every session once per process, and nothing else without a thread", async () => {
+  it("hands each of Codex's warnings that name no thread to every session once, a session that starts later too, and nothing else without a thread", async () => {
     const { server, driver, handled } = setup();
     await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
-    await driver.start({ cwd: CWD, model: null, permissionMode: 'default', resume: OTHER }, recorder().events);
     server.notify('configWarning', { summary: 'Unknown key' });
+    // Said while only T was here: OTHER gets it as it starts.
+    await driver.start({ cwd: CWD, model: null, permissionMode: 'default', resume: OTHER }, recorder().events);
     server.notify('deprecationNotice', { summary: 'Going away' });
     // Said again at the next thread's start: not again.
     server.notify('deprecationNotice', { summary: 'Going away' });
     server.notify('warning', { threadId: null, message: 'For no one' });
     expect(handled.map((n) => n.method)).toEqual([`${T} configWarning`, `${OTHER} configWarning`, `${T} deprecationNotice`, `${OTHER} deprecationNotice`]);
-    // A new process says it again.
+    // A new process says it again: each session keeps it already. A new warning goes.
     server.pid = () => 5151;
     server.notify('deprecationNotice', { summary: 'Going away' });
+    expect(handled).toHaveLength(4);
+    server.notify('deprecationNotice', { summary: 'Also going' });
     expect(handled).toHaveLength(6);
   });
 

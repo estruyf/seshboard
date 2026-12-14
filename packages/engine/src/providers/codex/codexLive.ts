@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { liveStepOf, type ApiRetry, type LiveStep } from '@seshboard/protocol';
 import type { RawSessionMessage } from '../../claude/transcript.ts';
 import type { DriverEvents } from '../provider.ts';
@@ -39,8 +39,8 @@ const TODO_STATUS: Record<string, string> = { pending: 'pending', inProgress: 'i
 const CARD_AT_START = new Set(['commandExecution', 'mcpToolCall', 'collabAgentToolCall', 'dynamicToolCall', 'imageView']);
 
 /**
- * Codex's warnings that name no thread (its config, a feature going away). The driver gives each one once per process
- * to the sessions it runs, and they aren't kept: Codex says them again in a later process.
+ * Codex's warnings that name no thread (its config, a feature going away). The driver gives each one once to each
+ * session you see, and each is kept under one id per session and warning, so Seshboard keeps it once.
  */
 export const CODEX_THREADLESS_NOTES = new Set(['configWarning', 'deprecationNotice']);
 
@@ -216,7 +216,9 @@ export class CodexLive {
       case 'deprecationNotice': {
         // A short summary, and what to do about it when Codex says.
         const text = [str(params.summary)?.trim(), str(params.details)?.trim(), str(params.path)?.trim()].filter(Boolean).join('\n\n');
-        if (text) this.note(turnId, [{ role: 'system', content: [{ type: 'text', text }] }], false);
+        // Kept under an id of its own per session and warning: Codex says it again at every start, Seshboard keeps it once.
+        const said = createHash('sha256').update(str(params.summary) ?? '').digest('hex').slice(0, 16);
+        if (text) this.note(turnId, [{ role: 'system', content: [{ type: 'text', text }] }], `${method}-${said}`);
         break;
       }
       case 'thread/status/changed':
@@ -358,10 +360,10 @@ export class CodexLive {
     if (early?.length) this.emit(early);
   }
 
-  /** The turn's messages: now once its prompt went, else after it. */
+  /** The turn's messages: now once its prompt went, else after it. A turn not running here (it ended, and a command outlived it) has nothing to wait for. */
   private emitIn(turnId: string, messages: RawSessionMessage[]): void {
     if (!messages.length) return;
-    if (this.prompted.has(turnId)) return this.emit(messages);
+    if (this.prompted.has(turnId) || !this.turns.has(turnId)) return this.emit(messages);
     const early = this.early.get(turnId) ?? [];
     this.early.set(turnId, [...early, ...messages]);
   }
@@ -417,11 +419,11 @@ export class CodexLive {
 
   /**
    * Messages Codex's thread doesn't have, which Seshboard keeps and puts back by their time when the session is read.
-   * Their ids are new each time: Seshboard keeps a note once per id, and a session runs here again after a restart.
+   * Their ids are new each time (unless `note` is given): Seshboard keeps a note once per id, and a session runs here
+   * again after a restart.
    */
-  private note(turnId: string, bodies: Array<{ role: 'user' | 'assistant' | 'system'; content: unknown[] }>, keep = true): void {
+  private note(turnId: string, bodies: Array<{ role: 'user' | 'assistant' | 'system'; content: unknown[] }>, note: string = randomUUID()): void {
     const timestamp = new Date(this.now()).toISOString();
-    const note = randomUUID();
     const messages: RawSessionMessage[] = bodies.map((body, i) => ({
       type: body.role,
       uuid: [turnId || this.threadId, 'note', note, i].join(ID_JOIN).replace(/:/g, '_'),
@@ -430,7 +432,7 @@ export class CodexLive {
       timestamp,
     }));
     this.clear();
-    this.events.messages(messages, keep ? { keep: true } : undefined);
+    this.events.messages(messages, { keep: true });
   }
 
   private emit(messages: RawSessionMessage[]): void {
