@@ -89,6 +89,7 @@ import {
   type CatchUp,
   type QueuedMessage,
   type StreamDelta,
+  type ToolOutput,
   nextStreamBlock,
   type StreamBlock,
   type PermissionDecision,
@@ -179,6 +180,7 @@ import { TriggerWatcher } from './triggers/watcher.ts';
 import { DeletedTriggers, eventsForUndo, eventsFromUndo, lookAgainQueued, lookTargets, offUntilProblem, oncePerItem } from './triggers/engineGlue.ts';
 import { queueReadiness, scheduleRunsOf } from './triggers/capInputs.ts';
 import { summarise, UpNextStore } from './host/upNextStore.ts';
+import { ToolOutputs } from './host/toolOutputs.ts';
 import { Asker, AskStore } from './host/sideQuestions.ts';
 import { MemoryService, type MemoryTrashScope } from './memory/memoryService.ts';
 import { MemoryWatcher } from './memory/watcher.ts';
@@ -749,12 +751,14 @@ export function createEngine(options: EngineOptions): Engine {
   const streamWatches = new WeakMap<HandlerContext<Contract>, Set<string>>();
   /** What each session is writing now, so a view that starts watching mid-reply gets it whole. */
   const streamBlocks = new Map<string, StreamBlock>();
+  /** Running tools' live output (a command's printed lines), sent to the views that watch the session's stream. */
+  const toolOutputs = new ToolOutputs((output) => broadcast('session.toolOutput', output));
   const broadcast: RpcServer<Contract>['emit'] = (name, payload) => {
     // The phones list triggers and the switches (`automation.get`): they hear when either changes.
     if (name === 'triggers.changed' || name === 'schedules.changed') remote?.automationChanged();
-    if (name === 'session.stream') {
+    if (name === 'session.stream' || name === 'session.toolOutput') {
       // Only to the views that show the session's streaming text: about 30 a second while a reply streams.
-      const { sessionId } = payload as StreamDelta;
+      const { sessionId } = payload as StreamDelta | ToolOutput;
       for (const server of servers) if (streamWatches.get(server.context)?.has(sessionId)) server.emit(name, payload);
     } else {
       // Another computer's events can be asked for one by one (`computers.event:sessions.changed`): its streamed text
@@ -1538,7 +1542,10 @@ export function createEngine(options: EngineOptions): Engine {
       // While this app runs a turn, the live messages show it: the file is read once the turn ends or waits for you.
       transcripts.running(info.sessionId, info.state === 'running' || info.state === 'starting');
       // A turn that ended, or a session that closed or failed, writes nothing more.
-      if (info.state === 'idle' || info.state === 'closed' || info.state === 'error') streamBlocks.delete(info.sessionId);
+      if (info.state === 'idle' || info.state === 'closed' || info.state === 'error') {
+        streamBlocks.delete(info.sessionId);
+        toolOutputs.drop(info.sessionId);
+      }
       // A companion's turn ends with the turn (`onTurnEnd`), or with the session.
       if (info.state === 'closed' || info.state === 'error') companionTurns.delete(info.sessionId);
       if (info.state === 'idle') {
@@ -2636,6 +2643,7 @@ export function createEngine(options: EngineOptions): Engine {
     onUpNext: (sessionId, queue) => broadcast('upNext.changed', { sessionId, queue }),
     commandsChanged: () => broadcast('commands.changed', {}),
     ...hostEvents,
+    onToolOutput: (id, toolUseId, update) => toolOutputs.update(id, toolUseId, update),
     onCreated: (id, cwd) => {
       hostEvents.onCreated(id);
       startedFolders.set(id, cwd);
@@ -5786,6 +5794,7 @@ export function createEngine(options: EngineOptions): Engine {
       context.emit('session.stream', { sessionId, kind: 'clear', text: '' });
       const block = streamBlocks.get(sessionId);
       if (block) context.emit('session.stream', { sessionId, kind: block.kind, text: block.text });
+      for (const output of toolOutputs.current(sessionId)) context.emit('session.toolOutput', output);
       return {};
     },
     'stream.unwatch': ({ sessionId }, context) => {
@@ -7899,6 +7908,7 @@ export function createEngine(options: EngineOptions): Engine {
       sync.service.close();
       clearInterval(dailyCleanup);
       search.stop();
+      toolOutputs.stop();
       gitStatus.stop();
       browserBridge.close();
       orchestratorBridge.close();

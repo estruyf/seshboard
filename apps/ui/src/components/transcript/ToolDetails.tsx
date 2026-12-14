@@ -13,6 +13,7 @@ import { ReplyImagesContext } from './replyImages.ts';
 import { parseTodos, TodoList } from './TodoList.tsx';
 import { TranscriptImage } from './TranscriptImage.tsx';
 import { editHunks } from './toolSummary.ts';
+import { LiveToolOutput } from './LiveToolOutput.tsx';
 
 export type ToolItem = Extract<DisplayItem, { kind: 'tool' }>;
 
@@ -92,6 +93,8 @@ export function ToolDetails({ item, cwd, sessionId, withDiffAndImages = false }:
           {item.result.truncated && '\n… (output shortened)'}
         </pre>
       )}
+      {/* While it runs, what it printed so far. */}
+      {item.result === null && <LiveToolOutput sessionId={sessionId} toolUseId={item.id} lines={12} />}
       {withDiffAndImages && <ToolImages item={item} sessionId={sessionId} />}
     </div>
   );

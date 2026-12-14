@@ -249,6 +249,11 @@ export const SessionHostInfo = z.object({
    */
   apiRetry: ApiRetry.optional(),
   /**
+   * What the agent waits on of its own, for the working line ("Starting MCP servers", "Codex is checking its reply").
+   * Missing: nothing.
+   */
+  waitLine: z.string().max(200).optional(),
+  /**
    * Claude Code's guess at your next message, after a turn ("go", "yes, run the tests"): the message box offers it as
    * a quick reply. Gone once the next turn starts. Missing: none (the first turn, plan mode, near a usage limit).
    */
@@ -443,6 +448,21 @@ export const StreamDelta = z.object({
   text: z.string(),
 });
 export type StreamDelta = z.infer<typeof StreamDelta>;
+
+/** The most a tool's live output keeps: its last characters, about a screen of a build's lines. */
+export const TOOL_OUTPUT_TAIL = 4_000;
+
+/**
+ * What a running tool shows while it runs, by its card's `tool_use` id: the tail of what a command printed so far
+ * (`output`), or the latest status line of an MCP call (`progress`). Null `text`: it ended, its result has the rest.
+ */
+export const ToolOutput = z.object({
+  sessionId: z.string(),
+  toolUseId: z.string(),
+  kind: z.enum(['output', 'progress']),
+  text: z.string().max(TOOL_OUTPUT_TAIL).nullable(),
+});
+export type ToolOutput = z.infer<typeof ToolOutput>;
 
 export const ImageAttachment = z.object({
   type: z.literal('image'),

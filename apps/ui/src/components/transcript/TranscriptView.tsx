@@ -316,6 +316,8 @@ const StreamingBlock = memo(function StreamingBlock({ sessionId, since, showIndi
   const compacting = useHosts((s) => s.hosts.get(sessionId)?.compacting === true);
   // Claude Code is retrying a failed API call: say so, with the wait counting down, instead of looking stuck.
   const apiRetry = useHosts((s) => s.hosts.get(sessionId)?.apiRetry);
+  // The agent waits on something of its own (its MCP servers starting, a safety check): say what.
+  const waitLine = useHosts((s) => s.hosts.get(sessionId)?.waitLine);
   const now = useTicker((choosing || preparing || !!apiRetry) && showIndicator);
   if (preparing) {
     return (
@@ -354,10 +356,10 @@ const StreamingBlock = memo(function StreamingBlock({ sessionId, since, showIndi
     );
   }
   if (!running || !showIndicator) return null;
-  const label = workingLabel({ waiting: live.waitingSince !== null, compacting, block, retry: apiRetry ? apiRetryLine(apiRetry, now) : null });
+  const label = workingLabel({ waiting: live.waitingSince !== null, compacting, block, retry: apiRetry ? apiRetryLine(apiRetry, now) : null, waitLine });
   const panel: WorkingState = live.waitingSince !== null ? 'waiting' : compacting ? 'compacting' : 'working';
   return (
-    <div className="mx-auto max-w-3xl px-6 pt-3 pb-2" data-streaming data-compacting={compacting && live.waitingSince === null ? '' : undefined} data-api-retry={apiRetry && live.waitingSince === null && !compacting ? '' : undefined}>
+    <div className="mx-auto max-w-3xl px-6 pt-3 pb-2" data-streaming data-compacting={compacting && live.waitingSince === null ? '' : undefined} data-api-retry={apiRetry && live.waitingSince === null && !compacting ? '' : undefined} data-wait-line={waitLine && label === waitLine ? '' : undefined}>
       <SpinnerSlot sessionId={sessionId} message={label}>
       <p className="flex min-w-0 items-center gap-2 text-ui text-muted">
         <span className="flex w-4 shrink-0 justify-center">

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { RawSessionMessage } from '../../claude/transcript.ts';
 import { codexMessages } from './codexEvents.ts';
-import { CodexLive, codexCardId, type CodexLiveEvents } from './codexLive.ts';
+import { CODEX_WAIT_MCP, CODEX_WAIT_SAFETY, CodexLive, codexCardId, type CodexLiveEvents } from './codexLive.ts';
 import type { ServerNotification, Turn } from './protocol.ts';
 
 /** A made-up turn as `codex app-server` streams it (codex-cli 0.167 shapes), and the same turn read back with `thread/turns/list`. */
@@ -23,6 +23,8 @@ function record(threadId = LIVE.threadId, requestId?: (codexId: string | number)
     steps: [] as unknown[],
     retries: [] as unknown[],
     compacting: [] as boolean[],
+    outputs: [] as unknown[],
+    waits: [] as Array<string | null>,
   };
   const events: CodexLiveEvents = {
     stream: (delta) => seen.stream.push(delta),
@@ -36,6 +38,8 @@ function record(threadId = LIVE.threadId, requestId?: (codexId: string | number)
     step: (step) => seen.steps.push(step),
     apiRetry: (retry) => seen.retries.push(retry),
     compacting: (on) => seen.compacting.push(on),
+    toolOutput: (toolUseId, update) => seen.outputs.push([toolUseId, update]),
+    waiting: (text) => seen.waits.push(text),
   };
   return { live: new CodexLive(threadId, events, { now, ...(requestId ? { requestId } : {}) }), seen };
 }
@@ -486,6 +490,70 @@ describe('CodexLive', () => {
     live.handle({ method: 'thread/status/changed', params: { threadId: th, status: { type: 'systemError' } } });
     expect(seen.states.at(-1)).toEqual(['error', 'Codex stopped with an error']);
     expect(seen.steps.at(-1)).toBeNull();
+  });
+
+  it('shows what a command prints and an MCP call\'s progress on its card while it runs, and ends it after the result', () => {
+    const { live, seen } = record();
+    const th = LIVE.threadId;
+    const n = (method: string, params: object) => ({ method, params: { threadId: th, turnId: 'lo', ...params } });
+    const cmd = { type: 'commandExecution', id: 'c', command: 'npm test', cwd: '/repo', status: 'inProgress', commandActions: [], aggregatedOutput: null, exitCode: null, startedAtMs: 1000, completedAtMs: null };
+    const mcp = { type: 'mcpToolCall', id: 'm', server: 'docs', tool: 'index', status: 'inProgress', arguments: {}, result: null, error: null, startedAtMs: 1000, completedAtMs: null };
+    live.handle(n('turn/started', { turn: { id: 'lo', items: [], status: 'inProgress' } }));
+    live.handle(n('item/started', { item: { type: 'userMessage', id: 'u', content: [{ type: 'text', text: 'Test it' }] }, startedAtMs: 900 }));
+    live.handle(n('item/started', { item: cmd, startedAtMs: 1000 }));
+    live.handle(n('item/started', { item: mcp, startedAtMs: 1000 }));
+    live.handle(n('item/commandExecution/outputDelta', { itemId: 'c', delta: 'PASS a.test.ts\n' }));
+    live.handle(n('item/mcpToolCall/progress', { itemId: 'm', message: ' Indexing 2 of 9 ' }));
+    expect(seen.outputs).toEqual([
+      ['lo~c', { append: 'PASS a.test.ts\n' }],
+      ['lo~m', { progress: 'Indexing 2 of 9' }],
+    ]);
+    const before = seen.messages.length;
+    live.handle(n('item/completed', { item: { ...cmd, status: 'completed', aggregatedOutput: 'PASS a.test.ts\n', exitCode: 0, completedAtMs: 2000 }, completedAtMs: 2000 }));
+    // The result came first, then the live output ended.
+    expect(seen.messages.slice(before).map((m) => m.uuid)).toEqual(['lo~c~result']);
+    expect(seen.outputs.at(-1)).toEqual(['lo~c', null]);
+    // The turn's end ends what is left.
+    live.handle({ method: 'turn/completed', params: { threadId: th, turn: { id: 'lo', items: [], status: 'interrupted' } } });
+    expect(seen.outputs.at(-1)).toEqual(['lo~m', null]);
+    expect(seen.outputs).toHaveLength(4);
+  });
+
+  it('ends live output when Codex\'s thread breaks', () => {
+    const { live, seen } = record();
+    const th = LIVE.threadId;
+    const n = (method: string, params: object) => ({ method, params: { threadId: th, turnId: 'br', ...params } });
+    live.handle(n('turn/started', { turn: { id: 'br', items: [], status: 'inProgress' } }));
+    live.handle(n('item/started', { item: { type: 'commandExecution', id: 'c', command: 'npm run build', status: 'inProgress', commandActions: [] }, startedAtMs: 1 }));
+    live.handle(n('item/commandExecution/outputDelta', { itemId: 'c', delta: 'building\n' }));
+    live.handle({ method: 'thread/status/changed', params: { threadId: th, status: { type: 'systemError' } } });
+    expect(seen.outputs.at(-1)).toEqual(['br~c', null]);
+  });
+
+  it('says on the working line when Codex starts its MCP servers before the first item, or checks its reply', () => {
+    const { live, seen } = record();
+    const th = LIVE.threadId;
+    const server = (name: string, status: string) => ({ method: 'mcpServer/startupStatus/updated', params: { threadId: th, name, status, environmentId: null, durationMs: null, error: null, failureReason: null } });
+    const n = (method: string, params: object) => ({ method, params: { threadId: th, turnId: 'wt', ...params } });
+    // As Codex sends them: the servers start with the thread, before its first turn.
+    live.handle(server('docs', 'starting'));
+    live.handle(server('apps', 'starting'));
+    live.handle(n('turn/started', { turn: { id: 'wt', items: [], status: 'inProgress' } }));
+    live.handle(server('docs', 'ready'));
+    expect(seen.waits).toEqual([CODEX_WAIT_MCP]);
+    live.handle(server('apps', 'failed'));
+    expect(seen.waits).toEqual([CODEX_WAIT_MCP, null]);
+    // The first item ends the wait too, even while a server still starts.
+    live.handle(server('slow', 'starting'));
+    live.handle(n('item/started', { item: { type: 'userMessage', id: 'u', content: [{ type: 'text', text: 'Go' }] }, startedAtMs: 1 }));
+    live.handle(server('other', 'starting'));
+    expect(seen.waits).toEqual([CODEX_WAIT_MCP, null, CODEX_WAIT_MCP, null]);
+    live.handle(n('model/safetyBuffering/updated', { model: 'gpt', reasons: [], useCases: [], showBufferingUi: true }));
+    live.handle(n('model/safetyBuffering/updated', { model: 'gpt', reasons: [], useCases: [], showBufferingUi: false }));
+    live.handle(n('model/safetyBuffering/updated', { model: 'gpt', reasons: [], useCases: [], showBufferingUi: true }));
+    expect(seen.waits.slice(4)).toEqual([CODEX_WAIT_SAFETY, null, CODEX_WAIT_SAFETY]);
+    live.handle({ method: 'turn/completed', params: { threadId: th, turn: { id: 'wt', items: [], status: 'completed' } } });
+    expect(seen.waits.at(-1)).toBeNull();
   });
 
   it('never throws on data it does not expect', () => {

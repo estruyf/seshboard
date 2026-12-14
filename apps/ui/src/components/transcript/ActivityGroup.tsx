@@ -9,6 +9,7 @@ import { MessageText } from './MessageText.tsx';
 import { foldedLabel } from './skim.ts';
 import { StartedSessionLine } from './StartedSessionLine.tsx';
 import { isStartTool } from './startedSession.ts';
+import { LiveToolOutput } from './LiveToolOutput.tsx';
 import { ToolDetails, ToolImages } from './ToolDetails.tsx';
 import { useOpenKey } from './useOpenKey.ts';
 import { activitySummary, stepLabel } from './toolSummary.ts';
@@ -105,6 +106,8 @@ export function ActivityGroupView({
   const messages = items.filter(isFoldedMessage).length;
   const label = active ? (activeLabel ?? stepLabel(last, cwd).present) : messages > 0 ? foldedLabel(messages, steps.length - messages) : steps.length === 1 ? stepLabel(steps[0]!, cwd).past : activitySummary(items);
   const images = items.filter((i) => i.kind === 'tool' && (i.result?.images.length ?? 0) > 0);
+  // The newest tool still running, whose output shows under the line while the run is folded.
+  const running = active ? items.findLast((i): i is Extract<DisplayItem, { kind: 'tool' }> => i.kind === 'tool' && i.result === null) : undefined;
   const stepsId = useId();
 
   return (
@@ -134,6 +137,11 @@ export function ActivityGroupView({
         <ChevronRight size={13} className={`shrink-0 text-faint opacity-0 transition group-hover:opacity-100 ${open ? 'rotate-90 opacity-100' : ''}`} aria-hidden />
       </button>
 
+      {!open && running && (
+        <div className="mt-0.5 ml-6">
+          <LiveToolOutput sessionId={sessionId} toolUseId={running.id} lines={4} />
+        </div>
+      )}
       {/* The sessions it started stay in view too, as links that open them. */}
       {!open && items.map((item) => item.kind === 'tool' && isStartTool(item.name) && <StartedSessionLine key={`started-${item.key}`} item={item} />)}
       {/* Images stay in view, like the attachments they often are (screenshots Claude took or read). */}

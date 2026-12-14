@@ -139,4 +139,46 @@ describe.skipIf(!cwd)('live Codex through its driver', () => {
       await adapter.dispose!();
     }
   }, 300_000);
+
+  it("shows a command's output on its card while it runs", async () => {
+    const adapter = codexProvider({ profileId: 'live', codexHome: codexHome(process.env, homedir()), userHome: homedir(), log: (level, message) => console.log(`[${level}] ${message}`) });
+    const driver = adapter.driver!;
+    const states: string[] = [];
+    const came = new Map<string, number>();
+    /** Each piece of live output, with when it came. */
+    const outputs: Array<{ at: number; toolUseId: string; text: string | null }> = [];
+    const waits: Array<string | null> = [];
+    const events: DriverEvents = {
+      stream: () => {},
+      messages: (m) => m.forEach((message) => came.set(message.uuid, Date.now())),
+      state: (state, error) => void states.push(error ? `${state}: ${error}` : state),
+      permission: () => {},
+      permissionDone: () => {},
+      usage: () => {},
+      model: () => {},
+      toolOutput: (toolUseId, update) => void outputs.push({ at: Date.now(), toolUseId, text: update === null ? null : 'append' in update ? update.append : update.progress }),
+      waiting: (text) => void waits.push(text),
+    };
+    try {
+      const models = await driver.models();
+      const model = process.env.SESHBOARD_LIVE_CODEX_MODEL ?? (models.find((m) => /mini|nano|luna/i.test(m.value)) ?? models.at(-1)!).value;
+      const session = await driver.start({ cwd: cwd!, model, effort: 'low', permissionMode: 'default' }, events);
+      console.log(`thread ${session.sessionId}, waits ${JSON.stringify(waits)}`);
+      await session.send('Run this shell command exactly once: `for i in 1 2 3 4 5; do echo tick $i; sleep 1; done`. Then say done. Do nothing else.', []);
+      await until(() => states.some((s) => s === 'idle' || s.startsWith('error')));
+      const printed = outputs.filter((o) => o.text?.includes('tick'));
+      expect(printed.length).toBeGreaterThan(0);
+      const toolUseId = printed[0]!.toolUseId;
+      const result = came.get(`${toolUseId}~result`);
+      expect(result).toBeDefined();
+      // The first lines came seconds before the command ended, and the output ended after its result.
+      expect(result! - printed[0]!.at).toBeGreaterThan(2000);
+      expect(outputs.filter((o) => o.toolUseId === toolUseId).at(-1)).toMatchObject({ text: null });
+      console.log(`waits ${JSON.stringify(waits)}`);
+      await session.close();
+    } finally {
+      await driver.dispose();
+      await adapter.dispose!();
+    }
+  }, 300_000);
 });

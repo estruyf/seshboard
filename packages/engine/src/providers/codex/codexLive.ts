@@ -13,7 +13,7 @@ const obj = (v: unknown): Loose => (v && typeof v === 'object' && !Array.isArray
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
 /** What `CodexLive` reports. */
-export type CodexLiveEvents = Pick<DriverEvents, 'stream' | 'messages' | 'state' | 'usage' | 'model' | 'permissionDone' | 'limit' | 'compacting' | 'apiRetry' | 'step'>;
+export type CodexLiveEvents = Pick<DriverEvents, 'stream' | 'messages' | 'state' | 'usage' | 'model' | 'permissionDone' | 'limit' | 'compacting' | 'apiRetry' | 'step' | 'toolOutput' | 'waiting'>;
 
 export interface CodexLiveOptions {
   /** The card id of a request of Codex's, as the driver gives its cards (`codexCardId`): `String` of Codex's id when left out. */
@@ -46,6 +46,10 @@ export const CODEX_THREADLESS_NOTES = new Set(['configWarning', 'deprecationNoti
 
 /** What makes a call's try count as through for the retry line: the model answering, or the turn going on or ending. */
 const PROGRESS = new Set(['item/started', 'item/completed', 'item/agentMessage/delta', 'item/plan/delta', 'item/reasoning/summaryTextDelta', 'item/reasoning/summaryPartAdded', 'item/reasoning/textDelta', 'thread/tokenUsage/updated', 'turn/completed']);
+
+/** The working line while Codex starts the thread's MCP servers before the turn's first item, and while it holds its reply for a safety check. */
+export const CODEX_WAIT_MCP = 'Starting MCP servers';
+export const CODEX_WAIT_SAFETY = 'Codex is checking its reply';
 
 /** Codex's errors about the connection to the model: without an HTTP status, no response came at all. */
 const CONNECTION_ERRORS = ['httpConnectionFailed', 'responseStreamConnectionFailed', 'responseStreamDisconnected'];
@@ -99,6 +103,16 @@ export class CodexLive {
   private readonly prompted = new Set<string>();
   /** Each turn's messages that were ready before its prompt, which go after it. */
   private readonly early = new Map<string, RawSessionMessage[]>();
+  /** Tools that showed live output, by their card's id: their end takes it away. */
+  private readonly outputs = new Set<string>();
+  /** The MCP servers Codex is starting, by name. */
+  private readonly startingServers = new Set<string>();
+  /** The turn under way has had an item: the servers no longer hold it up. */
+  private itemSeen = false;
+  /** Codex holds its reply for a safety check (`model/safetyBuffering/updated`). */
+  private buffering = false;
+  /** What the working line says Codex waits on now. */
+  private waitText: string | null = null;
   /** The last error Codex gave up on, for a turn that fails without one. */
   private lastError: string | null = null;
   /** The `codexErrorInfo` of the last error Codex gave up on, for a turn that fails without one of its own. */
@@ -141,13 +155,21 @@ export class CodexLive {
     // A reply, an item or a call's tokens mean the try got through; the turn's end takes the line down too. A terminal's
     // output during a retry doesn't.
     if (this.retrying && PROGRESS.has(method)) this.retry(null);
+    // An item, or the model writing, means Codex is under way: nothing holds it up any more.
+    if (method.startsWith('item/') && PROGRESS.has(method) && (!this.itemSeen || this.buffering)) {
+      this.itemSeen = true;
+      this.buffering = false;
+      this.updateWait();
+    }
     switch (method) {
       case 'turn/started': {
         const turn = obj(params.turn) as unknown as Turn;
         if (str(turn.id)) this.turns.set(turn.id, turn);
         this.lastError = null;
         this.lastErrorInfo = null;
+        this.itemSeen = false;
         this.events.state('running');
+        this.updateWait();
         break;
       }
       case 'turn/completed':
@@ -178,6 +200,25 @@ export class CodexLive {
         break;
       case 'item/reasoning/textDelta':
         if (!this.summaries.has(itemId)) this.delta('thinking', params.delta);
+        break;
+      case 'item/commandExecution/outputDelta':
+        // What the command prints, on its card while it runs; its result has it all at the end.
+        if (turnId && itemId && typeof params.delta === 'string' && params.delta) this.output(codexItemId(turnId, itemId), { append: params.delta });
+        break;
+      case 'item/mcpToolCall/progress':
+        if (turnId && itemId && str(params.message)?.trim()) this.output(codexItemId(turnId, itemId), { progress: str(params.message)!.trim() });
+        break;
+      case 'mcpServer/startupStatus/updated': {
+        const name = str(params.name);
+        if (!name) break;
+        if (params.status === 'starting') this.startingServers.add(name);
+        else this.startingServers.delete(name);
+        this.updateWait();
+        break;
+      }
+      case 'model/safetyBuffering/updated':
+        this.buffering = params.showBufferingUi === true;
+        this.updateWait();
         break;
       case 'thread/tokenUsage/updated': {
         // Codex counts the context as the last request's tokens (`last`), of the model's window.
@@ -291,6 +332,8 @@ export class CodexLive {
     if (raw.type === 'contextCompaction') this.compacted();
     const item = num(raw.startedAtMs) === null && num(raw.completedAtMs) === null ? { ...raw, startedAtMs: num(started?.startedAtMs), completedAtMs } : raw;
     this.emitIn(turnId, this.unsent(codexItemMessages(this.turnOf(turnId), item, codexItemId(turnId, itemId), this.context)));
+    // After its result, so the card never goes blank between the two.
+    this.endOutput(codexItemId(turnId, itemId));
   }
 
   private turnCompleted(raw: Turn): void {
@@ -311,6 +354,7 @@ export class CodexLive {
     this.prompted.delete(turnId);
     this.clear();
     if (messages.length) this.events.messages(messages);
+    for (const id of [...this.outputs]) this.endOutput(id);
     this.turns.delete(turnId);
     this.sent.clear();
     this.summaries.clear();
@@ -350,6 +394,7 @@ export class CodexLive {
     this.summaries.clear();
     this.clear();
     if (out.length) this.events.messages(out);
+    for (const id of [...this.outputs]) this.endOutput(id);
   }
 
   /** A turn the driver started without a prompt (a review, a compaction): nothing in it waits for one. */
@@ -390,6 +435,27 @@ export class CodexLive {
     }
     if (this.retrying) this.retry(null);
     if (this.compacting) this.compacted();
+    this.startingServers.clear();
+    this.buffering = false;
+    this.itemSeen = false;
+    this.updateWait();
+  }
+
+  private output(toolUseId: string, update: { append: string } | { progress: string }): void {
+    this.outputs.add(toolUseId);
+    this.events.toolOutput?.(toolUseId, update);
+  }
+
+  private endOutput(toolUseId: string): void {
+    if (this.outputs.delete(toolUseId)) this.events.toolOutput?.(toolUseId, null);
+  }
+
+  /** Says what Codex waits on, when that changed: a safety check, or its MCP servers before the turn's first item. */
+  private updateWait(): void {
+    const text = this.buffering ? CODEX_WAIT_SAFETY : !this.itemSeen && this.startingServers.size ? CODEX_WAIT_MCP : null;
+    if (text === this.waitText) return;
+    this.waitText = text;
+    this.events.waiting?.(text);
   }
 
   private compacted(): void {

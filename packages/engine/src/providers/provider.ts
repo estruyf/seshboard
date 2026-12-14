@@ -2,6 +2,7 @@ import type { ApiRetry, BackgroundTask, Capabilities, Effort, ImageAttachment, L
 import type { SessionSource } from '../claude/sessionSource.ts';
 import type { AskText, AskUsage } from '../host/sideQuestions.ts';
 import type { RawSessionMessage } from '../claude/transcript.ts';
+import type { ToolOutputUpdate } from '../host/toolOutputs.ts';
 
 /** How a provider keeps its sessions on disk, as far as the session index needs to know. */
 export interface ProviderFiles {
@@ -134,6 +135,13 @@ export interface DriverEvents {
   apiRetry?(retry: ApiRetry | null): void;
   /** The call it is in now (null: between calls), for the session's "now" line. */
   step?(step: LiveStep | null): void;
+  /**
+   * A running tool's live output, by its card's `tool_use` id: text it printed (`append`) or its latest status line
+   * (`progress`). Null when it ended (its result has the output). Seshboard keeps a tail and sends it a few times a second.
+   */
+  toolOutput?(toolUseId: string, update: ToolOutputUpdate): void;
+  /** What the agent waits on of its own (starting its MCP servers, a safety check), for the working line; null: nothing. */
+  waiting?(text: string | null): void;
   /** The provider's guess at your next message, after a turn (null: none); the message box offers it as a quick reply. */
   suggestion?(text: string | null): void;
 }

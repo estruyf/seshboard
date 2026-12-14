@@ -736,6 +736,31 @@ describe('ProviderHosts move, context and retry', () => {
     expect(last().apiRetry).toBeUndefined();
   });
 
+  it('shows what the provider waits on, and drops it when the turn ends', async () => {
+    const { hosts, events, last, turn } = setup();
+    await send(hosts, 'go');
+    turn.start();
+    events().waiting!('Starting MCP servers');
+    expect(last().waitLine).toBe('Starting MCP servers');
+    events().waiting!(null);
+    expect(last().waitLine).toBeUndefined();
+    events().waiting!('Codex is checking its reply');
+    turn.end();
+    expect(last().waitLine).toBeUndefined();
+  });
+
+  it("passes a running tool's live output on, by the session", async () => {
+    const outputs: unknown[] = [];
+    const { hosts, events } = setup([], { onToolOutput: (sessionId, toolUseId, update) => outputs.push([sessionId, toolUseId, update]) });
+    await send(hosts, 'go');
+    events().toolOutput!('t1', { append: 'ok\n' });
+    events().toolOutput!('t1', null);
+    expect(outputs).toEqual([
+      [ID, 't1', { append: 'ok\n' }],
+      [ID, 't1', null],
+    ]);
+  });
+
   it('shows the call the provider is in, and drops it when the turn ends', async () => {
     const { hosts, events, last, turn } = setup();
     await send(hosts, 'go');

@@ -39,6 +39,7 @@ import {
   type ContextUsage,
 } from '@seshboard/protocol';
 import type { RawSessionMessage } from '../claude/transcript.ts';
+import type { ToolOutputUpdate } from '../host/toolOutputs.ts';
 import { SUGGESTION_MAX, type TurnOutcome } from '../host/sessionHost.ts';
 import type { LimitStop } from '../usageLimit/usageLimit.ts';
 import { summarise, type StoredUpNext } from '../host/upNextStore.ts';
@@ -102,6 +103,8 @@ export interface ProviderHostsDeps {
   onUpNext?(sessionId: string, queue: QueuedMessage[]): void;
   onInfo(info: SessionHostInfo): void;
   onStream(delta: StreamDelta): void;
+  /** A running tool's live output (`DriverEvents.toolOutput`). */
+  onToolOutput?(sessionId: string, toolUseId: string, update: ToolOutputUpdate): void;
   onMessages(sessionId: string, messages: RawSessionMessage[]): void;
   onPermission(request: PermissionRequest): void;
   onPermissionResolved(requestId: string, sessionId: string): void;
@@ -977,7 +980,7 @@ export class ProviderHosts {
         if (limitStop) this.deps.limits?.hit(host.info.profileId, id(), limitStop);
         // Stop holds Up next, and so does a failed turn (not one a usage limit stopped, which waits for the limit); Send now (`continue`) goes on with it.
         const queueHold = !host.queue.length ? null : state === 'error' && !limitStop ? 'error' : stopped === 'hold' ? 'stopped' : host.info.queueHold;
-        this.update(host, { ...(state === 'error' ? { state: 'error' as const, error: error ?? null, queueHold } : { state: 'idle' as const, queueHold }), ...(host.info.compacting ? { compacting: false } : {}), ...(host.info.apiRetry ? { apiRetry: undefined } : {}), ...(host.info.step ? { step: undefined } : {}), ...(state === 'error' && host.info.suggestion ? { suggestion: undefined } : {}) });
+        this.update(host, { ...(state === 'error' ? { state: 'error' as const, error: error ?? null, queueHold } : { state: 'idle' as const, queueHold }), ...(host.info.compacting ? { compacting: false } : {}), ...(host.info.apiRetry ? { apiRetry: undefined } : {}), ...(host.info.waitLine ? { waitLine: undefined } : {}), ...(host.info.step ? { step: undefined } : {}), ...(state === 'error' && host.info.suggestion ? { suggestion: undefined } : {}) });
         if (ended) {
           const outcome: TurnOutcome =
             state === 'error'
@@ -1054,6 +1057,10 @@ export class ProviderHosts {
       },
       step: (step: LiveStep | null) => {
         if (step || host.info.step) this.update(host, { step: step ?? undefined });
+      },
+      toolOutput: (toolUseId: string, update: ToolOutputUpdate) => this.deps.onToolOutput?.(id(), toolUseId, update),
+      waiting: (text: string | null) => {
+        if ((text ?? undefined) !== host.info.waitLine) this.update(host, { waitLine: text ?? undefined });
       },
       tasks: (tasks: BackgroundTask[]) => {
         if (JSON.stringify(tasks) !== JSON.stringify(host.info.backgroundTasks)) this.update(host, { backgroundTasks: tasks });
