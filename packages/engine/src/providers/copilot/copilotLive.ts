@@ -5,6 +5,15 @@ import { modelOfChange } from './copilotFusion.ts';
 
 /** `session.error`'s `errorType` for the account's quota being used up (HTTP 402); a rate limit (429) is another type and passes. */
 export const QUOTA_ERROR_TYPE = 'quota';
+const QUOTA_ERROR_CODES: readonly string[] = ['quota_exceeded', 'session_quota_exceeded'];
+const WEEKLY_RATE_LIMIT_CODE = 'user_weekly_rate_limited';
+
+/** The limit a `session.error` of this type and code is, if any; `billing_not_configured` and the like stay plain errors. */
+export function copilotLimitStop(errorType: string | null, errorCode: string | null): { kind: string } | null {
+  if (errorType === QUOTA_ERROR_TYPE && (!errorCode || QUOTA_ERROR_CODES.includes(errorCode))) return { kind: 'premium_requests' };
+  if (errorType === 'rate_limit' && errorCode === WEEKLY_RATE_LIMIT_CODE) return { kind: 'weekly_rate_limit' };
+  return null;
+}
 
 /** Events that show a model call got through, or the turn is over. */
 const PROGRESS = new Set(['assistant.message_delta', 'assistant.reasoning_delta', 'assistant.usage', 'assistant.message', 'tool.execution_start', 'session.idle', 'session.error', 'abort']);
@@ -136,8 +145,10 @@ export class CopilotLive {
         this.endStep();
         this.clear();
         const message = str(data.message) ?? 'GitHub Copilot stopped with an error';
-        // The account's premium requests are used up (a 402): they reset monthly, so nothing waits for them by itself.
-        if (data.errorType === QUOTA_ERROR_TYPE) this.events.limit?.({ kind: 'premium_requests', resetsAt: null, message, resumes: false });
+        // A limit of the account that resets monthly or weekly, so nothing waits for it by itself: the premium requests are used up (a 402;
+        // with an error code only the two quota ones, not a billing setup that is missing), or the weekly rate limit is hit.
+        const stop = copilotLimitStop(str(data.errorType), str(data.errorCode));
+        if (stop) this.events.limit?.({ ...stop, resetsAt: null, message, resumes: false });
         this.events.state('error', message);
         break;
       }

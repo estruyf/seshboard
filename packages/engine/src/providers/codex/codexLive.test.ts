@@ -29,7 +29,7 @@ function record(threadId = LIVE.threadId, requestId?: (codexId: string | number)
     model: (model) => seen.models.push(model),
     permissionDone: (requestId) => seen.done.push(requestId),
     // The number of states reported when it came: a limit is said before the turn's failure.
-    limit: (stop) => seen.limits.push(`${seen.states.length}:${stop.message}`),
+    limit: (stop) => seen.limits.push(`${seen.states.length}:${stop.message}${stop.resumes === false ? `:${stop.kind}:no resume` : ''}`),
   };
   return { live: new CodexLive(threadId, events, { now, ...(requestId ? { requestId } : {}) }), seen };
 }
@@ -126,12 +126,22 @@ describe('CodexLive', () => {
     live.handle({ method: 'error', params: { threadId: LIVE.threadId, turnId: 't1', willRetry: false, error: { message: 'Limit', codexErrorInfo: 'usageLimitExceeded' } } });
     live.handle({ method: 'turn/completed', params: { threadId: LIVE.threadId, turn: t('failed', null) } });
     expect(limits).toHaveLength(2);
-    // Another failure, a spend limit, or a rate limit that passes, is no usage limit.
-    for (const info of ['rateLimitExceeded', 'apiKeySpendLimitExceeded', 'unauthorized', null]) {
+    // Another failure, or a rate limit that passes, is no usage limit.
+    for (const info of ['rateLimitExceeded', 'unauthorized', null]) {
       live.handle({ method: 'turn/started', params: { threadId: LIVE.threadId, turn: t('inProgress', null) } });
       live.handle({ method: 'turn/completed', params: { threadId: LIVE.threadId, turn: t('failed', { message: 'No', codexErrorInfo: info }) } });
     }
     expect(limits).toHaveLength(2);
+  });
+
+  it('says a spend limit (an API key, a project or an organization) stopped the turn as a limit that resumes nothing', () => {
+    const { live, seen } = record();
+    const t = (status: string, error: unknown) => ({ id: 't1', items: [], itemsView: 'notLoaded', status, error, startedAt: 1, completedAt: 2, durationMs: 1000 });
+    for (const info of ['apiKeySpendLimitExceeded', 'projectSpendLimitExceeded', 'organizationSpendLimitExceeded']) {
+      live.handle({ method: 'turn/started', params: { threadId: LIVE.threadId, turn: t('inProgress', null) } });
+      live.handle({ method: 'turn/completed', params: { threadId: LIVE.threadId, turn: t('failed', { message: 'Over budget', codexErrorInfo: info }) } });
+    }
+    expect(seen.limits).toEqual(['1:Over budget:spend_limit:no resume', '3:Over budget:spend_limit:no resume', '5:Over budget:spend_limit:no resume']);
   });
 
   it('keeps plan steps as a to-do list and warnings as notes, which Codex does not', () => {

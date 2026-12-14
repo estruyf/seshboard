@@ -409,6 +409,8 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
       let loaded = true;
       let closed = false;
       let inFlight = 0;
+      /** Prompts sent in this run, to tell a late quota read from the turn it belongs to. */
+      let turns = 0;
       let holding: (() => void) | null = release;
 
       const setOption = async (configId: string, value: string) => {
@@ -551,6 +553,7 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
         // A fire with no turn under way mustn't end this one with its error.
         if (inFlight === 0) unasked = null;
         inFlight++;
+        turns++;
         connection
           .request<AcpPromptResponse>('session/prompt', { sessionId, prompt: blocks }, { timeoutMs: null })
           .then(
@@ -574,12 +577,18 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
               const failed = unasked;
               unasked = null;
               const message = failed ?? startError(error).message;
-              if (!agyLimitText(message)) return events.state('error', message);
-              // The quota is used up: its reset comes from a fresh read of it (no tokens), said before the failure.
+              const says = agyLimitText(message);
+              // In agy's clear words a used-up quota is a limit at once, with no reset time yet; the failure goes out at once either way.
+              if (says === 'limit') events.limit?.({ kind: null, resetsAt: null, message });
+              events.state('error', message);
+              if (!says) return;
+              // The reset comes from a fresh read of the quota (no tokens), and is said again when it is in: the limit merges it. A bare
+              // status code counts only if a bucket is full. A result for a turn that has since moved on (a new prompt) is dropped.
+              const turn = turns;
               void (quota ? quota.get(true).then((read) => read.usage, () => null) : Promise.resolve(null)).then((usage) => {
-                if (closed) return;
-                events.limit?.({ ...agyLimitReset(usage), message });
-                events.state('error', message);
+                const reset = agyLimitReset(usage);
+                if (closed || turn !== turns || reset.resetsAt === null) return;
+                events.limit?.({ ...reset, message });
               });
             },
           );

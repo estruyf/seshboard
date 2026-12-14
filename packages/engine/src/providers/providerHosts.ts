@@ -921,6 +921,14 @@ export class ProviderHosts {
         this.deps.onMessages(id(), messages);
       },
       limit: (stop: LimitStop) => {
+        // After the turn's error (a reset time that came in late, or a status that only a later read shows to be a limit): the same
+        // failure, with nothing running since, sets the limit now, and a queue the failure held waits for it instead.
+        if (!host.inTurn && host.info.state === 'error' && host.info.error === stop.message) {
+          this.deps.limits?.hit(host.info.profileId, id(), stop);
+          this.update(host, host.info.queueHold === 'error' ? { queueHold: null } : {});
+          void this.next(host);
+          return;
+        }
         host.limitStop = stop;
       },
       state: (state: 'running' | 'idle' | 'error', error?: string) => {

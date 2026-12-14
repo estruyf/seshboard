@@ -463,7 +463,7 @@ function SectionPage({ section, scrollRef }: { section: SettingsSection; scrollR
             <div className="flex items-center justify-between gap-4" data-setting-row>
               <span>
                 <span className="block text-ui">Resume after a usage limit resets</span>
-                <span className="block text-meta text-muted">Ask each time offers Resume when it resets on a session a usage limit stopped. Always resumes it by itself, shortly after the limit resets. Copilot's premium requests reset monthly, so they never resume by themselves.</span>
+                <span className="block text-meta text-muted">Ask each time offers Resume when it resets on a session a usage limit stopped. Always resumes it by itself, shortly after the limit resets. A monthly allowance or quota (Copilot’s premium requests, Vibe’s allowance) or a spend limit never resumes by itself.</span>
               </span>
               <SegmentedControl<ResumeAtLimit>
                 mode="radio"

@@ -107,13 +107,47 @@ describe('agyDriver', () => {
     const session = await driver.start({ cwd: '/w', model: null, permissionMode: 'default' }, r.events);
     await session.send('Hello', []);
     prompts[0]!.reject(new AcpError('You have exhausted your quota on this model.', 'rpc', -32603));
-    await vi.waitFor(() => expect(r.states.at(-1)).toBe('error: You have exhausted your quota on this model.'));
-    expect(r.states.slice(-2)).toEqual([`limit: You have exhausted your quota on this model. resets ${Date.parse('2026-12-20T13:35:34Z')}`, 'error: You have exhausted your quota on this model.']);
+    await vi.waitFor(() => expect(r.states).toContain('error: You have exhausted your quota on this model.'));
+    // The failure goes out at once as a limit, and the reset follows from the read: it merges into the limit.
+    await vi.waitFor(() => expect(r.states.at(-1)).toBe(`limit: You have exhausted your quota on this model. resets ${Date.parse('2026-12-20T13:35:34Z')}`));
+    expect(r.states.slice(-3)).toEqual(['limit: You have exhausted your quota on this model. resets null', 'error: You have exhausted your quota on this model.', `limit: You have exhausted your quota on this model. resets ${Date.parse('2026-12-20T13:35:34Z')}`]);
     await session.send('Again', []);
     prompts[1]!.reject(new AcpError('Something else broke', 'rpc', -32603));
     await tick();
     expect(r.states.at(-1)).toBe('error: Something else broke');
     expect(r.states.at(-2)).toMatch(/^running/);
+  });
+
+  it('takes the bare RESOURCE_EXHAUSTED status for a limit only when a fresh read shows a full bucket', async () => {
+    const week = { command: { data: { groups: [{ name: 'Gemini Models', buckets: [{ name: 'Weekly', window: 'weekly', remaining_fraction: 0, reset_time: '2026-12-20T13:35:34Z' }] }] } } };
+    const room = { command: { data: { groups: [{ name: 'Gemini Models', buckets: [{ name: 'Weekly', window: 'weekly', remaining_fraction: 0.6, reset_time: '2026-12-20T13:35:34Z' }] }] } } };
+    const bare = 'rpc error: code = ResourceExhausted desc = RESOURCE_EXHAUSTED';
+    for (const [usage, limits] of [[room, 0], [week, 1]] as const) {
+      const { driver, prompts } = fakeAgy({}, { readUsage: async () => usage });
+      const r = recorder();
+      const session = await driver.start({ cwd: '/w', model: null, permissionMode: 'default' }, r.events);
+      await session.send('Hello', []);
+      prompts[0]!.reject(new AcpError(bare, 'rpc', -32603));
+      await vi.waitFor(() => expect(r.states.at(-1)).toBe(limits ? `limit: ${bare} resets ${Date.parse('2026-12-20T13:35:34Z')}` : `error: ${bare}`));
+      await tick();
+      expect(r.states.filter((s) => s.startsWith('limit:'))).toHaveLength(limits);
+    }
+  });
+
+  it('drops a quota read that comes back after a new turn started', async () => {
+    const week = { command: { data: { groups: [{ name: 'Gemini Models', buckets: [{ name: 'Weekly', window: 'weekly', remaining_fraction: 0, reset_time: '2026-12-20T13:35:34Z' }] }] } } };
+    let answer!: (value: unknown) => void;
+    const { driver, prompts } = fakeAgy({}, { readUsage: () => new Promise((resolve) => (answer = resolve)) });
+    const r = recorder();
+    const session = await driver.start({ cwd: '/w', model: null, permissionMode: 'default' }, r.events);
+    await session.send('Hello', []);
+    prompts[0]!.reject(new AcpError('You have exhausted your quota on this model.', 'rpc', -32603));
+    // The error is out at once, so a new turn can start while the read is under way.
+    await vi.waitFor(() => expect(r.states.at(-1)).toBe('error: You have exhausted your quota on this model.'));
+    await session.send('Again', []);
+    answer(week);
+    await tick();
+    expect(r.states.filter((s) => s.startsWith('limit:'))).toEqual(['limit: You have exhausted your quota on this model. resets null']);
   });
 
   it('loads a session it has, counting the prompts so far, and refuses one it does not', async () => {

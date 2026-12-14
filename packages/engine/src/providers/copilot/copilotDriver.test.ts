@@ -167,6 +167,22 @@ describe('copilotDriver', () => {
     expect(log.states.filter((s) => s.startsWith('limit:'))).toHaveLength(1);
   });
 
+  it('counts a quota error with a code only for the two quota codes, and the weekly rate limit as a limit that waits for you', async () => {
+    const sdk = fakeSdk();
+    const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
+    const { log, events } = recorder();
+    const session = await driver.start({ cwd: '/work/demo', model: null, permissionMode: 'default' }, events);
+    await session.send('Go', []);
+    const fail = (errorType: string, errorCode: string | undefined) => sdk.emit({ type: 'session.error', data: { errorType, errorCode, message: `E ${errorCode}` } });
+    for (const code of ['billing_not_configured', 'something_else']) fail('quota', code);
+    fail('rate_limit', 'rate_limited');
+    expect(log.states.filter((s) => s.startsWith('limit:'))).toEqual([]);
+    fail('quota', 'quota_exceeded');
+    fail('quota', 'session_quota_exceeded');
+    fail('rate_limit', 'user_weekly_rate_limited');
+    expect(log.states.filter((s) => s.startsWith('limit:'))).toEqual(['limit:premium_requests:null:false', 'limit:premium_requests:null:false', 'limit:weekly_rate_limit:null:false']);
+  });
+
   it('runs a turn: streams, asks before a tool, and ends with complete messages', async () => {
     const sdk = fakeSdk();
     const driver = copilotDriver({ binary, env, createClient: sdk.createClient });

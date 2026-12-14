@@ -884,7 +884,7 @@ describe('ProviderHosts usage limits', () => {
     hosts = t.hosts;
     return { ...t, limits, resumed };
   }
-  const stop = (over: Partial<{ resetsAt: number | null; resumes: boolean }> = {}) => ({ kind: 'five_hour', resetsAt: Date.now() + 3_600_000, message: 'Limit reached', ...over });
+  const stop = (over: Partial<{ resetsAt: number | null; resumes: boolean; message: string }> = {}) => ({ kind: 'five_hour', resetsAt: Date.now() + 3_600_000, message: 'Limit reached', ...over });
 
   it('sets the profile\'s limit when a turn ends on one, shows it on the session, and holds Up next for it instead of for an error', async () => {
     const { hosts, calls, last, turn, events, limits } = limited();
@@ -899,6 +899,31 @@ describe('ProviderHosts usage limits', () => {
     // Up next waits for the limit, not for you.
     expect(calls).not.toContain('send:second');
     expect(last().queue.map((q) => q.text)).toEqual(['second']);
+  });
+
+  it('sets the limit from a stop said after the failure (a status only a later read showed to be a limit), and frees the queue the failure held', async () => {
+    const { hosts, calls, last, turn, events, limits } = limited();
+    await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null });
+    turn.start();
+    await send(hosts, 'second');
+    events().state('error', 'RESOURCE_EXHAUSTED');
+    expect(limits.of('work-copilot')).toBeNull();
+    expect(last()).toMatchObject({ state: 'error', queueHold: 'error' });
+    events().limit!(stop({ message: 'RESOURCE_EXHAUSTED' }));
+    expect(limits.of('work-copilot')).toMatchObject({ kind: 'five_hour' });
+    expect(last()).toMatchObject({ queueHold: null, usageLimit: { profileId: 'work-copilot' } });
+    await Promise.resolve();
+    expect(calls).not.toContain('send:second');
+  });
+
+  it('ignores a late stop once another failure or a new turn came since', async () => {
+    const { hosts, last, turn, events, limits } = limited();
+    await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null });
+    turn.start();
+    events().state('error', 'Something else');
+    events().limit!(stop({ message: 'Late one' }));
+    expect(limits.of('work-copilot')).toBeNull();
+    expect(last().usageLimit).toBeNull();
   });
 
   it('goes on with Up next once a turn gets through, and clears the limit', async () => {

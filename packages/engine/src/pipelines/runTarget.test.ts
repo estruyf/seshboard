@@ -31,9 +31,13 @@ describe('claudeProfileFor', () => {
 });
 
 describe('limitProfileFor', () => {
-  it("holds a Claude Code step on its Claude Code profile's limit, and a provider's step on none", () => {
-    expect(limitProfileFor({}, 'work')).toBe('work');
-    expect(limitProfileFor(undefined, 'work')).toBe('work');
-    expect(limitProfileFor({ provider: 'copilot' }, 'work')).toBeNull();
+  it("holds a Claude Code step on its Claude Code profile's limit, and a provider's step on the profile it runs on", () => {
+    const providerProfile = (provider: string) => (provider === 'copilot' ? 'work-copilot' : null);
+    expect(limitProfileFor({}, 'work', providerProfile)).toBe('work');
+    expect(limitProfileFor(undefined, 'work', providerProfile)).toBe('work');
+    expect(limitProfileFor({ provider: 'copilot' }, 'work', providerProfile)).toBe('work-copilot');
+    // A provider with no profile has no limit to wait on: the step fails to start by itself.
+    expect(limitProfileFor({ provider: 'codex' }, 'work', providerProfile)).toBeNull();
+    expect(limitProfileFor({ provider: 'codex' }, 'work')).toBeNull();
   });
 });

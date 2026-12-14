@@ -92,10 +92,21 @@ describe('codexDriver usage limits', () => {
     const rec = recorder();
     const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, rec.events);
     // Codex's rolling update: the 5-hour window is full.
-    server.notify('account/rateLimits/updated', { rateLimits: { limitId: 'codex', primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: 1793990000 }, secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: 1794550000 } } });
+    // (A reset still ahead: one that is past is an old reading.)
+    const reset = Math.floor(Date.now() / 1000) + 3600;
+    server.notify('account/rateLimits/updated', { rateLimits: { limitId: 'codex', primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: reset }, secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: reset + 86_400 } } });
     liveEvents[0]!.limit!({ kind: null, resetsAt: null, message: 'You hit your usage limit' });
-    expect(rec.log.at(-1)).toBe('limit five_hour 1793990000000');
+    expect(rec.log.at(-1)).toBe(`limit five_hour ${reset * 1000}`);
     await session.close();
+  });
+
+  it('leaves a spend limit as it is: money has no window to reset', async () => {
+    const { server, driver, liveEvents } = setup();
+    const rec = recorder();
+    await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, rec.events);
+    server.notify('account/rateLimits/updated', { rateLimits: { limitId: 'codex', primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: 1793990000 } } });
+    liveEvents[0]!.limit!({ kind: 'spend_limit', resetsAt: null, message: 'Over budget', resumes: false });
+    expect(rec.log.at(-1)).toBe('limit spend_limit null');
   });
 
   it('says the limit has no known reset before Codex reported anything', async () => {

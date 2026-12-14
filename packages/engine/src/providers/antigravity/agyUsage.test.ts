@@ -84,11 +84,12 @@ describe.skipIf(process.platform === 'win32')('runAgyUsage', () => {
 
 describe('a used-up quota', () => {
   it("is recognised by agy's own words for it, and nothing else", () => {
-    expect(agyLimitText('You have exhausted your quota on this model.')).toBe(true);
-    expect(agyLimitText('Your AI credits balance is too low to continue.')).toBe(true);
-    expect(agyLimitText('rpc error: code = ResourceExhausted desc = RESOURCE_EXHAUSTED')).toBe(true);
-    expect(agyLimitText('Agent execution terminated due to error.')).toBe(false);
-    expect(agyLimitText(null)).toBe(false);
+    expect(agyLimitText('You have exhausted your quota on this model.')).toBe('limit');
+    expect(agyLimitText('Your AI credits balance is too low to continue.')).toBe('limit');
+    // The bare status code is a limit only when a read of the quota agrees: a passing 429 carries it too.
+    expect(agyLimitText('rpc error: code = ResourceExhausted desc = RESOURCE_EXHAUSTED')).toBe('maybe');
+    expect(agyLimitText('Agent execution terminated due to error.')).toBeNull();
+    expect(agyLimitText(null)).toBeNull();
   });
 
   it('resets when the full bucket does, the weekly one named as Claude Code names it', () => {

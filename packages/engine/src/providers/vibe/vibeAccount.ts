@@ -75,10 +75,11 @@ export function vibePlanUsage(read: VibeAccountRead | null, now = Date.now()): {
 }
 
 /**
- * When the allowance that stopped a turn resets: the monthly budget's reset, when the last read says it is used up.
- * Null otherwise (not read yet, or the budget has room: the refusal was for another reason, such as no credit).
+ * When the allowance that stopped a turn resets: the monthly budget's reset, when the last read says it is used up and
+ * that reset is still ahead. Null otherwise (not read yet, an old reading, or the budget has room: the refusal was for
+ * another reason, such as no credit).
  */
-export function vibeLimitReset(read: VibeAccountRead | null): number | null {
-  const meter = vibePlanUsage(read).usage?.limits.find((l) => l.isActive);
+export function vibeLimitReset(read: VibeAccountRead | null, now: number = Date.now()): number | null {
+  const meter = vibePlanUsage(read).usage?.limits.find((l) => l.isActive && l.resetsAt !== null && l.resetsAt > now);
   return meter?.resetsAt ?? null;
 }

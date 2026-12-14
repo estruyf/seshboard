@@ -111,12 +111,15 @@ export class AgyUsage {
 }
 
 /**
- * Whether a failed turn's message says the account's quota is used up, in the words agy's own release notes give for it
- * ("You have exhausted your quota on this model.", "Your AI credits balance is too low to continue."), or the status
- * code behind them. Not checked against a real limit: agy is not known to send anything more.
+ * How a failed turn's message speaks of the account's quota: `limit` in the words agy's own release notes give for a
+ * used-up quota ("You have exhausted your quota on this model.", "Your AI credits balance is too low to continue."),
+ * `maybe` for the bare status code behind them (`RESOURCE_EXHAUSTED`, which a passing 429 carries too: it counts only
+ * when a fresh read of the quota shows a full bucket), else null. Not checked against a real limit.
  */
-export function agyLimitText(message: string | null | undefined): boolean {
-  return !!message && /exhausted your quota|AI credits balance is too low|RESOURCE_EXHAUSTED/i.test(message);
+export function agyLimitText(message: string | null | undefined): 'limit' | 'maybe' | null {
+  if (!message) return null;
+  if (/exhausted your quota|AI credits balance is too low/i.test(message)) return 'limit';
+  return /RESOURCE_EXHAUSTED/i.test(message) ? 'maybe' : null;
 }
 
 /** When the quota that stopped a turn resets: the full bucket that resets last, else unknown (`kind` as Claude Code's, for the notice's name). */

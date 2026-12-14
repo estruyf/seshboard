@@ -18,7 +18,7 @@ function live() {
     state: (state: 'running' | 'idle' | 'error', error?: string) => void states.push(error ? `${state}: ${error}` : state),
     usage: (usage: { contextTokens?: number; contextMax?: number; spent?: { amount: number; unit: string } }) => void usages.push(usage),
     model: (model: string) => void models.push(model),
-    limit: (stop: { message: string | null }) => void limits.push(`${states.length}:${stop.message}`),
+    limit: (stop: { message: string | null; resumes?: boolean }) => void limits.push(`${states.length}:${stop.message}:${stop.resumes}`),
   };
   return { events, messages, deltas, states, usages, models, limits };
 }
@@ -152,7 +152,7 @@ describe('VibeLive', () => {
     fail('t4', 'invalid_api_key');
     fail('t5', null);
     // The limit comes first: no state had been reported when it did.
-    expect(v.limits).toEqual(['0:Failed usage_limit', '1:Failed model_billing_denied']);
+    expect(v.limits).toEqual(['0:Failed usage_limit:false', '1:Failed model_billing_denied:false']);
   });
 
   it('flushes a finished turn\'s entries in order, so the transcript is what a later read gives', () => {

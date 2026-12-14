@@ -637,7 +637,7 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
       // A usage limit that stopped a turn: the reset comes from the limits Codex last reported. Its rolling updates are
       // followed from here on (no read of its own: that would be one more request per session).
       followUsage();
-      const liveEvents: DriverEvents = { ...events, limit: (stop) => events.limit?.({ ...stop, ...codexLimitStop(usage.current(), stop.message) }) };
+      const liveEvents: DriverEvents = { ...events, limit: (stop) => events.limit?.(stop.resumes === false ? stop : { ...stop, ...codexLimitStop(usage.current(), stop.message) }) };
       let live = makeLive(threadId, liveEvents);
       /** The turn's id is known now: a Stop pressed while it started goes out. */
       const turnKnown = (id: string) => {

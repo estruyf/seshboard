@@ -8,7 +8,7 @@ import { resetLabel } from '../components/usageFormat.ts';
 export const limitName = limitKindName;
 
 // "15:16" or "Mon 15:16", and whether a limit still holds by the clock: shared with the queue's rules in the engine.
-export { clockTime, limitAhead } from '@seshboard/protocol/client';
+export { clockTime, limitAhead, noResumeLine } from '@seshboard/protocol/client';
 import { clockTime } from '@seshboard/protocol/client';
 
 /**
@@ -26,14 +26,6 @@ export function limitHeadline(limit: Pick<UsageLimitHit, 'kind' | 'resetsAt'>, n
 /** "Resumes at 15:16": an armed session, after the grace period. */
 export function resumeLine(resume: Pick<LimitResume, 'at'> & Partial<LimitResume>, now = Date.now(), locale?: string): string {
   return `Resumes at ${clockTime(resume.at, now, locale)}`;
-}
-
-/**
- * The line for a limit that resumes nothing by itself (Copilot's premium requests reset monthly): what a session can do
- * instead. Null for a limit that does resume. Shared with the remote app's notice.
- */
-export function noResumeLine(limit: Pick<UsageLimitHit, 'resumes'>): string | null {
-  return limit.resumes === false ? 'It won’t resume by itself. Resume now tries again.' : null;
 }
 
 /** "2 messages held": queued messages waiting for the limit. Null when none are. */

@@ -25,9 +25,10 @@ export function claudeProfileFor(runProfileId: string | null, projectProfileId: 
 }
 
 /**
- * The profile whose usage limit holds a run's next step: the Claude Code profile for a Claude Code step, none for a step
- * on another provider (only Claude Code's host records a limit, so a provider's step would wait on Claude's reset).
+ * The profile whose usage limit holds a run's next step: the Claude Code profile for a Claude Code step, the profile the
+ * step will run on for a step on another provider (`providerProfile`, null when there is none: the step then fails to
+ * start with its own message instead of waiting).
  */
-export function limitProfileFor(step: { provider?: OptionalProvider } | undefined, claudeProfile: string): string | null {
-  return step?.provider ? null : claudeProfile;
+export function limitProfileFor(step: { provider?: OptionalProvider } | undefined, claudeProfile: string, providerProfile: (provider: OptionalProvider) => string | null = () => null): string | null {
+  return step?.provider ? providerProfile(step.provider) : claudeProfile;
 }

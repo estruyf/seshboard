@@ -208,17 +208,22 @@ export class CodexUsage {
   }
 }
 
-/** The `codexErrorInfo` of a turn a plan's usage limit stopped (`TurnError`); the spend limits of an API key or a project have no reset. */
+/** The `codexErrorInfo` of a turn a plan's usage limit stopped (`TurnError`): its windows reset, so it resumes by itself. */
 export const USAGE_LIMIT_INFO = 'usageLimitExceeded';
+/** The spend limits of an API key, a project or an organization: money, not a window, so nothing resumes by itself. */
+export const SPEND_LIMIT_INFOS: readonly string[] = ['apiKeySpendLimitExceeded', 'projectSpendLimitExceeded', 'organizationSpendLimitExceeded'];
 
 /**
  * What a usage limit that stopped a turn says about itself, from the limits Codex last reported: the window that is
- * full and, when more than one is, the one that resets last (the turn can't go on before). Without a full window the
- * reset is unknown; the stop still counts, and resuming is by hand. The 5-hour window is Claude Code's `five_hour`, the
- * week `seven_day`, so the notice names them the same.
+ * full and, when more than one is, the one that resets last (the turn can't go on before). A window whose reset is past
+ * is an old reading, and the account's own windows come before a model's. Without a full window the reset is unknown;
+ * the stop still counts, and resuming is by hand. The 5-hour window is Claude Code's `five_hour`, the week
+ * `seven_day`, so the notice names them the same.
  */
-export function codexLimitStop(usage: UsageSnapshot | null, message: string | null): { kind: string | null; resetsAt: number | null; message: string | null } {
-  const full = (usage?.limits ?? []).filter((l) => l.isActive && l.resetsAt !== null).sort((a, b) => b.resetsAt! - a.resetsAt!)[0];
+export function codexLimitStop(usage: UsageSnapshot | null, message: string | null, now: number = Date.now()): { kind: string | null; resetsAt: number | null; message: string | null } {
+  const open = (usage?.limits ?? []).filter((l) => l.isActive && l.resetsAt !== null && l.resetsAt > now);
+  const main = open.filter((l) => l.scope === null);
+  const full = (main.length ? main : open).sort((a, b) => b.resetsAt! - a.resetsAt!)[0];
   const kind = full?.group === 'session' ? 'five_hour' : full?.group === 'weekly' ? 'seven_day' : null;
   return { kind, resetsAt: full?.resetsAt ?? null, message };
 }

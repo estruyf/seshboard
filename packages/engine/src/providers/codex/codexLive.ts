@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { RawSessionMessage } from '../../claude/transcript.ts';
 import type { DriverEvents } from '../provider.ts';
 import { codexContext, codexItemId, codexItemMessages, codexTurnEnd, ID_JOIN } from './codexEvents.ts';
-import { USAGE_LIMIT_INFO } from './codexUsage.ts';
+import { SPEND_LIMIT_INFOS, USAGE_LIMIT_INFO } from './codexUsage.ts';
 import type { ServerNotification, ThreadItem, Turn } from './protocol.ts';
 
 type Loose = Record<string, unknown>;
@@ -268,8 +268,10 @@ export class CodexLive {
     this.summaries.clear();
     if (turn.status === 'failed') {
       const message = str(obj(turn.error).message) ?? this.lastError ?? 'Codex stopped with an error';
-      // A plan's usage limit: said first, so the profile is at it by the time the turn reports its failure.
-      if ((obj(turn.error).codexErrorInfo ?? this.lastErrorInfo) === USAGE_LIMIT_INFO) this.events.limit?.({ kind: null, resetsAt: null, message });
+      // A plan's usage limit, or a spend limit (which resets nothing): said first, so the profile is at it by the time the turn reports its failure.
+      const info = obj(turn.error).codexErrorInfo ?? this.lastErrorInfo;
+      if (info === USAGE_LIMIT_INFO) this.events.limit?.({ kind: null, resetsAt: null, message });
+      else if (typeof info === 'string' && SPEND_LIMIT_INFOS.includes(info)) this.events.limit?.({ kind: 'spend_limit', resetsAt: null, message, resumes: false });
       this.events.state('error', message);
     } else this.events.state('idle');
     this.lastError = null;

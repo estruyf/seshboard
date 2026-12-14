@@ -103,11 +103,21 @@ const KIND_NAME: Record<string, string> = {
   seven_day_overage_included: 'Weekly limit',
   overage: 'Extra usage limit',
   premium_requests: 'Premium requests quota',
+  weekly_rate_limit: 'Weekly rate limit',
+  spend_limit: 'Spend limit',
 };
 
 /** "5-hour limit", "Weekly Opus limit"; "Usage limit" when Claude Code didn't say which. */
 export function limitKindName(kind: string | null): string {
   return (kind && KIND_NAME[kind]) || 'Usage limit';
+}
+
+/**
+ * The notice's line for a limit that resumes nothing by itself (a monthly allowance or quota, a spend limit): what a
+ * session can do instead. Null for a limit that does resume. Shared by the app and the phone.
+ */
+export function noResumeLine(limit: { resumes?: boolean }): string | null {
+  return limit.resumes === false ? 'It won’t resume by itself. Resume now tries again.' : null;
 }
 
 export const limitAhead = (limit: UsageLimitHit, now = Date.now()) => limit.resetsAt === null || limit.resetsAt > now;

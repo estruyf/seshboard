@@ -49,12 +49,16 @@ describe('vibeLimitReset', () => {
   const budget = (usagePercentage: number, resetAt: string | null = '2027-01-01T00:00:00Z') => ({ ...free, account: { account: { ...free.account.account, budget: { usagePercentage, resetAt, paygEnabled: false } } } });
 
   it("is the budget's reset once the allowance is used up", () => {
-    expect(vibeLimitReset(budget(100))).toBe(Date.parse('2027-01-01T00:00:00Z'));
+    expect(vibeLimitReset(budget(100), NOW)).toBe(Date.parse('2027-01-01T00:00:00Z'));
   });
 
   it('is unknown while the budget has room (the refusal was for another reason), without a reset, or before any read', () => {
-    expect(vibeLimitReset(budget(40))).toBeNull();
-    expect(vibeLimitReset(budget(100, null))).toBeNull();
+    expect(vibeLimitReset(budget(40), NOW)).toBeNull();
+    expect(vibeLimitReset(budget(100, null), NOW)).toBeNull();
     expect(vibeLimitReset(null)).toBeNull();
+  });
+
+  it('ignores a budget whose reset is already past (an old reading)', () => {
+    expect(vibeLimitReset(budget(100, '2026-12-01T00:00:00Z'), NOW)).toBeNull();
   });
 });

@@ -1,5 +1,7 @@
-import { clockTime, limitKindName, type RemoteLimitStanding } from '@seshboard/protocol/remote-client';
+import { clockTime, limitKindName, noResumeLine, type RemoteLimitStanding } from '@seshboard/protocol/remote-client';
 import { countdown } from './usage.ts';
+
+export { noResumeLine };
 
 /**
  * The words of the usage limit notice above the message box, as on the computer: "5-hour limit reached. Resets at
@@ -18,11 +20,6 @@ export function limitHeadline(limit: Pick<RemoteLimitStanding, 'kind' | 'resetsA
 /** "Resumes at 15:16": an armed session, after the grace period. */
 export function resumeLine(resumeAt: number, now: number): string {
   return `Resumes at ${clockTime(resumeAt, now)}`;
-}
-
-/** The line for a limit that resumes nothing by itself (Copilot's monthly premium requests); null for one that does. */
-export function noResumeLine(limit: Pick<RemoteLimitStanding, 'resumes'>): string | null {
-  return limit.resumes === false ? 'It won’t resume by itself. Resume now tries again.' : null;
 }
 
 /** "2 messages held": queued messages waiting for the limit. Null when none are. */

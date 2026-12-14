@@ -189,8 +189,8 @@ export class VibeLive {
         }
         if (turn.status === 'failed') {
           const message = str(obj(turn.error).message) ?? 'Vibe stopped with an error';
-          // Out of allowance: said first, so the profile is at the limit by the time the turn reports its failure.
-          if (USAGE_LIMIT_CODES.includes(str(obj(turn.error).code) ?? '')) this.events.limit?.({ kind: null, resetsAt: null, message });
+          // Out of allowance (a monthly budget: nothing resumes by itself): said first, so the profile is at the limit by the time the turn reports its failure.
+          if (USAGE_LIMIT_CODES.includes(str(obj(turn.error).code) ?? '')) this.events.limit?.({ kind: null, resetsAt: null, message, resumes: false });
           this.events.state('error', message);
         } else this.events.state('idle');
         return;

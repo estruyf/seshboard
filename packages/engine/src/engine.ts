@@ -3764,9 +3764,15 @@ export function createEngine(options: EngineOptions): Engine {
   /** What holds a run's next step: the focus limit (it never asks), or its profile's usage limit. */
   const runHold = (run: PipelineRun): StepHold | null => {
     if (queueFocus.limit !== null && focusCount() >= queueFocus.limit) return { kind: 'focus' };
-    // A step on another provider has no usage limit to wait on: only Claude Code's host records one.
+    // A step waits for the limit of the profile it runs on: Claude Code's, or the provider's it picks.
     const step = run.pipeline.steps[run.step];
-    const limitProfile = limitProfileFor(step?.kind === 'claude' ? step : undefined, claudeProfileOf(run));
+    const limitProfile = limitProfileFor(step?.kind === 'claude' ? step : undefined, claudeProfileOf(run), (provider) => {
+      try {
+        return stepProviderProfile(provider, run.profileId);
+      } catch {
+        return null;
+      }
+    });
     const hit = limitProfile ? limits.of(limitProfile) : null;
     return hit && limitAhead(hit) ? { kind: 'limit', resetsAt: hit.resetsAt } : null;
   };
