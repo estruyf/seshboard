@@ -188,7 +188,8 @@ export interface VibeSessionServer {
 }
 
 export interface SessionStartParams {
-  agentConfig: { cwd: string; approvalPolicy?: string; instructions?: string; mcpServers?: VibeSessionServer[]; accessRoots?: string[] };
+  /** `disabledTools`: names (globs) of Vibe's tools the session doesn't offer, added to the config's own `disabled_tools`. */
+  agentConfig: { cwd: string; approvalPolicy?: string; instructions?: string; mcpServers?: VibeSessionServer[]; accessRoots?: string[]; disabledTools?: string[] };
   model?: string;
   reasoningEffort?: string;
   /** Always true from Seshboard: a model picked here never becomes the user's default. */
@@ -198,7 +199,7 @@ export interface SessionStartParams {
 /** `session/resume`'s params. */
 export interface SessionResumeParams {
   sessionId: string;
-  agentConfig?: { cwd?: string; approvalPolicy?: string; instructions?: string; mcpServers?: VibeSessionServer[]; accessRoots?: string[] };
+  agentConfig?: { cwd?: string; approvalPolicy?: string; instructions?: string; mcpServers?: VibeSessionServer[]; accessRoots?: string[]; disabledTools?: string[] };
 }
 
 /** A turn as the notifications carry it. */

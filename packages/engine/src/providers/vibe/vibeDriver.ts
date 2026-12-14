@@ -7,6 +7,7 @@ import { vibeEntryIdOf } from './vibeFork.ts';
 import type { VibeAppServer, VibeServerRequest } from './vibeAppServer.ts';
 import { VibeLive } from './vibeLive.ts';
 import { VIBE_MODES, vibeModeOf, vibePolicy } from './vibeModes.ts';
+import { unaskedMessage, vibeRanUnasked, vibeReadsOnly } from './vibeUnasked.ts';
 import { vibeAnswer, vibePermissionRequest } from './vibePermissions.ts';
 import { vibeLimitReset, vibePlanUsage, type VibeAccountRead } from './vibeAccount.ts';
 import type { CallbackOutput, ContentBlock, HistoryItem, ModelConfigView, SessionState, VibeTurn } from './vibeProtocol.ts';
@@ -86,6 +87,8 @@ export function vibeModelOption(model: ModelConfigView): ModelOption {
 
 /** What a crash says on each session it took down. */
 const CRASHED = 'Vibe stopped. Send a message to continue the session.';
+/** Vibe's file tools a read-only session isn't offered (`write_file.py`, `edit.py` in Vibe 3.2.3's builtins), as `agentConfig.disabledTools`. */
+const READ_ONLY_DISABLED = ['write_file', 'edit'];
 
 /** One session running here, as the driver keeps it. */
 interface Running {
@@ -282,6 +285,7 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
       let answer: string | null = null;
       let error: string | undefined;
       let turnId: string | null = null;
+      let unaskedRan = false;
       let finish: () => void = () => {};
       const finished = new Promise<void>((resolve) => (finish = resolve));
       try {
@@ -329,6 +333,15 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
           },
           usage: () => {},
           model: () => {},
+          // A tool Vibe's own config let run with no callback, that the fork may not use: the turn stops, and says why.
+          entry: (entry) => {
+            if (unaskedRan) return;
+            const tool = vibeRanUnasked(entry, (name, card) => allows(name, card) || vibeReadsOnly(card));
+            if (!tool) return;
+            unaskedRan = true;
+            error = unaskedMessage(tool, 'this turn');
+            if (turnId) void conn.request('turn/interrupt', { sessionId: id, expectedTurnId: turnId }).catch(() => {});
+          },
         });
         running.set(id, {
           notify(notification) {
@@ -459,8 +472,32 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
       let sessionId = '';
       // A connection of its own: Vibe attaches one session to a connection, and a second one would shut this one down.
       const { conn, end } = connectOne(() => sessionId || null);
+      /** A read-only session: a tool that can change something ran with no callback (Vibe's own config let it), so the turn is stopped and ends with this. */
+      let unasked: string | null = null;
       // A usage limit that stopped a turn: when it resets comes from the last account read (a read starts a process, so none is made now).
-      const liveEvents: DriverEvents = { ...events, limit: (stop) => events.limit?.({ ...stop, resetsAt: vibeLimitReset(account?.read ?? null) }) };
+      const liveEvents: DriverEvents & { entry?: (entry: Loose) => void } = {
+        ...events,
+        limit: (stop) => events.limit?.({ ...stop, resetsAt: vibeLimitReset(account?.read ?? null) }),
+        state: (state, error) => {
+          if (unasked === null || state === 'running') return events.state(state, error);
+          const failed = unasked;
+          unasked = null;
+          events.state('error', failed);
+        },
+        ...(config.readOnly
+          ? {
+              entry: (entry: Loose) => {
+                if (unasked !== null) return;
+                const tool = vibeRanUnasked(entry);
+                if (!tool) return;
+                unasked = unaskedMessage(tool);
+                log('warn', `Vibe ${sessionId}: ${unasked}`);
+                dropAll();
+                if (turnId && loaded) void conn.request('turn/interrupt', { sessionId, expectedTurnId: turnId }).catch((error: Error) => log('warn', `Stopping ${sessionId}: ${error.message}`));
+              },
+            }
+          : {}),
+      };
       let live = makeLive('', liveEvents);
       /** Vibe's callbacks waiting on a card, by the card's id. */
       const pending = new Map<string, { callback: Loose; cardId: string }>();
@@ -479,7 +516,8 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
         // The instructions and the servers go on a resume too: Vibe takes the session's config again as it opens it.
         // The personal memory's folder is readable and writable without a prompt, as a root that is never opened as a
         // project. Its text isn't sent: the block in the profile's AGENTS.md reaches every Vibe session (`sharedMemory.ts`).
-        const agentConfig = { cwd: config.cwd, approvalPolicy: policy(), ...(instructions ? { instructions } : {}), ...(servers.length ? { mcpServers: servers } : {}), ...(config.personalMemory ? { accessRoots: [config.personalMemory.dir] } : {}) };
+        // A read-only session isn't offered Vibe's file writes at all, whatever its config allows them (the guard in `liveEvents` catches the rest, a shell command its config allows).
+        const agentConfig = { cwd: config.cwd, approvalPolicy: policy(), ...(instructions ? { instructions } : {}), ...(servers.length ? { mcpServers: servers } : {}), ...(config.personalMemory ? { accessRoots: [config.personalMemory.dir] } : {}), ...(config.readOnly ? { disabledTools: READ_ONLY_DISABLED } : {}) };
         const begin = (approvalPolicy: string) => {
           const withPolicy = { ...agentConfig, approvalPolicy };
           return resume
@@ -633,6 +671,7 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
       running.set(sessionId, session_);
 
       const startTurn = async (input: ContentBlock[], clientId: string): Promise<VibeTurn> => {
+        unasked = null;
         starting = true;
         try {
           const { turn } = await conn.request('turn/start', { sessionId, message: input, clientUserMessageId: clientId });

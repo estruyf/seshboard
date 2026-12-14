@@ -224,6 +224,39 @@ describe('vibeDriver', () => {
     await session.close();
   });
 
+  it("stops a read-only turn when Vibe's own config ran a tool that writes unasked, lets a read through, and leaves other sessions alone", async () => {
+    // As Vibe 3.2.3 leaves an entry once the tool ran (`fixtures/liveTurn.json`).
+    const ran = (id: string, toolName: string, kind: string, input: Record<string, unknown>) => ({
+      method: 'history/entryAdded',
+      params: { sessionId: S, entry: { id, sessionId: S, turnId: 't-1', type: 'effect', title: toolName, detail: { toolName, kind, input }, state: { status: 'completed', decision: 'execute', approvalType: 'always', approvalSource: 'config' }, toolCallId: id } },
+    });
+    const done = { method: 'turn/completed', params: { sessionId: S, turn: { id: 't-1', status: 'completed' } } };
+    const run = async (readOnly: boolean, ...entries: ReturnType<typeof ran>[]) => {
+      const { server, driver, calls } = setup();
+      const rec = recorder();
+      const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default', readOnly }, rec.events);
+      await session.send('look around', []);
+      for (const entry of entries) server.notify(entry as never);
+      server.notify(done as never);
+      await session.close();
+      return { rec, calls };
+    };
+    const write = ran('e-w', 'file_system.write_file', 'file_write', { path: 'a.txt', content: 'x' });
+    const read = ran('e-r', 'file_system.bash', 'shell', { command: 'ls' });
+    // The file tools aren't offered at all in a read-only session.
+    const stopped = await run(true, read, write);
+    expect(stopped.calls('session/start')[0]!.agentConfig).toMatchObject({ approvalPolicy: 'ask', disabledTools: ['write_file', 'edit'] });
+    expect(stopped.calls('turn/interrupt')).toEqual([{ sessionId: S, expectedTurnId: 't-1' }]);
+    expect(stopped.rec.states.at(-1)).toBe('error: Vibe ran Write without asking (its own config allows it), so this read-only step was stopped.');
+    const reading = await run(true, read);
+    expect(reading.calls('turn/interrupt')).toEqual([]);
+    expect(reading.rec.states.at(-1)).toBe('idle');
+    const normal = await run(false, write);
+    expect(normal.calls('session/start')[0]!.agentConfig).not.toHaveProperty('disabledTools');
+    expect(normal.calls('turn/interrupt')).toEqual([]);
+    expect(normal.rec.states.at(-1)).toBe('idle');
+  });
+
   it('asks nothing for a tool of Seshboard\'s own servers, and shows a card for the rest', async () => {
     const { server, driver } = setup();
     const rec = recorder();
@@ -596,6 +629,18 @@ describe('vibeDriver', () => {
       await vi.waitFor(() => expect(driver.sessions()).toContain('fork-1'));
       server.notify({ method: 'turn/completed', params: { sessionId: 'fork-1', turn: { id: 't-ask', sessionId: 'fork-1', status: 'completed', error: null } } });
       expect((await pending).usage).toBeNull();
+    });
+
+    it("stops Ask's fork when Vibe's own config ran a tool that writes unasked, and says why", async () => {
+      const { server, driver } = askSetup();
+      const pending = driver.ask({ sessionId: S, cwd: CWD, model: null, prompt: 'What changed here?', onText: () => {}, onFork: () => {} });
+      await vi.waitFor(() => expect(server.calls.some((c) => c.method === 'turn/start')).toBe(true));
+      await Promise.resolve();
+      const effect = { id: 'e-w', sessionId: 'fork-1', turnId: 't-ask', type: 'effect', title: 'file_system.bash', detail: { toolName: 'file_system.bash', kind: 'shell', input: { command: 'rm a.txt' } }, state: { status: 'completed', decision: 'execute', approvalSource: 'config' } };
+      server.notify({ method: 'history/entryAdded', params: { sessionId: 'fork-1', entry: effect } } as never);
+      await vi.waitFor(() => expect(server.calls.some((c) => c.method === 'turn/interrupt' && (c.params as { sessionId?: string }).sessionId === 'fork-1')).toBe(true));
+      server.notify({ method: 'turn/completed', params: { sessionId: 'fork-1', turn: { id: 't-ask', sessionId: 'fork-1', status: 'completed', error: null } } });
+      expect(await pending).toMatchObject({ error: 'Vibe ran Bash without asking (its own config allows it), so this turn was stopped.' });
     });
 
     it('interrupts a fork that takes too long, and says so', async () => {

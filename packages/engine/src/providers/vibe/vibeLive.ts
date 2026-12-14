@@ -11,7 +11,10 @@ const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFi
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 
 /** What one running session's notifications report (`DriverEvents` without the cards, which the driver asks for). */
-export type VibeLiveEvents = Pick<DriverEvents, 'stream' | 'messages' | 'state' | 'usage' | 'model' | 'limit'>;
+export type VibeLiveEvents = Pick<DriverEvents, 'stream' | 'messages' | 'state' | 'usage' | 'model' | 'limit'> & {
+  /** An entry as it stands after it was added or patched: a read-only session's guard reads how its tools were approved. */
+  entry?: (entry: Loose) => void;
+};
 
 /** The `error.code`s of a turn Vibe stopped because the account is out of allowance (`TurnErrorCode.USAGE_LIMIT`, and the harness's own payment refusal). */
 export const USAGE_LIMIT_CODES: readonly string[] = ['usage_limit', 'model_billing_denied'];
@@ -165,6 +168,7 @@ export class VibeLive {
         if (!id) return;
         this.entries.set(id, entry);
         this.changed(id);
+        this.events.entry?.(entry);
         return;
       }
       case 'history/entryUpdated': {
@@ -173,6 +177,7 @@ export class VibeLive {
         const entry = applyPatch(this.entries.get(id) ?? { id }, params.patch);
         this.entries.set(id, entry);
         this.changed(id);
+        this.events.entry?.(entry);
         return;
       }
       case 'turn/started':
