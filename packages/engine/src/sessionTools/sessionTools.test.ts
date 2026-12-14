@@ -254,6 +254,8 @@ describe('a companion acting in a project', () => {
     expect((await first).text).toContain('Saved');
     expect(asks).toHaveLength(1);
     expect(saved).toHaveLength(2);
+    // The second call saved first, and each save landed in the project its call acted in.
+    expect(saved.map((s) => (s as { pipeline: { scope: unknown } }).pipeline.scope)).toEqual([{ kind: 'project', root: ROOT }, { kind: 'project', root: OTHER }]);
   });
 });
 
@@ -546,6 +548,16 @@ describe('the helpers', () => {
     expect(asks[0]!.card.blocks).toEqual([{ label: 'Command', text: 'npm test' }]);
     expect(runs).toEqual(['test', 'test']);
     expect(await tools.run('s1', 'run_action', { action: 'Ask' })).toMatchObject({ error: true });
+  });
+
+  it('asks again when one companion chat runs the same action in another project', async () => {
+    const { tools, asks, runs } = setup();
+    await tools.run('chat', 'run_action', { action: 'test' }, false, { projectRoot: ROOT, allowed: false });
+    await tools.run('chat', 'run_action', { action: 'test' }, false, { projectRoot: ROOT, allowed: false });
+    expect(asks).toHaveLength(1);
+    await tools.run('chat', 'run_action', { action: 'test' }, false, { projectRoot: OTHER, allowed: false });
+    expect(asks).toHaveLength(2);
+    expect(runs).toEqual(['test', 'test', 'test']);
   });
 
   it('notifies at most once a minute and ten times an hour', async () => {

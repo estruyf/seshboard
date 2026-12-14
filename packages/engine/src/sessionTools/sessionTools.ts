@@ -1120,7 +1120,8 @@ export class SessionTools {
     if (!action) return fail(`No action called "${wanted}". Pick one of: ${actions.map((a) => a.name).join(', ') || 'none (save_action saves one)'}.`);
     if (action.type !== 'shell') return fail(`"${action.name}" sends a prompt, not a command. run_action runs shell actions.`);
     if (!action.trusted) return fail(`"${action.name}" comes from the project’s .seshboard.json and the user hasn’t approved its command yet. They approve it in Project actions.`);
-    const key = `${sessionId}\n${action.id}\n${action.command}`;
+    // The project is in the key: shared actions have slug ids, so `test` is the same id in every project, and a companion's chat works across them.
+    const key = `${sessionId}\n${session.projectRoot}\n${action.id}\n${action.command}`;
     if (!this.allowedActions.has(key)) {
       const answer = await this.ask(sessionId, 'run_action', args, {
         title: `wants to run the project action "${action.name}"`,
