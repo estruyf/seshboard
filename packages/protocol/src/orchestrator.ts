@@ -134,7 +134,7 @@ export const SESSION_TOOL_SPECS: readonly OrchestratorToolSpec[] = [
     name: 'start_session',
     title: 'Start a session',
     description:
-      'Asks the user to start a new agent session in this project for one separate task, under this session in the sidebar. The user allows or denies it on a card, and the call waits for that answer. In a git repository the session works in its own worktree. It runs on its own; with report_back, Seshboard sends you a Session update each time its turn ends, which costs you a turn. With computer, it starts on that paired computer instead, in the same project there.',
+      'Asks the user to start a new agent session in this project for one separate task, under this session in the sidebar. The user allows or denies it on a card, and the call waits for that answer. In a git repository the session works in its own worktree. It runs on its own. Seshboard sends you a Session update each time its turn ends, which costs you a turn: set report_back to false to follow it yourself instead. With computer, it starts on that paired computer instead, in the same project there.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -144,7 +144,7 @@ export const SESSION_TOOL_SPECS: readonly OrchestratorToolSpec[] = [
         model: text('A model for this task. Leave out for the project’s default.'),
         workspace: { type: 'string', enum: ['worktree', 'current'], description: 'Its own worktree (the default in a git repository), or the project’s folder as it is' },
         computer: text('Another computer paired with Seshboard, by its name from list_computers. Leave out for this computer.'),
-        report_back: { type: 'boolean', description: 'Get a Session update each time its turn ends (finished, failed or waiting for the user), here or on another computer. Leave out unless you need to follow it.' },
+        report_back: { type: 'boolean', description: 'Get a Session update each time its turn ends (finished, failed or waiting for the user), here or on another computer. On by default; false leaves it to wait_for_session.' },
       },
       required: ['title', 'prompt'],
       additionalProperties: false,
@@ -321,7 +321,7 @@ export interface StartSessionArgs {
   workspace: 'worktree' | 'current' | null;
   /** Another paired computer, by name (start_session on a session's `seshboard` server); null for this one. */
   computer: string | null;
-  /** A Session update to the asking session when its turns end (`report_back`). An orchestrator's always report. */
+  /** A Session update to the asking session when its turns end (`report_back`, on unless false). An orchestrator's always report. */
   reportBack?: boolean;
 }
 export function readStartArgs(args: Record<string, unknown>): StartSessionArgs | { error: string } {
@@ -332,7 +332,7 @@ export function readStartArgs(args: Record<string, unknown>): StartSessionArgs |
   if (!prompt) return { error: 'start_session needs a prompt: everything the session needs to do the task.' };
   const workspace = str('workspace');
   if (workspace && workspace !== 'worktree' && workspace !== 'current') return { error: 'workspace is "worktree" or "current".' };
-  return { title, prompt, agent: str('agent') || null, model: str('model') || null, workspace: (workspace || null) as StartSessionArgs['workspace'], computer: str('computer') || null, reportBack: args.report_back === true };
+  return { title, prompt, agent: str('agent') || null, model: str('model') || null, workspace: (workspace || null) as StartSessionArgs['workspace'], computer: str('computer') || null, reportBack: args.report_back !== false };
 }
 
 /** The project's own instructions for its orchestrator and the sessions it starts; null when it has none. */

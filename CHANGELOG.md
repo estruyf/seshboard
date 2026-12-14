@@ -164,6 +164,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Changed
 
+- **A session another agent starts reports back by default.** When a session starts another with `start_session`, it now gets a Session update each time that session's turn ends, whichever agent runs it. Before, it had to ask for it, and a Codex session often did not.
 - **Companions start without limits.** Quiet hours, wake-ups a day and tokens a day are off for a new companion, so it never stops before you know what it uses. Watch "used today" under How it works for you, then tick a limit to set it. A companion that still had the old limits (quiet hours 20:00 to 07:00, 6 wake-ups, 200k tokens) moves to no limits. Limits you changed stay.
 - **A whole job card opens its thread.** In a companion's job tray, a click anywhere on a job's card opens its thread, and so does Enter on it; a chevron shows it. The card's own buttons, such as Allow or Commit…, still do only their own thing. The overview's job cards and the phone's tray sheet work the same way.
 - **To follow up in a companion's panel.** A job you have read that still has work pending (changes not committed or pushed, a next step, a question back) now waits under To follow up, between To review and Running, instead of staying in To review. Its card says Follow up, and its chip, the Activity card, Since you looked and your phone show it the same way. Once the work clears, or you press Done, it moves to Done today. An unread job stays in To review until you read it.

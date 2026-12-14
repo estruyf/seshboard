@@ -8,7 +8,7 @@ The same server serves Claude Code, Copilot, Codex and Antigravity: it is the or
 
 | Tool | Card | What it does | Built on |
 |---|---|---|---|
-| `start_session` | Yes | A new session for a separate task, here or on another paired computer (`computer`). With `report_back`, a Session update each time its turn ends | `createSession`, `computers.call` → `session.create` |
+| `start_session` | Yes | A new session for a separate task, here or on another paired computer (`computer`). A Session update each time its turn ends, unless `report_back` is false | `createSession`, `computers.call` → `session.create` |
 | `list_computers` | No | The paired computers, whether each is connected and has this project, and what agents here may do there (what both computers allow, #419) | `computers.status`, `projects.list` and `agents.policy` there |
 | `usage` | No | What is left of the plan's limits for the session's profile, and whether a limit stops sessions now | `usage.get`, `limits.state` |
 | `start_later` | Yes | A start after the usage limit resets (the queue, by itself) or at a time (a one-time schedule) | `later.add` (`queueHeld`), `schedules.save` |
