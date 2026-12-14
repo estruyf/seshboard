@@ -16,6 +16,21 @@ const tempDir = () => {
   return dir;
 };
 
+/**
+ * A cache file at schema `version`, built by running the first `version` migrations in one
+ * transaction without syncing to disk. One sync per statement took a Windows runner over 30s
+ * for a hundred migrations, and only the upgrade that follows is under test.
+ */
+const cacheAt = (path: string, version: number): DatabaseSync => {
+  const old = new DatabaseSync(path);
+  old.exec('PRAGMA synchronous = OFF');
+  old.exec('BEGIN');
+  for (const migration of migrations.slice(0, version)) old.exec(migration);
+  old.exec(`PRAGMA user_version = ${version}`);
+  old.exec('COMMIT');
+  return old;
+};
+
 describe('cache database', () => {
   it('creates the full schema and records its version', () => {
     const cache = openCacheDatabase(join(tempDir(), 'cache.sqlite'));
@@ -93,9 +108,7 @@ describe('cache database', () => {
   it('keeps the file when a migration fails, instead of treating it as corrupt', () => {
     const dir = tempDir();
     const path = join(dir, 'cache.sqlite');
-    const old = new DatabaseSync(path);
-    for (const migration of migrations.slice(0, 2)) old.exec(migration);
-    old.exec('PRAGMA user_version = 2');
+    const old = cacheAt(path, 2);
     // v3 creates owned_sessions; a table already in the way makes that migration fail.
     old.exec('CREATE TABLE owned_sessions (id TEXT)');
     old.close();
@@ -118,9 +131,7 @@ describe('cache database', () => {
 
   it('folds settled and archived sessions into one archived moment, the later of the two', () => {
     const path = join(tempDir(), 'cache.sqlite');
-    const old = new DatabaseSync(path);
-    for (const migration of migrations.slice(0, 12)) old.exec(migration);
-    old.exec('PRAGMA user_version = 12');
+    const old = cacheAt(path, 12);
     old.exec("INSERT INTO session_flags (id, pinned, settled_at, archived_at) VALUES ('a', 1, NULL, NULL), ('b', 0, 42, NULL), ('c', 0, NULL, 7), ('d', 0, 3, 9)");
     old.close();
     const cache = openCacheDatabase(path);
@@ -135,9 +146,7 @@ describe('cache database', () => {
 
   it('upgrades a cache at v97 with session folders, keeping what companions stored', () => {
     const path = join(tempDir(), 'cache.sqlite');
-    const old = new DatabaseSync(path);
-    for (const migration of migrations.slice(0, 97)) old.exec(migration);
-    old.exec('PRAGMA user_version = 97');
+    const old = cacheAt(path, 97);
     old.exec("INSERT INTO companion_seen (companion_id, job_id, seen_at) VALUES ('c1', 'j1', 42)");
     old.close();
     const cache = openCacheDatabase(path);
@@ -151,9 +160,7 @@ describe('cache database', () => {
 
   it('upgrades a cache at v98 with the jobs companions started read, so they don’t all come back to review', () => {
     const path = join(tempDir(), 'cache.sqlite');
-    const old = new DatabaseSync(path);
-    for (const migration of migrations.slice(0, 98)) old.exec(migration);
-    old.exec('PRAGMA user_version = 98');
+    const old = cacheAt(path, 98);
     old.exec("INSERT INTO companion_sessions (companion_id, session_id, project_root, title, kind, started_at) VALUES ('c1', 'job', '/repo', 'Job', 'worker', 1), ('c1', 'chat', '/c1', 'Nova', 'own', 1), ('c1', 'seen', '/repo', 'Seen', 'worker', 1)");
     old.exec("INSERT INTO session_flags (id, pinned, viewed_at) VALUES ('seen', 1, 99999999999999), ('other', 0, 5)");
     old.close();
@@ -170,9 +177,7 @@ describe('cache database', () => {
 
   it('upgrades a cache at v99 so sessions in Done from a merge keep "Merged #…" and the handled marker', () => {
     const path = join(tempDir(), 'cache.sqlite');
-    const old = new DatabaseSync(path);
-    for (const migration of migrations.slice(0, 99)) old.exec(migration);
-    old.exec('PRAGMA user_version = 99');
+    const old = cacheAt(path, 99);
     old.exec("INSERT INTO session_flags (id, archived_at, done_pr) VALUES ('done', 7, 12), ('reopened', NULL, 13), ('plain', 8, NULL)");
     old.close();
     const cache = openCacheDatabase(path);
@@ -186,9 +191,7 @@ describe('cache database', () => {
 
   it('upgrades a cache at v101 with failed_at on trigger events, empty for the events from before', () => {
     const path = join(tempDir(), 'cache.sqlite');
-    const old = new DatabaseSync(path);
-    for (const migration of migrations.slice(0, 101)) old.exec(migration);
-    old.exec('PRAGMA user_version = 101');
+    const old = cacheAt(path, 101);
     old.exec("INSERT INTO trigger_events (id, trigger_id, key, kind, title, url, fields_json, status, created_at) VALUES ('e', 't', 'k', 'issue', 'One', '', '{}', 'failed', 5)");
     old.close();
     const cache = openCacheDatabase(path);
@@ -198,9 +201,7 @@ describe('cache database', () => {
 
   it('upgrades a cache at v102 with Watch only off for the triggers from before', () => {
     const path = join(tempDir(), 'cache.sqlite');
-    const old = new DatabaseSync(path);
-    for (const migration of migrations.slice(0, 102)) old.exec(migration);
-    old.exec('PRAGMA user_version = 102');
+    const old = cacheAt(path, 102);
     const columns = (old.prepare('PRAGMA table_info(triggers)').all() as Array<{ name: string }>).map((c) => c.name);
     old.close();
     expect(columns).not.toContain('watch_only');
@@ -212,9 +213,7 @@ describe('cache database', () => {
 
   it('upgrades a cache at v106 (1.6.0-beta.35) with companions, keeping them and reading how they work from their looks', () => {
     const path = join(tempDir(), 'cache.sqlite');
-    const old = new DatabaseSync(path);
-    for (const migration of migrations.slice(0, 106)) old.exec(migration);
-    old.exec('PRAGMA user_version = 106');
+    const old = cacheAt(path, 106);
     old.exec(`INSERT INTO companions (id, name, instructions, session_id, look_json, look_since, last_look_at, created_at, look_skip_at, look_skip_reason) VALUES
       ('every', 'Nova', 'Be brief', 's1', '{"kind":"every","hours":4}', 1, 2, 10, 3, 'usage'),
       ('daily', 'Ada', '', 's2', '{"kind":"at","rule":{"kind":"weekly","days":[1,2,3,4,5],"time":"09:00"}}', 1, NULL, 20, NULL, NULL),
@@ -245,9 +244,7 @@ describe('cache database', () => {
 
   it('moves companions whose limits are all still the old defaults to no limits, and keeps limits you changed (v112)', () => {
     const path = join(tempDir(), 'cache.sqlite');
-    const old = new DatabaseSync(path);
-    for (const migration of migrations.slice(0, 111)) old.exec(migration);
-    old.exec('PRAGMA user_version = 111');
+    const old = cacheAt(path, 111);
     const work = (limits: unknown) => JSON.stringify({ mode: 'check-in', brief: { kind: 'weekdays', time: '08:30' }, events: {}, limits });
     const oldDefaults = { quiet: { from: '20:00', to: '07:00', weekends: false }, wakes: 6, tokens: 200_000 };
     const insert = old.prepare('INSERT INTO companions (id, name, instructions, work_json, created_at) VALUES (?, ?, ?, ?, ?)');
