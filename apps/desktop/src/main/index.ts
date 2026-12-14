@@ -6399,7 +6399,8 @@ async function runConnectedDevicesStep(win: BrowserWindow): Promise<string> {
   await click('[data-settings-section="remote"]');
   await waitInPage(win, "document.querySelector('[data-remote-enabled]')", 3_000);
   await click('[data-remote-enabled]');
-  const off = await waitInPage(win, "document.querySelector('[data-remote-off-card]') && !document.querySelector('[data-connected-devices]') && !document.querySelector('[data-nav-rail] [data-nav-remote-on]')", 5_000);
+  // Off with no paired device left (the test phone is revoked, and with --only no earlier step paired one) shows the setup steps, not the off card.
+  const off = await waitInPage(win, "document.querySelector('[data-remote-off-card], [data-remote-setup]') && !document.querySelector('[data-connected-devices]') && !document.querySelector('[data-nav-rail] [data-nav-remote-on]')", 5_000);
   pressKey(win, 'Escape');
   if (!off) return 'turned off, the nav rail still shows Remote';
   return 'ok: test phone connected, row and toast shown, details opened and closed, Revoke asked, cancelled, then disconnected it; idle line, then nothing once off';
