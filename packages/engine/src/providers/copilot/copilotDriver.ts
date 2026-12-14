@@ -7,7 +7,7 @@ import type { Effort, ImageAttachment, ModelOption, PermissionDecision, Permissi
 import type { DriverEvents, DriverSession, DriverSessionConfig, DriverStatus, ProviderDriver } from '../provider.ts';
 import { backgroundTasks, cannotRewind, effortsOf, rewindOutcome, rewindPreview, rewindProblem, type CopilotTask } from './copilotActions.ts';
 import { mentionAttachments, type CopilotFileAttachment } from './copilotAttachments.ts';
-import { ASK_TIMEOUT_MS, isReadOnlyTool, NO_TOOLS_REASON, READ_ONLY_REASON, sumByModel, type AskText, type AskUsage } from '../../host/sideQuestions.ts';
+import { ASK_TIMEOUT_MS, isReadOnlyTool, NO_TOOLS_REASON, READ_ONLY_REASON, refusalFor, sumByModel, type AskText, type AskUsage } from '../../host/sideQuestions.ts';
 import type { ElicitationReply } from '../../host/elicitation.ts';
 import type { CopilotEvent } from './copilotEvents.ts';
 import { CopilotLive } from './copilotLive.ts';
@@ -378,7 +378,7 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
         onPermissionRequest: async (request) => {
           const asked = toPermissionRequest('fork', request);
           const input = asked.input && typeof asked.input === 'object' && !Array.isArray(asked.input) ? (asked.input as Record<string, unknown>) : {};
-          return params.allows(request, { name: asked.toolName, input }) ? { kind: 'approve-once' } : toCopilotDecision({ behavior: 'deny', message: params.reason });
+          return params.allows(request, { name: asked.toolName, input }) ? { kind: 'approve-once' } : toCopilotDecision({ behavior: 'deny', message: refusalFor(asked.toolName, input, params.reason) });
         },
       });
       try {

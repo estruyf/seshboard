@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, readdirSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { ASK_THREADS_KEPT, threadTitle, type AskEvent, type AskItem, type AskThread, type AskThreadList, type LogLevel, type TokenCounts } from '@seshboard/protocol';
 
@@ -51,6 +51,17 @@ export function isReadGit(command: string): boolean {
   return words !== null && !words.some((word) => word === '--output' || word.startsWith('--output='));
 }
 
+/** What a gate says when it refuses a git read for the repository's own config, or for a folder that isn't one (`refusalFor`). */
+export const GIT_CONFIG_REASON = 'Git commands are off here: this repository’s own git config (or a hook) makes git status, diff, log and show run a program, or the folder is not a git repository. Read the files instead.';
+
+/**
+ * The message for a tool call a read-only gate refused: `reason`, or `GIT_CONFIG_REASON` for a git read, which the gate
+ * only refuses for the folder's repository.
+ */
+export function refusalFor(name: string, input: Record<string, unknown>, reason: string): string {
+  return name === 'Bash' && typeof input.command === 'string' && isReadGit(input.command) ? GIT_CONFIG_REASON : reason;
+}
+
 /**
  * Keys that make status, diff, log or show run a program: a diff tool or textconv, a filter (status and diff run its
  * clean), a pager, a signature check's program, and what a partial clone's fetch of a missing object runs. As
@@ -63,11 +74,14 @@ const GIT_BOOL = /^(?:true|false|yes|no|on|off|1|0|)$/i;
 const configChecks = new Map<string, { at: number; risky: boolean }>();
 // shortcut: a change to the config shows up only after this, upgrade to watching the config files if a gate needs it at once.
 const CONFIG_CHECK_MS = 2000;
+// shortcut: the check runs git synchronously in the engine's process (Copilot's, Vibe's and Antigravity's guards and
+// agy's unasked guard can't await), so each git call may block it this long; make the gates async to lift it.
+const GIT_TIMEOUT_MS = 1000;
 
 /**
  * Whether the repository at `cwd` makes a git read run a program, through its own config (`.git/config`, a worktree's
  * `config.worktree` and the files they include) or a post-index-change hook, which git status runs when it refreshes
- * the index. Someone else, or an agent's earlier write, can put these there. The user's own global and system config
+ * the index. Its submodules' own configs and hooks count too: git status goes into each one checked out. Someone else, or an agent's earlier write, can put these there. The user's own global and system config
  * are their choices (git-lfs's filter, a global difftastic) and don't count. Reading the config runs nothing. A folder
  * that can't be read, or isn't in a repository, counts as one that does.
  */
@@ -84,24 +98,58 @@ export function repoConfigRunsPrograms(cwd: string): boolean {
   return risky;
 }
 
-function readRepoConfigRuns(cwd: string): boolean {
-  const git = (args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 3000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
-  // `-z`: each entry is its scope, then the key and value split by a newline.
-  const fields = git(['config', '--list', '--show-scope', '--includes', '-z']).split('\0');
-  let hooksScope: string | null = null;
-  for (let i = 0; i + 1 < fields.length; i += 2) {
-    const scope = fields[i]!;
-    const entry = fields[i + 1]!;
+/** A config file's entries as `git config --list -z` gives them, with each one's scope (null with `--file`). */
+type ConfigEntry = { scope: string | null; key: string; value: string };
+
+function configEntries(output: string, scoped: boolean): ConfigEntry[] {
+  // `-z`: each entry is its key and value split by a newline, after its scope with `--show-scope`.
+  const fields = output.split('\0');
+  const entries: ConfigEntry[] = [];
+  const step = scoped ? 2 : 1;
+  for (let i = 0; i + step - 1 < fields.length; i += step) {
+    const entry = fields[i + step - 1]!;
+    if (!entry) continue;
     const newline = entry.indexOf('\n');
-    const key = newline < 0 ? entry : entry.slice(0, newline);
-    const value = newline < 0 ? '' : entry.slice(newline + 1);
-    if (key === 'core.hookspath') hooksScope = scope;
-    if (scope !== 'local' && scope !== 'worktree') continue;
-    if (RISKY_KEY.test(key) || (key === 'core.fsmonitor' && !GIT_BOOL.test(value))) return true;
+    entries.push({ scope: scoped ? fields[i]! : null, key: newline < 0 ? entry : entry.slice(0, newline), value: newline < 0 ? '' : entry.slice(newline + 1) });
   }
-  // A hooks folder the user's own config names is theirs; the repository's own (or one its config names) is not.
-  if (hooksScope === 'global' || hooksScope === 'system' || hooksScope === 'command') return false;
-  return existsSync(resolve(cwd, git(['rev-parse', '--git-path', 'hooks/post-index-change']).trim()));
+  return entries;
+}
+
+const isRisky = ({ key, value }: ConfigEntry) => RISKY_KEY.test(key) || (key === 'core.fsmonitor' && !GIT_BOOL.test(value));
+
+function readRepoConfigRuns(cwd: string): boolean {
+  const git = (args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', timeout: GIT_TIMEOUT_MS, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  let hooksScope: string | null = null;
+  for (const entry of configEntries(git(['config', '--list', '--show-scope', '--includes', '-z']), true)) {
+    if (entry.key === 'core.hookspath') hooksScope = entry.scope;
+    if ((entry.scope === 'local' || entry.scope === 'worktree') && isRisky(entry)) return true;
+  }
+  // A hooks folder the user's own config names is theirs (submodules use it too); the repository's own, or one its config names, is not.
+  const ownHooks = hooksScope !== 'global' && hooksScope !== 'system' && hooksScope !== 'command';
+  const [commonDir = '', hook = ''] = git(['rev-parse', '--git-common-dir', '--git-path', 'hooks/post-index-change']).split('\n');
+  if (ownHooks && existsSync(resolve(cwd, hook))) return true;
+  // Submodules keep their git folders under `modules/`, by name (which may hold slashes), with their own `modules/` inside.
+  const submodule = (gitDir: string): boolean => {
+    const entries = configEntries(git(['config', '--file', join(gitDir, 'config'), '--includes', '--list', '-z']), false);
+    // A hooks folder a submodule's own config names is not looked into: counted as one that runs a program.
+    if (entries.some((entry) => isRisky(entry) || entry.key === 'core.hookspath')) return true;
+    return (ownHooks && existsSync(join(gitDir, 'hooks', 'post-index-change'))) || walk(join(gitDir, 'modules'));
+  };
+  const walk = (dir: string): boolean => {
+    let children;
+    try {
+      children = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return false;
+    }
+    for (const child of children) {
+      if (!child.isDirectory()) continue;
+      const path = join(dir, child.name);
+      if (existsSync(join(path, 'HEAD')) && existsSync(join(path, 'config')) ? submodule(path) : walk(path)) return true;
+    }
+    return false;
+  };
+  return walk(join(resolve(cwd, commonDir.trim()), 'modules'));
 }
 
 /**

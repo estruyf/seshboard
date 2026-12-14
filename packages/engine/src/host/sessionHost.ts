@@ -23,7 +23,7 @@ import { apiRetryOf, refusalOf, supersededBy } from './apiRetry.ts';
 import { systemNoticeOf } from './systemNotice.ts';
 import { commandEcho } from './commandEcho.ts';
 import { FAST_CREDITS_NOTIFICATION, FAST_CREDITS_OUT, fastModeReport } from './fastMode.ts';
-import { isReadOnlyTool, READ_ONLY_STEP_REASON } from './sideQuestions.ts';
+import { isReadOnlyTool, READ_ONLY_STEP_REASON, refusalFor } from './sideQuestions.ts';
 import { InputQueue } from './inputQueue.ts';
 import { sessionFolder } from './sessionFolder.ts';
 import { modsBridge } from './modsBridge.ts';
@@ -270,7 +270,7 @@ export function buildOptions(config: HostConfig, log: HostEvents['log']): Option
     const guard: HookCallback = async (hook) => {
       const tool = hook as { tool_name?: string; tool_input?: unknown };
       const allowed = isReadOnlyTool(tool.tool_name ?? '', (tool.tool_input ?? {}) as Record<string, unknown>, config.cwd);
-      return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: allowed ? 'allow' : 'deny', ...(allowed ? {} : { permissionDecisionReason: READ_ONLY_STEP_REASON }) } };
+      return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: allowed ? 'allow' : 'deny', ...(allowed ? {} : { permissionDecisionReason: refusalFor(tool.tool_name ?? '', (tool.tool_input ?? {}) as Record<string, unknown>, READ_ONLY_STEP_REASON) }) } };
     };
     options.hooks = { PreToolUse: [{ hooks: [guard] }] };
   } else if (config.scopeGuard) {

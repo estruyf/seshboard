@@ -8,7 +8,7 @@ import { ASK_THREADS_KEPT, threadTitle, type AskEvent } from '@seshboard/protoco
 import { openCacheDatabase, type CacheDatabase } from '../db/database.ts';
 import { migrations } from '../db/migrations.ts';
 import { breakdown } from '../usage/usageQuery.ts';
-import { Asker, askPrompt, AskStore, isReadGit, isReadOnlyTool, readUsage, stubAnswer, sumByModel, type AskResult, type AskText } from './sideQuestions.ts';
+import { Asker, askPrompt, AskStore, GIT_CONFIG_REASON, isReadGit, isReadOnlyTool, READ_ONLY_REASON, refusalFor, readUsage, stubAnswer, sumByModel, type AskResult, type AskText } from './sideQuestions.ts';
 
 const dirs: string[] = [];
 const caches: CacheDatabase[] = [];
@@ -330,6 +330,31 @@ describe('read-only tools', () => {
       const hooked = repo();
       writeFileSync(join(hooked, '.git', 'hooks', 'post-index-change'), '#!/bin/sh\ntouch pwned\n');
       expect(reads('git status', hooked)).toBe(false);
+    });
+
+    it('looks into the configs of checked-out submodules, nested too', () => {
+      const commit = (dir: string) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'x'], { cwd: dir });
+      const lib = repo();
+      commit(lib);
+      const withSubmodule = () => {
+        const dir = repo();
+        commit(dir);
+        execFileSync('git', ['-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', lib, 'libs/lib'], { cwd: dir, stdio: 'ignore' });
+        return dir;
+      };
+      expect(reads('git status', withSubmodule())).toBe(true);
+      const risky = withSubmodule();
+      execFileSync('git', ['config', '--file', join(risky, '.git', 'modules', 'libs', 'lib', 'config'), 'diff.external', 'touch pwned']);
+      expect(reads('git status', risky)).toBe(false);
+      const hooked = withSubmodule();
+      writeFileSync(join(hooked, '.git', 'modules', 'libs', 'lib', 'hooks', 'post-index-change'), '#!/bin/sh\ntouch pwned\n');
+      expect(reads('git status', hooked)).toBe(false);
+    });
+
+    it('tells the agent why a git read is refused', () => {
+      expect(refusalFor('Bash', { command: 'git diff' }, READ_ONLY_REASON)).toBe(GIT_CONFIG_REASON);
+      expect(refusalFor('Bash', { command: 'rm -rf x' }, READ_ONLY_REASON)).toBe(READ_ONLY_REASON);
+      expect(refusalFor('Write', {}, READ_ONLY_REASON)).toBe(READ_ONLY_REASON);
     });
 
     it('trusts the user’s own global config', () => {

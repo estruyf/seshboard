@@ -48,7 +48,7 @@ import { readCapabilities } from './capabilities.ts';
 import { declineElicitation, elicitationCard, elicitationReply, elicitationText, type ElicitationReply } from './elicitation.ts';
 import type { ModsEvents, ModsSurface } from './modsSurface.ts';
 import { buildOptions, claudeEffort, SessionHost, systemPromptFor, toModelOption, usableFallback, type HostConfig, type StartQuery, type TurnOutcome } from './sessionHost.ts';
-import { ASK_MAX_TURNS, ASK_TIMEOUT_MS, isReadOnlyTool, NO_TOOLS_REASON, readUsage, READ_ONLY_REASON, sumByModel, type AskResult, type AskText, type AskUsage, type WorkToolCall } from './sideQuestions.ts';
+import { ASK_MAX_TURNS, ASK_TIMEOUT_MS, isReadOnlyTool, NO_TOOLS_REASON, readUsage, READ_ONLY_REASON, refusalFor, sumByModel, type AskResult, type AskText, type AskUsage, type WorkToolCall } from './sideQuestions.ts';
 import { createMemorySessionSettings, type SessionSettingsStore } from './sessionSettings.ts';
 import { summarise, type StoredUpNext } from './upNextStore.ts';
 import { limitPrefixes, type LimitStop } from '../usageLimit/usageLimit.ts';
@@ -1022,7 +1022,7 @@ export class HostManager {
     const guard: HookCallback = async (hook) => {
       const tool = hook as { tool_name?: string; tool_input?: unknown };
       const allowed = isReadOnlyTool(tool.tool_name ?? '', (tool.tool_input ?? {}) as Record<string, unknown>, cwd);
-      return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: allowed ? 'allow' : 'deny', ...(allowed ? {} : { permissionDecisionReason: READ_ONLY_REASON }) } };
+      return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: allowed ? 'allow' : 'deny', ...(allowed ? {} : { permissionDecisionReason: refusalFor(tool.tool_name ?? '', (tool.tool_input ?? {}) as Record<string, unknown>, READ_ONLY_REASON) }) } };
     };
     const query = sdk.query({
       prompt: input,
@@ -1045,7 +1045,7 @@ export class HostManager {
         permissionMode: 'default',
         hooks: { PreToolUse: [{ hooks: [guard] }] },
         // The hook already allowed or denied; this only answers what it let through that would otherwise prompt.
-        canUseTool: async (name, toolInput) => (isReadOnlyTool(name, toolInput, cwd) ? { behavior: 'allow', updatedInput: toolInput } : { behavior: 'deny', message: READ_ONLY_REASON }),
+        canUseTool: async (name, toolInput) => (isReadOnlyTool(name, toolInput, cwd) ? { behavior: 'allow', updatedInput: toolInput } : { behavior: 'deny', message: refusalFor(name, toolInput, READ_ONLY_REASON) }),
         ...(model ? { model } : {}),
         ...(effort ? { effort: claudeEffort(effort) } : {}),
         // So the question is answered while the main model is overloaded.
@@ -1119,7 +1119,7 @@ export class HostManager {
       const toolInput = (tool.tool_input ?? {}) as Record<string, unknown>;
       const ok = allows(name, toolInput, cwd);
       if (!ok) refused.push({ name, input: toolInput });
-      return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: ok ? 'allow' : 'deny', ...(ok ? {} : { permissionDecisionReason: reason }) } };
+      return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: ok ? 'allow' : 'deny', ...(ok ? {} : { permissionDecisionReason: refusalFor(name, toolInput, reason) }) } };
     };
     const query = sdk.query({
       prompt: input,
@@ -1141,7 +1141,7 @@ export class HostManager {
         maxTurns: LOOK_MAX_TURNS,
         permissionMode: 'default',
         hooks: { PreToolUse: [{ hooks: [guard] }] },
-        canUseTool: async (name, toolInput) => (allows(name, toolInput, cwd) ? { behavior: 'allow', updatedInput: toolInput } : { behavior: 'deny', message: reason }),
+        canUseTool: async (name, toolInput) => (allows(name, toolInput, cwd) ? { behavior: 'allow', updatedInput: toolInput } : { behavior: 'deny', message: refusalFor(name, toolInput, reason) }),
         ...(model ? { model } : {}),
         stderr: (data) => this.deps.log('debug', `[claude look] ${data.trimEnd()}`),
       },
