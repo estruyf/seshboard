@@ -82,7 +82,7 @@ describe('groupActivity', () => {
     const grouped = groupActivity([
       text('t1', 'Let me look.'),
       tool('a', 'Read', { file_path: '/r/a.ts' }),
-      { kind: 'thinking', key: 'th', at: null, text: 'hmm' },
+      { kind: 'thinking', key: 'th', at: null, text: 'hmm', subagent: false },
       tool('b', 'Bash', { command: 'ls' }),
       text('t2', 'Found it.'),
       tool('c', 'ExitPlanMode', { plan: 'Do it' }),

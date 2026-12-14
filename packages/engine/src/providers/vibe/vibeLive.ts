@@ -11,7 +11,13 @@ const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFi
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 
 /** What one running session's notifications report (`DriverEvents` without the cards, which the driver asks for). */
-export type VibeLiveEvents = Pick<DriverEvents, 'stream' | 'messages' | 'state' | 'usage' | 'model'>;
+export type VibeLiveEvents = Pick<DriverEvents, 'stream' | 'messages' | 'state' | 'usage' | 'model' | 'limit'> & {
+  /** An entry as it stands after it was added or patched: a read-only session's guard reads how its tools were approved. */
+  entry?: (entry: Loose) => void;
+};
+
+/** The `error.code`s of a turn Vibe stopped because the account is out of allowance (`TurnErrorCode.USAGE_LIMIT`, and the harness's own payment refusal). */
+export const USAGE_LIMIT_CODES: readonly string[] = ['usage_limit', 'model_billing_denied'];
 
 /**
  * What a session has cost in dollars, from its `session/statsUpdated` totals as Vibe's own `session_cost` counts it:
@@ -162,6 +168,7 @@ export class VibeLive {
         if (!id) return;
         this.entries.set(id, entry);
         this.changed(id);
+        this.events.entry?.(entry);
         return;
       }
       case 'history/entryUpdated': {
@@ -170,6 +177,7 @@ export class VibeLive {
         const entry = applyPatch(this.entries.get(id) ?? { id }, params.patch);
         this.entries.set(id, entry);
         this.changed(id);
+        this.events.entry?.(entry);
         return;
       }
       case 'turn/started':
@@ -184,8 +192,12 @@ export class VibeLive {
           const messages = [...this.entries.values()].filter((entry) => str(entry.turnId) === turnId).flatMap((entry) => vibeMessages([entry as unknown as HistoryItem], this.model, this.context));
           this.emit(messages);
         }
-        if (turn.status === 'failed') this.events.state('error', str(obj(turn.error).message) ?? 'Vibe stopped with an error');
-        else this.events.state('idle');
+        if (turn.status === 'failed') {
+          const message = str(obj(turn.error).message) ?? 'Vibe stopped with an error';
+          // Out of allowance (a monthly budget: nothing resumes by itself): said first, so the profile is at the limit by the time the turn reports its failure.
+          if (USAGE_LIMIT_CODES.includes(str(obj(turn.error).code) ?? '')) this.events.limit?.({ kind: null, resetsAt: null, message, resumes: false });
+          this.events.state('error', message);
+        } else this.events.state('idle');
         return;
       }
       case 'session/statsUpdated': {

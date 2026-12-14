@@ -24,6 +24,8 @@ export interface LimitStop {
   kind: string | null;
   resetsAt: number | null;
   message: string | null;
+  /** False: it never resumes a session by itself (Copilot's monthly quota); see `UsageLimitHit.resumes`. */
+  resumes?: boolean;
 }
 
 /**
@@ -92,5 +94,5 @@ export function remoteLimit(state: LimitsState, sessionId: string, profileId: st
   const gaveUp = state.gaveUp.includes(sessionId);
   // An armed or given-up session was stopped by it too, even after its resume took it off the list.
   const stopped = limit.sessionIds.includes(sessionId) || resume !== null || gaveUp;
-  return { stopped, kind: limit.kind, resetsAt: limit.resetsAt, resumeAt: resume?.at ?? null, gaveUp };
+  return { stopped, kind: limit.kind, resetsAt: limit.resetsAt, resumeAt: resume?.at ?? null, gaveUp, ...(limit.resumes === false ? { resumes: false } : {}) };
 }

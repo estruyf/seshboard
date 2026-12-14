@@ -39,6 +39,7 @@ function recorder() {
     model: (model) => void log.push(`model ${model}`),
     mode: (mode) => void log.push(`mode ${mode}`),
     tasks: (tasks) => void log.push(`tasks ${tasks.map((t) => `${t.taskId}:${t.description}`).join(',')}`),
+    limit: (stop) => void log.push(`limit ${stop.kind} ${stop.resetsAt}`),
   };
   return { events, log, permissions };
 }
@@ -63,10 +64,11 @@ function setup(extra: { turnStart?: (params: Record<string, unknown>) => unknown
   const status: DriverStatus = { binary: '/fake/codex', version: '0.167.0', signedIn: true, account: 'me@example.com', login: 'me@example.com', problem: null };
   const logged: string[] = [];
   const lives: string[] = [];
+  const liveEvents: DriverEvents[] = [];
   const driver = codexDriver({
     server,
     status: async () => status,
-    live: (threadId) => (lives.push(threadId), {
+    live: (threadId, events) => (lives.push(threadId), liveEvents.push(events), {
       handle: (n) => {
         if (n.method === 'boom') throw new Error('converter failed');
         handled.push({ method: `${threadId} ${n.method}`, params: n.params });
@@ -81,8 +83,40 @@ function setup(extra: { turnStart?: (params: Record<string, unknown>) => unknown
     ...extra.options,
   });
   const turnStarts = () => server.calls.filter((c) => c.method === 'turn/start').map((c) => c.params as Record<string, unknown>);
-  return { server, driver, handled, answers, logged, turnStarts, lives };
+  return { server, driver, handled, answers, logged, turnStarts, lives, liveEvents };
 }
+
+describe('codexDriver usage limits', () => {
+  it("gives a usage limit that stopped a turn the reset of the window Codex last reported full, kept up to date from the session's start", async () => {
+    const { server, driver, liveEvents } = setup();
+    const rec = recorder();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, rec.events);
+    // Codex's rolling update: the 5-hour window is full.
+    // (A reset still ahead: one that is past is an old reading.)
+    const reset = Math.floor(Date.now() / 1000) + 3600;
+    server.notify('account/rateLimits/updated', { rateLimits: { limitId: 'codex', primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: reset }, secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: reset + 86_400 } } });
+    liveEvents[0]!.limit!({ kind: null, resetsAt: null, message: 'You hit your usage limit' });
+    expect(rec.log.at(-1)).toBe(`limit five_hour ${reset * 1000}`);
+    await session.close();
+  });
+
+  it('leaves a spend limit as it is: money has no window to reset', async () => {
+    const { server, driver, liveEvents } = setup();
+    const rec = recorder();
+    await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, rec.events);
+    server.notify('account/rateLimits/updated', { rateLimits: { limitId: 'codex', primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: 1793990000 } } });
+    liveEvents[0]!.limit!({ kind: 'spend_limit', resetsAt: null, message: 'Over budget', resumes: false });
+    expect(rec.log.at(-1)).toBe('limit spend_limit null');
+  });
+
+  it('says the limit has no known reset before Codex reported anything', async () => {
+    const { driver, liveEvents } = setup();
+    const rec = recorder();
+    await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, rec.events);
+    liveEvents[0]!.limit!({ kind: null, resetsAt: null, message: null });
+    expect(rec.log.at(-1)).toBe('limit null null');
+  });
+});
 
 describe('codexDriver', () => {
   it('gives a thread the personal memory: in its developer instructions, and its folder as a writable root of the sandbox', async () => {

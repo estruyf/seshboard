@@ -417,6 +417,10 @@ function sendEngineSettings(prefs: Preferences): void {
   engine?.sendStanding({ type: 'chrome', enabled: prefs.chrome });
   // Settings › Conversation › Let the agent mark its key sentences: sessions started or resumed from now on.
   engine?.sendStanding({ type: 'skimMarks', enabled: prefs.skimMarks });
+  // Settings › Conversation › Show thinking: Claude Code sessions started or resumed from now on send their thinking as text.
+  engine?.sendStanding({ type: 'showThinking', enabled: prefs.showThinking });
+  // Settings › Conversation › Helper model: the provider model the helpers ask in place of Haiku (null: Haiku).
+  engine?.sendStanding({ type: 'helperModel', choice: prefs.helperModel });
   // Settings › General › Visuals in replies: sessions started or resumed from now on get the visualize server.
   engine?.sendStanding({ type: 'visuals', server: prefs.agentVisuals ? visualizeServer() : null });
   // Settings › Browser › Allow Seshboard to control the browser: sessions started or resumed from now on get
@@ -2592,6 +2596,36 @@ async function runAutoModelStep(win: BrowserWindow): Promise<string> {
   }
 }
 
+/** Settings › Conversation › Helper model: the setting shows, and its list starts with Claude Haiku, then the models of a profile that can answer one question. */
+async function runHelperModelStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const was = preferences.get().helperModel;
+  try {
+    await js("document.querySelector('[data-open-settings]').click()");
+    await waitInPage(win, "document.querySelector('[data-settings]')", 3_000);
+    await js("document.querySelector('[data-settings-section=\"conversation\"]').click()");
+    if (!(await waitInPage(win, "document.querySelector('[data-helper-model-setting] [data-helper-model]')", 3_000))) return 'Settings › Conversation has no Helper model setting';
+    if ((await js("document.querySelector('[data-helper-model]').dataset.value")) !== '') return 'Helper model does not start on Claude Haiku';
+    await js("document.querySelector('[data-helper-model]').click()");
+    if (!(await waitInPage(win, "document.querySelectorAll('[data-select-list] [role=option]').length >= 1", 3_000))) return 'the Helper model list did not open';
+    const labels = (await js("[...document.querySelectorAll('[data-select-list] [role=option]')].map((o) => o.dataset.optionLabel)")) as string[];
+    if (labels[0] !== 'Claude Haiku (default)') return `the list starts with ${JSON.stringify(labels[0])}`;
+    pressKey(win, 'Escape');
+    // Picking a model saves it; the engine takes it from the preference, and Haiku stays what a blank choice means.
+    if (labels.length > 1) {
+      await js("document.querySelector('[data-helper-model]').click()");
+      await waitInPage(win, "document.querySelectorAll('[data-select-list] [role=option]').length > 1", 3_000);
+      await js("document.querySelectorAll('[data-select-list] [role=option]')[1].click()");
+      if (!(await until(() => preferences.get().helperModel !== null))) return 'picking a model did not save';
+    }
+    await shot(win, 'helper-model-settings.png');
+    return `ok: Helper model starts on Claude Haiku, ${labels.length - 1} provider model${labels.length === 2 ? '' : 's'} listed`;
+  } finally {
+    updatePreferences({ helperModel: was });
+    await js("document.querySelector('[data-close-settings]')?.click()");
+  }
+}
+
 /** Picks `value` from a composer chip's menu (`ChoiceMenu`): the chip `[data-<name>-select]` inside `scope`, its menu `[data-menu=<name>]`. */
 async function chooseChoice(win: BrowserWindow, name: string, value: string, scope = 'body'): Promise<boolean> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
@@ -4101,6 +4135,21 @@ async function runSettingsSearchStep(win: BrowserWindow): Promise<string> {
  * demo-user, with one session in `~/.copilot`. Elsewhere, without Copilot CLI or its login, the step is skipped. The
  * profile is removed again, which puts the project back on the default profile.
  */
+/**
+ * Puts a session at a usage limit through the demo's limit file (the engine's `demoLimit`, watched every 200 ms), or
+ * takes it off again with null. Nothing is sent to a provider. False when this run has no demo file (a real home).
+ */
+function setDemoLimit(wanted: { sessionId: string; kind: string; resetsAt: number | null; resumes?: boolean } | null): boolean {
+  try {
+    const file = (JSON.parse(readFileSync(process.env.SESHBOARD_DEMO_USAGE ?? '', 'utf8')) as { limitFile?: string }).limitFile;
+    if (!file) return false;
+    writeFileSync(file, JSON.stringify(wanted));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function runProvidersStep(win: BrowserWindow): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const demo = !!process.env.SESHBOARD_SMOKE_DEMO;
@@ -4287,12 +4336,24 @@ async function runProvidersStep(win: BrowserWindow): Promise<string> {
     await js(`${view}.querySelector('[data-more-menu]').click()`);
     const menuOk = await waitInPage(
       win,
-      "!!document.querySelector('[role=\"menu\"] [data-open-in]') && !!document.querySelector('[data-open-provider-cli=\"copilot\"]') && !!document.querySelector('[data-archive-session]') && !!document.querySelector('[role=\"menu\"] [data-rename-session]') && !!document.querySelector('[role=\"menu\"] [data-agents-button]') && !document.querySelector('[data-menu-note]')",
+      "!!document.querySelector('[role=\"menu\"] [data-open-in]') && !!document.querySelector('[data-open-provider-cli=\"copilot\"]') && !!document.querySelector('[data-archive-session]') && !!document.querySelector('[role=\"menu\"] [data-rename-session]') && !!document.querySelector('[role=\"menu\"] [data-agents-button]') && ['data-session-note', 'data-start-after', 'data-link-session', 'data-keep-awake-session'].every((hook) => !!document.querySelector('[role=\"menu\"] [' + hook + ']')) && !document.querySelector('[data-menu-note]')",
       3_000,
     );
     await shot(win, 'copilot-session-menu.png');
     pressKey(win, 'Escape');
-    if (!menuOk) return "the Copilot session's ⋯ menu isn't Copilot's (Open in with Copilot CLI, Rename, Agents and Done, with no Claude Code only line)";
+    if (!menuOk) return "the Copilot session's ⋯ menu isn't Copilot's (Open in with Copilot CLI, Rename, Note, Agents, Start after, Link, Keep awake and Done, with no Claude Code only line)";
+    // Copilot's premium requests used up: the session says so and offers Resume now, with nothing to resume by itself.
+    if (!setDemoLimit({ sessionId: id, kind: 'premium_requests', resetsAt: null, resumes: false })) return 'the demo has no limit file to put the Copilot session at its quota';
+    {
+      const notice = `${view}.querySelector('[data-limit-notice="stopped"]')`;
+      if (!(await waitInPage(win, `!!${notice} && ${notice}.textContent.includes('Premium requests quota reached') && ${notice}.textContent.includes('won’t resume by itself') && !!${notice}.querySelector('[data-limit-notice-resume]') && !${notice}.querySelector('[data-limit-notice-arm]')`, 5_000))) {
+        const text = String(await js(`${notice}?.textContent ?? 'no notice'`));
+        setDemoLimit(null);
+        return `the Copilot session at its quota shows no notice with Resume now alone (${text})`;
+      }
+      setDemoLimit(null);
+      if (!(await waitInPage(win, `!${notice}`, 5_000))) return "the Copilot session's quota notice stayed after the limit was cleared";
+    }
     // Copilot's own fork and rewind on its messages (in its words), and Rename… and Delete… in its row's menu. Nothing is
     // picked: the demo's Copilot can't run them.
     const toolbar = (await js(
@@ -4509,6 +4570,29 @@ async function runCodexStep(win: BrowserWindow): Promise<string> {
       5_000,
     );
     if (!forkAsk) return 'the Codex session has no Fork on its replies, or no Ask';
+
+    // Start after this one… on the Codex session opens New session on the Codex profile, not the default one.
+    await js(`${view}.querySelector('[data-more-menu]').click()`);
+    if (!(await waitInPage(win, "!!document.querySelector('[role=menu] [data-start-after]')", 3_000))) return "the Codex session's ⋯ menu has no Start after this one…";
+    await js("document.querySelector('[role=menu] [data-start-after]').click()");
+    if (!(await waitInPage(win, `document.querySelector('[data-new-session-view] [data-profile-select]')?.dataset.value === ${JSON.stringify(profileId)}`, 5_000))) return "Start after this one… on a Codex session did not open New session on the Codex profile";
+    await js(`document.querySelector('[data-session-id="${id}"]')?.click()`);
+    if (!(await waitInPage(win, `!!${view}?.querySelector('[data-composer]')`, 10_000))) return 'the Codex session did not come back after Start after this one…';
+    // A usage limit of Codex's, with the reset it gave: the session offers Resume now and Resume when it resets, which arms it.
+    if (!setDemoLimit({ sessionId: id, kind: 'five_hour', resetsAt: Date.now() + 3_600_000 })) return 'the demo has no limit file to put the Codex session at its limit';
+    {
+      const notice = `${view}.querySelector('[data-limit-notice="stopped"]')`;
+      if (!(await waitInPage(win, `!!${notice} && ${notice}.textContent.includes('5-hour limit reached') && !!${notice}.querySelector('[data-limit-notice-resume]') && !!${notice}.querySelector('[data-limit-notice-arm]')`, 5_000))) {
+        const text = String(await js(`${notice}?.textContent ?? 'no notice'`));
+        setDemoLimit(null);
+        return `the Codex session at its limit shows no notice with Resume now and Resume when it resets (${text})`;
+      }
+      await js(`${notice}.querySelector('[data-limit-notice-arm]').click()`);
+      const armed = await waitInPage(win, `!!${notice}.querySelector('[data-limit-notice-resumes]') && ${notice}.textContent.includes('Resumes at')`, 5_000);
+      setDemoLimit(null);
+      if (!armed) return "Resume when it resets did not arm the Codex session";
+      if (!(await waitInPage(win, `!${notice}`, 5_000))) return "the Codex session's limit notice stayed after the limit was cleared";
+    }
 
     // 4b. Its other session draws the CI server's MCP App in the conversation (#289).
     const appProblem = await checkCodexMcpApp(win);
@@ -10167,6 +10251,43 @@ async function runSkimMarksStep(win: BrowserWindow): Promise<string> {
   }
 }
 
+/**
+ * Show thinking: the demo's checkout session has a thought. Off it is folded in the activity line (no block in the
+ * conversation); On it is a block of its own, open and outside the fold. Read-only: the switch goes back as it was.
+ */
+async function runShowThinkingStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const view = '[data-current-session]';
+  const open = (id: string) => js(`document.querySelector('[data-session-id="${id}"]')?.click()`);
+  const back = (await js(`document.querySelector('${view}')?.dataset.currentSession ?? null`)) as string | null;
+  const id = (await js(`[...document.querySelectorAll('[data-session-id]')].find((row) => row.textContent.includes('Speed up the checkout page'))?.dataset.sessionId ?? null`)) as string | null;
+  if (!id) return 'ok: not the demo home, so no session with a thought';
+  const was = preferences.get().showThinking;
+  const wasView = preferences.get().conversationView;
+  const block = `document.querySelector('${view} [data-thinking-block]')`;
+  try {
+    updatePreferences({ showThinking: false, conversationView: 'full' });
+    await open(id);
+    if (!(await waitInPage(win, `document.querySelector('${view}')?.dataset.currentSession === ${JSON.stringify(id)} && !!document.querySelector('${view} [data-transcript]')`, 5_000))) return 'failed: the checkout session did not open';
+    if (await js(`!!${block}`)) return 'failed: thinking is a block with Show thinking off';
+    updatePreferences({ showThinking: true });
+    if (!(await waitInPage(win, `!!${block}`, 5_000))) return 'failed: Show thinking on shows no thinking block';
+    const text = (await js(`${block}.innerText`)) as string;
+    if (!text.includes('Let me count the requests')) return `failed: the block reads ${JSON.stringify(text)}`;
+    if (!(await js(`getComputedStyle(${block}.firstElementChild).fontStyle === 'italic'`))) return 'failed: the thinking is not italic';
+    if (await js(`!!${block}.closest('[data-step]')`)) return 'failed: the thinking block is inside the activity line';
+    // Skim keeps a finished turn's thinking folded in the line.
+    updatePreferences({ conversationView: 'skim' });
+    if (!(await waitInPage(win, `!${block}`, 5_000))) return 'failed: Skim shows thinking open in a finished turn';
+    updatePreferences({ showThinking: false, conversationView: 'full' });
+    if (!(await waitInPage(win, `!${block}`, 5_000))) return 'failed: thinking stays a block after Show thinking goes off';
+    return 'ok: folded with Show thinking off or in a finished Skim turn, an open italic block outside the activity line with it on in Full';
+  } finally {
+    updatePreferences({ showThinking: was, conversationView: wasView });
+    if (back && back !== id) await open(back);
+  }
+}
+
 async function runMarkdownRepliesStep(win: BrowserWindow): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const view = '[data-current-session]';
@@ -12846,6 +12967,8 @@ async function runSeshboardToolsStep(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, `!!document.querySelector('[data-session-list] [data-session-id="${standIn}"]')`, 5_000))) return 'the stand-in session did not show';
     await js(`document.querySelector('[data-session-list] [data-session-id="${standIn}"]').click()`);
     if (!(await waitInPage(win, `!!document.querySelector('[data-current-session="${standIn}"]')`, 5_000))) return 'the stand-in session did not open';
+    // A Copilot profile for run_pipeline's card to offer, added now so it is there long before that card (removed at the end).
+    engine.send({ type: 'smokeProviderProfile', on: true, provider: 'copilot', dir: join(folder, '.copilot-smoke') });
     engine.send({ type: 'smokeSessionTool', sessionId: standIn, tool: 'save_pipeline', args: { pipeline } });
     if (!(await waitInPage(win, `!!${card('pipeline')}`, 8_000))) return 'save_pipeline raised no approval card';
     const look = (await js(`(() => { const c = ${card('pipeline')}; return { lines: c.querySelector('[data-approval-lines]')?.innerText ?? '', prompts: c.querySelectorAll('[data-approval-block]').length, autoPush: c.querySelector('[data-approval-option="autoPush"]')?.getAttribute('aria-checked'), editor: !!c.querySelector('[data-approval-editor]') }; })()`)) as { lines: string; prompts: number; autoPush: string | null; editor: boolean };
@@ -12873,6 +12996,26 @@ async function runSeshboardToolsStep(win: BrowserWindow): Promise<string> {
     const edited = answers().filter((a) => a.tool === 'save_pipeline')[1]!.result.text;
     if (!edited.includes('saved it as "Smoke: edited first"')) return `save_pipeline after the editor said: ${edited}`;
     if (!(await waitInPage(win, `!${dialog} && !${card('pipeline')}`, 3_000))) return 'the editor or its card stayed after Save';
+    // run_pipeline: the card says which tool the steps run with, set to Claude Code, and lets you pick a provider's
+    // profile before Run (every provider that runs pipelines with a profile here is listed). Denied: nothing starts.
+    engine.send({ type: 'smokeSessionTool', sessionId: standIn, tool: 'run_pipeline', args: { pipeline: id, task: 'Smoke: nothing starts' } });
+    if (!(await waitInPage(win, `!!${card('run')}`, 8_000))) return 'run_pipeline raised no approval card';
+    const picker = `${card('run')}.querySelector('[data-approval-choice-select="runOn"]')`;
+    if (!(await waitInPage(win, `!!${picker}`, 3_000))) return 'the run card had no Steps run with picker';
+    if ((await js(`${picker}.dataset.value`)) !== 'claude') return `the picker started on ${String(await js(`${picker}.dataset.value`))}, not Claude Code`;
+    await js(`${picker}.click()`);
+    const toolOptions = "[...document.querySelectorAll('[role=listbox] [role=option]')]";
+    if (!(await waitInPage(win, `${toolOptions}.length > 1`, 3_000))) return 'the picker listed only Claude Code, with provider profiles here';
+    const toolNames = (await js(`${toolOptions}.map((o) => o.innerText.trim()).join(' | ')`)) as string;
+    if (!toolNames.startsWith('Claude Code')) return `the picker listed ${toolNames}`;
+    await js(`${toolOptions}.find((o) => !o.innerText.startsWith('Claude Code')).click()`);
+    if (!(await waitInPage(win, `${picker}.dataset.value !== 'claude'`, 3_000))) return 'picking a provider did not change the picker';
+    await js(`${card('run')}.scrollIntoView({ block: 'center' })`);
+    await shot(win, 'seshboard-tools-run-card.png');
+    await js(`${card('run')}.querySelector('[data-permission-deny]').click()`);
+    if (!(await until(() => answers().some((a) => a.tool === 'run_pipeline'), 8_000))) return 'run_pipeline did not answer after Deny';
+    if (!answers().find((a) => a.tool === 'run_pipeline')!.result.text.includes('did not run the pipeline')) return `run_pipeline after Deny said: ${answers().find((a) => a.tool === 'run_pipeline')!.result.text}`;
+    if (!(await waitInPage(win, `!${card('run')}`, 3_000))) return 'the run card stayed after Deny';
     // Deny keeps it: the delete card goes, and the agent hears no.
     engine.send({ type: 'smokeSessionTool', sessionId: standIn, tool: 'delete', args: { kind: 'pipeline', id } });
     if (!(await waitInPage(win, `!!${card('delete')}`, 8_000))) return 'delete raised no approval card';
@@ -12881,8 +13024,9 @@ async function runSeshboardToolsStep(win: BrowserWindow): Promise<string> {
     const denied = answers().find((a) => a.tool === 'delete')!.result.text;
     if (!denied.includes('did not delete it')) return `delete after Deny said: ${denied}`;
     if (!(await waitInPage(win, `!${card('delete')}`, 3_000))) return 'the delete card stayed after Deny';
-    return 'ok: save_pipeline showed its steps, three prompts and Open the pull request without me unticked, and Save saved it; Open in editor saved one from the editor; delete asked too, and Deny kept it';
+    return `ok: save_pipeline showed its steps, three prompts and Open the pull request without me unticked, and Save saved it; Open in editor saved one from the editor; run_pipeline's card offered Steps run with (${toolNames}), starting on Claude Code, and Deny started nothing; delete asked too, and Deny kept it`;
   } finally {
+    engine.send({ type: 'smokeProviderProfile', on: false, provider: 'copilot', dir: join(folder, '.copilot-smoke') });
     host('closed');
     await js(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
     await waitInPage(win, `document.querySelector('[data-current-session="${smokeSessionId}"]')`, 5_000);
@@ -19991,6 +20135,8 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('under each reply: the turn line on hover with the actions, its tokens, Nothing hides it', () => runTurnMetaStep(win), { timeoutMs: 60_000 });
   await step('conversation view: Skim folds, shows the stats and fades by the keep line, Show all text, find, reading mode, Full from the palette, Skim from Settings', () => runConversationViewStep(win), { timeoutMs: 60_000 });
   await step('skim marks: a reply\'s keep line fades the rest and never shows', () => runSkimMarksStep(win));
+  await step('show thinking: folded by default, an open italic block outside the activity line when on (Full), folded in a Skim turn', () => runShowThinkingStep(win));
+  await step("helper model: the setting starts on Claude Haiku and lists a provider profile's models", () => runHelperModelStep(win));
   await step('markdown in replies: a quote, a break in a table cell, an alert and a task list', () => runMarkdownRepliesStep(win), { timeoutMs: 60_000 });
   await step('reading mode: Read, outline, Esc and back land on the reply', () => runReadModeStep(win), { timeoutMs: 60_000 });
   await step('answered question: the question and your answer stay in the conversation', () => runAnsweredQuestionStep(win));

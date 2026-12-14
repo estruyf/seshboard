@@ -105,6 +105,14 @@ export interface DriverEvents {
   messages(messages: RawSessionMessage[], options?: { keep?: boolean }): void;
   /** The turn started, ended, or failed (with the provider's message). */
   state(state: 'running' | 'idle' | 'error', error?: string): void;
+  /**
+   * The turn about to fail was stopped by a usage limit of the account (Codex's, Vibe's allowance, Copilot's premium
+   * requests): said just before `state('error')`, so the profile is at the limit, its queues wait, and the session
+   * offers to resume. `resetsAt` (ms) when the provider says when it resets; `resumes: false` when nothing should
+   * resume by itself (a monthly allowance, a spend limit). Said again after the error for the same failure (a reset
+   * that was read late), it merges into the limit.
+   */
+  limit?(stop: { kind: string | null; resetsAt: number | null; message: string | null; resumes?: boolean }): void;
   /** The provider asks before a tool runs; `respond` on the session answers it. */
   permission(request: Omit<PermissionRequest, 'sessionId'>): void;
   /** A request was answered or dropped (the turn was stopped). */
@@ -266,6 +274,8 @@ export interface ProviderDriver {
    * none. Only a provider that can turn every tool off has it; Fit with AI is unavailable on the others.
    */
   answerOnce?(params: { model: string | null; system: string; prompt: string; timeoutMs: number; onStart(sessionId: string): void }): Promise<{ answer: string | null; error?: string; usage: AskUsage[] | null }>;
+  /** The cheapest model the account has (for a small helper question such as a catch-up summary), null when it can't tell: then `answerOnce` takes the default. */
+  cheapModel?(): Promise<string | null>;
   /**
    * MCP Apps (pages an MCP server draws for its tool calls), when the provider shows them (Codex's, Copilot's). A page can be read
    * for any of its sessions; a tool call needs the session running here.

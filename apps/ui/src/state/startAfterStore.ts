@@ -5,11 +5,14 @@ import { useSessions } from './sessionsStore.ts';
 
 /**
  * Start after this one… (a session's menus and the palette): New session opens on the session's project, with Wait
- * for set to that session and Start by itself on. Add to queue queues it; nothing starts from here.
+ * for set to that session and Start by itself on, on the session's own profile (so a Copilot session's follow-up
+ * starts in Copilot; picking another is still possible). Add to queue queues it; nothing starts from here.
  */
 export interface StartAfterRequest {
   sessionId: string;
   root: string;
+  /** The session's profile; null leaves the project's or the default. */
+  profileId: string | null;
   seq: number;
 }
 
@@ -31,10 +34,10 @@ export const useStartAfter = create<StartAfterState>()((set, get) => ({
 }));
 
 /** Opens New session to queue something that starts by itself once `session` finishes. */
-export function startAfter(session: { id: string; projectRoot: string }): void {
+export function startAfter(session: { id: string; projectRoot: string; profileId?: string | null }): void {
   const seq = useStartAfter.getState().seq + 1;
   const root = projectOf(session.projectRoot);
-  useStartAfter.setState({ seq, request: { sessionId: session.id, root, seq } });
+  useStartAfter.setState({ seq, request: { sessionId: session.id, root, profileId: session.profileId ?? null, seq } });
   useProjects.getState().startIn(root);
   useSessions.getState().openNewSession();
 }

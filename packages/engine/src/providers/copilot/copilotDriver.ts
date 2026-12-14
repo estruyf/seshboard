@@ -126,6 +126,30 @@ export interface CopilotModelInfo {
   capabilities?: { supports?: { reasoningEffort?: boolean } };
   defaultReasoningEffort?: string;
   policy?: { state?: string };
+  /** What a call costs: a premium-request `multiplier` (older runtimes) or `tokenPrices` (per million tokens). */
+  billing?: { multiplier?: number; tokenPrices?: { inputPrice?: number; outputPrice?: number } };
+}
+
+/**
+ * The cheapest model the account has, compared in one unit: the lowest input plus output token price when every
+ * candidate has prices, else the lowest premium-request multiplier (0 is free) among those that have one. Only models
+ * whose policy is enabled (or says nothing) count, and `auto`, which has no price. Of equals the first listed wins.
+ * Null when none says.
+ */
+export function cheapestModel(models: readonly CopilotModelInfo[]): string | null {
+  const candidates = models.filter((m) => m.id !== 'auto' && (m.policy?.state === undefined || m.policy.state === 'enabled'));
+  const price = (m: CopilotModelInfo): number | null => {
+    const prices = m.billing?.tokenPrices;
+    return prices && typeof prices.inputPrice === 'number' && typeof prices.outputPrice === 'number' ? prices.inputPrice + prices.outputPrice : null;
+  };
+  const multiplier = (m: CopilotModelInfo): number | null => (typeof m.billing?.multiplier === 'number' ? m.billing.multiplier : null);
+  const unit = candidates.length > 0 && candidates.every((m) => price(m) !== null) ? price : multiplier;
+  let best: { id: string; cost: number } | null = null;
+  for (const m of candidates) {
+    const cost = unit(m);
+    if (cost !== null && (!best || cost < best.cost)) best = { id: m.id, cost };
+  }
+  return best?.id ?? null;
 }
 
 /** The subset of the Copilot SDK's `CopilotClient` the driver uses (tests fake it). */
@@ -459,6 +483,12 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
         return { value: m.id, displayName: m.name, description: '', supportsEffort: m.capabilities?.supports?.reasoningEffort === true, ...(efforts ? { efforts } : {}) };
       });
       return withFusion(options, fusionModels(listed?.auto?.tiers));
+    },
+
+    async cheapModel() {
+      const sdk = await connect();
+      const listed = await sdk.rpc?.models?.list({}).catch(() => null);
+      return cheapestModel(listed?.models?.length ? listed.models : await sdk.listModels());
     },
 
     readEvents,

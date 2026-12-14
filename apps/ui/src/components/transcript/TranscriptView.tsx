@@ -131,7 +131,7 @@ import { commandForTask } from './commandRuns.ts';
 import { useCommandRuns } from './useCommandRuns.ts';
 import { backgroundSummary } from './backgroundTasks.ts';
 import { PromptExpansionContext, type PromptExpansion } from './ClampedPrompt.tsx';
-import { buildDisplayItems, groupActivity, withCompanionAsks, withTimed, type RenderItem } from './displayItems.ts';
+import { buildDisplayItems, groupActivity, isOwnThinking, withCompanionAsks, withTimed, type DisplayItem, type RenderItem } from './displayItems.ts';
 import { useCompanionAnswers } from '../../state/companionAnswersStore.ts';
 import { inlineQuestions, showsInline } from '../../state/companionQuestions.ts';
 import { useCompanionRelays, useCompanionReplies } from '../../state/companionReplyStore.ts';
@@ -165,7 +165,7 @@ import { ToolPlacePicker, ToolPlaceSwitch, useCompanionToolPlace } from '../comp
 import { useReachCanvases } from '../canvas/useReachCanvases.ts';
 import { replyImageGalleries, ReplyImagesContext } from './replyImages.ts';
 import { SkimContext, type SkimValue } from './MessageText.tsx';
-import { foldedMessages, latestTests } from './skim.ts';
+import { foldedMessages, foldedThinking, latestTests } from './skim.ts';
 import { durationWords, liveParts, tokenWords } from './turnFormat.ts';
 import { LiveTurnParts, TurnMetaContext, type LiveTurnInfo, type TurnMetaValue } from './TurnMeta.tsx';
 import { claudeMs, liveTurn, type Turn } from './turns.ts';
@@ -553,6 +553,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   /** Your earlier messages here, for ↑ in the message box. */
   const promptHistory = useMemo(() => sessionHistory(items), [items]);
   const toolActivity = usePreferences((s) => s.prefs.toolActivity);
+  const showThinking = usePreferences((s) => s.prefs.showThinking);
   // A memory Claude saved shows as its own line, also between summarised runs of tool calls.
   useMemoryFoldersSync();
   const memoryFolders = useKnownMemoryFolders();
@@ -970,6 +971,10 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const skimming = conversationView === 'skim';
   // Skim folds a finished turn's messages between tool calls; the turn Claude is on shows everything.
   const folded = useMemo(() => (skimming ? foldedMessages(items, turns, openTurn) : NO_MESSAGES), [skimming, items, turns, openTurn]);
+  // Show thinking: the agent's own thinking leaves the activity line, except in a finished Skim turn.
+  const skimmedThinking = useMemo(() => (skimming ? foldedThinking(items, turns, openTurn) : NO_MESSAGES), [skimming, items, turns, openTurn]);
+  // The thinking that shows open; Every step shows the rest folded, so Find leaves it out.
+  const opensThinking = useCallback((item: DisplayItem) => showThinking && isOwnThinking(item) && !skimmedThinking.has(item.key), [showThinking, skimmedThinking]);
   // A companion's own chat: its questions are cards in the conversation, where it asked, then one line once answered
   // (#424); the card above the message box doesn't show for them.
   const answers = useCompanionAnswers((s) => s.answers);
@@ -992,8 +997,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const companionCards = useCompanionCards(chatCompanion?.id ?? null, chatCompanion !== null);
   const cardItems = useMemo(() => companionCards.map((card) => ({ kind: 'companion-card' as const, key: `companion-card:${card.id}`, at: card.at, card })), [companionCards]);
   const allRenderItems = useMemo<RenderItem[]>(
-    () => withTimed(withCompanionAsks(toolActivity === 'summary' ? groupActivity(items, (item) => item.kind === 'tool' && memoryWriteOf(item.name, item.input, memoryFolders) !== null, folded) : items, companionAsks), [...inlineItems, ...relayItems, ...cardItems]),
-    [items, toolActivity, memoryFolders, folded, companionAsks, inlineItems, relayItems, cardItems],
+    () => withTimed(withCompanionAsks(toolActivity === 'summary' ? groupActivity(items, (item) => opensThinking(item) || (item.kind === 'tool' && memoryWriteOf(item.name, item.input, memoryFolders) !== null), folded) : items, companionAsks), [...inlineItems, ...relayItems, ...cardItems]),
+    [items, toolActivity, opensThinking, memoryFolders, folded, companionAsks, inlineItems, relayItems, cardItems],
   );
   const started = chatCompanion?.started;
   const jobs = useMemo(() => {
@@ -1636,7 +1641,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const [findFocus, setFindFocus] = useState(0);
   const [findCurrent, setFindCurrent] = useState(-1);
   const findOwner = useId();
-  const matches = useMemo(() => (findQuery === null ? [] : findMatches(renderItems, findQuery)), [findQuery, renderItems]);
+  const matches = useMemo(() => (findQuery === null ? [] : findMatches(renderItems, findQuery, opensThinking)), [findQuery, renderItems, opensThinking]);
   const needle = findQuery?.trim().toLowerCase() ?? '';
   // Scroll the current match into view on the next paint (after the row has been mounted).
   const revealCurrent = useRef(false);
@@ -1650,7 +1655,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     for (const row of root.querySelectorAll<HTMLElement>('[data-transcript-item]')) {
       const index = Number(row.dataset.index);
       const item = renderItems[index];
-      if (!item || searchableText(item) === null) continue;
+      if (!item || searchableText(item, opensThinking) === null) continue;
       // In a group, only Claude's folded messages were counted: its steps' labels aren't matches.
       const ranges = item.kind === 'activity' ? [...row.querySelectorAll('[data-folded-message]')].flatMap((message) => rangesIn(message, needle)) : rangesIn(row, needle);
       all.push(...ranges);
@@ -1705,7 +1710,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   );
   const findKey = findCurrent >= 0 ? (renderItems[matches[findCurrent]?.index ?? -1]?.key ?? null) : null;
   const latest = useMemo(() => latestTests(catchUp, items, turns.at(-1)), [catchUp, items, turns]);
-  const skim = useMemo<SkimValue | null>(() => (skimming ? { items, latest, finding: findQuery !== null } : null), [skimming, items, latest, findQuery]);
+  const skim = useMemo<SkimValue | null>(() => (skimming ? { items, latest, finding: findQuery !== null, foldedThinking: skimmedThinking } : null), [skimming, items, latest, findQuery, skimmedThinking]);
   useEffect(() => {
     if (findKey && !openPrompts.has(findKey)) setOpenPrompts((open) => new Set(open).add(findKey));
   }, [findKey]);
@@ -2750,6 +2755,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
           profileId={profileId}
           title={summary ? title : null}
           onStop={activeHost ? () => void client?.call('session.close', { sessionId }) : null}
+          readOnly={readOnly}
           provider={
             otherProvider && !readOnly
               ? {
@@ -3213,7 +3219,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                 )}
                 <SyncRestartNotice sessionId={sessionId} />
                 {profileId && !otherProvider && <SignInNotice sessionId={sessionId} profileId={profileId} busy={running || live?.status === 'running' || live?.status === 'needs-you'} />}
-                {profileId && !otherProvider && <UsageLimitNotice sessionId={sessionId} profileId={profileId} busy={running || live?.status === 'running' || live?.status === 'needs-you'} held={upNext.length} resumeAllowed={resumeAllowed} />}
+                {profileId && <UsageLimitNotice sessionId={sessionId} profileId={profileId} busy={running || live?.status === 'running' || live?.status === 'needs-you'} held={upNext.length} resumeAllowed={resumeAllowed} />}
                 {/* A queued item that starts by itself once this session finishes: next to Up next, under mods' bands. */}
                 <StartsAfterBand sessionId={sessionId} />
                 <UpNext queue={upNext} hold={upNextHold} limited={limitHeld} actions={upNextActions} />

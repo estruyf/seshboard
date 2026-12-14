@@ -33,6 +33,7 @@ import { ModsSettings } from './mods/ModsSettings.tsx';
 import { EngineDiagnostics } from './EngineDiagnostics.tsx';
 import { AutoModelSettings } from './session/AutoModelSettings.tsx';
 import { CatchUpSettings } from './catchUp/CatchUpSettings.tsx';
+import { HelperModelSettings } from './catchUp/HelperModelSettings.tsx';
 import { CloneSettings } from './clone/CloneSettings.tsx';
 import { FocusSettings } from './focus/FocusSettings.tsx';
 import { TriggersSettings } from './triggers/TriggersSettings.tsx';
@@ -360,6 +361,13 @@ function SectionPage({ section, scrollRef }: { section: SettingsSection; scrollR
               onChange={(skimMarks) => update({ skimMarks })}
             />
             <Toggle
+              label="Show thinking"
+              detail="The agent's thinking shows open in the conversation, in faint italics, instead of folded into the activity line. Skim keeps it folded once a turn has finished. For Claude Code it asks for the thinking text of sessions started or resumed from now on, but it doesn't turn thinking on: a session that doesn't think has none to show. Other agents show the thinking they send."
+              checked={prefs.showThinking}
+              attr="data-show-thinking-setting"
+              onChange={(showThinking) => update({ showThinking })}
+            />
+            <Toggle
               label="Show prompt outline"
               detail="A thin rail beside the conversation with a mark for each of your prompts. Click a mark to go back to it."
               checked={prefs.promptOutline}
@@ -456,7 +464,7 @@ function SectionPage({ section, scrollRef }: { section: SettingsSection; scrollR
             <div className="flex items-center justify-between gap-4" data-setting-row>
               <span>
                 <span className="block text-ui">Resume after a usage limit resets</span>
-                <span className="block text-meta text-muted">Ask each time offers Resume when it resets on a session a usage limit stopped. Always resumes it by itself, shortly after the limit resets.</span>
+                <span className="block text-meta text-muted">Ask each time offers Resume when it resets on a session a usage limit stopped. Always resumes it by itself, shortly after the limit resets. A monthly allowance or quota (Copilot’s premium requests, Vibe’s allowance) or a spend limit never resumes by itself.</span>
               </span>
               <SegmentedControl<ResumeAtLimit>
                 mode="radio"
@@ -474,8 +482,11 @@ function SectionPage({ section, scrollRef }: { section: SettingsSection; scrollR
           <Section title="Catch-up">
             <CatchUpSettings />
           </Section>
-          <Section title="Auto model" description="Haiku reads the first prompt of a new session and picks the model it starts on. Picked once; after that, Auto only suggests.">
+          <Section title="Auto model" description="The helper model (Claude Haiku by default) reads the first prompt of a new session and picks the model it starts on. Picked once; after that, Auto only suggests.">
             <AutoModelSettings />
+          </Section>
+          <Section title="Helper model" description="Claude Haiku writes the small helper answers by default. Pick a model from another profile to use it instead.">
+            <HelperModelSettings />
           </Section>
         </>
       );

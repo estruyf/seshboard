@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { RawSessionMessage } from '../../claude/transcript.ts';
 import type { DriverEvents } from '../provider.ts';
 import { codexContext, codexItemId, codexItemMessages, codexTurnEnd, ID_JOIN } from './codexEvents.ts';
+import { SPEND_LIMIT_INFOS, USAGE_LIMIT_INFO } from './codexUsage.ts';
 import type { ServerNotification, ThreadItem, Turn } from './protocol.ts';
 
 type Loose = Record<string, unknown>;
@@ -11,7 +12,7 @@ const obj = (v: unknown): Loose => (v && typeof v === 'object' && !Array.isArray
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
 /** What `CodexLive` reports. */
-export type CodexLiveEvents = Pick<DriverEvents, 'stream' | 'messages' | 'state' | 'usage' | 'model' | 'permissionDone'>;
+export type CodexLiveEvents = Pick<DriverEvents, 'stream' | 'messages' | 'state' | 'usage' | 'model' | 'permissionDone' | 'limit'>;
 
 export interface CodexLiveOptions {
   /** The card id of a request of Codex's, as the driver gives its cards (`codexCardId`): `String` of Codex's id when left out. */
@@ -57,6 +58,8 @@ export class CodexLive {
   private streaming = false;
   /** The last error Codex gave up on, for a turn that fails without one. */
   private lastError: string | null = null;
+  /** The `codexErrorInfo` of the last error Codex gave up on, for a turn that fails without one of its own. */
+  private lastErrorInfo: unknown = null;
 
   private readonly now: () => number;
   private readonly requestId: (codexId: string | number) => string;
@@ -98,6 +101,7 @@ export class CodexLive {
         const turn = obj(params.turn) as unknown as Turn;
         if (str(turn.id)) this.turns.set(turn.id, turn);
         this.lastError = null;
+        this.lastErrorInfo = null;
         this.events.state('running');
         break;
       }
@@ -146,7 +150,10 @@ export class CodexLive {
       case 'error': {
         // An error Codex retries isn't the turn's end; one it gives up on is, with `turn/completed` after it.
         const message = str(obj(params.error).message);
-        if (params.willRetry !== true && message) this.lastError = message;
+        if (params.willRetry !== true && message) {
+          this.lastError = message;
+          this.lastErrorInfo = obj(params.error).codexErrorInfo ?? null;
+        }
         break;
       }
       case 'warning': {
@@ -259,9 +266,16 @@ export class CodexLive {
     this.prompted.delete(turnId);
     this.sent.clear();
     this.summaries.clear();
-    if (turn.status === 'failed') this.events.state('error', str(obj(turn.error).message) ?? this.lastError ?? 'Codex stopped with an error');
-    else this.events.state('idle');
+    if (turn.status === 'failed') {
+      const message = str(obj(turn.error).message) ?? this.lastError ?? 'Codex stopped with an error';
+      // A plan's usage limit, or a spend limit (which resets nothing): said first, so the profile is at it by the time the turn reports its failure.
+      const info = obj(turn.error).codexErrorInfo ?? this.lastErrorInfo;
+      if (info === USAGE_LIMIT_INFO) this.events.limit?.({ kind: null, resetsAt: null, message });
+      else if (typeof info === 'string' && SPEND_LIMIT_INFOS.includes(info)) this.events.limit?.({ kind: 'spend_limit', resetsAt: null, message, resumes: false });
+      this.events.state('error', message);
+    } else this.events.state('idle');
     this.lastError = null;
+    this.lastErrorInfo = null;
   }
 
   /** Codex's plan steps as Claude Code's to-do list, kept by Seshboard since Codex's thread doesn't have them. */

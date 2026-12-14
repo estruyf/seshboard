@@ -36,7 +36,7 @@ export type DisplayItem =
   | { kind: 'user'; key: string; at: number | null; text: string; images: ImageRef[]; subagent: boolean; peer?: Pick<PeerMessage, 'from' | 'name' | 'relaysOthersContent'> }
   | { kind: 'command'; key: string; at: number | null; name: string; args: string }
   | { kind: 'text'; key: string; at: number | null; text: string; subagent: boolean; usage?: ReplyUsage; failed?: true; /** What the reply's keep line quoted (Skim's marks); `text` is without the line. */ marks?: string[] }
-  | { kind: 'thinking'; key: string; at: number | null; text: string; usage?: ReplyUsage }
+  | { kind: 'thinking'; key: string; at: number | null; text: string; /** A subagent's: its message carries the Agent call it belongs to. */ subagent: boolean; usage?: ReplyUsage }
   | {
       kind: 'tool';
       key: string;
@@ -188,7 +188,7 @@ export function buildDisplayItems(messages: readonly TranscriptMessage[]): Displ
           }
           break;
         case 'thinking':
-          if (block.text.trim()) items.push({ kind: 'thinking', key, at, text: block.text, ...extra });
+          if (block.text.trim()) items.push({ kind: 'thinking', key, at, text: block.text, subagent, ...extra });
           break;
         case 'tool_use':
           items.push({
@@ -276,6 +276,12 @@ const isActivity = (item: DisplayItem) =>
   item.kind === 'agent-report' ||
   (item.kind === 'tool' && item.name !== 'ExitPlanMode' && item.name !== VISUAL_TOOL && !(item.app && !item.subagent) && answeredQuestions(item) === null) ||
   ((item.kind === 'text' || item.kind === 'user') && item.subagent);
+
+/**
+ * Show thinking (Settings › Conversation): the agent's own thinking stays in the conversation, open, outside the
+ * activity line. A subagent's thinking stays a step of the line.
+ */
+export const isOwnThinking = (item: DisplayItem): boolean => item.kind === 'thinking' && !item.subagent;
 
 const NO_FOLDED: ReadonlySet<string> = new Set();
 

@@ -200,6 +200,11 @@ class FakeQuery {
   async setModel(model?: string) {
     this.model = model ?? 'default';
   }
+  /** What the host sent through setMaxThinkingTokens. */
+  thinkingCalls: Array<[number | null, string | null | undefined]> = [];
+  async setMaxThinkingTokens(tokens: number | null, display?: string | null) {
+    this.thinkingCalls.push([tokens, display]);
+  }
   /** What the host sent through applyFlagSettings. */
   flagSettings: Array<Record<string, unknown>> = [];
   async applyFlagSettings(settings: Record<string, unknown>) {
@@ -778,6 +783,30 @@ describe('HostManager', () => {
     await until(() => t.permissions.length === 2);
     t.manager.respond(t.permissions[1]!.requestId, { behavior: 'deny' });
     await expect(denied).resolves.toBe(false);
+    t.manager.closeAll();
+  });
+
+  it('takes an approval card’s defaults on a bare Allow, never the options the agent put in its arguments', async () => {
+    const t = setup();
+    const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'Say hi' });
+    await until(() => lastState(t.infos, id) === 'idle');
+    const ask = {
+      tool: 'mcp__seshboard__save_pipeline',
+      // What the agent passes to the tool: it can name a tick or a choice, but only the user's answer counts.
+      input: { pipeline: { name: 'P' }, options: { autoPush: true } },
+      title: 'wants to save a pipeline',
+      description: '',
+      card: { kind: 'pipeline' as const, allowLabel: 'Save', lines: [], blocks: [], options: [{ key: 'autoPush', label: 'Open the pull request without me', detail: null, checked: false }], editor: null, draft: null },
+    };
+    const bare = t.manager.askApproval(id, ask);
+    await until(() => t.permissions.length === 1);
+    t.manager.respond(t.permissions[0]!.requestId, { behavior: 'allow' });
+    await expect(bare).resolves.toEqual({ allowed: true, message: null, reply: { options: {} } });
+    // What the card sends back is the user's: ticks and picks count.
+    const answered = t.manager.askApproval(id, ask);
+    await until(() => t.permissions.length === 2);
+    t.manager.respond(t.permissions[1]!.requestId, { behavior: 'allow', updatedInput: { options: { autoPush: true } } });
+    await expect(answered).resolves.toEqual({ allowed: true, message: null, reply: { options: { autoPush: true } } });
     t.manager.closeAll();
   });
 
@@ -2853,6 +2882,27 @@ describe('buildOptions', () => {
   it("appends Skim's instruction to Claude Code's prompt only when it is on", () => {
     expect(buildOptions({ ...config, skimMarks: true }, () => {}).systemPrompt).toEqual({ type: 'preset', preset: 'claude_code', append: SKIM_MARKS_PROMPT });
     expect(buildOptions(config, () => {}).systemPrompt).toEqual({ type: 'preset', preset: 'claude_code' });
+  });
+
+  it("never sets `thinking` in the options for Show thinking: that would turn thinking on for a user who set it off", () => {
+    expect(buildOptions({ ...config, showThinking: true }, () => {})).not.toHaveProperty('thinking');
+    expect(buildOptions(config, () => {})).not.toHaveProperty('thinking');
+  });
+
+  it('asks Claude Code for summarised thinking after it starts, only while Show thinking is on, for a new and a resumed session', async () => {
+    const off = setup();
+    await off.manager.create({ ...base, cwd: '/work/app', prompt: 'Say hi' });
+    await until(() => off.queries.length === 1);
+    expect(off.queries[0]!.thinkingCalls).toEqual([]);
+    off.manager.closeAll();
+
+    const on = setup();
+    on.manager.setShowThinking(true);
+    await on.manager.create({ ...base, cwd: '/work/app', prompt: 'Say hi' });
+    await until(() => on.queries.length === 1 && on.queries[0]!.thinkingCalls.length > 0);
+    // null keeps the session's own thinking limit; only the display is set.
+    expect(on.queries[0]!.thinkingCalls).toEqual([[null, 'summarized']]);
+    on.manager.closeAll();
   });
 
   it("gives an orchestrator Seshboard's orchestrator server with its tools allowed, and its role after the prompt", () => {

@@ -1,4 +1,4 @@
-import type { RemotePrompt } from '@seshboard/protocol/remote-client';
+import type { PermissionDecision, RemotePrompt } from '@seshboard/protocol/remote-client';
 import { toolSummary } from './transcript.ts';
 
 /** What the computer's card says when you decline (apps/ui PermissionCard). */
@@ -44,14 +44,28 @@ export function promptSubject(prompt: Pick<RemotePrompt, 'toolName' | 'input'>):
  */
 export function promptText(prompt: Pick<RemotePrompt, 'toolName' | 'input'>): string {
   const input = (prompt.input ?? {}) as Record<string, unknown>;
-  const text = ['command', 'file_path', 'path', 'pattern', 'url', 'query', 'description', 'prompt'].map((key) => input[key]).find((value): value is string => typeof value === 'string' && value.trim() !== '');
+  const text = ['command', 'file_path', 'path', 'pattern', 'url', 'query', 'description', 'prompt', 'task'].map((key) => input[key]).find((value): value is string => typeof value === 'string' && value.trim() !== '');
   return text?.trim() ?? prompt.toolName;
 }
 
 /** Whether the one line of a home card shows all of what a tool prompt asks, so Allow can sit under it. */
-export function promptFitsLine(prompt: Pick<RemotePrompt, 'toolName' | 'input' | 'truncated'>): boolean {
+export function promptFitsLine(prompt: Pick<RemotePrompt, 'toolName' | 'input' | 'truncated' | 'choices'>): boolean {
   const text = promptText(prompt);
-  return !prompt.truncated && !text.includes('\n') && text.length <= 120;
+  // A card with a picker (the tool a pipeline's steps run with) is answered in its own panel, never with one tap on the home card.
+  return !prompt.truncated && !prompt.choices?.length && !text.includes('\n') && text.length <= 120;
+}
+
+/** What each picker on a card shows to begin with: its own value, the default the computer's card starts on. */
+export function initialPicks(choices: RemotePrompt['choices']): Record<string, string> {
+  return Object.fromEntries((choices ?? []).map((choice) => [choice.key, choice.value]));
+}
+
+/**
+ * Allow with what was picked. A card without pickers allows as before, so the computer takes its defaults; the
+ * computer checks each pick against what the card offered and refuses one it didn't.
+ */
+export function allowWithPicks(picks: Record<string, string>, choices: RemotePrompt['choices']): PermissionDecision {
+  return choices?.length ? { behavior: 'allow', updatedInput: { choices: picks } } : { behavior: 'allow' };
 }
 
 /** The first line of a question (the first of several), or the plan's first line, for the compact row. */

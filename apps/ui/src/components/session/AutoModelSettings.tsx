@@ -17,7 +17,7 @@ export function AutoModelSettings() {
     <div className="grid gap-4" data-auto-model-settings>
       <Toggle
         label="Auto model"
-        detail="Shows Auto in the model menu. Haiku reads only your prompt, never your files or memory."
+        detail="Shows Auto in the model menu. The helper model (Claude Haiku by default) reads only your prompt, never your files or memory."
         checked={prefs.enabled}
         attr="data-auto-model-enabled"
         onChange={(enabled) => update({ enabled })}

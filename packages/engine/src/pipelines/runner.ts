@@ -31,6 +31,7 @@ import {
   type StepActionResult,
 } from '@seshboard/protocol';
 import { PLAN_APPROVED_MESSAGE } from '../host/sideQuestions.ts';
+import { planAsReadOnly } from './runTarget.ts';
 import type { RunStore } from './runStore.ts';
 import type { PushOutcome } from './push.ts';
 
@@ -149,6 +150,15 @@ function askReason(step: string, toolName: string): string {
  *
  * Calls for one run are made one at a time, so a turn that ends while a step starts can't start two.
  */
+/**
+ * The profile a run keeps: its parent session's, else the one New session picked. A run put on a provider with a
+ * profile of its own (the approval card's pick) keeps that one, since the parent's is another tool's.
+ */
+export function runProfile(parentProfileId: string | null | undefined, pickedProfileId: string | null | undefined, provider: OptionalProvider | null | undefined): string | null {
+  if (provider && pickedProfileId) return pickedProfileId;
+  return parentProfileId ?? pickedProfileId ?? null;
+}
+
 export class PipelineRunner {
   /** How each session's last turn ended, for a step whose session id comes back after its turn did. */
   /** Sessions whose plan was approved by hand, until their turn ends (or the step is left): see `planApproved`. */
@@ -266,7 +276,7 @@ export class PipelineRunner {
     const title = input.trigger?.title || parent?.title || linkLabel(task ?? pipeline.name);
     const from = parent?.cwd ?? projectRoot;
     const cwd = await this.deps.workspace({ from, projectRoot, parentSessionId: parent?.id ?? null, name: title });
-    const run = this.deps.runs.create({ pipeline, parentSessionId: parent?.id ?? null, task, title, projectRoot, cwd, profileId: parent?.profileId ?? input.profileId ?? null, attachments: input.attachments, context: input.trigger?.context ?? null, unattended: !!input.trigger?.unattended });
+    const run = this.deps.runs.create({ pipeline, parentSessionId: parent?.id ?? null, task, title, projectRoot, cwd, profileId: runProfile(parent?.profileId, input.profileId, input.provider), attachments: input.attachments, context: input.trigger?.context ?? null, unattended: !!input.trigger?.unattended });
     this.deps.log('info', `Pipelines: started “${pipeline.name}” for “${title}” in ${cwd}`);
     await this.serial(run.id, () => this.apply(run.id, enterStep(pipeline.steps, 0, pipeline.autoPush)));
     return this.state(run.id)!;
@@ -443,7 +453,7 @@ export class PipelineRunner {
     const row = this.deps.runs.stepOf(sessionId);
     if (!row) return false;
     const step = this.deps.runs.get(row.runId)?.pipeline.steps[row.index];
-    return step?.kind === 'claude' && step.readOnly;
+    return step?.kind === 'claude' && (step.readOnly || planAsReadOnly(step));
   }
 
   /** The run started from a session (the newest one), for the parent's view and its brief. */
@@ -499,7 +509,14 @@ export class PipelineRunner {
     // A turn you took in the step after its verdict (asking what it needs) has no verdict of its own: the last one stands.
     const before = verdictStep && turn.outcome === 'clean' ? (this.deps.runs.steps(run.id).find((s) => s.index === run.step && s.round === run.round)?.verdict ?? null) : null;
     const verdict = read ?? before;
-    const next = nextStep({ ...run, autoPush: run.pipeline.autoPush }, steps, { outcome: turn.outcome, waitsForYou: waitsForYou(turn.catchUp), verdict });
+    // No plan card on this provider: the step's last reply is its plan, as an approved plan is for Claude Code.
+    const planned = !!step && planAsReadOnly(step) && turn.outcome === 'clean' && run.sentBackTo === null;
+    const plan = planned ? ((await this.deps.lastReply(sessionId).catch(() => null))?.slice(0, 20_000) ?? null) : null;
+    const going = nextStep({ ...run, autoPush: run.pipeline.autoPush }, steps, { outcome: turn.outcome, waitsForYou: waitsForYou(turn.catchUp), verdict });
+    // A plan with no card to approve is reviewed here: the run waits for Continue, as it waits on a Claude Code plan card, unless the step approves it or nobody is there.
+    // Decided from the step, not from whether its text could be read: a reader that fails must not let the next step write unreviewed.
+    const review = planned && step?.kind === 'claude' && !step.approvePlan && !run.unattended && going.kind !== 'stop';
+    const next: NextStep = review ? { kind: 'stop', reason: `${step!.name} waits for you to review the plan.` } : going;
     if (run.sentBackTo !== null) {
       // The step the changes went to: its row stays as it is, only its reason says how the round went.
       const row = this.deps.runs.latest(run.id, run.sentBackTo);
@@ -510,6 +527,7 @@ export class PipelineRunner {
         status: stopped ? (turn.outcome === 'error' ? 'failed' : turn.outcome === 'stopped' ? 'stopped' : 'waiting') : 'done',
         outcome: turn.outcome,
         ...(verdictStep ? { verdict } : {}),
+        ...(plan ? { plan } : {}),
         ...(stopped ? { reason: next.reason } : {}),
         endedAt: this.now(),
       });
@@ -655,7 +673,7 @@ export class PipelineRunner {
         steps: sessions,
         actions,
       });
-      const settings: StepSettings = { model: step.model, effort: step.effort, permissionMode: step.permissionMode ?? 'default', readOnly: step.readOnly, ...(step.provider ? { provider: step.provider } : {}) };
+      const settings: StepSettings = { model: step.model, effort: step.effort, permissionMode: step.permissionMode ?? 'default', readOnly: step.readOnly || planAsReadOnly(step), ...(step.provider ? { provider: step.provider } : {}) };
       // A triggered run's event text goes to the first step that starts a session; later steps fork it or link it.
       const context = Object.keys(sessions).length === 0 ? this.deps.runs.context(run.id) : null;
       const prompt = context ? `${filled.text}\n\n${context}` : filled.text;

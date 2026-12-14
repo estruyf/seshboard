@@ -1,12 +1,13 @@
 import { CompanionQuestionView } from '../companions/CompanionQuestionCard.tsx';
 import { Bot, ChevronRight, ClipboardList, Info, MessagesSquare } from 'lucide-react';
 import { useThemes } from '../../state/themeStore.ts';
+import { usePreferences } from '../../state/preferencesStore.ts';
 import { languageFromPath } from '../../lib/highlight.ts';
 import type { HookableComponent } from '@seshboard/protocol/client';
 import { useMods } from '../../state/modsStore.ts';
 import { ModReplaced, useExpectedHooked } from '../mods/ModReplaced.tsx';
 import { replaceableOf } from '../mods/modReplace.ts';
-import { memo, useId, useMemo, useState, type ReactNode } from 'react';
+import { memo, useContext, useId, useMemo, useState, type ReactNode } from 'react';
 import { isAbsolutePath, parseAgentMessage, parseSessionUpdate, peerName, VISUAL_TOOL } from '@seshboard/protocol/client';
 import { promptParts } from './promptParts.ts';
 import { SessionUpdateNote } from '../orchestrator/OrchestratorOverview.tsx';
@@ -26,10 +27,10 @@ import { ActivityGroupView } from './ActivityGroup.tsx';
 import { AnsweredQuestions } from './AnsweredQuestions.tsx';
 import { answeredQuestions } from './questionAnswers.ts';
 import { ClampedPrompt } from './ClampedPrompt.tsx';
-import type { DisplayItem, RenderItem } from './displayItems.ts';
+import { isOwnThinking, type DisplayItem, type RenderItem } from './displayItems.ts';
 import { Markdown } from './Markdown.tsx';
 import { MessageToolbar, messageUuid } from './messageActions.tsx';
-import { MessageText, Speaker } from './MessageText.tsx';
+import { MessageText, SkimContext, Speaker } from './MessageText.tsx';
 import { sentLine } from './turnFormat.ts';
 import type { LiveTurnInfo } from './TurnMeta.tsx';
 import { useRemote } from '../../state/remoteStore.ts';
@@ -41,7 +42,7 @@ import { VisualBlock } from './VisualBlock.tsx';
 import { McpAppBlock } from './McpAppBlock.tsx';
 import { visualOf } from './visuals.ts';
 import { parseTodos, TodoList } from './TodoList.tsx';
-import { editHunks, thinkingHeading, toolSummary } from './toolSummary.ts';
+import { editHunks, thinkingHeading, thinkingShown, toolSummary } from './toolSummary.ts';
 import { memoryWriteOf } from './memoryWrites.ts';
 import { SavedMemoryLine } from '../memory/SavedMemoryLine.tsx';
 import { useKnownMemoryFolders } from '../memory/useMemoryFolders.ts';
@@ -231,7 +232,26 @@ function TodoRow({ item, className }: { item: ToolItem; className: string }) {
   );
 }
 
-function Thinking({ text }: { text: string }) {
+/** Thinking lines shown before Show more, when Show thinking has it open. */
+const THINKING_LINES = 8;
+
+/** The thinking as it is: folded behind its heading, or (Show thinking) open as a faint italic block of its own. */
+function Thinking({ item }: { item: Extract<DisplayItem, { kind: 'thinking' }> }) {
+  const skim = useContext(SkimContext);
+  const shown = usePreferences((s) => s.prefs.showThinking) && isOwnThinking(item) && !skim?.foldedThinking.has(item.key);
+  if (shown) {
+    return (
+      <div data-thinking-block>
+        <ClampedPrompt itemKey={item.key} lines={THINKING_LINES} className="text-ui whitespace-pre-wrap text-faint italic select-text [overflow-wrap:anywhere]">
+          {thinkingShown(item.text)}
+        </ClampedPrompt>
+      </div>
+    );
+  }
+  return <FoldedThinking text={item.text} />;
+}
+
+function FoldedThinking({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
   const thoughtsId = useId();
   // A thought with a heading of its own (Copilot's) shows it in place of the bare word.
@@ -427,7 +447,7 @@ function BuiltInItem({
     case 'text':
       return <MessageText item={item} className={indent} />;
     case 'thinking':
-      return <Thinking text={item.text} />;
+      return <Thinking item={item} />;
     case 'tool':
       if (item.name === 'TodoWrite') return <TodoRow item={item} className={indent} />;
       if (item.name === 'ExitPlanMode') return <PlanCard item={item} />;

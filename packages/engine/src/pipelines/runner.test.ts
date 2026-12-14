@@ -252,6 +252,52 @@ describe('PipelineRunner', () => {
     expect(bare.last()).toMatchObject({ settings: { provider: 'copilot', model: null, effort: null } });
   });
 
+  it("runs a plan step read-only on a provider with no plan card, and keeps its last reply as the plan", async () => {
+    const [plan, execute] = builtInPipelines()[0]!.steps;
+    const run = async (provider: 'vibe' | 'codex') => {
+      const steps = [{ ...plan!, provider }, { ...execute!, provider, start: 'fresh' as const }];
+      const w = world({ pipelines: [{ ...builtInPipelines()[0]!, id: 'mixed', name: 'Mixed', builtIn: false, steps }] });
+      const started = await w.runner.start({ pipelineId: 'mixed', task: 'Add dark mode', projectRoot: ROOT, provider });
+      return { w, started, first: w.last() };
+    };
+    const vibe = await run('vibe');
+    expect(vibe.first).toMatchObject({ settings: { provider: 'vibe', readOnly: true } });
+    expect(vibe.w.runner.isReadOnly(vibe.first.id)).toBe(true);
+    await vibe.w.end(vibe.first.id, 'clean', '1. Add the toggle\n2. Save it');
+    // There is no card to approve it, so the run waits for you to review the plan, and Continue starts Execute.
+    expect(vibe.w.state(vibe.started.run.id)).toMatchObject({ run: { status: 'waiting', waitingFor: 'you', reason: 'Plan waits for you to review the plan.' } });
+    expect(vibe.w.state(vibe.started.run.id).steps.find((s) => s.step === 'Plan')).toMatchObject({ status: 'waiting', plan: '1. Add the toggle\n2. Save it' });
+    expect(vibe.w.started).toHaveLength(1);
+    await vibe.w.runner.continue(vibe.started.run.id);
+    expect(vibe.w.started).toHaveLength(2);
+    expect(vibe.w.runner.isReadOnly(vibe.w.last().id)).toBe(false);
+    // A plan whose text could not be read still waits for you: Execute must not write unreviewed.
+    const unread = await run('vibe');
+    await unread.w.end(unread.first.id, 'clean');
+    expect(unread.w.state(unread.started.run.id)).toMatchObject({ run: { status: 'waiting', waitingFor: 'you', reason: 'Plan waits for you to review the plan.' } });
+    expect(unread.w.started).toHaveLength(1);
+    // A step that approves its plan, and a run without you, go straight on.
+    for (const [name, change] of [['approvePlan', { approvePlan: true }], ['unattended', {}]] as const) {
+      const steps = [{ ...plan!, provider: 'vibe' as const, ...change }, { ...execute!, provider: 'vibe' as const, start: 'fresh' as const }];
+      const w = world({ pipelines: [{ ...builtInPipelines()[0]!, id: 'mixed', name: 'Mixed', builtIn: false, steps }] });
+      await w.runner.start({ pipelineId: 'mixed', task: 'Add dark mode', projectRoot: ROOT, provider: 'vibe', ...(name === 'unattended' ? { trigger: { title: 'T', context: null, unattended: true } } : {}) });
+      await w.end(w.last().id, 'clean', 'A plan');
+      expect(w.started, name).toHaveLength(2);
+    }
+    // Codex raises a plan card of its own: its plan step stays a plan step.
+    const codex = await run('codex');
+    expect(codex.first).toMatchObject({ settings: { provider: 'codex', permissionMode: 'plan', readOnly: false } });
+    expect(codex.w.runner.isReadOnly(codex.first.id)).toBe(false);
+  });
+
+  it("keeps the profile a run was put on under a session of another tool, else the session's", async () => {
+    const w = world();
+    const { run } = await w.runner.start({ pipelineId: planExecute, parentSessionId: 'parent', profileId: 'cop2', provider: 'copilot' });
+    expect(run.profileId).toBe('cop2');
+    const plain = await world().runner.start({ pipelineId: planExecute, parentSessionId: 'parent', profileId: 'cop2' });
+    expect(plain.run.profileId).not.toBe('cop2');
+  });
+
   it('links @parent and @<step> as sessions, with the labels in the text', async () => {
     const w = world({ actions: [{ name: 'Test', exitCode: 0, tail: '214 passed', ms: 10 }, { name: 'Lint', exitCode: 1, tail: '2 problems', ms: 10 }] });
     const { run } = await w.runner.start({ pipelineId: executeValidate, parentSessionId: 'parent' });

@@ -72,7 +72,7 @@ describe('your prompt card', () => {
 
 describe('answerQuotes', () => {
   it('gives the companion’s first text after your reply a quote of it', () => {
-    const items = [reply('r1'), { kind: 'thinking', key: 't1', at: null, text: 'hm' } as DisplayItem, text('a1:0', 'Yes.'), text('a2:0', 'More.'), user('p1', 'Thanks'), text('a3:0')];
+    const items = [reply('r1'), { kind: 'thinking', key: 't1', at: null, text: 'hm', subagent: false } as DisplayItem, text('a1:0', 'Yes.'), text('a2:0', 'More.'), user('p1', 'Thanks'), text('a3:0')];
     const quotes = answerQuotes(items);
     expect([...quotes.keys()]).toEqual(['a1:0']);
     expect(quotes.get('a1:0')?.replyKey).toBe('r1');

@@ -111,3 +111,21 @@ export function estimatePhrase(ratio: number): string {
 
 /** The display name of a tier ("Sonnet"). */
 export const tierLabel = (tier: AutoTier) => tier[0]!.toUpperCase() + tier.slice(1);
+
+/**
+ * Settings › Conversation › Helper model: the model of another agent's profile that writes the small helper answers
+ * (catch-up summaries and "why", commit messages, the day in short, Auto's pick) in place of Claude Haiku. Null is Haiku.
+ */
+export interface HelperModel {
+  /** The provider profile (`ProviderProfile.id`). */
+  profileId: string;
+  /** The model id on that profile. */
+  model: string;
+}
+
+/** A valid choice, or null (Haiku) for anything else. */
+export function sanitizeHelperModel(input: unknown): HelperModel | null {
+  if (typeof input !== 'object' || input === null) return null;
+  const { profileId, model } = input as Record<string, unknown>;
+  return typeof profileId === 'string' && profileId && typeof model === 'string' && model ? { profileId, model } : null;
+}

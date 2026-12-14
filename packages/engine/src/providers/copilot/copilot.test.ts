@@ -14,7 +14,7 @@ import { ProviderProfiles } from '../providerProfiles.ts';
 import { ProviderSources } from '../providerSources.ts';
 import { claudeTool, CopilotConverter, copilotMessages, copilotSubagent, userText, type CopilotEvent } from './copilotEvents.ts';
 import { lockPids, liveStatusOf, openSessions } from './copilotInUse.ts';
-import type { CopilotSdkClient } from './copilotDriver.ts';
+import { cheapestModel, type CopilotSdkClient } from './copilotDriver.ts';
 import { copilotProvider } from './copilotProvider.ts';
 import { copilotHome, copilotSessionSource } from './copilotSource.ts';
 
@@ -173,6 +173,25 @@ describe('copilotMessages', () => {
     expect(messages.map((m) => m.blocks)).toEqual([[{ type: 'text', text: 'Yes, it is `sdk-ts`.' }], [{ type: 'text', text: 'All done.' }]]);
   });
 
+  it('shows the thinking of the live assistant.reasoning event, once when the message has it too', () => {
+    const thinking = (events: CopilotEvent[]) => copilotMessages(events).flatMap((m) => normaliseMessage(m).blocks).filter((b) => b.type === 'thinking').map((b) => (b as { text?: string; thinking?: string }).text ?? (b as { thinking?: string }).thinking);
+    const reasoning: CopilotEvent = { type: 'assistant.reasoning', id: 'r1', data: { reasoningId: 'x', apiCallId: 'c1', content: 'Plan the reply.' } };
+    // A message with only encrypted reasoning: the live event is the only thinking.
+    expect(thinking([reasoning, { type: 'assistant.message', id: 'a1', data: { content: 'Hi.', apiCallId: 'c1', reasoningOpaque: 'xx' } }])).toEqual(['Plan the reply.']);
+    // Both, in either order: once. Another call's thinking still shows.
+    const withText: CopilotEvent = { type: 'assistant.message', id: 'a1', data: { content: 'Hi.', apiCallId: 'c1', reasoningText: 'Plan the reply.' } };
+    expect(thinking([reasoning, withText])).toEqual(['Plan the reply.']);
+    expect(thinking([withText, reasoning])).toEqual(['Plan the reply.']);
+    expect(thinking([reasoning, withText, { ...withText, id: 'a2', data: { ...withText.data, apiCallId: 'c2', reasoningText: 'Again.' } }])).toEqual(['Plan the reply.', 'Again.']);
+    // With no apiCallId on either, the same text shows once, the message first (the real order) or last.
+    const bare = { ...reasoning, data: { reasoningId: 'x', content: 'Plan the reply.' } };
+    const bareMessage: CopilotEvent = { type: 'assistant.message', id: 'a1', data: { content: 'Hi.', reasoningText: 'Plan the reply.' } };
+    expect(thinking([bareMessage, bare])).toEqual(['Plan the reply.']);
+    expect(thinking([bare, bareMessage])).toEqual(['Plan the reply.']);
+    // A subagent's thinking stays out of the main conversation, as its other steps do.
+    expect(thinking([{ ...reasoning, agentId: 'sub' }])).toEqual([]);
+  });
+
   it('maps Copilot tools onto the ones the transcript has cards for', () => {
     expect(claudeTool('bash', { command: 'ls', description: 'List' })).toEqual({ name: 'Bash', input: { command: 'ls', description: 'List' } });
     expect(claudeTool('edit', { path: '/a', old_str: 'x', new_str: 'y' })).toEqual({ name: 'Edit', input: { file_path: '/a', old_string: 'x', new_string: 'y' } });
@@ -198,6 +217,20 @@ describe('copilotMessages', () => {
   it('keeps what was typed when there is no request wrapper', () => {
     expect(userText('Fix the build <reminder>\nctx\n</reminder>')).toBe('Fix the build');
     expect(userText('Plain prompt')).toBe('Plain prompt');
+  });
+});
+
+describe('cheapestModel', () => {
+  const prices = (inputPrice: number, outputPrice: number) => ({ tokenPrices: { inputPrice, outputPrice } });
+  it('takes the lowest multiplier, else the lowest token price, and skips auto and disabled models', () => {
+    expect(cheapestModel([{ id: 'auto', name: 'Auto', billing: {} }, { id: 'big', name: 'Big', billing: prices(200, 1000) }, { id: 'small', name: 'Small', billing: prices(10, 50) }, { id: 'small2', name: 'Small 2', billing: prices(10, 50) }, { id: 'off', name: 'Off', billing: prices(1, 1), policy: { state: 'disabled' } }])).toBe('small');
+    expect(cheapestModel([{ id: 'one', name: 'One', billing: { multiplier: 1 } }, { id: 'free', name: 'Free', billing: { multiplier: 0 } }, { id: 'priced', name: 'Priced', billing: prices(1, 1) }])).toBe('free');
+    expect(cheapestModel([{ id: 'none', name: 'None' }])).toBeNull();
+    // One unit at a time: a list with a model without prices compares multipliers, and never a multiplier against a price.
+    expect(cheapestModel([{ id: 'tiny', name: 'Tiny', billing: prices(1, 1) }, { id: 'one', name: 'One', billing: { multiplier: 1 } }, { id: 'free', name: 'Free', billing: { multiplier: 0 } }])).toBe('free');
+    expect(cheapestModel([{ id: 'tiny', name: 'Tiny', billing: prices(1, 1) }, { id: 'unknown', name: 'Unknown' }])).toBeNull();
+    // Only an enabled model (or one with no policy) counts.
+    expect(cheapestModel([{ id: 'unconfigured', name: 'U', billing: prices(1, 1), policy: { state: 'unconfigured' } }, { id: 'ok', name: 'Ok', billing: prices(5, 5), policy: { state: 'enabled' } }, { id: 'plain', name: 'Plain', billing: prices(9, 9) }])).toBe('ok');
   });
 });
 

@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
-import { looseEndText, type GitLooseEnd, skimMarks,
+import { looseEndText, markHidden, menuChoices, type GitLooseEnd, type ModelMenuOrder, type ModelOption, type RemoteModel, skimMarks,
   parsePeerMessage,
   peerName,
   inheritedDefault,
   inheritedPermissionMode,
   isAbsolutePath,
   listedInMainList,
+  type ApprovalCard,
   type OrchestratorInfo,
   type AgentLinkInfo,
   type RemoteAgentLink,
@@ -190,7 +191,7 @@ export function remoteSessions(sources: SessionSources, options: ListOptions): R
       if (links.length) session.agentLinks = links.slice(0, 20);
     }
   }
-  const prompts = promptsFor(sources.permissions ?? [], listed).map(remotePrompt);
+  const prompts = promptsFor(sources.permissions ?? [], listed, { withChoices: true }).map(remotePrompt);
   const origins = triggerOrigins(options.triggers);
   for (const session of sessions) {
     const origin = origins.get(session.id);
@@ -398,18 +399,45 @@ export function autoOf(host: Pick<SessionHostInfo, 'autoPick' | 'autoChoosing'> 
   return pick && !pick.left ? { picked: pick.model, choosing: false } : null;
 }
 
-export const remotePrompt = (p: PermissionRequest): RemotePrompt => ({
-  requestId: p.requestId,
-  sessionId: p.sessionId,
-  toolName: p.toolName,
-  input: p.input,
-  ...(p.truncated ? { truncated: true } : {}),
-  title: p.title,
-  description: p.description,
-  alwaysLabel: p.alwaysLabel,
-  ...(p.detail ? { detail: p.detail } : {}),
-  createdAt: p.createdAt,
-});
+/**
+ * What an approval card says, as one text: its lines (what runs, the steps) and then its blocks (the task and the
+ * prompts), written by Seshboard from the card, never the agent's own arguments, which could say anything on a phone's
+ * Allow. The lines come first: the text is cut at a limit, and long prompts must not cut the summary away.
+ */
+export function approvalText(card: ApprovalCard): string {
+  return [...card.lines.map((l) => `${'  '.repeat(l.depth)}${l.text}${l.detail ? ` (${l.detail})` : ''}`), ...card.blocks.map((b) => `${b.label}: ${b.text}`)].join('\n');
+}
+
+const APPROVAL_TEXT_MAX = 8_000;
+
+export const remotePrompt = (p: PermissionRequest): RemotePrompt => {
+  const text = p.approval ? approvalText(p.approval) : null;
+  return {
+    requestId: p.requestId,
+    sessionId: p.sessionId,
+    toolName: p.toolName,
+    input: text === null ? p.input : { task: text.slice(0, APPROVAL_TEXT_MAX) },
+    ...(p.truncated || (text !== null && text.length > APPROVAL_TEXT_MAX) ? { truncated: true } : {}),
+    title: p.title,
+    // The agent's own description of the call is as untrusted as its arguments: a card has its own text.
+    description: text === null ? p.description : null,
+    alwaysLabel: p.alwaysLabel,
+    ...(p.detail ? { detail: p.detail } : {}),
+    ...(p.approval?.choices?.length ? { choices: p.approval.choices } : {}),
+    createdAt: p.createdAt,
+  };
+};
+
+/**
+ * A provider's models for a phone (`providers.ready`), as the profile's menu shows them: yours in your order without the
+ * hidden ones (`models`, what New session lists), and the hidden ones apart (`hidden`), so a session already running on
+ * one keeps its chips. Each carries its own effort levels when the provider says them.
+ */
+export function providerModelLists(models: readonly ModelOption[], menu: ModelMenuOrder | null | undefined): { models: RemoteModel[]; hidden: RemoteModel[] } {
+  const ordered = markHidden(models, menu);
+  const remote = ({ value, displayName, description, supportsEffort, efforts }: ModelOption): RemoteModel => ({ value, displayName, description, supportsEffort, ...(efforts ? { efforts } : {}) });
+  return { models: menuChoices(ordered).map(remote), hidden: ordered.filter((m) => m.hidden).map(remote) };
+}
 
 export const lastSegment = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 

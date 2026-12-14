@@ -12,7 +12,7 @@ export type { UsageLimit, UsageSnapshot } from './usage.ts';
 export type { RemoteLimitStanding } from './usageLimit.ts';
 export { apiRetryLine } from './apiRetry.ts';
 export { nestedTasks } from './backgroundNesting.ts';
-export { clockTime, limitKindName } from './queueStates.ts';
+export { clockTime, limitKindName, noResumeLine } from './queueStates.ts';
 export { describeHours } from './triggers.ts';
 export { backOnLine, triggerHoldLine, needsYouReason, OFF_CHOICES, offUntilFor, pausedByImport, untilClock, type OffChoice } from './automationSwitch.ts';
 export { safeLocale } from './locale.ts';

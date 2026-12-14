@@ -138,6 +138,8 @@ export interface HostConfig {
   scopeGuard?: (toolName: string, input: Record<string, unknown>, toolUseId: string | null) => { decision: 'deny' | 'ask'; reason: string } | null;
   /** Let the agent mark its key sentences (Settings › Conversation): `SKIM_MARKS_PROMPT` goes after Claude Code's prompt. */
   skimMarks?: boolean;
+  /** Show thinking (Settings › Conversation): Claude Code sends its thinking as text, whatever `showThinkingSummaries` says. */
+  showThinking?: boolean;
   /** The orchestrator's tools (docs/orchestrator.md): Seshboard's `orchestrator` MCP server, tied to this session. */
   orchestrator?: McpStdioServer | null;
   /** Any other session's start_session (docs/orchestrator.md): Seshboard's `seshboard` MCP server, tied to this session. */
@@ -509,6 +511,18 @@ export class SessionHost {
         this.loop(query).catch((error: unknown) => this.events.log('error', `Session ${this.sessionId} broke: ${(error as Error).message}`));
         this.mods.setBridge(modsBridge(query));
         void this.readInitCapabilities(query);
+        // Show thinking: only how thinking is sent, never whether it happens (`thinking` in the options would turn it on for
+        // a user who set it off). The SDK doc says null lifts a limit, but checked live (Haiku 4.5, Sonnet 4.6, Opus 4.6) a
+        // session with thinking off (MAX_THINKING_TOKENS=0, or alwaysThinkingEnabled false) stayed off, and one that thinks
+        // sent summarised text. The display lasts for the rest of the session. A new, a resumed and a pre-warmed process
+        // all start here, so all get it.
+        // shortcut: the query only exists after startQuery, so this reaches Claude Code right behind the first prompt, not
+        // before it; in the check it was in time, and a turn that beat it shows its thinking folded, as before.
+        if (this.config.showThinking) {
+          Promise.resolve()
+            .then(() => query.setMaxThinkingTokens(null, 'summarized'))
+            .catch((error: unknown) => this.events.log('debug', `Show thinking: summarised thinking was not set (${(error as Error).message})`));
+        }
         return query;
       },
       (error: unknown) => {

@@ -4597,6 +4597,11 @@
       "page": "sessions/catch-up"
     },
     {
+      "id": "feature:helper-model",
+      "name": "Helper model: a model from another profile (GitHub Copilot's) writes the catch-ups, commit messages, the day in short and Auto model's pick in place of Haiku, in Settings, Conversation",
+      "page": "sessions/catch-up"
+    },
+    {
       "id": "feature:catch-up-folded",
       "name": "Show catch-ups folded: start every catch-up as the strip (Settings › Conversation › Catch-up)",
       "page": "sessions/catch-up"
@@ -5100,6 +5105,11 @@
       "id": "feature:skim-marks",
       "name": "Skim marks: the agent ends a long reply with a hidden line naming its key sentences, and Skim fades the rest",
       "page": "sessions/skim"
+    },
+    {
+      "id": "feature:show-thinking",
+      "name": "Show thinking: the agent's thinking shows open in the conversation, in Settings, Conversation",
+      "page": "sessions/conversation"
     },
     {
       "id": "feature:tool-activity",
@@ -6670,6 +6680,16 @@
       "id": "feature:triggers-gh-health",
       "name": "Triggers: a line under the header says which account gh is signed in as and whether the rate limit is fine (orange when low, red when gh is signed out or the limit is used up), and one banner when a gh problem (signed out, gh missing, rate limited) holds back two or more triggers, with Check again and Resume",
       "page": "projects/triggers"
+    },
+    {
+      "id": "feature:phone-provider-chips",
+      "name": "A running Copilot, Codex, Antigravity or Mistral Vibe session on your phone has the model, effort and mode chips, with that tool's own models (in your order), effort levels and modes; a pick changes the running session, and a chip the tool can't change while it runs is left out; New session with such a profile offers its effort too",
+      "page": "settings/other-agents"
+    },
+    {
+      "id": "feature:run-pipeline-with-agent",
+      "name": "An agent's Run pipeline approval card says which tool the steps run with (Claude Code by default) and has a Steps run with picker for GitHub Copilot, OpenAI Codex, Google Antigravity and Mistral Vibe profiles; Run as in New session and Run pipeline in a Codex, Antigravity or Vibe session put the run on that tool",
+      "page": "settings/other-agents"
     }
   ]
 }

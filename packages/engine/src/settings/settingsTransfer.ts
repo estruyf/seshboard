@@ -83,7 +83,8 @@ export const CHOICE_KEYS: Record<string, string> = {
 /** Internal bookkeeping that has no label and no line in an import: sanitizing never returns it, the default carries it. */
 // The first launch setup's mark belongs to this computer: an import never sets it (it would reopen or hide the setup).
 // So do What's new's: which release it showed, and the welcome tour.
-type InternalPreference = 'fileLinkClickRevision' | 'setupCompletedAt' | 'whatsNewSeen' | 'welcomeShown';
+// The helper model names a profile by this computer's own id, which means nothing in a file: it stays per computer, and a file never carries it.
+type InternalPreference = 'fileLinkClickRevision' | 'setupCompletedAt' | 'whatsNewSeen' | 'welcomeShown' | 'helperModel';
 
 const PREFERENCE_LABELS: Record<Exclude<keyof Preferences, InternalPreference>, string> = {
   colorScheme: 'Appearance',
@@ -145,9 +146,10 @@ const PREFERENCE_LABELS: Record<Exclude<keyof Preferences, InternalPreference>, 
   escapeTwiceToStop: 'Press Esc twice to stop',
   quickReplies: 'Suggested replies',
   autoModel: 'Auto model',
-  catchUpSummaries: 'Write catch-up summaries with Haiku',
-  activitySummaries: 'Write the day in short with Haiku',
+  catchUpSummaries: 'Write catch-up summaries with the helper model',
+  activitySummaries: 'Write the day in short with the helper model',
   skimMarks: 'Let the agent mark its key sentences',
+  showThinking: 'Show thinking',
   catchUpFolded: 'Show catch-ups folded',
   resumeAtLimit: 'Resume after a usage limit resets',
   showCost: 'Show estimated cost',
@@ -305,7 +307,10 @@ export function exportSettings(stores: SettingsStores, options: ExportOptions): 
     appVersion: options.appVersion,
     exportedAt: (options.now ?? new Date()).toISOString(),
   };
-  if (want.has('preferences')) file.preferences = { ...DEFAULT_PREFERENCES, ...sanitizePreferences(options.preferences) };
+  if (want.has('preferences')) {
+    const { helperModel: _perComputer, ...shared } = { ...DEFAULT_PREFERENCES, ...sanitizePreferences(options.preferences) };
+    file.preferences = shared;
+  }
   if (want.has('themes')) file.themes = (options.themes ?? []).filter((raw) => !('error' in parseThemeFile(raw)));
   if (want.has('profiles')) {
     const entries = stores.profiles.exportEntries();
@@ -514,7 +519,7 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
     const current: Preferences = { ...DEFAULT_PREFERENCES, ...sanitizePreferences(options.preferences) };
     const incoming = sanitizePreferences(file.preferences);
     for (const key of Object.keys(incoming) as Array<keyof Preferences>) {
-      if (key === 'fileLinkClickRevision' || key === 'setupCompletedAt' || key === 'whatsNewSeen' || key === 'welcomeShown') continue;
+      if (key === 'fileLinkClickRevision' || key === 'setupCompletedAt' || key === 'whatsNewSeen' || key === 'welcomeShown' || key === 'helperModel') continue;
       const value = incoming[key];
       if (same(current[key], value)) unchanged++;
       // A preference still at its default counts as never set: Merge fills it in.

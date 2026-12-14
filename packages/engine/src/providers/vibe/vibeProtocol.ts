@@ -140,7 +140,7 @@ export interface Methods {
    * next one on is dropped. `attach: false` leaves the copy unattached: Seshboard only reads it back through
    * `session/list`. Its answer's `state.session.id` is the fork's id.
    */
-  'session/fork': { params: { sourceSessionId: string; entryId?: string; afterTurnId?: string; attach?: boolean; agentConfig?: { cwd?: string; approvalPolicy?: string } }; result: { sourceSessionId: string; state: SessionState } };
+  'session/fork': { params: { sourceSessionId: string; entryId?: string; afterTurnId?: string; attach?: boolean; agentConfig?: { cwd?: string; approvalPolicy?: string; disabledTools?: string[]; mcpServers?: VibeSessionServer[] } }; result: { sourceSessionId: string; state: SessionState } };
   /** What a session's MCP servers publish: each source's `name` is the alias, its tools' `name` the server's own (Vibe publishes `<alias>_<name>`). */
   'mcp/read': { params: { sessionId: string }; result: { mcp: { sources: VibeMcpSource[] } } };
   /** Turns one of the config's servers on or off: Vibe saves `disabled` into its config.toml, so it is not for this session alone. */
@@ -188,7 +188,8 @@ export interface VibeSessionServer {
 }
 
 export interface SessionStartParams {
-  agentConfig: { cwd: string; approvalPolicy?: string; instructions?: string; mcpServers?: VibeSessionServer[]; accessRoots?: string[] };
+  /** `disabledTools`: names (globs) of Vibe's tools the session doesn't offer, added to the config's own `disabled_tools`. */
+  agentConfig: { cwd: string; approvalPolicy?: string; instructions?: string; mcpServers?: VibeSessionServer[]; accessRoots?: string[]; disabledTools?: string[] };
   model?: string;
   reasoningEffort?: string;
   /** Always true from Seshboard: a model picked here never becomes the user's default. */
@@ -198,7 +199,7 @@ export interface SessionStartParams {
 /** `session/resume`'s params. */
 export interface SessionResumeParams {
   sessionId: string;
-  agentConfig?: { cwd?: string; approvalPolicy?: string; instructions?: string; mcpServers?: VibeSessionServer[]; accessRoots?: string[] };
+  agentConfig?: { cwd?: string; approvalPolicy?: string; instructions?: string; mcpServers?: VibeSessionServer[]; accessRoots?: string[]; disabledTools?: string[] };
 }
 
 /** A turn as the notifications carry it. */

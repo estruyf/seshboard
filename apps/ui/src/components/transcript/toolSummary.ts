@@ -151,6 +151,12 @@ export function thinkingHeading(text: string): { heading: string; rest: string }
   return match ? { heading: match[1]!.trim(), rest: text.slice(match[0].length) } : null;
 }
 
+/** A thought as the open block shows it: a heading of its own on a line of its own, without its `**`. */
+export function thinkingShown(text: string): string {
+  const titled = thinkingHeading(text);
+  return titled ? (titled.rest ? `${titled.heading}\n\n${titled.rest}` : titled.heading) : text;
+}
+
 const short = (text: string, max = 80) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
 /** A transcript item as a step: a tool call through `toolStepLabel`, thinking and an agent's turns in their own words. */

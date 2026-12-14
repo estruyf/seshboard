@@ -20,7 +20,8 @@ export interface CatchUpServiceOptions {
   /** The checkout's uncommitted changes; null outside git. */
   changes(cwd: string): Promise<GitChanges | null>;
   /** Asks Haiku (told `system`, the summary's prompt when left out); null when it gave nothing in time. */
-  summarize(profileId: string, sessionId: string, input: string, system?: string): Promise<string | null>;
+  /** `accept`: whether an answer is usable; the picked helper model's answer that isn't is replaced by Haiku's. */
+  summarize(profileId: string, sessionId: string, input: string, system?: string, accept?: (text: string) => boolean): Promise<string | null>;
   /** Settings › Conversation: "Write catch-up summaries with Haiku". Off, the fallback always writes the card and a "why" has no explanation. */
   useModel(): boolean;
   emit(sessionId: string, catchUp: CatchUp | null): void;
@@ -160,7 +161,7 @@ export class CatchUpService {
     const lines = fallbackSummary(turn, signalsOf(turn, null, this.options.cwd(sessionId)), { state: 'finished', error: null });
     let explained: { what: string; why: string } | null = null;
     if (this.options.useModel()) {
-      const text = await this.options.summarize(this.options.profileOf(sessionId), sessionId, whyInput(turn, request), WHY_SYSTEM_PROMPT).catch(() => null);
+      const text = await this.options.summarize(this.options.profileOf(sessionId), sessionId, whyInput(turn, request), WHY_SYSTEM_PROMPT, (answer) => parseWhy(answer) !== null).catch(() => null);
       explained = text === null ? null : parseWhy(text);
       if (text !== null && !explained) this.options.log('debug', `Why for ${request.requestId} wasn't usable; showing the turn only`);
     }
@@ -212,7 +213,7 @@ export class CatchUpService {
     let summary: Summary = fallbackSummary(turn, signals, outcome, { reply: true });
     let source: CatchUp['source'] = 'fallback';
     if (this.options.useModel()) {
-      const text = await this.options.summarize(this.options.profileOf(sessionId), sessionId, summaryInput(turn, signals)).catch(() => null);
+      const text = await this.options.summarize(this.options.profileOf(sessionId), sessionId, summaryInput(turn, signals), undefined, (answer) => parseSummary(answer, { signals, state: outcome.state, error: outcome.error }) !== null).catch(() => null);
       const parsed = text === null ? null : parseSummary(text, { signals, state: outcome.state, error: outcome.error });
       if (parsed) {
         summary = parsed;

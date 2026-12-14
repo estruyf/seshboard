@@ -9,6 +9,7 @@ import {
   type ImageAttachment,
   type LiveStep,
   type LogLevel,
+  type ModelOption,
   type OptionalProvider,
   type PermissionDecision,
   type PermissionMode,
@@ -17,6 +18,7 @@ import {
   type RewindResult,
   type SendMode,
   type SessionHostInfo,
+  type UsageLimitHit,
   type SlashCommand,
   type StreamDelta,
   ORCHESTRATOR_SERVER,
@@ -38,6 +40,7 @@ import {
 } from '@seshboard/protocol';
 import type { RawSessionMessage } from '../claude/transcript.ts';
 import { SUGGESTION_MAX, type TurnOutcome } from '../host/sessionHost.ts';
+import type { LimitStop } from '../usageLimit/usageLimit.ts';
 import { summarise, type StoredUpNext } from '../host/upNextStore.ts';
 import { settledForMove } from '../host/hostManager.ts';
 import { isReadOnlyTool, READ_ONLY_REASON, type AskResult, type AskText } from '../host/sideQuestions.ts';
@@ -103,6 +106,11 @@ export interface ProviderHostsDeps {
   onPermission(request: PermissionRequest): void;
   onPermissionResolved(requestId: string, sessionId: string): void;
   onTurnEnd?(sessionId: string, outcome: TurnOutcome): void;
+  /**
+   * Usage limits per profile (`UsageLimits`), as Claude Code's hosts have them: a turn a limit stopped sets one, a turn
+   * that gets through clears it, and while one is set the profile's Up next waits.
+   */
+  limits?: { of(profileId: string): UsageLimitHit | null; hit(profileId: string, sessionId: string, stop: LimitStop): void; ok(profileId: string, sessionId: string): void };
   /** A session this app started (it counts as a Seshboard session), and the folder it was started in. */
   onCreated(sessionId: string, cwd: string): void;
   /** You sent a message to a session started elsewhere. */
@@ -134,6 +142,8 @@ interface Host {
   startedIn: string | null;
   /** What the provider last said fills the context, by category (Copilot's `session.usage_info`); empty when it only gives a total. */
   contextCategories: Array<{ name: string; tokens: number }>;
+  /** A usage limit the turn under way is about to end on (`DriverEvents.limit`), taken when its state arrives. */
+  limitStop: LimitStop | null;
 }
 
 /**
@@ -260,15 +270,29 @@ export class ProviderHosts {
   async setModel(sessionId: string, model: string | null): Promise<void> {
     const host = this.hosts.get(sessionId);
     if (!host?.session) throw new RpcError('NOT_RUNNING', 'This session is not running in Seshboard');
+    const known = await this.knownModels(host.adapter);
+    if (model && known.length && !known.some((m) => m.value === model)) throw new RpcError('INVALID', 'This provider has no such model');
     await host.session.setModel(model);
     // Another model starts on its own default effort.
     this.deps.settings?.set(sessionId, { model, effort: null });
     this.update(host, { model, effort: null });
   }
 
+  /**
+   * The models the session's provider lists, to check a pick from the phone or another client against. A list that is
+   * empty or fails to load (it can be slow, or the CLI signed out) checks nothing: better to allow than to block the user.
+   */
+  private async knownModels(adapter: ProviderAdapter | undefined): Promise<ModelOption[]> {
+    return (await adapter?.driver?.models().catch(() => [])) ?? [];
+  }
+
   /** Sets the effort of a session's model; while it isn't running, the next resume starts with it. */
   async setEffort(sessionId: string, effort: Effort | null): Promise<void> {
     const host = this.hosts.get(sessionId);
+    // A model that lists its levels takes only those; one that doesn't (or one not in the list) is left to the provider.
+    const model = host?.info.model ?? this.deps.settings?.get(sessionId)?.model;
+    const levels = model ? (await this.knownModels(host?.adapter ?? this.adapterOf(this.deps.profileOf(sessionId)))).find((m) => m.value === model)?.efforts : undefined;
+    if (effort && levels && !levels.includes(effort)) throw new RpcError('INVALID', 'This model has no such effort');
     if (host?.session) {
       if (!host.session.setEffort) throw new RpcError('UNSUPPORTED', 'This provider has no effort setting');
       await host.session.setEffort(effort).catch((error: Error) => {
@@ -426,6 +450,18 @@ export class ProviderHosts {
     return !!this.adapterOf(profileId)?.driver?.answerOnce;
   }
 
+  /** The ids of the models this provider profile's account offers; rejects when its driver can't list them. */
+  async modelIds(profileId: string): Promise<string[]> {
+    const driver = this.adapterOf(profileId)?.driver;
+    if (!driver) throw new Error('no driver');
+    return (await driver.models()).map((m) => m.value);
+  }
+
+  /** The cheapest model this provider profile's account has, null when its driver can't tell. A failed lookup rejects: the caller tells that from "none" and doesn't keep it long. */
+  async cheapModel(profileId: string): Promise<string | null> {
+    return (await this.adapterOf(profileId)?.driver?.cheapModel?.()) ?? null;
+  }
+
   /**
    * One question without a session (Fit with AI) on this provider profile, through its own CLI and login, with no tools.
    * Its throwaway session is ephemeral. Refused for a provider without `answerOnce`: never Claude Code instead.
@@ -508,6 +544,20 @@ export class ProviderHosts {
 
   /** Sessions a scheduled run started with nobody to watch (no next-action prediction), so a resume after a close stays that way. */
   private readonly unattended = new Set<string>();
+
+  /** Sessions a pipeline step forked and that read only: marked before the first resume, which comes before the runner records the step. */
+  private readonly readOnlyForks = new Set<string>();
+
+  /** Whether a session of this app is in a turn right now. */
+  working(sessionId: string): boolean {
+    return this.hosts.get(sessionId)?.inTurn === true;
+  }
+
+  /** A pipeline step's fork, marked before it is sent to: nobody watches it, and a read-only step reads only. */
+  markStep(sessionId: string, readOnly: boolean): void {
+    this.unattended.add(sessionId);
+    if (readOnly) this.readOnlyForks.add(sessionId);
+  }
 
   /** Sessions whose reload already failed once: a CLI without `skills.reload` is logged once, not on every reload. */
   private readonly reloadFailed = new Set<string>();
@@ -713,6 +763,8 @@ export class ProviderHosts {
     this.hosts.delete(sessionId);
     this.reloadFailed.delete(sessionId);
     this.moveWhenIdle.delete(sessionId);
+    // Once the runner records the step it says whether it is read-only (`deps.readOnly`); the mark is only for the first resume.
+    this.readOnlyForks.delete(sessionId);
     await host.session?.close().catch((error: Error) => this.deps.log('warn', `Closing ${sessionId}: ${error.message}`));
     this.update(host, { state: 'closed' });
   }
@@ -753,7 +805,7 @@ export class ProviderHosts {
     const permissionMode = this.modeFor(adapter, saved?.permissionMode);
     const host = this.track(sessionId, adapter, cwd, model, permissionMode, 'starting', effort);
     host.startedIn = cwd;
-    host.readOnly = this.deps.readOnly?.(sessionId) ?? false;
+    host.readOnly = (this.deps.readOnly?.(sessionId) ?? false) || this.readOnlyForks.has(sessionId);
     host.orchestrator = this.deps.isOrchestrator?.(sessionId) ?? false;
     host.appendSystem = this.deps.appendSystemFor?.(sessionId) ?? null;
     try {
@@ -821,7 +873,7 @@ export class ProviderHosts {
 
   /** Sends the first message of Up next, when there is one and nothing holds it. */
   private async next(host: Host): Promise<void> {
-    if (host.inTurn || host.info.queueHold || !host.queue.length || !host.session) return;
+    if (host.inTurn || host.info.queueHold || !host.queue.length || !host.session || this.deps.limits?.of(host.info.profileId)) return;
     const message = host.queue.shift()!;
     this.queueChanged(host);
     await this.deliver(host, message.text, message.attachments).catch((error: Error) => this.deps.log('warn', `Up next for ${host.info.sessionId}: ${error.message}`));
@@ -862,6 +914,7 @@ export class ProviderHosts {
       appendSystem: null,
       early: [],
       contextCategories: [],
+      limitStop: null,
       startedIn: null,
       info: {
         sessionId,
@@ -895,25 +948,43 @@ export class ProviderHosts {
         if (options?.keep) this.deps.keepNotes?.(id(), messages);
         this.deps.onMessages(id(), messages);
       },
+      limit: (stop: LimitStop) => {
+        // After the turn's error (a reset time that came in late, or a status that only a later read shows to be a limit): the same
+        // failure, with nothing running since, sets the limit now, and a queue the failure held waits for it instead.
+        if (!host.inTurn && host.info.state === 'error' && host.info.error === stop.message) {
+          this.deps.limits?.hit(host.info.profileId, id(), stop);
+          this.update(host, host.info.queueHold === 'error' ? { queueHold: null } : {});
+          void this.next(host);
+          return;
+        }
+        host.limitStop = stop;
+      },
       state: (state: 'running' | 'idle' | 'error', error?: string) => {
         if (state === 'running') {
           host.inTurn = true;
+          host.limitStop = null;
           // A suggestion answers the turn before: a new one leaves nothing to answer.
           this.update(host, { state: host.permissions.size ? 'needs-you' : 'running', ...(host.info.suggestion ? { suggestion: undefined } : {}) });
           return;
         }
         const ended = host.inTurn;
         const stopped = host.stopping;
+        const limitStop = state === 'error' ? host.limitStop : null;
+        host.limitStop = null;
         host.inTurn = false;
         host.stopping = false;
-        // Stop holds Up next, and so does a failed turn; Send now (`continue`) goes on with it.
-        const queueHold = !host.queue.length ? null : state === 'error' ? 'error' : stopped === 'hold' ? 'stopped' : host.info.queueHold;
+        // A usage limit sets the profile's limit before anything reports the turn: its queues wait for the limit instead of being held.
+        if (limitStop) this.deps.limits?.hit(host.info.profileId, id(), limitStop);
+        // Stop holds Up next, and so does a failed turn (not one a usage limit stopped, which waits for the limit); Send now (`continue`) goes on with it.
+        const queueHold = !host.queue.length ? null : state === 'error' && !limitStop ? 'error' : stopped === 'hold' ? 'stopped' : host.info.queueHold;
         this.update(host, { ...(state === 'error' ? { state: 'error' as const, error: error ?? null, queueHold } : { state: 'idle' as const, queueHold }), ...(host.info.compacting ? { compacting: false } : {}), ...(host.info.apiRetry ? { apiRetry: undefined } : {}), ...(host.info.step ? { step: undefined } : {}), ...(state === 'error' && host.info.suggestion ? { suggestion: undefined } : {}) });
         if (ended) {
           const outcome: TurnOutcome =
             state === 'error'
               ? { ok: false, error: error ?? null }
               : { ok: true, error: null, ...(stopped ? { stopped: true } : {}), ...(stopped === 'continue' && host.queue.length ? { superseded: true } : {}) };
+          // A turn that got through clears the profile's limit (one you stopped says nothing).
+          if (outcome.ok && !stopped) this.deps.limits?.ok(host.info.profileId, id());
           this.deps.onTurnEnd?.(id(), outcome);
         }
         if (state === 'idle') void this.next(host);
@@ -994,8 +1065,17 @@ export class ProviderHosts {
   }
 
   private update(host: Host, change: Partial<SessionHostInfo>): void {
-    host.info = { ...host.info, ...change };
+    host.info = { ...host.info, ...change, ...(this.deps.limits ? { usageLimit: this.deps.limits.of(host.info.profileId) } : {}) };
     this.deps.onInfo(host.info);
+  }
+
+  /** A profile hit or left a usage limit: its sessions report it, and their Up next goes on once it is cleared. */
+  limitChanged(profileId: string): void {
+    for (const host of this.hosts.values()) {
+      if (host.info.profileId !== profileId) continue;
+      this.update(host, {});
+      void this.next(host);
+    }
   }
 
   private adapterOf(profileId: string | undefined): ProviderAdapter | undefined {

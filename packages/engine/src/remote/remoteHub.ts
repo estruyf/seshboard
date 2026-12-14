@@ -99,6 +99,8 @@ import {
   type CompanionAsk,
   type CompanionRelay,
   type GitLooseEnd,
+  type RemotePrompt,
+  REMOTE_FEATURE_APPROVAL_CHOICES,
 } from '@seshboard/protocol';
 import type { AppStateStore } from '../db/appState.ts';
 import type { SessionSources } from '../companion/companionSessions.ts';
@@ -330,7 +332,7 @@ export interface RemoteHubOptions {
   /** Providers whose sessions are read-only here (Codex), with the command that continues one in its own CLI. */
   readOnlyProviders?(): ReadonlyMap<string, string>;
   /** Whether a provider profile can start a session now, and its models. */
-  providerReady?(profileId: string): Promise<{ problem: string | null; models: Array<Pick<ModelOption, 'value' | 'displayName' | 'description' | 'supportsEffort'>> }>;
+  providerReady?(profileId: string): Promise<{ problem: string | null; models: Array<Pick<ModelOption, 'value' | 'displayName' | 'description' | 'supportsEffort' | 'efforts'>>; hidden?: Array<Pick<ModelOption, 'value' | 'displayName' | 'description' | 'supportsEffort' | 'efforts'>> }>;
   /** The local branches of the folder `root`, as `git.branches` on the computer (none outside a git repository). */
   branches(root: string): Promise<RemoteBranches>;
   /** Puts a prompt in the queue (Later) for `root`. */
@@ -578,7 +580,7 @@ export class RemoteHub {
       address: () => this.address,
       cloudflare: () => this.settings.tunnel === 'cloudflare',
       log: this.log,
-      handlers: (device) => this.handlers(device),
+      handlers: (device, features) => this.handlers(device, features),
       onConnections: () => {
         // The last phone went away: the next one asks for the list (`automation.get`), so what was sent last says nothing.
         if (this.server.connectionCount() === 0) this.lastAutomation = '';
@@ -695,6 +697,12 @@ export class RemoteHub {
     this.statusChanged();
   }
 
+  /** What one connection is sent: an approval card with pickers only to a client that said it shows them (an older one has no way to), the rest as is. */
+  private forClient<T extends { prompts: RemotePrompt[] }>(snapshot: T, features: ReadonlySet<string>): T {
+    if (!snapshot.prompts.some((p) => p.choices) || features.has(REMOTE_FEATURE_APPROVAL_CHOICES)) return snapshot;
+    return { ...snapshot, prompts: snapshot.prompts.filter((p) => !p.choices) };
+  }
+
   /** Sessions changed somewhere: phones hear about it shortly, when their list changed. */
   sessionsChanged(): void {
     if (this.changeTimer || !this.server.listening) return;
@@ -715,7 +723,7 @@ export class RemoteHub {
       const json = JSON.stringify(snapshot);
       if (json === this.lastSessions) return;
       this.lastSessions = json;
-      this.server.each((rpc) => rpc.emit('sessions.changed', snapshot));
+      this.server.each((rpc, _deviceId, features) => rpc.emit('sessions.changed', this.forClient(snapshot, features)));
     }, 300);
     this.changeTimer.unref?.();
   }
@@ -1392,7 +1400,7 @@ export class RemoteHub {
     return run;
   }
 
-  private handlers(device: RemoteDevice): Omit<Handlers<RemoteContract>, 'hello'> {
+  private handlers(device: RemoteDevice, features: () => ReadonlySet<string>): Omit<Handlers<RemoteContract>, 'hello'> {
     const label = (sessionId: string, uuid: string) => {
       let map = this.sentFrom.get(sessionId);
       if (!map) this.sentFrom.set(sessionId, (map = new Map()));
@@ -1404,7 +1412,7 @@ export class RemoteHub {
       this.watches.delete(phone);
     };
     return {
-      'sessions.list': () => this.list(),
+      'sessions.list': () => this.forClient(this.list(), features()),
       'sessions.archived': () => ({ sessions: this.archived() }),
       'projects.list': async () => ({
         projects: await Promise.all(this.yourProjects().map(async (p) => ({ id: projectIdOf(p.root), name: p.name, repo: (await this.options.repoOf?.(p.root).catch(() => null)) ?? null }))),
@@ -1485,7 +1493,8 @@ export class RemoteHub {
         return {};
       },
       'session.respond': ({ requestId, decision }) => {
-        const prompt = this.list().prompts.find((p) => p.requestId === requestId);
+        // Only a prompt this connection was shown: one with a picker is not its to answer if it can't show it.
+        const prompt = this.forClient(this.list(), features()).prompts.find((p) => p.requestId === requestId);
         if (!prompt) throw new RpcError('NOT_FOUND', 'That was already answered');
         this.options.respond(requestId, decision);
         this.options.onFromDevice?.({ sessionId: prompt.sessionId, messageUuid: null, requestId, device: device.name, deviceId: device.id, answer: { toolName: prompt.toolName, allowed: decision.behavior === 'allow' } });

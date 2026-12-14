@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ChevronDown, Copy, CornerDownLeft, FileDiff, LoaderCircle, MessageCircleQuestion, MoreHorizontal, Send, Square, X, Zap } from 'lucide-react';
-import { agentName, apiRetryLine, type ApiRetry, PARENT_PLACEHOLDER, PROVIDER_NAMES, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_COMPANION_SEEN, REMOTE_FEATURE_COMPANION_CARDS, REMOTE_FEATURE_THREAD_RELAY, REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, remoteOrchestratorOf, remoteOrchestratorOfWorker, replyToStepPlaceholder, waitsOnStep, type CatchUp, type JobFilterState, type QueuedMessage, type RemoteCompanionAsk, type RemoteCompanionRelay, type RemoteLimitStanding, type RemoteFile, type RemoteImage, type RemoteMessage, type RemoteOptions, type RemoteSessions, type SendMode } from '@seshboard/protocol/remote-client';
+import { agentName, apiRetryLine, type ApiRetry, PARENT_PLACEHOLDER, PROVIDER_NAMES, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_COMPANION_SEEN, REMOTE_FEATURE_COMPANION_CARDS, REMOTE_FEATURE_THREAD_RELAY, REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_PROVIDER_EFFORT, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, remoteOrchestratorOf, remoteOrchestratorOfWorker, replyToStepPlaceholder, waitsOnStep, type CatchUp, type Effort, type RemoteModel, type RemotePermissionMode, type JobFilterState, type QueuedMessage, type RemoteCompanionAsk, type RemoteCompanionRelay, type RemoteLimitStanding, type RemoteFile, type RemoteImage, type RemoteMessage, type RemoteOptions, type RemoteSessions, type SendMode } from '@seshboard/protocol/remote-client';
 import { backgroundLine, inBackground } from '../lib/background.ts';
 import { useReceivedRetry } from '../lib/receivedRetry.ts';
 import { runsOf } from '../lib/runs.ts';
@@ -34,7 +34,8 @@ import { FileOpenerContext } from './fileOpener.ts';
 import { FileSheet } from './FileSheet.tsx';
 import { useNow } from './SessionList.tsx';
 import { AnchoredMenu, MenuButton, type MenuItem } from './Menu.tsx';
-import { EffortChip, ModeChip, ModelChip, ModelModeChip } from './OptionChips.tsx';
+import { EffortChip, ModeChip, ModelChip, ModelModeChip, ProviderSessionChips, type ProviderChoices } from './OptionChips.tsx';
+import { providerEffortLevels, providerModelKnown, providerProfileOf } from '../lib/providerChips.ts';
 import { lastReply, turnPrompt } from '../lib/promptTitle.ts';
 import { continueListKey } from '../lib/listEdit.ts';
 import { offeredReply, replyLabel, takesReply } from '../lib/quickReply.ts';
@@ -301,6 +302,28 @@ export function SessionView({
     if (client && (running || session?.provider) && !options) void client.call('options.get', {}).then(setOptions, () => {});
   }, [client, running, options, session?.provider]);
   const profile = session?.profile ?? null;
+  // Another provider's model list (its profile's own order, hidden ones left out): asked once its session runs here.
+  const providerProfile = providerProfileOf(options, session ?? null);
+  const providerProfileId = running ? (providerProfile?.id ?? null) : null;
+  const [providerModels, setProviderModels] = useState<{ profileId: string; models: RemoteModel[]; hidden: RemoteModel[]; problem: string | null } | null>(null);
+  const askProviderModels = (profileId: string) =>
+    void client?.call('providers.ready', { profileId }).then(
+      (result) => setProviderModels({ profileId, models: result.models, hidden: result.hidden ?? [], problem: result.problem }),
+      () => {},
+    );
+  useEffect(() => {
+    if (providerProfileId) askProviderModels(providerProfileId);
+  }, [client, providerProfileId]);
+  // A model the list lacks (changed in Settings since it was asked) asks again once, per profile and model.
+  const askedFor = useRef(new Set<string>());
+  const sessionModel = session?.model ?? null;
+  useEffect(() => {
+    if (!providerProfileId || providerModels?.profileId !== providerProfileId || providerModelKnown(providerModels.models, providerModels.hidden, sessionModel)) return;
+    const key = `${providerProfileId}\n${sessionModel}`;
+    if (askedFor.current.has(key)) return;
+    askedFor.current.add(key);
+    askProviderModels(providerProfileId);
+  }, [providerProfileId, providerModels, sessionModel]);
 
   const turnEnded = status !== 'working';
   useEffect(loadChanges, [client, sessionId, turnEnded, catchUp?.turnId]);
@@ -590,10 +613,23 @@ export function SessionView({
       throw e;
     }
   };
-  // Claude Code's chips: another provider's session (Copilot) has its own models and modes, which the phone doesn't offer.
+  // Claude Code's chips; another provider's session has its own, once its models are in.
   const claudeChips = Boolean(running && options && session && !session.provider);
+  const providerChoices: ProviderChoices | null =
+    // Signed out or not installed: its own message is New session's, so a running session shows no chips. A computer from before `providers.effort` sends no per-model efforts: no effort chip (its `session.effort` is there for every running session, so it says nothing).
+    running && options && session?.provider && providerProfile && providerModels?.profileId === providerProfile.id && !providerModels.problem
+      ? { name: providerProfile.provider.name, models: providerModels.models, hidden: providerModels.hidden, modes: providerProfile.provider.modes, levels: providerEffortLevels(providerProfile.provider, [...providerModels.models, ...providerModels.hidden], session.model, options.efforts, features.includes(REMOTE_FEATURE_PROVIDER_EFFORT)) }
+      : null;
+  const setModel = (model: string | null) => void client?.call('session.setModel', { sessionId, model }).catch(fail);
+  const setEffort = (effort: Effort | null) => void client?.call('session.setEffort', { sessionId, effort }).catch(fail);
+  const setMode = (mode: RemotePermissionMode) => void client?.call('session.setPermissionMode', { sessionId, mode }).catch(fail);
   const canAsk = sessionCan(options, session?.provider, 'ask');
-  const modelAndMode = claudeChips && options && session ? `${autoFace(session.auto) ?? modelLabel(options.models, session.model)} · ${MODE_SHORT[session.permissionMode!]}` : null;
+  const modelAndMode =
+    claudeChips && options && session
+      ? `${autoFace(session.auto) ?? modelLabel(options.models, session.model)} · ${MODE_SHORT[session.permissionMode!]}`
+      : providerChoices && session
+        ? `${[...providerChoices.models, ...providerChoices.hidden].find((m) => m.value === session.model)?.displayName ?? session.model ?? 'Default model'} · ${providerChoices.modes.find((m) => m.value === session.permissionMode)?.label ?? MODE_SHORT[session.permissionMode!]}`
+        : null;
   const reply = lastReply(messages);
   const copyReply = () => {
     if (!reply) return;
@@ -785,27 +821,18 @@ export function SessionView({
               features={features}
               wide={wide}
               modelMode={
-                claudeChips && options && session ? (
-                  <ModelModeChip
-                    options={options}
-                    session={session}
-                    disabled={!client}
-                    onModel={(model) => void client?.call('session.setModel', { sessionId, model }).catch(fail)}
-                    onEffort={(effort) => void client?.call('session.setEffort', { sessionId, effort }).catch(fail)}
-                    onMode={(mode) => void client?.call('session.setPermissionMode', { sessionId, mode }).catch(fail)}
-                  />
-                ) : null
+                (claudeChips || providerChoices) && options && session ? <ModelModeChip options={options} session={session} {...(providerChoices ? { provider: providerChoices } : {})} disabled={!client} onModel={setModel} onEffort={setEffort} onMode={setMode} /> : null
               }
               chips={
                 claudeChips && options && session ? (
                   <>
-                    <ModelChip options={options} value={session.model} auto={session.auto} placement="above" disabled={!client} onPick={(model) => void client?.call('session.setModel', { sessionId, model }).catch(fail)} />
+                    <ModelChip options={options} value={session.model} auto={session.auto} placement="above" disabled={!client} onPick={setModel} />
                     {/* Only from a Seshboard that sends the effort, and for a model that takes one. */}
-                    {session.effort !== undefined && takesEffort(options.models, session.model) && (
-                      <EffortChip options={options} value={session.effort} placement="above" disabled={!client} onPick={(effort) => void client?.call('session.setEffort', { sessionId, effort }).catch(fail)} />
-                    )}
-                    <ModeChip options={options} value={session.permissionMode!} placement="above" disabled={!client} onPick={(mode) => void client?.call('session.setPermissionMode', { sessionId, mode }).catch(fail)} />
+                    {session.effort !== undefined && takesEffort(options.models, session.model) && <EffortChip options={options} value={session.effort} placement="above" disabled={!client} onPick={setEffort} />}
+                    <ModeChip options={options} value={session.permissionMode!} placement="above" disabled={!client} onPick={setMode} />
                   </>
+                ) : providerChoices && options && session ? (
+                  <ProviderSessionChips options={options} provider={providerChoices} session={session} placement="above" disabled={!client} onModel={setModel} onEffort={setEffort} onMode={setMode} />
                 ) : null
               }
               disabled={!client}

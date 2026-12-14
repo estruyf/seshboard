@@ -42,8 +42,10 @@ import { CANVAS_GUIDE,
   type SeshboardTool,
   type StartSessionArgs,
 } from '@seshboard/protocol';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { parseRemoteKey } from '../orchestrator/remoteStart.ts';
-import { actionCard, afterResumeWords, applyPipelineOptions, applyTriggerOptions, pipelineCard, runCard, scheduleCard, settingsLines, simpleCard, sourceWords, stepDetail, triggerCard } from './cards.ts';
+import { runTools, pickedRunTool } from '../pipelines/runTarget.ts';
+import { actionCard, afterResumeWords, applyPipelineOptions, applyTriggerOptions, pipelineCard, RUN_TOOL_KEY, runCard, scheduleCard, settingsLines, simpleCard, sourceWords, stepDetail, triggerCard } from './cards.ts';
 
 /*
  * The `seshboard` server's tools (docs/seshboard-tools.md, #374), for any session: read and set up Seshboard's automation,
@@ -205,29 +207,27 @@ export class SessionTools {
 
   /**
    * Calls that act in another project than their session's (a companion's, #424): that project, and whether a rule
-   * already allowed what the call would ask on a card. By session and tool, for the length of the call.
+   * already allowed what the call would ask on a card. Kept per call, not per session: two calls of one companion's chat
+   * can overlap, and must not read each other's project or allowance.
    */
-  private readonly acting = new Map<string, { projectRoot: string; allowed: boolean }>();
+  private readonly acting = new AsyncLocalStorage<{ projectRoot: string; allowed: boolean } | undefined>();
 
   /**
    * One call of a `seshboard` tool. `orchestrator`: an orchestrator's extra tools, which start without a card.
    * `acting`: a companion's call, in one of its projects (its own folder is none), maybe allowed by its rule already.
    */
   async run(sessionId: string, tool: SeshboardTool, args: Record<string, unknown>, orchestrator = false, acting?: { projectRoot: string; allowed: boolean }): Promise<OrchestratorToolResult> {
-    if (acting) this.acting.set(sessionId, acting);
     try {
-      return await this.dispatch(sessionId, tool, args, orchestrator);
+      return await this.acting.run(acting, () => this.dispatch(sessionId, tool, args, orchestrator));
     } catch (error) {
       return fail((error as Error).message);
-    } finally {
-      if (acting) this.acting.delete(sessionId);
     }
   }
 
   /** The session as the tools see it: in the project a companion's call acts in, when it is one. */
   private own(sessionId: string): ToolSession | null {
     const session = this.deps.session(sessionId);
-    const acting = this.acting.get(sessionId);
+    const acting = this.acting.getStore();
     if (!acting) return session;
     return { projectRoot: acting.projectRoot, cwd: acting.projectRoot, profileId: null, title: session?.title ?? 'A companion' };
   }
@@ -340,7 +340,7 @@ export class SessionTools {
 
   private ask(sessionId: string, tool: string, input: Record<string, unknown>, built: { title: string; description: string; card: ApprovalCard }): Promise<ApprovalAnswer> {
     // A companion's rule said Allow: no card, with what the card would have had ticked.
-    if (this.acting.get(sessionId)?.allowed) return Promise.resolve({ allowed: true, message: null, reply: { options: Object.fromEntries(built.card.options.map((o) => [o.key, o.checked])) } });
+    if (this.acting.getStore()?.allowed) return Promise.resolve({ allowed: true, message: null, reply: { options: Object.fromEntries(built.card.options.map((o) => [o.key, o.checked])) } });
     return this.deps.ask(sessionId, { tool: TOOL(tool), input, title: built.title, description: built.description, card: built.card });
   }
 
@@ -818,12 +818,26 @@ export class SessionTools {
     // An orchestrator runs it as one of its tasks: a run row of its own, without a card, as its starts go.
     const under = !orchestrator && args.under_this_session !== false;
     if (!under && !task) return fail('A run row needs a task.');
+    // An inferred start stays on Claude Code; the card lets the user put the run on a provider's profile before allowing.
+    let tool = pickedRunTool([], undefined);
     if (!orchestrator) {
-      const answer = await this.ask(sessionId, 'run_pipeline', args, runCard(pipeline as { name: string; steps: PipelineStep[]; autoPush: boolean }, task, under ? sessionId : null));
+      const tools = await this.runToolsFor();
+      const answer = await this.ask(sessionId, 'run_pipeline', args, runCard(pipeline as { name: string; steps: PipelineStep[]; autoPush: boolean }, task, under ? sessionId : null, tools));
       if (!answer.allowed) return DENIED('run the pipeline', answer);
+      tool = pickedRunTool(tools, answer.reply.choices?.[RUN_TOOL_KEY]);
     }
-    const { state } = await this.deps.call('pipelines.run', { pipelineId: pipeline.id, parentSessionId: under ? sessionId : null, task, project: under ? null : project.root });
-    return { text: `${orchestrator ? '' : 'The user allowed it. '}"${pipeline.name}" runs as run ${state.run.id}${under ? ', under this session' : ''}: ${state.run.status}. get_run follows it.` };
+    const { state } = await this.deps.call('pipelines.run', { pipelineId: pipeline.id, parentSessionId: under ? sessionId : null, task, project: under ? null : project.root, ...(tool.provider ? { runOn: tool.provider, profileId: tool.profileId } : {}) });
+    return { text: `${orchestrator ? '' : 'The user allowed it. '}"${pipeline.name}" runs as run ${state.run.id}${under ? ', under this session' : ''}${tool.provider ? `, its steps with ${tool.label}` : ''}: ${state.run.status}. get_run follows it.` };
+  }
+
+  /** The tools a run can be put on (Claude Code, then each provider profile that runs pipelines); only Claude Code when they can't be read. */
+  private async runToolsFor() {
+    try {
+      const [{ profiles }, { providers }] = await Promise.all([this.deps.call('profiles.list', {}), this.deps.call('providers.list', {})]);
+      return runTools(profiles, providers);
+    } catch {
+      return runTools([], []);
+    }
   }
 
   // --- Triggers and schedules ----------------------------------------------------------------------------------------
@@ -1121,7 +1135,8 @@ export class SessionTools {
     if (!action) return fail(`No action called "${wanted}". Pick one of: ${actions.map((a) => a.name).join(', ') || 'none (save_action saves one)'}.`);
     if (action.type !== 'shell') return fail(`"${action.name}" sends a prompt, not a command. run_action runs shell actions.`);
     if (!action.trusted) return fail(`"${action.name}" comes from the project’s .seshboard.json and the user hasn’t approved its command yet. They approve it in Project actions.`);
-    const key = `${sessionId}\n${action.id}\n${action.command}`;
+    // The project is in the key: shared actions have slug ids, so `test` is the same id in every project, and a companion's chat works across them.
+    const key = `${sessionId}\n${session.projectRoot}\n${action.id}\n${action.command}`;
     if (!this.allowedActions.has(key)) {
       const answer = await this.ask(sessionId, 'run_action', args, {
         title: `wants to run the project action "${action.name}"`,

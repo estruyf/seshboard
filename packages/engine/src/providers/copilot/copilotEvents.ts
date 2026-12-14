@@ -11,6 +11,8 @@ export interface CopilotEvent {
   id?: string;
   timestamp?: string;
   parentId?: string | null;
+  /** Set on a subagent's events (not on its `assistant.reasoning`, which has no `parentToolCallId`). */
+  agentId?: string;
   data?: Record<string, unknown>;
 }
 
@@ -141,6 +143,15 @@ export class CopilotConverter {
    * (`exit_plan_mode`) shows once it ends too: live, with the whole plan Copilot asked about, which its file doesn't keep.
    */
   private readonly held = new Map<string, { message: RawSessionMessage; block: Record<string, unknown>; server: string; page: string | null; plan?: true }>();
+  /**
+   * Model calls (`apiCallId`) whose thinking shows twice otherwise: Copilot fills `reasoningText` of the message on only
+   * about half its replies, and sends the whole thinking live as `assistant.reasoning`. Whichever comes first shows;
+   * the other leaves it out.
+   */
+  private readonly reasoned = new Set<string>();
+  private readonly spoken = new Set<string>();
+  /** The same for an event with no `apiCallId`: the thinking's own text tells the two apart. */
+  private readonly thoughts = new Set<string>();
   private count = 0;
 
   /**
@@ -162,10 +173,25 @@ export class CopilotConverter {
         const text = userText(str(data.content) ?? '');
         return text ? [{ ...base, type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } }] : [];
       }
+      case 'assistant.reasoning': {
+        // The complete thinking, live only: Copilot doesn't save it. It has no `parentToolCallId`, so a subagent's is told apart by `agentId`.
+        const thinking = str(data.content);
+        const call = str(data.apiCallId);
+        // shortcut: it comes after the message of its call, so it shows below that message's text; hold the message if that matters.
+        if (!thinking?.trim() || this.agent || event.agentId || (call ? this.spoken.has(call) : this.thoughts.has(thinking.trim()))) return [];
+        if (call) this.reasoned.add(call);
+        else this.thoughts.add(thinking.trim());
+        return [{ ...base, type: 'assistant', message: { role: 'assistant', model: str(data.model) ?? undefined, content: [{ type: 'thinking', thinking }] } }];
+      }
       case 'assistant.message': {
         const content: unknown[] = [];
         const reasoning = str(data.reasoningText);
-        if (reasoning?.trim()) content.push({ type: 'thinking', thinking: reasoning });
+        const call = str(data.apiCallId);
+        if (reasoning?.trim() && !(call ? this.reasoned.has(call) : this.thoughts.has(reasoning.trim()))) {
+          content.push({ type: 'thinking', thinking: reasoning });
+          if (call) this.spoken.add(call);
+          else this.thoughts.add(reasoning.trim());
+        }
         const text = str(data.content);
         if (text?.trim()) content.push({ type: 'text', text });
         for (const request of Array.isArray(data.toolRequests) ? data.toolRequests : []) {

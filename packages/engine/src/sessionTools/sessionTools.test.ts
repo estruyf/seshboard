@@ -46,6 +46,8 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
       return { pipeline: saved };
     },
     'pipelines.delete': ({ id }) => ({ pipeline: pipelines.find((p) => p.id === id) ?? null }),
+    'profiles.list': () => ({ profiles: [{ id: 'default', name: 'Personal', provider: 'claude' }, { id: 'cop', name: 'Work', provider: 'copilot' }, { id: 'cdx', name: 'Codex', provider: 'codex' }], defaultId: 'default' }),
+    'providers.list': () => ({ providers: [{ id: 'copilot', canStart: true, supports: ['pipeline'] }, { id: 'codex', canStart: true, supports: [] }] }),
     'pipelines.run': ({ pipelineId }) => ({ state: { run: { id: `run-${pipelineId}`, status: 'running' }, steps: [] } }),
     'triggers.list': () => ({
       triggers,
@@ -224,7 +226,65 @@ describe('save_pipeline', () => {
   });
 });
 
+describe('a companion acting in a project', () => {
+  it('keeps each overlapping call of one chat to its own project and its own rule', async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let listed = 0;
+    const saved: unknown[] = [];
+    const base = setup();
+    const { tools, asks } = setup({
+      call: (async (method: string, params: unknown) => {
+        if (method === 'pipelines.list') {
+          // The first call waits here while the second runs.
+          if (listed++ === 0) await gate;
+          return { pipelines: [{ id: 'mine', name: 'Mine', builtIn: false, scope: { kind: 'all' }, steps: [], autoPush: false, createdAt: 0, updatedAt: 0 }] };
+        }
+        if (method === 'pipelines.save') return (saved.push(params), { pipeline: { id: 'mine', name: 'Mine' } });
+        return base.calls.length as never;
+      }) as SessionToolsDeps['call'],
+    });
+    const mine = { ...PIPELINE, id: 'mine' };
+    // A rule allowed the first (in the other project); the second has no rule, and asks.
+    const first = tools.run('chat', 'save_pipeline', { pipeline: mine }, false, { projectRoot: OTHER, allowed: true });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const second = await tools.run('chat', 'save_pipeline', { pipeline: mine }, false, { projectRoot: ROOT, allowed: false });
+    expect(asks).toHaveLength(1);
+    expect(second.text).toContain('Saved');
+    release();
+    // The second one finished and let go of its entry: the first still has its allowance and asks nobody.
+    expect((await first).text).toContain('Saved');
+    expect(asks).toHaveLength(1);
+    expect(saved).toHaveLength(2);
+    // The second call saved first, and each save landed in the project its call acted in.
+    expect(saved.map((s) => (s as { pipeline: { scope: unknown } }).pipeline.scope)).toEqual([{ kind: 'project', root: ROOT }, { kind: 'project', root: OTHER }]);
+  });
+});
+
 describe('run_pipeline', () => {
+  it('offers Claude Code and each provider profile that runs pipelines, set to Claude Code', async () => {
+    const { tools, asks } = setup();
+    await tools.run('s1', 'run_pipeline', { pipeline: 'review', task: 'x' });
+    expect(asks[0]!.card.choices).toEqual([{ key: 'runOn', label: 'Steps run with', value: 'claude', options: [{ value: 'claude', label: 'Claude Code', detail: null }, { value: 'cop', label: 'GitHub Copilot', detail: null }] }]);
+    // The picker says the tool, so the description doesn't.
+    expect(asks[0]!.description).not.toContain('Steps run with');
+  });
+
+  it('puts the run on the provider profile the answer picked, and says so', async () => {
+    const { tools, calls, answer } = setup();
+    answer({ reply: { choices: { runOn: 'cop' } } });
+    const run = await tools.run('s1', 'run_pipeline', { pipeline: 'review', task: 'x' });
+    expect(calls.at(-1)).toEqual({ method: 'pipelines.run', params: { pipelineId: 'builtin-review', parentSessionId: 's1', task: 'x', project: null, runOn: 'copilot', profileId: 'cop' } });
+    expect(run.text).toContain('its steps with GitHub Copilot');
+  });
+
+  it('stays on Claude Code for a pick the card never offered', async () => {
+    const { tools, calls, answer } = setup();
+    answer({ reply: { choices: { runOn: 'cdx' } } });
+    await tools.run('s1', 'run_pipeline', { pipeline: 'review', task: 'x' });
+    expect((calls.at(-1)!.params as Record<string, unknown>).runOn).toBeUndefined();
+  });
+
   it('asks, then runs under the session; an orchestrator runs a run row without a card', async () => {
     const { tools, asks, calls } = setup();
     const run = await tools.run('s1', 'run_pipeline', { pipeline: 'review', task: 'the login fix' });
@@ -513,6 +573,16 @@ describe('the helpers', () => {
     expect(asks[0]!.card.blocks).toEqual([{ label: 'Command', text: 'npm test' }]);
     expect(runs).toEqual(['test', 'test']);
     expect(await tools.run('s1', 'run_action', { action: 'Ask' })).toMatchObject({ error: true });
+  });
+
+  it('asks again when one companion chat runs the same action in another project', async () => {
+    const { tools, asks, runs } = setup();
+    await tools.run('chat', 'run_action', { action: 'test' }, false, { projectRoot: ROOT, allowed: false });
+    await tools.run('chat', 'run_action', { action: 'test' }, false, { projectRoot: ROOT, allowed: false });
+    expect(asks).toHaveLength(1);
+    await tools.run('chat', 'run_action', { action: 'test' }, false, { projectRoot: OTHER, allowed: false });
+    expect(asks).toHaveLength(2);
+    expect(runs).toEqual(['test', 'test', 'test']);
   });
 
   it('notifies at most once a minute and ten times an hour', async () => {

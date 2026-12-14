@@ -19,7 +19,7 @@ import {
 } from '@seshboard/protocol';
 import type { SessionSource } from '../claude/sessionSource.ts';
 import { createEngine } from '../engine.ts';
-import type { PermissionDecision, PermissionRequest, SessionSummary } from '@seshboard/protocol';
+import type { ApprovalCard, ApprovalChoice, PermissionDecision, PermissionRequest, SessionSummary } from '@seshboard/protocol';
 import { CompanionHub } from './companionHub.ts';
 import { companionSessions, doneSessions, githubRepoOfPage, inFolders, isWithin, promptsFor, sessionsFor } from './companionSessions.ts';
 
@@ -224,6 +224,14 @@ describe('prompts', () => {
   it('leaves out approval cards: they are answered in the session on the computer', () => {
     const card = { ...prompt('card', 's1', 3), approval: { kind: 'pipeline' as const, allowLabel: 'Save', lines: [], blocks: [], options: [], editor: null, draft: null } };
     expect(promptsFor([prompt('a', 's1', 1), card], [{ id: 's1' }]).map((p) => p.requestId)).toEqual(['a']);
+  });
+
+  it('keeps a card with a picker for the phone, which can answer it, and still leaves out the rest', () => {
+    const card = (choices?: ApprovalChoice[]): ApprovalCard => ({ kind: 'pipeline', allowLabel: 'Run', lines: [], blocks: [], options: [], ...(choices ? { choices } : {}), editor: null, draft: null });
+    const picker = { key: 'runOn', label: 'Steps run with', value: 'claude', options: [{ value: 'claude', label: 'Claude Code', detail: null }] };
+    const prompts = [prompt('a', 's1', 1), { ...prompt('run', 's1', 2), approval: card([picker]) }, { ...prompt('save', 's1', 3), approval: card() }];
+    expect(promptsFor(prompts, [{ id: 's1' }], { withChoices: true }).map((p) => p.requestId)).toEqual(['a', 'run']);
+    expect(promptsFor(prompts, [{ id: 's1' }]).map((p) => p.requestId)).toEqual(['a']);
   });
 
   it('hands an editor the prompts of its folders, and its answers to the engine', async () => {

@@ -12,8 +12,8 @@ export function CatchUpSettings() {
   return (
     <div className="grid gap-4" data-catchup-settings>
       <Toggle
-        label="Write catch-up summaries with Haiku"
-        detail="A short briefing above the conversation when a session finishes, and a plain answer to Why? on a permission. Haiku reads your prompt, Claude’s last reply and the list of tool calls, never your files, diffs or memory."
+        label="Write catch-up summaries with the helper model"
+        detail="A short briefing above the conversation when a session finishes, and a plain answer to Why? on a permission. The helper model (Claude Haiku by default) reads your prompt, Claude’s last reply and the list of tool calls, never your files, diffs or memory. If Claude Code can’t run, a GitHub Copilot session’s own agent writes it instead."
         checked={summaries}
         attr="data-catchup-summaries"
         onChange={(catchUpSummaries) => update({ catchUpSummaries })}
@@ -27,14 +27,14 @@ export function CatchUpSettings() {
         onChange={(catchUpFolded) => update({ catchUpFolded })}
       />
       <Toggle
-        label="Write the day in short with Haiku"
-        detail="A few lines on what you did each day, on Activity and Home. Haiku reads session titles, the catch-ups and your prompts, never your files. Off, you see the numbers and the list only."
+        label="Write the day in short with the helper model"
+        detail="A few lines on what you did each day, on Activity and Home. The helper model (Claude Haiku by default) reads session titles, the catch-ups and your prompts, never your files. Off, you see the numbers and the list only."
         checked={activitySummaries}
         attr="data-activity-summaries"
         onChange={(value) => update({ activitySummaries: value })}
       />
       <Notice tone="info" icon={<Info size={13} aria-hidden />}>
-        Each summary uses a few thousand Haiku tokens. They count toward your plan and show in Usage as Catch-up summaries.
+        Each summary uses a few thousand tokens of the helper model (Claude Haiku by default). They count toward its plan and show in Usage as Catch-up summaries.
       </Notice>
     </div>
   );

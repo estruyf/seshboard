@@ -121,8 +121,8 @@ export function providerCatalog({ env, home }: Pick<ProviderOptions, 'env' | 'ho
       installCommand: CODEX_INSTALL,
       // Renamed with `thread/name/set`; forked with `thread/fork`; Ask about this session in a throwaway, read-only fork;
       // its rollout file goes to the Trash; effort per turn; the queue, schedules and triggers start it like New session
-      // does, in a worktree or on a branch Seshboard makes. No rewind: `thread/revert` takes back the conversation, not the files.
-      supports: ['fork', 'rename', 'delete', 'effort', 'ask', 'worktree', 'branch', 'later', 'schedule', 'trigger'],
+      // does, in a worktree or on a branch Seshboard makes; a pipeline run moves to it when you pick it (`pipeline`: its read-only steps run in the read-only sandbox). No rewind: `thread/revert` takes back the conversation, not the files.
+      supports: ['fork', 'rename', 'delete', 'effort', 'ask', 'pipeline', 'worktree', 'branch', 'later', 'schedule', 'trigger'],
     },
     {
       id: 'antigravity',
@@ -137,7 +137,7 @@ export function providerCatalog({ env, home }: Pick<ProviderOptions, 'env' | 'ho
       // `session/fork` after a turn (agy 1.5.28 and later); Ask in a throwaway fork; the queue, schedules and
       // triggers start it like New session does, in a worktree or on a branch Seshboard makes. `agy acp` has no rename
       // or rewind.
-      supports: ['fork', 'delete', 'effort', 'ask', 'worktree', 'branch', 'later', 'schedule', 'trigger'],
+      supports: ['fork', 'delete', 'effort', 'ask', 'pipeline', 'worktree', 'branch', 'later', 'schedule', 'trigger'],
     },
     {
       id: 'vibe',
@@ -156,7 +156,7 @@ export function providerCatalog({ env, home }: Pick<ProviderOptions, 'env' | 'ho
       // a schedule and a trigger go through the same start as New session, so they need nothing of Vibe's own.
       canStart: true,
       modes: VIBE_MODES,
-      supports: ['rename', 'fork', 'rewind', 'delete', 'effort', 'ask', 'worktree', 'branch', 'later', 'schedule', 'trigger'],
+      supports: ['rename', 'fork', 'rewind', 'delete', 'effort', 'ask', 'pipeline', 'worktree', 'branch', 'later', 'schedule', 'trigger'],
     },
   ];
 }

@@ -2,7 +2,7 @@ import { ChevronDown, ChevronUp } from 'lucide-react';
 import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '../ui/Button.tsx';
 
-/** Lines of a long prompt shown before Show more. */
+/** Lines of a long prompt shown before Show more (`lines` of the component, for text that may be longer). */
 const LINES = 2;
 
 /**
@@ -16,8 +16,8 @@ export interface PromptExpansion {
 
 export const PromptExpansionContext = createContext<PromptExpansion | null>(null);
 
-/** A prompt's text, cut to two lines with Show more / Show less when it is longer. */
-export function ClampedPrompt({ itemKey, className = '', children }: { itemKey: string; className?: string; children: ReactNode }) {
+/** A prompt's text, cut to two lines (`lines`) with Show more / Show less when it is longer. */
+export function ClampedPrompt({ itemKey, className = '', lines = LINES, children }: { itemKey: string; className?: string; lines?: number; children: ReactNode }) {
   const expansion = useContext(PromptExpansionContext);
   const [ownOpen, setOwnOpen] = useState(false);
   const open = expansion ? expansion.isOpen(itemKey) : ownOpen;
@@ -29,16 +29,22 @@ export function ClampedPrompt({ itemKey, className = '', children }: { itemKey: 
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const measure = () => setLong(el.scrollHeight > LINES * parseFloat(getComputedStyle(el).lineHeight) + 1);
+    const measure = () => setLong(el.scrollHeight > lines * parseFloat(getComputedStyle(el).lineHeight) + 1);
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [lines]);
   // The cut fades out over its last line, so it reads as more text below. A mask rather than a gradient overlay, so it works on any card colour.
   return (
     <>
-      <div ref={ref} id={textId} className={`${className} ${long && !open ? 'max-h-[2lh] overflow-hidden [mask-image:linear-gradient(to_bottom,#000_1lh,transparent)]' : ''}`} data-prompt-clamped={long && !open ? true : undefined}>
+      <div
+        ref={ref}
+        id={textId}
+        style={long && !open ? { maxHeight: `${lines}lh` } : undefined}
+        className={`${className} ${long && !open ? 'overflow-hidden [mask-image:linear-gradient(to_bottom,#000_calc(100%-1lh),transparent)]' : ''}`}
+        data-prompt-clamped={long && !open ? true : undefined}
+      >
         {children}
       </div>
       {long && (

@@ -635,7 +635,7 @@ export function runPhoneStartStep(): Promise<string> {
 /**
  * New session with a provider profile (#199): picking the demo computer's Copilot profile in Options leaves Copilot's
  * models and modes (Auto mode), the box asks Copilot, Start gets ready with a task; its Codex profile (#276) leaves
- * Codex's (Plan mode), and the box asks Codex; its Vibe profile leaves Mistral Vibe's (Accept edits: the phone offers no
+ * Codex's (Plan mode, and an effort at the levels its model has), and the box asks Codex; its Vibe profile leaves Mistral Vibe's (Accept edits: the phone offers no
  * Bypass permissions), and the box asks Vibe. Reset goes back to the project's Claude Code profile. Nothing is started.
  */
 export function runPhoneProviderStep(): Promise<string> {
@@ -678,12 +678,17 @@ export function runPhoneProviderStep(): Promise<string> {
     if (codexRows !== 'run-as,profile,model,mode,worktree,branch') return `with the Codex profile, Options has ${codexRows}`;
     const codexModel = await pick('model', 'GPT-5.3 Codex Mini');
     if (codexModel) return codexModel;
+    // The model takes an effort at the levels Codex lists for it (Medium and High here): an Effort row, with just those.
+    const withEffort = (await js(`[...document.querySelectorAll('${sheet} [data-remote-choice]')].map((el) => el.dataset.remoteChoice).join(',')`)) as string;
+    if (withEffort !== 'run-as,profile,model,effort,mode,worktree,branch') return `with a Codex model that takes an effort, Options has ${withEffort}`;
+    const codexEffort = await pick('effort', 'High');
+    if (codexEffort) return codexEffort;
     const codexMode = await pick('mode', 'Plan mode');
     if (codexMode) return codexMode;
     await js("document.querySelector('[data-remote-sheet-done]').click()");
     if (!(await waitInPage(win, `!document.querySelector('${sheet}')`, 3_000))) return 'Done did not close Options';
     const codexSummary = (await js("document.querySelector('[data-remote-new-options]').getAttribute('aria-label')")) as string;
-    if (!codexSummary.includes('OpenAI Codex') || !codexSummary.includes('Plan mode')) return `with Codex, the summary reads "${codexSummary}"`;
+    if (!codexSummary.includes('OpenAI Codex') || !codexSummary.includes('High') || !codexSummary.includes('Plan mode')) return `with Codex, the summary reads "${codexSummary}"`;
     if ((await js("document.querySelector('[data-remote-new-prompt]').placeholder")) !== 'What should OpenAI Codex do?') return "the box doesn't ask Codex";
     // The Vibe profile: Mistral Vibe's modes (Bypass permissions is beyond the phone's four, as the engine filters it),
     // worktree and branch rows like Codex's, and a box that asks Vibe.

@@ -155,6 +155,17 @@ describe('Antigravity fork', () => {
     return { fake, source: agySessionSource(fake.connection, { geminiDir: geminiDir() }) };
   }
 
+  it('lets the reader process go after a fork, so the next read of it is not what the process kept when it made it', async () => {
+    const { fake, source } = forking();
+    const calls: string[] = [];
+    const restart = () => void calls.push('restart');
+    (fake.connection as { restart?: () => void }).restart = restart;
+    const request = fake.connection.request.bind(fake.connection);
+    fake.connection.request = (async (method: string, params: unknown) => (calls.push(method), request(method, params))) as typeof request;
+    await source.fork!(A, `${A}~u1~2`);
+    expect(calls.slice(-2)).toEqual(['session/close', 'restart']);
+  });
+
   it('forks after the turn of a message, for Edit and resend the turn before the prompt, and lists the fork', async () => {
     const { fake, source } = forking();
     expect(await source.fork!(A, `${A}~u1~2`)).toBe(B);

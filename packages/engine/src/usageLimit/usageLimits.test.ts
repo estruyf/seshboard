@@ -161,6 +161,23 @@ describe('UsageLimits', () => {
     expect(untimed.limits.state().resumes.map((r) => r.sessionId)).toEqual(['s1']);
   });
 
+  it('never arms a limit that resumes nothing by itself, in any mode, and says so', () => {
+    const t = open({ mode: 'always' });
+    t.limits.hit('default', 's1', { kind: 'premium_requests', resetsAt: null, message: 'Quota used up', resumes: false });
+    expect(t.limits.of('default')).toMatchObject({ resumes: false });
+    expect(t.limits.state().resumes).toEqual([]);
+    expect(() => t.limits.arm('s1', true)).toThrow(/too slowly/);
+    // Even with a reset time, and across a restart.
+    t.limits.hit('default', 's2', { ...stop(), resumes: false });
+    expect(t.limits.state().resumes).toEqual([]);
+    expect(open().limits.of('default')).toMatchObject({ resumes: false });
+    // A turn that gets through clears it, and the next limit resumes again.
+    t.limits.ok('default', 's1');
+    t.limits.hit('default', 's3', stop());
+    expect(t.limits.of('default')!.resumes).toBeUndefined();
+    expect(t.limits.state().resumes.map((r) => r.sessionId)).toEqual(['s3']);
+  });
+
   it('refuses to arm without a reset time, and can be disarmed', () => {
     const t = open();
     t.limits.hit('default', 's1', stop(null));

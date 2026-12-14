@@ -28,6 +28,12 @@ export class RoutedHostManager extends HostManager {
     return other ? { hosts: [...own.hosts, ...other.hosts], permissions: [...own.permissions, ...other.permissions] } : own;
   }
 
+  /** A profile hit or left a usage limit: Claude Code's sessions and the provider's report it, and their Up next goes on once it is cleared. */
+  override limitChanged(profileId: string): void {
+    super.limitChanged(profileId);
+    this.providers?.limitChanged(profileId);
+  }
+
   override async send(params: { sessionId: string; text: string; attachments: ImageAttachment[]; fork: boolean; mode?: SendMode }): Promise<{ sessionId: string; messageUuid: string; queued: boolean }> {
     const other = this.providerFor(params.sessionId);
     if (!other) return super.send(params);

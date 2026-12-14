@@ -370,6 +370,7 @@ export class HostManager {
   /** Visuals in replies (Settings › General): the `visualize` server sessions, and the pre-warmed process, start with. */
   private visualize: McpStdioServer | null = null;
   private skimMarks = true;
+  private showThinking = false;
   private readonly modAsks = new Map<string, (answer: ModPromptAnswer | null) => void>();
 
   constructor(private readonly deps: HostManagerDeps) {
@@ -868,7 +869,9 @@ export class HostManager {
     if (decision.behavior === 'allow') {
       const result: PermissionResult = {
         behavior: 'allow',
-        updatedInput: decision.updatedInput ?? pending.input,
+        // An approval card's input is the agent's own arguments: a bare Allow (the phone's, the menu bar's, another computer's)
+        // takes the card's defaults, never what the agent put there for its ticks and choices.
+        updatedInput: decision.updatedInput ?? (pending.request.approval ? {} : pending.input),
       };
       if (decision.always && pending.suggestions && !pending.own) result.updatedPermissions = pending.suggestions;
       // The folder joins the companion's folders before the call goes on, so its next calls there don't ask.
@@ -1335,6 +1338,16 @@ export class HostManager {
     this.discardWarm();
   }
 
+  /**
+   * Show thinking, on or off. Claude Code takes the thinking display at startup, so running sessions keep what they
+   * started with, and the warm process is dropped.
+   */
+  setShowThinking(enabled: boolean): void {
+    if (enabled === this.showThinking) return;
+    this.showThinking = enabled;
+    this.discardWarm();
+  }
+
   /** The mods surface of a running session (NOT_RUNNING otherwise). */
   mods(sessionId: string): ModsSurface {
     return this.require(sessionId).mods;
@@ -1441,6 +1454,7 @@ export class HostManager {
         browser,
         sessions,
         skimMarks: this.skimMarks,
+        showThinking: this.showThinking,
         env,
         claudePath,
         canUseTool: (...args) => (route.canUseTool ? route.canUseTool(...args) : Promise.resolve({ behavior: 'deny', message: 'Not ready' })),
@@ -1564,6 +1578,7 @@ export class HostManager {
         // Any other session asks before it starts one; a pre-warmed process has the server already, a read-only one gets none.
         sessions: warm || orchestrate || config.readOnly ? null : ((await this.deps.sessionsServer?.(() => hostRef?.sessionId ?? null, config.cwd)) ?? null),
         skimMarks: this.skimMarks,
+        showThinking: this.showThinking,
         planModeInstructions: this.deps.planModeInstructionsFor?.(config.cwd) ?? null,
         ...this.scopeGuardOf(config.cwd),
       },

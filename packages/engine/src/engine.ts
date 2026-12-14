@@ -82,6 +82,7 @@ import {
   AUTO_MODEL,
   DEFAULT_AUTO_MODEL,
   type AutoModelPrefs,
+  type HelperModel,
   type PermissionMode,
   type ResumeAtLimit,
   type AutoPick,
@@ -131,7 +132,6 @@ import {
   type RemoteAppUpdate,
   type AgentMessageApproval,
   RELAY_STARTED_ONLY,
-  inMenuOrder,
 } from '@seshboard/protocol';
 import { ClaudeAppLinks, claudeAppDirs } from './claude/claudeAppLinks.ts';
 import { LiveRegistry } from './claude/liveRegistry.ts';
@@ -222,8 +222,9 @@ import { ModelRouter, RoutingStore, stubRoute } from './autoModel/router.ts';
 import { CatchUpService } from './catchUp/catchUpService.ts';
 import { AttentionRecorder } from './attention/attentionRecorder.ts';
 import { ActivityService } from './activity/activityService.ts';
-import { stubDaySummary } from './activity/daySummary.ts';
-import { CatchUpStore, CatchUpUsageStore } from './catchUp/catchUpStore.ts';
+import { parseDaySummary, stubDaySummary } from './activity/daySummary.ts';
+import { CatchUpStore, CatchUpUsageStore, type CatchUpUsageEntry } from './catchUp/catchUpStore.ts';
+import { ProviderAsker, preferredHelper, providerFallback } from './catchUp/providerFallback.ts';
 import { stubAnswer, Summarizer } from './catchUp/summary.ts';
 import { COMMIT_SYSTEM_PROMPT, commitContext, commitMessageInput, parseCommitMessage, stubCommitMessage } from './git/commitMessage.ts';
 import { ProjectRegistry, type FolderActivity } from './projects/projectRegistry.ts';
@@ -272,7 +273,7 @@ import { AgentOutbox } from './orchestrator/agentOutbox.ts';
 import { AgentLinks } from './orchestrator/agentLinks.ts';
 import { parseRemoteKey, remoteSessionKey } from './orchestrator/remoteStart.ts';
 import { MESSAGES_PER_HOUR, MESSAGES_WITHOUT_YOU } from './orchestrator/agentWaits.ts';
-import { jobFollowUps, NO_GLOBAL_MODEL, projectIdOf, type GlobalModel } from './remote/remoteView.ts';
+import { jobFollowUps, NO_GLOBAL_MODEL, projectIdOf, providerModelLists, type GlobalModel } from './remote/remoteView.ts';
 import { readCiRuns, readPullRequests } from './companions/wakeEvents.ts';
 import { scanSkills, skillDirs } from './companions/sources.ts';
 import { CloneService, trustNeededError } from './projects/cloneService.ts';
@@ -295,6 +296,7 @@ import { SignIns } from './signIn/signIns.ts';
 import { PipelineStore } from './pipelines/pipelineStore.ts';
 import { isRunId, RunStore } from './pipelines/runStore.ts';
 import { PipelineRunner, type StepHold } from './pipelines/runner.ts';
+import { forkProviderStep as forkStep, type ProviderForkParams } from './pipelines/providerFork.ts';
 import { claudeProfileFor, limitProfileFor, triggerRunTarget } from './pipelines/runTarget.ts';
 import { findNamed, runActionsFirst, runCommand } from './pipelines/actionsFirst.ts';
 import { checkoutStamp, commitAndOpen, nothingToPush, previewPush } from './pipelines/push.ts';
@@ -456,7 +458,8 @@ export interface DemoUsage {
   remoteStarts?: Array<{ sessionId: string; deviceId: string; deviceName: string }>;
   /**
    * A file the screenshot tour writes to show a usage limit on one session, only for its picture: `{ sessionId, kind,
-   * resetsAt, held }` sets it (with `held` messages in its Up next), anything else (or no file) clears it.
+   * resetsAt, held, resumes }` sets it (with `held` messages in its Up next; `resumes: false` for a limit that resumes
+   * nothing by itself), anything else (or no file) clears it.
    */
   limitFile?: string;
   /**
@@ -588,6 +591,10 @@ export interface Engine {
   setChrome(enabled: boolean): void;
   /** Settings › Conversation › Let the agent mark its key sentences: for sessions started or resumed from now on. */
   setSkimMarks(enabled: boolean): void;
+  /** Settings › Conversation › Show thinking: Claude Code sessions started or resumed from now on send their thinking as text. */
+  setShowThinking(enabled: boolean): void;
+  /** Settings › Conversation › Helper model, from main: the provider profile and model the helpers ask in place of Haiku, or null. */
+  setHelperModel(choice: HelperModel | null): void;
   /** Visuals in replies: the `visualize` server new and resumed sessions get, or null when it is off. */
   setVisuals(server: McpStdioServer | null): void;
   /**
@@ -614,6 +621,11 @@ export interface Engine {
    * would (docs/seshboard-tools.md). The answer goes to `smoke-session-tools.jsonl` in the data folder.
    */
   smokeSessionTool(call: { sessionId: string; tool: string; args: Record<string, unknown> }): Promise<void>;
+  /**
+   * The smoke test (`stubQueueStarts` only): a profile of another provider ("Smoke <provider>", in `dir`) is there (`on`)
+   * or gone, so a step can see a card offer it. Nothing of the provider runs.
+   */
+  smokeProviderProfile(call: { on: boolean; provider: OptionalProvider; dir: string }): Promise<void>;
   /**
    * The smoke test (`stubQueueStarts` only): an MCP server asks a stand-in session something (an elicitation, as Claude
    * Code's `onElicitation` passes it on); the answer goes to `smoke-elicitations.jsonl`.
@@ -1165,6 +1177,8 @@ export function createEngine(options: EngineOptions): Engine {
     sessions.get(sessionId)?.profileId ??
     liveList().find((l) => l.sessionId === sessionId)?.profileId ??
     source.ownerOf(sessionId) ??
+    // Another provider's session not indexed yet: the profile of the host running it.
+    providerProfileOf(sessionId) ??
     profiles.defaultId();
   /** The profile new sessions in a folder's project use. */
   const folderProfile = (cwd: string) => profiles.forProject(resolver.resolve(cwd).root);
@@ -1366,6 +1380,25 @@ export function createEngine(options: EngineOptions): Engine {
   };
   for (const demo of options.demoUsage?.profiles ?? []) if (demo.history) insights.seedHistory(demo.configDir, demo.history);
   // --- Auto model -------------------------------------------------------------------------------------------------
+  /** Main sends Settings › Conversation › Helper model (null: Haiku) when the engine starts and after each change. */
+  let helperModel: HelperModel | null = null;
+  /** The one door every helper uses to ask a provider profile: two questions at once, the cheapest model remembered. */
+  const providerAsker = new ProviderAsker({
+    canAnswerOnce: (id) => providerHosts.canAnswerOnce(id),
+    cheapModel: (id) => providerHosts.cheapModel(id),
+    answerOnce: (params) => providerHosts.answerOnce(params),
+    // The picker lists Fit with AI's default model too (`fitProfiles`), so that one is asked as well.
+    models: async (id) => {
+      const ids = await providerHosts.modelIds(id);
+      const fitDefault = fitDefaults().modelFor(id);
+      return fitDefault && !ids.includes(fitDefault) ? [...ids, fitDefault] : ids;
+    },
+    log,
+  });
+  /** Asks the picked provider model in place of Haiku (`Summarizer.preferred`, `ModelRouter.preferred`). */
+  const preferred = preferredHelper({ asker: providerAsker, choice: () => helperModel });
+  /** A helper's usage scope: a provider profile's folder, or a Claude profile's config folder, as Fit with AI's tokens are. */
+  const helperScope = (profileId: string) => scopeOf(profiles.providerProfiles().find((p) => p.id === profileId)?.home ?? profiles.runtime(profileId).configDir);
   /** Main sends Settings › Conversation › Auto model when the engine starts and after each change. */
   let autoModel: AutoModelPrefs = DEFAULT_AUTO_MODEL;
   const routing = new RoutingStore(cache.db);
@@ -1377,9 +1410,10 @@ export function createEngine(options: EngineOptions): Engine {
     prefs: () => autoModel,
     // The call ran on the session's profile, so its tokens count on that login's usage.
     record: (profileId, entry) => {
-      routing.record({ ...entry, scope: scopeOf(profiles.runtime(profileId).configDir) });
+      routing.record({ ...entry, scope: helperScope(profileId) });
       broadcast('usage.tokens', { profileIds: [profileId], scan: null });
     },
+    preferred,
     log,
     ...(options.stubRouter ? { stub: stubRoute } : {}),
   });
@@ -2591,6 +2625,7 @@ export function createEngine(options: EngineOptions): Engine {
     links: hostLinks,
     ephemeral,
     keepNotes: (id, messages) => providerNotes.add(id, messages),
+    limits,
     settings: sessionSettings,
     upNext,
     onUpNext: (sessionId, queue) => broadcast('upNext.changed', { sessionId, queue }),
@@ -2665,22 +2700,21 @@ export function createEngine(options: EngineOptions): Engine {
     if (!profile) throw new Error(`Add a ${PROVIDER_NAMES[provider]} profile in Settings › Profiles to run this step.`);
     return profile.id;
   };
-  /**
-   * Forks another provider's step for the next one: the whole session (its provider's fork keeps no prompt), then the
-   * prompt, with the step's model, effort and mode for the resume.
-   */
-  const forkProviderStep = async (params: { from: string; prompt: string; model: string | null; effort: Effort | null; permissionMode: PermissionMode }): Promise<string> => {
-    if (!source.fork) throw new Error('Forking is not available');
-    const last = (await source.messages(params.from)).at(-1)?.uuid;
-    if (!last) throw new Error('That step has no conversation to fork yet.');
-    const forked = await source.fork(params.from, last);
-    owned.add(forked);
-    markOwned.run(forked, Date.now());
-    await sessions.refresh();
-    sessionSettings.set(forked, { model: params.model, effort: params.effort, permissionMode: params.permissionMode });
-    await providerHosts.send({ sessionId: forked, text: params.prompt, attachments: [] });
-    return forked;
-  };
+  /** Forks another provider's step for the next one (`pipelines/providerFork.ts`), as a session of this app. */
+  const forkProviderStep = (params: ProviderForkParams): Promise<string> =>
+    forkStep(
+      {
+        source,
+        hosts: providerHosts,
+        made: async (forked, settings) => {
+          owned.add(forked);
+          markOwned.run(forked, Date.now());
+          await sessions.refresh();
+          sessionSettings.set(forked, settings);
+        },
+      },
+      params,
+    );
   recordHostProcesses = () => hostProcesses.record(liveList(), (id) => hosts.has(id));
   recordHostProcesses();
 
@@ -2689,9 +2723,9 @@ export function createEngine(options: EngineOptions): Engine {
   const demoLimitFile = options.demoUsage?.limitFile;
   /** The session the screenshot tour stopped on a made-up limit, to clear it again. */
   let demoLimited: string | null = null;
-  const readDemoLimit = (): { sessionId?: string; kind: string; resetsAt: number; held?: string[] } | null => {
+  const readDemoLimit = (): { sessionId?: string; kind: string; resetsAt: number | null; held?: string[]; resumes?: boolean } | null => {
     try {
-      return JSON.parse(readFileSync(demoLimitFile!, 'utf8')) as { sessionId?: string; kind: string; resetsAt: number; held?: string[] } | null;
+      return JSON.parse(readFileSync(demoLimitFile!, 'utf8')) as { sessionId?: string; kind: string; resetsAt: number | null; held?: string[]; resumes?: boolean } | null;
     } catch {
       return null;
     }
@@ -2709,7 +2743,7 @@ export function createEngine(options: EngineOptions): Engine {
     const held = (wanted.held ?? []).map((text, i) => ({ id: `demo-held-${i}`, text, attachments: [], createdAt: Date.now() }));
     upNext.save(wanted.sessionId, held);
     broadcast('upNext.changed', { sessionId: wanted.sessionId, queue: held.map(summarise) });
-    limits.hit(sessionProfile(wanted.sessionId), wanted.sessionId, { kind: wanted.kind, resetsAt: wanted.resetsAt, message: null });
+    limits.hit(sessionProfile(wanted.sessionId), wanted.sessionId, { kind: wanted.kind, resetsAt: wanted.resetsAt, message: null, ...(wanted.resumes === false ? { resumes: false } : {}) });
   };
   if (demoLimitFile) watchFile(demoLimitFile, { interval: 200 }, demoLimit);
 
@@ -2717,29 +2751,51 @@ export function createEngine(options: EngineOptions): Engine {
   /** Main sends Settings › Conversation › Catch-up's "Write catch-up summaries with Haiku" at start and after each change. */
   let catchUpSummaries = true;
   const catchUpUsage = new CatchUpUsageStore(cache.db);
+  /** When Claude Code can't run, a provider session's own agent writes the helper's answer (`Summarizer.fallback`). */
+  const catchUpFallback = providerFallback({
+    // A provider profile only: a Claude Code session never falls back to a provider.
+    providerProfileOf: (id) => {
+      const profileId = providerProfileOf(id);
+      return profileId && profiles.providerOf(profileId) !== 'claude' ? profileId : undefined;
+    },
+    canAnswerOnce: (id) => providerHosts.canAnswerOnce(id),
+    cheapModel: (id) => providerHosts.cheapModel(id),
+    answerOnce: (params) => providerHosts.answerOnce(params),
+    asker: providerAsker,
+    // On the provider profile's scope (its folder), as Fit with AI's tokens are.
+    record: (profileId, sessionId, usage) => {
+      for (const { model, tokens } of usage) catchUpUsage.record({ id: `catchup-${randomUUID()}:${model}`, scope: helperScope(profileId), at: Date.now(), model, sessionId, tokens });
+      broadcast('usage.tokens', { profileIds: [profileId], scan: null });
+    },
+    log,
+  });
+  /** A helper's tokens for Usage's Catch-up summaries, on the profile the call ran on (Claude's, or the picked provider's). */
+  const recordCatchUp = (profileId: string, entry: Omit<CatchUpUsageEntry, 'scope'>) => {
+    catchUpUsage.record({ ...entry, scope: helperScope(profileId) });
+    broadcast('usage.tokens', { profileIds: [profileId], scan: null });
+  };
   const summarizer = new Summarizer({
+    fallback: catchUpFallback,
     sdk,
     env: envFor,
     claudePath: async () => (await claude)?.path,
     ephemeral,
     // The call ran on the session's profile, so its tokens count on that login's usage.
-    record: (profileId, entry) => {
-      catchUpUsage.record({ ...entry, scope: scopeOf(profiles.runtime(profileId).configDir) });
-      broadcast('usage.tokens', { profileIds: [profileId], scan: null });
-    },
+    record: recordCatchUp,
+    preferred,
     log,
     ...(options.stubCatchUp ? { stub: stubAnswer } : {}),
   });
   /** Ask Claude to commit: Haiku reads the change (up to about 10,000 tokens), so it has longer than a summary. */
+  const usableCommitMessage = (text: string) => parseCommitMessage(text) !== null;
   const commitWriter = new Summarizer({
+    fallback: catchUpFallback,
     sdk,
     env: envFor,
     claudePath: async () => (await claude)?.path,
     ephemeral,
-    record: (profileId, entry) => {
-      catchUpUsage.record({ ...entry, scope: scopeOf(profiles.runtime(profileId).configDir) });
-      broadcast('usage.tokens', { profileIds: [profileId], scan: null });
-    },
+    record: recordCatchUp,
+    preferred,
     log,
     what: 'Commit message',
     startMs: 15_000,
@@ -2755,10 +2811,8 @@ export function createEngine(options: EngineOptions): Engine {
     env: envFor,
     claudePath: async () => (await claude)?.path,
     ephemeral,
-    record: (profileId, entry) => {
-      catchUpUsage.record({ ...entry, scope: scopeOf(profiles.runtime(profileId).configDir) });
-      broadcast('usage.tokens', { profileIds: [profileId], scan: null });
-    },
+    record: recordCatchUp,
+    preferred,
     log,
     what: 'Day in short',
     startMs: 15_000,
@@ -2779,7 +2833,7 @@ export function createEngine(options: EngineOptions): Engine {
       const runtimes = new Set(profiles.runtimes().map((p) => p.id));
       const fallback = runtimes.has(profiles.defaultId()) ? profiles.defaultId() : profiles.runtimes()[0]?.id;
       const profileId = sessionIds.map((id) => sessions.get(id)?.profileId).find((id) => id && runtimes.has(id)) ?? fallback;
-      return profileId ? dayWriter.ask(profileId, 'activity', input, system) : Promise.resolve(null);
+      return profileId ? dayWriter.ask(profileId, 'activity', input, system, (text) => parseDaySummary(text) !== null) : Promise.resolve(null);
     },
     useModel: () => activitySummaries,
   });
@@ -2832,7 +2886,7 @@ export function createEngine(options: EngineOptions): Engine {
     profileOf: sessionProfile,
     agentOf: (id) => agentName(providerAdapterOf(id)?.id),
     changes: (cwd) => gitStatus.changes(cwd, 'uncommitted').catch(() => null),
-    summarize: (profileId, sessionId, input, system) => summarizer.ask(profileId, sessionId, input, system),
+    summarize: (profileId, sessionId, input, system, accept) => summarizer.ask(profileId, sessionId, input, system, accept),
     useModel: () => catchUpSummaries,
     emit: (sessionId, card) => broadcast('catchup.changed', { sessionId, catchUp: card }),
     log,
@@ -3755,13 +3809,27 @@ export function createEngine(options: EngineOptions): Engine {
     }
   };
   /** The Claude Code profile a run's Claude Code work uses: never a provider's profile, whatever its parent session runs. */
-  const claudeProfileOf = (run: { cwd: string; profileId: string | null }): string => claudeProfileFor(run.profileId, folderProfile(run.cwd), isClaudeProfile, BUILTIN_PROFILE_ID);
+  const claudeProfileOf = (run: { cwd: string; profileId: string | null; parentSessionId?: string | null }): string => claudeProfileFor(run.profileId, folderProfile(run.cwd), isClaudeProfile, BUILTIN_PROFILE_ID, run.parentSessionId ? sessionProfile(run.parentSessionId) : null);
   /** What holds a run's next step: the focus limit (it never asks), or its profile's usage limit. */
   const runHold = (run: PipelineRun): StepHold | null => {
     if (queueFocus.limit !== null && focusCount() >= queueFocus.limit) return { kind: 'focus' };
-    // A step on another provider has no usage limit to wait on: only Claude Code's host records one.
+    // A step waits for the limit of the profile it runs on: Claude Code's, or the provider's it picks.
     const step = run.pipeline.steps[run.step];
-    const limitProfile = limitProfileFor(step?.kind === 'claude' ? step : undefined, claudeProfileOf(run));
+    // A fork goes on in the forked session's profile (two Copilot profiles: the one that step ran on), as `forkProviderStep` does.
+    const fork = step?.kind === 'claude' && typeof step.start === 'object' ? step.start.fork : null;
+    const forked = fork ? runStore.steps(run.id).findLast((r) => r.index < run.step && r.step === fork && r.sessionId)?.sessionId : undefined;
+    const limitProfile = limitProfileFor(
+      step?.kind === 'claude' ? step : undefined,
+      claudeProfileOf(run),
+      (provider) => {
+        try {
+          return stepProviderProfile(provider, run.profileId);
+        } catch {
+          return null;
+        }
+      },
+      forked ? sessionProfile(forked) : null,
+    );
     const hit = limitProfile ? limits.of(limitProfile) : null;
     return hit && limitAhead(hit) ? { kind: 'limit', resetsAt: hit.resetsAt } : null;
   };
@@ -3823,7 +3891,7 @@ export function createEngine(options: EngineOptions): Engine {
       const fromProvider = providerAdapterOf(from)?.id;
       if ((fromProvider ?? null) !== (provider ?? null)) throw new Error(`A ${PROVIDER_NAMES[provider ?? 'claude']} step can't fork a ${PROVIDER_NAMES[fromProvider ?? 'claude']} step. Start it fresh instead.`);
       if (!provider) return hosts.fork({ from, text: prompt, model, effort, permissionMode, readOnly });
-      return forkProviderStep({ from, prompt, model, effort, permissionMode });
+      return forkProviderStep({ from, prompt, model, effort, permissionMode, readOnly });
     },
     send: async (sessionId, text) => {
       if (options.stubQueueStarts) {
@@ -3882,7 +3950,7 @@ export function createEngine(options: EngineOptions): Engine {
       if (options.stubQueueStarts) return { message: stubCommitMessage(''), files: 0, branch: null, base: null, problem: null };
       const profileId = claudeProfileOf(run);
       const about = run.parentSessionId ?? runStore.steps(run.id).findLast((s) => s.sessionId)?.sessionId ?? run.id;
-      return previewPush(run.cwd, async (context) => parseCommitMessage(await commitWriter.ask(profileId, about, commitMessageInput(context), COMMIT_SYSTEM_PROMPT)), {
+      return previewPush(run.cwd, async (context) => parseCommitMessage(await commitWriter.ask(profileId, about, commitMessageInput(context), COMMIT_SYSTEM_PROMPT, usableCommitMessage)), {
         env: (await shell.ready).env,
         gh: defaultGh(),
         projectBase: projectPrBase(listProjects().find((p) => p.root === run.projectRoot)?.defaults ?? {}),
@@ -4692,8 +4760,8 @@ export function createEngine(options: EngineOptions): Engine {
         if (!driver) return { problem: "This profile can't start sessions here", models: [] };
         const status = await driver.status();
         if (status.problem) return { problem: status.problem, models: [] };
-        const models = inMenuOrder(await driver.models().catch(() => []), profiles.defaultsOf(profileId).modelMenu);
-        return { problem: null, models: models.map(({ value, displayName, description, supportsEffort }) => ({ value, displayName, description, supportsEffort })) };
+        // The hidden ones come apart: a session already on one keeps its chips, New session lists the rest.
+        return { problem: null, ...providerModelLists(await driver.models().catch(() => []), profiles.defaultsOf(profileId).modelMenu) };
       },
       create: async (root, prompt, choice, images, orchestrator, title) => {
         const created = await createSession({
@@ -6904,7 +6972,7 @@ export function createEngine(options: EngineOptions): Engine {
         throw new RpcError('GIT_FAILED', error.message);
       });
       if (!context) throw new RpcError('NOTHING_TO_COMMIT', 'There is nothing to commit.');
-      const message = parseCommitMessage(await commitWriter.ask(sessionProfile(sessionId), sessionId, commitMessageInput(context), COMMIT_SYSTEM_PROMPT));
+      const message = parseCommitMessage(await commitWriter.ask(sessionProfile(sessionId), sessionId, commitMessageInput(context), COMMIT_SYSTEM_PROMPT, usableCommitMessage));
       if (!message) throw new RpcError('NO_MESSAGE', "Claude didn't write a commit message in time. Try again, or use Commit… to write one.");
       return { message };
     },
@@ -7673,6 +7741,10 @@ export function createEngine(options: EngineOptions): Engine {
       skimMarksOn = enabled;
       hosts.setSkimMarks(enabled);
     },
+    setShowThinking: (enabled) => hosts.setShowThinking(enabled),
+    setHelperModel: (choice) => {
+      helperModel = choice;
+    },
     setVisuals: (server) => hosts.setVisuals(server),
     setBrowserControl: (server) => {
       if (JSON.stringify(server) === JSON.stringify(browserBase)) return;
@@ -7696,6 +7768,13 @@ export function createEngine(options: EngineOptions): Engine {
       const companion = companionStore.get(companionId);
       if (!companion) return;
       await companions.handleFire(companion, { event, key: `smoke:${randomUUID()}`, title: 'A smoke job waits in To follow up', line: 'Not pushed, for 3 hours.', sessionId: null, projectRoot: null, url: null });
+    },
+    smokeProviderProfile: async ({ on, provider, dir }) => {
+      if (!options.stubQueueStarts || !callRpc) return;
+      const name = `Smoke ${provider}`;
+      const existing = profiles.snapshot().profiles.find((p) => p.name === name);
+      if (on && !existing) await callRpc('profiles.add', { name, color: 'blue', configDir: dir, provider });
+      else if (!on && existing) await callRpc('profiles.remove', { id: existing.id });
     },
     smokeSessionTool: async ({ sessionId, tool, args }) => {
       if (!options.stubQueueStarts) return;

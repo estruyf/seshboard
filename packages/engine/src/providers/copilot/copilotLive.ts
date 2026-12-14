@@ -3,6 +3,18 @@ import type { DriverEvents } from '../provider.ts';
 import { claudeTool, CopilotConverter, isHiddenTool, type CopilotEvent } from './copilotEvents.ts';
 import { modelOfChange } from './copilotFusion.ts';
 
+/** `session.error`'s `errorType` for the account's quota being used up (HTTP 402); a rate limit (429) is another type and passes. */
+export const QUOTA_ERROR_TYPE = 'quota';
+const QUOTA_ERROR_CODES: readonly string[] = ['quota_exceeded', 'session_quota_exceeded'];
+const WEEKLY_RATE_LIMIT_CODE = 'user_weekly_rate_limited';
+
+/** The limit a `session.error` of this type and code is, if any; `billing_not_configured` and the like stay plain errors. */
+export function copilotLimitStop(errorType: string | null, errorCode: string | null): { kind: string } | null {
+  if (errorType === QUOTA_ERROR_TYPE && (!errorCode || QUOTA_ERROR_CODES.includes(errorCode))) return { kind: 'premium_requests' };
+  if (errorType === 'rate_limit' && errorCode === WEEKLY_RATE_LIMIT_CODE) return { kind: 'weekly_rate_limit' };
+  return null;
+}
+
 /** Events that show a model call got through, or the turn is over. */
 const PROGRESS = new Set(['assistant.message_delta', 'assistant.reasoning_delta', 'assistant.usage', 'assistant.message', 'tool.execution_start', 'session.idle', 'session.error', 'abort']);
 
@@ -29,7 +41,7 @@ export class CopilotLive {
   /** Premium requests this session has used while it ran here. */
   private spent = 0;
 
-  constructor(private readonly events: Pick<DriverEvents, 'stream' | 'messages' | 'state' | 'usage' | 'model' | 'compacting' | 'apiRetry' | 'step' | 'suggestion'>) {}
+  constructor(private readonly events: Pick<DriverEvents, 'stream' | 'messages' | 'state' | 'usage' | 'model' | 'compacting' | 'apiRetry' | 'step' | 'suggestion' | 'limit'>) {}
 
   handle(event: CopilotEvent): void {
     const data = (event.data ?? {}) as Record<string, unknown>;
@@ -129,11 +141,17 @@ export class CopilotLive {
         // A guess that came before the turn ended is offered now.
         if (this.reply) this.events.suggestion?.(this.reply);
         break;
-      case 'session.error':
+      case 'session.error': {
         this.endStep();
         this.clear();
-        this.events.state('error', str(data.message) ?? 'GitHub Copilot stopped with an error');
+        const message = str(data.message) ?? 'GitHub Copilot stopped with an error';
+        // A limit of the account that resets monthly or weekly, so nothing waits for it by itself: the premium requests are used up (a 402;
+        // with an error code only the two quota ones, not a billing setup that is missing), or the weekly rate limit is hit.
+        const stop = copilotLimitStop(str(data.errorType), str(data.errorCode));
+        if (stop) this.events.limit?.({ ...stop, resetsAt: null, message, resumes: false });
+        this.events.state('error', message);
         break;
+      }
       default:
         break;
     }

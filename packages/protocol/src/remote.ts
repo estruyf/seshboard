@@ -9,7 +9,7 @@ import { AGENT_LEVELS, AGENT_MODE_CAPS } from './agentPolicy.ts';
 import { AGENT_MESSAGE_APPROVALS } from './agentMessage.ts';
 import { ChangedFile } from './git.ts';
 import { ClonePlan, CloneProgress } from './clone.ts';
-import { ApiRetry, AutoTierSchema, BackgroundTask, Effort, ImageAttachment, LiveStepSchema, ModelOption, PermissionDecision, PermissionMode, QueuedMessage, SendMode, SlashCommand, StreamDelta, WorktreeBaseSchema } from './host.ts';
+import { ApiRetry, ApprovalChoice, AutoTierSchema, BackgroundTask, Effort, ImageAttachment, LiveStepSchema, ModelOption, PermissionDecision, PermissionMode, QueuedMessage, SendMode, SlashCommand, StreamDelta, WorktreeBaseSchema } from './host.ts';
 import { Pipeline, PipelineRun, PipelineRunStep, PushPreview } from './pipelineSchema.ts';
 import { ProfileColor } from './profiles.ts';
 import { MAX_WORKER_TITLE } from './orchestrator.ts';
@@ -221,6 +221,8 @@ export const RemotePrompt = z.object({
   alwaysLabel: z.string().nullable(),
   /** What the call does, in words (a browser card's "Click “Sign in”"), when Seshboard knows better than the input. */
   detail: z.string().optional(),
+  /** The pickers of an approval card (Run pipeline's tool for the steps), with `REMOTE_FEATURE_APPROVAL_CHOICES`; answered in `updatedInput.choices`. */
+  choices: z.array(ApprovalChoice).max(4).optional(),
   createdAt: z.number(),
 });
 export type RemotePrompt = z.infer<typeof RemotePrompt>;
@@ -541,12 +543,16 @@ export const RemoteProfile = z.object({
 });
 export type RemoteProfile = z.infer<typeof RemoteProfile>;
 
+/** A model in a phone's list. `efforts` (a provider's models, from `providers.ready`): the levels it takes; left out: every level. */
+export const RemoteModel = ModelOption.pick({ value: true, displayName: true, description: true, supportsEffort: true, efforts: true });
+export type RemoteModel = z.infer<typeof RemoteModel>;
+
 /**
  * New session's choices: the models, efforts and profiles, and each project's profile and defaults. A new session
  * takes the project's defaults, then its profile's, then Seshboard's own.
  */
 export const RemoteOptions = z.object({
-  models: z.array(ModelOption.pick({ value: true, displayName: true, description: true, supportsEffort: true })),
+  models: z.array(RemoteModel),
   efforts: z.array(Effort),
   modes: z.array(RemotePermissionMode),
   profiles: z.array(RemoteProfile),
@@ -724,7 +730,13 @@ export const remoteContract = {
   requests: {
     /** The first request on a connection, after the handshake. */
     hello: {
-      params: z.object({ client: z.object({ version: z.string().max(50) }) }),
+      params: z.object({
+        client: z.object({
+          version: z.string().max(50),
+          /** What this client shows beyond what every one does (`REMOTE_FEATURE_APPROVAL_CHOICES`): the computer sends it nothing it can't show. Missing from an older one. */
+          features: z.array(z.string().max(50)).max(50).optional(),
+        }),
+      }),
       result: z.object({
         app: z.object({ version: z.string() }),
         device: z.object({ id: z.string(), name: z.string() }),
@@ -858,7 +870,12 @@ export const remoteContract = {
      */
     'providers.ready': {
       params: z.object({ profileId: ProfileId }),
-      result: z.object({ problem: z.string().nullable(), models: z.array(ModelOption.pick({ value: true, displayName: true, description: true, supportsEffort: true })) }),
+      result: z.object({
+        problem: z.string().nullable(),
+        models: z.array(RemoteModel),
+        /** The models the profile's menu hides (Settings › Profiles): a session already running on one still shows it. Left out by an older Seshboard. */
+        hidden: z.array(RemoteModel).optional(),
+      }),
     },
     /**
      * Plan usage of every Claude profile, the default first. From the computer's last check when it is less than a

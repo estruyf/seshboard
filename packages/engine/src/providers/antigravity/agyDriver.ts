@@ -12,7 +12,7 @@ import { agyMcpCall, agyPromptId, agyReplayInfo, agyToolCard } from './agyEvents
 import { agyAbilities } from './agyInit.ts';
 import { AgyLive } from './agyLive.ts';
 import { AGY_MODES, agyModeId, agyModels, agyThoughtLevel, currentValue } from './agyModes.ts';
-import { AgyUsage } from './agyUsage.ts';
+import { agyLimitReset, agyLimitText, AgyUsage } from './agyUsage.ts';
 import { AGY_MCP_REFUSED, agyCapabilities, agyCommands, isOwnServerTool } from './agyTools.ts';
 
 export interface AgyDriverOptions {
@@ -365,6 +365,11 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
 
     async start(config: DriverSessionConfig, events: DriverEvents): Promise<DriverSession> {
       const readOnly = config.readOnly === true;
+      // A read-only step checks agy's own settings first, as Ask does: with one that lets a tool run unasked it would only fail after the tool ran.
+      if (readOnly) {
+        const unsafe = agyUnsafeSettingIn(geminiDir);
+        if (unsafe) throw new Error(`Antigravity's own settings let tools run without asking, so a read-only step is off for this profile (${unsafe}).`);
+      }
       let mode: PermissionMode = config.permissionMode;
       let sessionId: string;
       let response: unknown;
@@ -409,6 +414,8 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
       let loaded = true;
       let closed = false;
       let inFlight = 0;
+      /** Prompts sent in this run, to tell a late quota read from the turn it belongs to. */
+      let turns = 0;
       let holding: (() => void) | null = release;
 
       const setOption = async (configId: string, value: string) => {
@@ -551,6 +558,7 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
         // A fire with no turn under way mustn't end this one with its error.
         if (inFlight === 0) unasked = null;
         inFlight++;
+        turns++;
         connection
           .request<AcpPromptResponse>('session/prompt', { sessionId, prompt: blocks }, { timeoutMs: null })
           .then(
@@ -573,7 +581,21 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
               if (error instanceof AcpError && (error.code === 'exited' || error.code === 'disposed')) return;
               const failed = unasked;
               unasked = null;
-              events.state('error', failed ?? startError(error).message);
+              const message = failed ?? startError(error).message;
+              const says = agyLimitText(message);
+              // In agy's clear words a used-up quota is a limit at once, with no reset time yet; the failure goes out at once either way.
+              if (says === 'limit') events.limit?.({ kind: null, resetsAt: null, message });
+              events.state('error', message);
+              if (!says) return;
+              // The reset comes from a fresh read of the quota (no tokens), and is said again when it is in: the limit merges it. A bare
+              // status code counts only if every bucket is full (it does not say which model's ran out). A failed read (its numbers are the
+              // last ones, from before) says nothing. A result for a turn that has since moved on (a new prompt) is dropped.
+              const turn = turns;
+              void (quota ? quota.get(true).then((read) => (read.error ? null : read.usage), () => null) : Promise.resolve(null)).then((usage) => {
+                const reset = agyLimitReset(usage, now(), says === 'maybe');
+                if (closed || turn !== turns || reset.resetsAt === null) return;
+                events.limit?.({ ...reset, message });
+              });
             },
           );
       };

@@ -706,6 +706,8 @@ export function createDemoWorld(home =realpathSync.native(mkdtempSync(join(tmpdi
   // Two long replies with headings, for reading mode (the smoke test and the website's picture of it).
   const reading = new Transcript(acme, 'main', now - 4 * HOUR, { scale: 1.4 })
     .user('Why is the checkout slow? Look at what the page asks the server for, and tell me what you would change. No code yet.')
+    // Thinking, folded in the activity line until Show thinking is on (the smoke test's "show thinking").
+    .assistant({ type: 'thinking', thinking: 'The page asks for the cart in several places. Let me count the requests before I guess.' })
     .tool('Grep', { pattern: 'fetchCart', path: `${acme}/src` }, 'Found 4 files')
     .say(READING_FIRST)
     .user('Go ahead with the shared cart query, and tell me how to check it.')

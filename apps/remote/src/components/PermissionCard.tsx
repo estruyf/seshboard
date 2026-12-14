@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import type { PermissionDecision, RemotePrompt } from '@seshboard/protocol/remote-client';
-import { DECLINED, promptAsk, promptKind, promptText, toolLabel } from '../lib/prompts.ts';
+import { allowWithPicks, DECLINED, initialPicks, promptAsk, promptKind, promptText, toolLabel } from '../lib/prompts.ts';
 import { editLines } from '../lib/transcript.ts';
 import { answer } from './answer.ts';
+import { ChoiceChip } from './ChoiceChip.tsx';
 import type { Client } from './Connected.tsx';
 import { Markdown } from './Markdown.tsx';
 import { Button, Kbd } from './ui.tsx';
@@ -131,6 +132,9 @@ export function PromptBody(props: Props) {
 
 function ToolPrompt({ prompt, disabled, respond, hints, compact, agent }: Props) {
   const diff = editLines(prompt.toolName, prompt.input);
+  // The card's pickers (the tool a pipeline's steps run with), text only, starting on the computer's own default.
+  const choices = prompt.choices ?? [];
+  const [picks, setPicks] = useState(() => initialPicks(prompt.choices));
   return (
     <div className="flex flex-col gap-2">
       {!compact && <h2 className="text-title font-semibold">{promptTitle(prompt, agent)}</h2>}
@@ -141,6 +145,21 @@ function ToolPrompt({ prompt, disabled, respond, hints, compact, agent }: Props)
         {diff ? diff.map((line, i) => <div key={i} className={line.kind === '+' ? 'bg-diff-added' : 'bg-diff-removed'}>{`${line.kind} ${line.text}`}</div>) : promptText(prompt)}
       </pre>
       {prompt.truncated && <p className="text-meta text-warn">This is too long to show in full. Allow approves all of it.</p>}
+      {choices.map((choice) => (
+        <div key={choice.key} className="flex items-center justify-between gap-3 text-ui" data-remote-prompt-choice={choice.key}>
+          <span className="min-w-0 text-muted">{choice.label}</span>
+          <ChoiceChip
+            label={choice.label}
+            face={choice.options.find((o) => o.value === picks[choice.key])?.label ?? choice.value}
+            selected={picks[choice.key] ?? choice.value}
+            options={choice.options.map((o) => ({ value: o.value, label: o.label, ...(o.detail ? { description: o.detail } : {}) }))}
+            onPick={(value) => setPicks((now) => ({ ...now, [choice.key]: value }))}
+            placement="above"
+            disabled={disabled}
+            hook={`prompt-${choice.key}`}
+          />
+        </div>
+      ))}
       <div className="flex gap-2 pt-1">
         {/* With Always allow, Deny and Allow take what their word needs and Always the rest, so its label fits a phone. */}
         <Button variant="danger" disabled={disabled} onClick={() => void respond({ behavior: 'deny', message: DECLINED })} className={prompt.alwaysLabel ? 'px-4!' : 'flex-1'} data-remote-deny>
@@ -152,7 +171,7 @@ function ToolPrompt({ prompt, disabled, respond, hints, compact, agent }: Props)
             <span className="truncate">{prompt.alwaysLabel}</span>
           </Button>
         )}
-        <Button variant="primary" disabled={disabled} onClick={() => void respond({ behavior: 'allow' })} className={prompt.alwaysLabel ? 'px-5!' : 'flex-[2]'} data-remote-allow>
+        <Button variant="primary" disabled={disabled} onClick={() => void respond(allowWithPicks(picks, prompt.choices))} className={prompt.alwaysLabel ? 'px-5!' : 'flex-[2]'} data-remote-allow>
           Allow
           {hints && <Kbd shortcut="a" tone="on-accent" />}
         </Button>

@@ -131,6 +131,7 @@ function recorder() {
     apiRetry: (r) => log.retries.push(r),
     step: (s) => log.steps.push(s),
     suggestion: (t) => log.suggestions.push(t),
+    limit: (stop) => log.states.push(`limit:${stop.kind}:${stop.resetsAt}:${stop.resumes}`),
   };
   return { log, events };
 }
@@ -152,6 +153,34 @@ describe('copilotDriver', () => {
     void sdk.options().onPermissionRequest({ kind: 'shell', fullCommandText: 'rm -rf /m' }, { sessionId: 's' }).then(() => (asked = true));
     await new Promise((r) => setTimeout(r, 10));
     expect(asked).toBe(false);
+  });
+
+  it("says the account's quota is used up before the failure, with nothing to resume by itself; a rate limit or any other error is none", async () => {
+    const sdk = fakeSdk();
+    const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
+    const { log, events } = recorder();
+    const session = await driver.start({ cwd: '/work/demo', model: null, permissionMode: 'default' }, events);
+    await session.send('Go', []);
+    sdk.emit({ type: 'session.error', data: { errorType: 'quota', statusCode: 402, message: 'You have no quota left' } });
+    expect(log.states.slice(-2)).toEqual(['limit:premium_requests:null:false', 'error:You have no quota left']);
+    for (const errorType of ['rate_limit', 'authentication', 'query']) sdk.emit({ type: 'session.error', data: { errorType, message: 'Nope' } });
+    expect(log.states.filter((s) => s.startsWith('limit:'))).toHaveLength(1);
+  });
+
+  it('counts a quota error with a code only for the two quota codes, and the weekly rate limit as a limit that waits for you', async () => {
+    const sdk = fakeSdk();
+    const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
+    const { log, events } = recorder();
+    const session = await driver.start({ cwd: '/work/demo', model: null, permissionMode: 'default' }, events);
+    await session.send('Go', []);
+    const fail = (errorType: string, errorCode: string | undefined) => sdk.emit({ type: 'session.error', data: { errorType, errorCode, message: `E ${errorCode}` } });
+    for (const code of ['billing_not_configured', 'something_else']) fail('quota', code);
+    fail('rate_limit', 'rate_limited');
+    expect(log.states.filter((s) => s.startsWith('limit:'))).toEqual([]);
+    fail('quota', 'quota_exceeded');
+    fail('quota', 'session_quota_exceeded');
+    fail('rate_limit', 'user_weekly_rate_limited');
+    expect(log.states.filter((s) => s.startsWith('limit:'))).toEqual(['limit:premium_requests:null:false', 'limit:premium_requests:null:false', 'limit:weekly_rate_limit:null:false']);
   });
 
   it('runs a turn: streams, asks before a tool, and ends with complete messages', async () => {
@@ -181,6 +210,19 @@ describe('copilotDriver', () => {
     expect(log.stream).toEqual([{ kind: 'text', text: 'Adding' }, { kind: 'clear', text: '' }, { kind: 'tool', text: 'Bash' }, { kind: 'clear', text: '' }]);
     expect(log.messages.map((m) => m.type)).toEqual(['assistant', 'user']);
     expect(log.done).toEqual(['p1']);
+  });
+
+  it('streams thinking, and puts the complete thinking of assistant.reasoning in the conversation', async () => {
+    const sdk = fakeSdk();
+    const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
+    const { log, events } = recorder();
+    const session = await driver.start({ cwd: '/work/demo', model: 'gpt-5-mini', permissionMode: 'default' }, events);
+    await session.send('Hi', []);
+    sdk.emit({ type: 'assistant.reasoning_delta', data: { reasoningId: 'x', deltaContent: 'Thinking' } });
+    sdk.emit({ type: 'assistant.reasoning', id: 'r1', data: { reasoningId: 'x', apiCallId: 'c1', content: 'Thinking it over.' } });
+    sdk.emit({ type: 'assistant.message', id: 'a1', data: { content: 'Hello.', apiCallId: 'c1', reasoningOpaque: 'xx' } });
+    expect(log.stream[0]).toEqual({ kind: 'thinking', text: 'Thinking' });
+    expect(log.messages.map((m) => (m.message as { content: Array<{ type: string }> }).content.map((b) => b.type))).toEqual([['thinking'], ['text']]);
   });
 
   it("shows Copilot's question on the question card and answers with the pick or what was typed", async () => {
