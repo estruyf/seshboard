@@ -185,7 +185,7 @@ export function MoreMenu({
     label: 'Start after this one…',
     icon: <Play size={12} />,
     disabled: !projectRoot,
-    onSelect: () => projectRoot && startAfter({ id: sessionId, projectRoot }),
+    onSelect: () => projectRoot && startAfter({ id: sessionId, projectRoot, profileId }),
     data: { 'data-start-after': true, 'data-tooltip': 'Queue a prompt that starts by itself once this session finishes' },
   };
   const linkEntry: MenuEntry = {

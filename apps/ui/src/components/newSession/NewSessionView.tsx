@@ -6,6 +6,7 @@ import { AUTO_MODEL, menuChoices, describe as describeRule, notWithYet, PROVIDER
 import { useProvider, useProviderReadiness, useProviders } from '../../state/providersStore.ts';
 import { ProviderUsage } from '../providers/ProviderUsage.tsx';
 import { hasPlanUsage } from '../providers/quotaText.ts';
+import { startAfterProfile } from '../providers/startable.ts';
 import { askWhat, offersProjectProfile, switchNoticeFor, type SwitchNoticeState } from './providerSwitch.ts';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { ChoiceMenu } from './ChoiceMenu.tsx';
@@ -531,6 +532,13 @@ function LocalNewSession() {
     setQueueWait({ kind: 'session', sessionId: request.sessionId });
     setQueueAuto(true);
     setStartAfterId(request.sessionId);
+    // A provider session's follow-up starts with that provider (picking another still works); Claude Code's keeps the project's profile.
+    const pin = startAfterProfile(request.profileId, profiles, catalog);
+    if (pin) {
+      pinnedProfile.current = pin;
+      setProfileOverride(pin);
+      setSwitched(null);
+    }
   }, [startAfterRequest]);
   // Start session from a selection: the session's project (through `startIn`, above, in a new worktree), the text as the
   // prompt with a link to the session, and the session to go under. Nothing starts until you press Start.

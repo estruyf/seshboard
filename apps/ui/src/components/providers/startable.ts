@@ -38,3 +38,12 @@ export function stepToolProfiles<P extends Pick<ProviderInfo, 'id' | 'canStart'>
     return profile ? [{ info, profileId: profile.id }] : [];
   });
 }
+
+/**
+ * The profile Start after this one… pins in New session: the session's own, only when another provider runs it and
+ * can start sessions. A Claude Code session keeps the project's profile, else the default; null pins nothing.
+ */
+export function startAfterProfile(profileId: string | null | undefined, profiles: readonly Pick<ClaudeProfile, 'id' | 'provider'>[], catalog: Catalog): string | null {
+  const profile = profileId ? profiles.find((p) => p.id === profileId) : undefined;
+  return profile && profile.provider !== 'claude' && providerCanStart(profile.provider, catalog) ? profile.id : null;
+}

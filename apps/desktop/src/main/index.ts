@@ -4512,6 +4512,14 @@ async function runCodexStep(win: BrowserWindow): Promise<string> {
     );
     if (!forkAsk) return 'the Codex session has no Fork on its replies, or no Ask';
 
+    // Start after this one… on the Codex session opens New session on the Codex profile, not the default one.
+    await js(`${view}.querySelector('[data-more-menu]').click()`);
+    if (!(await waitInPage(win, "!!document.querySelector('[role=menu] [data-start-after]')", 3_000))) return "the Codex session's ⋯ menu has no Start after this one…";
+    await js("document.querySelector('[role=menu] [data-start-after]').click()");
+    if (!(await waitInPage(win, `document.querySelector('[data-new-session-view] [data-profile-select]')?.dataset.value === ${JSON.stringify(profileId)}`, 5_000))) return "Start after this one… on a Codex session did not open New session on the Codex profile";
+    await js(`document.querySelector('[data-session-id="${id}"]')?.click()`);
+    if (!(await waitInPage(win, `!!${view}?.querySelector('[data-composer]')`, 10_000))) return 'the Codex session did not come back after Start after this one…';
+
     // 4b. Its other session draws the CI server's MCP App in the conversation (#289).
     const appProblem = await checkCodexMcpApp(win);
     if (appProblem) return appProblem;

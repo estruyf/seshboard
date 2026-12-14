@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { providerCanStart, startableProfiles, startLabel, stepToolProfiles } from './startable.ts';
+import { providerCanStart, startAfterProfile, startableProfiles, startLabel, stepToolProfiles } from './startable.ts';
 
 const catalog = [
   { id: 'copilot' as const, canStart: true },
@@ -44,5 +44,21 @@ describe("a pipeline step's other tools", () => {
     const two = [...profiles, { id: 'copilot-2', provider: 'copilot' as const }];
     expect(stepToolProfiles(two, catalog).map((t) => [t.info.id, t.profileId])).toEqual([['copilot', 'copilot']]);
     expect(stepToolProfiles([{ id: 'default', provider: 'claude' }], catalog)).toEqual([]);
+  });
+});
+
+describe('the profile Start after this one… pins', () => {
+  it("is a provider session's own, so its follow-up starts with that provider", () => {
+    expect(startAfterProfile('copilot', profiles, catalog)).toBe('copilot');
+  });
+
+  it("leaves a Claude Code session's profile to the project", () => {
+    expect(startAfterProfile('default', profiles, catalog)).toBeNull();
+  });
+
+  it('pins nothing for a provider that cannot start, a profile that is gone, or no profile', () => {
+    expect(startAfterProfile('codex', profiles, catalog)).toBeNull();
+    expect(startAfterProfile('removed', profiles, catalog)).toBeNull();
+    expect(startAfterProfile(null, profiles, catalog)).toBeNull();
   });
 });
