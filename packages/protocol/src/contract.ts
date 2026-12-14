@@ -1105,10 +1105,33 @@ export const contract = {
 
     // --- Folders, files and editors -----------------------------------------------------------
     /**
-     * The scratch folder quick questions run in (created when missing), one for every question. It is never a
-     * project: `projects.list` leaves it out, and adding, renaming or setting defaults for it is refused (INVALID).
+     * The folder quick questions run in (created when missing): `path` in Seshboard's home folder, where a session
+     * started with it as its folder gets a folder of its own (`<day>-<slug>`), and `legacy`, the one folder questions
+     * shared before, whose sessions stay there. Neither is a project: `projects.list` leaves them out, and adding,
+     * renaming or setting defaults for either is refused (INVALID). Their sessions' `projectRoot` is `path`.
      */
-    'questions.folder': { params: z.object({}), result: z.object({ path: AbsolutePath }) },
+    'questions.folder': { params: z.object({}), result: z.object({ path: AbsolutePath, legacy: AbsolutePath }) },
+    /**
+     * The "This looks like a project" hint of a question with a folder of its own: null for any other session, one
+     * moved already, or one whose hint was turned off. `looksLikeProject` follows what is in the folder now;
+     * `suggested` is where Move offers to put it (`~/Developer/<slug>`).
+     */
+    'questions.hint': {
+      params: z.object({ sessionId: SessionId }),
+      result: z.object({ folder: AbsolutePath, name: z.string(), suggested: AbsolutePath, looksLikeProject: z.boolean() }).nullable(),
+    },
+    /** "Don't ask for this question": its hint stays off. */
+    'questions.dismissHint': { params: z.object({ sessionId: SessionId }), result: z.object({}) },
+    /**
+     * Moves a question's own folder to `to` (which must not exist yet; its parent is made), adds it as a project, runs
+     * `git init` there when `gitInit`, and moves the session along (its process starts again there, as `switch_folder`
+     * does). Refused while its turn runs (SESSION_BUSY), for a session without a folder of its own (NOT_FOUND), and for a
+     * place that is taken or inside the questions folders (INVALID).
+     */
+    'questions.move': {
+      params: z.object({ sessionId: SessionId, to: AbsolutePath, gitInit: z.boolean().default(false) }),
+      result: z.object({ path: AbsolutePath, gitInit: z.enum(['done', 'failed', 'skipped']) }),
+    },
     /** Whether `path` is a folder (`exists` is false for a file, with `isFile` set) and the git checkout it is in. */
     'projects.inspect': { params: z.object({ path: AbsolutePath }), result: ProjectInspection },
     /**

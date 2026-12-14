@@ -147,7 +147,7 @@ export function manage(root: string | null = null): void {
 export function useProjectIconEntries() {
   const actions = useProjectActions();
   const projects = useProjects((s) => s.projects);
-  const questionsDir = useProjects((s) => s.questionsDir);
+  const questionsDirs = useProjects((s) => s.questionsDirs);
   const profiles = useProfiles((s) => s.profiles);
   const catalog = useProviders((s) => s.providers);
   const defaultProfile = profiles.find((p) => p.isDefault);
@@ -162,7 +162,7 @@ export function useProjectIconEntries() {
     { remove = true, identity = false, nested = false }: { remove?: boolean; identity?: boolean; nested?: boolean } = {},
   ): MenuEntry[] => {
     // Quick questions are not a project: no icon, name, profile or "Add to projects".
-    if (isQuestionsFolder(root, questionsDir)) return [];
+    if (isQuestionsFolder(root, questionsDirs)) return [];
     const project = projects.get(root);
     const linked = project?.profileId ?? null;
     // The account new sessions here use.

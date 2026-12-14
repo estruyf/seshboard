@@ -88,6 +88,7 @@ import { CapabilitiesDialog } from '../capabilities/CapabilitiesDialog.tsx';
 import { ChangesPanel, useChangesLayout } from '../changes/ChangesPanel.tsx';
 import { ContextMeter } from '../session/ContextMeter.tsx';
 import { LargeContextNotice } from '../session/LargeContextNotice.tsx';
+import { QuestionProjectHint } from '../session/QuestionProjectHint.tsx';
 import { effectiveDock, rightBlocked } from '../terminal/terminalLayout.ts';
 import { useHeight } from '../ui/useHeight.ts';
 import { useScrollEdge } from '../ui/useScrollEdge.ts';
@@ -631,7 +632,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   /** Failed before it wrote a transcript: nothing to resume, so the next message starts it again as a new session. */
   const restart = restartAsNew(host, { hasTranscript: summary !== null, openElsewhere: registryLive !== null });
   /** A quick question: no project actions, and no git (nothing to diff, commit or branch). The terminal still opens, in its folder. */
-  const question = useProjects((s) => isQuestionsFolder(projectRoot ?? cwd, s.questionsDir));
+  const question = useProjects((s) => isQuestionsFolder(projectRoot ?? cwd, s.questionsDirs));
   const options = sessionOptions(question);
   const running = activeHost?.state === 'running' || activeHost?.state === 'needs-you';
   const showTodos = todos.some((t) => t.status !== 'completed') && (live !== null || activeHost !== null);
@@ -3204,6 +3205,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                   </Notice>
                 )}
                 <AutoSuggestNote sessionId={sessionId} pick={autoPick} items={items} contextTokens={host?.contextTokens ?? null} />
+                {question && <QuestionProjectHint sessionId={sessionId} working={running} />}
                 <LargeContextNotice sessionId={sessionId} live={contextLive} host={host} messages={messages} working={running} chosenModel={activeHost ? (activeHost.model ?? null) : !restart && (!registryLive || leftover) ? savedModel : undefined} onCompact={compact} />
                 {autoPick && <AutoPickPopover sessionId={sessionId} pick={autoPick} items={items} cwd={cwd} />}
                 {actionsMenu.overlays}

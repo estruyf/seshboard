@@ -6690,6 +6690,11 @@
       "id": "feature:run-pipeline-with-agent",
       "name": "An agent's Run pipeline approval card says which tool the steps run with (Claude Code by default) and has a Steps run with picker for GitHub Copilot, OpenAI Codex, Google Antigravity and Mistral Vibe profiles; Run as in New session and Run pipeline in a Codex, Antigravity or Vibe session put the run on that tool",
       "page": "settings/other-agents"
+    },
+    {
+      "id": "feature:question-folders",
+      "name": "Each new quick question works in a folder of its own in Seshboard's home folder (~/.seshboard/questions/<day>-<words from the question>, ~/.seshboard-dev for a development build); questions from before stay where they were; when a question's folder starts to look like a project, a hint offers Move… (to ~/Developer/<name> or a folder you pick, added as a project, with Start a git repository there, and the conversation goes on there), Not now and Don't ask for this question",
+      "page": "new-session/quick-questions"
     }
   ]
 }

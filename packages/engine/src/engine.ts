@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, readdirSync, readFileSync, rmSync, statSync, unwatchFile, watchFile, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import {
   SKIM_MARKS_PROMPT,
   tooOldProblem,
@@ -228,7 +228,8 @@ import { ProviderAsker, preferredHelper, providerFallback } from './catchUp/prov
 import { stubAnswer, Summarizer } from './catchUp/summary.ts';
 import { COMMIT_SYSTEM_PROMPT, commitContext, commitMessageInput, parseCommitMessage, stubCommitMessage } from './git/commitMessage.ts';
 import { ProjectRegistry, type FolderActivity } from './projects/projectRegistry.ts';
-import { QuestionsFolder } from './questions/questionsFolder.ts';
+import { foldQuestions, moveFolder, nameWithoutDay, QUESTION_SYSTEM_TEXT, QuestionsFolder, QUESTIONS_FOLDER, suggestedPlace } from './questions/questionsFolder.ts';
+import { listQuestionFiles, looksLikeProject } from './questions/projectHint.ts';
 import { createAppStateStore, type JsonValue } from './db/appState.ts';
 import { ConfigDirLane } from './profiles/configDirLane.ts';
 import { AccountWatcher } from './profiles/accountWatcher.ts';
@@ -933,7 +934,13 @@ export function createEngine(options: EngineOptions): Engine {
     if (feature && providerSupports(provider, feature)) return;
     throw new RpcError('READ_ONLY_SESSION', `${action} is only available for Claude Code sessions`);
   };
-  const resolver = createProjectResolver();
+  /**
+   * Where quick questions run: each new one in a folder of its own in Seshboard's home folder (`~/.seshboard/questions`,
+   * `~/.seshboard-dev/questions` for a development build, as companions and canvases), the ones from before in the folder
+   * they shared in the data folder. Never one of the projects, so they are left out of every project list.
+   */
+  const questions = new QuestionsFolder(join(options.seshboardHome ?? join(options.dataDir, 'seshboard-home'), QUESTIONS_FOLDER), join(options.dataDir, 'questions'), cache.db);
+  const resolver = foldQuestions(createProjectResolver(), questions);
   const transcripts = new TranscriptHub(source, log);
   const owned = new Set(
     (cache.db.prepare('SELECT id FROM owned_sessions').all() as Array<{ id: string }>).map((r) => r.id),
@@ -951,8 +958,6 @@ export function createEngine(options: EngineOptions): Engine {
   const baseline = typeof storedBaseline === 'number' ? storedBaseline : Date.now();
   if (typeof storedBaseline !== 'number') appState.set('sessions.baseline', baseline);
   const projects = new ProjectRegistry(cache.db, join(options.dataDir, 'project-icons'));
-  /** Where quick questions run: never one of the projects, so it is left out of every project list. */
-  const questions = new QuestionsFolder(join(options.dataDir, 'questions'));
   const listProjects = () => projects.list(folderActivity()).filter((p) => !questions.contains(p.root));
   /** A project's own default branch, for any folder in it (its worktrees fold into it); null follows the remote's. */
   /** Throws TRUST_NEEDED for a folder in a cloned repository whose trust question isn't answered (`CloneService.trustNeeded`). */
@@ -2898,6 +2903,8 @@ export function createEngine(options: EngineOptions): Engine {
   const catchUpOnInfo = (info: SessionHostInfo) => {
     const before = hostStates.get(info.sessionId);
     hostStates.set(info.sessionId, info.state);
+    // A question's own folder keeps its last activity, for a later cleanup of quiet ones (a no-op for any other session).
+    if (before !== info.state) questions.touch(info.sessionId);
     if (info.state === 'error' && (before === 'running' || before === 'needs-you')) {
       quietly(catchUp.turnEnded(info.sessionId, { ok: false, error: info.error }));
       // A crash ends the turn without a `result`: a pipeline's step stops on it.
@@ -4420,12 +4427,21 @@ export function createEngine(options: EngineOptions): Engine {
     sync.service.pullSoon();
     // An orchestrator belongs to a project: the folder's repository, or the folder itself outside git.
     if (params.orchestrator && questions.contains(params.cwd)) throw new RpcError('INVALID', 'A quick question can\'t be an orchestrator');
+    if (questions.contains(params.cwd)) {
+      // A quick question has no checkout to branch from or switch.
+      if (params.worktree || params.checkoutBranch || params.checkoutPullRequest) throw new RpcError('INVALID', 'Quick questions have no git options');
+    }
+    // A new quick question (New session sends the questions folder itself) gets a folder of its own, named after its
+    // title or first prompt. One already in a folder of its own (a hand-off from it) stays there.
+    const questionFolder = questions.isRoot(params.cwd) ? questions.create(extra.title ?? params.prompt) : null;
+    if (questionFolder) params = { ...params, cwd: questionFolder };
     const orchestratorRoot = params.orchestrator ? resolver.resolve(params.cwd).root : null;
     if (stubCreate && options.stubQueueStarts) {
       const sessionId = `smoke-new-${randomUUID()}`;
       appendFileSync(join(options.dataDir, 'smoke-created.jsonl'), `${JSON.stringify({ sessionId, cwd: params.cwd, prompt: params.prompt, profileId: params.profileId ?? null, fastMode: params.fastMode ?? false, parentSessionId: params.parentSessionId ?? null })}\n`);
       standInHost({ sessionId, cwd: params.cwd, state: 'running', ...(params.fastMode ? { fast: { blocked: null, on: true } } : {}) });
       if (orchestratorRoot) orchestrator.mark(sessionId, orchestratorRoot);
+      if (questionFolder) questions.attach(questionFolder, sessionId);
       underParent(sessionId, params.parentSessionId);
       return { sessionId };
     }
@@ -4436,11 +4452,6 @@ export function createEngine(options: EngineOptions): Engine {
     if (provider !== 'claude') {
       if (params.worktree && !providerSupports(provider, 'worktree')) throw new RpcError('INVALID', `${PROVIDER_NAMES[provider]} can't start in a worktree yet`);
       if ((params.checkoutBranch || params.checkoutPullRequest) && !providerSupports(provider, 'branch')) throw new RpcError('INVALID', `${PROVIDER_NAMES[provider]} can't start on another branch yet`);
-    }
-    if (questions.contains(params.cwd)) {
-      // A quick question has no checkout to branch from or switch.
-      if (params.worktree || params.checkoutBranch || params.checkoutPullRequest) throw new RpcError('INVALID', 'Quick questions have no git options');
-      questions.ensure();
     }
     const folder = statSafe(params.cwd);
     if (!folder) throw new RpcError('NOT_FOUND', `Folder not found: ${params.cwd}`);
@@ -4542,7 +4553,8 @@ export function createEngine(options: EngineOptions): Engine {
         }
       : worktreeSetupFor;
     // What it reads after its agent's system prompt: an orchestrator its role, a session one started the project's instructions.
-    const appendSystem = orchestratorRoot ? orchestrator.systemTextForNew(orchestratorRoot) : (extra.appendSystem ?? null);
+    // A quick question is told it runs in a scratch folder, so it asks before it builds a project there.
+    const appendSystem = orchestratorRoot ? orchestrator.systemTextForNew(orchestratorRoot) : [extra.appendSystem, questions.contains(cwd) ? QUESTION_SYSTEM_TEXT : null].filter(Boolean).join('\n\n') || null;
     const own = { ...(orchestratorRoot ? { orchestrator: true } : {}), ...(appendSystem ? { appendSystem } : {}), ...(extra.unattended ? { unattended: true } : {}) };
     let sessionId: string;
     if (provider !== 'claude') {
@@ -4570,6 +4582,7 @@ export function createEngine(options: EngineOptions): Engine {
       const branch = where ? where.branch : checkoutPullRequest ? (await listBranches(cwd).catch(() => ({ current: null }))).current : null;
       githubOrigins.save(sessionId, origin, { cwd: top, branch });
     }
+    if (questionFolder) questions.attach(questionFolder, sessionId);
     underParent(sessionId, params.parentSessionId);
     // When the worktree made here is there: null, or git's reason it couldn't be made (it never rejects, so callers that
     // don't wait leave nothing unhandled). The session opens before it, so New session doesn't wait for git.
@@ -6080,7 +6093,9 @@ export function createEngine(options: EngineOptions): Engine {
     'session.prewarm': ({ cwd, profileId, effort }) => {
       // Other devices' changes come in while you write the prompt, so Start needn't wait for them.
       sync.service.pullSoon();
-      if (questions.contains(cwd)) questions.ensure();
+      // A new quick question starts in a folder made for it when it starts: a process warmed in the questions folder
+      // would never be used.
+      if (questions.isRoot(cwd)) return (questions.ensure(), {});
       const profile = profileId && profiles.has(profileId) ? profileId : folderProfile(cwd);
       if (statSafe(cwd)?.isDirectory()) void hosts.prewarm(cwd, profile, effort).catch((error: Error) => log('debug', `Pre-warm failed: ${error.message}`));
       return {};
@@ -6118,7 +6133,48 @@ export function createEngine(options: EngineOptions): Engine {
     'attention.lastCheckIn': () => ({ at: attentionRecorder.lastCheckIn() }),
     'activity.summary': (params) => activity.summary(params),
 
-    'questions.folder': () => ({ path: questions.ensure() }),
+    'questions.folder': () => ({ path: questions.ensure(), legacy: questions.legacy }),
+    'questions.hint': ({ sessionId }) => {
+      const record = questions.ofSession(sessionId);
+      if (!record || record.hint || !isFolder(record.path)) return null;
+      return {
+        folder: record.path,
+        name: nameWithoutDay(basename(record.path)),
+        suggested: suggestedPlace(record.path, homedir()),
+        looksLikeProject: looksLikeProject(listQuestionFiles(record.path)),
+      };
+    },
+    'questions.dismissHint': ({ sessionId }) => {
+      const record = questions.ofSession(sessionId);
+      if (record && !record.hint) questions.dismiss(record.path);
+      return {};
+    },
+    'questions.move': async ({ sessionId, to, gitInit }) => {
+      const record = questions.ofSession(sessionId);
+      if (!record || record.hint === 'moved') throw new RpcError('NOT_FOUND', 'This session has no question folder of its own to move');
+      if (questions.contains(to)) throw new RpcError('INVALID', 'Pick a place outside the questions folder');
+      if (existsSync(to)) throw new RpcError('INVALID', `There is something at ${to} already. Pick another place.`);
+      const state = hosts.list().hosts.find((h) => h.sessionId === sessionId)?.state;
+      if (state === 'running' || state === 'needs-you' || state === 'starting') throw new RpcError('SESSION_BUSY', 'Wait for Claude to finish this turn, then move it.');
+      const from = record.path;
+      moveFolder(from, to);
+      questions.moved(from, to);
+      projects.add(to);
+      // The session goes on in the new place, at once (nothing else may find its folder gone first and send it elsewhere):
+      // a folder it went into inside the question's folder comes along.
+      const now = sessionCwd(sessionId) ?? from;
+      const cwd = isSameOrInside(now, from) ? join(to, relative(from, now)) : to;
+      await moveSession(sessionId, now, cwd, 'asked');
+      sessions.republish(sessionId);
+      let initialised: 'done' | 'failed' | 'skipped' = 'skipped';
+      if (gitInit) {
+        initialised = await git(to, ['init'], { env: (await shell.ready).env, timeout: 10_000 }).then(
+          () => 'done' as const,
+          (error: Error) => (log('warn', `git init in ${to} failed: ${error.message}`), 'failed' as const),
+        );
+      }
+      return { path: to, gitInit: initialised };
+    },
     'projects.inspect': ({ path }) => {
       // A file is not a folder to work in: it reports as missing, with `isFile` so the message can say why.
       const stat = statSafe(path);

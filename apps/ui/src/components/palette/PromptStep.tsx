@@ -58,7 +58,7 @@ export function PromptStep({ root, from, worktree, chip, onBack, onChangeProject
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const project = useProjects((s) => s.projects.get(root));
-  const question = useProjects((s) => isQuestionsFolder(root, s.questionsDir));
+  const question = useProjects((s) => isQuestionsFolder(root, s.questionsDirs));
   const options = sessionOptions(question);
   const isProject = project?.added ?? false;
   const models = useHosts((s) => s.models);

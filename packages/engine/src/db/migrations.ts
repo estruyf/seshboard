@@ -1607,4 +1607,18 @@ export const migrations: readonly string[] = [
     AND json_type(work_json, '$.limits.wakes') = 'integer' AND json_extract(work_json, '$.limits.wakes') = 6
     AND json_type(work_json, '$.limits.tokens') = 'integer' AND json_extract(work_json, '$.limits.tokens') = 200000;
   `,
+  // v113: each quick question's own folder in Seshboard's home folder (`~/.seshboard/questions/<day>-<slug>`): the session
+  // it belongs to and its last activity (the seam for a later cleanup of old question folders), and what you chose about
+  // the "This looks like a project" hint (`dismissed`) or where the folder moved to. Nothing else has it.
+  `
+  CREATE TABLE question_folders (
+    path          TEXT PRIMARY KEY,
+    session_id    TEXT,
+    created_at    INTEGER NOT NULL,
+    last_activity INTEGER NOT NULL,
+    hint          TEXT,
+    moved_to      TEXT
+  );
+  CREATE INDEX question_folders_session ON question_folders (session_id);
+  `,
 ];

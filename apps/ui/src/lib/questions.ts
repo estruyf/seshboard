@@ -2,25 +2,29 @@ import { isSameOrInside, type Effort, type PermissionMode, type ProjectInfo } fr
 import { linkPermissionMode, type Choices } from '../components/newSession/choices.ts';
 
 /**
- * Quick questions: sessions started without picking a project. They all run in one scratch folder the
- * engine owns (`questions.folder`), so Claude Code sees an ordinary folder and transcripts, resume, fork and
- * search work as for any other session. The UI only names that folder differently and leaves out what a
- * project has (git, project actions, defaults).
+ * Quick questions: sessions started without picking a project. New session starts one in the questions folder the
+ * engine owns (`questions.folder`), and the engine gives each a folder of its own inside it (`~/.seshboard/questions/
+ * <day>-<slug>`), filed under the questions folder. Questions from before stay in the folder they all shared (`legacy`).
+ * Claude Code sees an ordinary folder, so transcripts, resume, fork and search work as for any other session. The UI
+ * only names these folders differently and leaves out what a project has (git, project actions, defaults).
  */
 
-/** What sessions in the scratch folder are called wherever a project's name would show. */
+/** What sessions in the questions folders are called wherever a project's name would show. */
 export const QUESTIONS_NAME = 'Questions';
 /** One of them, in New session, the palette and the session header. */
 export const QUESTION_LABEL = 'Quick question';
 
-/** Whether `path` is the scratch folder (or a folder inside it). False until the folder is known. */
-export function isQuestionsFolder(path: string | null | undefined, dir: string | null): boolean {
-  if (!path || !dir) return false;
-  return isSameOrInside(path, dir);
+/**
+ * Whether `path` is a questions folder (or a folder inside one: a question's own). `dirs` is the folder new questions
+ * start in, or every questions folder (`questionsDirs`, with the old shared one). False until they are known.
+ */
+export function isQuestionsFolder(path: string | null | undefined, dirs: string | readonly string[] | null): boolean {
+  if (!path || !dirs) return false;
+  return (typeof dirs === 'string' ? [dirs] : dirs).some((dir) => isSameOrInside(path, dir));
 }
 
 /**
- * The scratch folder as an entry in the projects map, so every place that names a session's folder says
+ * A questions folder as an entry in the projects map, so every place that names a session's folder says
  * "Questions". It is never `added` and counts no sessions, so no list of projects or folders shows it.
  */
 export function questionsEntry(dir: string): ProjectInfo {
@@ -40,10 +44,11 @@ export function questionsEntry(dir: string): ProjectInfo {
   };
 }
 
-/** The projects as the engine lists them, plus the scratch folder's entry once its path is known. */
-export function withQuestions(projects: readonly ProjectInfo[], dir: string | null): Map<string, ProjectInfo> {
-  const map = new Map(projects.filter((p) => !isQuestionsFolder(p.root, dir)).map((p) => [p.root, p]));
-  if (dir) map.set(dir, questionsEntry(dir));
+/** The projects as the engine lists them, plus an entry for each questions folder once their paths are known. */
+export function withQuestions(projects: readonly ProjectInfo[], dirs: string | readonly string[] | null): Map<string, ProjectInfo> {
+  const list = dirs === null ? [] : typeof dirs === 'string' ? [dirs] : dirs;
+  const map = new Map(projects.filter((p) => !isQuestionsFolder(p.root, list)).map((p) => [p.root, p]));
+  for (const dir of list) map.set(dir, questionsEntry(dir));
   return map;
 }
 

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { MessageChannel, type MessagePort } from 'node:worker_threads';
@@ -2113,7 +2113,7 @@ describe('events each window gets', () => {
 });
 
 describe('quick questions', () => {
-  /** A session in /work/parser and one in the questions folder (known once the engine has a data folder). */
+  /** A session in /work/parser and one from before, in the folder questions used to share (known once the engine has a data folder). */
   function connectWithQuestion(sdk?: SdkRuntime) {
     const source = (dataDir: string): SessionSource => ({
       ...fakeSource,
@@ -2123,40 +2123,126 @@ describe('quick questions', () => {
       ],
     });
     const connected = connect({ source, ...(sdk ? { sdk } : {}) });
-    return { ...connected, questions: join(connected.dataDir, 'questions') };
+    // No `seshboardHome` given: the engine uses a folder in its (temporary) data folder, never the real `~/.seshboard`.
+    return { ...connected, questions: join(connected.dataDir, 'seshboard-home', 'questions'), legacy: join(connected.dataDir, 'questions') };
   }
+  const today = () => {
+    const at = new Date();
+    return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
+  };
 
-  it('runs every question in one folder in the data folder, made when it is needed', async () => {
+  it('gives each new question a folder of its own in Seshboard\'s home folder, and leaves the old shared one alone', async () => {
     const created: Array<{ cwd?: string; model?: string; permissionMode?: string }> = [];
-    const { client, questions } = connectWithQuestion(fakeSdk(created));
+    const { client, questions, legacy } = connectWithQuestion(fakeSdk(created));
     expect(existsSync(questions)).toBe(false);
-    await expect(client.call('questions.folder', {})).resolves.toEqual({ path: questions });
+    await expect(client.call('questions.folder', {})).resolves.toEqual({ path: questions, legacy });
     expect(existsSync(questions)).toBe(true);
     // Deleted while the app runs: the next question makes it again.
     rmSync(questions, { recursive: true });
-    await client.call('session.create', { cwd: questions, prompt: 'What is a monad?' });
-    expect(existsSync(questions)).toBe(true);
-    expect(created).toEqual([expect.objectContaining({ cwd: questions, permissionMode: 'default' })]);
-    // No checkout to branch from or switch.
+    await client.call('session.create', { cwd: questions, prompt: 'How do I change the lighting on my NuPhy keyboard?' });
+    await client.call('session.create', { cwd: questions, prompt: 'How do I change the lighting on my NuPhy keyboard?' });
+    const first = join(questions, `${today()}-change-lighting-nuphy-keyboard`);
+    expect(created.map((c) => c.cwd)).toEqual([first, `${first}-2`]);
+    expect(existsSync(first) && existsSync(`${first}-2`)).toBe(true);
+    expect(created[0]).toMatchObject({ permissionMode: 'default' });
+    // The old shared folder is never made, moved or linked.
+    expect(existsSync(legacy)).toBe(false);
+    // No checkout to branch from or switch, and no folder is made for a start that is refused.
     await expect(client.call('session.create', { cwd: questions, prompt: 'hi', worktree: { name: 'x', baseRef: 'fresh' } })).rejects.toMatchObject({ code: 'INVALID' });
     await expect(client.call('session.create', { cwd: questions, prompt: 'hi', checkoutBranch: 'main' })).rejects.toMatchObject({ code: 'INVALID' });
+    expect(readdirSync(questions).sort()).toEqual([`${today()}-change-lighting-nuphy-keyboard`, `${today()}-change-lighting-nuphy-keyboard-2`]);
   });
 
-  it('never lists the folder as a project or lets it become one', async () => {
-    const { client, questions } = connectWithQuestion();
+  it('tells a question to ask before it builds a project in its folder', async () => {
+    const created: Array<{ cwd?: string }> = [];
+    const sdk = fakeSdk(created);
+    // What each session reads after Claude Code's system prompt.
+    const appended: string[] = [];
+    const { client, questions } = connectWithQuestion({
+      ...sdk,
+      query: (args) => {
+        const prompt = args.options?.systemPrompt;
+        appended.push(typeof prompt === 'object' && !Array.isArray(prompt) && prompt.type === 'preset' ? (prompt.append ?? '') : '');
+        return sdk.query(args);
+      },
+    });
+    await client.call('session.create', { cwd: questions, prompt: 'Build me a CLI' });
+    const folder = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-project-')));
+    cleanups.push(() => rmSync(folder, { recursive: true, force: true }));
+    await client.call('session.create', { cwd: folder, prompt: 'Refactor' });
+    await vi.waitFor(() => expect(appended).toHaveLength(2));
+    expect(appended[0]).toContain('ask where it should live before you create files');
+    expect(appended[1]).not.toContain('scratch folder');
+  });
+
+  it('keeps old and new questions under one Questions entry, never a project', async () => {
+    const { client, questions, legacy } = connectWithQuestion(fakeSdk([]));
     const scanned = new Promise((resolve) => client.on('sessions.changed', resolve));
     await client.call('questions.folder', {});
     await scanned;
     const { sessions } = await client.call('sessions.list', {});
-    // The session is listed like any other, in the questions folder.
+    // The question from before stays in its folder, filed under the questions folder.
+    expect(sessions.find((s) => s.id === '44444444-4444-4444-8444-444444444444')).toMatchObject({ cwd: legacy, projectRoot: questions });
     expect(sessions.map((s) => s.projectRoot).sort()).toEqual([PARSER, questions].sort());
     expect((await client.call('projects.list', {})).projects.map((p) => p.root)).toEqual([PARSER]);
-    await expect(client.call('projects.add', { path: questions })).rejects.toMatchObject({ code: 'INVALID' });
+    for (const root of [questions, legacy, join(questions, '2026-12-14-x')]) {
+      await expect(client.call('projects.add', { path: root })).rejects.toMatchObject({ code: 'INVALID' });
+    }
     await expect(client.call('projects.rename', { root: questions, name: 'Questions' })).rejects.toMatchObject({ code: 'INVALID' });
     await expect(client.call('projects.setIcon', { root: questions, icon: { kind: 'emoji', value: '❓' } })).rejects.toMatchObject({ code: 'INVALID' });
-    await expect(client.call('projects.setProfile', { root: questions, profileId: null })).rejects.toMatchObject({ code: 'INVALID' });
+    await expect(client.call('projects.setProfile', { root: legacy, profileId: null })).rejects.toMatchObject({ code: 'INVALID' });
     await expect(client.call('projects.setDefaults', { root: questions, defaults: {} })).rejects.toMatchObject({ code: 'INVALID' });
     expect((await client.call('projects.list', {})).projects.map((p) => p.root)).toEqual([PARSER]);
+    // A question from before has no folder of its own: no hint, nothing to move.
+    await expect(client.call('questions.hint', { sessionId: '44444444-4444-4444-8444-444444444444' })).resolves.toBeNull();
+  });
+
+  it('hints at a project once the folder has one, and Move takes it, the project and the session along', async () => {
+    const created: Array<{ cwd?: string }> = [];
+    const { client, questions } = connectWithQuestion(fakeSdk(created));
+    const { sessionId } = await client.call('session.create', { cwd: questions, prompt: 'NuPhy lighting tool' });
+    const folder = created[0]!.cwd!;
+    // Notes only: no hint yet.
+    writeFileSync(join(folder, 'notes.md'), '# Lighting');
+    await expect(client.call('questions.hint', { sessionId })).resolves.toMatchObject({ folder, name: 'nuphy-lighting-tool', looksLikeProject: false });
+    // A package.json in a folder Claude made: it looks like a project.
+    mkdirSync(join(folder, 'nuphy-light'));
+    writeFileSync(join(folder, 'nuphy-light', 'package.json'), '{}');
+    const hint = await client.call('questions.hint', { sessionId });
+    expect(hint).toMatchObject({ looksLikeProject: true });
+    expect(hint!.suggested.startsWith(join(homedir(), 'Developer', 'nuphy-lighting-tool'))).toBe(true);
+    // Refused inside the questions folder, and onto something that is there.
+    await expect(client.call('questions.move', { sessionId, to: join(questions, 'elsewhere') })).rejects.toMatchObject({ code: 'INVALID' });
+    const place = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-move-')));
+    cleanups.push(() => rmSync(place, { recursive: true, force: true }));
+    await expect(client.call('questions.move', { sessionId, to: place })).rejects.toMatchObject({ code: 'INVALID' });
+    // Not while Claude works in it.
+    const to = join(place, 'Developer', 'nuphy-lighting');
+    await expect(client.call('questions.move', { sessionId, to })).rejects.toMatchObject({ code: 'SESSION_BUSY' });
+    expect(existsSync(folder)).toBe(true);
+    await client.call('session.close', { sessionId });
+    await vi.waitFor(async () => expect((await client.call('hosts.list', {})).hosts.find((h) => h.sessionId === sessionId)?.state ?? 'closed').toBe('closed'));
+    // Moved: the folder with what it had, a project, and the session goes on there.
+    await expect(client.call('questions.move', { sessionId, to, gitInit: false })).resolves.toEqual({ path: to, gitInit: 'skipped' });
+    expect(existsSync(folder)).toBe(false);
+    expect(readFileSync(join(to, 'nuphy-light', 'package.json'), 'utf8')).toBe('{}');
+    expect((await client.call('projects.list', {})).projects.map((p) => p.root)).toContain(to);
+    await vi.waitFor(async () => expect((await client.call('hosts.list', {})).hosts.find((h) => h.sessionId === sessionId)?.cwd).toBe(to));
+    // Moved once: no hint, nothing more to move.
+    await expect(client.call('questions.hint', { sessionId })).resolves.toBeNull();
+    await expect(client.call('questions.move', { sessionId, to: join(place, 'again') })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+
+  it('turns the hint off for one question when asked', async () => {
+    const created: Array<{ cwd?: string }> = [];
+    const { client, questions } = connectWithQuestion(fakeSdk(created));
+    const { sessionId } = await client.call('session.create', { cwd: questions, prompt: 'A script' });
+    writeFileSync(join(created[0]!.cwd!, 'run.py'), 'print(1)');
+    await expect(client.call('questions.hint', { sessionId })).resolves.toMatchObject({ looksLikeProject: true });
+    await client.call('questions.dismissHint', { sessionId });
+    await expect(client.call('questions.hint', { sessionId })).resolves.toBeNull();
+    // The folder stays where it is.
+    expect(existsSync(join(created[0]!.cwd!, 'run.py'))).toBe(true);
   });
 });
 

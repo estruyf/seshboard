@@ -119,6 +119,7 @@ export function usePaletteContext(): PaletteContext {
   const projects = useProjects((s) => s.projects);
   const projectFilter = useProjects((s) => s.filter);
   const questionsDir = useProjects((s) => s.questionsDir);
+  const questionsDirs = useProjects((s) => s.questionsDirs);
   const cloneEnabled = useCloneEnabled();
   const syncState = useSync((s) => (s.status ? (s.status.state === 'off' ? 'off' : 'on') : null));
   const prefs = usePreferences((s) => s.prefs);
@@ -205,7 +206,7 @@ export function usePaletteContext(): PaletteContext {
   }, [id, baseRows, sessions, live, hosts, permissions, models, digest, catchUps, collapsedCatchUps, prefs.catchUpSummaries, prefs.catchUpFolded, webOpen]);
 
   // A quick question has no project (no actions, no "New session in …") and no git.
-  const question = isQuestionsFolder(session?.projectRoot ?? session?.cwd, questionsDir);
+  const question = isQuestionsFolder(session?.projectRoot ?? session?.cwd, questionsDirs);
   const git = useGitState(question ? null : (session?.cwd ?? null), session?.running ?? false, useReadOnlyFork(id));
   const projectRoot = question ? null : (session?.projectRoot ?? null);
   const { actions } = useProjectActionList(projectRoot);
@@ -214,7 +215,7 @@ export function usePaletteContext(): PaletteContext {
   // The saved prompts of the message box on screen: its project's, else only the ones for every project.
   const composer = activeComposer(boxes, view === 'session' ? 'session' : view === 'new-session' ? 'new' : 'other', selectedId);
   const promptRoot = composer ? (view === 'new-session' ? draftRoot(composer.key) : projectRoot) : null;
-  const { prompts: savedPrompts } = useSavedPrompts(promptRoot && !isQuestionsFolder(promptRoot, questionsDir) ? promptRoot : null);
+  const { prompts: savedPrompts } = useSavedPrompts(promptRoot && !isQuestionsFolder(promptRoot, questionsDirs) ? promptRoot : null);
   const currentRoot = view === 'project' && pageRoot ? pageRoot : projectRoot && isAbsolutePath(projectRoot) ? projectRoot : projectFilter;
   // ⌘J's panel: the session's, or outside a session the window's own, which starts in the project on screen.
   const owner = terminalOwner(view, id);
