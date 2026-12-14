@@ -84,6 +84,8 @@ export function toolStepLabel(name: string, input: unknown, cwd: string | null):
       return step('Search for', short(str(i.pattern) ?? ''));
     case 'Glob':
       return step('Find', short(str(i.pattern) ?? 'files'));
+    case 'LS':
+      return step('List', str(i.path) ? relative(String(i.path), cwd) : 'files');
     case 'WebFetch':
       return step('Fetch', short(str(i.url) ?? 'a page'));
     case 'WebSearch':

@@ -130,17 +130,117 @@ describe('codexMessages', () => {
     }
   });
 
-  it('shows a command that does more than print a whole file as Bash, with its command', () => {
-    const read = (command: string) =>
-      ({ type: 'commandExecution', id: command, command, cwd: '/r', status: 'completed', commandActions: [{ type: 'read', command, name: 'f.ts', path: '/r/f.ts' }], aggregatedOutput: 'x', exitCode: 0, durationMs: 1 });
-    const turn = { id: 't', items: ["/bin/zsh -lc 'cat f.ts'", "/bin/zsh -lc 'cat f.ts | head'", "/bin/zsh -lc 'nl -ba f.ts | sed -n 1,80p'", "/bin/zsh -lc 'cat -n f.ts'"].map(read), status: 'completed' } as unknown as Turn;
-    const uses = codexMessages([turn]).flatMap((m) => normaliseMessage(m).blocks).filter((b) => b.type === 'tool_use');
-    expect(uses.map((b) => b.type === 'tool_use' && [b.name, b.input])).toEqual([
-      ['Read', { file_path: '/r/f.ts' }],
-      ['Bash', { command: 'cat f.ts | head' }],
-      ['Bash', { command: 'nl -ba f.ts | sed -n 1,80p' }],
-      ['Bash', { command: 'cat -n f.ts' }],
-    ]);
+  describe('commands as tool cards', () => {
+    type Action = Record<string, unknown>;
+    /** Codex's items for these commands, with the actions it parsed (as in its rollout files), run in /r. */
+    const cards = (rows: Array<[string, Action[], { exitCode?: number; status?: string }?]>) => {
+      const items = rows.map(([command, commandActions, over], i) => ({ type: 'commandExecution', id: `c${i}`, command, cwd: '/r', status: over?.status ?? 'completed', commandActions, aggregatedOutput: 'out', exitCode: over?.exitCode ?? 0, durationMs: 1 }));
+      const turn = { id: 't', items, status: 'completed' } as unknown as Turn;
+      const uses = codexMessages([turn]).flatMap((m) => normaliseMessage(m).blocks).filter((b) => b.type === 'tool_use');
+      return uses.map((b) => b.type === 'tool_use' && [b.name, b.input]);
+    };
+    const read = (command: string, path = 'f.ts'): Action[] => [{ type: 'read', command, name: 'f.ts', path }];
+    const search = (command: string): Action[] => [{ type: 'search', command, query: 'x', path: 'apps' }];
+
+    it('shows a read of whole file or lines as Read with its range, and anything more as Bash', () => {
+      expect(
+        cards([
+          ["/bin/zsh -lc 'cat f.ts'", read('cat f.ts')],
+          ["/bin/zsh -lc \"sed -n '1,240p' apps/a.ts\"", read('x', 'apps/a.ts')],
+          ["/bin/zsh -lc \"sed -n '10,20p' 'apps/a b.ts'\"", read('x', 'apps/a b.ts')],
+          ["/bin/zsh -lc 'sed -n 5p /abs/f.ts'", read('x', '/abs/f.ts')],
+          ["/bin/zsh -lc 'sed -n 7,\\$p f.ts'", read('x')],
+          ["/bin/zsh -lc 'head -n 30 f.ts'", read('x')],
+          ["/bin/zsh -lc 'head -5 f.ts'", read('x')],
+          ["/bin/zsh -lc 'nl -ba f.ts | sed -n 1,80p'", read('x')],
+          ["/bin/zsh -lc 'cat f.ts | head'", read('x')],
+          // More than the card says.
+          ["/bin/zsh -lc 'cat f.ts | grep x'", read('x')],
+          ["/bin/zsh -lc \"cat f.ts | sed -n '55,210p;335,500p'\"", read('x')],
+          ["/bin/zsh -lc 'cat f.ts > g.ts'", read('x')],
+          ["/bin/zsh -lc 'cat f.ts; ls'", read('x')],
+          ["/bin/zsh -lc 'cat -n f.ts'", read('x')],
+          ["/bin/zsh -lc 'tail -n 5 f.ts'", read('x')],
+          ["/bin/zsh -lc 'sed -i s/a/b/ f.ts'", read('x')],
+          ["/bin/zsh -lc 'cat $F'", read('x')],
+          ["/bin/zsh -lc 'cat *.ts'", read('x')],
+        ]),
+      ).toEqual([
+        ['Read', { file_path: '/r/f.ts' }],
+        ['Read', { file_path: '/r/apps/a.ts', offset: 1, limit: 240 }],
+        ['Read', { file_path: '/r/apps/a b.ts', offset: 10, limit: 11 }],
+        ['Read', { file_path: '/abs/f.ts', offset: 5, limit: 1 }],
+        ['Read', { file_path: '/r/f.ts', offset: 7 }],
+        ['Read', { file_path: '/r/f.ts', offset: 1, limit: 30 }],
+        ['Read', { file_path: '/r/f.ts', offset: 1, limit: 5 }],
+        ['Read', { file_path: '/r/f.ts', offset: 1, limit: 80 }],
+        ['Read', { file_path: '/r/f.ts', offset: 1, limit: 10 }],
+        ['Bash', { command: 'cat f.ts | grep x' }],
+        ['Bash', { command: "cat f.ts | sed -n '55,210p;335,500p'" }],
+        ['Bash', { command: 'cat f.ts > g.ts' }],
+        ['Bash', { command: 'cat f.ts; ls' }],
+        ['Bash', { command: 'cat -n f.ts' }],
+        ['Bash', { command: 'tail -n 5 f.ts' }],
+        ['Bash', { command: 'sed -i s/a/b/ f.ts' }],
+        ['Bash', { command: 'cat $F' }],
+        ['Bash', { command: 'cat *.ts' }],
+      ]);
+    });
+
+    it('shows a search as Grep and a listing as LS', () => {
+      expect(
+        cards([
+          [String.raw`/bin/zsh -lc 'rg -n '\''foo\(|bar'\'' apps/libraries'`, search('x')],
+          ["/bin/zsh -lc 'rg -i -g *.ts foo'", search('x')],
+          ["/bin/zsh -lc \"rg -l -g '*.ts' foo src\"", search('x')],
+          ["/bin/zsh -lc 'grep -rn foo src'", search('x')],
+          ["/bin/zsh -lc 'ls'", [{ type: 'listFiles', command: 'ls', path: null }]],
+          ["/bin/zsh -lc 'ls -la apps'", [{ type: 'listFiles', command: 'ls', path: 'apps' }]],
+          // More than the card says.
+          ["/bin/zsh -lc 'rg foo | head -5'", search('x')],
+          ["/bin/zsh -lc 'rg foo a b'", search('x')],
+          ["/bin/zsh -lc 'rg -r bar foo'", search('x')],
+          ["/bin/zsh -lc 'rg -A 3 foo'", search('x')],
+          ["/bin/zsh -lc 'ls -R'", [{ type: 'listFiles', command: 'ls', path: null }]],
+          ["/bin/zsh -lc 'ls a b'", [{ type: 'listFiles', command: 'ls', path: null }]],
+        ]),
+      ).toEqual([
+        ['Grep', { pattern: String.raw`foo\(|bar`, path: 'apps/libraries' }],
+        ['Bash', { command: 'rg -i -g *.ts foo' }],
+        ['Grep', { pattern: 'foo', path: 'src', glob: '*.ts', output_mode: 'files_with_matches' }],
+        ['Grep', { pattern: 'foo', path: 'src' }],
+        ['LS', { path: '/r' }],
+        ['LS', { path: '/r/apps' }],
+        ['Bash', { command: 'rg foo | head -5' }],
+        ['Bash', { command: 'rg foo a b' }],
+        ['Bash', { command: 'rg -r bar foo' }],
+        ['Bash', { command: 'rg -A 3 foo' }],
+        ['Bash', { command: 'ls -R' }],
+        ['Bash', { command: 'ls a b' }],
+      ]);
+    });
+
+    it('keeps Bash for several actions, unknown ones, and a command that failed', () => {
+      expect(
+        cards([
+          ["/bin/zsh -lc 'cat f.ts'", [...read('x'), ...read('y')]],
+          ["/bin/zsh -lc 'cat f.ts'", [{ type: 'unknown', command: 'cat f.ts' }]],
+          ["/bin/zsh -lc 'cat f.ts'", [], undefined],
+          ["/bin/zsh -lc 'cat f.ts'", read('x'), { exitCode: 1 }],
+          ["/bin/zsh -lc 'rg foo'", search('x'), { exitCode: 1 }],
+          ["/bin/zsh -lc 'cat f.ts'", read('x'), { status: 'declined', exitCode: 0 }],
+          // A search of a type Codex did not parse as one.
+          ["/bin/zsh -lc 'rg foo'", read('x')],
+        ]),
+      ).toEqual([['Bash', { command: 'cat f.ts' }], ['Bash', { command: 'cat f.ts' }], ['Bash', { command: 'cat f.ts' }], ['Bash', { command: 'cat f.ts' }], ['Bash', { command: 'rg foo' }], ['Bash', { command: 'cat f.ts' }], ['Bash', { command: 'rg foo' }]]);
+    });
+
+    it('unwraps a command the model wrapped in a shell again', () => {
+      expect(cards([[`/bin/zsh -lc "/bin/zsh -lc 'sed -n 1,5p f.ts'"`, read('x')], [`/bin/zsh -lc "bash -lc 'git status'"`, []]])).toEqual([
+        ['Read', { file_path: '/r/f.ts', offset: 1, limit: 5 }],
+        ['Bash', { command: 'git status' }],
+      ]);
+    });
   });
 
   it('shows a rename without changes as a move', () => {
@@ -197,6 +297,8 @@ describe('shellCommand', () => {
     expect(shellCommand("/bin/zsh -lc 'a' 'b'")).toBe("/bin/zsh -lc 'a' 'b'");
     expect(shellCommand('/bin/zsh -lc "echo $HOME"')).toBe('/bin/zsh -lc "echo $HOME"');
     expect(shellCommand('git status')).toBe('git status');
+    expect(shellCommand(`/bin/zsh -lc '/bin/bash -lc "echo hi"'`)).toBe('echo hi');
+    expect(shellCommand(`/bin/zsh -lc "/bin/zsh -lc 'git status'"`)).toBe('git status');
   });
 });
 
