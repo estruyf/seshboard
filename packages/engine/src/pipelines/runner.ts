@@ -510,10 +510,12 @@ export class PipelineRunner {
     const before = verdictStep && turn.outcome === 'clean' ? (this.deps.runs.steps(run.id).find((s) => s.index === run.step && s.round === run.round)?.verdict ?? null) : null;
     const verdict = read ?? before;
     // No plan card on this provider: the step's last reply is its plan, as an approved plan is for Claude Code.
-    const plan = step && planAsReadOnly(step) && turn.outcome === 'clean' && run.sentBackTo === null ? ((await this.deps.lastReply(sessionId).catch(() => null))?.slice(0, 20_000) ?? null) : null;
+    const planned = !!step && planAsReadOnly(step) && turn.outcome === 'clean' && run.sentBackTo === null;
+    const plan = planned ? ((await this.deps.lastReply(sessionId).catch(() => null))?.slice(0, 20_000) ?? null) : null;
     const going = nextStep({ ...run, autoPush: run.pipeline.autoPush }, steps, { outcome: turn.outcome, waitsForYou: waitsForYou(turn.catchUp), verdict });
     // A plan with no card to approve is reviewed here: the run waits for Continue, as it waits on a Claude Code plan card, unless the step approves it or nobody is there.
-    const review = plan !== null && step?.kind === 'claude' && !step.approvePlan && !run.unattended && going.kind !== 'stop';
+    // Decided from the step, not from whether its text could be read: a reader that fails must not let the next step write unreviewed.
+    const review = planned && step?.kind === 'claude' && !step.approvePlan && !run.unattended && going.kind !== 'stop';
     const next: NextStep = review ? { kind: 'stop', reason: `${step!.name} waits for you to review the plan.` } : going;
     if (run.sentBackTo !== null) {
       // The step the changes went to: its row stays as it is, only its reason says how the round went.

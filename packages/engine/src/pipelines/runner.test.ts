@@ -271,6 +271,11 @@ describe('PipelineRunner', () => {
     await vibe.w.runner.continue(vibe.started.run.id);
     expect(vibe.w.started).toHaveLength(2);
     expect(vibe.w.runner.isReadOnly(vibe.w.last().id)).toBe(false);
+    // A plan whose text could not be read still waits for you: Execute must not write unreviewed.
+    const unread = await run('vibe');
+    await unread.w.end(unread.first.id, 'clean');
+    expect(unread.w.state(unread.started.run.id)).toMatchObject({ run: { status: 'waiting', waitingFor: 'you', reason: 'Plan waits for you to review the plan.' } });
+    expect(unread.w.started).toHaveLength(1);
     // A step that approves its plan, and a run without you, go straight on.
     for (const [name, change] of [['approvePlan', { approvePlan: true }], ['unattended', {}]] as const) {
       const steps = [{ ...plan!, provider: 'vibe' as const, ...change }, { ...execute!, provider: 'vibe' as const, start: 'fresh' as const }];
