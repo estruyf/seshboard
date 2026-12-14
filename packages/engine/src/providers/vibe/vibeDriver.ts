@@ -337,7 +337,7 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
           // A tool Vibe's own config let run with no callback, that the fork may not use: the turn stops, and says why.
           entry: (entry) => {
             if (unaskedRan) return;
-            const tool = vibeRanUnasked(entry, (name, card) => allows(name, card) || vibeReadsOnly(card));
+            const tool = vibeRanUnasked(entry, (name, card) => allows(name, card) || vibeReadsOnly(card, cwd));
             if (!tool) return;
             unaskedRan = true;
             error = unaskedMessage(tool, 'this turn');
@@ -489,7 +489,7 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
           ? {
               entry: (entry: Loose) => {
                 if (unasked !== null) return;
-                const tool = vibeRanUnasked(entry);
+                const tool = vibeRanUnasked(entry, (_tool, card) => vibeReadsOnly(card, config.cwd));
                 if (!tool) return;
                 unasked = unaskedMessage(tool);
                 log('warn', `Vibe ${sessionId}: ${unasked}`);

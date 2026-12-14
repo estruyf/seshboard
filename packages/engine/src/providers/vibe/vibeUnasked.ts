@@ -95,11 +95,11 @@ function commandsOf(line: string): Array<{ words: string[]; globbed: boolean }> 
  */
 const WINDOWS_PLAIN = /^[A-Za-z0-9_ .\-/\\:=,+*?]+$/;
 
-/** One command, as words, only reads: one of Vibe's own readers without an option that writes, or a git status, diff, log or show. */
-function commandReadsOnly(words: string[], globbed: boolean): boolean {
+/** One command, as words, only reads: one of Vibe's own readers without an option that writes, or a git status, diff, log or show in `cwd` (a git read counts only where the repository's config runs no program, so no folder refuses it). */
+function commandReadsOnly(words: string[], globbed: boolean, cwd: string | null): boolean {
   const [name, ...args] = words;
   if (!name) return false;
-  if (name === 'git') return isReadOnlyTool('Bash', { command: words.join(' ') }) && !globbed;
+  if (name === 'git') return isReadOnlyTool('Bash', { command: words.join(' ') }, cwd) && !globbed;
   if (!READ_COMMANDS.has(name)) return false;
   const writes = WRITES[name];
   if (!writes) return true;
@@ -110,14 +110,14 @@ function commandReadsOnly(words: string[], globbed: boolean): boolean {
   return !args.some((a) => writes(a) || writes(a.replace(/\\/g, '')));
 }
 
-/** Whether a shell line only reads: each of its commands one that `commandReadsOnly` takes. `platform` says which shell runs it. */
-export function vibeCommandReadsOnly(line: string, platform: NodeJS.Platform = process.platform): boolean {
+/** Whether a shell line only reads: each of its commands one that `commandReadsOnly` takes. `platform` says which shell runs it, `cwd` the folder it runs in. */
+export function vibeCommandReadsOnly(line: string, platform: NodeJS.Platform = process.platform, cwd: string | null = null): boolean {
   const trimmed = line.trim();
-  if (platform === 'win32') return WINDOWS_PLAIN.test(trimmed) && commandReadsOnly(trimmed.split(/\s+/), /[*?]/.test(trimmed));
+  if (platform === 'win32') return WINDOWS_PLAIN.test(trimmed) && commandReadsOnly(trimmed.split(/\s+/), /[*?]/.test(trimmed), cwd);
   const commands = commandsOf(trimmed);
   if (!commands) return false;
   const run = commands.filter((c) => c.words.length > 0);
-  return run.length > 0 && run.every(({ words, globbed }) => commandReadsOnly(words, globbed));
+  return run.length > 0 && run.every(({ words, globbed }) => commandReadsOnly(words, globbed, cwd));
 }
 
 /**
@@ -125,9 +125,9 @@ export function vibeCommandReadsOnly(line: string, platform: NodeJS.Platform = p
  * default that touches no file of the project (its to-do list, loading a skill, a question to you, its read-only
  * `explore` subagent). Anything else, an unknown tool included, does not.
  */
-export function vibeReadsOnly(card: { name: string; input: Loose }, platform: NodeJS.Platform = process.platform): boolean {
-  if (card.name === 'Bash') return vibeCommandReadsOnly(str(card.input.command) ?? '', platform);
-  if (isReadOnlyTool(card.name, card.input)) return true;
+export function vibeReadsOnly(card: { name: string; input: Loose }, cwd: string | null, platform: NodeJS.Platform = process.platform): boolean {
+  if (card.name === 'Bash') return vibeCommandReadsOnly(str(card.input.command) ?? '', platform, cwd);
+  if (isReadOnlyTool(card.name, card.input, cwd)) return true;
   if (card.name === 'TodoWrite' || card.name === 'Skill' || card.name === 'AskUserQuestion') return true;
   return card.name === 'Agent' && card.input.subagent_type === 'explore';
 }
@@ -141,7 +141,7 @@ const ANSWERED = 'user';
  * in the callback never sees it. Its entry says so once it ran (`state.approvalSource`, `state.decision: execute`).
  * The card name of an `effect` entry that ran that way and that `allows` doesn't let through; null for anything else.
  */
-export function vibeRanUnasked(entry: Loose, allows: (toolName: string, card: { name: string; input: Loose }) => boolean = (_tool, card) => vibeReadsOnly(card)): string | null {
+export function vibeRanUnasked(entry: Loose, allows: (toolName: string, card: { name: string; input: Loose }) => boolean = (_tool, card) => vibeReadsOnly(card, null)): string | null {
   if (entry.type !== 'effect') return null;
   const state = obj(entry.state);
   // Not there yet: it comes in the patch that ends the call (`history/entryUpdated`).
