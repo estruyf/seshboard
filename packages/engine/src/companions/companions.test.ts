@@ -1,3 +1,4 @@
+import type { SkillInfo } from './sources.ts';
 import { writeCompanionReply } from '@seshboard/protocol';
 import { workAllows } from './lookGuard.ts';
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -1614,6 +1615,20 @@ describe('Companions: sources', () => {
     ]);
     expect(sources[0]!.comesWith).toEqual(['productive-api']);
     await expect(companions.addSource(id, { kind: 'skill', ref: 'productiv', level: 'read' })).rejects.toThrow('No skill called /productiv is installed.');
+  });
+
+  it('adds a skill it cannot find only with anyway, as Not found, and it works once installed (prefixed or not)', async () => {
+    let installed: SkillInfo[] = [];
+    const { companions } = setup({ sources: { skills: () => installed, mcp: async () => [], gh: async () => ({ code: 0, stdout: '', stderr: '' }) } });
+    const { id } = await companions.create(DRAFT);
+    await expect(companions.addSource(id, { kind: 'skill', ref: 'productive-api-personal', level: 'read' })).rejects.toThrow('No skill called /productive-api-personal is installed.');
+    await expect(companions.addSource(id, { kind: 'skill', ref: 'not a name', level: 'read', anyway: true })).rejects.toThrow('is not a skill’s name');
+    const sourceId = await companions.addSource(id, { kind: 'skill', ref: '/productive-api-personal', level: 'read', anyway: true });
+    expect(companions.infos()[0]!.sources.map((s) => [s.ref, s.status.state, s.status.word])).toEqual([['productive-api-personal', 'failed', 'Not found']]);
+    // Synced from claude.ai later: Claude Code names it anthropic-skills:…, and Test again finds it by its bare name.
+    installed = [{ name: 'anthropic-skills:productive-api-personal', dir: '/s', description: 'Productive, personal.', keyPath: null, keyField: null, keychain: null, readme: null, text: '' }];
+    expect(await companions.testSource(id, sourceId)).toMatchObject({ state: 'ok', word: 'Works' });
+    expect(companions.infos()[0]!.sources[0]).toMatchObject({ status: { state: 'ok' }, description: 'Productive, personal.' });
   });
 
   it('adds a connector with its tools grouped, signed out, and GitHub connected as you', async () => {

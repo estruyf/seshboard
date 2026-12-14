@@ -162,7 +162,7 @@ import { companionScopeCheck, OUT_OF_SCOPE_REASON, outsideFileReason, type Scope
 import { systemTempScope, type TempScope } from './tempFolders.ts';
 import { diskFolders, holdsEverything, normaliseFolder, offerFolder, type FolderDisk } from './reachFolders.ts';
 import { companionThereTarget } from './companionsElsewhere.ts';
-import { ghStatusOf, mcpStatus, serverToolsOf, skillDeps, skillStatus, writeKey, type SkillInfo } from './sources.ts';
+import { findSkill, ghStatusOf, mcpStatus, serverToolsOf, skillDeps, skillStatus, writeKey, type SkillInfo } from './sources.ts';
 import type { StoredSource } from './companionStore.ts';
 import { automationFires, betaFires, ciTwiceFires, followUpFires, newPrFires, questionFires, type AutomationFailure, type BetaCount, type CiRun, type FollowUpJob, type PullRequestInfo } from './wakeEvents.ts';
 
@@ -434,6 +434,9 @@ export interface RemoteAskEnd {
  * sessions in their projects. Each start asks you on a card in the companion's session; it goes through the same holds
  * as any other (the focus and usage limits), and runs with the project's own mode, model and worktree base.
  */
+
+/** A skill's name as Claude Code writes it: letters, digits, dots, dashes and underscores, a plugin's with a colon. */
+const SKILL_REF = /^[\w.-]+(?::[\w.-]+)*$/;
 export class Companions {
   /** Starts that wait in the queue: which companion asked, and for what. In memory, as the orchestrator's children. */
   private readonly items = new Map<string, { companionId: string; projectRoot: string; title: string; reportBack: boolean }>();
@@ -1314,7 +1317,7 @@ export class Companions {
   sourceViews(companion: StoredCompanion): SourceView[] {
     const skills = this.deps.sources?.skills(companion) ?? [];
     return this.deps.store.sourcesOf(companion.id).map((s) => {
-      const skill = s.kind === 'skill' ? skills.find((k) => k.name === s.ref) : undefined;
+      const skill = s.kind === 'skill' ? (findSkill(skills, s.ref) ?? undefined) : undefined;
       return {
         id: s.id,
         kind: s.kind,
@@ -1343,13 +1346,16 @@ export class Companions {
 
   /**
    * Adds a source (or changes the one of that kind and name), tested right away. A skill brings the skills it builds on
-   * along, at Read, unless they are there already.
+   * along, at Read, unless they are there already. A skill it can't find is added only with `anyway`, as Not found: it
+   * may not be installed yet, and it is tested again before each run and on Test again.
    */
-  async addSource(id: string, input: { kind: CompanionSource['kind']; ref: string; level: SourceLevel; notes?: string; tools?: Record<string, boolean> }): Promise<string> {
+  async addSource(id: string, input: { kind: CompanionSource['kind']; ref: string; level: SourceLevel; notes?: string; tools?: Record<string, boolean>; anyway?: boolean }): Promise<string> {
     const companion = this.deps.store.get(id);
     if (!companion) throw new Error('No such companion.');
+    if (input.kind === 'skill') input = { ...input, ref: input.ref.trim().replace(/^\//, '') };
+    if (input.kind === 'skill' && !SKILL_REF.test(input.ref)) throw new Error(`“${input.ref}” is not a skill’s name.`);
     const options = await this.sourceOptions(id);
-    const option = options.find((o) => o.kind === input.kind && o.ref === input.ref);
+    const option = options.find((o) => o.kind === input.kind && o.ref === input.ref) ?? (input.kind === 'skill' && input.anyway ? { comesWith: [] as string[] } : undefined);
     if (!option) throw new Error(input.kind === 'skill' ? `No skill called /${input.ref} is installed.` : input.kind === 'mcp' ? `No MCP server or connector called ${input.ref}.` : `No built-in source called ${input.ref}.`);
     const existing = this.deps.store.sourcesOf(id);
     const notes = (input.notes ?? '').slice(0, MAX_SOURCE_NOTES);
@@ -1435,7 +1441,7 @@ export class Companions {
     let status: SourceStatus;
     let tools: StoredSource['serverTools'] | null = null;
     if (source.kind === 'skill') {
-      const skill = (this.deps.sources?.skills(companion) ?? []).find((s) => s.name === source.ref) ?? null;
+      const skill = findSkill(this.deps.sources?.skills(companion) ?? [], source.ref);
       status = skillStatus(skill, this.deps.sources?.exists ?? existsSync, at);
     } else if (source.kind === 'mcp') {
       const servers = (await this.deps.sources?.mcp(companion, refresh).catch(() => null)) ?? null;

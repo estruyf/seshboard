@@ -3,6 +3,11 @@ import { contract } from './contract.ts';
 import { RemoteTheme, remoteContract, remotePairContract } from './remote.ts';
 
 describe('the remote contracts', () => {
+  it('has no way to list or change a companion’s sources: they are found and tested on its own computer only', () => {
+    // Settings › Companions lists this computer's companions, so Add a source never lists one computer's skills for
+    // another's companion. A request here would need the companion's computer to scan its own folders.
+    expect(Object.keys(remoteContract.requests).filter((name) => /^companions?\..*source/i.test(name))).toEqual([]);
+  });
   it('give a phone only these methods', () => {
     // A paired phone can make Claude run commands on the computer: adding a method here must be a deliberate change,
     // reviewed against the threat model in docs/remote-access.md.

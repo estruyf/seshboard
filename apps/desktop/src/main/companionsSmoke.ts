@@ -1539,11 +1539,35 @@ async function companionWorkChecks(win: BrowserWindow, deps: CompanionsSmoke, ct
     await into('[data-companion-source-add]');
     await js(win, `${card}.querySelector('[data-companion-source-add]').click()`);
     if (!(await waitInPage(win, `!!document.querySelector('[data-companion-source-dialog] [data-companion-source-input]') && !!document.querySelector('[data-companion-source-dialog] [data-companion-source-builtin="github"]')`, 5_000))) return 'Add a source did not open with its field and the built-ins';
+    // The list is a combobox's listbox in a layer of its own: all of it on screen (or scrolling within it), never cut
+    // off by the dialog. ↑/↓ move the highlight, Escape closes the list and leaves the dialog open, Enter picks.
+    const sourceInput = `document.querySelector('[data-companion-source-dialog] [data-companion-source-input]')`;
+    const key = (k: string) => js(win, `${sourceInput}?.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(k)}, bubbles: true, cancelable: true }))`);
+    const listbox = `document.querySelector('[data-companion-source-suggestions]')`;
+    // A skill it can't find: the warning with Reload skills, and Add anyway (not clicked: the engine's tests add one).
+    await setFieldValue(win, '[data-companion-source-dialog] [data-companion-source-input]', '/not-installed-yet');
+    const unknownNote = `document.querySelector('[data-companion-source-dialog] [data-companion-source-unknown="/not-installed-yet"]')`;
+    const addButton = `document.querySelector('[data-companion-source-dialog] [data-companion-source-dialog-add]')`;
+    if (!(await waitInPage(win, `!!${unknownNote} && ${unknownNote}.innerText.includes('No skill called /not-installed-yet found here') && !!${unknownNote}.querySelector('[data-companion-source-reload]') && ${addButton}.innerText.trim() === 'Add anyway' && !${addButton}.disabled`, 8_000))) return `an unknown skill did not offer Reload skills and Add anyway (${String(await js(win, `document.querySelector('[data-companion-source-dialog]')?.innerText.slice(0, 300)`))})`;
+    await js(win, `${unknownNote}.querySelector('[data-companion-source-reload]').click()`);
+    if (!(await waitInPage(win, `!!${unknownNote} && ${unknownNote}.querySelector('[data-companion-source-reload]')?.getAttribute('aria-busy') !== 'true'`, 8_000))) return 'Reload skills did not finish';
+    await setFieldValue(win, '[data-companion-source-dialog] [data-companion-source-input]', '/');
+    const unclipped = `(() => { const l = ${listbox}; const i = ${sourceInput}; if (!l || !i) return false; const r = l.getBoundingClientRect(); const last = l.lastElementChild.getBoundingClientRect(); const lastShown = last.bottom <= r.bottom + 1 || l.scrollHeight > l.clientHeight; return l.getAttribute('role') === 'listbox' && !document.querySelector('[data-companion-source-dialog]').contains(l) && r.top >= 0 && r.bottom <= innerHeight && lastShown && i.getAttribute('role') === 'combobox' && i.getAttribute('aria-expanded') === 'true' && i.getAttribute('aria-controls') === l.id && i.getAttribute('aria-activedescendant') === l.firstElementChild.id && l.firstElementChild.getAttribute('aria-selected') === 'true'; })()`;
+    if (!(await waitInPage(win, unclipped, 8_000))) return `typing / did not show the skills as a combobox's list, all on screen (${String(await js(win, `JSON.stringify({ rect: ${listbox}?.getBoundingClientRect(), items: ${listbox}?.children.length, input: ${sourceInput}?.outerHTML.slice(0, 300) })`))})`;
+    const count = Number(await js(win, `${listbox}.children.length`));
+    await key('ArrowDown');
+    const moved = count > 1 ? `${sourceInput}.getAttribute('aria-activedescendant') === ${listbox}.children[1].id && ${listbox}.children[1].getAttribute('aria-selected') === 'true'` : `${listbox}.children[0].getAttribute('aria-selected') === 'true'`;
+    if (!(await waitInPage(win, moved, 2_000))) return '↓ did not move the highlight to the next suggestion';
+    await key('ArrowUp');
+    await key('ArrowUp');
+    if (!(await waitInPage(win, `${sourceInput}.getAttribute('aria-activedescendant') === ${listbox}.children[${count - 1}].id`, 2_000))) return '↑ from the first suggestion did not wrap to the last';
+    await key('Escape');
+    if (!(await waitInPage(win, `!${listbox} && ${sourceInput}?.getAttribute('aria-expanded') === 'false' && !!document.querySelector('[data-companion-source-dialog]')`, 2_000))) return 'Escape did not close the list alone (the dialog should stay open)';
     await setFieldValue(win, '[data-companion-source-dialog] [data-companion-source-input]', '/smoke');
-    const suggestion = `document.querySelector('[data-companion-source-dialog] [data-companion-source-suggestion="smoke-notes"]')`;
-    if (!(await waitInPage(win, `!!${suggestion} && ${suggestion}.innerText.includes('Reads the smoke notes')`, 8_000))) return `typing /smoke did not suggest the made-up skill with its description (${String(await js(win, `document.querySelector('[data-companion-source-dialog]')?.innerText.slice(0, 300)`))})`;
-    await js(win, `${suggestion}.click()`);
-    if (!(await waitInPage(win, `!!document.querySelector('[data-companion-source-dialog] [data-companion-source-picked="smoke-notes"]') && document.querySelector('[data-companion-source-dialog] [data-companion-source-dialog-add]')?.innerText.trim() === 'Add /smoke-notes'`, 3_000))) return 'picking the skill did not show its details and Add /smoke-notes';
+    const suggestion = `document.querySelector('[data-companion-source-suggestions] [data-companion-source-suggestion="smoke-notes"]')`;
+    if (!(await waitInPage(win, `!!${suggestion} && ${suggestion}.innerText.includes('Reads the smoke notes') && ${suggestion}.getAttribute('aria-selected') === 'true'`, 8_000))) return `typing /smoke did not suggest the made-up skill with its description (${String(await js(win, `document.querySelector('[data-companion-source-dialog]')?.innerText.slice(0, 300)`))})`;
+    await key('Enter');
+    if (!(await waitInPage(win, `!!document.querySelector('[data-companion-source-dialog] [data-companion-source-picked="smoke-notes"]') && document.querySelector('[data-companion-source-dialog] [data-companion-source-dialog-add]')?.innerText.trim() === 'Add /smoke-notes'`, 3_000))) return 'Enter on the skill did not pick it with its details and Add /smoke-notes';
     await deps.shotBoth('companion-source-dialog');
     await js(win, `document.querySelector('[data-companion-source-dialog] [data-companion-source-dialog-add]').click()`);
     const line = `${card}.querySelector('[data-companion-source="smoke-notes"]')`;
@@ -1560,6 +1584,17 @@ async function companionWorkChecks(win: BrowserWindow, deps: CompanionsSmoke, ct
     if (!(await waitInPage(win, proposed, 8_000))) return `the proposal is not In the brief with /smoke-notes and Tell me (${String(await js(win, `${form}?.innerText.slice(0, 400) ?? 'no form'`))})`;
     const reasons = (await js(win, `[...${form}.querySelectorAll('[data-companion-duty-reason]')].map((r) => r.innerText)`)) as string[];
     if (!reasons.includes('from “every morning”') || !reasons.includes('“tell me” in your sentence') || !reasons.includes('only what it needs')) return `the proposal's reasons are ${JSON.stringify(reasons)}`;
+    // The sentence's / list: the same combobox, in its own layer; ↓ moves and Escape closes the list, not Settings.
+    await js(win, `${form}.querySelector('[data-companion-duty-edit-sentence]').click()`);
+    const sentenceSel = `[data-companion-settings="${companionId}"] textarea[data-companion-duty-sentence]`;
+    if (!(await waitInPage(win, `!!document.querySelector('${sentenceSel}')`, 3_000))) return 'Edit did not turn the sentence into its field';
+    const sentence = `document.querySelector('${sentenceSel}')`;
+    const sentenceList = `document.querySelector('[data-companion-duty-sentence-suggestions]')`;
+    await setFieldValue(win, sentenceSel, 'check /smo');
+    if (!(await waitInPage(win, `!!${sentenceList} && ${sentence}.getAttribute('role') === 'combobox' && ${sentence}.getAttribute('aria-controls') === ${sentenceList}.id && !!${sentenceList}.querySelector('[data-companion-duty-sentence-suggestion="smoke-notes"][aria-selected="true"]') && ${sentenceList}.getBoundingClientRect().bottom <= innerHeight`, 5_000))) return 'typing /smo in the sentence did not show /smoke-notes as a combobox’s list on screen';
+    await js(win, `${sentence}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+    if (!(await waitInPage(win, `!${sentenceList} && ${sentence}?.getAttribute('aria-expanded') === 'false' && !!${form}`, 2_000))) return 'Escape in the sentence did not close the list alone';
+    await setFieldValue(win, sentenceSel, 'check /smoke-notes every morning and tell me what is overdue');
     await js(win, `${form}.querySelector('[data-companion-duty-try]').click()`);
     const tryBox = `${form}.querySelector('[data-companion-duty-try-box="found"]')`;
     if (!(await waitInPage(win, `!!${tryBox} && ${tryBox}.innerText.includes('Try run') && ${tryBox}.innerText.includes('One task is overdue') && ${form}.querySelector('[data-companion-duty-try]')?.innerText.includes('Try again')`, 8_000))) return `Try it now did not show what you would get (${String(await js(win, `${form}?.innerText.slice(-300)`))})`;
@@ -1608,7 +1643,7 @@ async function companionWorkChecks(win: BrowserWindow, deps: CompanionsSmoke, ct
     await deps.shotBoth('companion-brief');
     const did = `${chat}?.querySelector('[data-companion-card="did"]')`;
     if (!(await waitInPage(win, `(${scrollExpr(chat, 'end')}, !!${did} && !!${did}.querySelector('[data-companion-card-action="undo"]') && !!${did}.querySelector('[data-companion-card-action="stop"]'))`, 5_000))) return 'the did-on-its-own card with Undo and Stop doing this is not in its chat';
-    return `ok: Settings read Who it is, Where it works, What it may do, How it works for you and Duties with a sticky index; Proactive took and the header said it; its Limits were all off with used today, and Wake-ups went on and off; Add a source suggested the made-up /smoke-notes for /smoke and its line said Works; one sentence proposed a duty In the brief with /smoke-notes and Tell me, each with why, Try it now showed its card while the duty was not live, and Save made it live; Do it on an event showed → push to dev and a hint whose Allow set the rule, and the event left a did-on-its-own card with Undo and an entry in the log; Run it now wrote the brief with its card and "Duties: ${dutyName}, nothing new"; On demand greyed out the rest`;
+    return `ok: Settings read Who it is, Where it works, What it may do, How it works for you and Duties with a sticky index; Proactive took and the header said it; its Limits were all off with used today, and Wake-ups went on and off; Add a source offered Reload skills and Add anyway for a skill it could not find, listed the skills for / all on screen as a combobox, ↓ and ↑ moved and wrapped, Escape closed only the list, Enter picked the made-up /smoke-notes for /smoke and its line said Works; one sentence proposed a duty In the brief with /smoke-notes and Tell me, each with why, Try it now showed its card while the duty was not live, and Save made it live; Do it on an event showed → push to dev and a hint whose Allow set the rule, and the event left a did-on-its-own card with Undo and an entry in the log; Run it now wrote the brief with its card and "Duties: ${dutyName}, nothing new"; On demand greyed out the rest`;
   } finally {
     rmSync(join(ctx.projectPath, '.claude'), { recursive: true, force: true });
     await js(win, `document.querySelector('[data-close-settings]')?.click()`).catch(() => {});

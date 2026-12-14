@@ -12,6 +12,7 @@ import { SegmentedControl } from '../ui/SegmentedControl.tsx';
 import { Switch } from '../ui/Toggle.tsx';
 import { ConfirmDialog } from '../ConfirmDialog.tsx';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
+import { SuggestionList, useSuggestions } from './SuggestionList.tsx';
 import { Row } from './CompanionSettingsRow.tsx';
 
 /** How many lines the compact card shows before "▸ n more". */
@@ -19,6 +20,8 @@ const COMPACT = 5;
 const LEVELS = SOURCE_LEVELS.map((value) => ({ value, label: value === 'read' ? 'Read' : value === 'draft' ? 'Draft' : 'Act', data: { 'data-companion-source-level-choice': value } }));
 const LEVEL_WORD: Record<SourceLevel, string> = { read: 'Read', draft: 'Draft', act: 'Act' };
 const CONNECTORS_URL = 'https://claude.ai/settings/connectors';
+/** A skill's name as typed: `/name`, or `/plugin:name`. */
+const SKILL_TYPED = /^\/[\w.-]+(?::[\w.-]+)*$/;
 
 /** The icon of a source by its kind (and a built-in's own). */
 function SourceIcon({ source }: { source: Pick<SourceView, 'kind' | 'ref'> }) {
@@ -281,17 +284,42 @@ export function AddSourceDialog({ companion, onClose, onAdded, initial = '' }: {
   }, [client, companion.id]);
   const suggestions = useMemo(() => (options && !picked ? matchSources(options, typed) : []), [options, typed, picked]);
   const builtins = (options ?? []).filter((o) => o.kind === 'builtin');
+  const list = useSuggestions(suggestions, typed, (o) => pick(o));
   const added = new Set(companion.sources.map((s) => `${s.kind}\n${s.ref}`));
   const pick = (option: SourceOption) => {
     setPicked(option);
     setTyped(option.name);
     setError(null);
   };
+  // A skill name that matches nothing installed here: it can still be added, as Not found, and is tested again later.
+  const unknownSkill = !picked && options !== null && SKILL_TYPED.test(typed.trim()) && suggestions.length === 0 ? typed.trim() : null;
+  const [reloading, setReloading] = useState(false);
+  const reload = async () => {
+    if (!client || reloading) return;
+    setReloading(true);
+    setError(null);
+    try {
+      const { options: list } = await client.call('companions.sourceOptions', { id: companion.id, refresh: true });
+      setOptions(list);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setReloading(false);
+    }
+  };
   const add = async () => {
-    if (!client || !picked || busy) return;
+    if (!client || (!picked && !unknownSkill) || busy) return;
     setBusy(true);
     setError(null);
     try {
+      if (!picked && unknownSkill) {
+        const { sourceId } = await client.call('companions.addSource', { id: companion.id, kind: 'skill', ref: unknownSkill.slice(1), level: 'read', notes: '', anyway: true });
+        toast(`Added ${unknownSkill}, not found yet`);
+        onAdded?.(sourceId, unknownSkill);
+        onClose();
+        return;
+      }
+      if (!picked) return;
       const { sourceId } = await client.call('companions.addSource', { id: companion.id, kind: picked.kind, ref: picked.ref, level, notes, ...(picked.kind === 'mcp' && Object.keys(tools).length ? { tools } : {}) });
       toast(`Added ${picked.name}`);
       onAdded?.(sourceId, picked.name);
@@ -312,8 +340,8 @@ export function AddSourceDialog({ companion, onClose, onAdded, initial = '' }: {
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" disabled={!picked || busy} aria-busy={busy || undefined} onClick={() => void add()} data-companion-source-dialog-add>
-            {busy ? 'Adding…' : picked ? `Add ${picked.name}` : 'Add'}
+          <Button variant="primary" disabled={(!picked && !unknownSkill) || busy} aria-busy={busy || undefined} onClick={() => void add()} data-companion-source-dialog-add>
+            {busy ? 'Adding…' : picked ? `Add ${picked.name}` : unknownSkill ? 'Add anyway' : 'Add'}
           </Button>
         </>
       }
@@ -333,32 +361,47 @@ export function AddSourceDialog({ companion, onClose, onAdded, initial = '' }: {
               </span>
             </div>
           ) : (
-            <input ref={input} autoFocus value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="/productive-api, @gmail" spellCheck={false} aria-label="Source" className={`${FIELD} h-8 w-full px-2.5 font-mono text-ui`} data-companion-source-input />
+            <input ref={input} autoFocus value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="/productive-api, @gmail" spellCheck={false} aria-label="Source" {...list.inputProps} onBlur={list.close} className={`${FIELD} h-8 w-full px-2.5 font-mono text-ui`} data-companion-source-input />
           )}
-          {suggestions.length > 0 && (
-            <ul role="listbox" aria-label="Sources" className="overlay absolute inset-x-0 top-9 z-10 flex max-h-64 flex-col overflow-y-auto rounded-xl p-1" data-companion-source-suggestions>
-              {suggestions.map((o) => (
-                <li key={`${o.kind}\n${o.ref}`} role="option" aria-selected={false}>
-                  <button type="button" onClick={() => pick(o)} className="flex w-full min-w-0 items-start gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-border/45" data-companion-source-suggestion={o.ref}>
-                    <SourceIcon source={o} />
-                    <span className="min-w-0 flex-1">
-                      <span className="flex items-center gap-2">
-                        <span className="font-mono text-ui text-text">{o.name}</span>
-                        <span className="text-meta text-faint">{o.kind === 'skill' ? 'Skill' : /^claude\.ai\s/i.test(o.ref) ? 'Connector' : 'MCP server'}</span>
-                        {added.has(`${o.kind}\n${o.ref}`) && <span className="text-meta text-faint">added</span>}
-                      </span>
-                      {o.description && <span className="block truncate text-meta text-muted">{o.description}</span>}
-                    </span>
-                    <span className="flex shrink-0 items-center gap-1 text-meta text-muted">
-                      <span aria-hidden className={`size-1.5 rounded-full ${dotClass(o.status.state)}`} />
-                      {o.status.state === 'ok' && o.key ? 'key found' : o.status.word}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
+          <SuggestionList
+            anchor={input}
+            state={list}
+            items={suggestions}
+            itemKey={(o) => `${o.kind}\n${o.ref}`}
+            label="Sources"
+            optionProps={(o) => ({ 'data-companion-source-suggestion': o.ref })}
+            data-companion-source-suggestions
+          >
+            {(o) => (
+              <>
+                <SourceIcon source={o} />
+                <span className="min-w-0 flex-1">
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span className="truncate font-mono text-ui text-text">{o.name}</span>
+                    <span className="shrink-0 text-meta text-faint">{o.kind === 'skill' ? 'Skill' : /^claude\.ai\s/i.test(o.ref) ? 'Connector' : 'MCP server'}</span>
+                    {added.has(`${o.kind}\n${o.ref}`) && <span className="shrink-0 text-meta text-faint">added</span>}
+                  </span>
+                  {o.description && <span className="block truncate text-meta text-muted">{o.description}</span>}
+                </span>
+                <span className="flex shrink-0 items-center gap-1 text-meta text-muted">
+                  <span aria-hidden className={`size-1.5 rounded-full ${dotClass(o.status.state)}`} />
+                  {o.status.state === 'ok' && o.key ? 'key found' : o.status.word}
+                </span>
+              </>
+            )}
+          </SuggestionList>
+          {unknownSkill ? (
+            <p className="mt-1 flex flex-wrap items-center gap-x-2 text-meta text-muted" data-companion-source-unknown={unknownSkill}>
+              <span>
+                No skill called <span className="font-mono text-text">{unknownSkill}</span> found here. It may not be installed yet, or the list needs a reload.
+              </span>
+              <Button variant="quiet" size="sm" disabled={reloading} aria-busy={reloading || undefined} onClick={() => void reload()} data-companion-source-reload>
+                {reloading ? 'Reloading…' : 'Reload skills'}
+              </Button>
+            </p>
+          ) : (
+            !picked && options && /^@\S+$/.test(typed.trim()) && suggestions.length === 0 && <p className="mt-1 text-meta text-muted">Nothing installed by that name.</p>
           )}
-          {!picked && options && /^[/@]\S+$/.test(typed.trim()) && suggestions.length === 0 && <p className="mt-1 text-meta text-muted">Nothing installed by that name.</p>}
         </div>
         {!picked && (
           <div className="flex flex-wrap gap-1.5" data-companion-source-builtins>

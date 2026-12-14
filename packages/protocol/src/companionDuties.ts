@@ -317,7 +317,7 @@ export function heuristicProposal(sentence: string, sources: readonly ProposalSo
 /** A short name from the sentence: its words without the when, capitalised. */
 export function dutyNameOf(sentence: string): string {
   const words = sentence
-    .replace(/[/@][\w.-]+/g, '')
+    .replace(/[/@][\w.:-]+/g, '')
     .replace(/\b(every|each)\s+(\d+\s*)?(morning|day|hour|hours|week|weekday|weekdays|monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?\b/gi, '')
     .replace(/\b(on|at)\s+(mondays?|tuesdays?|wednesdays?|thursdays?|fridays?|saturdays?|sundays?|\d{1,2}(:\d{2})?\s*(am|pm)?)\b/gi, '')
     .replace(/\b(please|and tell me|tell me|for me|my)\b/gi, '')
@@ -383,11 +383,15 @@ export interface SentenceRef {
 /** The `/` and `@` names in a sentence, each with the source it names, or the closest when it names none. */
 export function sentenceRefs(sentence: string, sources: readonly ProposalSource[]): SentenceRef[] {
   const refs: SentenceRef[] = [];
-  for (const m of sentence.matchAll(/(^|[\s(“"'])([/@][\w.-]+)/g)) {
-    const token = m[2]!.replace(/[.,]+$/, '');
+  // A plugin's skill and one synced from claude.ai have a colon in their name (`/anthropic-skills:docs`).
+  for (const m of sentence.matchAll(/(^|[\s(“"'])([/@][\w.:-]+)/g)) {
+    const token = m[2]!.replace(/[.,:]+$/, '');
     const start = m.index! + m[1]!.length;
     const lower = token.toLowerCase();
-    const match = sources.find((s) => s.name.toLowerCase() === lower) ?? null;
+    // `/docs` names `/anthropic-skills:docs` too, when it is the only skill of that name.
+    const bare = (name: string) => `${name[0]}${name.slice(name.lastIndexOf(':') + 1)}`.toLowerCase();
+    const same = sources.filter((s) => s.name[0] === '/' && bare(s.name) === lower);
+    const match = sources.find((s) => s.name.toLowerCase() === lower) ?? (same.length === 1 ? same[0]! : null);
     let closest: ProposalSource | null = null;
     if (!match) {
       const kind = token[0];

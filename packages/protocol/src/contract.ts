@@ -1951,7 +1951,7 @@ export const contract = {
     /** What can become its sources: installed skills, MCP servers and connectors (`refresh` asks Claude Code again), built-ins. */
     'companions.sourceOptions': { params: z.object({ id: z.string().min(1).max(100), refresh: z.boolean().default(false) }), result: z.object({ options: z.array(SourceOptionSchema) }) },
     /** Adds a source (a skill brings what it builds on), tested right away. */
-    'companions.addSource': { params: z.object({ id: z.string().min(1).max(100), kind: z.enum(SOURCE_KINDS), ref: z.string().min(1).max(300), level: z.enum(SOURCE_LEVELS), notes: z.string().max(MAX_SOURCE_NOTES).default(''), tools: z.record(z.string().max(200), z.boolean()).optional() }), result: z.object({ sourceId: z.string() }) },
+    'companions.addSource': { params: z.object({ id: z.string().min(1).max(100), kind: z.enum(SOURCE_KINDS), ref: z.string().min(1).max(300), level: z.enum(SOURCE_LEVELS), notes: z.string().max(MAX_SOURCE_NOTES).default(''), tools: z.record(z.string().max(200), z.boolean()).optional(), anyway: z.boolean().optional() }), result: z.object({ sourceId: z.string() }) },
     /** Turns a source on or off, or changes its level, notes or tool overrides. */
     'companions.updateSource': { params: z.object({ id: z.string().min(1).max(100), sourceId: z.string().min(1).max(100), on: z.boolean().optional(), level: z.enum(SOURCE_LEVELS).optional(), notes: z.string().max(MAX_SOURCE_NOTES).optional(), tools: z.record(z.string().max(200), z.boolean()).optional() }), result: z.object({}) },
     'companions.removeSource': { params: z.object({ id: z.string().min(1).max(100), sourceId: z.string().min(1).max(100) }), result: z.object({}) },

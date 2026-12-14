@@ -13,6 +13,7 @@ import { ConfirmDialog } from '../ConfirmDialog.tsx';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
 import { SELECT_FIELD } from './CompanionLookFields.tsx';
 import { AddSourceDialog } from './CompanionSources.tsx';
+import { SuggestionList, useSuggestions } from './SuggestionList.tsx';
 import { NumberField } from './CompanionWorkSettings.tsx';
 
 /** What a duty can be asked to do, as examples to click. */
@@ -509,12 +510,20 @@ function SentenceField({ companion, value, onChange }: { companion: NamedCompani
   const known = useMemo(() => proposalSources(companion.sources), [companion.sources]);
   const refs = useMemo(() => sentenceRefs(value, known), [value, known]);
   // The word at the caret, when it starts with / or @: what to suggest.
-  const word = /(^|\s)([/@][\w.-]*)$/.exec(value.slice(0, caret))?.[2] ?? null;
-  const suggestions = word ? matchSources(options, word).slice(0, 6) : [];
+  const word = /(^|\s)([/@][\w.:-]*)$/.exec(value.slice(0, caret))?.[2] ?? null;
+  const suggestions = useMemo(() => (word ? matchSources(options, word).slice(0, 6) : []), [options, word]);
+  const list = useSuggestions(suggestions, `${caret - (word?.length ?? 0)}:${word ?? ''}`, (o) => void pick(o));
   const change = (next: string) => onChange(next, sentenceRefs(next, known).flatMap((r) => (r.match ? [r.match.id] : [])));
   const pick = async (option: SourceOption) => {
     const start = caret - (word?.length ?? 0);
     const next = `${value.slice(0, start)}${option.name} ${value.slice(caret)}`;
+    // The caret goes after the name and its space, so the list closes and typing goes on from there.
+    const after = start + option.name.length + 1;
+    setCaret(after);
+    requestAnimationFrame(() => {
+      ref.current?.focus();
+      ref.current?.setSelectionRange(after, after);
+    });
     const there = companion.sources.find((s) => s.kind === option.kind && s.ref === option.ref);
     if (there) return change(next);
     // Not one of its sources yet: added at Read, then in the sentence.
@@ -526,6 +535,22 @@ function SentenceField({ companion, value, onChange }: { companion: NamedCompani
     }
   };
   const missing = refs.filter((r) => !r.match);
+  // A skill it can't find here goes on as Not found, tested again before each run; the duty saves either way.
+  const [adding, setAdding] = useState<string | null>(null);
+  const addAnyway = async (token: string) => {
+    if (!client || adding) return;
+    const installed = options.find((o) => o.kind === 'skill' && o.name.toLowerCase() === token.toLowerCase());
+    setAdding(token);
+    try {
+      const { sourceId } = await client.call('companions.addSource', installed ? { id: companion.id, kind: 'skill', ref: installed.ref, level: 'read', notes: '' } : { id: companion.id, kind: 'skill', ref: token.slice(1), level: 'read', notes: '', anyway: true });
+      onChange(value, [...sentenceRefs(value, known).flatMap((r) => (r.match ? [r.match.id] : [])), sourceId]);
+      if (!installed) toast(`Added ${token}, not found yet`);
+    } catch (e) {
+      toast(`Could not add ${token}: ${(e as Error).message}`);
+    } finally {
+      setAdding(null);
+    }
+  };
   // The mirror: the same text, with the names drawn as chips (found) or with a red wavy underline (not found).
   const segments: ReactNode[] = [];
   let at = 0;
@@ -551,6 +576,8 @@ function SentenceField({ companion, value, onChange }: { companion: NamedCompani
           rows={2}
           maxLength={500}
           aria-label="What to do"
+          {...list.inputProps}
+          onBlur={list.close}
           onChange={(e) => {
             setCaret(e.target.selectionStart);
             change(e.target.value);
@@ -559,22 +586,33 @@ function SentenceField({ companion, value, onChange }: { companion: NamedCompani
           className={`${FIELD} relative w-full resize-y bg-transparent px-2.5 py-1.5 text-ui`}
           data-companion-duty-sentence
         />
-        {suggestions.length > 0 && (
-          <ul role="listbox" aria-label="Sources" className="overlay absolute inset-x-0 top-full z-10 mt-1 flex max-h-56 flex-col overflow-y-auto rounded-xl p-1">
-            {suggestions.map((o) => (
-              <li key={`${o.kind}\n${o.ref}`} role="option" aria-selected={false}>
-                <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => void pick(o)} className="flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1 text-left hover:bg-border/45" data-companion-duty-sentence-suggestion={o.ref}>
-                  <span className="font-mono text-ui text-text">{o.name}</span>
-                  <span className="min-w-0 flex-1 truncate text-meta text-muted">{o.description}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
+        <SuggestionList
+          anchor={ref}
+          state={list}
+          items={suggestions}
+          itemKey={(o) => `${o.kind}\n${o.ref}`}
+          label="Sources"
+          optionProps={(o) => ({ 'data-companion-duty-sentence-suggestion': o.ref })}
+          data-companion-duty-sentence-suggestions
+        >
+          {(o) => (
+            <>
+              <span className="shrink-0 font-mono text-ui text-text">{o.name}</span>
+              <span className="min-w-0 flex-1 truncate text-meta text-muted">{o.description}</span>
+            </>
+          )}
+        </SuggestionList>
       </div>
       {missing.map((r) => (
-        <p key={r.start} className="text-meta text-error" data-companion-duty-sentence-missing={r.token}>
-          No {r.token.startsWith('/') ? 'skill' : 'MCP server'} called {r.token}.{r.closest ? ` Did you mean ${r.closest.name}?` : ''}
+        <p key={r.start} className="flex flex-wrap items-center gap-x-2 text-meta text-error" data-companion-duty-sentence-missing={r.token}>
+          <span>
+            No {r.token.startsWith('/') ? 'skill' : 'MCP server'} called {r.token}.{r.closest ? ` Did you mean ${r.closest.name}?` : r.token.startsWith('/') ? ' It may not be installed yet.' : ''}
+          </span>
+          {r.token.startsWith('/') && !r.closest && (
+            <Button variant="quiet" size="sm" disabled={adding === r.token} aria-busy={adding === r.token || undefined} onClick={() => void addAnyway(r.token)} data-companion-duty-sentence-add-anyway={r.token}>
+              {adding === r.token ? 'Adding…' : 'Add anyway'}
+            </Button>
+          )}
         </p>
       ))}
     </div>

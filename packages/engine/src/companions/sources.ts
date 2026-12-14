@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { toolGroup, type SourceStatus, type SourceTool } from '@seshboard/protocol';
 
@@ -44,17 +44,37 @@ export function readSkillFile(text: string, fallbackName: string, home: string):
   return { name: field('name') || fallbackName, description: field('description'), keyPath: path ? expand(path, home) : null, keyField, keychain, text };
 }
 
-/** The skills in these folders (each `<name>/SKILL.md`), the first of a name winning. Unreadable folders are left out. */
-export function scanSkills(dirs: readonly string[], home: string): SkillInfo[] {
+/**
+ * A folder of skills (each `<name>/SKILL.md`) and how Claude Code names the skills in it: plain for the profile's and a
+ * project's own, `<plugin>:<name>` for a plugin's, `anthropic-skills:<name>` for the skills synced from claude.ai.
+ */
+export interface SkillRoot {
+  dir: string;
+  /** Put before the name with a colon (`worklog` gives `worklog:worklog`). Null: the name as it is. */
+  prefix: string | null;
+  /** Only these folders (a synced bucket's manifest lists them). Null: every folder with a SKILL.md. */
+  only?: readonly string[] | null;
+}
+
+/** The prefix Claude Code gives the skills synced from claude.ai (`~/.claude/skills/synced/<bucket>/`). */
+export const SYNCED_SKILL_PREFIX = 'anthropic-skills';
+
+/**
+ * The skills in these folders, the first of a name winning. Folders and skills may be symbolic links (a skills folder
+ * kept in dotfiles); unreadable ones are left out.
+ */
+export function scanSkills(roots: readonly (string | SkillRoot)[], home: string): SkillInfo[] {
   const found = new Map<string, SkillInfo>();
-  for (const dir of dirs) {
-    let names: string[] = [];
+  for (const root of roots) {
+    const { dir, prefix, only } = typeof root === 'string' ? { dir: root, prefix: null, only: null } : root;
+    let names: readonly string[] = [];
     try {
-      names = readdirSync(dir);
+      names = only ?? readdirSync(dir);
     } catch {
       continue;
     }
     for (const name of names) {
+      if (name.startsWith('.')) continue;
       const file = join(dir, name, 'SKILL.md');
       let text: string;
       try {
@@ -63,40 +83,95 @@ export function scanSkills(dirs: readonly string[], home: string): SkillInfo[] {
         continue;
       }
       const skill = readSkillFile(text, name, home);
-      if (found.has(skill.name)) continue;
+      const full = prefix ? `${prefix}:${skill.name}` : skill.name;
+      if (found.has(full)) continue;
       const readme = join(dir, name, 'README.md');
-      found.set(skill.name, { ...skill, dir: join(dir, name), readme: existsSync(readme) ? readme : null });
+      found.set(full, { ...skill, name: full, dir: join(dir, name), readme: existsSync(readme) ? readme : null });
     }
   }
   return [...found.values()];
 }
 
-/** The folders skills are installed in: the profile's, its plugins', and each project's own. */
-export function skillDirs(configDir: string, projectRoots: readonly string[]): string[] {
-  const dirs = [join(configDir, 'skills')];
+/** A skill's name without its plugin's or the synced prefix (`anthropic-skills:docs` gives `docs`). */
+export const bareSkillName = (name: string): string => name.slice(name.lastIndexOf(':') + 1);
+
+/**
+ * The skill a source names: by its full name, or else (a source saved before the prefixes, or typed without one) the
+ * one skill whose bare name it is. Null when there is none, or more than one.
+ */
+export function findSkill<S extends Pick<SkillInfo, 'name'>>(skills: readonly S[], ref: string): S | null {
+  const exact = skills.find((s) => s.name === ref);
+  if (exact) return exact;
+  const bare = bareSkillName(ref);
+  const same = skills.filter((s) => bareSkillName(s.name) === bare);
+  return same.length === 1 ? same[0]! : null;
+}
+
+/** The skill folders a synced bucket holds: those its manifest lists, or every folder when it has none. */
+function syncedBuckets(skillsDir: string): SkillRoot[] {
+  const synced = join(skillsDir, 'synced');
+  let buckets: string[];
+  try {
+    buckets = readdirSync(synced).filter((b) => !b.startsWith('.'));
+  } catch {
+    return [];
+  }
+  const roots: SkillRoot[] = [];
+  for (const bucket of buckets) {
+    const dir = join(synced, bucket);
+    try {
+      if (!statSync(dir).isDirectory()) continue;
+    } catch {
+      continue;
+    }
+    let only: string[] | null = null;
+    try {
+      const manifest = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')) as { skills?: Array<{ skillId?: unknown; name?: unknown }> };
+      const listed = (manifest.skills ?? []).map((s) => (typeof s.skillId === 'string' ? s.skillId : typeof s.name === 'string' ? s.name : null)).filter((n): n is string => !!n && !n.includes('/') && !n.includes('\\'));
+      if (listed.length) only = listed;
+    } catch {
+      // No manifest, or one this version doesn't know: every folder with a SKILL.md.
+    }
+    roots.push({ dir, prefix: SYNCED_SKILL_PREFIX, only });
+  }
+  return roots;
+}
+
+/**
+ * The folders skills are installed in, as Claude Code finds them for a session: the profile's own, the ones synced from
+ * claude.ai, its plugins', and each project's own.
+ */
+export function skillDirs(configDir: string, projectRoots: readonly string[]): SkillRoot[] {
+  const own = join(configDir, 'skills');
+  const dirs: SkillRoot[] = [{ dir: own, prefix: null }, ...syncedBuckets(own)];
   try {
     const file = JSON.parse(readFileSync(join(configDir, 'plugins', 'installed_plugins.json'), 'utf8')) as { plugins?: Record<string, unknown> };
-    for (const installs of Object.values(file.plugins ?? {})) {
+    for (const [key, installs] of Object.entries(file.plugins ?? {})) {
       const latest = (Array.isArray(installs) ? installs.at(-1) : installs) as { installPath?: unknown } | undefined;
-      if (typeof latest?.installPath === 'string') dirs.push(join(latest.installPath, 'skills'));
+      // `worklog@estruyf` is the plugin `worklog`: its skills are `worklog:<name>`.
+      if (typeof latest?.installPath === 'string') dirs.push({ dir: join(latest.installPath, 'skills'), prefix: key.split('@')[0] || null });
     }
   } catch {
     // No plugins, or a format this version doesn't know.
   }
-  for (const root of projectRoots) dirs.push(join(root, '.claude', 'skills'));
+  for (const root of projectRoots) dirs.push({ dir: join(root, '.claude', 'skills'), prefix: null });
   return dirs;
 }
 
 /** The skills a skill builds on: the others its SKILL.md names ("Builds on productive-api"). */
 export function skillDeps(skill: Pick<SkillInfo, 'name' | 'text'>, all: readonly Pick<SkillInfo, 'name'>[]): string[] {
-  return all.filter((o) => o.name !== skill.name && new RegExp(`(^|[^\\w-])/?${o.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`).test(skill.text)).map((o) => o.name);
+  // A SKILL.md names the others without their prefix ("Builds on productive-api"): a bare name counts for a skill of
+  // the same group (the same plugin, or synced from claude.ai), the full name for any.
+  const group = (name: string) => name.slice(0, Math.max(0, name.lastIndexOf(':')));
+  const named = (name: string) => new RegExp(`(^|[^\\w:-])/?${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w:-])`).test(skill.text);
+  return all.filter((o) => o.name !== skill.name && (named(o.name) || (group(o.name) === group(skill.name) && named(bareSkillName(o.name))))).map((o) => o.name);
 }
 
 const status = (state: SourceStatus['state'], word: string, detail: string | null, at: number): SourceStatus => ({ state, word, detail, checkedAt: at });
 
 /** A skill's test: its key file is there (or it needs none). */
 export function skillStatus(skill: Pick<SkillInfo, 'keyPath'> | null, exists: (path: string) => boolean, at: number): SourceStatus {
-  if (!skill) return status('failed', 'Not installed', 'No skill of that name is installed.', at);
+  if (!skill) return status('failed', 'Not found', 'No skill of that name is installed here. It is tested again before each run.', at);
   if (!skill.keyPath) return status('ok', 'Works', 'installed', at);
   return exists(skill.keyPath) ? status('ok', 'Works', 'key found', at) : status('key-missing', 'Key missing', `No key at ${skill.keyPath}`, at);
 }

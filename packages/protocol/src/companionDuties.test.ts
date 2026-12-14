@@ -94,6 +94,15 @@ describe('proposals', () => {
       ['@gmail', 's2', null],
     ]);
   });
+  it('reads a plugin’s or a synced skill’s name with its colon, and finds it by its bare name too', () => {
+    const sources: ProposalSource[] = [...SOURCES, { id: 's5', name: '/anthropic-skills:docs', level: 'read', on: true }, { id: 's6', name: '/worklog:worklog', level: 'read', on: true }];
+    const refs = sentenceRefs('write /anthropic-skills:docs: then /docs and /worklog:worklog.', sources);
+    expect(refs.map((r) => [r.token, r.match?.id ?? null])).toEqual([
+      ['/anthropic-skills:docs', 's5'],
+      ['/docs', 's5'],
+      ['/worklog:worklog', 's6'],
+    ]);
+  });
   it('finds a duplicate by sources and when, or a very similar sentence', () => {
     const duties = [{ sentence: 'check my Productive tasks every morning', sources: ['s1'], when: { kind: 'brief' } as const }];
     expect(findDuplicate({ sentence: 'something else entirely', sources: ['s1'], when: { kind: 'brief' } }, duties)).toBe(duties[0]);
