@@ -10181,9 +10181,10 @@ async function runShowThinkingStep(win: BrowserWindow): Promise<string> {
   const id = (await js(`[...document.querySelectorAll('[data-session-id]')].find((row) => row.textContent.includes('Speed up the checkout page'))?.dataset.sessionId ?? null`)) as string | null;
   if (!id) return 'ok: not the demo home, so no session with a thought';
   const was = preferences.get().showThinking;
+  const wasView = preferences.get().conversationView;
   const block = `document.querySelector('${view} [data-thinking-block]')`;
   try {
-    updatePreferences({ showThinking: false });
+    updatePreferences({ showThinking: false, conversationView: 'full' });
     await open(id);
     if (!(await waitInPage(win, `document.querySelector('${view}')?.dataset.currentSession === ${JSON.stringify(id)} && !!document.querySelector('${view} [data-transcript]')`, 5_000))) return 'failed: the checkout session did not open';
     if (await js(`!!${block}`)) return 'failed: thinking is a block with Show thinking off';
@@ -10193,11 +10194,14 @@ async function runShowThinkingStep(win: BrowserWindow): Promise<string> {
     if (!text.includes('Let me count the requests')) return `failed: the block reads ${JSON.stringify(text)}`;
     if (!(await js(`getComputedStyle(${block}.firstElementChild).fontStyle === 'italic'`))) return 'failed: the thinking is not italic';
     if (await js(`!!${block}.closest('[data-step]')`)) return 'failed: the thinking block is inside the activity line';
-    updatePreferences({ showThinking: false });
+    // Skim keeps a finished turn's thinking folded in the line.
+    updatePreferences({ conversationView: 'skim' });
+    if (!(await waitInPage(win, `!${block}`, 5_000))) return 'failed: Skim shows thinking open in a finished turn';
+    updatePreferences({ showThinking: false, conversationView: 'full' });
     if (!(await waitInPage(win, `!${block}`, 5_000))) return 'failed: thinking stays a block after Show thinking goes off';
-    return 'ok: folded with Show thinking off, an open italic block outside the activity line with it on';
+    return 'ok: folded with Show thinking off or in a finished Skim turn, an open italic block outside the activity line with it on in Full';
   } finally {
-    updatePreferences({ showThinking: was });
+    updatePreferences({ showThinking: was, conversationView: wasView });
     if (back && back !== id) await open(back);
   }
 }
@@ -20026,7 +20030,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('under each reply: the turn line on hover with the actions, its tokens, Nothing hides it', () => runTurnMetaStep(win), { timeoutMs: 60_000 });
   await step('conversation view: Skim folds, shows the stats and fades by the keep line, Show all text, find, reading mode, Full from the palette, Skim from Settings', () => runConversationViewStep(win), { timeoutMs: 60_000 });
   await step('skim marks: a reply\'s keep line fades the rest and never shows', () => runSkimMarksStep(win));
-  await step('show thinking: folded by default, an open italic block outside the activity line when on', () => runShowThinkingStep(win));
+  await step('show thinking: folded by default, an open italic block outside the activity line when on (Full), folded in a Skim turn', () => runShowThinkingStep(win));
   await step('markdown in replies: a quote, a break in a table cell, an alert and a task list', () => runMarkdownRepliesStep(win), { timeoutMs: 60_000 });
   await step('reading mode: Read, outline, Esc and back land on the reply', () => runReadModeStep(win), { timeoutMs: 60_000 });
   await step('answered question: the question and your answer stay in the conversation', () => runAnsweredQuestionStep(win));

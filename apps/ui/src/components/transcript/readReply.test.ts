@@ -6,7 +6,7 @@ import { buildTurns } from './turns.ts';
 // Prompts are an hour apart (by the number in their key), so a prompt after a tool call isn't taken for a steer.
 const prompt = (key: string): DisplayItem => ({ kind: 'user', key, at: Number(key.replace(/\D/g, '') || 0) * 3_600_000, text: 'Do it', images: [], subagent: false });
 const text = (key: string, body: string, subagent = false): DisplayItem => ({ kind: 'text', key, at: 1, text: body, subagent });
-const thinking = (key: string): DisplayItem => ({ kind: 'thinking', key, at: 1, text: 'hmm' });
+const thinking = (key: string): DisplayItem => ({ kind: 'thinking', key, at: 1, text: 'hmm', subagent: false });
 const tool = (key: string, name: string, input: unknown = {}, subagent = false): DisplayItem => ({
   kind: 'tool',
   key,

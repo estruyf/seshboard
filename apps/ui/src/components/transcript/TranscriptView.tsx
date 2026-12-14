@@ -165,7 +165,7 @@ import { ToolPlacePicker, ToolPlaceSwitch, useCompanionToolPlace } from '../comp
 import { useReachCanvases } from '../canvas/useReachCanvases.ts';
 import { replyImageGalleries, ReplyImagesContext } from './replyImages.ts';
 import { SkimContext, type SkimValue } from './MessageText.tsx';
-import { foldedMessages, latestTests } from './skim.ts';
+import { foldedMessages, foldedThinking, latestTests } from './skim.ts';
 import { durationWords, liveParts, tokenWords } from './turnFormat.ts';
 import { LiveTurnParts, TurnMetaContext, type LiveTurnInfo, type TurnMetaValue } from './TurnMeta.tsx';
 import { claudeMs, liveTurn, type Turn } from './turns.ts';
@@ -971,6 +971,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const skimming = conversationView === 'skim';
   // Skim folds a finished turn's messages between tool calls; the turn Claude is on shows everything.
   const folded = useMemo(() => (skimming ? foldedMessages(items, turns, openTurn) : NO_MESSAGES), [skimming, items, turns, openTurn]);
+  // Show thinking: the agent's own thinking leaves the activity line, except in a finished Skim turn.
+  const skimmedThinking = useMemo(() => (skimming ? foldedThinking(items, turns, openTurn) : NO_MESSAGES), [skimming, items, turns, openTurn]);
   // A companion's own chat: its questions are cards in the conversation, where it asked, then one line once answered
   // (#424); the card above the message box doesn't show for them.
   const answers = useCompanionAnswers((s) => s.answers);
@@ -993,8 +995,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const companionCards = useCompanionCards(chatCompanion?.id ?? null, chatCompanion !== null);
   const cardItems = useMemo(() => companionCards.map((card) => ({ kind: 'companion-card' as const, key: `companion-card:${card.id}`, at: card.at, card })), [companionCards]);
   const allRenderItems = useMemo<RenderItem[]>(
-    () => withTimed(withCompanionAsks(toolActivity === 'summary' ? groupActivity(items, (item) => (showThinking && isOwnThinking(item)) || (item.kind === 'tool' && memoryWriteOf(item.name, item.input, memoryFolders) !== null), folded) : items, companionAsks), [...inlineItems, ...relayItems, ...cardItems]),
-    [items, toolActivity, showThinking, memoryFolders, folded, companionAsks, inlineItems, relayItems, cardItems],
+    () => withTimed(withCompanionAsks(toolActivity === 'summary' ? groupActivity(items, (item) => (showThinking && isOwnThinking(item) && !skimmedThinking.has(item.key)) || (item.kind === 'tool' && memoryWriteOf(item.name, item.input, memoryFolders) !== null), folded) : items, companionAsks), [...inlineItems, ...relayItems, ...cardItems]),
+    [items, toolActivity, showThinking, skimmedThinking, memoryFolders, folded, companionAsks, inlineItems, relayItems, cardItems],
   );
   const started = chatCompanion?.started;
   const jobs = useMemo(() => {

@@ -42,7 +42,7 @@ import { VisualBlock } from './VisualBlock.tsx';
 import { McpAppBlock } from './McpAppBlock.tsx';
 import { visualOf } from './visuals.ts';
 import { parseTodos, TodoList } from './TodoList.tsx';
-import { editHunks, thinkingHeading, toolSummary } from './toolSummary.ts';
+import { editHunks, thinkingHeading, thinkingShown, toolSummary } from './toolSummary.ts';
 import { memoryWriteOf } from './memoryWrites.ts';
 import { SavedMemoryLine } from '../memory/SavedMemoryLine.tsx';
 import { useKnownMemoryFolders } from '../memory/useMemoryFolders.ts';
@@ -242,7 +242,7 @@ function Thinking({ item }: { item: Extract<DisplayItem, { kind: 'thinking' }> }
     return (
       <div data-thinking-block>
         <ClampedPrompt itemKey={item.key} lines={THINKING_LINES} className="text-ui whitespace-pre-wrap text-faint italic select-text [overflow-wrap:anywhere]">
-          {item.text}
+          {thinkingShown(item.text)}
         </ClampedPrompt>
       </div>
     );

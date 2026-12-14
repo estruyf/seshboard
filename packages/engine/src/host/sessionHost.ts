@@ -262,8 +262,6 @@ export function buildOptions(config: HostConfig, log: HostEvents['log']): Option
   };
   if (config.model) options.model = config.model;
   if (config.effort) options.effort = claudeEffort(config.effort);
-  // Asked for in the options, so no settings file of the user's is touched; off leaves their own setting in charge.
-  if (config.showThinking) options.thinking = { type: 'adaptive', display: 'summarized' };
   const fallback = usableFallback(config.fallbackModel, config.model);
   if (fallback) options.fallbackModel = fallback;
   if (config.planModeInstructions?.trim()) options.planModeInstructions = config.planModeInstructions.trim();
@@ -513,6 +511,14 @@ export class SessionHost {
         this.loop(query).catch((error: unknown) => this.events.log('error', `Session ${this.sessionId} broke: ${(error as Error).message}`));
         this.mods.setBridge(modsBridge(query));
         void this.readInitCapabilities(query);
+        // Show thinking: only how thinking is sent, never whether it happens (`thinking` in the options would turn it on for
+        // a user who set it off). null keeps the session's own limit; the display lasts for the rest of the session. A new,
+        // a resumed and a pre-warmed process all start here, so all get it.
+        if (this.config.showThinking) {
+          Promise.resolve()
+            .then(() => query.setMaxThinkingTokens(null, 'summarized'))
+            .catch((error: unknown) => this.events.log('debug', `Show thinking: summarised thinking was not set (${(error as Error).message})`));
+        }
         return query;
       },
       (error: unknown) => {

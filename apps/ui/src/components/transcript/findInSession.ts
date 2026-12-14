@@ -1,4 +1,5 @@
 import { isFoldedMessage, type RenderItem } from './displayItems.ts';
+import { thinkingShown } from './toolSummary.ts';
 
 /** One occurrence of the search text: the row it's in, and which occurrence in that row. */
 export interface FindMatch {
@@ -8,7 +9,7 @@ export interface FindMatch {
 
 /**
  * The text find searches in a row: what reads as a message (your prompts, Claude's replies,
- * commands, notices, plans, agent report titles, Claude's messages Skim folded, which open when
+ * commands, notices, plans, open thinking (Show thinking), agent report titles, Claude's messages Skim folded, which open when
  * the search lands on one). Collapsed tool activity is left out, since a match there couldn't be
  * shown.
  */
@@ -18,6 +19,9 @@ export function searchableText(item: RenderItem): string | null {
     case 'text':
     case 'notice':
       return item.text;
+    // Only Show thinking's open blocks are rows of their own; the rest sit in a collapsed group, which isn't searched.
+    case 'thinking':
+      return thinkingShown(item.text);
     case 'command':
       return item.args ? `${item.name} ${item.args}` : item.name;
     case 'agent-report':

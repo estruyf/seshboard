@@ -200,6 +200,11 @@ class FakeQuery {
   async setModel(model?: string) {
     this.model = model ?? 'default';
   }
+  /** What the host sent through setMaxThinkingTokens. */
+  thinkingCalls: Array<[number | null, string | null | undefined]> = [];
+  async setMaxThinkingTokens(tokens: number | null, display?: string | null) {
+    this.thinkingCalls.push([tokens, display]);
+  }
   /** What the host sent through applyFlagSettings. */
   flagSettings: Array<Record<string, unknown>> = [];
   async applyFlagSettings(settings: Record<string, unknown>) {
@@ -2879,11 +2884,25 @@ describe('buildOptions', () => {
     expect(buildOptions(config, () => {}).systemPrompt).toEqual({ type: 'preset', preset: 'claude_code' });
   });
 
-  it("asks for summarised thinking only when Show thinking is on, and leaves the user's own setting otherwise", () => {
-    expect(buildOptions({ ...config, showThinking: true }, () => {}).thinking).toEqual({ type: 'adaptive', display: 'summarized' });
+  it("never sets `thinking` in the options for Show thinking: that would turn thinking on for a user who set it off", () => {
+    expect(buildOptions({ ...config, showThinking: true }, () => {})).not.toHaveProperty('thinking');
     expect(buildOptions(config, () => {})).not.toHaveProperty('thinking');
-    // Nothing of the user's settings files is written for it: it is an option of the run.
-    expect(buildOptions({ ...config, showThinking: true }, () => {}).settingSources).toEqual(['user', 'project', 'local']);
+  });
+
+  it('asks Claude Code for summarised thinking after it starts, only while Show thinking is on, for a new and a resumed session', async () => {
+    const off = setup();
+    await off.manager.create({ ...base, cwd: '/work/app', prompt: 'Say hi' });
+    await until(() => off.queries.length === 1);
+    expect(off.queries[0]!.thinkingCalls).toEqual([]);
+    off.manager.closeAll();
+
+    const on = setup();
+    on.manager.setShowThinking(true);
+    await on.manager.create({ ...base, cwd: '/work/app', prompt: 'Say hi' });
+    await until(() => on.queries.length === 1 && on.queries[0]!.thinkingCalls.length > 0);
+    // null keeps the session's own thinking limit; only the display is set.
+    expect(on.queries[0]!.thinkingCalls).toEqual([[null, 'summarized']]);
+    on.manager.closeAll();
   });
 
   it("gives an orchestrator Seshboard's orchestrator server with its tools allowed, and its role after the prompt", () => {
