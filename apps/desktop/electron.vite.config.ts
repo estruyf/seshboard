@@ -43,7 +43,8 @@ const cspPlugin: Plugin = {
 
 /**
  * A build for the smoke test (`npm run smoke`, `smoke:demo`) counts renders (`apps/ui/src/lib/renderCounts.ts`) and lets the
- * smoke driver reach the stores; every other build (dev, dist) compiles both out.
+ * smoke driver reach the stores; every other build (dev, dist) compiles both out. The smoke scripts build through
+ * `node --run build`, which leaves npm's `npm_lifecycle_event` (`smoke`, `smoke:demo`) as it is.
  */
 const smokeBuild = /^smoke/.test(process.env.npm_lifecycle_event ?? '');
 
