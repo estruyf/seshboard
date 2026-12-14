@@ -7601,6 +7601,10 @@ export function createEngine(options: EngineOptions): Engine {
       if (!options.stubQueueStarts) return;
       smokeAttentionClear?.();
       smokeAttentionClear = seed ? attentionRecorder.smokeSeed(seed.waits, seed.checkIns) : null;
+      // The seed comes on another port than the window's calls, so Waiting may have read before it: a check-in's event
+      // makes it read again, with this run's latest check-in (or the seed's, before the first).
+      const at = attentionRecorder.lastCheckIn() ?? (seed?.checkIns.length ? Math.max(...seed.checkIns) : null);
+      if (at !== null) broadcast('attention.checkedIn', { at });
     },
     smokeStubCreate: (on) => {
       stubCreate = on;
