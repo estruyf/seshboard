@@ -781,6 +781,30 @@ describe('HostManager', () => {
     t.manager.closeAll();
   });
 
+  it('takes an approval card’s defaults on a bare Allow, never the options the agent put in its arguments', async () => {
+    const t = setup();
+    const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'Say hi' });
+    await until(() => lastState(t.infos, id) === 'idle');
+    const ask = {
+      tool: 'mcp__seshboard__save_pipeline',
+      // What the agent passes to the tool: it can name a tick or a choice, but only the user's answer counts.
+      input: { pipeline: { name: 'P' }, options: { autoPush: true } },
+      title: 'wants to save a pipeline',
+      description: '',
+      card: { kind: 'pipeline' as const, allowLabel: 'Save', lines: [], blocks: [], options: [{ key: 'autoPush', label: 'Open the pull request without me', detail: null, checked: false }], editor: null, draft: null },
+    };
+    const bare = t.manager.askApproval(id, ask);
+    await until(() => t.permissions.length === 1);
+    t.manager.respond(t.permissions[0]!.requestId, { behavior: 'allow' });
+    await expect(bare).resolves.toEqual({ allowed: true, message: null, reply: { options: {} } });
+    // What the card sends back is the user's: ticks and picks count.
+    const answered = t.manager.askApproval(id, ask);
+    await until(() => t.permissions.length === 2);
+    t.manager.respond(t.permissions[1]!.requestId, { behavior: 'allow', updatedInput: { options: { autoPush: true } } });
+    await expect(answered).resolves.toEqual({ allowed: true, message: null, reply: { options: { autoPush: true } } });
+    t.manager.closeAll();
+  });
+
   it('shows an MCP server’s form on the session’s card through onElicitation, and takes it away when Claude Code withdraws it', async () => {
     const t = setup();
     const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'Say hi' });

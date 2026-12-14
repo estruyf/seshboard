@@ -868,7 +868,9 @@ export class HostManager {
     if (decision.behavior === 'allow') {
       const result: PermissionResult = {
         behavior: 'allow',
-        updatedInput: decision.updatedInput ?? pending.input,
+        // An approval card's input is the agent's own arguments: a bare Allow (the phone's, the menu bar's, another computer's)
+        // takes the card's defaults, never what the agent put there for its ticks and choices.
+        updatedInput: decision.updatedInput ?? (pending.request.approval ? {} : pending.input),
       };
       if (decision.always && pending.suggestions && !pending.own) result.updatedPermissions = pending.suggestions;
       // The folder joins the companion's folders before the call goes on, so its next calls there don't ask.
