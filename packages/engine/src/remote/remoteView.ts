@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { looseEndText, type GitLooseEnd, skimMarks,
+import { looseEndText, markHidden, menuChoices, type GitLooseEnd, type ModelMenuOrder, type ModelOption, type RemoteModel, skimMarks,
   parsePeerMessage,
   peerName,
   inheritedDefault,
@@ -410,6 +410,17 @@ export const remotePrompt = (p: PermissionRequest): RemotePrompt => ({
   ...(p.detail ? { detail: p.detail } : {}),
   createdAt: p.createdAt,
 });
+
+/**
+ * A provider's models for a phone (`providers.ready`), as the profile's menu shows them: yours in your order without the
+ * hidden ones (`models`, what New session lists), and the hidden ones apart (`hidden`), so a session already running on
+ * one keeps its chips. Each carries its own effort levels when the provider says them.
+ */
+export function providerModelLists(models: readonly ModelOption[], menu: ModelMenuOrder | null | undefined): { models: RemoteModel[]; hidden: RemoteModel[] } {
+  const ordered = markHidden(models, menu);
+  const remote = ({ value, displayName, description, supportsEffort, efforts }: ModelOption): RemoteModel => ({ value, displayName, description, supportsEffort, ...(efforts ? { efforts } : {}) });
+  return { models: menuChoices(ordered).map(remote), hidden: ordered.filter((m) => m.hidden).map(remote) };
+}
 
 export const lastSegment = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 

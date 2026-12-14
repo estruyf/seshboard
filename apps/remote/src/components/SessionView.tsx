@@ -35,7 +35,7 @@ import { FileSheet } from './FileSheet.tsx';
 import { useNow } from './SessionList.tsx';
 import { AnchoredMenu, MenuButton, type MenuItem } from './Menu.tsx';
 import { EffortChip, ModeChip, ModelChip, ModelModeChip, ProviderSessionChips, type ProviderChoices } from './OptionChips.tsx';
-import { providerEffortLevels, providerProfileOf } from '../lib/providerChips.ts';
+import { providerEffortLevels, providerModelKnown, providerProfileOf } from '../lib/providerChips.ts';
 import { lastReply, turnPrompt } from '../lib/promptTitle.ts';
 import { continueListKey } from '../lib/listEdit.ts';
 import { offeredReply, replyLabel, takesReply } from '../lib/quickReply.ts';
@@ -305,18 +305,25 @@ export function SessionView({
   // Another provider's model list (its profile's own order, hidden ones left out): asked once its session runs here.
   const providerProfile = providerProfileOf(options, session ?? null);
   const providerProfileId = running ? (providerProfile?.id ?? null) : null;
-  const [providerModels, setProviderModels] = useState<{ profileId: string; models: RemoteModel[] } | null>(null);
-  useEffect(() => {
-    if (!client || !providerProfileId) return;
-    let current = true;
-    void client.call('providers.ready', { profileId: providerProfileId }).then(
-      (result) => current && setProviderModels({ profileId: providerProfileId, models: result.models }),
+  const [providerModels, setProviderModels] = useState<{ profileId: string; models: RemoteModel[]; hidden: RemoteModel[]; problem: string | null } | null>(null);
+  const askProviderModels = (profileId: string) =>
+    void client?.call('providers.ready', { profileId }).then(
+      (result) => setProviderModels({ profileId, models: result.models, hidden: result.hidden ?? [], problem: result.problem }),
       () => {},
     );
-    return () => {
-      current = false;
-    };
+  useEffect(() => {
+    if (providerProfileId) askProviderModels(providerProfileId);
   }, [client, providerProfileId]);
+  // A model the list lacks (changed in Settings since it was asked) asks again once, per profile and model.
+  const askedFor = useRef(new Set<string>());
+  const sessionModel = session?.model ?? null;
+  useEffect(() => {
+    if (!providerProfileId || providerModels?.profileId !== providerProfileId || providerModelKnown(providerModels.models, providerModels.hidden, sessionModel)) return;
+    const key = `${providerProfileId}\n${sessionModel}`;
+    if (askedFor.current.has(key)) return;
+    askedFor.current.add(key);
+    askProviderModels(providerProfileId);
+  }, [providerProfileId, providerModels, sessionModel]);
 
   const turnEnded = status !== 'working';
   useEffect(loadChanges, [client, sessionId, turnEnded, catchUp?.turnId]);
@@ -609,8 +616,9 @@ export function SessionView({
   // Claude Code's chips; another provider's session has its own, once its models are in.
   const claudeChips = Boolean(running && options && session && !session.provider);
   const providerChoices: ProviderChoices | null =
-    running && options && session?.provider && providerProfile && providerModels?.profileId === providerProfile.id
-      ? { name: providerProfile.provider.name, models: providerModels.models, modes: providerProfile.provider.modes, levels: providerEffortLevels(providerProfile.provider, providerModels.models, session.model, options.efforts) }
+    // Signed out or not installed: its own message is New session's, so a running session shows no chips. An older computer sends no effort: no chip, as for Claude Code.
+    running && options && session?.provider && providerProfile && providerModels?.profileId === providerProfile.id && !providerModels.problem
+      ? { name: providerProfile.provider.name, models: providerModels.models, hidden: providerModels.hidden, modes: providerProfile.provider.modes, levels: providerEffortLevels(providerProfile.provider, [...providerModels.models, ...providerModels.hidden], session.model, options.efforts, session.effort !== undefined) }
       : null;
   const setModel = (model: string | null) => void client?.call('session.setModel', { sessionId, model }).catch(fail);
   const setEffort = (effort: Effort | null) => void client?.call('session.setEffort', { sessionId, effort }).catch(fail);
@@ -620,7 +628,7 @@ export function SessionView({
     claudeChips && options && session
       ? `${autoFace(session.auto) ?? modelLabel(options.models, session.model)} · ${MODE_SHORT[session.permissionMode!]}`
       : providerChoices && session
-        ? `${providerChoices.models.find((m) => m.value === session.model)?.displayName ?? session.model ?? 'Default model'} · ${providerChoices.modes.find((m) => m.value === session.permissionMode)?.label ?? MODE_SHORT[session.permissionMode!]}`
+        ? `${[...providerChoices.models, ...providerChoices.hidden].find((m) => m.value === session.model)?.displayName ?? session.model ?? 'Default model'} · ${providerChoices.modes.find((m) => m.value === session.permissionMode)?.label ?? MODE_SHORT[session.permissionMode!]}`
         : null;
   const reply = lastReply(messages);
   const copyReply = () => {

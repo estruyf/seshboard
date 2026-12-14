@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RemoteModel, RemoteOptions, RemoteSession } from '@seshboard/protocol/remote-client';
-import { providerEffortLevels, providerProfileOf } from './providerChips.ts';
+import { providerEffortLevels, providerModelKnown, providerProfileOf } from './providerChips.ts';
 
 const colors = { model: null, effort: null, permissionMode: null, worktree: null };
 const provider = (id: 'copilot' | 'codex', supports: string[]) => ({ id, name: id, modes: [{ value: 'default' as const, label: 'Ask', description: '' }], supports }) as never;
@@ -20,9 +20,13 @@ const options = {
 const session = (provider: RemoteSession['provider'], profile: string | null) => ({ provider, profile: profile ? { id: profile, name: '', color: 'blue' } : null }) as Pick<RemoteSession, 'provider' | 'profile'>;
 
 describe('providerProfileOf', () => {
-  it('takes the session’s own profile, else the first of its provider', () => {
+  it('takes the session’s own profile, else the only one of its provider', () => {
     expect(providerProfileOf(options, session('copilot', 'cop-2'))?.id).toBe('cop-2');
-    expect(providerProfileOf(options, session('copilot', null))?.id).toBe('cop-1');
+  });
+  it('does not guess between several profiles of its provider when its own is not known', () => {
+    expect(providerProfileOf(options, session('copilot', 'gone'))).toBeNull();
+    expect(providerProfileOf(options, session('copilot', null))).toBeNull();
+    expect(providerProfileOf(options, session('codex', 'missing'))?.id).toBe('codex');
   });
   it('is null for Claude Code, and before the lists are in', () => {
     expect(providerProfileOf(options, session(null, 'default'))).toBeNull();
@@ -47,5 +51,25 @@ describe('providerEffortLevels', () => {
     expect(providerEffortLevels(copilot, models, 'plain', all)).toBeNull();
     expect(providerEffortLevels(copilot, models, null, all)).toBeNull();
     expect(providerEffortLevels(provider('codex', []), models, 'gpt', all)).toBeNull();
+  });
+  it('keeps the chip for a session on a model the menu hides, when the caller passes the hidden ones too', () => {
+    const hidden: RemoteModel[] = [{ value: 'old', displayName: 'Old', description: '', supportsEffort: true, efforts: ['low'] }];
+    expect(providerEffortLevels(copilot, models, 'old', all)).toBeNull();
+    expect(providerEffortLevels(copilot, [...models, ...hidden], 'old', all)).toEqual(['low']);
+  });
+  it('leaves the chip out when an older computer does not say efforts', () => {
+    expect(providerEffortLevels(copilot, models, 'gpt', all, false)).toBeNull();
+  });
+});
+
+describe('providerModelKnown', () => {
+  const models: RemoteModel[] = [{ value: 'a', displayName: 'A', description: '', supportsEffort: false }];
+  const hidden: RemoteModel[] = [{ value: 'b', displayName: 'B', description: '', supportsEffort: false }];
+  it('knows the default model, listed ones and hidden ones; not another, which asks for a fresh list', () => {
+    expect(providerModelKnown(models, hidden, null)).toBe(true);
+    expect(providerModelKnown(models, hidden, 'a')).toBe(true);
+    expect(providerModelKnown(models, hidden, 'b')).toBe(true);
+    expect(providerModelKnown(models, undefined, 'b')).toBe(false);
+    expect(providerModelKnown(models, hidden, 'c')).toBe(false);
   });
 });

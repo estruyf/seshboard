@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BUILT_IN_PIPELINES, defaultWork, checkRemoteSessions, RemoteSessions, type Pipeline, type PipelineRunState, type SessionHostInfo, type SessionSummary, type TranscriptMessage } from '@seshboard/protocol';
-import { agentLinksOf, jobFollowUps, projectIdOf, remoteCompanions, remoteMessage, remoteRuns, remoteSessions, type LinkWithComputer } from './remoteView.ts';
+import { agentLinksOf, jobFollowUps, projectIdOf, providerModelLists, remoteCompanions, remoteMessage, remoteRuns, remoteSessions, type LinkWithComputer } from './remoteView.ts';
 
 const msg = (role: TranscriptMessage['role'], blocks: TranscriptMessage['blocks']): TranscriptMessage => ({ uuid: 'm1', role, timestamp: 1, parentToolUseId: null, model: null, blocks });
 const user = (text: string) => remoteMessage(msg('user', [{ type: 'text', text }]));
@@ -309,5 +309,21 @@ describe('remoteCompanions', () => {
   it('counts an open prompt on a session it started here as needing you', () => {
     const nova = { id: 'c1', name: 'Nova', projects: null, profileId: null, model: null, effort: null, instructions: '', sessionId: null, paused: false, folder: '/f', createdAt: 1, started: [{ sessionId: 'w1', title: 'Fix', projectRoot: '/work/app', startedAt: 2, kind: 'worker' as const, lane: 0 }], rules: [], agent: 'Claude Code', lookAvailable: true, look: { kind: 'off' as const }, work: defaultWork(), usage: { wakes: 0, tokens: 0 }, sources: [], duties: [], lastLookAt: null, nextLookAt: null, looking: false, looks: [], suggestions: [], pinnedToRail: false, railOrder: null };
     expect(remoteCompanions([nova as never], [{ id: 'w1', status: 'working' }], new Map(), undefined, [{ sessionId: 'w1' }])[0]).toMatchObject({ working: 0, needsYou: 1 });
+  });
+});
+
+describe('providerModelLists', () => {
+  const model = (value: string, extra: object = {}) => ({ value, displayName: value.toUpperCase(), description: '', supportsEffort: true, ...extra });
+  const all = [model('a', { efforts: ['low', 'high'] }), model('b'), model('c')];
+
+  it('lists the menu in its order with each model’s own effort levels, and the hidden ones apart', () => {
+    const { models, hidden } = providerModelLists(all, { order: ['c', 'a'], hidden: ['b'] });
+    expect(models.map((m) => m.value)).toEqual(['c', 'a']);
+    expect(models.find((m) => m.value === 'a')?.efforts).toEqual(['low', 'high']);
+    expect(models.find((m) => m.value === 'c')).not.toHaveProperty('efforts');
+    expect(hidden.map((m) => m.value)).toEqual(['b']);
+  });
+  it('lists the provider’s own order with nothing hidden when there is no menu', () => {
+    expect(providerModelLists(all, null)).toMatchObject({ models: [{ value: 'a' }, { value: 'b' }, { value: 'c' }], hidden: [] });
   });
 });

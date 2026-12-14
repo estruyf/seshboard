@@ -131,7 +131,6 @@ import {
   type RemoteAppUpdate,
   type AgentMessageApproval,
   RELAY_STARTED_ONLY,
-  inMenuOrder,
 } from '@seshboard/protocol';
 import { ClaudeAppLinks, claudeAppDirs } from './claude/claudeAppLinks.ts';
 import { LiveRegistry } from './claude/liveRegistry.ts';
@@ -272,7 +271,7 @@ import { AgentOutbox } from './orchestrator/agentOutbox.ts';
 import { AgentLinks } from './orchestrator/agentLinks.ts';
 import { parseRemoteKey, remoteSessionKey } from './orchestrator/remoteStart.ts';
 import { MESSAGES_PER_HOUR, MESSAGES_WITHOUT_YOU } from './orchestrator/agentWaits.ts';
-import { jobFollowUps, NO_GLOBAL_MODEL, projectIdOf, type GlobalModel } from './remote/remoteView.ts';
+import { jobFollowUps, NO_GLOBAL_MODEL, projectIdOf, providerModelLists, type GlobalModel } from './remote/remoteView.ts';
 import { readCiRuns, readPullRequests } from './companions/wakeEvents.ts';
 import { scanSkills, skillDirs } from './companions/sources.ts';
 import { CloneService, trustNeededError } from './projects/cloneService.ts';
@@ -4694,8 +4693,8 @@ export function createEngine(options: EngineOptions): Engine {
         if (!driver) return { problem: "This profile can't start sessions here", models: [] };
         const status = await driver.status();
         if (status.problem) return { problem: status.problem, models: [] };
-        const models = inMenuOrder(await driver.models().catch(() => []), profiles.defaultsOf(profileId).modelMenu);
-        return { problem: null, models: models.map(({ value, displayName, description, supportsEffort, efforts }) => ({ value, displayName, description, supportsEffort, ...(efforts ? { efforts } : {}) })) };
+        // The hidden ones come apart: a session already on one keeps its chips, New session lists the rest.
+        return { problem: null, ...providerModelLists(await driver.models().catch(() => []), profiles.defaultsOf(profileId).modelMenu) };
       },
       create: async (root, prompt, choice, images, orchestrator, title) => {
         const created = await createSession({

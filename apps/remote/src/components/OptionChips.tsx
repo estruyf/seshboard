@@ -226,7 +226,7 @@ export function BranchChip({ branches, value, onPick, look }: { branches: Remote
  */
 export function ModelModeChip({ options, session, provider, disabled, onModel, onEffort, onMode }: { options: RemoteOptions; session: Pick<RemoteSession, 'model' | 'auto' | 'effort' | 'permissionMode'>; provider?: ProviderChoices; disabled: boolean; onModel: (model: string | null) => void; onEffort: (effort: Effort | null) => void; onMode: (mode: RemotePermissionMode) => void }) {
   const [open, setOpen] = useState(false);
-  const model = provider ? (provider.models.find((m) => m.value === session.model)?.displayName ?? session.model ?? 'Default model') : (autoFace(session.auto) ?? modelLabel(options.models, session.model));
+  const model = provider ? ([...provider.models, ...provider.hidden].find((m) => m.value === session.model)?.displayName ?? session.model ?? 'Default model') : (autoFace(session.auto) ?? modelLabel(options.models, session.model));
   const mode = session.permissionMode ? (provider?.modes.find((m) => m.value === session.permissionMode)?.label ?? MODE_SHORT[session.permissionMode]) : null;
   return (
     <>
@@ -264,18 +264,19 @@ export function ModelModeChip({ options, session, provider, disabled, onModel, o
 }
 
 /** Another provider's models (from `providers.ready`), with its own default first. A model the list lacks (hidden) stays, selected. */
-export function ProviderModelChip({ provider, models, value, onPick, disabled, placement, look }: { provider: string; models: readonly RemoteModel[]; value: string | null; onPick: (model: string | null) => void; disabled?: boolean; placement?: 'above' | 'below'; look?: Look }) {
+export function ProviderModelChip({ provider, models, hidden = [], value, onPick, disabled, placement, look }: { provider: string; models: readonly RemoteModel[]; /** The models the menu hides: only the current one shows, selected. */ hidden?: readonly RemoteModel[]; value: string | null; onPick: (model: string | null) => void; disabled?: boolean; placement?: 'above' | 'below'; look?: Look }) {
   const known = !value || models.some((m) => m.value === value);
+  const current = value ? [...models, ...hidden].find((m) => m.value === value) : undefined;
   return (
     <ChoiceChip
       label="Model"
-      face={value ? (models.find((m) => m.value === value)?.displayName ?? value) : 'Default model'}
+      face={value ? (current?.displayName ?? value) : 'Default model'}
       selected={value ?? DEFAULT}
       disabled={disabled}
       placement={placement}
       look={look}
       hook="model"
-      options={[{ value: DEFAULT, label: 'Default model', description: `What ${provider} picks` }, ...(known ? [] : [{ value: value!, label: value! }]), ...models.map((m) => ({ value: m.value, label: m.displayName, description: m.description }))]}
+      options={[{ value: DEFAULT, label: 'Default model', description: `What ${provider} picks` }, ...(known ? [] : [{ value: value!, label: current?.displayName ?? value!, description: current?.description }]), ...models.map((m) => ({ value: m.value, label: m.displayName, description: m.description }))]}
       onPick={(picked) => onPick(picked === DEFAULT ? null : picked)}
     />
   );
@@ -304,6 +305,8 @@ export function ProviderModeChip({ modes, value, onPick, disabled, placement, lo
 export interface ProviderChoices {
   name: string;
   models: readonly RemoteModel[];
+  /** What the profile's menu hides: a session running on one still shows it. */
+  hidden: readonly RemoteModel[];
   modes: NonNullable<RemoteProfile['provider']>['modes'];
   levels: readonly Effort[] | null;
 }
@@ -315,7 +318,7 @@ export interface ProviderChoices {
 export function ProviderSessionChips({ options, provider, session, disabled, placement, look, onModel, onEffort, onMode }: { options: RemoteOptions; provider: ProviderChoices; session: Pick<RemoteSession, 'model' | 'effort' | 'permissionMode'>; disabled?: boolean; placement?: 'above' | 'below'; look?: Look; onModel: (model: string | null) => void; onEffort: (effort: Effort | null) => void; onMode: (mode: RemotePermissionMode) => void }) {
   return (
     <>
-      <ProviderModelChip provider={provider.name} models={provider.models} value={session.model} disabled={disabled} placement={placement} look={look} onPick={onModel} />
+      <ProviderModelChip provider={provider.name} models={provider.models} hidden={provider.hidden} value={session.model} disabled={disabled} placement={placement} look={look} onPick={onModel} />
       {provider.levels && <EffortChip options={options} levels={provider.levels} value={session.effort ?? null} disabled={disabled} placement={placement} look={look} onPick={onEffort} />}
       {provider.modes.length > 0 && session.permissionMode && <ProviderModeChip modes={provider.modes} value={session.permissionMode} disabled={disabled} placement={placement} look={look} onPick={onMode} />}
     </>

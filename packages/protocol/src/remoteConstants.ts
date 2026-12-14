@@ -216,6 +216,12 @@ export const REMOTE_FEATURE_AGENT_READ_STARTED = 'agents.read-started';
 export const REMOTE_FEATURE_AGENTS_PEER = 'agents.peer';
 
 /**
+ * In `hello`'s `features`: `providers.ready` sends each model's own effort levels (`efforts`) and the models the
+ * profile's menu hides (`hidden`), so a phone can offer a provider's effort chip with the right levels.
+ */
+export const REMOTE_FEATURE_PROVIDER_EFFORT = 'providers.effort';
+
+/**
  * The most text of a file `files.read` sends (1 MB) and the largest image `files.image` sends (2.5 MB, 3.4 MB as
  * base64), so an answer stays under the channel's 4 MB line. A bigger text file comes with its size and no content.
  */

@@ -862,7 +862,12 @@ export const remoteContract = {
      */
     'providers.ready': {
       params: z.object({ profileId: ProfileId }),
-      result: z.object({ problem: z.string().nullable(), models: z.array(RemoteModel) }),
+      result: z.object({
+        problem: z.string().nullable(),
+        models: z.array(RemoteModel),
+        /** The models the profile's menu hides (Settings › Profiles): a session already running on one still shows it. Left out by an older Seshboard. */
+        hidden: z.array(RemoteModel).optional(),
+      }),
     },
     /**
      * Plan usage of every Claude profile, the default first. From the computer's last check when it is less than a

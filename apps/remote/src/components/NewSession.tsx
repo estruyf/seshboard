@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Check, ChevronDown, ChevronLeft, KeyboardOff, ListTree, Search, SlidersHorizontal, Waypoints, X } from 'lucide-react';
-import { AUTO_MODEL, keptRunAs, pipelineMeta, remoteBaseName, REMOTE_FEATURE_BRANCHES, REMOTE_FEATURE_ORCHESTRATOR, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_WORKTREE_BASE, runAsLabel, runAsOrder, runAsSteps, switchLosses, switchNotice, type Effort, type RemoteBranches, type RemoteModel, type RemoteOptions, type RemotePermissionMode, type RemotePipeline, type RemoteProject, type RemoteSession } from '@seshboard/protocol/remote-client';
+import { AUTO_MODEL, keptRunAs, pipelineMeta, remoteBaseName, REMOTE_FEATURE_BRANCHES, REMOTE_FEATURE_ORCHESTRATOR, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_PROVIDER_EFFORT, REMOTE_FEATURE_WORKTREE_BASE, runAsLabel, runAsOrder, runAsSteps, switchLosses, switchNotice, type Effort, type RemoteBranches, type RemoteModel, type RemoteOptions, type RemotePermissionMode, type RemotePipeline, type RemoteProject, type RemoteSession } from '@seshboard/protocol/remote-client';
 import { checkoutBranch } from '../lib/branches.ts';
 import { lastPipeline, rememberPipeline } from '../lib/runs.ts';
 import { ChoiceChip } from './ChoiceChip.tsx';
@@ -221,7 +221,8 @@ export function NewSession({ computers, computer, onComputer, banner, onBack, le
   const providerBlocked = provider ? (providerReady?.profileId === providerProfileId ? providerReady!.problem : `Checking ${provider.name}…`) : null;
   const providerModels = providerReady && providerReady.profileId === providerProfileId ? providerReady.models : [];
   // The effort only for a model that takes one, at the levels it has (the provider's own, as on the computer).
-  const providerLevels = provider && options ? providerEffortLevels(provider, providerModels, providerModel, options.efforts) : null;
+  // An older computer sends no levels of its own: no chip, rather than every level.
+  const providerLevels = provider && options ? providerEffortLevels(provider, providerModels, providerModel, options.efforts, features.includes(REMOTE_FEATURE_PROVIDER_EFFORT)) : null;
   const providerEffortNow = providerEffort && providerLevels?.includes(providerEffort) ? providerEffort : null;
   // Picking a provider profile asks the computer whether it can run a session now (it starts the provider there).
   useEffect(() => {

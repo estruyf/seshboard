@@ -226,7 +226,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     repoOf: async (root) => (root === ROOT ? 'me/web' : null),
     // The Copilot profile is GitHub Copilot's, with its own modes.
     providerOfProfile: (profileId) => (profileId === 'copilot' ? { id: 'copilot', name: 'GitHub Copilot', modes: [{ value: 'default', label: 'Ask before edits', description: '' }, { value: 'auto', label: 'Autopilot', description: '' }], supports: [] } : null),
-    providerReady: async () => ({ problem: null, models: [{ value: 'gpt-5-mini', displayName: 'GPT-5 mini', description: '', supportsEffort: false }] }),
+    providerReady: async () => ({ problem: null, models: [{ value: 'gpt-5-mini', displayName: 'GPT-5 mini', description: '', supportsEffort: true, efforts: ['low', 'high'] }], hidden: [{ value: 'gpt-4', displayName: 'GPT-4', description: '', supportsEffort: false }] }),
     branches: async (root) => (root === ROOT ? { current: 'main', branches: ['main', 'feat/login', 'taken'], checkedOutElsewhere: ['taken'], remoteBranches: ['origin/main', 'origin/dev'], remote: 'origin', baseBranch: 'main' } : { current: null, branches: [], checkedOutElsewhere: [] }),
     queue: (root, prompt, choice) => (queued.push({ root, prompt, choice }), { id: 'later-1' }),
     automation: {
@@ -547,7 +547,8 @@ describe('Remote hub', () => {
     const options = await remote.call('options.get', {});
     expect(options.profiles.find((p) => p.id === 'copilot')?.provider).toEqual({ id: 'copilot', name: 'GitHub Copilot', modes: [expect.objectContaining({ value: 'default' }), expect.objectContaining({ value: 'auto', label: 'Autopilot' })], supports: [] });
     expect(options.profiles.find((p) => p.id === 'work')?.provider).toBeUndefined();
-    expect(await remote.call('providers.ready', { profileId: 'copilot' })).toEqual({ problem: null, models: [expect.objectContaining({ value: 'gpt-5-mini' })] });
+    // Each model's effort levels and the hidden models come through, for the phone's chips.
+    expect(await remote.call('providers.ready', { profileId: 'copilot' })).toEqual({ problem: null, models: [expect.objectContaining({ value: 'gpt-5-mini', efforts: ['low', 'high'] })], hidden: [expect.objectContaining({ value: 'gpt-4' })] });
     await expect(remote.call('providers.ready', { profileId: 'work' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
     // The profile decides: the engine starts Copilot for it (`createSession`).
     await remote.call('session.create', { projectId: projectIdOf(ROOT), prompt: 'add a test', profileId: 'copilot', model: 'gpt-5-mini', permissionMode: 'auto' });
