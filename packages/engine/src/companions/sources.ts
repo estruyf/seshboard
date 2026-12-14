@@ -157,12 +157,46 @@ const SHELL_META = /[;&|`$<>()\\\n\r]/;
 const GH_READ = /^gh[ \t]+(?:(?:pr|issue|run|release|repo|workflow)[ \t]+(?:list|view|status|checks|diff)\b|auth[ \t]+status\b|search[ \t]+\w+|api[ \t]+\S+)/;
 const GH_API_WRITE = /(?:^|[ \t])(?:-X|--method|-f|-F|--field|--raw-field|--input)(?:[ \t=]|$)/;
 
-/** A gh command GitHub's built-in source allows at Read: listing and viewing, `gh api` without a method or fields. No other shell. */
+/**
+ * The command as the shell sees its operators: quoted text left out where the shell takes it literally (inside single
+ * quotes, and inside double quotes without `$`, a backtick or a backslash), so `--jq '.[] | .title'` has no pipe.
+ * Null when a quote is left open.
+ */
+function outsideQuotes(command: string): string | null {
+  let out = '';
+  let quoted = '';
+  let open: '"' | "'" | null = null;
+  for (const char of command) {
+    if (open) {
+      if (char !== open) quoted += char;
+      else {
+        // Text in double quotes that the shell would expand is kept, so the check below still sees it.
+        out += open === '"' && /[`$\\]/.test(quoted) ? quoted : 'q';
+        open = null;
+        quoted = '';
+      }
+    } else if (char === '"' || char === "'") open = char;
+    else out += char;
+  }
+  return open ? null : out;
+}
+
+/** Whether a command runs only gh: no shell operator, redirect or expansion outside quoted text. */
+function ghOnly(command: string): boolean {
+  const bare = outsideQuotes(command);
+  return bare !== null && !SHELL_META.test(bare);
+}
+
+/**
+ * A gh command GitHub's built-in source allows at Read: listing and viewing, `gh api` without a method or fields. No
+ * other shell; quoted text the shell takes literally (a `--jq` filter) may hold a pipe.
+ */
 export function isGhRead(command: string): boolean {
   const c = command.trim();
-  if (SHELL_META.test(c) || !GH_READ.test(c)) return false;
-  return !/^gh[ \t]+api\b/.test(c) || !GH_API_WRITE.test(c);
+  if (!ghOnly(c) || !GH_READ.test(c)) return false;
+  // Quotes come off before gh reads its words, so `'-X'` is still a method: look for one without them.
+  return !/^gh[ \t]+api\b/.test(c) || !GH_API_WRITE.test(c.replace(/["']/g, ''));
 }
 
 /** A gh command at Draft or Act: any gh command, still no other shell. */
-export const isGh = (command: string): boolean => /^gh[ \t]/.test(command.trim()) && !SHELL_META.test(command.trim());
+export const isGh = (command: string): boolean => /^gh[ \t]/.test(command.trim()) && ghOnly(command.trim());

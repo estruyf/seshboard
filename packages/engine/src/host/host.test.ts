@@ -95,6 +95,11 @@ class FakeQuery {
         state('idle');
         continue;
       }
+      if (text.startsWith('work:')) {
+        await this.workRun(sessionId, text);
+        state('idle');
+        continue;
+      }
       if (text.startsWith('<side-question>')) {
         await this.answerSideQuestion(sessionId, text);
         state('idle');
@@ -261,6 +266,21 @@ class FakeQuery {
     for (const chunk of ['Answer to ', question]) delta(chunk!);
     this.out.push({ type: 'assistant', parent_tool_use_id: null, session_id: sessionId, message: { id: 'msg-2', model: 'fake', usage, content: [{ type: 'text', text: `Answer to ${question}` }] } });
     this.out.push({ type: 'result', subtype: 'success', is_error: false, result: `Answer to ${question}`, session_id: sessionId });
+  }
+  /**
+   * A companion's run of its own (`lookAround`): `work:` then the tool calls as JSON. Each call is a response of its own
+   * (with its usage) that goes through the PreToolUse hook; then the run ends with “Done.”.
+   */
+  private async workRun(sessionId: string, text: string) {
+    const calls = JSON.parse(text.slice('work:'.length)) as Array<{ name: string; input: Record<string, unknown> }>;
+    const hook = this.options.hooks?.PreToolUse?.[0]?.hooks[0];
+    const usage = { input_tokens: 4_000, output_tokens: 100, cache_read_input_tokens: 12_000, cache_creation_input_tokens: 0 };
+    for (const [i, call] of calls.entries()) {
+      this.out.push({ type: 'assistant', parent_tool_use_id: null, session_id: sessionId, message: { id: `msg-work-${i}`, model: 'fake', usage, content: [{ type: 'tool_use', name: call.name, input: call.input }] } });
+      const out = (await hook?.({ hook_event_name: 'PreToolUse', tool_name: call.name, tool_input: call.input } as never, undefined, { signal: new AbortController().signal })) as { hookSpecificOutput?: { permissionDecision?: string } } | undefined;
+      this.hookDecisions.push({ tool: call.name, decision: out?.hookSpecificOutput?.permissionDecision ?? 'none' });
+    }
+    this.out.push({ type: 'result', subtype: 'success', is_error: false, result: 'Done.', num_turns: calls.length + 1, session_id: sessionId });
   }
   /**
    * A question without a session (`answerOnce`): tries a tool (the hook refuses it), then answers with the prompt
@@ -1119,6 +1139,36 @@ describe('HostManager', () => {
       await expect(q.options.canUseTool!('Edit', { file_path: 'x' }, {} as never)).resolves.toMatchObject({ behavior: 'deny' });
       await expect(q.options.canUseTool!('Bash', { command: 'git diff HEAD~1' }, {} as never)).resolves.toMatchObject({ behavior: 'allow' });
       expect(q.closed).toBe(true);
+      expect(t.ephemeral.has(q.options.sessionId!)).toBe(true);
+      t.manager.closeAll();
+    });
+
+    it('runs a companion’s duty in a fresh session, not a fork of its chat, with its system text and only the tools it needs', async () => {
+      const t = setup({ cwds: { 'companion-chat': '/home/.seshboard/companions/c1' }, appendSystemFor: (id) => (id === 'companion-chat' ? 'You are Pointy. Your notes index: github.md' : null) });
+      const calls = [
+        { name: 'ToolSearch', input: { query: 'select:mcp__seshboard__duty_result' } },
+        { name: 'Bash', input: { command: 'gh pr list --repo estruyf/seshboard --json number,title' } },
+        { name: 'Bash', input: { command: 'gh pr list | head -5' } },
+        { name: 'mcp__seshboard__duty_result', input: { found: false, summary: 'nothing new' } },
+      ];
+      const server = { command: 'node', args: ['mcp.js'], env: {} };
+      const result = await t.manager.lookAround('companion-chat', `work:${JSON.stringify(calls)}`, server, 2_000, ['Bash(gh:read)', 'duty_result']);
+      const q = t.queries[0]!;
+      // Not resumed and not forked: none of the companion's chat rides along, so each step costs its prompt, not the chat.
+      expect(q.options.resume).toBeUndefined();
+      expect(q.options.forkSession).toBeUndefined();
+      expect(q.options.sessionId).not.toBe('companion-chat');
+      expect(q.options).toMatchObject({ persistSession: false, cwd: '/home/.seshboard/companions/c1', tools: ['Read', 'Grep', 'Glob', 'Bash', 'ToolSearch'], mcpServers: { seshboard: { type: 'stdio', ...server } } });
+      expect(JSON.stringify(q.options.systemPrompt)).toContain('You are Pointy.');
+      // ToolSearch loads duty_result; gh reads go through; a pipe is refused, and kept for the failure message.
+      expect(q.hookDecisions).toEqual([
+        { tool: 'ToolSearch', decision: 'allow' },
+        { tool: 'Bash', decision: 'allow' },
+        { tool: 'Bash', decision: 'deny' },
+        { tool: 'mcp__seshboard__duty_result', decision: 'allow' },
+      ]);
+      expect(result).toMatchObject({ answer: 'Done.', refused: [calls[2]], lastTool: calls[3] });
+      expect(result.usage).toEqual([{ model: 'fake', tokens: { input: 16_000, output: 400, cacheRead: 48_000, cacheWrite: 0 } }]);
       expect(t.ephemeral.has(q.options.sessionId!)).toBe(true);
       t.manager.closeAll();
     });

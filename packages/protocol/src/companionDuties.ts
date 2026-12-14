@@ -1,4 +1,4 @@
-import { readBriefRule, type BriefRule } from './companionWork.ts';
+import { DEFERRED_HINT, githubHint, readBriefRule, type BriefRule } from './companionWork.ts';
 import { nextRuns } from './schedules.ts';
 import type { OrchestratorToolSpec } from './orchestrator.ts';
 
@@ -144,7 +144,7 @@ export const dutyTokensSince = (runs: readonly DutyRun[], since: number): number
  * What a duty run is asked: the duty in your words, its sources with your notes on them, what to do with what it finds
  * (by its outcome), and to end with duty_result. Nothing new means no message. Anything to other people is a draft.
  */
-export function dutyPrompt(input: { companion: string; duty: Pick<CompanionDuty, 'name' | 'sentence' | 'outcome'>; sources: ReadonlyArray<{ name: string; level: string; notes: string }>; trying: boolean }): string {
+export function dutyPrompt(input: { companion: string; duty: Pick<CompanionDuty, 'name' | 'sentence' | 'outcome'>; sources: ReadonlyArray<{ name: string; level: string; notes: string }>; trying: boolean; repos?: readonly string[] }): string {
   const outcome: Record<DutyOutcome, string> = {
     tell: 'Do not change anything. If you find something worth the user’s time, describe it in duty_result’s card.',
     draft: 'You may prepare drafts (draft_card for each), never send or change anything for real.',
@@ -153,10 +153,50 @@ export function dutyPrompt(input: { companion: string; duty: Pick<CompanionDuty,
   return [
     `${input.trying ? 'Try run' : 'Duty run'} (from Seshboard, not from the user): ${input.companion}, do your duty “${input.duty.name}”: ${input.duty.sentence}`,
     `Use only these sources (everything else is refused):\n${input.sources.map((s) => `- ${s.name} (${s.level})${s.notes.trim() ? `: ${s.notes.trim()}` : ''}`).join('\n') || '- none: your notes and its projects only'}`,
+    input.sources.some((s) => s.name === GITHUB_NAME) ? githubHint(input.repos ?? []) : '',
     outcome[input.duty.outcome],
     'If a source fails (signed out, a key missing, an error), say so once in duty_result and stop.',
     'Finish with duty_result: found true and a card (title and one line) when there is something new for the user, or found false when there is nothing new. Nothing new sends the user nothing.',
-  ].join('\n\n');
+    DEFERRED_HINT,
+  ].filter(Boolean).join('\n\n');
+}
+
+/** GitHub's built-in source, as `sourceName` writes it. */
+const GITHUB_NAME = 'GitHub';
+
+/** A tool call a run made, as the agent made it. */
+export interface RunToolCall {
+  name: string;
+  input: Record<string, unknown>;
+}
+
+/** A tool call in a run's failure, short: the shell command, or the tool's own name (`duty_result`, not `mcp__seshboard__duty_result`). */
+export function toolCallLine(call: RunToolCall): string {
+  const command = typeof call.input.command === 'string' ? call.input.command.replace(/\s+/g, ' ').trim() : '';
+  if (command) return command.length > 120 ? `${command.slice(0, 119)}…` : command;
+  const parts = call.name.split('__');
+  return parts.length >= 3 && parts[0] === 'mcp' ? parts.slice(2).join('__') : call.name;
+}
+
+/**
+ * Why a run ended without duty_result, for its failure: the last tool its hook refused (gh is GitHub's, so “The run
+ * couldn't use GitHub”), or that it stopped without reporting; then the last thing it tried, or what it said last.
+ */
+export function noResultReason(input: { refused?: readonly RunToolCall[]; lastTool?: RunToolCall | null; answer?: string | null }): string {
+  const refused = input.refused?.at(-1);
+  const parts: string[] = [];
+  if (refused) {
+    const line = toolCallLine(refused);
+    const what = refused.name === 'Bash' ? (/^gh\s/.test(line) ? 'GitHub' : 'the shell') : line;
+    parts.push(`The run couldn’t use ${what}: \`${line}\` was refused.`);
+  } else parts.push('It stopped without reporting.');
+  const last = input.lastTool;
+  if (last && !(refused && last.name === refused.name && toolCallLine(last) === toolCallLine(refused))) parts.push(`Last it tried: \`${toolCallLine(last)}\`.`);
+  else {
+    const said = (input.answer ?? '').replace(/\s+/g, ' ').trim();
+    if (said) parts.push(`It said: “${said.length > 160 ? `${said.slice(0, 159)}…` : said}”`);
+  }
+  return parts.join(' ');
 }
 
 /** Whether a duty in the brief runs in today's brief: on its days, or every brief. */

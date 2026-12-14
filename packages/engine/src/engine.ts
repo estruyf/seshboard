@@ -2205,8 +2205,8 @@ export function createEngine(options: EngineOptions): Engine {
       const tokens = result.usage.reduce((sum, u) => sum + u.tokens.input + u.tokens.output + u.tokens.cacheRead + u.tokens.cacheWrite, 0);
       return { tokens: result.usageUnknown ? null : tokens, error: result.error ?? null };
     },
-    // A run of its own (the brief, an event, a duty): a fork of its chat with the `work` role, whose hook lets through
-    // reading and only what the run allows.
+    // A run of its own (the brief, an event, a duty): a fresh session with its system text and notes index, not a fork
+    // of its chat, with the `work` role, whose hook lets through reading and only what the run allows.
     runWork: async (companion, sessionId, prompt, allowed) => {
       // The smoke test never sends a prompt to an agent: a stand-in reports one action when the run allows it.
       if (options.stubQueueStarts) {
@@ -2235,8 +2235,9 @@ export function createEngine(options: EngineOptions): Engine {
       askStore.recordUsage(scopeOf(provider?.home ?? profiles.runtime(profileId).configDir), sessionId, `work-${randomUUID()}`, Date.now(), result.usage);
       broadcast('usage.tokens', { profileIds: [profileId], scan: null });
       const tokens = result.usage.reduce((sum, u) => sum + u.tokens.input + u.tokens.output + u.tokens.cacheRead + u.tokens.cacheWrite, 0);
-      return { tokens: result.usageUnknown ? null : tokens, error: result.error ?? null, answer: result.answer ?? null };
+      return { tokens: result.usageUnknown ? null : tokens, error: result.error ?? null, answer: result.answer ?? null, refused: result.refused ?? [], lastTool: result.lastTool ?? null };
     },
+    repoOf: (root) => githubRepo(root),
     // What the events read (Wakes on): each only while its event is on, and gh's answers only every few minutes.
     wakeSignals: {
       followUps: (companionId) => {

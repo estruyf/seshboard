@@ -261,6 +261,16 @@ export interface AskResult {
   usage: AskUsage[];
   /** The agent reported no tokens (another provider's look): `usage` is empty because they are unknown, not none. */
   usageUnknown?: boolean;
+  /** A companion's run of its own: the tool calls its hook refused, in order. */
+  refused?: WorkToolCall[];
+  /** A companion's run of its own: the last tool it called, refused or not. */
+  lastTool?: WorkToolCall | null;
+}
+
+/** A tool call of a companion's run of its own, as the agent made it. */
+export interface WorkToolCall {
+  name: string;
+  input: Record<string, unknown>;
 }
 
 /** Steps (model calls) a question gets: enough to read a few files and the git history, not to wander off. */

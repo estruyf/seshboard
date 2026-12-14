@@ -52,6 +52,9 @@ import {
   type DutyRun,
   type DutyView,
   dutyPrompt,
+  DEFERRED_HINT,
+  noResultReason,
+  type RunToolCall,
   dutyChanges,
   findDuplicate,
   heuristicProposal,
@@ -300,10 +303,13 @@ export interface CompanionsDeps {
     automationFailures(projectRoots: readonly string[]): AutomationFailure[];
   };
   /**
-   * Runs one turn of its own (the brief, an event, a duty): a read-only fork of its chat with the `work` role's server,
-   * whose hook lets through reading and only `allowed`. Its tokens, or why it failed.
+   * Runs one turn of its own (the brief, an event, a duty): a fresh, short-lived session with its system text (who it is,
+   * its notes index), not a fork of its chat, with the `work` role's server, whose hook lets through reading and only
+   * `allowed`. Its tokens, or why it failed, and what it tried that was refused.
    */
-  runWork?(companion: StoredCompanion, sessionId: string, prompt: string, allowed: readonly string[]): Promise<{ tokens: number | null; error: string | null; answer?: string | null }>;
+  runWork?(companion: StoredCompanion, sessionId: string, prompt: string, allowed: readonly string[]): Promise<{ tokens: number | null; error: string | null; answer?: string | null; refused?: RunToolCall[]; lastTool?: RunToolCall | null }>;
+  /** A project's GitHub repository (`owner/name`), for a run that reads GitHub with gh outside it. Null: none. */
+  repoOf?(root: string): Promise<string | null>;
   /**
    * What its sources are made of (#424, section 3): the skills installed for its profile and projects, the MCP servers
    * and connectors Claude Code reports for it (`refresh` asks again), and `gh auth status`. A key goes where its skill
@@ -391,6 +397,7 @@ function eventPrompt(name: string, fire: WakeFire, setting: { computer?: string 
     `${fire.title}. ${fire.line}${fire.projectRoot ? ` Project folder: ${fire.projectRoot}.` : ''}${fire.url ? ` Link: ${fire.url}.` : ''}`,
     what[fire.event],
     'Act only within your rules. Right after each thing you do, call report_action with what you did, why, and how to undo it if it can be undone. If you decide not to act, do nothing and finish. Only the tools of this run work; everything else is refused.',
+    DEFERRED_HINT.replace('duty_result', 'report_action'),
   ].join('\n\n');
 }
 
@@ -1563,17 +1570,20 @@ export class Companions {
     }
     const trying = kind === 'try';
     const allowed = new Set(this.dutyTools(id, duty, trying));
-    const prompt = dutyPrompt({ companion: companion.name, duty: { ...duty, outcome: trying && duty.outcome === 'act' ? 'draft' : duty.outcome }, sources: sources.map((s) => ({ name: sourceName(s), level: s.level, notes: s.notes })), trying });
+    const repos = sources.some((s) => s.kind === 'builtin' && s.ref === 'github') ? await this.reposOf(companion) : [];
+    const prompt = dutyPrompt({ companion: companion.name, duty: { ...duty, outcome: trying && duty.outcome === 'act' ? 'draft' : duty.outcome }, sources: sources.map((s) => ({ name: sourceName(s), level: s.level, notes: s.notes })), trying, repos });
     const ran = await this.runOwn(companion, { kind: trying ? 'try' : 'duty', ref: duty.id, source: `duty:${duty.id ?? 'draft'}`, because: `“${duty.name}” is on Do it.`, allowed }, trying ? `${prompt}\n\nThis is a try before the user saves the duty: report what you would do; act on nothing.` : prompt);
     const context = ran.result;
     const result = context?.found ? 'found' : ran.error || !context ? 'failed' : 'nothing';
+    // No duty_result: say why (a refused tool, or it stopped), and the last thing it tried.
+    const missed = !context && !ran.error ? noResultReason(ran) : null;
     const run: DutyRun = {
       at,
       kind,
       result: context?.failed ? 'failed' : result,
-      summary: context?.failed || context?.summary || (ran.error ? 'It failed.' : context ? '' : 'It ended without a result.'),
+      summary: context?.failed || context?.summary || (ran.error ? 'It failed.' : (missed ?? '')),
       tokens: ran.tokens,
-      ...(ran.error || context?.failed ? { error: ran.error ?? context?.failed } : !context ? { error: 'It ended without a result.' } : {}),
+      ...(ran.error || context?.failed ? { error: ran.error ?? context?.failed } : missed ? { error: missed } : {}),
       ms: Date.now() - started,
       card: context?.found ? { title: context.title || duty.name, line: context.line || context.summary } : null,
     };
@@ -1806,16 +1816,23 @@ export class Companions {
     this.deps.cardsChanged?.(id, this.deps.store.cardsOf(id));
   }
 
+  /** Its projects' GitHub repositories (`owner/name`), for gh outside them: a companion's folder is no repository. */
+  private async reposOf(companion: StoredCompanion): Promise<string[]> {
+    if (!this.deps.repoOf) return [];
+    const repos = await Promise.all(this.toolProjectsOf(companion).slice(0, 20).map((p) => this.deps.repoOf!(p.root).catch(() => null)));
+    return [...new Set(repos.filter((r): r is string => !!r))];
+  }
+
   /**
    * Runs one turn of its own with only `allowed` (its sources' tools and what the run needs): the brief, an event's Do
    * it, a duty or a try. Kept in its runs, so the day's wake-ups and tokens count it.
    */
-  async runOwn(companion: StoredCompanion, ctx: Omit<WorkContext, 'reported' | 'cards'>, prompt: string): Promise<{ tokens: number | null; error: string | null; answer: string | null; cards: CompanionCard[]; reported: number; result: WorkContext['result'] | null; context: WorkContext }> {
-    if (!this.deps.runWork || !companion.sessionId) return { tokens: null, error: 'Seshboard can’t run it here.', answer: null, cards: [], reported: 0, result: null, context: { ...ctx, reported: 0, cards: [] } };
+  async runOwn(companion: StoredCompanion, ctx: Omit<WorkContext, 'reported' | 'cards'>, prompt: string): Promise<{ tokens: number | null; error: string | null; answer: string | null; cards: CompanionCard[]; reported: number; result: WorkContext['result'] | null; context: WorkContext; refused: RunToolCall[]; lastTool: RunToolCall | null }> {
+    if (!this.deps.runWork || !companion.sessionId) return { tokens: null, error: 'Seshboard can’t run it here.', answer: null, cards: [], reported: 0, result: null, context: { ...ctx, reported: 0, cards: [] }, refused: [], lastTool: null };
     const context: WorkContext = { ...ctx, reported: 0, cards: [] };
     this.working.set(companion.id, context);
     this.deps.changed();
-    let result: { tokens: number | null; error: string | null; answer?: string | null };
+    let result: { tokens: number | null; error: string | null; answer?: string | null; refused?: RunToolCall[]; lastTool?: RunToolCall | null };
     try {
       result = await this.deps.runWork(companion, companion.sessionId, prompt, [...ctx.allowed]);
     } catch (error) {
@@ -1826,7 +1843,7 @@ export class Companions {
     if (ctx.kind !== 'brief' && this.deps.store.get(companion.id)) this.deps.store.ran(companion.id, { kind: ctx.kind, ref: ctx.ref, tokens: result.tokens, error: result.error, cards: context.cards.length });
     this.deps.log(result.error ? 'warn' : 'info', `Companion ${companion.name}: its ${ctx.kind} run ${result.error ? `failed: ${result.error}` : `took ${result.tokens ?? 'unknown'} tokens`}`);
     this.deps.changed();
-    return { tokens: result.tokens, error: result.error, answer: result.answer ?? null, cards: context.cards, reported: context.reported, result: context.result ?? null, context };
+    return { tokens: result.tokens, error: result.error, answer: result.answer ?? null, cards: context.cards, reported: context.reported, result: context.result ?? null, context, refused: result.refused ?? [], lastTool: result.lastTool ?? null };
   }
 
   /** Whether a run of its own is on now. */
@@ -1863,6 +1880,7 @@ export class Companions {
       recent: all.filter((s) => s.state === 'new').map((s) => s.text),
       duties: live.map((d) => ({ id: d.id, name: d.name, sentence: d.sentence, outcome: !proactive && d.outcome === 'act' ? 'draft' : d.outcome, sources: sources.filter((s) => d.sources.includes(s.id)).map((s) => ({ name: sourceName(s), level: s.level, notes: s.notes })) })),
       sources: working.map((s) => ({ name: sourceName(s), notes: s.notes })),
+      repos: working.some((s) => s.kind === 'builtin' && s.ref === 'github') ? await this.reposOf(companion) : [],
     });
     this.looking.set(id, 0);
     const ran = await this.runOwn(companion, { kind: 'brief', ref: null, source: 'brief', because: 'It works Proactive.', allowed, items: [], duties: live.map((d) => ({ id: d.id, name: d.name })) }, prompt);
@@ -1878,7 +1896,8 @@ export class Companions {
       results.push({ name: duty.name, result });
       if (r?.found) items.push({ icon: 'duty', title: r.title || duty.name, line: r.line || r.summary, actions: [{ kind: 'later', label: 'Later' }] });
       const fresh = this.deps.store.dutiesOf(id).find((d) => d.id === duty.id);
-      if (fresh) this.deps.store.putDuty(id, { ...fresh, runs: withRun(fresh.runs, { at, kind: 'run', result, summary: r?.failed || r?.summary || (r ? '' : 'It ended without a result.'), tokens: null, ...(r ? (r.failed ? { error: r.failed } : {}) : { error: 'It ended without a result.' }) }) }, fresh.createdAt);
+      const missed = r ? null : ran.error ?? noResultReason(ran);
+      if (fresh) this.deps.store.putDuty(id, { ...fresh, runs: withRun(fresh.runs, { at, kind: 'run', result, summary: r?.failed || r?.summary || (missed ?? ''), tokens: null, ...(r ? (r.failed ? { error: r.failed } : {}) : { error: missed! }) }) }, fresh.createdAt);
     }
     this.deps.store.looked(id, { tokens: ran.tokens, suggestions: made, error: ran.error, cards: items.length });
     // On demand has no brief: a look you start from its Activity leaves its suggestions there, and no message.

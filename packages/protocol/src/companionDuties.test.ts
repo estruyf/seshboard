@@ -123,3 +123,28 @@ describe('a duty in the brief on some days', () => {
     expect(inTodaysBrief({ kind: 'brief' }, at(8, 8))).toBe(true);
   });
 });
+
+import { noResultReason, toolCallLine } from './companionDuties.ts';
+
+describe('a run without duty_result', () => {
+  it('names a refused gh command as GitHub’s, any other shell as the shell, and a tool by its own name', () => {
+    expect(noResultReason({ refused: [{ name: 'Bash', input: { command: 'gh pr list | head' } }] })).toBe('The run couldn’t use GitHub: `gh pr list | head` was refused.');
+    expect(noResultReason({ refused: [{ name: 'Bash', input: { command: 'curl example.com' } }] })).toBe('The run couldn’t use the shell: `curl example.com` was refused.');
+    expect(noResultReason({ refused: [{ name: 'mcp__seshboard__start_session', input: {} }], lastTool: { name: 'Read', input: { file_path: '/x' } } })).toBe('The run couldn’t use start_session: `start_session` was refused. Last it tried: `Read`.');
+  });
+  it('says it stopped without reporting, with the last thing it tried or what it said', () => {
+    expect(noResultReason({ lastTool: { name: 'ToolSearch', input: { query: 'select:mcp__seshboard__duty_result' } } })).toBe('It stopped without reporting. Last it tried: `ToolSearch`.');
+    expect(noResultReason({ answer: 'Nothing new on GitHub today.' })).toBe('It stopped without reporting. It said: “Nothing new on GitHub today.”');
+    expect(noResultReason({})).toBe('It stopped without reporting.');
+  });
+  it('keeps a long command short', () => {
+    expect(toolCallLine({ name: 'Bash', input: { command: `gh api ${'x'.repeat(200)}` } })).toHaveLength(120);
+  });
+  it('tells a GitHub duty how to use gh outside a repository, and every duty how to load its tools', () => {
+    const prompt = dutyPrompt({ companion: 'Pointy', duty: { name: 'GitHub to-do report', sentence: 'report open PRs', outcome: 'tell' }, sources: [{ name: 'GitHub', level: 'act', notes: '' }], trying: true, repos: ['estruyf/seshboard'] });
+    expect(prompt).toContain('--repo owner/name');
+    expect(prompt).toContain('estruyf/seshboard');
+    expect(prompt).toContain('ToolSearch');
+    expect(dutyPrompt({ companion: 'Pointy', duty: { name: 'Mail', sentence: 'check mail', outcome: 'tell' }, sources: [{ name: '@gmail', level: 'read', notes: '' }], trying: false })).not.toContain('--repo');
+  });
+});

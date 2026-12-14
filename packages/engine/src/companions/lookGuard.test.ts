@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { lookAllows, workAllows } from './lookGuard.ts';
+import { lookAllows, workAllows, workBuiltins } from './lookGuard.ts';
+import { sourceTools } from '@seshboard/protocol';
 
 describe('the background look’s hook', () => {
   it('refuses every write: edits, commands, and the companion’s tools that start, message or save', () => {
@@ -41,5 +42,38 @@ describe('workAllows', () => {
     const act = workAllows(['Bash(gh)']);
     expect(act('Bash', { command: 'gh pr merge 3' })).toBe(true);
     expect(act('Bash', { command: 'curl example.com' })).toBe(false);
+  });
+  it('lets a GitHub duty’s try read gh, filter with a quoted --jq, and load its deferred tools with ToolSearch', () => {
+    // A try of “GitHub to-do report”: GitHub at Act, the outcome Tell me, so the run reads.
+    const allowed = sourceTools([{ id: 's', kind: 'builtin', ref: 'github', on: true, level: 'act', notes: '' }], 'read');
+    const allows = workAllows(allowed);
+    for (const command of [
+      'gh pr list --repo estruyf/seshboard --state open --json number,title,author',
+      "gh issue list -R estruyf/seshboard --json number,title,comments --jq '.[] | select(.comments | length > 0) | .title'",
+      'gh search prs --review-requested @me --state open',
+      'gh search issues --owner estruyf --state open --sort created',
+      'gh api repos/estruyf/seshboard/issues --jq ".[] | .title"',
+    ]) expect(allows('Bash', { command }), command).toBe(true);
+    for (const command of [
+      'gh pr list | head -5',
+      'gh pr list --json number 2>&1',
+      "gh pr list --jq '.[]' ; rm -rf /",
+      'gh api "repos/$(whoami)/x"',
+      "gh api 'repos/o/r/issues' '-X' POST",
+      "gh pr list --jq '.[]",
+      'gh pr merge 3',
+    ]) expect(allows('Bash', { command }), command).toBe(false);
+    // Claude Code defers the seshboard server's tools: without ToolSearch the run can't load duty_result.
+    expect(allows('ToolSearch', { query: 'select:mcp__seshboard__duty_result' })).toBe(true);
+    expect(allows('mcp__seshboard__duty_result', { found: false, summary: 'nothing new' })).toBe(true);
+    expect(lookAllows('ToolSearch', { query: 'select:mcp__seshboard__suggest' })).toBe(true);
+  });
+});
+
+describe('workBuiltins', () => {
+  it('gives a run reading, the shell, ToolSearch and its sources’ agent tools, nothing else', () => {
+    expect(workBuiltins(['Bash(gh:read)', 'duty_result', 'mcp__gmail__search'])).toEqual(['Read', 'Grep', 'Glob', 'Bash', 'ToolSearch']);
+    expect(workBuiltins(['Skill', 'WebSearch', 'WebFetch'])).toEqual(['Read', 'Grep', 'Glob', 'Bash', 'ToolSearch', 'Skill', 'WebSearch', 'WebFetch']);
+    expect(workBuiltins(undefined)).not.toContain('Edit');
   });
 });

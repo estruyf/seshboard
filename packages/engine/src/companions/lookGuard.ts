@@ -14,7 +14,25 @@ export const LOOK_TOOL_NAMES: readonly string[] = LOOK_TOOLS.map((tool) => `mcp_
  * message or save.
  */
 export function lookAllows(name: string, input: Record<string, unknown>): boolean {
-  return isReadOnlyTool(name, input) || LOOK_TOOL_NAMES.includes(name);
+  return isReadOnlyTool(name, input) || name === TOOL_SEARCH || LOOK_TOOL_NAMES.includes(name);
+}
+
+/**
+ * Claude Code's tool that loads a deferred tool's definition. With many MCP tools, Claude Code defers them, the
+ * `seshboard` server's among them: a run that may not use ToolSearch can't call duty_result or brief_card at all. It
+ * only loads definitions, so every run may use it.
+ */
+const TOOL_SEARCH = 'ToolSearch';
+
+/**
+ * The built-in tools a run of its own is given (the `tools` option): reading, the shell (read-only git, gh, a skill's
+ * commands, each behind the hook), ToolSearch, and the agent tools its sources name (`Skill`, `WebSearch`, `WebFetch`).
+ * The rest (Edit, Write, Task, …) would only add their definitions to every step, and the hook refuses them anyway.
+ */
+export function workBuiltins(allowed: readonly string[] | undefined): string[] {
+  const out = new Set(['Read', 'Grep', 'Glob', 'Bash', TOOL_SEARCH]);
+  for (const tool of allowed ?? []) if (/^[A-Z]\w*$/.test(tool)) out.add(tool);
+  return [...out];
 }
 
 /** What a run of its own's hook says when it refuses a tool (the brief, an event, a duty). */
@@ -29,5 +47,5 @@ export function workAllows(allowed: readonly string[]): (name: string, input: Re
   const names = new Set(allowed.map((tool) => (tool.includes('__') || /^[A-Z]/.test(tool) ? tool : `mcp__${SESSIONS_SERVER}__${tool}`)));
   // GitHub's built-in source: gh only, to read at Read (`Bash(gh:read)`), any gh command at Act (`Bash(gh)`).
   const command = (input: Record<string, unknown>) => (typeof input.command === 'string' ? input.command : '');
-  return (name, input) => isReadOnlyTool(name, input) || names.has(name) || (name === 'Bash' && ((names.has('Bash(gh)') && isGh(command(input))) || (names.has('Bash(gh:read)') && isGhRead(command(input)))));
+  return (name, input) => isReadOnlyTool(name, input) || name === TOOL_SEARCH || names.has(name) || (name === 'Bash' && ((names.has('Bash(gh)') && isGh(command(input))) || (names.has('Bash(gh:read)') && isGhRead(command(input)))));
 }

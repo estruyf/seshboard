@@ -401,11 +401,26 @@ export const WORK_TOOL_SPECS: readonly OrchestratorToolSpec[] = [
 ];
 
 /**
+ * How a run uses GitHub's built-in source: gh only, one command at a time, and with `--repo`, since a companion's folder
+ * is no repository. `repos` are its projects' GitHub repositories (`owner/name`).
+ */
+export function githubHint(repos: readonly string[]): string {
+  return [
+    'GitHub: use gh, one command per call. Your folder is not a repository, so name one with --repo owner/name, or use gh search (such as gh search prs --review-requested @me --state open).',
+    repos.length ? `Your projects’ repositories: ${repos.join(', ')}.` : '',
+    'Filter with --json and --jq; pipes, redirects and other commands are refused.',
+  ].filter(Boolean).join(' ');
+}
+
+/** Claude Code may defer the seshboard server's tools: they need loading before the first call. */
+export const DEFERRED_HINT = 'Seshboard’s tools (duty_result and the others named here) are on the seshboard server. If they are deferred, load them with ToolSearch first.';
+
+/**
  * The brief's prompt (#424, board 22): read what needs the user today, add a card for each with brief_card, do the
  * duties that run in the brief (each ends with duty_result), and finish with one short opening line. Under Check in it
  * only tells and asks; under Proactive it may act within its rules, reporting each action.
  */
-export function briefPrompt(c: { name: string; mode: WorkMode; projects: readonly string[]; never: readonly string[]; recent: readonly string[]; duties: ReadonlyArray<{ id: string; name: string; sentence: string; outcome: string; sources: ReadonlyArray<{ name: string; level: string; notes: string }> }>; sources: ReadonlyArray<{ name: string; notes: string }> }): string {
+export function briefPrompt(c: { name: string; mode: WorkMode; projects: readonly string[]; never: readonly string[]; recent: readonly string[]; duties: ReadonlyArray<{ id: string; name: string; sentence: string; outcome: string; sources: ReadonlyArray<{ name: string; level: string; notes: string }> }>; sources: ReadonlyArray<{ name: string; notes: string }>; repos?: readonly string[] }): string {
   return [
     `Brief (from Seshboard, not from the user): ${c.name}, write the user’s brief for today. They are not here yet.`,
     `Projects: ${c.projects.join(', ') || 'none'}.`,
@@ -414,6 +429,8 @@ export function briefPrompt(c: { name: string; mode: WorkMode; projects: readonl
     c.duties.length ? `Your duties for this brief (do each, then call duty_result with its duty id; nothing new is fine):\n${c.duties.map((d) => `- ${d.id} “${d.name}”: ${d.sentence} (outcome: ${d.outcome}; sources: ${d.sources.map((s) => `${s.name} (${s.level})${s.notes.trim() ? ` [${s.notes.trim()}]` : ''}`).join(', ') || 'none'})`).join('\n')}` : '',
     c.mode === 'proactive' ? 'You work Proactive: you may act on what you find, within your rules and each source’s level. Call report_action right after each thing you do. Anything to other people is always a draft (draft_card).' : 'You work Check in: never start, change or send anything. Tell and ask.',
     c.never.length ? `The user said Never for these; do not bring them up again:\n${c.never.map((t) => `- ${t}`).join('\n')}` : '',
+    c.sources.some((s) => s.name === 'GitHub') || c.duties.some((d) => d.sources.some((s) => s.name === 'GitHub')) ? githubHint(c.repos ?? []) : '',
+    DEFERRED_HINT.replace('duty_result', 'brief_card, duty_result'),
     'Finish with one short opening line for the user, such as “Morning. Two things need you, one finished overnight.” Nothing else.',
   ].filter(Boolean).join('\n\n');
 }

@@ -1,9 +1,10 @@
 import { writeCompanionReply } from '@seshboard/protocol';
+import { workAllows } from './lookGuard.ts';
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { defaultWork, newCompanionWork, type BriefRule, type CompanionWork, COMPANION_GREETING, COMPANION_INSTRUCTIONS, COMPANION_TOOLS, isSessionUpdate, parseAgentMessage, queuedStartTitle, toolsFor, type CatchUp, type LaterDraft, type SessionStartAsk, type WorkerStatus } from '@seshboard/protocol';
+import { defaultWork, newCompanionWork, type BriefRule, type CompanionDuty, type CompanionWork, COMPANION_GREETING, COMPANION_INSTRUCTIONS, COMPANION_TOOLS, isSessionUpdate, parseAgentMessage, queuedStartTitle, toolsFor, type CatchUp, type LaterDraft, type SessionStartAsk, type WorkerStatus } from '@seshboard/protocol';
 import { openCacheDatabase } from '../db/database.ts';
 import { OrchestratorBridge } from '../orchestrator/orchestratorBridge.ts';
 import { CompanionStore } from './companionStore.ts';
@@ -1726,6 +1727,52 @@ describe('Companions: duties', () => {
     expect(allowed[0]).not.toContain('mcp__claude_ai_Gmail__create_draft');
     expect(allowed[0]!.some((t) => t.includes('Notion'))).toBe(false);
     expect(allowed[0]).toContain('duty_result');
+  });
+
+  /** A companion with GitHub's built-in source at Act, and the run of its own given. */
+  async function withGithub(runWork: CompanionsDeps['runWork']) {
+    const ctx = setup({ sources: sourcesDeps(), runWork, repoOf: async (root) => (root === APP.root ? 'estruyf/seshboard' : null) });
+    companionsRef.current = ctx.companions;
+    const { id } = await ctx.companions.create({ ...DRAFT, projects: [APP.root] });
+    ctx.companions.setWork(id, checkIn());
+    const github = await ctx.companions.addSource(id, { kind: 'builtin', ref: 'github', level: 'act' });
+    const draft = { name: 'GitHub to-do report', sentence: 'Every Monday and Thursday, check GitHub for open PRs, questions in issues and new issues, and report them to me.', when: { kind: 'at', rule: { kind: 'weekly', days: [1, 4], time: '09:00' } } as CompanionDuty['when'], sources: [github], outcome: 'tell' as const };
+    return { ...ctx, id, draft: { ...draft, id: null, on: true, runs: [] } };
+  }
+
+  it('tries a GitHub duty with gh read commands allowed, a small prompt with its repos, and keeps its result', async () => {
+    const seen: Array<{ prompt: string; allowed: string[] }> = [];
+    const { companions, id, draft } = await withGithub(async (companion, sessionId, prompt, allowed) => {
+      seen.push({ prompt, allowed: [...allowed] });
+      await companionsRef.current!.run(companion.id, sessionId, 'duty_result', { found: true, summary: '2 PRs, 1 question', title: 'Two pull requests wait', line: '#12 and #14 need your review; #9 has a question.' }, 'work');
+      return { tokens: 21_000, error: null };
+    });
+    const tried = await companions.runDuty(id, draft, 'try');
+    expect(tried).toMatchObject({ kind: 'try', result: 'found', summary: '2 PRs, 1 question', tokens: 21_000, card: { title: 'Two pull requests wait' } });
+    expect(tried.error).toBeUndefined();
+    const [{ prompt, allowed }] = seen as [{ prompt: string; allowed: string[] }];
+    // Tell me reads, even with GitHub at Act: gh read commands, never any gh command.
+    expect(allowed).toEqual(expect.arrayContaining(['Bash(gh:read)', 'duty_result']));
+    expect(allowed).not.toContain('Bash(gh)');
+    const allows = workAllows(allowed);
+    expect(allows('Bash', { command: "gh pr list --repo estruyf/seshboard --state open --json number,title --jq '.[] | .title'" })).toBe(true);
+    expect(allows('Bash', { command: 'gh pr merge 12 --repo estruyf/seshboard' })).toBe(false);
+    expect(allows('ToolSearch', { query: 'select:mcp__seshboard__duty_result' })).toBe(true);
+    // The prompt is the duty, its source, its repositories and how to finish: no chat history rides along.
+    expect(prompt).toContain('estruyf/seshboard');
+    expect(prompt).toContain('--repo');
+    expect(prompt).toContain('ToolSearch');
+    expect(prompt.length).toBeLessThan(2_500);
+  });
+
+  it('says why a try ended without a result: a refused gh command, or that it stopped, and what it tried last', async () => {
+    const refusedGh = await withGithub(async () => ({ tokens: 8_000, error: null, refused: [{ name: 'Bash', input: { command: 'gh pr list | head -5' } }], lastTool: { name: 'Bash', input: { command: 'gh pr list | head -5' } } }));
+    const refused = await refusedGh.companions.runDuty(refusedGh.id, refusedGh.draft, 'try');
+    expect(refused).toMatchObject({ result: 'failed', error: 'The run couldn’t use GitHub: `gh pr list | head -5` was refused.', summary: 'The run couldn’t use GitHub: `gh pr list | head -5` was refused.' });
+    const stopped = await withGithub(async () => ({ tokens: 8_000, error: null, answer: 'There are 2 open PRs.', lastTool: { name: 'Bash', input: { command: 'gh pr list --repo estruyf/seshboard' } } }));
+    expect(await stopped.companions.runDuty(stopped.id, stopped.draft, 'try')).toMatchObject({ result: 'failed', error: 'It stopped without reporting. Last it tried: `gh pr list --repo estruyf/seshboard`.' });
+    const quiet = await withGithub(async () => ({ tokens: 8_000, error: null, answer: 'There are 2 open PRs.' }));
+    expect(await quiet.companions.runDuty(quiet.id, quiet.draft, 'try')).toMatchObject({ result: 'failed', error: 'It stopped without reporting. It said: “There are 2 open PRs.”' });
   });
 
   it('stays quiet when it finds nothing new, and says so in its status', async () => {

@@ -48,13 +48,13 @@ import { readCapabilities } from './capabilities.ts';
 import { declineElicitation, elicitationCard, elicitationReply, elicitationText, type ElicitationReply } from './elicitation.ts';
 import type { ModsEvents, ModsSurface } from './modsSurface.ts';
 import { buildOptions, claudeEffort, SessionHost, systemPromptFor, toModelOption, usableFallback, type HostConfig, type StartQuery, type TurnOutcome } from './sessionHost.ts';
-import { ASK_MAX_TURNS, ASK_TIMEOUT_MS, isReadOnlyTool, NO_TOOLS_REASON, readUsage, READ_ONLY_REASON, sumByModel, type AskResult, type AskText, type AskUsage } from './sideQuestions.ts';
+import { ASK_MAX_TURNS, ASK_TIMEOUT_MS, isReadOnlyTool, NO_TOOLS_REASON, readUsage, READ_ONLY_REASON, sumByModel, type AskResult, type AskText, type AskUsage, type WorkToolCall } from './sideQuestions.ts';
 import { createMemorySessionSettings, type SessionSettingsStore } from './sessionSettings.ts';
 import { summarise, type StoredUpNext } from './upNextStore.ts';
 import { limitPrefixes, type LimitStop } from '../usageLimit/usageLimit.ts';
 import type { McpStdioServer } from '../providers/provider.ts';
 import { SDK_DELIVERY } from './sdkDelivery.ts';
-import { lookAllows, LOOK_REASON, workAllows, WORK_REASON } from '../companions/lookGuard.ts';
+import { lookAllows, LOOK_REASON, workAllows, workBuiltins, WORK_REASON } from '../companions/lookGuard.ts';
 
 /** A background look's most steps and time (#424): reading several projects takes more than a side question. */
 const LOOK_MAX_TURNS = 30;
@@ -1087,14 +1087,12 @@ export class HostManager {
   }
 
   /**
-   * A companion's background look (#424, section 5): one turn in a short-lived fork of its session, as Ask about this
-   * session forks one (`forkSession`, `persistSession: false`, an ephemeral id), with its `seshboard` server in the
-   * `look` role. A PreToolUse hook lets only reading and the look's own tools through (`lookAllows`): it suggests work,
-   * writes notes and notifies, and nothing else. Its tokens come back per model, for the caller to record.
-   */
-  /**
-   * A companion's run of its own (#424): its background look, or with `allowed` a brief, event or duty run, whose hook
-   * lets through reading and only the tools it names (`workAllows`).
+   * A companion's run of its own (#424): its background look, or with `allowed` a brief, event or duty run. A fresh,
+   * short-lived session in its folder, not a fork of its chat: it starts from its system text (who it is, its scope, its
+   * notes index) and the run's prompt, so it costs tens of thousands of tokens, not the whole chat on every step. Its
+   * `seshboard` server is in the `look` or `work` role; a PreToolUse hook lets through reading, ToolSearch (to load a
+   * deferred tool) and the look's tools (`lookAllows`) or the tools the run names (`workAllows`). It persists nothing.
+   * Its tokens come back per model, with what it tried that the hook refused and its last tool call.
    */
   async lookAround(sessionId: string, prompt: string, server: McpStdioServer, timeoutMs = LOOK_TIMEOUT_MS, allowed?: readonly string[]): Promise<AskResult> {
     const cwd = this.deps.sessionCwd(sessionId);
@@ -1110,16 +1108,20 @@ export class HostManager {
     })();
     const allows = allowed ? workAllows(allowed) : lookAllows;
     const reason = allowed ? WORK_REASON : LOOK_REASON;
+    const refused: WorkToolCall[] = [];
+    let lastTool: WorkToolCall | null = null;
     const guard: HookCallback = async (hook) => {
       const tool = hook as { tool_name?: string; tool_input?: unknown };
-      const ok = allows(tool.tool_name ?? '', (tool.tool_input ?? {}) as Record<string, unknown>);
+      const name = tool.tool_name ?? '';
+      const toolInput = (tool.tool_input ?? {}) as Record<string, unknown>;
+      const ok = allows(name, toolInput);
+      if (!ok) refused.push({ name, input: toolInput });
       return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: ok ? 'allow' : 'deny', ...(ok ? {} : { permissionDecisionReason: reason }) } };
     };
     const query = sdk.query({
       prompt: input,
       options: {
-        resume: sessionId,
-        forkSession: true,
+        // A fresh session, not `resume` with `forkSession`: a fork carries the whole chat into every step of the run.
         sessionId: helperId,
         persistSession: false,
         // Nobody answers a helper's MCP server questions.
@@ -1130,6 +1132,8 @@ export class HostManager {
         ...SDK_DELIVERY,
         settingSources: ['user', 'project', 'local'],
         systemPrompt: systemPromptFor(this.skimMarks, this.deps.appendSystemFor?.(sessionId)),
+        // Only the built-in tools a run can use: each other one's definition is context it would carry for nothing.
+        tools: workBuiltins(allowed),
         mcpServers: { [SESSIONS_SERVER]: { type: 'stdio', ...server } },
         maxTurns: LOOK_MAX_TURNS,
         permissionMode: 'default',
@@ -1147,10 +1151,13 @@ export class HostManager {
         if (event.type === 'assistant') {
           const usage = readUsage(event.message);
           if (usage) responses.set(usage.key, { model: usage.model, tokens: usage.tokens });
+          if (event.parent_tool_use_id === null) {
+            for (const block of event.message.content as Array<{ type: string; name?: string; input?: unknown }>) if (block.type === 'tool_use' && block.name) lastTool = { name: block.name, input: (block.input ?? {}) as Record<string, unknown> };
+          }
         } else if (event.type === 'result') {
           if (event.subtype === 'success' && !event.is_error && event.num_turns === 0 && !event.result) continue;
           if (event.subtype === 'success' && !event.is_error) answer = event.result;
-          else error = event.subtype === 'error_max_turns' ? 'The look needed more steps than it gets.' : (('errors' in event && event.errors[0]) || 'The look failed.');
+          else error = event.subtype === 'error_max_turns' ? 'It needed more steps than a run gets.' : (('errors' in event && event.errors[0]) || 'The look failed.');
           break;
         }
       }
@@ -1163,7 +1170,7 @@ export class HostManager {
       query.close();
       setTimeout(() => this.deps.ephemeral?.delete(helperId), 30_000).unref?.();
     }
-    return { answer, ...(error ? { error } : {}), usage: sumByModel([...responses.values()]) };
+    return { answer, ...(error ? { error } : {}), usage: sumByModel([...responses.values()]), refused, lastTool };
   }
 
   /**
