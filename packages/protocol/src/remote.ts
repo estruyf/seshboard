@@ -730,7 +730,13 @@ export const remoteContract = {
   requests: {
     /** The first request on a connection, after the handshake. */
     hello: {
-      params: z.object({ client: z.object({ version: z.string().max(50) }) }),
+      params: z.object({
+        client: z.object({
+          version: z.string().max(50),
+          /** What this client shows beyond what every one does (`REMOTE_FEATURE_APPROVAL_CHOICES`): the computer sends it nothing it can't show. Missing from an older one. */
+          features: z.array(z.string().max(50)).max(50).optional(),
+        }),
+      }),
       result: z.object({
         app: z.object({ version: z.string() }),
         device: z.object({ id: z.string(), name: z.string() }),

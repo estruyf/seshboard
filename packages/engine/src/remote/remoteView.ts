@@ -6,6 +6,7 @@ import { looseEndText, markHidden, menuChoices, type GitLooseEnd, type ModelMenu
   inheritedPermissionMode,
   isAbsolutePath,
   listedInMainList,
+  type ApprovalCard,
   type OrchestratorInfo,
   type AgentLinkInfo,
   type RemoteAgentLink,
@@ -398,19 +399,33 @@ export function autoOf(host: Pick<SessionHostInfo, 'autoPick' | 'autoChoosing'> 
   return pick && !pick.left ? { picked: pick.model, choosing: false } : null;
 }
 
-export const remotePrompt = (p: PermissionRequest): RemotePrompt => ({
-  requestId: p.requestId,
-  sessionId: p.sessionId,
-  toolName: p.toolName,
-  input: p.input,
-  ...(p.truncated ? { truncated: true } : {}),
-  title: p.title,
-  description: p.description,
-  alwaysLabel: p.alwaysLabel,
-  ...(p.detail ? { detail: p.detail } : {}),
-  ...(p.approval?.choices?.length ? { choices: p.approval.choices } : {}),
-  createdAt: p.createdAt,
-});
+/**
+ * What an approval card says, as one text: its blocks (the task) and its lines (the steps), written by Seshboard from
+ * the card, never the agent's own arguments, which could say anything on a phone's Allow.
+ */
+export function approvalText(card: ApprovalCard): string {
+  return [...card.blocks.map((b) => `${b.label}: ${b.text}`), ...card.lines.map((l) => `${'  '.repeat(l.depth)}${l.text}${l.detail ? ` (${l.detail})` : ''}`)].join('\n');
+}
+
+const APPROVAL_TEXT_MAX = 8_000;
+
+export const remotePrompt = (p: PermissionRequest): RemotePrompt => {
+  const text = p.approval ? approvalText(p.approval) : null;
+  return {
+    requestId: p.requestId,
+    sessionId: p.sessionId,
+    toolName: p.toolName,
+    input: text === null ? p.input : { task: text.slice(0, APPROVAL_TEXT_MAX) },
+    ...(p.truncated || (text !== null && text.length > APPROVAL_TEXT_MAX) ? { truncated: true } : {}),
+    title: p.title,
+    // The agent's own description of the call is as untrusted as its arguments: a card has its own text.
+    description: text === null ? p.description : null,
+    alwaysLabel: p.alwaysLabel,
+    ...(p.detail ? { detail: p.detail } : {}),
+    ...(p.approval?.choices?.length ? { choices: p.approval.choices } : {}),
+    createdAt: p.createdAt,
+  };
+};
 
 /**
  * A provider's models for a phone (`providers.ready`), as the profile's menu shows them: yours in your order without the

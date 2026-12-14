@@ -593,6 +593,9 @@ describe('Remote hub', () => {
     const runOn = [{ key: 'runOn', label: 'Steps run with', value: 'claude', options: [{ value: 'claude', label: 'Claude Code', detail: null }, { value: 'work-copilot', label: 'GitHub Copilot', detail: null }] }];
     const base = permissions[0]!;
     permissions.push({ ...base, requestId: 'run', toolName: 'mcp__seshboard__run_pipeline', input: { pipeline: 'p', task: 'Add dark mode' }, approval: card(runOn) }, { ...base, requestId: 'save', toolName: 'mcp__seshboard__save_pipeline', input: {}, approval: card(null) });
+    // A phone that doesn't declare it handles pickers is sent no approval card.
+    expect((await remote.call('sessions.list', {})).prompts.map((p) => p.requestId)).toEqual(['r1']);
+    await remote.call('hello', { client: { version: '1', features: ['approval.choices'] } });
     const list = await remote.call('sessions.list', {});
     expect(list.prompts.map((p) => p.requestId)).toEqual(['r1', 'run']);
     expect(list.prompts[1]).toMatchObject({ toolName: 'mcp__seshboard__run_pipeline', choices: runOn });

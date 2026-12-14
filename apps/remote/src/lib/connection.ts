@@ -19,6 +19,7 @@ import {
   type RpcClient,
   appIconKey,
   type AppIconKey,
+  REMOTE_FEATURE_APPROVAL_CHOICES,
 } from '@seshboard/protocol/remote-client';
 import { reconnectDelay, type Paired } from './link.ts';
 import { MAX_ATTEMPTS, OPEN_TIMEOUT_MS, offlineReason, type OfflineReason } from './offline.ts';
@@ -271,7 +272,7 @@ export class Connection {
       if (over()) return socket.close();
       this.close = socket.close;
       const client = createRpcClient<RemoteContract>(lineTransport(encryptedStream(socket.frames, socket.session)), { timeoutMs: 30_000 });
-      const hello = await client.call('hello', { client: { version: APP_VERSION } });
+      const hello = await client.call('hello', { client: { version: APP_VERSION, features: [REMOTE_FEATURE_APPROVAL_CHOICES] } });
       if (over()) return client.dispose();
       this.attempt = 0;
       // An engine from before the computer's name was sent.

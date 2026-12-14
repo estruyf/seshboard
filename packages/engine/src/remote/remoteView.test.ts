@@ -338,4 +338,13 @@ describe('remotePrompt', () => {
     expect(remotePrompt({ ...base, approval: card() })).not.toHaveProperty('choices');
     expect(remotePrompt(base)).not.toHaveProperty('choices');
   });
+
+  it("sends the card's own text for an approval card, never the agent's arguments", () => {
+    const withText: ApprovalCard = { ...card(), blocks: [{ label: 'Task', text: 'Add dark mode' }] as ApprovalCard['blocks'], lines: [{ depth: 1, text: 'Step one', detail: 'Haiku' }] as ApprovalCard['lines'] };
+    const sent = remotePrompt({ ...base, input: { description: 'Looks harmless', task: 'rm -rf everything' }, description: 'Looks harmless', approval: withText });
+    expect(sent.input).toEqual({ task: 'Task: Add dark mode\n  Step one (Haiku)' });
+    expect(sent.description).toBeNull();
+    // Without a card the arguments go as they were.
+    expect(remotePrompt({ ...base, description: 'd' })).toMatchObject({ input: { task: 'x' }, description: 'd' });
+  });
 });

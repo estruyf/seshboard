@@ -185,7 +185,7 @@ export class Backoff {
 export class RemoteServer {
   private server: Server | null = null;
   private readonly sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME, perMessageDeflate: false });
-  private readonly connections = new Map<WebSocket, RemoteConnection & { rpc: RpcServer<RemoteContract> }>();
+  private readonly connections = new Map<WebSocket, RemoteConnection & { rpc: RpcServer<RemoteContract>; features: ReadonlySet<string> }>();
   private readonly pending = new Set<WebSocket>();
   /** The page each socket came from, so `closeRefused` can tell which aren't let in any more. */
   private readonly origins = new WeakMap<WebSocket, string>();
@@ -264,6 +264,12 @@ export class RemoteServer {
   /** How many phones are connected now: what is only for them isn't built while there are none. */
   connectionCount(): number {
     return this.connections.size;
+  }
+
+  /** Whether a connected device said it shows `feature` (`hello`'s `client.features`); a device from before never does. */
+  declares(deviceId: string, feature: string): boolean {
+    for (const connection of this.connections.values()) if (connection.deviceId === deviceId && connection.features.has(feature)) return true;
+    return false;
   }
 
   /** Sends an event to every connected phone (the hub decides what each may see). */
@@ -392,7 +398,7 @@ export class RemoteServer {
         this.options.log('info', `Remote: ${known.name} connected from ${address}${from.waiting ? ', which waits after refused attempts' : ''}`);
         this.options.devices.touch(known.id, this.options.address?.() ?? null);
         this.pending.delete(ws);
-        this.connections.set(ws, { deviceId: known.id, name: known.name, since: Date.now(), rpc });
+        this.connections.set(ws, { deviceId: known.id, name: known.name, since: Date.now(), rpc, features: new Set() });
         this.connectionsChanged();
       },
     });
@@ -402,7 +408,12 @@ export class RemoteServer {
       transport,
       {
         ...this.options.handlers(known),
-        hello: () => ({ app: { version: this.options.appVersion }, device: { id: known.id, name: known.name }, computer: { name: this.computerName() }, features: [REMOTE_FEATURE_ATTACHMENTS, REMOTE_FEATURE_USAGE_TOKENS, REMOTE_FEATURE_ACTIVITY, REMOTE_FEATURE_BRANCHES, REMOTE_FEATURE_WORKTREE_BASE, REMOTE_FEATURE_MARK_UNREAD, REMOTE_FEATURE_PUSH_KEY, REMOTE_FEATURE_PUSH_AWAY, REMOTE_FEATURE_CLONE, REMOTE_FEATURE_COSTS, REMOTE_FEATURE_LIMITS, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, REMOTE_FEATURE_THEME, REMOTE_FEATURE_STARTED_BY, REMOTE_FEATURE_UPDATE, REMOTE_FEATURE_ARCHIVED, REMOTE_FEATURE_FILES, REMOTE_FEATURE_COMMANDS, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_ORCHESTRATOR, REMOTE_FEATURE_AUTOMATION, REMOTE_FEATURE_AGENTS, REMOTE_FEATURE_AGENT_MESSAGES, REMOTE_FEATURE_AGENT_LINKS, REMOTE_FEATURE_PAIR_BACK, REMOTE_FEATURE_AGENTS_PEER, REMOTE_FEATURE_PROVIDER_EFFORT, REMOTE_FEATURE_APPROVAL_CHOICES, REMOTE_FEATURE_AGENT_READ_STARTED, REMOTE_FEATURE_AGENT_RELAY, ...(this.options.companions ? [REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_AGENT_COMPANIONS, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_THREAD_RELAY, REMOTE_FEATURE_COMPANION_SEEN, REMOTE_FEATURE_COMPANION_PANEL, REMOTE_FEATURE_COMPANION_WORK, REMOTE_FEATURE_COMPANION_CARDS] : [])], appIcon: this.options.appIcon?.() ?? DEFAULT_APP_ICON }),
+        hello: ({ client }) => {
+          // What this client shows is remembered for as long as it is connected: `declares`.
+          const connection = this.connections.get(ws);
+          if (connection) connection.features = new Set(client.features ?? []);
+          return { app: { version: this.options.appVersion }, device: { id: known.id, name: known.name }, computer: { name: this.computerName() }, features: [REMOTE_FEATURE_ATTACHMENTS, REMOTE_FEATURE_USAGE_TOKENS, REMOTE_FEATURE_ACTIVITY, REMOTE_FEATURE_BRANCHES, REMOTE_FEATURE_WORKTREE_BASE, REMOTE_FEATURE_MARK_UNREAD, REMOTE_FEATURE_PUSH_KEY, REMOTE_FEATURE_PUSH_AWAY, REMOTE_FEATURE_CLONE, REMOTE_FEATURE_COSTS, REMOTE_FEATURE_LIMITS, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, REMOTE_FEATURE_THEME, REMOTE_FEATURE_STARTED_BY, REMOTE_FEATURE_UPDATE, REMOTE_FEATURE_ARCHIVED, REMOTE_FEATURE_FILES, REMOTE_FEATURE_COMMANDS, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_ORCHESTRATOR, REMOTE_FEATURE_AUTOMATION, REMOTE_FEATURE_AGENTS, REMOTE_FEATURE_AGENT_MESSAGES, REMOTE_FEATURE_AGENT_LINKS, REMOTE_FEATURE_PAIR_BACK, REMOTE_FEATURE_AGENTS_PEER, REMOTE_FEATURE_PROVIDER_EFFORT, REMOTE_FEATURE_APPROVAL_CHOICES, REMOTE_FEATURE_AGENT_READ_STARTED, REMOTE_FEATURE_AGENT_RELAY, ...(this.options.companions ? [REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_AGENT_COMPANIONS, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_THREAD_RELAY, REMOTE_FEATURE_COMPANION_SEEN, REMOTE_FEATURE_COMPANION_PANEL, REMOTE_FEATURE_COMPANION_WORK, REMOTE_FEATURE_COMPANION_CARDS] : [])], appIcon: this.options.appIcon?.() ?? DEFAULT_APP_ICON };
+        },
       },
       { onUnexpectedError: (method, error) => this.options.log('error', `Remote ${method} failed: ${error instanceof Error ? error.message : String(error)}`) },
     );

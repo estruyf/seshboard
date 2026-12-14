@@ -99,6 +99,8 @@ import {
   type CompanionAsk,
   type CompanionRelay,
   type GitLooseEnd,
+  type RemotePrompt,
+  REMOTE_FEATURE_APPROVAL_CHOICES,
 } from '@seshboard/protocol';
 import type { AppStateStore } from '../db/appState.ts';
 import type { SessionSources } from '../companion/companionSessions.ts';
@@ -695,6 +697,12 @@ export class RemoteHub {
     this.statusChanged();
   }
 
+  /** What one device is sent: an approval card with pickers only to a client that said it shows them (an older one has no way to), the rest as is. */
+  private forDevice<T extends { prompts: RemotePrompt[] }>(snapshot: T, deviceId: string): T {
+    if (!snapshot.prompts.some((p) => p.choices) || this.server.declares(deviceId, REMOTE_FEATURE_APPROVAL_CHOICES)) return snapshot;
+    return { ...snapshot, prompts: snapshot.prompts.filter((p) => !p.choices) };
+  }
+
   /** Sessions changed somewhere: phones hear about it shortly, when their list changed. */
   sessionsChanged(): void {
     if (this.changeTimer || !this.server.listening) return;
@@ -715,7 +723,7 @@ export class RemoteHub {
       const json = JSON.stringify(snapshot);
       if (json === this.lastSessions) return;
       this.lastSessions = json;
-      this.server.each((rpc) => rpc.emit('sessions.changed', snapshot));
+      this.server.each((rpc, deviceId) => rpc.emit('sessions.changed', this.forDevice(snapshot, deviceId)));
     }, 300);
     this.changeTimer.unref?.();
   }
@@ -1404,7 +1412,7 @@ export class RemoteHub {
       this.watches.delete(phone);
     };
     return {
-      'sessions.list': () => this.list(),
+      'sessions.list': () => this.forDevice(this.list(), device.id),
       'sessions.archived': () => ({ sessions: this.archived() }),
       'projects.list': async () => ({
         projects: await Promise.all(this.yourProjects().map(async (p) => ({ id: projectIdOf(p.root), name: p.name, repo: (await this.options.repoOf?.(p.root).catch(() => null)) ?? null }))),
