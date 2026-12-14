@@ -1,4 +1,4 @@
-import { mcpLabel, pathInside, toolStepLabel, type StepLabel } from '@seshboard/protocol/client';
+import { mcpLabel, pathInside, readRange, toolStepLabel, type StepLabel } from '@seshboard/protocol/client';
 
 export { gerund, type StepLabel } from '@seshboard/protocol/client';
 
@@ -21,6 +21,7 @@ export function toolSummary(name: string, input: unknown, cwd: string | null): T
     case 'Bash':
       return { label: 'Bash', detail: str(i.description) ? `${i.description}` : (str(i.command) ?? '') };
     case 'Read':
+      return { label: name, detail: file ? relative(file, cwd) + readRange(i) : '' };
     case 'Write':
     case 'Edit':
     case 'MultiEdit':
@@ -116,7 +117,7 @@ export function activitySummary(items: ReadonlyArray<{ kind: string; name?: stri
     if (name === 'Bash') commands++;
     else if (EDIT_TOOLS.has(name)) edited.add(path);
     else if (name === 'Read') read.add(path);
-    else if (name === 'Grep' || name === 'Glob') searches++;
+    else if (name === 'Grep' || name === 'Glob' || name === 'LS') searches++;
     else if (name === 'WebFetch' || name === 'WebSearch') web++;
     else if (name === 'Task' || name === 'Agent') agents++;
     else if (name === 'TodoWrite') todos = true;

@@ -205,10 +205,10 @@ describe('codexMessages', () => {
           ["/bin/zsh -lc 'ls a b'", [{ type: 'listFiles', command: 'ls', path: null }]],
         ]),
       ).toEqual([
-        ['Grep', { pattern: String.raw`foo\(|bar`, path: '/r/apps/libraries' }],
+        ['Grep', { pattern: String.raw`foo\(|bar`, path: '/r/apps/libraries', output_mode: 'content' }],
         ['Bash', { command: 'rg -i -g *.ts foo' }],
         ['Grep', { pattern: 'foo', path: '/r/src', glob: '*.ts', output_mode: 'files_with_matches' }],
-        ['Grep', { pattern: 'foo', path: '/r/src' }],
+        ['Grep', { pattern: 'foo', path: '/r/src', output_mode: 'content' }],
         ['LS', { path: '/r' }],
         ['LS', { path: '/r/apps' }],
         ['Bash', { command: 'rg foo | head -5' }],
@@ -217,6 +217,84 @@ describe('codexMessages', () => {
         ['Bash', { command: 'rg -A 3 foo' }],
         ['Bash', { command: 'ls -R' }],
         ['Bash', { command: 'ls a b' }],
+      ]);
+    });
+
+    it('keeps Bash for a second command a newline hides, and for odd whitespace', () => {
+      const list = (command: string): Action[] => [{ type: 'listFiles', command, path: null }];
+      expect(
+        cards([
+          ["/bin/zsh -lc 'ls\nwhoami'", list('ls')],
+          ["/bin/zsh -lc 'rg foo\nmake'", search('x')],
+          ["/bin/zsh -lc 'cat f.ts\r'", read('x')],
+          ["/bin/zsh -lc 'cat f\\\n.ts'", read('x')],
+          ['/bin/zsh -lc \'ls\u00a0x\'', list('ls')],
+          ["/bin/zsh -lc 'ls\n'", list('ls')],
+        ]),
+      ).toEqual([
+        ['Bash', { command: 'ls\nwhoami' }],
+        ['Bash', { command: 'rg foo\nmake' }],
+        ['Bash', { command: 'cat f.ts\r' }],
+        ['Bash', { command: 'cat f\\\n.ts' }],
+        ['Bash', { command: 'ls\u00a0x' }],
+        ['LS', { path: '/r' }],
+      ]);
+    });
+
+    it('cleans a path, and keeps Bash for one that climbs out, is empty or zsh expands', () => {
+      const list = (command: string): Action[] => [{ type: 'listFiles', command, path: null }];
+      expect(
+        cards([
+          ["/bin/zsh -lc 'cat ./src//a.ts'", read('x')],
+          ["/bin/zsh -lc 'ls ./src/'", list('ls')],
+          ["/bin/zsh -lc 'ls .'", list('ls')],
+          ["/bin/zsh -lc 'rg foo .'", search('x')],
+          ["/bin/zsh -lc 'cat ../x'", read('x')],
+          ["/bin/zsh -lc 'cat src/../../x'", read('x')],
+          ["/bin/zsh -lc 'ls ..'", list('ls')],
+          ["/bin/zsh -lc \"rg foo ''\"", search('x')],
+          ["/bin/zsh -lc \"ls ''\"", list('ls')],
+          ["/bin/zsh -lc 'cat =ls'", read('x')],
+          ["/bin/zsh -lc 'cat .'", read('x')],
+        ]),
+      ).toEqual([
+        ['Read', { file_path: '/r/src/a.ts' }],
+        ['LS', { path: '/r/src' }],
+        ['LS', { path: '/r' }],
+        ['Grep', { pattern: 'foo', output_mode: 'content' }],
+        ['Bash', { command: 'cat ../x' }],
+        ['Bash', { command: 'cat src/../../x' }],
+        ['Bash', { command: 'ls ..' }],
+        ['Bash', { command: "rg foo ''" }],
+        ['Bash', { command: "ls ''" }],
+        ['Bash', { command: 'cat =ls' }],
+        ['Bash', { command: 'cat .' }],
+      ]);
+    });
+
+    it('maps grep only when it is a recursive search ripgrep reads the same', () => {
+      expect(
+        cards([
+          ["/bin/zsh -lc 'grep -rn foo src'", search('x')],
+          ["/bin/zsh -lc 'grep -rni foo src'", search('x')],
+          ["/bin/zsh -lc 'grep -n foo f.ts'", search('x')],
+          ["/bin/zsh -lc 'grep -r foo'", search('x')],
+          [String.raw`/bin/zsh -lc 'grep -rn '\''a\|b'\'' src'`, search('x')],
+          ["/bin/zsh -lc \"grep -rn 'a|b' src\"", search('x')],
+          ["/bin/zsh -lc \"grep -rn 'a+' src\"", search('x')],
+          ["/bin/zsh -lc \"grep -rn 'f(' src\"", search('x')],
+          ["/bin/zsh -lc \"rg 'a|b' src\"", search('x')],
+        ]),
+      ).toEqual([
+        ['Grep', { pattern: 'foo', path: '/r/src', output_mode: 'content' }],
+        ['Grep', { pattern: 'foo', path: '/r/src', '-i': true, output_mode: 'content' }],
+        ['Bash', { command: 'grep -n foo f.ts' }],
+        ['Bash', { command: 'grep -r foo' }],
+        ['Bash', { command: String.raw`grep -rn 'a\|b' src` }],
+        ['Bash', { command: "grep -rn 'a|b' src" }],
+        ['Bash', { command: "grep -rn 'a+' src" }],
+        ['Bash', { command: "grep -rn 'f(' src" }],
+        ['Grep', { pattern: 'a|b', path: '/r/src', output_mode: 'content' }],
       ]);
     });
 

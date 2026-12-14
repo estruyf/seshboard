@@ -54,7 +54,7 @@ export { remoteBaseChoices, remoteBaseListed, remoteBaseName, remoteFreshBase, t
 export { inMenuOrder, markHidden, menuChoices, type ModelMenuOrder } from './modelMenu.ts';
 export { expandHome, isAbsolutePath, isLocalAbsolutePath, isSameOrInside, joinPath, pathInside, separatorOf, trimTrailingSeparators } from './paths.ts';
 export { commandLabel } from './commandLabel.ts';
-export { gerund, mcpLabel, toolStepLabel, type StepLabel } from './toolSteps.ts';
+export { gerund, mcpLabel, readRange, toolStepLabel, type StepLabel } from './toolSteps.ts';
 export type * from './context.ts';
 export * from './sessionLinks.ts';
 export * from './peerMessage.ts';

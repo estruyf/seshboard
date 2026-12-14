@@ -61,6 +61,7 @@ describe('buildDisplayItems', () => {
 describe('toolSummary', () => {
   it('summarises common tools', () => {
     expect(toolSummary('Read', { file_path: '/repo/src/a.ts' }, '/repo')).toEqual({ label: 'Read', detail: 'src/a.ts' });
+    expect(toolSummary('Read', { file_path: '/repo/src/a.ts', offset: 1, limit: 240 }, '/repo')).toEqual({ label: 'Read', detail: 'src/a.ts (lines 1-240)' });
     expect(toolSummary('Bash', { command: 'npm test', description: 'Run tests' }, null)).toEqual({ label: 'Bash', detail: 'Run tests' });
     expect(toolSummary('TodoWrite', { todos: [{ status: 'completed' }, { status: 'pending' }] }, null)).toEqual({ label: 'Todos', detail: '1/2 done' });
     expect(toolSummary('TaskCreate', { subject: 'Fix the login', description: 'long text' }, null)).toEqual({ label: 'New task', detail: 'Fix the login' });
@@ -123,6 +124,7 @@ describe('activitySummary', () => {
         tool('5', 'Read', { file_path: '/b' }),
       ]),
     ).toBe('Ran 2 commands, edited a file and read a file');
+    expect(activitySummary([tool('1', 'Grep'), tool('2', 'LS', { path: '/r' })])).toBe('Searched the code 2 times');
     expect(activitySummary([tool('1', 'mcp__claude_ai_Notion__notion-search')])).toBe('Used Notion');
     expect(activitySummary([{ kind: 'thinking' }])).toBe('Thought it through');
   });
