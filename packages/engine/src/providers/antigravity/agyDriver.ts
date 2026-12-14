@@ -583,10 +583,11 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
               events.state('error', message);
               if (!says) return;
               // The reset comes from a fresh read of the quota (no tokens), and is said again when it is in: the limit merges it. A bare
-              // status code counts only if a bucket is full. A result for a turn that has since moved on (a new prompt) is dropped.
+              // status code counts only if every bucket is full (it does not say which model's ran out). A failed read (its numbers are the
+              // last ones, from before) says nothing. A result for a turn that has since moved on (a new prompt) is dropped.
               const turn = turns;
-              void (quota ? quota.get(true).then((read) => read.usage, () => null) : Promise.resolve(null)).then((usage) => {
-                const reset = agyLimitReset(usage);
+              void (quota ? quota.get(true).then((read) => (read.error ? null : read.usage), () => null) : Promise.resolve(null)).then((usage) => {
+                const reset = agyLimitReset(usage, now(), says === 'maybe');
                 if (closed || turn !== turns || reset.resetsAt === null) return;
                 events.limit?.({ ...reset, message });
               });

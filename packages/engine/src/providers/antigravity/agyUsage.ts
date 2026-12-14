@@ -114,7 +114,7 @@ export class AgyUsage {
  * How a failed turn's message speaks of the account's quota: `limit` in the words agy's own release notes give for a
  * used-up quota ("You have exhausted your quota on this model.", "Your AI credits balance is too low to continue."),
  * `maybe` for the bare status code behind them (`RESOURCE_EXHAUSTED`, which a passing 429 carries too: it counts only
- * when a fresh read of the quota shows a full bucket), else null. Not checked against a real limit.
+ * when a fresh read of the quota shows every bucket full), else null. Not checked against a real limit.
  */
 export function agyLimitText(message: string | null | undefined): 'limit' | 'maybe' | null {
   if (!message) return null;
@@ -122,8 +122,15 @@ export function agyLimitText(message: string | null | undefined): 'limit' | 'may
   return /RESOURCE_EXHAUSTED/i.test(message) ? 'maybe' : null;
 }
 
-/** When the quota that stopped a turn resets: the full bucket that resets last, else unknown (`kind` as Claude Code's, for the notice's name). */
-export function agyLimitReset(usage: UsageSnapshot | null): { kind: string | null; resetsAt: number | null } {
-  const full = (usage?.limits ?? []).filter((l) => l.isActive && l.resetsAt !== null).sort((a, b) => b.resetsAt! - a.resetsAt!)[0];
+/**
+ * When the quota that stopped a turn resets: the full bucket that resets last, else unknown (`kind` as Claude Code's, for the
+ * notice's name). A bucket whose reset is past is stale and left out, as Codex's and Vibe's are. With `every`, only when no
+ * bucket has room (a bare status code does not say which model's bucket ran out, and another model's full one is no reason
+ * to stop this one).
+ */
+export function agyLimitReset(usage: UsageSnapshot | null, now: number = Date.now(), every = false): { kind: string | null; resetsAt: number | null } {
+  const limits = usage?.limits ?? [];
+  if (every && !limits.every((l) => l.isActive)) return { kind: null, resetsAt: null };
+  const full = limits.filter((l) => l.isActive && l.resetsAt !== null && l.resetsAt > now).sort((a, b) => b.resetsAt! - a.resetsAt!)[0];
   return { kind: full?.group === 'weekly' ? 'seven_day' : null, resetsAt: full?.resetsAt ?? null };
 }

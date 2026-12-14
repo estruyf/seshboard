@@ -94,8 +94,13 @@ describe('a used-up quota', () => {
 
   it('resets when the full bucket does, the weekly one named as Claude Code names it', () => {
     const snapshot = agyUsageSnapshot({ command: { data: { groups: [{ name: 'Gemini Models', buckets: [{ name: 'Weekly', window: 'weekly', remaining_fraction: 0, reset_time: '2026-12-20T13:35:34Z' }] }] } } })!;
-    expect(agyLimitReset(snapshot)).toEqual({ kind: 'seven_day', resetsAt: Date.parse('2026-12-20T13:35:34Z') });
+    expect(agyLimitReset(snapshot, 0)).toEqual({ kind: 'seven_day', resetsAt: Date.parse('2026-12-20T13:35:34Z') });
     expect(agyLimitReset(agyUsageSnapshot(PRO))).toEqual({ kind: null, resetsAt: null });
     expect(agyLimitReset(null)).toEqual({ kind: null, resetsAt: null });
+    // A reset in the past is stale; `every` asks for no bucket with room (a bare status code does not say which model's ran out).
+    expect(agyLimitReset(snapshot, Date.parse('2026-12-21T00:00:00Z'))).toEqual({ kind: null, resetsAt: null });
+    const mixed = agyUsageSnapshot({ command: { data: { groups: [{ name: 'Gemini Models', buckets: [{ window: 'weekly', remaining_fraction: 0, reset_time: '2026-12-20T13:35:34Z' }] }, { name: 'Claude Models', buckets: [{ window: 'weekly', remaining_fraction: 0.5, reset_time: '2026-12-20T13:35:34Z' }] }] } } })!;
+    expect(agyLimitReset(mixed, 0).resetsAt).toBe(Date.parse('2026-12-20T13:35:34Z'));
+    expect(agyLimitReset(mixed, 0, true)).toEqual({ kind: null, resetsAt: null });
   });
 });

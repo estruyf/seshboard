@@ -34,7 +34,7 @@ function recorder() {
 }
 
 /** An `agy acp` that starts sessions and answers prompts when the test says. */
-function fakeAgy(extra: Record<string, unknown> = {}, driverOptions: { readUsage?: () => Promise<unknown> } = {}) {
+function fakeAgy(extra: Record<string, unknown> = {}, driverOptions: { readUsage?: () => Promise<unknown>; now?: () => number } = {}) {
   const prompts: Array<{ resolve: (value: unknown) => void; reject: (error: Error) => void; params: Record<string, unknown> }> = [];
   const fake = fakeAcpConnection({
     'session/new': { sessionId: ID, configOptions: AGY_DEMO_CONFIG, _meta: { antigravity: { tier: { name: 'Google AI Pro' } } } },
@@ -45,7 +45,7 @@ function fakeAgy(extra: Record<string, unknown> = {}, driverOptions: { readUsage
     ...extra,
   });
   const geminiDir = mkdtempSync(join(tmpdir(), 'seshboard-agy-driver-'));
-  const driver = agyDriver({ connection: fake.connection, geminiDir, binary: async () => ({ path: '/bin/agy', version: '1.5.12' }), has: async (id) => id === ID, ...driverOptions });
+  const driver = agyDriver({ connection: fake.connection, geminiDir, binary: async () => ({ path: '/bin/agy', version: '1.5.12' }), has: async (id) => id === ID, now: () => Date.parse('2026-12-14T12:00:00Z'), ...driverOptions });
   return { fake, driver, prompts, geminiDir };
 }
 
@@ -132,6 +132,40 @@ describe('agyDriver', () => {
       await tick();
       expect(r.states.filter((s) => s.startsWith('limit:'))).toHaveLength(limits);
     }
+  });
+
+  it("takes a bare RESOURCE_EXHAUSTED for a limit only when no bucket has room (another model's full one is no reason), and ignores a stale or failed read", async () => {
+    const bucket = (name: string, left: number, reset: string) => ({ name, buckets: [{ window: 'weekly', remaining_fraction: left, reset_time: reset }] });
+    const bare = 'rpc error: code = ResourceExhausted desc = RESOURCE_EXHAUSTED';
+    const week = '2026-12-20T13:35:34Z';
+    const cases: Array<[string, () => Promise<unknown>, boolean]> = [
+      ['another group has room', async () => ({ command: { data: { groups: [bucket('Gemini Models', 0, week), bucket('Claude Models', 0.6, week)] } } }), false],
+      ['every group is full', async () => ({ command: { data: { groups: [bucket('Gemini Models', 0, week), bucket('Claude Models', 0, week)] } } }), true],
+      ['the full bucket reset already', async () => ({ command: { data: { groups: [bucket('Gemini Models', 0, '2026-12-13T00:00:00Z')] } } }), false],
+    ];
+    for (const [label, readUsage, limits] of cases) {
+      const { driver, prompts } = fakeAgy({}, { readUsage });
+      const r = recorder();
+      const session = await driver.start({ cwd: '/w', model: null, permissionMode: 'default' }, r.events);
+      await session.send('Hello', []);
+      prompts[0]!.reject(new AcpError(bare, 'rpc', -32603));
+      await vi.waitFor(() => expect(r.states.at(-1)).toBe(limits ? `limit: ${bare} resets ${Date.parse(week)}` : `error: ${bare}`), { timeout: 1000 });
+      await tick();
+      expect(r.states.filter((s) => s.startsWith('limit:')), label).toHaveLength(limits ? 1 : 0);
+    }
+    // A read that failed keeps the last numbers (here a full bucket): they are from before, so they say nothing, not even for agy's own words.
+    let fail = false;
+    const full = { command: { data: { groups: [bucket('Gemini Models', 0, week)] } } };
+    const { driver, prompts } = fakeAgy({}, { readUsage: async () => { if (fail) throw new Error('quota service down'); return full; } });
+    const r = recorder();
+    const session = await driver.start({ cwd: '/w', model: null, permissionMode: 'default' }, r.events);
+    await driver.planUsage!(true);
+    fail = true;
+    await session.send('Hello', []);
+    prompts[0]!.reject(new AcpError('You have exhausted your quota on this model.', 'rpc', -32603));
+    await vi.waitFor(() => expect(r.states.at(-1)).toBe('error: You have exhausted your quota on this model.'));
+    await tick();
+    expect(r.states.filter((s) => s.startsWith('limit:'))).toEqual(['limit: You have exhausted your quota on this model. resets null']);
   });
 
   it('drops a quota read that comes back after a new turn started', async () => {
