@@ -21,9 +21,9 @@ export function providerProfileOf(options: RemoteOptions | null, session: Pick<R
 /**
  * The levels of the effort chip, or null when the chip is left out: the provider has no effort setting, or the model
  * takes none (the default model neither, as on the computer, since only its list says which model it is). `models`
- * holds the hidden ones too, so a session on a model the menu hides keeps its chip. `sent`: the computer says efforts
- * (a running session's `effort`, or `REMOTE_FEATURE_PROVIDER_EFFORT` for New session); an older one doesn't, and then
- * there is no chip rather than every level.
+ * holds the hidden ones too, so a session on a model the menu hides keeps its chip. `sent`: the computer declares
+ * `REMOTE_FEATURE_PROVIDER_EFFORT` in its `hello` features (a running session's `effort` is no sign: older computers
+ * send it too); an older one doesn't send each model's levels, and then there is no chip rather than every level.
  */
 export function providerEffortLevels(provider: Provider, models: readonly RemoteModel[], model: string | null, all: readonly Effort[], sent = true): readonly Effort[] | null {
   if (!sent) return null;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { RemoteModel, RemoteOptions, RemoteSession } from '@seshboard/protocol/remote-client';
+import { REMOTE_FEATURE_PROVIDER_EFFORT, type RemoteModel, type RemoteOptions, type RemoteSession } from '@seshboard/protocol/remote-client';
 import { providerEffortLevels, providerModelKnown, providerProfileOf } from './providerChips.ts';
 
 const colors = { model: null, effort: null, permissionMode: null, worktree: null };
@@ -59,6 +59,14 @@ describe('providerEffortLevels', () => {
   });
   it('leaves the chip out when an older computer does not say efforts', () => {
     expect(providerEffortLevels(copilot, models, 'gpt', all, false)).toBeNull();
+  });
+  it('gates a running session on the computer’s features, not on its `effort`, which older computers send too', () => {
+    // Before `providers.effort` a running session already carries `effort: null`, but its models list no efforts.
+    const old = { session: { effort: null }, features: [] as string[], models: [{ value: 'gpt', displayName: 'GPT', description: '', supportsEffort: true }] as RemoteModel[] };
+    const levels = (features: readonly string[]) => providerEffortLevels(copilot, old.models, 'gpt', all, features.includes(REMOTE_FEATURE_PROVIDER_EFFORT));
+    expect(old.session.effort).not.toBeUndefined();
+    expect(levels(old.features)).toBeNull();
+    expect(levels([REMOTE_FEATURE_PROVIDER_EFFORT])).toEqual(all);
   });
 });
 
