@@ -798,7 +798,7 @@ export interface Preferences {
   /**
    * Settings › Conversation: "Show thinking". On, each thinking item shows open in the conversation as a faint, italic
    * block of its own, outside the folded activity line, whatever the agent; and Claude Code sessions Seshboard starts or
-   * resumes send their thinking as text (`thinking.display: 'summarized'`). Off: thinking stays folded, and Claude Code's own setting decides.
+   * resumes ask for their thinking as text (`setMaxThinkingTokens(null, 'summarized')`, which doesn't turn thinking on). Off: thinking stays folded, and Claude Code's own setting decides.
    */
   showThinking: boolean;
   /**

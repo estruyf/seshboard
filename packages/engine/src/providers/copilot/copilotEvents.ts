@@ -150,6 +150,8 @@ export class CopilotConverter {
    */
   private readonly reasoned = new Set<string>();
   private readonly spoken = new Set<string>();
+  /** The same for an event with no `apiCallId`: the thinking's own text tells the two apart. */
+  private readonly thoughts = new Set<string>();
   private count = 0;
 
   /**
@@ -176,17 +178,19 @@ export class CopilotConverter {
         const thinking = str(data.content);
         const call = str(data.apiCallId);
         // shortcut: it comes after the message of its call, so it shows below that message's text; hold the message if that matters.
-        if (!thinking?.trim() || this.agent || event.agentId || (call && this.spoken.has(call))) return [];
+        if (!thinking?.trim() || this.agent || event.agentId || (call ? this.spoken.has(call) : this.thoughts.has(thinking.trim()))) return [];
         if (call) this.reasoned.add(call);
+        else this.thoughts.add(thinking.trim());
         return [{ ...base, type: 'assistant', message: { role: 'assistant', model: str(data.model) ?? undefined, content: [{ type: 'thinking', thinking }] } }];
       }
       case 'assistant.message': {
         const content: unknown[] = [];
         const reasoning = str(data.reasoningText);
         const call = str(data.apiCallId);
-        if (reasoning?.trim() && !(call && this.reasoned.has(call))) {
+        if (reasoning?.trim() && !(call ? this.reasoned.has(call) : this.thoughts.has(reasoning.trim()))) {
           content.push({ type: 'thinking', thinking: reasoning });
           if (call) this.spoken.add(call);
+          else this.thoughts.add(reasoning.trim());
         }
         const text = str(data.content);
         if (text?.trim()) content.push({ type: 'text', text });

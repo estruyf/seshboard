@@ -183,6 +183,11 @@ describe('copilotMessages', () => {
     expect(thinking([reasoning, withText])).toEqual(['Plan the reply.']);
     expect(thinking([withText, reasoning])).toEqual(['Plan the reply.']);
     expect(thinking([reasoning, withText, { ...withText, id: 'a2', data: { ...withText.data, apiCallId: 'c2', reasoningText: 'Again.' } }])).toEqual(['Plan the reply.', 'Again.']);
+    // With no apiCallId on either, the same text shows once, the message first (the real order) or last.
+    const bare = { ...reasoning, data: { reasoningId: 'x', content: 'Plan the reply.' } };
+    const bareMessage: CopilotEvent = { type: 'assistant.message', id: 'a1', data: { content: 'Hi.', reasoningText: 'Plan the reply.' } };
+    expect(thinking([bareMessage, bare])).toEqual(['Plan the reply.']);
+    expect(thinking([bare, bareMessage])).toEqual(['Plan the reply.']);
     // A subagent's thinking stays out of the main conversation, as its other steps do.
     expect(thinking([{ ...reasoning, agentId: 'sub' }])).toEqual([]);
   });

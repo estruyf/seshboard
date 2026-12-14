@@ -512,8 +512,12 @@ export class SessionHost {
         this.mods.setBridge(modsBridge(query));
         void this.readInitCapabilities(query);
         // Show thinking: only how thinking is sent, never whether it happens (`thinking` in the options would turn it on for
-        // a user who set it off). null keeps the session's own limit; the display lasts for the rest of the session. A new,
-        // a resumed and a pre-warmed process all start here, so all get it.
+        // a user who set it off). The SDK doc says null lifts a limit, but checked live (Haiku 4.5, Sonnet 4.6, Opus 4.6) a
+        // session with thinking off (MAX_THINKING_TOKENS=0, or alwaysThinkingEnabled false) stayed off, and one that thinks
+        // sent summarised text. The display lasts for the rest of the session. A new, a resumed and a pre-warmed process
+        // all start here, so all get it.
+        // shortcut: the query only exists after startQuery, so this reaches Claude Code right behind the first prompt, not
+        // before it; in the check it was in time, and a turn that beat it shows its thinking folded, as before.
         if (this.config.showThinking) {
           Promise.resolve()
             .then(() => query.setMaxThinkingTokens(null, 'summarized'))

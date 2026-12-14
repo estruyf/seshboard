@@ -7,7 +7,7 @@ import type { HookableComponent } from '@seshboard/protocol/client';
 import { useMods } from '../../state/modsStore.ts';
 import { ModReplaced, useExpectedHooked } from '../mods/ModReplaced.tsx';
 import { replaceableOf } from '../mods/modReplace.ts';
-import { memo, useId, useMemo, useState, type ReactNode } from 'react';
+import { memo, useContext, useId, useMemo, useState, type ReactNode } from 'react';
 import { isAbsolutePath, parseAgentMessage, parseSessionUpdate, peerName, VISUAL_TOOL } from '@seshboard/protocol/client';
 import { promptParts } from './promptParts.ts';
 import { SessionUpdateNote } from '../orchestrator/OrchestratorOverview.tsx';
@@ -30,7 +30,7 @@ import { ClampedPrompt } from './ClampedPrompt.tsx';
 import { isOwnThinking, type DisplayItem, type RenderItem } from './displayItems.ts';
 import { Markdown } from './Markdown.tsx';
 import { MessageToolbar, messageUuid } from './messageActions.tsx';
-import { MessageText, Speaker } from './MessageText.tsx';
+import { MessageText, SkimContext, Speaker } from './MessageText.tsx';
 import { sentLine } from './turnFormat.ts';
 import type { LiveTurnInfo } from './TurnMeta.tsx';
 import { useRemote } from '../../state/remoteStore.ts';
@@ -237,7 +237,8 @@ const THINKING_LINES = 8;
 
 /** The thinking as it is: folded behind its heading, or (Show thinking) open as a faint italic block of its own. */
 function Thinking({ item }: { item: Extract<DisplayItem, { kind: 'thinking' }> }) {
-  const shown = usePreferences((s) => s.prefs.showThinking) && isOwnThinking(item);
+  const skim = useContext(SkimContext);
+  const shown = usePreferences((s) => s.prefs.showThinking) && isOwnThinking(item) && !skim?.foldedThinking.has(item.key);
   if (shown) {
     return (
       <div data-thinking-block>

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { TranscriptMessage } from '@seshboard/protocol/client';
 import { buildDisplayItems, groupActivity, isOwnThinking, type DisplayItem } from './displayItems.ts';
-import { searchableText } from './findInSession.ts';
+import { findMatches, searchableText } from './findInSession.ts';
 import { foldedThinking } from './skim.ts';
 import { thinkingShown } from './toolSummary.ts';
 import { buildTurns } from './turns.ts';
@@ -62,7 +62,15 @@ describe('Show thinking: the open block', () => {
 
   it('is searched by what it shows', () => {
     const item = { ...thought('x'), text: '**Looking up code**\n\nI need the parser.' } as DisplayItem;
-    expect(searchableText(item)).toBe('Looking up code\n\nI need the parser.');
-    expect(searchableText(groupActivity([tool('t'), thought('y')])[0]!)).toBeNull();
+    expect(searchableText(item, isOwnThinking)).toBe('Looking up code\n\nI need the parser.');
+    expect(searchableText(groupActivity([tool('t'), thought('y')])[0]!, isOwnThinking)).toBeNull();
+  });
+
+  it('is not searched where it shows folded (Every step with the setting off, or a finished Skim turn)', () => {
+    const item = { ...thought('x'), text: 'I need the parser.' } as DisplayItem;
+    expect(searchableText(item)).toBeNull();
+    expect(findMatches([item], 'parser')).toEqual([]);
+    expect(findMatches([item], 'parser', () => false)).toEqual([]);
+    expect(findMatches([item], 'parser', isOwnThinking)).toEqual([{ index: 0, nth: 0 }]);
   });
 });

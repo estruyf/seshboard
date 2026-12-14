@@ -1,4 +1,4 @@
-import { isFoldedMessage, type RenderItem } from './displayItems.ts';
+import { isFoldedMessage, type DisplayItem, type RenderItem } from './displayItems.ts';
 import { thinkingShown } from './toolSummary.ts';
 
 /** One occurrence of the search text: the row it's in, and which occurrence in that row. */
@@ -9,19 +9,19 @@ export interface FindMatch {
 
 /**
  * The text find searches in a row: what reads as a message (your prompts, Claude's replies,
- * commands, notices, plans, open thinking (Show thinking), agent report titles, Claude's messages Skim folded, which open when
- * the search lands on one). Collapsed tool activity is left out, since a match there couldn't be
- * shown.
+ * commands, notices, plans, agent report titles, Claude's messages Skim folded, which open when
+ * the search lands on one, and thinking that `opensThinking` says shows open). Collapsed tool activity and folded thinking
+ * are left out, since a match there couldn't be shown.
  */
-export function searchableText(item: RenderItem): string | null {
+export function searchableText(item: RenderItem, opensThinking?: (item: DisplayItem) => boolean): string | null {
   switch (item.kind) {
     case 'user':
     case 'text':
     case 'notice':
       return item.text;
-    // Only Show thinking's open blocks are rows of their own; the rest sit in a collapsed group, which isn't searched.
+    // Thinking is a row of its own in Every step too, where it is folded unless Show thinking opens it.
     case 'thinking':
-      return thinkingShown(item.text);
+      return opensThinking?.(item) ? thinkingShown(item.text) : null;
     case 'command':
       return item.args ? `${item.name} ${item.args}` : item.name;
     case 'agent-report':
@@ -49,12 +49,12 @@ export function countOccurrences(text: string, needle: string): number {
 }
 
 /** Every occurrence of `query` in the rows, top to bottom. */
-export function findMatches(items: readonly RenderItem[], query: string): FindMatch[] {
+export function findMatches(items: readonly RenderItem[], query: string, opensThinking?: (item: DisplayItem) => boolean): FindMatch[] {
   const needle = query.trim().toLowerCase();
   if (!needle) return [];
   const matches: FindMatch[] = [];
   items.forEach((item, index) => {
-    const text = searchableText(item);
+    const text = searchableText(item, opensThinking);
     const count = text ? countOccurrences(text, needle) : 0;
     for (let nth = 0; nth < count; nth++) matches.push({ index, nth });
   });
