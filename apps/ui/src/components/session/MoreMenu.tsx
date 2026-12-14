@@ -42,11 +42,15 @@ export interface ProviderMenu {
   /** The Agents panel, with how many its subagents are and how many still run; null leaves it out. */
   onAgents?: (() => void) | null;
   agents?: { total: number; running: number };
+  /** Note…, as in a Claude Code session's menu: it is Seshboard's own, so every provider's session has it. */
+  note?: MenuEntry;
+  /** Start after this one…, Link with a session… and Keep awake until done: the engine does them for any session. */
+  shared?: readonly MenuEntry[];
 }
 
 /**
  * The ⋯ menu of another provider's session: Open in (the editors, terminals and Finder, with its CLI in the terminal
- * panel where Claude Code's sits), then Compact, Tools, Copy the last reply, Rename (when it can), its Agents and Done.
+ * panel where Claude Code's sits), then Compact, Tools, Copy the last reply, Rename (when it can), Note, its Agents, Start after, Link and Keep awake, and Done.
  * Without a folder to open, its CLI stays in the list as Open in its CLI.
  */
 export function providerEntries(provider: ProviderMenu, openIn: readonly MenuEntry[] = []): MenuEntry[] {
@@ -76,6 +80,7 @@ export function providerEntries(provider: ProviderMenu, openIn: readonly MenuEnt
       data: { 'data-copy-last-reply': true },
     },
     ...(provider.onRename ? [{ label: 'Rename…', icon: <Pencil size={13} />, onSelect: provider.onRename, data: { 'data-rename-session': true } } satisfies MenuEntry] : []),
+    ...(provider.note ? [provider.note] : []),
     ...(provider.onAgents && provider.agents
       ? [
           {
@@ -88,6 +93,7 @@ export function providerEntries(provider: ProviderMenu, openIn: readonly MenuEnt
           } satisfies MenuEntry,
         ]
       : []),
+    ...(provider.shared ?? []),
     ...(openIn.length ? [] : [cli]),
     { label: 'Done', icon: <Check size={13} />, onSelect: provider.onArchive, data: { 'data-archive-session': true } },
     // Plain text, not a disabled item: screen readers don't land on it as an action.
@@ -167,6 +173,41 @@ export function MoreMenu({
     return !host || host.state === 'closed' || host.state === 'error' ? null : host.keepAwake === true;
   });
 
+  // Shared with another provider's session: the engine does these for any session.
+  const note: MenuEntry = {
+    label: 'Note…',
+    icon: <NotebookPen size={13} />,
+    disabled: title === null,
+    onSelect: () => openNoteEditor(sessionId),
+    data: { 'data-session-note': true },
+  };
+  const startAfterEntry: MenuEntry = {
+    label: 'Start after this one…',
+    icon: <Play size={12} />,
+    disabled: !projectRoot,
+    onSelect: () => projectRoot && startAfter({ id: sessionId, projectRoot }),
+    data: { 'data-start-after': true, 'data-tooltip': 'Queue a prompt that starts by itself once this session finishes' },
+  };
+  const linkEntry: MenuEntry = {
+    label: 'Link with a session…',
+    icon: <Link2 size={13} />,
+    disabled: !client || title === null,
+    onSelect: () => usePaletteBus.getState().showDialog({ kind: 'link-session', sessionId }),
+    data: { 'data-link-session': true, 'data-tooltip': "Let this session's agent and another session's message each other and wait for replies" },
+  };
+  const keepAwakeEntry: MenuEntry = {
+    label: 'Keep awake until done',
+    icon: <Coffee size={13} />,
+    checkbox: true,
+    checked: awake === true,
+    disabled: !client || awake === null,
+    onSelect: () =>
+      void client
+        ?.call('session.keepAwake', { sessionId, on: !awake })
+        .catch((error: Error) => toast(`Couldn't change Keep awake: ${error.message}`)),
+    data: { 'data-keep-awake-session': true, 'data-tooltip': awake === null ? 'Only while the session runs in Seshboard' : keepAwakeUntilDoneDetail() },
+  };
+
   // Claude Code's own terminal interface on this session, in the terminal panel: with the editors under "Open in", before Copy path.
   const claudeTui: MenuEntry = {
     label: openIn.entries.length ? 'Claude Code' : 'Open in Claude Code',
@@ -217,13 +258,7 @@ export function MoreMenu({
       onSelect: () => setRenaming(true),
       data: { 'data-rename-session': true },
     },
-    {
-      label: 'Note…',
-      icon: <NotebookPen size={13} />,
-      disabled: title === null,
-      onSelect: () => openNoteEditor(sessionId),
-      data: { 'data-session-note': true },
-    },
+    note,
     ...(onAgents
       ? [
           {
@@ -250,32 +285,9 @@ export function MoreMenu({
       : []),
     // A pipeline with this session as the parent (#179).
     runPipelineSubmenu(pipelines, { id: sessionId, projectRoot }),
-    {
-      label: 'Start after this one…',
-      icon: <Play size={12} />,
-      disabled: !projectRoot,
-      onSelect: () => projectRoot && startAfter({ id: sessionId, projectRoot }),
-      data: { 'data-start-after': true, 'data-tooltip': 'Queue a prompt that starts by itself once this session finishes' },
-    },
-    {
-      label: 'Link with a session…',
-      icon: <Link2 size={13} />,
-      disabled: !client || title === null,
-      onSelect: () => usePaletteBus.getState().showDialog({ kind: 'link-session', sessionId }),
-      data: { 'data-link-session': true, 'data-tooltip': "Let this session's agent and another session's message each other and wait for replies" },
-    },
-    {
-      label: 'Keep awake until done',
-      icon: <Coffee size={13} />,
-      checkbox: true,
-      checked: awake === true,
-      disabled: !client || awake === null,
-      onSelect: () =>
-        void client
-          ?.call('session.keepAwake', { sessionId, on: !awake })
-          .catch((error: Error) => toast(`Couldn't change Keep awake: ${error.message}`)),
-      data: { 'data-keep-awake-session': true, 'data-tooltip': awake === null ? 'Only while the session runs in Seshboard' : keepAwakeUntilDoneDetail() },
-    },
+    startAfterEntry,
+    linkEntry,
+    keepAwakeEntry,
     {
       label: 'Check transcript…',
       icon: <Stethoscope size={13} />,
@@ -293,9 +305,9 @@ export function MoreMenu({
     },
   );
 
-  const listed = provider ? providerEntries({ ...provider, onRename: provider.supports.includes('rename') && title !== null ? () => setRenaming(true) : null, onAgents, agents }, openIn.entries) : entries;
+  const listed = provider ? providerEntries({ ...provider, onRename: provider.supports.includes('rename') && title !== null ? () => setRenaming(true) : null, onAgents, agents, note, shared: [startAfterEntry, linkEntry, keepAwakeEntry] }, openIn.entries) : entries;
   const shownEntries: MenuEntry[] = extra.length ? [...extra, 'separator', ...listed] : listed;
-  const label = provider ? 'More: open in, compact, tools, copy, done' : `More: open in, project actions, agents${running ? ` (${running} running)` : ''}, stop session`;
+  const label = provider ? 'More: open in, compact, tools, copy, note, link, keep awake, done' : `More: open in, project actions, agents${running ? ` (${running} running)` : ''}, stop session`;
   const error = actions.error ?? openIn.error;
   return (
     <div className="no-drag relative flex shrink-0 items-center" data-actions-bar>

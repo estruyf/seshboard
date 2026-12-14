@@ -4289,12 +4289,12 @@ async function runProvidersStep(win: BrowserWindow): Promise<string> {
     await js(`${view}.querySelector('[data-more-menu]').click()`);
     const menuOk = await waitInPage(
       win,
-      "!!document.querySelector('[role=\"menu\"] [data-open-in]') && !!document.querySelector('[data-open-provider-cli=\"copilot\"]') && !!document.querySelector('[data-archive-session]') && !!document.querySelector('[role=\"menu\"] [data-rename-session]') && !!document.querySelector('[role=\"menu\"] [data-agents-button]') && !document.querySelector('[data-menu-note]')",
+      "!!document.querySelector('[role=\"menu\"] [data-open-in]') && !!document.querySelector('[data-open-provider-cli=\"copilot\"]') && !!document.querySelector('[data-archive-session]') && !!document.querySelector('[role=\"menu\"] [data-rename-session]') && !!document.querySelector('[role=\"menu\"] [data-agents-button]') && ['data-session-note', 'data-start-after', 'data-link-session', 'data-keep-awake-session'].every((hook) => !!document.querySelector('[role=\"menu\"] [' + hook + ']')) && !document.querySelector('[data-menu-note]')",
       3_000,
     );
     await shot(win, 'copilot-session-menu.png');
     pressKey(win, 'Escape');
-    if (!menuOk) return "the Copilot session's ⋯ menu isn't Copilot's (Open in with Copilot CLI, Rename, Agents and Done, with no Claude Code only line)";
+    if (!menuOk) return "the Copilot session's ⋯ menu isn't Copilot's (Open in with Copilot CLI, Rename, Note, Agents, Start after, Link, Keep awake and Done, with no Claude Code only line)";
     // Copilot's own fork and rewind on its messages (in its words), and Rename… and Delete… in its row's menu. Nothing is
     // picked: the demo's Copilot can't run them.
     const toolbar = (await js(
