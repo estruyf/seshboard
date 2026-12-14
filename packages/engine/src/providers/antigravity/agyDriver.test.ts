@@ -560,6 +560,16 @@ describe('agyDriver', () => {
     expect((await ask()).answer).toBe('Fine.');
   });
 
+  it("refuses to start a read-only step when the profile's own settings let tools that change something run unasked, and starts a normal one", async () => {
+    const { fake, driver, geminiDir } = fakeAgy();
+    mkdirSync(join(geminiDir, 'antigravity-cli'));
+    writeFileSync(join(geminiDir, 'antigravity-cli', 'settings.json'), '{"permissions":{"allow":["command(*)"]}}');
+    await expect(driver.start({ cwd: '/w', model: null, permissionMode: 'default', readOnly: true }, recorder().events)).rejects.toThrow('Antigravity\'s own settings let tools run without asking, so a read-only step is off for this profile (the allow rule "command(*)").');
+    expect(fake.requests).toEqual([]);
+    await driver.start({ cwd: '/w', model: null, permissionMode: 'default' }, recorder().events);
+    expect(fake.requests.map((r) => r.method)).toContain('session/new');
+  });
+
   it('stops a read-only step whose tool that can change something ran with no request, and lets reads and the task list run', async () => {
     const { fake, driver, prompts } = fakeAgy();
     const r = recorder();

@@ -108,6 +108,25 @@ describe('ProviderHosts unattended runs', () => {
   });
 });
 
+describe('ProviderHosts forked steps', () => {
+  it("resumes a pipeline step's fork read-only and unattended on its first send, before the runner has recorded the step", async () => {
+    const started: Array<[boolean | undefined, boolean | undefined]> = [];
+    const { hosts, driver } = setup();
+    const start = driver.start.bind(driver);
+    driver.start = (config, events) => (started.push([config.readOnly, config.unattended]), start(config, events));
+    hosts.markStep(ID, true);
+    await send(hosts, 'Review');
+    expect(started).toEqual([[true, true]]);
+    // A step that may write is only unattended.
+    const other = setup();
+    const start2 = other.driver.start.bind(other.driver);
+    other.driver.start = (config, events) => (started.push([config.readOnly, config.unattended]), start2(config, events));
+    other.hosts.markStep(ID, false);
+    await send(other.hosts, 'Build');
+    expect(started.at(-1)).toEqual([false, true]);
+  });
+});
+
 describe('ProviderHosts orchestrator', () => {
   it('starts and resumes an orchestrator with the orchestrator server and its role, and other sessions without', async () => {
     const started: Array<{ servers: unknown; instructions: unknown }> = [];

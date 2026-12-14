@@ -12920,7 +12920,6 @@ async function runElicitationStep(win: BrowserWindow): Promise<string> {
     if (replies()[2]!.action !== 'decline') return `the refused form sent ${JSON.stringify(replies()[2])}`;
     return 'ok: the form showed its fields and the server’s markup as text, said what was missing, Escape in a field kept it and ⌘↵ sent project and urgent; the page showed login.example.com and Decline declined; a password form offered Decline only';
   } finally {
-    engine.send({ type: 'smokeProviderProfile', on: false, provider: 'copilot', dir: join(folder, '.copilot-smoke') });
     host('closed');
     await js(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
     await waitInPage(win, `document.querySelector('[data-current-session="${smokeSessionId}"]')`, 5_000);
@@ -13027,6 +13026,7 @@ async function runSeshboardToolsStep(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, `!${card('delete')}`, 3_000))) return 'the delete card stayed after Deny';
     return `ok: save_pipeline showed its steps, three prompts and Open the pull request without me unticked, and Save saved it; Open in editor saved one from the editor; run_pipeline's card offered Steps run with (${toolNames}), starting on Claude Code, and Deny started nothing; delete asked too, and Deny kept it`;
   } finally {
+    engine.send({ type: 'smokeProviderProfile', on: false, provider: 'copilot', dir: join(folder, '.copilot-smoke') });
     host('closed');
     await js(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
     await waitInPage(win, `document.querySelector('[data-current-session="${smokeSessionId}"]')`, 5_000);

@@ -545,6 +545,15 @@ export class ProviderHosts {
   /** Sessions a scheduled run started with nobody to watch (no next-action prediction), so a resume after a close stays that way. */
   private readonly unattended = new Set<string>();
 
+  /** Sessions a pipeline step forked and that read only: marked before the first resume, which comes before the runner records the step. */
+  private readonly readOnlyForks = new Set<string>();
+
+  /** A pipeline step's fork, marked before it is sent to: nobody watches it, and a read-only step reads only. */
+  markStep(sessionId: string, readOnly: boolean): void {
+    this.unattended.add(sessionId);
+    if (readOnly) this.readOnlyForks.add(sessionId);
+  }
+
   /** Sessions whose reload already failed once: a CLI without `skills.reload` is logged once, not on every reload. */
   private readonly reloadFailed = new Set<string>();
 
@@ -789,7 +798,7 @@ export class ProviderHosts {
     const permissionMode = this.modeFor(adapter, saved?.permissionMode);
     const host = this.track(sessionId, adapter, cwd, model, permissionMode, 'starting', effort);
     host.startedIn = cwd;
-    host.readOnly = this.deps.readOnly?.(sessionId) ?? false;
+    host.readOnly = (this.deps.readOnly?.(sessionId) ?? false) || this.readOnlyForks.has(sessionId);
     host.orchestrator = this.deps.isOrchestrator?.(sessionId) ?? false;
     host.appendSystem = this.deps.appendSystemFor?.(sessionId) ?? null;
     try {

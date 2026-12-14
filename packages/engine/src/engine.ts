@@ -2703,7 +2703,7 @@ export function createEngine(options: EngineOptions): Engine {
    * Forks another provider's step for the next one: the whole session (its provider's fork keeps no prompt), then the
    * prompt, with the step's model, effort and mode for the resume.
    */
-  const forkProviderStep = async (params: { from: string; prompt: string; model: string | null; effort: Effort | null; permissionMode: PermissionMode }): Promise<string> => {
+  const forkProviderStep = async (params: { from: string; prompt: string; model: string | null; effort: Effort | null; permissionMode: PermissionMode; readOnly: boolean }): Promise<string> => {
     if (!source.fork) throw new Error('Forking is not available');
     const last = (await source.messages(params.from)).at(-1)?.uuid;
     if (!last) throw new Error('That step has no conversation to fork yet.');
@@ -2712,6 +2712,8 @@ export function createEngine(options: EngineOptions): Engine {
     markOwned.run(forked, Date.now());
     await sessions.refresh();
     sessionSettings.set(forked, { model: params.model, effort: params.effort, permissionMode: params.permissionMode });
+    // Before the send resumes it: the runner records the step only after the fork returns, so `readOnly` would still be false then.
+    providerHosts.markStep(forked, params.readOnly);
     await providerHosts.send({ sessionId: forked, text: params.prompt, attachments: [] });
     return forked;
   };
@@ -3883,7 +3885,7 @@ export function createEngine(options: EngineOptions): Engine {
       const fromProvider = providerAdapterOf(from)?.id;
       if ((fromProvider ?? null) !== (provider ?? null)) throw new Error(`A ${PROVIDER_NAMES[provider ?? 'claude']} step can't fork a ${PROVIDER_NAMES[fromProvider ?? 'claude']} step. Start it fresh instead.`);
       if (!provider) return hosts.fork({ from, text: prompt, model, effort, permissionMode, readOnly });
-      return forkProviderStep({ from, prompt, model, effort, permissionMode });
+      return forkProviderStep({ from, prompt, model, effort, permissionMode, readOnly });
     },
     send: async (sessionId, text) => {
       if (options.stubQueueStarts) {

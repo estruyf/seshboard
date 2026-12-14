@@ -365,6 +365,11 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
 
     async start(config: DriverSessionConfig, events: DriverEvents): Promise<DriverSession> {
       const readOnly = config.readOnly === true;
+      // A read-only step checks agy's own settings first, as Ask does: with one that lets a tool run unasked it would only fail after the tool ran.
+      if (readOnly) {
+        const unsafe = agyUnsafeSettingIn(geminiDir);
+        if (unsafe) throw new Error(`Antigravity's own settings let tools run without asking, so a read-only step is off for this profile (${unsafe}).`);
+      }
       let mode: PermissionMode = config.permissionMode;
       let sessionId: string;
       let response: unknown;
