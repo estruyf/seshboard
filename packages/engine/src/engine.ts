@@ -3815,13 +3815,21 @@ export function createEngine(options: EngineOptions): Engine {
     if (queueFocus.limit !== null && focusCount() >= queueFocus.limit) return { kind: 'focus' };
     // A step waits for the limit of the profile it runs on: Claude Code's, or the provider's it picks.
     const step = run.pipeline.steps[run.step];
-    const limitProfile = limitProfileFor(step?.kind === 'claude' ? step : undefined, claudeProfileOf(run), (provider) => {
-      try {
-        return stepProviderProfile(provider, run.profileId);
-      } catch {
-        return null;
-      }
-    });
+    // A fork goes on in the forked session's profile (two Copilot profiles: the one that step ran on), as `forkProviderStep` does.
+    const fork = step?.kind === 'claude' && typeof step.start === 'object' ? step.start.fork : null;
+    const forked = fork ? runStore.steps(run.id).findLast((r) => r.index < run.step && r.step === fork && r.sessionId)?.sessionId : undefined;
+    const limitProfile = limitProfileFor(
+      step?.kind === 'claude' ? step : undefined,
+      claudeProfileOf(run),
+      (provider) => {
+        try {
+          return stepProviderProfile(provider, run.profileId);
+        } catch {
+          return null;
+        }
+      },
+      forked ? sessionProfile(forked) : null,
+    );
     const hit = limitProfile ? limits.of(limitProfile) : null;
     return hit && limitAhead(hit) ? { kind: 'limit', resetsAt: hit.resetsAt } : null;
   };

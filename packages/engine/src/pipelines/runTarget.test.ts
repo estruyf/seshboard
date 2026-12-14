@@ -40,6 +40,8 @@ describe('limitProfileFor', () => {
     expect(limitProfileFor({}, 'work', providerProfile)).toBe('work');
     expect(limitProfileFor(undefined, 'work', providerProfile)).toBe('work');
     expect(limitProfileFor({ provider: 'copilot' }, 'work', providerProfile)).toBe('work-copilot');
+    // A fork goes on in the forked session's profile, not the run's pick for that provider.
+    expect(limitProfileFor({ provider: 'copilot' }, 'work', providerProfile, 'other-copilot')).toBe('other-copilot');
     // A provider with no profile has no limit to wait on: the step fails to start by itself.
     expect(limitProfileFor({ provider: 'codex' }, 'work', providerProfile)).toBeNull();
     expect(limitProfileFor({ provider: 'codex' }, 'work')).toBeNull();

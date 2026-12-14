@@ -28,9 +28,11 @@ export function claudeProfileFor(runProfileId: string | null, projectProfileId: 
 /**
  * The profile whose usage limit holds a run's next step: the Claude Code profile for a Claude Code step, the profile the
  * step will run on for a step on another provider (`providerProfile`, null when there is none: the step then fails to
- * start with its own message instead of waiting).
+ * start with its own message instead of waiting). A step that forks an earlier one goes on with that session's profile
+ * (`forkedProfile`), whatever the run's is.
  */
-export function limitProfileFor(step: { provider?: OptionalProvider } | undefined, claudeProfile: string, providerProfile: (provider: OptionalProvider) => string | null = () => null): string | null {
+export function limitProfileFor(step: { provider?: OptionalProvider } | undefined, claudeProfile: string, providerProfile: (provider: OptionalProvider) => string | null = () => null, forkedProfile: string | null = null): string | null {
+  if (forkedProfile) return forkedProfile;
   return step?.provider ? providerProfile(step.provider) : claudeProfile;
 }
 
