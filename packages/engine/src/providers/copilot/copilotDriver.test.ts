@@ -183,6 +183,19 @@ describe('copilotDriver', () => {
     expect(log.done).toEqual(['p1']);
   });
 
+  it('streams thinking, and puts the complete thinking of assistant.reasoning in the conversation', async () => {
+    const sdk = fakeSdk();
+    const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
+    const { log, events } = recorder();
+    const session = await driver.start({ cwd: '/work/demo', model: 'gpt-5-mini', permissionMode: 'default' }, events);
+    await session.send('Hi', []);
+    sdk.emit({ type: 'assistant.reasoning_delta', data: { reasoningId: 'x', deltaContent: 'Thinking' } });
+    sdk.emit({ type: 'assistant.reasoning', id: 'r1', data: { reasoningId: 'x', apiCallId: 'c1', content: 'Thinking it over.' } });
+    sdk.emit({ type: 'assistant.message', id: 'a1', data: { content: 'Hello.', apiCallId: 'c1', reasoningOpaque: 'xx' } });
+    expect(log.stream[0]).toEqual({ kind: 'thinking', text: 'Thinking' });
+    expect(log.messages.map((m) => (m.message as { content: Array<{ type: string }> }).content.map((b) => b.type))).toEqual([['thinking'], ['text']]);
+  });
+
   it("shows Copilot's question on the question card and answers with the pick or what was typed", async () => {
     const sdk = fakeSdk();
     const driver = copilotDriver({ binary, env, createClient: sdk.createClient });

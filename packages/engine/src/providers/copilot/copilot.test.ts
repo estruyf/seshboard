@@ -173,6 +173,20 @@ describe('copilotMessages', () => {
     expect(messages.map((m) => m.blocks)).toEqual([[{ type: 'text', text: 'Yes, it is `sdk-ts`.' }], [{ type: 'text', text: 'All done.' }]]);
   });
 
+  it('shows the thinking of the live assistant.reasoning event, once when the message has it too', () => {
+    const thinking = (events: CopilotEvent[]) => copilotMessages(events).flatMap((m) => normaliseMessage(m).blocks).filter((b) => b.type === 'thinking').map((b) => (b as { text?: string; thinking?: string }).text ?? (b as { thinking?: string }).thinking);
+    const reasoning: CopilotEvent = { type: 'assistant.reasoning', id: 'r1', data: { reasoningId: 'x', apiCallId: 'c1', content: 'Plan the reply.' } };
+    // A message with only encrypted reasoning: the live event is the only thinking.
+    expect(thinking([reasoning, { type: 'assistant.message', id: 'a1', data: { content: 'Hi.', apiCallId: 'c1', reasoningOpaque: 'xx' } }])).toEqual(['Plan the reply.']);
+    // Both, in either order: once. Another call's thinking still shows.
+    const withText: CopilotEvent = { type: 'assistant.message', id: 'a1', data: { content: 'Hi.', apiCallId: 'c1', reasoningText: 'Plan the reply.' } };
+    expect(thinking([reasoning, withText])).toEqual(['Plan the reply.']);
+    expect(thinking([withText, reasoning])).toEqual(['Plan the reply.']);
+    expect(thinking([reasoning, withText, { ...withText, id: 'a2', data: { ...withText.data, apiCallId: 'c2', reasoningText: 'Again.' } }])).toEqual(['Plan the reply.', 'Again.']);
+    // A subagent's thinking stays out of the main conversation, as its other steps do.
+    expect(thinking([{ ...reasoning, agentId: 'sub' }])).toEqual([]);
+  });
+
   it('maps Copilot tools onto the ones the transcript has cards for', () => {
     expect(claudeTool('bash', { command: 'ls', description: 'List' })).toEqual({ name: 'Bash', input: { command: 'ls', description: 'List' } });
     expect(claudeTool('edit', { path: '/a', old_str: 'x', new_str: 'y' })).toEqual({ name: 'Edit', input: { file_path: '/a', old_string: 'x', new_string: 'y' } });
