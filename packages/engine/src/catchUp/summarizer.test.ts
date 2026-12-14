@@ -131,6 +131,8 @@ describe('providerFallback', () => {
       answerOnce: async (p) => (asked.push({ profileId: p.profileId, model: p.model, timeoutMs: p.timeoutMs }), { answer: 'the card', usage: [{ model: 'gpt-6-luna', tokens: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0 } }] }),
       record: (profileId, sessionId, usage) => void recorded.push([profileId, sessionId, usage.length]),
       log: (level, message) => void logged.push(`${level}: ${message}`),
+      // A still clock, so the time left for the question is exact (a tick on a real one made it 4999).
+      now: () => 0,
       ...over,
     });
     return { fallback, asked, recorded, logged };
