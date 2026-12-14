@@ -296,6 +296,7 @@ import { SignIns } from './signIn/signIns.ts';
 import { PipelineStore } from './pipelines/pipelineStore.ts';
 import { isRunId, RunStore } from './pipelines/runStore.ts';
 import { PipelineRunner, type StepHold } from './pipelines/runner.ts';
+import { forkProviderStep as forkStep, type ProviderForkParams } from './pipelines/providerFork.ts';
 import { claudeProfileFor, limitProfileFor, triggerRunTarget } from './pipelines/runTarget.ts';
 import { findNamed, runActionsFirst, runCommand } from './pipelines/actionsFirst.ts';
 import { checkoutStamp, commitAndOpen, nothingToPush, previewPush } from './pipelines/push.ts';
@@ -2699,29 +2700,21 @@ export function createEngine(options: EngineOptions): Engine {
     if (!profile) throw new Error(`Add a ${PROVIDER_NAMES[provider]} profile in Settings › Profiles to run this step.`);
     return profile.id;
   };
-  /**
-   * Forks another provider's step for the next one: the whole session (its provider's fork keeps no prompt), then the
-   * prompt, with the step's model, effort and mode for the resume.
-   */
-  const forkProviderStep = async (params: { from: string; prompt: string; model: string | null; effort: Effort | null; permissionMode: PermissionMode; readOnly: boolean }): Promise<string> => {
-    if (!source.fork) throw new Error('Forking is not available');
-    // At the agent's own last message: a turn can end on a tool's result (a read-only step whose edit was refused), which Antigravity and Vibe can't fork at.
-    const messages = await source.messages(params.from);
-    const last = (messages.findLast((m) => m.type === 'assistant') ?? messages.at(-1))?.uuid;
-    if (!last) throw new Error('That step has no conversation to fork yet.');
-    if (providerHosts.working(params.from)) throw new Error('The earlier step is still working.');
-    // Its turn is over: let go of it first, since Vibe refuses to fork a session that is open (the next send resumes it).
-    await providerHosts.close(params.from);
-    const forked = await source.fork(params.from, last);
-    owned.add(forked);
-    markOwned.run(forked, Date.now());
-    await sessions.refresh();
-    sessionSettings.set(forked, { model: params.model, effort: params.effort, permissionMode: params.permissionMode });
-    // Before the send resumes it: the runner records the step only after the fork returns, so `readOnly` would still be false then.
-    providerHosts.markStep(forked, params.readOnly);
-    await providerHosts.send({ sessionId: forked, text: params.prompt, attachments: [] });
-    return forked;
-  };
+  /** Forks another provider's step for the next one (`pipelines/providerFork.ts`), as a session of this app. */
+  const forkProviderStep = (params: ProviderForkParams): Promise<string> =>
+    forkStep(
+      {
+        source,
+        hosts: providerHosts,
+        made: async (forked, settings) => {
+          owned.add(forked);
+          markOwned.run(forked, Date.now());
+          await sessions.refresh();
+          sessionSettings.set(forked, settings);
+        },
+      },
+      params,
+    );
   recordHostProcesses = () => hostProcesses.record(liveList(), (id) => hosts.has(id));
   recordHostProcesses();
 

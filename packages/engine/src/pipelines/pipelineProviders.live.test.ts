@@ -5,7 +5,7 @@
  * the gitignored folder you name:
  *   SESHBOARD_LIVE_PIPELINE_DIR=/path/to/gitignored/folder SESHBOARD_LIVE_PIPELINE_TOOLS=codex,antigravity,vibe npx vitest run pipelineProviders.live
  * Codex uses its own CODEX_HOME (the user's); Antigravity and Vibe get a throwaway home each (the login is the system's).
- * The engine's own glue for a provider step (`createProviderSession`, `forkProviderStep` in engine.ts) is repeated here.
+ * A fork step goes through the engine's own `forkProviderStep` (`providerFork.ts`); a fresh step's glue (`createProviderSession` in engine.ts) is repeated here.
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -21,6 +21,7 @@ import { disposeProvider, type ProviderAdapter } from '../providers/provider.ts'
 import { ProviderHosts } from '../providers/providerHosts.ts';
 import { vibeProvider } from '../providers/vibe/vibeProvider.ts';
 import { PipelineStore } from './pipelineStore.ts';
+import { forkProviderStep } from './providerFork.ts';
 import { PipelineRunner, type StepSettings } from './runner.ts';
 import { RunStore } from './runStore.ts';
 
@@ -137,19 +138,21 @@ describe.skipIf(!dir)('live pipeline on other tools', () => {
         session: () => null,
         workspace: async () => work,
         create: async ({ cwd: folder, prompt, attachments, model: m, effort: e, permissionMode, readOnly }) => hosts.create({ profileId: 'live', cwd: folder, prompt, attachments, model: m, effort: m ? e : null, permissionMode, ...(readOnly ? { readOnly: true } : {}), unattended: true }),
-        fork: async ({ from, prompt, model: m, effort: e, permissionMode, readOnly }) => {
-          const all = await adapter.source.messages(from);
-          console.log(`[${tool}] fork from ${from}`, JSON.stringify(all.map((m) => [m.type, m.uuid])));
-          const last = (all.findLast((m) => m.type === 'assistant') ?? all.at(-1))?.uuid;
-          if (!last) throw new Error('That step has no conversation to fork yet.');
-          await hosts.close(from);
-          const forked = await adapter.source.fork!(from, last);
-          created.push(forked);
-          cwds.set(forked, work);
-          modes.set(forked, { model: m, effort: m ? e : null, permissionMode });
-          hosts.markStep(forked, readOnly);
-          await hosts.send({ sessionId: forked, text: prompt, attachments: [] });
-          return forked;
+        fork: async (params) => {
+          const all = await adapter.source.messages(params.from);
+          console.log(`[${tool}] fork from ${params.from}`, JSON.stringify(all.map((m) => [m.type, m.uuid])));
+          return forkProviderStep(
+            {
+              source: adapter.source,
+              hosts,
+              made: (forked, settings) => {
+                created.push(forked);
+                cwds.set(forked, work);
+                modes.set(forked, { ...settings, effort: settings.model ? settings.effort : null });
+              },
+            },
+            params,
+          );
         },
         send: async (sessionId, text) => void (await hosts.send({ sessionId, text, attachments: [] })),
         interrupt: (id) => hosts.interrupt(id),
