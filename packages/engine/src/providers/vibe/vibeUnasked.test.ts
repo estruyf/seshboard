@@ -12,11 +12,26 @@ const effect = (toolName: string, input: Record<string, unknown>, approvalSource
 
 describe('vibeCommandReadsOnly', () => {
   it("takes Vibe's own readers, piped and chained, and git's reads", () => {
-    for (const line of ['ls', 'ls -la src', 'cat a.txt | wc -l', 'grep -rn "a|b" src && head -5 x', "grep 'end$' f", 'find . -name "*.ts"', 'git status', 'git log --oneline -5', 'sort -u a', 'uniq a']) expect(vibeCommandReadsOnly(line), line).toBe(true);
+    for (const line of ["grep '#' f", 'sort -k2 a', 'less -N a', 'date +%F', 'ls', 'ls -la src', 'cat a.txt | wc -l', 'grep -rn "a|b" src && head -5 x', "grep 'end$' f", 'find . -name "*.ts"', 'git status', 'git log --oneline -5', 'sort -u a', 'uniq a']) expect(vibeCommandReadsOnly(line, 'darwin'), line).toBe(true);
   });
 
   it('refuses anything that writes, runs or expands', () => {
-    for (const line of ['rm -rf x', 'echo hi > a.txt', 'cat a > b', 'ls; rm x', 'ls | xargs rm', 'find . -delete', 'find . -exec rm {} ;', 'sort -o out a', 'sort -uo out a', 'uniq a b', 'less -o log a', 'date -s 1', 'ls $(rm x)', 'ls `rm x`', 'cat "$HOME"', 'ls &', 'FOO=1 ls', 'find . *', 'git commit -m x', 'git log --output=x', "ls 'open", 'npm test', '']) expect(vibeCommandReadsOnly(line), line).toBe(false);
+    for (const line of ['rm -rf x', 'echo hi > a.txt', 'cat a > b', 'ls; rm x', 'ls | xargs rm', 'find . -delete', 'find . -exec rm {} ;', 'sort -o out a', 'sort -uo out a', 'uniq a b', 'less -o log a', 'date -s 1', 'ls $(rm x)', 'ls `rm x`', 'cat "$HOME"', 'ls &', 'FOO=1 ls', 'find . *', 'git commit -m x', 'git log --output=x', "ls 'open", 'npm test', '']) expect(vibeCommandReadsOnly(line, 'darwin'), line).toBe(false);
+  });
+
+  it('refuses a comment, whose quote would hide the commands after it', () => {
+    expect(vibeCommandReadsOnly("ls #'\nrm -rf src\n#'", 'darwin')).toBe(false);
+    expect(vibeCommandReadsOnly('ls #"\nrm -rf src\n#"', 'darwin')).toBe(false);
+    expect(vibeCommandReadsOnly('ls # just a note', 'darwin')).toBe(false);
+  });
+
+  it('refuses an option that runs a program or writes, by its shortest prefix too', () => {
+    for (const line of ["date '+touch pwned%n' | sort -S 1 --compress-program=sh", 'sort --co=sh a', 'sort --out=x a', 'less --log=x a', 'less --LOG-FILE=x a', "less '+!rm x' a", 'file --comp a', 'date --se=1']) expect(vibeCommandReadsOnly(line, 'darwin'), line).toBe(false);
+  });
+
+  it('on Windows takes only one command of plain words', () => {
+    for (const line of ['type a.txt', 'dir src', 'findstr /s foo *.ts', 'git status']) expect(vibeCommandReadsOnly(line, 'win32'), line).toBe(true);
+    for (const line of ["type 'a & del x'", 'type "a" & del x', 'type a | more', 'type a; del x', 'type %TEMP%', 'type a^&b', 'type `$(rm x)', 'type @a', 'del x']) expect(vibeCommandReadsOnly(line, 'win32'), line).toBe(false);
   });
 });
 
@@ -37,6 +52,10 @@ describe('vibeRanUnasked', () => {
   it('names a tool that changes something and ran on Vibe’s own config or bypass', () => {
     expect(vibeRanUnasked(effect('file_system.write_file', { path: 'a.txt', content: 'x' }, 'config', { kind: 'file_write' }))).toBe('Write');
     expect(vibeRanUnasked(effect('file_system.bash', { command: 'rm a.txt' }, 'bypass', { kind: 'shell' }))).toBe('Bash');
+  });
+
+  it('counts any source but an answered callback as unasked', () => {
+    expect(vibeRanUnasked(effect('file_system.write_file', { path: 'a' }, 'something-new', { kind: 'file_write' }))).toBe('Write');
   });
 
   it('lets through a read, a call you answered, one that never ran, and one still running', () => {

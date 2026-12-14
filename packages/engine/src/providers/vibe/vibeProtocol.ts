@@ -140,7 +140,7 @@ export interface Methods {
    * next one on is dropped. `attach: false` leaves the copy unattached: Seshboard only reads it back through
    * `session/list`. Its answer's `state.session.id` is the fork's id.
    */
-  'session/fork': { params: { sourceSessionId: string; entryId?: string; afterTurnId?: string; attach?: boolean; agentConfig?: { cwd?: string; approvalPolicy?: string } }; result: { sourceSessionId: string; state: SessionState } };
+  'session/fork': { params: { sourceSessionId: string; entryId?: string; afterTurnId?: string; attach?: boolean; agentConfig?: { cwd?: string; approvalPolicy?: string; disabledTools?: string[]; mcpServers?: VibeSessionServer[] } }; result: { sourceSessionId: string; state: SessionState } };
   /** What a session's MCP servers publish: each source's `name` is the alias, its tools' `name` the server's own (Vibe publishes `<alias>_<name>`). */
   'mcp/read': { params: { sessionId: string }; result: { mcp: { sources: VibeMcpSource[] } } };
   /** Turns one of the config's servers on or off: Vibe saves `disabled` into its config.toml, so it is not for this session alone. */

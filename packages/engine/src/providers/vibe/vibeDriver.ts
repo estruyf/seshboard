@@ -297,7 +297,8 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
           sourceSessionId: sessionId,
           ...(anchor ? { entryId: anchor } : {}),
           attach: true,
-          agentConfig: { cwd, ...(servers.length ? { mcpServers: servers } : {}) },
+          // Read-only: Vibe's file tools aren't offered (`session/fork` takes the same `AgentConfig` as a start).
+          agentConfig: { cwd, disabledTools: READ_ONLY_DISABLED, ...(servers.length ? { mcpServers: servers } : {}) },
         });
         forkId = str(obj(state.session).id);
         before = obj(obj(state.session).tokenUsage);

@@ -257,6 +257,34 @@ describe('vibeDriver', () => {
     expect(normal.rec.states.at(-1)).toBe('idle');
   });
 
+  it('reads how a call was approved from the patch that ends it, as Vibe sends it (fixtures/liveTurn.json)', async () => {
+    const { server, driver, calls } = setup();
+    const rec = recorder();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default', readOnly: true }, rec.events);
+    await session.send('look around', []);
+    // Added running, with nothing yet of how it was approved: nothing to stop.
+    server.notify({ method: 'history/entryAdded', params: { sessionId: S, entry: { id: 'e-w', sessionId: S, turnId: 't-1', type: 'effect', title: 'file_system.bash', detail: { toolName: 'file_system.bash', kind: 'shell', input: { command: 'touch a.txt' } }, state: { status: 'running', outputText: '' } } } } as never);
+    expect(calls('turn/interrupt')).toEqual([]);
+    server.notify({
+      method: 'history/entryUpdated',
+      params: {
+        sessionId: S,
+        entryId: 'e-w',
+        patch: [
+          { op: 'replace', path: '/generationStatus', value: 'completed' },
+          { op: 'add', path: '/state/decision', value: 'execute' },
+          { op: 'add', path: '/state/approvalType', value: 'always' },
+          { op: 'add', path: '/state/approvalSource', value: 'config' },
+          { op: 'replace', path: '/state/status', value: 'completed' },
+        ],
+      },
+    } as never);
+    expect(calls('turn/interrupt')).toEqual([{ sessionId: S, expectedTurnId: 't-1' }]);
+    server.notify({ method: 'turn/completed', params: { sessionId: S, turn: { id: 't-1', status: 'completed' } } } as never);
+    expect(rec.states.at(-1)).toBe('error: Vibe ran Bash without asking (its own config allows it), so this read-only step was stopped.');
+    await session.close();
+  });
+
   it('asks nothing for a tool of Seshboard\'s own servers, and shows a card for the rest', async () => {
     const { server, driver } = setup();
     const rec = recorder();
@@ -555,7 +583,7 @@ describe('vibeDriver', () => {
       expect(deltas.join('')).toContain('rewrote');
       // The fork anchors at the last user message (on the second page), so it keeps every turn, attached on a
       // connection of its own (Vibe shuts an unattached fork down at once), in the session's folder. Vibe ignores a policy named on a fork, so none is sent there.
-      expect(server.calls.find((c) => c.method === 'session/fork')!.params).toEqual({ sourceSessionId: S, entryId: 'e-user-3', attach: true, agentConfig: { cwd: CWD } });
+      expect(server.calls.find((c) => c.method === 'session/fork')!.params).toEqual({ sourceSessionId: S, entryId: 'e-user-3', attach: true, agentConfig: { cwd: CWD, disabledTools: ['write_file', 'edit'] } });
       // The fork is set to ask before the question goes out: it would otherwise run on its source's policy.
       const methods = server.calls.map((c) => c.method);
       expect(server.calls.find((c) => c.method === 'session/approvalPolicy/update')!.params).toEqual({ sessionId: 'fork-1', approvalPolicy: 'ask' });
