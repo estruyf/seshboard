@@ -16,7 +16,7 @@ describe('vibeCommandReadsOnly', () => {
   });
 
   it('refuses anything that writes, runs or expands', () => {
-    for (const line of ['rm -rf x', 'echo hi > a.txt', 'cat a > b', 'ls; rm x', 'ls | xargs rm', 'find . -delete', 'find . -exec rm {} ;', 'sort -o out a', 'sort -uo out a', 'uniq a b', 'less -o log a', 'date -s 1', 'ls $(rm x)', 'ls `rm x`', 'cat "$HOME"', 'ls &', 'FOO=1 ls', 'find . *', 'git commit -m x', 'git log --output=x', "ls 'open", 'npm test', '']) expect(vibeCommandReadsOnly(line, 'darwin'), line).toBe(false);
+    for (const line of ['rm -rf x', 'echo hi > a.txt', 'cat a > b', 'ls; rm x', 'ls | xargs rm', 'find . -delete', 'find . -exec rm {} ;', 'sort -o out a', 'sort -uo out a', 'uniq a b', 'uniq -- a -b', 'less -o log a', 'date -s 1', 'ls $(rm x)', 'ls `rm x`', 'cat "$HOME"', 'ls &', 'FOO=1 ls', 'find . *', 'git commit -m x', 'git log --output=x', "ls 'open", 'npm test', '']) expect(vibeCommandReadsOnly(line, 'darwin'), line).toBe(false);
   });
 
   it('refuses a comment, whose quote would hide the commands after it', () => {

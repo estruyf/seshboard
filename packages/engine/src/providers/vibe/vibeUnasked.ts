@@ -104,7 +104,8 @@ function commandReadsOnly(words: string[], globbed: boolean): boolean {
   const writes = WRITES[name];
   if (!writes) return true;
   if (globbed) return false;
-  if (name === 'uniq' && args.filter((a) => !a.startsWith('-')).length > 1) return false;
+  // After `--` an output file may start with `-`, so `--` is refused rather than counted.
+  if (name === 'uniq' && (args.includes('--') || args.filter((a) => !a.startsWith('-')).length > 1)) return false;
   // A backslash hides an option from the check but not from bash (Git Bash on Windows lets one through): `\-delete` is `-delete`.
   return !args.some((a) => writes(a) || writes(a.replace(/\\/g, '')));
 }
