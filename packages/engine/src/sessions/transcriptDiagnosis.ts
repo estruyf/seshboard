@@ -107,7 +107,7 @@ export function transcriptFindings(profiles: readonly TranscriptProfileCheck[], 
   for (const p of profiles) {
     if (p.error !== null) findings.push({ tone: 'error', text: `Claude Code's reader failed${where(p)}: ${p.error}` });
     if (p.files.length > 1) {
-      findings.push({ tone: 'warn', text: `This session has ${p.files.length} transcript files in different project folders${where(p)}. Claude Code's reader uses the first one it finds, which may not be the one with the conversation.` });
+      findings.push({ tone: 'warn', text: `This session has ${p.files.length} transcript files in different project folders${where(p)}. Seshboard reads the one with the conversation. Resume, fork and rename go through Claude Code, which may use another one.` });
     }
   }
   const inFiles = Math.max(0, ...files.map((f) => f.messages));

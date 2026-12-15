@@ -106,6 +106,39 @@ export interface SessionIndexOptions {
 }
 
 const SESSION_FILE = /^([^\\/]+)[\\/]([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i;
+
+/** A transcript file of a session, and the profile whose folder holds it. */
+interface SessionFile {
+  path: string;
+  profileId: string;
+}
+
+/**
+ * Which of a session's transcript files holds its conversation, or null when none of them exists. A session can have a
+ * file in more than one project folder: when it moved to another worktree, Claude Code appends its bookkeeping lines
+ * (`last-prompt`, `custom-title`, `cost-state`) to a file in the new folder, while the conversation stays in the first.
+ * The SDK's reader takes the first file it finds, which can be that one. A file with a message in its tail wins over one
+ * without, and of two with messages the newest wins. Of two without (none at all, or a last record over 1 MB), the
+ * bigger wins. A tie keeps the earlier one.
+ */
+function conversationFile<T extends SessionFile>(files: readonly T[]): T | null {
+  const existing = files.filter((f, i) => files.findIndex((o) => o.path === f.path) === i && statSync(f.path, { throwIfNoEntry: false })?.isFile());
+  if (existing.length < 2) return existing[0] ?? null;
+  let best: { file: T; at: number | null; size: number } | null = null;
+  for (const file of existing) {
+    const next = { file, at: readLastActivity(file.path), size: statSync(file.path, { throwIfNoEntry: false })?.size ?? 0 };
+    if (!best || beats(next, best)) best = next;
+  }
+  return best!.file;
+}
+
+/** Whether a transcript file ranks above another for `conversationFile`. */
+function beats(a: { at: number | null; size: number }, b: { at: number | null; size: number }): boolean {
+  if (a.at !== null && b.at !== null) return a.at > b.at;
+  if (a.at !== null || b.at !== null) return a.at !== null;
+  return a.size > b.size;
+}
+
 const TITLE_MAX = 300;
 
 const oneLine = (text: string, max: number) => {
@@ -128,18 +161,17 @@ export class SessionIndex {
   private timer: ReturnType<typeof setInterval> | undefined;
   private readonly perFile = new Map<string, ReturnType<typeof coalesce>>();
   /**
-   * The file (and profile) each session's last change was reported for: the file can move (Codex compresses a rollout
-   * to `.jsonl.zst`), so the coalesced update reads the latest.
+   * The files (and profiles) a session's changes were reported for since its last update. Another provider's file can
+   * move (Codex compresses a rollout to `.jsonl.zst`), so only its latest counts. A Claude Code session's are all
+   * candidates for `fileFor`.
    */
-  private readonly changed = new Map<string, { path: string; profileId: string }>();
+  private readonly changed = new Map<string, { files: SessionFile[]; provider: boolean }>();
   /** Sessions changed or forgotten while a full scan awaited the source; that scan's older view must not undo them. */
   private touchedDuringScan: Set<string> | undefined;
   /** A newer summary that differs only in its time and size (`onlyActivity`), sent when its timer runs out. */
   private readonly deferred = new Map<string, { entry: Entry; timer: ReturnType<typeof setTimeout> }>();
   /** When each session's transcript was last written, as the file watcher saw it. */
   private readonly written = new Map<string, number>();
-  /** Sessions with a transcript in more than one folder, at the last full scan or since. */
-  private duplicates = new Set<string>();
   private readonly statements;
 
   constructor(private readonly options: SessionIndexOptions) {
@@ -239,11 +271,29 @@ export class SessionIndex {
   }
 
   /**
-   * The one transcript file of a session, for reading it directly; null when unknown or when the session has files in
-   * more than one folder (the SDK's reader then picks one itself).
+   * Every transcript file of a Claude Code session, in each profile's project folders: the one `pathFor` gives, and any
+   * other folder's (`conversationFile`). What deleting the session moves to the Trash.
    */
-  transcriptFile(sessionId: string): string | null {
-    return this.duplicates.has(sessionId) ? null : this.pathFor(sessionId);
+  filesOf(sessionId: string): string[] {
+    return this.claudeFiles(sessionId).map((f) => f.path);
+  }
+
+  private claudeFiles(sessionId: string): SessionFile[] {
+    const files: SessionFile[] = [];
+    for (const { dir: root, profileId, provider } of this.options.projectsDirs()) {
+      if (provider) continue;
+      let dirs: string[];
+      try {
+        dirs = readdirSync(root);
+      } catch {
+        continue;
+      }
+      for (const dir of dirs) {
+        const path = join(root, dir, `${sessionId}.jsonl`);
+        if (statSync(path, { throwIfNoEntry: false })?.isFile()) files.push({ path, profileId });
+      }
+    }
+    return files;
   }
 
   /**
@@ -455,7 +505,7 @@ export class SessionIndex {
           if (!filename) return;
           if (provider) {
             const session = provider.sessionOf(filename.toString());
-            if (session) this.fileChanged(session.sessionId, session.file, profileId);
+            if (session) this.fileChanged(session.sessionId, session.file, profileId, true);
             return;
           }
           const match = SESSION_FILE.exec(filename.toString());
@@ -531,7 +581,6 @@ export class SessionIndex {
   /** Maps session id → transcript file for every top-level transcript under each profile's projects/. */
   private scanFiles(): Map<string, TranscriptFile> {
     const files = new Map<string, TranscriptFile>();
-    const duplicates = new Set<string>();
     for (const { dir: root, profileId, provider } of this.options.projectsDirs()) {
       if (provider) {
         for (const [id, path] of provider.files()) {
@@ -559,13 +608,13 @@ export class SessionIndex {
           const path = join(root, dir, name);
           const stat = statSync(path, { throwIfNoEntry: false });
           if (!stat?.isFile()) continue;
-          // The same session in two folders (a moved project): the first, as the SDK's reader finds it.
-          if (files.has(match[2]!)) duplicates.add(match[2]!);
-          else files.set(match[2]!, { path, mtime: Math.round(stat.mtimeMs), size: stat.size, profileId });
+          // The same session in two folders (a moved project, or a session that moved to another worktree): the file
+          // with the conversation, not the first one found.
+          const known = files.get(match[2]!);
+          if (!known || conversationFile<SessionFile>([known, { path, profileId }]) !== known) files.set(match[2]!, { path, mtime: Math.round(stat.mtimeMs), size: stat.size, profileId });
         }
       }
     }
-    this.duplicates = duplicates;
     return files;
   }
 
@@ -577,7 +626,9 @@ export class SessionIndex {
     const readOnce = () => (head ??= file && !info.provider ? readHead(file.path) : EMPTY_HEAD);
     const entrypoint = previous?.entrypoint ?? readOnce().entrypoint;
     // Read once per session; a summary cached before Seshboard read it has none (undefined) and reads it now.
-    const forkedFrom = previous && previous.summary.forkedFrom !== undefined ? previous.summary.forkedFrom : readOnce().forkedFrom;
+    // A session that moved to the file with its conversation reads it again: the other file may not have had it.
+    const samePath = !file || previous?.path === file.path;
+    const forkedFrom = previous && samePath && previous.summary.forkedFrom !== undefined ? previous.summary.forkedFrom : readOnce().forkedFrom;
     const cwd = info.cwd ?? previous?.summary.cwd ?? readOnce().cwd;
     const location = cwd ? this.options.resolver.resolve(cwd) : null;
     // A linked session's brief is part of the first message, but not what you asked (session linking).
@@ -586,7 +637,7 @@ export class SessionIndex {
     // The SDK's lastModified is the file's mtime, which moves when Claude Code merely exits or
     // reopens the session; use the last message instead. Read again only when the file changed: two writes
     // can share an mtime (the same millisecond, or the same clock tick on Linux), so the size counts too.
-    const unchanged = previous && file && previous.mtime === file.mtime && (previous.size === null || previous.size === file.size);
+    const unchanged = previous && file && samePath && previous.mtime === file.mtime && (previous.size === null || previous.size === file.size);
     const updatedAt = info.provider ? info.lastModified : unchanged ? previous.summary.updatedAt : ((file && readLastActivity(file.path)) ?? info.lastModified);
     const summary: RawSummary = {
       id: info.sessionId,
@@ -636,21 +687,36 @@ export class SessionIndex {
     this.publish(upserted.map((e) => e.summary), removed);
   }
 
-  private fileChanged(sessionId: string, path: string, profileId: string): void {
-    // A second file for a known session, while the first is still there.
-    const known = this.entries.get(sessionId)?.path;
-    if (known && known !== path && existsSync(known) && existsSync(path)) this.duplicates.add(sessionId);
-    this.changed.set(sessionId, { path, profileId });
+  private fileChanged(sessionId: string, path: string, profileId: string, provider = false): void {
+    // Every file written since the last update stays a candidate until it runs, so a write to one file can't hide a
+    // change to another: Claude Code appends its bookkeeping lines to each file of a session when it exits.
+    const pending = this.changed.get(sessionId);
+    const files = !provider && pending && !pending.provider ? [...pending.files.filter((f) => f.path !== path), { path, profileId }] : [{ path, profileId }];
+    this.changed.set(sessionId, { files, provider });
     this.written.set(sessionId, Date.now());
     let runner = this.perFile.get(sessionId);
     if (!runner) {
       runner = coalesce(() => {
         const latest = this.changed.get(sessionId);
-        return latest ? this.updateOne(sessionId, latest.path, latest.profileId) : undefined;
+        if (!latest) return undefined;
+        this.changed.delete(sessionId);
+        const file = latest.provider ? latest.files[0]! : this.fileFor(sessionId, latest.files);
+        return this.updateOne(sessionId, file.path, file.profileId);
       }, 200);
       this.perFile.set(sessionId, runner);
     }
     runner.trigger();
+  }
+
+  /**
+   * The file a Claude Code session is read from after a write or a removal: the one with the conversation, of the files
+   * just changed and the one it was on. When none of those is left, another folder can still hold a listed session (not
+   * one that was just deleted). When no file is left at all, the changed one, so `updateOne` removes the session.
+   */
+  private fileFor(sessionId: string, changed: readonly SessionFile[]): SessionFile {
+    const known = this.entries.get(sessionId);
+    const candidates = known?.path ? [{ path: known.path, profileId: known.summary.profileId }, ...changed] : changed;
+    return conversationFile(candidates) ?? (known ? conversationFile(this.claudeFiles(sessionId)) : null) ?? changed.at(-1)!;
   }
 
   /**
@@ -706,7 +772,8 @@ export class SessionIndex {
         const stat = statSync(path, { throwIfNoEntry: false });
         const previous = this.entries.get(sessionId);
         const entry = this.build(info, { path, mtime: Math.round(stat?.mtimeMs ?? Date.now()), size: stat?.size ?? 0, profileId }, previous);
-        if (!previous || JSON.stringify(previous.summary) !== JSON.stringify(entry.summary)) {
+        // A move to another file of the session counts too: the summary can stay the same.
+        if (!previous || previous.path !== entry.path || JSON.stringify(previous.summary) !== JSON.stringify(entry.summary)) {
           if (previous && this.mayWait(previous, entry)) this.defer(entry);
           else this.apply([entry], []);
         }
