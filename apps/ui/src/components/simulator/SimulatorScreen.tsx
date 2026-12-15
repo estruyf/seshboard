@@ -1,5 +1,5 @@
 import { LoaderCircle } from 'lucide-react';
-import { useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MutableRefObject, type PointerEvent } from 'react';
+import { useEffect, useReducer, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MutableRefObject, type PointerEvent } from 'react';
 import type { Simulator, SimulatorButton } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { useSimulators } from '../../state/simulatorStore.ts';
@@ -7,9 +7,12 @@ import { useWindowSeen } from '../../state/streamWatch.ts';
 import { toast } from '../../state/toastStore.ts';
 import { isAppShortcut } from './appShortcut.ts';
 import { createInputQueue, type InputQueue } from './inputQueue.ts';
+import { buttonMessage, CHANNEL_KEY_MS, channelKeys, createFrameCoalescer, createThrottle, heldAfter, keyMessage, releaseMessage, settleDelay, touchMessage, touchPoint, type ChannelMessage, type FrameCoalescer, type TouchPhase } from './liveInput.ts';
+import { canStream, openLiveStream, type LiveStream } from './liveStream.ts';
 import { createRefresher, type Refresher } from './refreshPacing.ts';
-import { gestureOf } from './screenPoint.ts';
+import { gestureOf, TAP_SLOP, type ScreenPoint, type Size } from './screenPoint.ts';
 import { helperProgressLine } from './simulatorView.ts';
+import { INITIAL_STREAM, openConnection, streamStep, type StreamMode } from './streamMode.ts';
 import { keyOf, typedText } from './typeBuffer.ts';
 
 /** The last picture the engine sent, as the engine gave it: what Screenshot to message attaches. */
@@ -20,19 +23,65 @@ export interface SimulatorShot {
 }
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const sleep = (ms: number) => (ms > 0 ? new Promise<void>((resolve) => setTimeout(resolve, ms)) : Promise.resolve());
 
 /** What the panel's buttons use of the screen: its input queue, so a button press keeps its place among taps and typing. */
 export interface SimulatorControl {
   press(button: SimulatorButton): void;
+  /** Tries the live video again after it failed. */
+  retryLive(): void;
+}
+
+/**
+ * The last picture as a `SimulatorShot`, read from the live video at the moment it is read: Screenshot to message takes
+ * the frame on screen. Before the video has a frame, the last still picture.
+ */
+function videoShot(video: HTMLVideoElement, still: () => SimulatorShot | null): SimulatorShot {
+  const grab = (): SimulatorShot | null => {
+    if (!(video.videoWidth > 0 && video.videoHeight > 0)) return still();
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      canvas.getContext('2d')?.drawImage(video, 0, 0);
+      const png = canvas.toDataURL('image/png').replace(/^data:image\/png;base64,/, '');
+      return png ? { png, width: canvas.width, height: canvas.height } : still();
+    } catch {
+      return still();
+    }
+  };
+  return {
+    get png() {
+      return grab()?.png ?? '';
+    },
+    get width() {
+      return video.videoWidth || still()?.width || 0;
+    },
+    get height() {
+      return video.videoHeight || still()?.height || 0;
+    },
+  };
 }
 
 /**
  * A booted simulator's screen as a picture you can use: a click taps, a drag swipes, and typing while it has the focus
- * types into the simulator. The picture is a screenshot, asked for once a second while the panel is on screen, and
- * after each input or change (`createRefresher`); a hidden panel never mounts this, and a hidden window pauses it.
- * Phase 1 shows still pictures, not live video.
+ * types into the simulator. With SimDeck running it is SimDeck's live video (`openLiveStream`), and taps and drags go
+ * as touches over its data channel; otherwise, or when the stream fails, it is a screenshot, asked for once a second
+ * while the panel is on screen, and after each input or change (`createRefresher`). A hidden panel never mounts this,
+ * and a hidden window pauses it and closes the stream.
  */
-export function SimulatorScreen({ simulator, shotRef, controlRef }: { simulator: Simulator; shotRef: MutableRefObject<SimulatorShot | null>; controlRef: MutableRefObject<SimulatorControl | null> }) {
+export function SimulatorScreen({
+  simulator,
+  shotRef,
+  controlRef,
+  onMode,
+}: {
+  simulator: Simulator;
+  shotRef: MutableRefObject<SimulatorShot | null>;
+  controlRef: MutableRefObject<SimulatorControl | null>;
+  /** Whether it shows live video or still pictures, for the panel's header. */
+  onMode?(mode: StreamMode, error: string | null): void;
+}) {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const seen = useWindowSeen();
@@ -43,35 +92,73 @@ export function SimulatorScreen({ simulator, shotRef, controlRef }: { simulator:
   const [ripple, setRipple] = useState<{ x: number; y: number; n: number } | null>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const parts = useRef<{ refresher: Refresher; input: InputQueue } | null>(null);
-  const down = useRef<{ x: number; y: number; at: number } | null>(null);
+  const down = useRef<{ x: number; y: number; at: number; live: boolean; pointerId: number } | null>(null);
   const lastPng = useRef('');
+  const lastShot = useRef<SimulatorShot | null>(null);
+  const helperRunning = useSimulators((s) => s.setup?.helper.status === 'running');
+  const [stream, dispatch] = useReducer(streamStep, INITIAL_STREAM);
+  const live = stream.mode === 'live';
+  const liveRef = useRef(false);
+  liveRef.current = live;
+  const attempt = openConnection(stream);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<LiveStream | null>(null);
+  const [videoSize, setVideoSize] = useState<Size | null>(null);
+  // SimDeck replaces this screen's old stream when the same client offers again (a retry, shown again).
+  const [clientId] = useState(() => `seshboard-${crypto.randomUUID()}`);
+  const moves = useRef<FrameCoalescer<ScreenPoint> | null>(null);
+  /** The touch SimDeck holds down, as far as the panel sent it: let go of it when a channel closes or opens mid-drag. */
+  const heldTouch = useRef<ScreenPoint | null>(null);
+  const platform = simulator.platform;
 
   useEffect(() => {
     if (!client) return;
-    let live = true;
+    let mounted = true;
     const refresher = createRefresher(async () => {
       try {
         const shot = await client.call('simulator.screenshot', { id });
-        if (!live) return;
-        shotRef.current = shot;
+        if (!mounted) return;
+        lastShot.current = shot;
+        // While the video shows, Screenshot to message takes its frame instead.
+        if (!liveRef.current) shotRef.current = shot;
         setError(null);
         // A screen that did not change is not a new picture to decode.
         if (shot.png === lastPng.current) return;
         lastPng.current = shot.png;
         setPicture({ src: `data:image/png;base64,${shot.png}`, width: shot.width, height: shot.height });
       } catch (e) {
-        if (live) setError(messageOf(e));
+        if (mounted) setError(messageOf(e));
       }
     });
     // Everything the person does here goes through one queue, so typing, taps and buttons arrive in the order they were made.
+    // While the live video's channel is open, touches go over it, and on iOS keys and Home too, in their place in the
+    // queue; text, Back and Lock have no message there and stay requests. SimDeck runs channel messages after the send
+    // returns, so a request that follows one waits a moment for it (`liveInput.ts`).
     const done = () => refresher.request();
+    const renewHold = createThrottle();
+    const keysOnChannel = channelKeys(platform);
+    let lastChannelAt = -Infinity;
+    const channel = (message: ChannelMessage | null): boolean => {
+      if (!message || !streamRef.current?.send(message)) return false;
+      lastChannelAt = performance.now();
+      // The channel skips the engine: tell it the person still uses the simulator, once per burst.
+      if (renewHold(lastChannelAt)) void client.call('simulator.panelInput', { id }).catch(() => {});
+      return true;
+    };
+    const rest = (call: () => Promise<unknown>) => sleep(settleDelay(lastChannelAt, performance.now())).then(call).then(done);
     const input = createInputQueue(
       {
-        text: (text) => client.call('simulator.type', { id, text }).then(done),
-        key: (key) => client.call('simulator.key', { id, key }).then(done),
-        tap: (at) => client.call('simulator.tap', { id, at }).then(done),
-        swipe: (from, to, durationMs) => client.call('simulator.swipe', { id, from, to, durationMs }).then(done),
-        press: (button) => client.call('simulator.press', { id, button }).then(done),
+        text: (text) => rest(() => client.call('simulator.type', { id, text })),
+        // A channel key holds the queue a moment, so a held key can't flood SimDeck: the queue's cap drops the rest.
+        key: (key) => (keysOnChannel && channel(keyMessage(key)) ? sleep(CHANNEL_KEY_MS).then(done) : rest(() => client.call('simulator.key', { id, key }))),
+        tap: (at) => rest(() => client.call('simulator.tap', { id, at })),
+        swipe: (from, to, durationMs) => rest(() => client.call('simulator.swipe', { id, from, to, durationMs })),
+        press: (button) => (keysOnChannel && channel(buttonMessage(button)) ? Promise.resolve().then(done) : rest(() => client.call('simulator.press', { id, button }))),
+        // A touch with the stream gone has nowhere to go: the next press is a tap on the picture.
+        touch: (at, phase) => {
+          heldTouch.current = heldAfter(heldTouch.current, at, phase, channel(touchMessage(at, phase)));
+          return Promise.resolve();
+        },
       },
       (e) => toast(`Couldn't send that to the simulator: ${messageOf(e)}`, { tone: 'error' }),
     );
@@ -79,11 +166,14 @@ export function SimulatorScreen({ simulator, shotRef, controlRef }: { simulator:
     const off = useSimulators.subscribe((state, previous) => {
       if (state.screen !== previous.screen && state.screen?.id === id) refresher.request();
     });
+    moves.current = createFrameCoalescer<ScreenPoint>((at) => input.touch(at, 'moved'), requestAnimationFrame, cancelAnimationFrame);
     parts.current = { refresher, input };
-    controlRef.current = { press: (button) => input.press(button) };
+    controlRef.current = { press: (button) => input.press(button), retryLive: () => dispatch({ type: 'retry' }) };
     return () => {
-      live = false;
+      mounted = false;
       off();
+      moves.current?.drop();
+      moves.current = null;
       refresher.dispose();
       // Text typed just before the panel closed still goes.
       input.dispose();
@@ -91,25 +181,102 @@ export function SimulatorScreen({ simulator, shotRef, controlRef }: { simulator:
       controlRef.current = null;
       shotRef.current = null;
     };
-  }, [client, id, shotRef, controlRef]);
+  }, [client, id, platform, shotRef, controlRef]);
 
-  // The window hidden or minimised: nothing is asked for until it is seen again.
-  useEffect(() => parts.current?.refresher.setActive(seen), [seen, client, id]);
+  // The window hidden or minimised: nothing is asked for until it is seen again. The live video needs no pictures.
+  useEffect(() => parts.current?.refresher.setActive(seen && !live), [seen, live, client, id]);
+
+  // The live view is wanted while SimDeck runs and the window can be seen; hidden, the stream closes.
+  const wantLive = !!client && helperRunning && seen && canStream();
+  useEffect(() => dispatch({ type: 'want', want: wantLive }), [wantLive]);
+  useEffect(() => onMode?.(stream.mode, stream.error), [onMode, stream.mode, stream.error]);
+  useEffect(() => () => onMode?.('pictures', null), [onMode]);
+
+  // One peer connection per attempt; connecting and live share it, so going live keeps it open.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!attempt || !client || !video) return;
+    const handle = openLiveStream({
+      video,
+      offer: (sdp) => {
+        const box = boxRef.current;
+        return client.call('simulator.stream.offer', { id, sdp, width: box?.clientWidth ?? 0, height: box?.clientHeight ?? 0, clientId });
+      },
+      onLive: () => dispatch({ type: 'live', connection: attempt, at: performance.now() }),
+      onSize: (size) => setVideoSize((was) => (was?.width === size.width && was.height === size.height ? was : size)),
+      onFail: (error) => dispatch({ type: 'failed', connection: attempt, error, at: performance.now() }),
+      // A touch still down when a channel goes, or left down by the last one, is let go where it was.
+      onOpen: (send) => {
+        const release = releaseMessage(heldTouch.current);
+        if (release && send(release)) heldTouch.current = null;
+      },
+      beforeClose: (send) => {
+        const release = releaseMessage(heldTouch.current);
+        if (release && send(release)) heldTouch.current = null;
+      },
+    });
+    streamRef.current = handle;
+    return () => {
+      handle.close();
+      if (streamRef.current === handle) streamRef.current = null;
+    };
+  }, [attempt, client, id, clientId]);
+
+  // Screenshot to message takes the video's frame while it shows, and the last still picture otherwise.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (live && video) shotRef.current = videoShot(video, () => lastShot.current);
+    else if (lastShot.current) shotRef.current = lastShot.current;
+  }, [live, shotRef]);
 
   const place = (event: PointerEvent) => {
     const rect = boxRef.current!.getBoundingClientRect();
     return { rect, x: event.clientX - rect.left, y: event.clientY - rect.top, at: performance.now() };
   };
+  /** Where a pointer touches the live video, 0 to 1; once the touch has begun, clamped to the screen's edges. */
+  const livePoint = (event: PointerEvent, phase: TouchPhase) => {
+    const { rect, x, y } = place(event);
+    return videoSize ? touchPoint({ width: rect.width, height: rect.height }, videoSize, { x, y }, phase) : null;
+  };
+  /** One pointer at a time: a second finger would make one touch that jumps between them. */
+  const ours = (event: PointerEvent) => down.current?.pointerId === event.pointerId;
   const onPointerDown = (event: PointerEvent) => {
-    if (event.button !== 0 || !picture) return;
+    if (event.button !== 0 || !event.isPrimary || down.current) return;
+    const point = live ? livePoint(event, 'began') : null;
+    if (live ? !point : !picture) return;
     const { x, y, at } = place(event);
-    down.current = { x, y, at };
+    down.current = { x, y, at, live, pointerId: event.pointerId };
     event.currentTarget.setPointerCapture(event.pointerId);
     boxRef.current?.focus({ preventScroll: true });
+    if (point) parts.current?.input.touch(point, 'began');
   };
-  const onPointerUp = (event: PointerEvent) => {
+  const onPointerMove = (event: PointerEvent) => {
+    if (!down.current?.live || !ours(event)) return;
+    const point = livePoint(event, 'moved');
+    if (point) moves.current?.push(point);
+  };
+  const onPointerCancel = (event: PointerEvent) => {
+    if (!ours(event)) return;
     const start = down.current;
     down.current = null;
+    if (!start?.live) return;
+    moves.current?.drop();
+    const point = livePoint(event, 'cancelled');
+    if (point) parts.current?.input.touch(point, 'cancelled');
+  };
+  const onPointerUp = (event: PointerEvent) => {
+    if (!ours(event)) return;
+    const start = down.current;
+    down.current = null;
+    if (start?.live) {
+      // The last move goes before the end, so the drag ends where the pointer let go.
+      moves.current?.flush();
+      const end = place(event);
+      const point = livePoint(event, 'ended');
+      if (point) parts.current?.input.touch(point, 'ended');
+      if (Math.hypot(end.x - start.x, end.y - start.y) <= TAP_SLOP) setRipple((r) => ({ x: start.x, y: start.y, n: (r?.n ?? 0) + 1 }));
+      return;
+    }
     if (!start || !picture) return;
     const end = place(event);
     const gesture = gestureOf({ width: end.rect.width, height: end.rect.height }, picture, start, end);
@@ -154,15 +321,30 @@ export function SimulatorScreen({ simulator, shotRef, controlRef }: { simulator:
         aria-label={`${simulator.name} screen. Click to tap, drag to swipe, type to enter text.`}
         tabIndex={0}
         onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
-        onPointerCancel={() => (down.current = null)}
+        onPointerCancel={onPointerCancel}
         onKeyDown={onKeyDown}
         onPaste={onPaste}
         onBlur={() => parts.current?.input.flush()}
         className="relative size-full min-h-0 min-w-0 cursor-pointer touch-none rounded-md outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
         data-simulator-screen={id}
       >
-        {picture ? (
+        {attempt > 0 && (
+          // Behind the picture while it connects, so the screen never goes blank waiting for the first frame. Not fully
+          // transparent: Chromium may not paint a video no one can see, and then reports no frames.
+          <video
+            ref={videoRef}
+            autoPlay
+            muted
+            playsInline
+            disablePictureInPicture
+            className={`pointer-events-none absolute inset-0 size-full object-contain select-none ${live ? '' : 'opacity-[0.01]'}`}
+            data-simulator-video
+            data-simulator-size={videoSize ? `${videoSize.width}x${videoSize.height}` : undefined}
+          />
+        )}
+        {live ? null : picture ? (
           <img src={picture.src} alt="" draggable={false} className="pointer-events-none absolute inset-0 size-full object-contain select-none" data-simulator-picture data-simulator-size={`${picture.width}x${picture.height}`} />
         ) : (
           <div className="absolute inset-0 flex items-center justify-center gap-2 text-ui text-muted" role="status" data-simulator-waiting>

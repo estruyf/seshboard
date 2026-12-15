@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
-import type { SimulatorKey } from '@seshboard/protocol';
+import { SIMULATOR_HID_USAGE, type SimulatorKey } from '@seshboard/protocol';
 
 /*
  * Finding the simulators on this computer without SimDeck: Xcode's `simctl` for iOS (macOS only) and the Android SDK's
@@ -113,9 +113,8 @@ export function freeConsolePort(running: string[]): number | null {
   return null;
 }
 
-/** The USB HID keyboard usage SimDeck's `key` action takes for each key. SimDeck maps these to Android's key codes itself. */
-const HID_USAGE: Record<SimulatorKey, number> = { backspace: 42, delete: 76, enter: 40, tab: 43, escape: 41, left: 80, right: 79, up: 82, down: 81 };
-export const hidUsage = (key: SimulatorKey): number => HID_USAGE[key];
+/** The USB HID keyboard usage SimDeck's `key` action takes for each key (shared with the panel's data channel). */
+export const hidUsage = (key: SimulatorKey): number => SIMULATOR_HID_USAGE[key];
 
 /** The Android key code `adb shell input keyevent` takes for each key, for when SimDeck isn't running. */
 const ANDROID_KEY: Record<SimulatorKey, number> = { backspace: 67, delete: 112, enter: 66, tab: 61, escape: 111, left: 21, right: 22, up: 19, down: 20 };

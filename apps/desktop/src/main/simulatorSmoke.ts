@@ -74,6 +74,10 @@ export async function runSimulatorPanelStep(win: BrowserWindow, log: string | un
   const picture = `${panel}.querySelector('[data-simulator-picture] img, img[data-simulator-picture]')`;
   if (!(await waitInPage(win, `${picture}?.complete && ${picture}.naturalWidth > 0`, 10_000))) return `Boot did not show the screen (${String(await js(`${panel}.innerText`)).slice(0, 300)})`;
   if (!inputs().slice(before).includes('boot')) return 'the emulator was shown without a boot';
+  // The made-up emulator never has SimDeck: the screen stays still pictures, and the header says so.
+  const mode = (await js(`${panel}.querySelector('[data-simulator-mode]')?.dataset.simulatorMode ?? null`)) as string | null;
+  if (mode !== 'pictures') return `without SimDeck the header's mark is ${mode ?? 'missing'}, not pictures`;
+  if (await js(`!!${panel}.querySelector('[data-simulator-video]')`)) return 'without SimDeck the screen started a live video';
   const first = (await js(`${picture}.src`)) as string;
   // A click in the middle of the screen is a tap at the middle of its 1080 × 2400 pixels.
   const centre = (await js(`(() => { const r = ${picture}.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`)) as { x: number; y: number };
@@ -98,5 +102,5 @@ export async function runSimulatorPanelStep(win: BrowserWindow, log: string | un
   if (!(await logged('emu kill'))) return 'Shut down did not stop the emulator';
   if (!(await waitInPage(win, `!${picture} && ${row}`, 5_000))) return 'after Shut down the panel still shows the screen';
   await js(`${panel}.querySelector('[data-simulator-close]')?.click()`);
-  return 'ok: the rail opens Simulator, Boot shows the screen, a click taps its middle and the screen refreshes, Home and typing with Backspace arrive in order, Shut down stops it';
+  return 'ok: the rail opens Simulator, Boot shows the screen (still pictures, no SimDeck), a click taps its middle and the screen refreshes, Home and typing with Backspace arrive in order, Shut down stops it';
 }

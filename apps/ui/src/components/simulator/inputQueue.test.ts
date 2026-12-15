@@ -19,6 +19,7 @@ describe('createInputQueue', () => {
       tap: (at: { x: number; y: number }) => record(`tap:${at.x},${at.y}`),
       swipe: (from: { x: number; y: number }, to: { x: number; y: number }, ms: number) => record(`swipe:${from.y}>${to.y}@${ms}`),
       press: (button: string) => record(`press:${button}`),
+      touch: (at: { x: number; y: number }, phase: string) => record(`touch:${phase}:${at.x},${at.y}`),
     };
     const finish = async () => {
       resolvers.shift()?.();
@@ -126,7 +127,7 @@ describe('createInputQueue', () => {
     const sent: string[] = [];
     const errors: unknown[] = [];
     const queue = createInputQueue(
-      { text: (t) => (sent.push(t), Promise.reject(new Error('no helper'))), key: () => Promise.resolve(), tap: () => Promise.resolve(), swipe: () => Promise.resolve(), press: () => Promise.resolve() },
+      { text: (t) => (sent.push(t), Promise.reject(new Error('no helper'))), key: () => Promise.resolve(), tap: () => Promise.resolve(), swipe: () => Promise.resolve(), press: () => Promise.resolve(), touch: () => Promise.resolve() },
       (error) => errors.push(error),
     );
     queue.text('a');
@@ -159,5 +160,30 @@ describe('createInputQueue', () => {
     queue.dispose();
     await finish();
     expect(sent).toEqual(['tap:0.5,0.5', 'key:enter']);
+  });
+
+  it('keeps a live touch behind text still on its way', async () => {
+    const { sent, io, finish } = make();
+    const queue = createInputQueue(io);
+    queue.text('hi');
+    queue.touch({ x: 0.5, y: 0.5 }, 'began');
+    queue.touch({ x: 0.5, y: 0.6 }, 'ended');
+    expect(sent).toEqual(['text:hi']);
+    await finish();
+    await finish();
+    expect(sent).toEqual(['text:hi', 'touch:began:0.5,0.5', 'touch:ended:0.5,0.6']);
+  });
+
+  it('replaces a waiting move with the next one, but keeps the other phases', async () => {
+    const { sent, io, finish } = make();
+    const queue = createInputQueue(io);
+    queue.touch({ x: 0.1, y: 0.1 }, 'began');
+    queue.touch({ x: 0.1, y: 0.2 }, 'moved');
+    queue.touch({ x: 0.1, y: 0.3 }, 'moved');
+    queue.touch({ x: 0.1, y: 0.4 }, 'moved');
+    queue.touch({ x: 0.1, y: 0.5 }, 'ended');
+    queue.touch({ x: 0.2, y: 0.2 }, 'began');
+    for (let i = 0; i < 5; i++) await finish();
+    expect(sent).toEqual(['touch:began:0.1,0.1', 'touch:moved:0.1,0.4', 'touch:ended:0.1,0.5', 'touch:began:0.2,0.2']);
   });
 });
