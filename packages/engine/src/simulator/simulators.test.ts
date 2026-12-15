@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Simulator, SimulatorHelperState } from '@seshboard/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
+import { SIMDECK_VERSION } from './helper.ts';
 import { adbInputText, adbTextLines, parseWmSize, pngSize, shellQuote, SimulatorService, transientBootError, type RunResult, type SimulatorSystem } from './simulators.ts';
 
 const FAKE_SIMDECK = fileURLToPath(new URL('./fakeSimdeck.mjs', import.meta.url));
@@ -129,7 +130,7 @@ describe('SimulatorService.list', () => {
 
   it('says what the computer has', async () => {
     const { service } = make();
-    expect(await service.setup()).toMatchObject({ xcode: 'Xcode 27.2', androidSdk: SDK, helper: { status: 'missing', version: '0.2.1' } });
+    expect(await service.setup()).toMatchObject({ xcode: 'Xcode 27.2', androidSdk: SDK, helper: { status: 'missing', version: SIMDECK_VERSION } });
   });
 });
 
