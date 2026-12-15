@@ -133,12 +133,32 @@ describe('codexMessages', () => {
   describe('commands as tool cards', () => {
     type Action = Record<string, unknown>;
     /** Codex's items for these commands, with the actions it parsed (as in its rollout files), run in /r. */
-    const cards = (rows: Array<[string, Action[], { exitCode?: number; status?: string }?]>) => {
+    /** `labels`: keep a Bash card's `description` (its label, tested on its own), which the other tests leave out. */
+    const cards = (rows: Array<[string, Action[], { exitCode?: number; status?: string }?]>, labels = false) => {
       const items = rows.map(([command, commandActions, over], i) => ({ type: 'commandExecution', id: `c${i}`, command, cwd: '/r', status: over?.status ?? 'completed', commandActions, aggregatedOutput: 'out', exitCode: over?.exitCode ?? 0, durationMs: 1 }));
       const turn = { id: 't', items, status: 'completed' } as unknown as Turn;
       const uses = codexMessages([turn]).flatMap((m) => normaliseMessage(m).blocks).filter((b) => b.type === 'tool_use');
-      return uses.map((b) => b.type === 'tool_use' && [b.name, b.input]);
+      return uses.map((b) => {
+        if (b.type !== 'tool_use') return false;
+        const { description, ...rest } = b.input as Record<string, unknown>;
+        return [b.name, labels || description === undefined ? b.input : rest];
+      });
     };
+
+    it('gives a Bash card a label when its command reads badly, and none when it reads well', () => {
+      expect(
+        cards(
+          [
+            ["/bin/zsh -lc 'COREPACK_HOME=/tmp/c pnpm biome:lint'", [{ type: 'unknown', cmd: 'x' }]],
+            ["/bin/zsh -lc 'git status --short'", [{ type: 'unknown', cmd: 'x' }]],
+          ],
+          true,
+        ),
+      ).toEqual([
+        ['Bash', { command: 'COREPACK_HOME=/tmp/c pnpm biome:lint', description: 'Run pnpm biome:lint' }],
+        ['Bash', { command: 'git status --short' }],
+      ]);
+    });
     const read = (command: string, path = 'f.ts'): Action[] => [{ type: 'read', command, name: 'f.ts', path }];
     const search = (command: string): Action[] => [{ type: 'search', command, query: 'x', path: 'apps' }];
 

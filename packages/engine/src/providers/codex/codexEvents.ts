@@ -1,5 +1,6 @@
 import { claudeServerName, isAbsolutePath, joinPath } from '@seshboard/protocol';
 import type { RawSessionMessage } from '../../claude/transcript.ts';
+import { commandDescription } from './codexCommandDescription.ts';
 import type { Turn } from './protocol.ts';
 
 /*
@@ -611,7 +612,9 @@ function convertItem(turn: Turn, item: Loose, id: string, context: CodexContext,
       } else if (listing && (listing.path || cwd)) {
         tool({ name: 'LS', input: { path: listing.path ? absolute(listing.path) : cwd } }, result);
       } else {
-        tool({ name: 'Bash', input: { command } }, result);
+        // Codex sends no description, so the card's line gets a short one when the command reads badly as it is.
+        const label = commandDescription(str(item.command) ?? '');
+        tool({ name: 'Bash', input: { command, ...(label ? { description: label } : {}) } }, result);
       }
       break;
     }
