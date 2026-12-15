@@ -1,10 +1,10 @@
 import { execFile, spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Simulator, SimulatorButton, SimulatorElement, SimulatorHelperState, SimulatorHolder, SimulatorPoint, SimulatorSetup } from '@seshboard/protocol';
+import type { Simulator, SimulatorButton, SimulatorElement, SimulatorHelperState, SimulatorHolder, SimulatorKey, SimulatorPoint, SimulatorSetup } from '@seshboard/protocol';
 import { ChecksumError, fetchBytes, helperAsset, installHelper, SIMDECK_VERSION, unsupportedReason, type InstallDeps } from './helper.ts';
 import { SimulatorLeases } from './leases.ts';
-import { androidOsFromConfig, androidSdkPath, androidTools, emulatorArgs, freeConsolePort, parseAdbEmulators, parseAvdList, parseAvdName, parseSimctlDevices, parseXcodeVersion, type FoundSimulator } from './sdk.ts';
+import { androidKeyCode, androidOsFromConfig, androidSdkPath, androidTools, emulatorArgs, freeConsolePort, parseAdbEmulators, parseAvdList, parseAvdName, parseSimctlDevices, parseXcodeVersion, type FoundSimulator } from './sdk.ts';
 import { flattenTree, SimdeckClient, SimdeckProcess } from './simdeck.ts';
 
 /*
@@ -482,6 +482,16 @@ export class SimulatorService {
         const escaped = adbInputText(line);
         if (escaped) await this.system.run(adb, ['-s', serial, 'shell', 'input', 'text', escaped]);
       }
+    } else throw this.noHelper();
+    await this.changed(id, false);
+  }
+
+  async key(id: string, key: SimulatorKey): Promise<void> {
+    const client = await this.helperNow();
+    if (client) await client.key(id, key);
+    else if (isAndroid(id)) {
+      const { adb, serial } = await this.android(id);
+      await this.system.run(adb, ['-s', serial, 'shell', 'input', 'keyevent', String(androidKeyCode(key))]);
     } else throw this.noHelper();
     await this.changed(id, false);
   }

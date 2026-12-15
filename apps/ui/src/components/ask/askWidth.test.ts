@@ -21,7 +21,7 @@ describe('Ask panel width', () => {
 });
 
 describe('the right panel', () => {
-  const open = (changes: boolean, ask: boolean, agents = false, terminal = false, commands = false, files = false, web = false, note = false) => ({ files, changes, ask, agents, commands, note, web, terminal });
+  const open = (changes: boolean, ask: boolean, agents = false, terminal = false, commands = false, files = false, web = false, note = false) => ({ files, changes, ask, agents, commands, note, web, simulator: false, terminal });
 
   it('shows tabs only when more than one panel is open, on the tab picked last', () => {
     expect(rightPanel(open(true, true), 'ask')).toEqual({ tab: 'ask', tabs: true, open: ['changes', 'ask'] });
@@ -45,6 +45,13 @@ describe('the right panel', () => {
   it('puts Commands after Agents and before the terminal', () => {
     expect(rightPanel(open(false, false, true, true, true), 'commands')).toEqual({ tab: 'commands', tabs: true, open: ['agents', 'commands', 'terminal'] });
     expect(rightPanel(open(false, false, false, false, true), 'changes')).toEqual({ tab: 'commands', tabs: false, open: ['commands'] });
+  });
+
+  it('puts the Simulator after the browser and before a docked terminal', () => {
+    const sim = { ...open(true, false, false, true, false, false, true), simulator: true };
+    expect(rightPanel(sim, 'simulator')).toEqual({ tab: 'simulator', tabs: true, open: ['changes', 'web', 'simulator', 'terminal'] });
+    expect(rightPanel({ ...open(false, false), simulator: true }, 'changes')).toEqual({ tab: 'simulator', tabs: false, open: ['simulator'] });
+    expect(readTab('simulator')).toBe('simulator');
   });
 
   it('puts Files first and the Note after Commands', () => {
@@ -88,7 +95,7 @@ describe('Half', () => {
 });
 
 describe('canvases as tabs', () => {
-  const closed = { files: false, changes: false, ask: false, agents: false, commands: false, note: false, web: false, terminal: false };
+  const closed = { files: false, changes: false, ask: false, agents: false, commands: false, note: false, web: false, simulator: false, terminal: false };
   it('puts the open canvases last, and shows the picked one in front', () => {
     const right = rightPanel({ ...closed, changes: true }, canvasTab('notes'), ['pane'], ['frontmatter', 'notes']);
     expect(right.open).toEqual(['changes', 'mod:pane', 'canvas:frontmatter', 'canvas:notes']);

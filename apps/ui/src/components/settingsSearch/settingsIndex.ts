@@ -13,6 +13,7 @@ import { SIDE_PANEL_DETAIL, SIDE_PANEL_HALF_DETAIL } from '../transcript/sidePan
 import { ESCAPE_TWICE_DETAIL } from '../composer/escapeStop.ts';
 import { QUICK_REPLY_DETAIL } from '../composer/quickReply.ts';
 import { BROWSER_CONTROL_DETAIL, BROWSER_SCRIPTS_DETAIL, BROWSER_SEARCH_DETAIL, BROWSER_DETAIL, SITE_ACTIONS_DETAIL, VISUALS_DETAIL, WEB_PREVIEW_DETAIL } from '../general/visualsCopy.ts';
+import { SIMULATOR_CONTROL_DETAIL, SIMULATOR_COVERS } from '../simulator/simulatorView.ts';
 import type { SettingEntry } from './searchSettings.ts';
 
 /**
@@ -151,6 +152,24 @@ export function settingsIndex(): SettingEntry[] {
       detail: SITE_ACTIONS_DETAIL,
       keywords: 'start session page github pull request issue sentry jira url pattern prompt template button address bar right click menu extension',
       target: '[data-add-site-action]',
+    },
+
+    // Simulator
+    {
+      id: 'simulator-control',
+      page: 'simulator',
+      label: 'Allow Seshboard to control the simulator',
+      detail: SIMULATOR_CONTROL_DETAIL,
+      keywords: 'agent claude copilot codex simulator emulator ios android iphone ipad phone mobile app tools control tap type screenshot xcode',
+      target: '[data-simulator-control-setting]',
+    },
+    {
+      id: 'simulator-status',
+      page: 'simulator',
+      label: 'Xcode, the Android SDK and SimDeck',
+      detail: SIMULATOR_COVERS,
+      keywords: 'simulator emulator ios android xcode sdk simdeck helper download install status avd mobile phone',
+      target: '[data-simulator-status]',
     },
 
     // Theme

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { launcherEntries, launcherKey, launcherPick, launcherShown, panelButton, type LauncherEntry } from './panelLauncher.ts';
 import type { RailAvailable } from './toolRail.ts';
 
-const ALL: RailAvailable = { changes: true, terminal: true, web: true, files: true, ask: true, agents: true, commands: true, note: false, mods: ['notes'], apps: ['vscode'] };
+const ALL: RailAvailable = { changes: true, terminal: true, web: true, simulator: false, files: true, ask: true, agents: true, commands: true, note: false, mods: ['notes'], apps: ['vscode'] };
 const short = (entries: LauncherEntry[]) => entries.map((e) => (e.kind === 'divider' ? '|' : e.id)).join(' ');
 
 describe('launcherEntries', () => {

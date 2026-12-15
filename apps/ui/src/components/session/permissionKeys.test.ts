@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cardKeyAction, waitingLabel, type KeyLike } from './permissionKeys.ts';
+import { capturesKeys, cardKeyAction, KEY_CAPTURE_SELECTOR, waitingLabel, type KeyLike } from './permissionKeys.ts';
 
 const key = (k: string, mods: Partial<KeyLike> = {}): KeyLike => ({ key: k, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...mods });
 
@@ -52,5 +52,24 @@ describe('waitingLabel', () => {
     expect(waitingLabel(0, 2 * 60_000)).toBe('Waiting 2m');
     expect(waitingLabel(0, 3 * 3_600_000)).toBe('Waiting 3h');
     expect(waitingLabel(0, 2 * 86_400_000)).toBe('Waiting 2d');
+  });
+});
+
+describe('capturesKeys', () => {
+  // The simulator's screen types what it is given, so keys there are a field's, never an answer to the card.
+  const el = (inside: boolean) => ({ closest: (selector: string) => (inside && selector === KEY_CAPTURE_SELECTOR ? {} : null) });
+
+  it('is true inside the simulator screen and false elsewhere', () => {
+    expect(capturesKeys(el(true))).toBe(true);
+    expect(capturesKeys(el(false))).toBe(false);
+    expect(capturesKeys(null)).toBe(false);
+    expect(KEY_CAPTURE_SELECTOR).toBe('[data-simulator-screen]');
+  });
+
+  it('keeps Escape and digits from answering when the target is a field', () => {
+    // PermissionCard maps a captured element to the 'field' target.
+    expect(cardKeyAction(key('Escape'), 'field', 'tool')).toBeNull();
+    expect(cardKeyAction(key('1'), 'field', 'question', 3)).toBeNull();
+    expect(cardKeyAction(key('1'), 'other', 'question', 3)).toEqual({ type: 'pick', index: 0 });
   });
 });

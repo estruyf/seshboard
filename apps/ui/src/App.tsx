@@ -28,6 +28,7 @@ import { FilePreviewDialog } from './components/filePreview/FilePreviewDialog.ts
 import { PaletteDialogs } from './components/palette/PaletteDialogs.tsx';
 import { CompanionDialogHost } from './components/companions/CompanionDialog.tsx';
 import { useCompanionsSync, useRemoteRailPinsSync } from './state/companionsStore.ts';
+import { useSimulatorSync } from './state/simulatorStore.ts';
 import { useCompanionSeenSync, useJobReadWatch } from './state/companionSeenStore.ts';
 import { useCompanionAsksSync } from './state/companionAsksStore.ts';
 import { useCompanionPace } from './components/companions/useCompanionFace.ts';
@@ -280,6 +281,7 @@ export function App() {
   useCompanionSeenSync();
   useJobReadWatch();
   useRemoteRailPinsSync();
+  useSimulatorSync();
   useCompanionAsksSync();
   useCompanionPace();
   useCatchUpSync();
