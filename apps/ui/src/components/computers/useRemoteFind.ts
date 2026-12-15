@@ -1,6 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { clearFindHighlights, rangesIn, setFindHighlights } from '../../lib/findHighlights.ts';
+import { paneKeyOn } from '../../lib/paneKeys.ts';
 import { matches } from '../../lib/shortcuts.ts';
+import { useSessions } from '../../state/sessionsStore.ts';
 
 /** What Find looks in: your messages and Claude's replies (`data-remember-from`), as in a local session. */
 const SEARCHABLE = '[data-remember-from]';
@@ -22,7 +24,8 @@ export function useRemoteFind(scroller: RefObject<HTMLElement | null>, { active,
   useEffect(() => {
     if (!active) return;
     const onKey = (event: KeyboardEvent) => {
-      if (!matches(event, 'find')) return;
+      // Behind Settings the pane stays mounted (inert): ⌘F is Settings' search then, as in a local session.
+      if (!matches(event, 'find') || !paneKeyOn(event, useSessions.getState().view)) return;
       event.preventDefault();
       setQuery((q) => q ?? '');
       setFocusNonce((n) => n + 1);

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { setFieldValue, settle, until, waitInPage } from './pageDriver.ts';
+import { MOD_MODIFIER } from './smokeKeys.ts';
 
 // The smoke step of companions (#424). Everything runs on stand-ins: the companion's own session and the session it
 // starts are the engine's stand-in hosts (`stubQueueStarts`), so no prompt reaches an agent.
@@ -738,6 +739,46 @@ async function companionViewChecks(win: BrowserWindow, deps: CompanionsSmoke, ct
   win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
   win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
   if (!(await waitInPage(win, `!${nav}.dataset.companionView && !${panel} && !!document.querySelector('[data-current-session="${otherId}"]') && !!document.querySelector('[data-session-list]')?.offsetParent`, 5_000))) return 'Esc did not leave its view and put back the session open before';
+  // Its Settings from the view's ⋯ menu: ⌘F puts the keyboard in Settings' search, and Sessions on the rail closes
+  // Settings with the view, as it does from a session. The view is entered from Settings (where its settings live),
+  // so what the view puts back on leaving is Settings.
+  // Back and forward show only sessions this computer lists: the stand-in chat's summary is seeded, as the engine sends it.
+  await js(win, `window.__smoke.summaries.seed(${JSON.stringify([{ id: ownId, title: name, cwd: project, unread: false, startedByCompanion: null }])})`);
+  await js(win, `document.querySelector('[data-open-settings]').click()`);
+  if (!(await waitInPage(win, `!!document.querySelector('[data-settings-search]')`, 5_000))) return 'Settings did not open from the rail';
+  await js(win, `${ctx.onRail}.click()`);
+  if (!(await waitInPage(win, `!!${nav}.dataset.companionView && !!${panel}?.querySelector('[data-companion-panel-menu]')`, 5_000))) return 'a third click on its face did not open its view';
+  // A place left at once is only passed through (`PASSING_MS`): stay a moment, so Back below has its steps.
+  const stay = () => new Promise((resolve) => setTimeout(resolve, 700));
+  await stay();
+  await js(win, `${panel}.querySelector('[data-companion-panel-menu]').click()`);
+  if (!(await waitInPage(win, `!!document.querySelector('[data-companion-view-settings]')`, 3_000))) return 'its ⋯ menu has no Settings';
+  await js(win, `document.querySelector('[data-companion-view-settings]').click()`);
+  if (!(await waitInPage(win, `!!document.querySelector('[data-settings-search]') && !!${nav}.dataset.companionView`, 5_000))) return 'Settings from its ⋯ menu did not open over its view';
+  await js(win, `document.activeElement?.blur()`);
+  win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'F', modifiers: [MOD_MODIFIER] });
+  win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'F', modifiers: [MOD_MODIFIER] });
+  if (!(await waitInPage(win, `document.activeElement === document.querySelector('[data-settings-search]')`, 2_000))) return `⌘F in Settings over its view did not put the keyboard in Settings' search (focus on ${String(await js(win, `document.activeElement?.outerHTML.slice(0, 120)`))})`;
+  await stay();
+  await js(win, `${nav}.querySelector('[data-nav="sessions"]').click()`);
+  if (!(await waitInPage(win, `!document.querySelector('[data-settings-search]') && !${nav}.dataset.companionView && !${panel} && !!document.querySelector('[data-current-session="${otherId}"]')`, 5_000))) return `Sessions on the rail did not close Settings opened from its view (Settings open: ${String(await js(win, `!!document.querySelector('[data-settings-search]')`))}, in view: ${String(await js(win, `!!${nav}.dataset.companionView`))})`;
+  // Back goes to Settings, then to its chat in its view; Forward comes back to Settings.
+  const back = `document.querySelector('[data-title-back]')`;
+  await js(win, `${back}.click()`);
+  if (!(await waitInPage(win, `!!document.querySelector('[data-settings-search]')`, 3_000))) return 'Back after Sessions did not show Settings again';
+  await js(win, `${back}.click()`);
+  if (!(await waitInPage(win, `!document.querySelector('[data-settings-search]') && !!${nav}.dataset.companionView && !!document.querySelector('[data-current-session="${ownId}"] [data-companion-chat-header]')`, 3_000))) return `Back from Settings did not go back to its chat in its view (Settings open: ${String(await js(win, `!!document.querySelector('[data-settings-search]')`))}, in view: ${String(await js(win, `!!${nav}.dataset.companionView`))})`;
+  await js(win, `document.querySelector('[data-title-forward]')?.click()`);
+  if (!(await waitInPage(win, `!!document.querySelector('[data-settings-search]')`, 3_000))) return 'Forward did not show Settings again';
+  await js(win, `${back}.click()`);
+  if (!(await waitInPage(win, `!document.querySelector('[data-settings-search]') && !!${nav}.dataset.companionView`, 3_000))) return 'Back did not go back to its view a second time';
+  // Home on the rail closes Settings opened from the view too.
+  await js(win, `${panel}.querySelector('[data-companion-panel-menu]').click()`);
+  if (!(await waitInPage(win, `!!document.querySelector('[data-companion-view-settings]')`, 3_000))) return 'its ⋯ menu has no Settings the second time';
+  await js(win, `document.querySelector('[data-companion-view-settings]').click()`);
+  if (!(await waitInPage(win, `!!document.querySelector('[data-settings-search]')`, 5_000))) return 'Settings from its ⋯ menu did not open the second time';
+  await js(win, `${nav}.querySelector('[data-nav="home"]').click()`);
+  if (!(await waitInPage(win, `!document.querySelector('[data-settings-search]') && !${nav}.dataset.companionView`, 5_000))) return `Home on the rail did not close Settings opened from its view (Settings open: ${String(await js(win, `!!document.querySelector('[data-settings-search]')`))}, in view: ${String(await js(win, `!!${nav}.dataset.companionView`))})`;
   return null;
   } finally {
     await js(win, 'window.__smoke.summaries.clear()');

@@ -204,6 +204,8 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 ### Fixed
 
 - **Links in your own messages open.** A web address in a message you sent now works as a link in a companion's chat or a session on another computer, in a question to a companion and in a reply passed on to a session, on the computer and on your phone. It opens as links in the agent's answers do.
+- **The rail closes Settings.** Sessions, Projects and the other items with a page on the rail now close Settings, also when you opened it from a companion's view or entered that view from Settings. Before, Sessions could leave Settings on screen.
+- **⌘F searches Settings over another computer's session.** With Settings open over a session on another computer, ⌘F now puts the cursor in Settings' search. Before, it opened find in the session behind Settings.
 - **Skills you made on claude.ai show up as a companion's sources.** A skill of your own that synced from claude.ai, such as `/productive-api-personal`, now appears when you type `/` in **Add a source**, next to the skills Anthropic provides.
 - **A companion on another computer opens its chat.** Clicking a companion on another computer in the Companions section, or on your phone, now opens its chat however long it was idle, and you can send it a message. Before, a chat idle past the archive days said "This session is no longer listed". A computer that still runs an older Seshboard reopens the chat when you open it.
 - **Images you send in a Copilot session show in the conversation.** An image added to a message reached Copilot, but the conversation showed only the text. It now shows the image, live and when you open the session later. An image Copilot didn't keep shows its name.

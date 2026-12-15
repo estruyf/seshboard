@@ -6634,6 +6634,15 @@ async function remoteSessionExtras(win: BrowserWindow, row: string): Promise<str
   if (!(await waitInPage(win, "/^\\d+ of \\d+$/.test(document.querySelector('[data-find-count]')?.innerText ?? '') && CSS.highlights.get('find')?.size > 0", 3_000))) return 'find counted or highlighted nothing in a remote session';
   pressKey(win, 'Escape');
   if (!(await waitInPage(win, `!document.querySelector('${view} [data-find-bar]')`, 3_000))) return 'Escape did not close find in a remote session';
+  // Settings over the remote session: ⌘F is Settings' search, not find in the session behind it.
+  await click('[data-open-settings]');
+  if (!(await waitInPage(win, "document.querySelector('[data-settings-search]')", 3_000))) return 'Settings did not open over a remote session';
+  win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'F', modifiers: [MOD_MODIFIER] });
+  win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'F', modifiers: [MOD_MODIFIER] });
+  if (!(await waitInPage(win, "document.activeElement === document.querySelector('[data-settings-search]')", 3_000))) return `⌘F in Settings over a remote session did not focus Settings' search (find bar behind: ${String(await js(`Boolean(document.querySelector('${view} [data-find-bar]'))`))})`;
+  await click('[data-open-settings]');
+  if (!(await waitInPage(win, `!document.querySelector('[data-settings-search]') && document.querySelector('${view}')`, 3_000))) return 'Settings did not close back to the remote session';
+  pressKey(win, 'Escape');
 
   // Jump to latest, from the top of the conversation.
   await js(`(() => { const el = document.querySelector('${view} [data-transcript]'); el.scrollTop = 0; el.dispatchEvent(new Event('scroll')); })()`);

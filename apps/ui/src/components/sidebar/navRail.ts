@@ -1,4 +1,5 @@
 import { NAV_RAIL_ITEMS, type NavRailItem, type NavRailSlot } from '@seshboard/protocol/bridge';
+import type { MainView } from '../../state/sessionsStore.ts';
 
 /*
  * The nav rail at the window's left edge: which items show, in what order, and what a click on a list does. Pure,
@@ -93,6 +94,31 @@ export type NavList = 'sessions' | 'browser' | 'projects' | 'upcoming' | 'trigge
 export function navClick(item: NavList, current: { panelOpen: boolean; list: NavList }): 'open' | 'switch' | 'close' {
   if (!current.panelOpen) return 'open';
   return current.list === item ? 'close' : 'switch';
+}
+
+/** The views an item's page is (Projects has two: the list and a project). Items with only a list have none. */
+const PAGES: Partial<Record<NavList, readonly MainView[]>> = {
+  sessions: ['session'],
+  projects: ['projects', 'project'],
+  upcoming: ['upcoming'],
+  triggers: ['triggers'],
+  activity: ['activity'],
+  browser: ['browser'],
+};
+
+/**
+ * What a click on an item does to the main area (#424): `show` its page, `close-settings` when its page is already
+ * behind Settings, or nothing (its page is on screen, or it has only a list). Settings is a sheet over the view it
+ * opened from, so a page under it counts as shown only once Settings closes: an item with a page never leaves
+ * Settings open. Settings itself (`show` while it is closed) closes on its second click (`navClick`).
+ */
+export function navPageStep(item: NavList, main: { view: MainView; settingsFrom: MainView }): 'show' | 'close-settings' | null {
+  if (item === 'settings') return main.view === 'settings' ? null : 'show';
+  const pages = PAGES[item];
+  if (!pages) return null;
+  const behind = main.view === 'settings' ? main.settingsFrom : main.view;
+  if (!pages.includes(behind)) return 'show';
+  return main.view === 'settings' ? 'close-settings' : null;
 }
 
 /**
