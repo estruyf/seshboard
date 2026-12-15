@@ -1051,7 +1051,7 @@ export function createEngine(options: EngineOptions): Engine {
       touchGit(id);
     },
   });
-  transcriptPath = (id) => sessions.transcriptFile(id);
+  transcriptPath = (id) => sessions.pathFor(id);
   // Full-text search: indexed in the background, a little after anything changes.
   const search = new SearchIndex(
     cache.db,
