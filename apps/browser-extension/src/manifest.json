@@ -38,13 +38,16 @@
       "background.ts"
     ]
   },
-  "permissions": [
+  "chromium:permissions": ["nativeMessaging", "contextMenus", "activeTab", "tabGroups", "scripting", "debugger"],
+  "firefox:optional_permissions": ["userScripts"],
+  "firefox:permissions": [
     "nativeMessaging",
     "contextMenus",
     "activeTab",
     "tabGroups",
     "scripting"
   ],
+  "optional_host_permissions": ["http://*/*", "https://*/*"],
   "content_scripts": [
     {
       "matches": [

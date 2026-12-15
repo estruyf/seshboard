@@ -20,6 +20,8 @@ export const SharedTabAction = z.discriminatedUnion('tool', [
   z.object({ tool: z.literal('click'), ref: TabRef }),
   z.object({ tool: z.literal('type'), ref: TabRef, text: z.string().max(50000), submit: z.boolean().optional() }),
   z.object({ tool: z.literal('press'), key: z.string().min(1).max(32) }),
+  z.object({ tool: z.literal('evaluate'), script: z.string().min(1).max(20000) }),
+  z.object({ tool: z.literal('shared_network'), filter: z.string().max(300).optional(), get: z.string().min(1).max(2048).optional() }),
 ]);
 export type SharedTabAction = z.infer<typeof SharedTabAction>;
 /** Workspace folders: sessions in one of them (or whose folder holds one of them) are listed. */
@@ -37,6 +39,7 @@ export const CompanionSession = z.object({
   projectRoot: z.string(),
   branch: z.string().nullable(),
   status: CompanionStatus,
+  agent: z.string().optional(),
   updatedAt: z.number(),
   /** Started, forked or continued in Seshboard. */
   inApp: z.boolean(),
@@ -81,6 +84,8 @@ export const companionContract = {
       params: z.object({ id: ShareId, cwd: AbsolutePath, origin: z.string().max(2048), mode: TabMode }),
       result: z.object({ mode: TabMode }),
     },
+    'tabs.level': { params: z.object({ id: ShareId, mode: TabMode }), result: z.object({}) },
+    'tabs.inherit': { params: z.object({ requestId: ShareId, id: ShareId, origin: z.string().max(2048) }), result: z.object({}) },
     'tabs.stop': { params: z.object({ id: ShareId }), result: z.object({}) },
     'tabs.result': {
       params: z.object({ requestId: ShareId, text: z.string().max(24000), error: z.boolean() }),

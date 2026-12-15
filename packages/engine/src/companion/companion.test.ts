@@ -140,8 +140,15 @@ it('shares a live tab only through its browser connection and stops answering af
     void extension.call('tabs.result', { requestId, text: 'live draft', error: false });
   });
   await expect(hub.tabs.run(SESSION_ID, share.id, { tool: 'snapshot', offset: 0 })).resolves.toMatchObject({ text: 'live draft' });
+  await expect(other.call('tabs.level', { id: share.id, mode: 'control' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  await extension.call('tabs.level', { id: share.id, mode: 'control' });
+  await extension.call('tabs.level', { id: share.id, mode: 'read' });
+  await expect(hub.tabs.run(SESSION_ID, share.id, { tool: 'click', ref: 'e1' })).resolves.toMatchObject({ error: true });
   await extension.call('tabs.stop', { id: share.id });
+  await expect(extension.call('tabs.level', { id: share.id, mode: 'control' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
   expect(changes).toEqual([
+    { sessionId: SESSION_ID, tabs: [{ origin: share.origin, mode: 'read' }] },
+    { sessionId: SESSION_ID, tabs: [{ origin: share.origin, mode: 'control' }] },
     { sessionId: SESSION_ID, tabs: [{ origin: share.origin, mode: 'read' }] },
     { sessionId: SESSION_ID, tabs: [] },
   ]);

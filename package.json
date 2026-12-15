@@ -19,6 +19,7 @@
     "build": "npm run build -w @seshboard/desktop",
     "smoke": "npm run smoke -w @seshboard/desktop --",
     "smoke:demo": "npm run smoke:demo -w @seshboard/desktop --",
+    "demo:browser": "node scripts/browser-demo/server.mjs",
     "screenshots": "npm run screenshots -w @seshboard/desktop",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "vitest run",

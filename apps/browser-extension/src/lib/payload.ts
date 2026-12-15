@@ -55,6 +55,8 @@ export interface TargetOption {
   detail: string;
   /** A tag after the label: `On screen` in Seshboard, the page's `This page` project, or `Needs you`. */
   tag: string | null;
+  status?: CompanionSession['status'];
+  agent?: string;
   /** The group it is listed under. */
   group: 'sessions' | 'new';
   target: CompanionTarget;
@@ -74,7 +76,7 @@ export function filterTargets(options: readonly TargetOption[], query: string): 
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return [...options];
   return options.filter((o) => {
-    const text = `${o.label} ${o.detail} ${o.tag ?? ''} ${o.group === 'new' ? 'new session' : ''}`.toLowerCase();
+    const text = `${o.label} ${o.detail} ${o.tag ?? ''} ${o.status ?? ''} ${o.agent ?? ''} ${o.group === 'new' ? 'new session' : ''}`.toLowerCase();
     return words.every((word) => text.includes(word));
   });
 }
@@ -91,6 +93,8 @@ export function targetOptions(sessions: readonly CompanionSession[], focused: Co
   const out: TargetOption[] = listed.slice(0, MAX_SESSIONS).map((s) => ({
     value: `session:${s.id}`,
     label: shortTitle(s.title, 80),
+    status: s.status,
+    agent: s.agent,
     detail: [lastPart(s.projectRoot), s.branch].filter(Boolean).join(' · '),
     tag: s.id === focused?.id ? 'On screen' : s.status === 'needs-you' ? 'Needs you' : null,
     group: 'sessions',

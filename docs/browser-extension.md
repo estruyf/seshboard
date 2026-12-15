@@ -1,23 +1,33 @@
 # Browser extension
 
-The browser extension (`apps/browser-extension`) sends what you look at in Chrome, Edge, Brave or Firefox to a Seshboard session. **Add to Seshboard** puts a one-time copy in the message box. Nothing from that copy goes to the agent until you press send.
+The browser extension (`apps/browser-extension`) sends what you look at in Chrome, Edge, Brave or Firefox to a Seshboard session. **Send once** puts a copy in the message box. Nothing from that copy goes to the agent until you press send.
 
-**Share this tab** is separate. Enable [browser control](browser.md#agents-in-the-browser), then right-click the page and choose **Seshboard → Share this tab…** or open the toolbar popup. Under **Share this tab**, check the site, pick an existing session or **New session in** a project and choose an access level. The destination for sending a copy does not change who has access.
+For **Share live**, enable [browser control](browser.md#agents-in-the-browser), then right-click the page and choose **Seshboard → Share this tab…** or open the toolbar popup. Check the site, pick an existing session or **New session for this page** and choose an access level. Once shared, sending a copy to another session does not change who has access.
 
 For a new session, the extension shows WAIT and opens New session in Seshboard. Write your first message and start within five minutes. Only this start gets the tab, not another session in the same folder, a link or a queued prompt. Dismiss the notice to start without sharing. Preparing another tab for New session in that window replaces the pending one. Share additional tabs after starting.
 
 - **Read only** (default, READ badge): the agent can request live text and textarea drafts without you pressing send.
-- **Full control** (FULL badge): the agent can also click, type, press keys, submit forms and open a new tab in the same browser window. Page controls that require trusted browser input may not respond. The extension does not offer password or file fields as targets.
+- **Full control** (FULL badge): the agent can also click, type, press keys, submit forms, open a new tab in the same browser window and run scripts with browser permission. Page controls that require trusted browser input may not respond. The extension does not offer password or file fields as targets.
 
 Ask the agent to “Read the example.org tab”. `read` and `snapshot` accept a unique shared hostname as `sharedTab`. When several shared tabs match, use the specific ID from `shared_tabs` instead. Actions always require the ID.
 
-Ask the agent to “Open https://example.org in a new tab in the browser window of my shared tab”. `open` with `sharedTab` checks the destination site, then `tabs.open` opens it in the session group without giving the agent access to the new tab. Share it separately to let the agent work on it. Without `sharedTab`, `open` still uses the built-in Browser panel.
+In Chrome or Edge, **Network inspection** starts automatically when a Full control share becomes live, including when a draft starts, a Read only tab is upgraded or an agent-opened tab joins the share. Chromium requires the `debugger` permission at installation and displays a debugging banner during inspection. Repeat the interaction without reloading and ask “Which requests failed in my shared tab?” `shared_network` lists the last 60 matches out of 100 recent HTTP requests (method, origin and path, status and type). It omits query strings, headers and captured bodies. A `filter` matches part of the address. With `get: "/api/health"` instead, it makes a same-origin GET without credentials or redirects and returns the status and up to 16 KiB of text or JSON. Neither feature needs **Allow User Scripts**.
+
+Switching to Read only, ending the share or cancelling in the browser banner stops inspection and clears the log for that tab. Firefox does not have the Chromium debugger API.
+
+**Full control** includes scripts without per-script review. Chrome and Edge show a debugging banner during a script. The debugger detaches afterwards unless Network inspection is already on. Scripts alone do not start network logging. Firefox uses `userScripts.execute` with document targeting instead. Click **Grant browser access for scripts** if Firefox needs site or script permission. Seshboard's **Allow scripts in pages** only controls the built-in Browser panel.
+
+`shared_script` checks the site as usual. Switch to Read only or stop sharing to prevent future scripts. Scripts run in an isolated world on the original document. They can change the DOM but do not see the page's JavaScript globals. Use a final expression or an async IIFE. The script limit is 20,000 characters and results are truncated at 24,000 characters. No offset is supported.
+
+Ask the agent to “Open https://example.org in a new tab in the browser window of my shared tab”. `open` with `sharedTab` checks the destination site, then `tabs.open` opens it in the session group. Without `sharedTab`, `open` still uses the built-in Browser panel.
+
+Under **Full control**, enable **Share tabs the agent opens** to give the same session Full control of these new tabs. The browser asks for optional HTTP and HTTPS site permissions because `activeTab` does not transfer and the next site is unknown. Only the tab created by an approved open on its requested origin can join automatically. The engine binds a new ID to that pending request once. A redirect to another origin, a slow load or missing permission leaves the new tab for manual sharing. Turning the option off affects future opens. Stop sharing all in Seshboard to revoke the session's existing grants.
 
 Chrome and Firefox put shared tabs in a named **Seshboard** group per session in each window. Pinned tabs and tabs already in a group stay where they are. Moving a tab into or out of a group does not change access. Check the READ or FULL badge, not the group, to see whether a tab is shared. Sharing also works if grouping is unavailable.
 
-The strip below the session header shows how many tabs are shared and highlights Full control. Hover over it to see each site's access level. **Stop sharing** (or **Stop sharing all** for multiple tabs) ends access for this session without closing any tabs. To stop just one tab, use its extension popup, navigate away or close the tab. To change modes, stop and share again.
+The strip below the session header shows how many tabs are shared and highlights Full control. Hover over it to see each site's access level. **Stop sharing** (or **Stop sharing all** for multiple tabs) ends access for this session without closing any tabs. To stop just one tab, use its extension popup, navigate away or close the tab. Use the popup to change its level or bring its session to the front.
 
-The background connection owns `tabs.share` and `tabs.stop`. The agent's `shared_tabs` lists only that session's IDs, origins and modes. Calls with `sharedTab` go through the usual site check, then a `tabs.read` or `tabs.act` event to that connection only. The extension checks the original document and mode in its isolated world and replies with `tabs.result`. Only control mode returns element refs, valid until the next snapshot. Disconnecting, ending the session or disabling browser control revokes shares and cancels pending calls. Neither mode grants arbitrary scripts or network access.
+The background connection owns `tabs.share` and `tabs.stop`. The agent's `shared_tabs` lists only that session's IDs, origins and modes. Calls with `sharedTab` go through the usual site check, then a `tabs.read` or `tabs.act` event to that connection only. The extension checks the original document and mode and replies with `tabs.result`. Only control mode returns element refs, valid until the next snapshot. Disconnecting, ending the session or disabling browser control revokes shares and cancels pending calls. This does not undo code already run. Reload the page to clear script timers and listeners.
 
 [← Back to the README](../README.md)
 
@@ -61,9 +71,11 @@ Built with [Extension.js](https://extension.js.org/), React and Tailwind, from o
 - **Screenshot**: `tabs.captureVisibleTab` as a JPEG when you tick it (through `activeTab`), sent in `images`.
 - **Console errors**: on `localhost` and `127.0.0.1` only, two content scripts run from the start of the page. `content/console-main.ts` runs in the page's own world and records `console.error`, uncaught errors, unhandled rejections and failed `fetch` calls. `content/console-bridge.ts`, in the extension's world, keeps the last 50 and gives them to the popup. The browser's own network errors (`net::ERR_…`) are not seen: only the debugger API reaches those.
 
-It asks for `nativeMessaging`, `contextMenus`, `activeTab` (the tab you invoked it on: its selection and screenshot), `tabGroups` (to name and color session groups) and `scripting` (to read that selection and show the panel). Its content scripts run on local pages only; it reads no other page you didn't invoke it on.
+It asks for `nativeMessaging`, `contextMenus`, `activeTab` (the tab you invoked it on: its selection and screenshot), `tabGroups` (to name and color session groups) and `scripting` (to read that selection and show the panel). Its static content scripts run on local pages only. Optional site access for agent-opened tabs is described above.
 
 ## Developing the extension
+
+Run `npm run demo:browser` and open [the local order desk](http://127.0.0.1:4329/). Follow the prompts on the page to try Send once, Read only, Full control, scripts, network inspection and a second shared tab. **Run checks** makes real local requests: stock returns 200 and shipping deliberately returns 503. The health endpoint reports a queue of 7. **Reset desk** restores the sample without navigating away from the shared document. Stop the server with Ctrl+C.
 
 ```bash
 npm run dev -w @seshboard/browser-extension          # Chrome, with a profile of its own

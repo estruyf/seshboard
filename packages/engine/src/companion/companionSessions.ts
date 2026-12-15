@@ -1,4 +1,4 @@
-import { archivedSince, isSameOrInside, listedInMainList, type CompanionSession, type CompanionStatus, type LiveSession, type PermissionRequest, type SessionHostInfo, type SessionSummary } from '@seshboard/protocol';
+import { PROVIDER_NAMES, archivedSince, isSameOrInside, listedInMainList, type CompanionSession, type CompanionStatus, type LiveSession, type PermissionRequest, type SessionHostInfo, type SessionSummary } from '@seshboard/protocol';
 
 /** What the engine knows about sessions: transcripts, running processes, and the ones this app runs. */
 export interface SessionSources {
@@ -152,6 +152,7 @@ export function companionSessions(sources: SessionSources, { now = Date.now(), k
     }
     out.push({
       id: summary.id,
+      agent: PROVIDER_NAMES[summary.provider ?? 'claude'],
       title: summary.customTitle ?? (l?.name || summary.title),
       cwd: (activeHost(host) ? host.cwd : null) ?? summary.cwd,
       projectRoot: summary.projectRoot,
@@ -175,6 +176,7 @@ export function companionSessions(sources: SessionSources, { now = Date.now(), k
     }
     out.push({
       id: p.id,
+      agent: PROVIDER_NAMES[host?.provider ?? 'claude'],
       title: p.name ?? 'New session',
       cwd: p.cwd,
       projectRoot: l?.projectRoot ?? p.cwd?.replace(/\/\.claude\/worktrees\/[^/]+.*$/, '') ?? 'Unknown folder',

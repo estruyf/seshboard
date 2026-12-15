@@ -5,7 +5,7 @@
  */
 
 /** The tools, as Claude Code names them: `mcp__browser__<tool>`. */
-export const BROWSER_TOOLS = ['open', 'snapshot', 'read', 'click', 'type', 'press', 'screenshot', 'console', 'shared_tabs', 'evaluate', 'network'] as const;
+export const BROWSER_TOOLS = ['open', 'snapshot', 'read', 'click', 'type', 'press', 'screenshot', 'console', 'shared_tabs', 'shared_script', 'shared_network', 'evaluate', 'network'] as const;
 export type BrowserTool = (typeof BROWSER_TOOLS)[number];
 /**
  * The tools that reach more than the page shows (tokens in its globals, private responses, the power to change data
@@ -36,9 +36,11 @@ export function browserInstructions(scripts: boolean): string {
     'For an existing tab shared through the browser extension, call shared_tabs. Pass its sharedTab id on every call. Both modes support read and snapshot. Only control mode allows click, type, press and opening a new browser tab. Use refs from the latest snapshot of that tab. Navigation ends sharing. Do not reopen its URL.',
     'For the Browser panel, start with open, then snapshot to find elements by their ref, and act with click and type.',
     'Use read instead of snapshot for the page’s full text as it is, such as a long article, a REST response opened as a page (XML or JSON) or a log: it is paged with offset, never clipped.',
+    'For JavaScript in a Full control shared tab use shared_script with its ID. If browser permission is missing, ask the user to open the extension on that tab. Never open a copy.',
+    'For network activity in a shared Chromium tab use shared_network with its ID. Inspection starts automatically with Full control. Repeat the interaction without reloading the tab.',
     ...(scripts
       ? [
-          'evaluate runs a script in the page (its globals and its login, such as fetch to the site’s own API) and network lists the page’s requests and returns a response’s body.',
+          'In the Browser panel, evaluate runs a script in the page and network lists requests and returns a response’s body.',
           'On a site that isn’t on this computer, both ask the user first, on a card of their own, because they act as the user there. Call network once before loading a page to catch its requests.',
         ]
       : []),
@@ -60,7 +62,7 @@ export const BROWSER_TOOL_SPECS: ReadonlyArray<{ name: BrowserTool; title: strin
   {
     name: 'open',
     title: 'Open a page',
-    description: 'Creates a new page, never use this to read an existing tab. Use read with sharedTab instead for an existing tab. Opens an address or local file in this session’s Browser panel. With sharedTab, opens a new HTTP(S) tab in the external browser session group. The new tab needs separate sharing before it can be read or controlled.',
+    description: 'Opens an address or local file in this session’s Browser panel. With sharedTab, opens a new HTTP(S) tab in the external browser session group. If the user enabled sharing new tabs, the result gives the new sharedTab ID. Use that ID for read or snapshot. Never open a copy to read an existing tab.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -131,10 +133,38 @@ export const BROWSER_TOOL_SPECS: ReadonlyArray<{ name: BrowserTool; title: strin
     annotations: { title: 'List shared tabs', readOnlyHint: true, openWorldHint: false },
   },
   {
+    name: 'shared_script',
+    title: 'Request a script in a shared tab',
+    description: 'Run JavaScript on a Full control tab with browser permission. Runs in an isolated world with the DOM but no page globals. Use a final expression or async IIFE.',
+    inputSchema: {
+      type: 'object',
+      properties: { sharedTab: SHARED_TAB, script: { type: 'string', minLength: 1, maxLength: 20000 } },
+      required: ['sharedTab', 'script'],
+      additionalProperties: false,
+    },
+    annotations: { title: 'Request a script in a shared tab', openWorldHint: true },
+  },
+  {
+    name: 'shared_network',
+    title: 'Check network activity in a shared tab',
+    description: 'List recent HTTP requests since Full control started network inspection in a Chromium tab. Returns methods, paths, types and status, not headers, query strings or captured bodies. Only when explicitly asked to make a request, pass get for a same-origin GET without credentials or redirects.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sharedTab: SHARED_TAB,
+        filter: { type: 'string', description: 'Filter the list by address substring.' },
+        get: { type: 'string', description: 'Same-origin URL or path, e.g. /api/health. Returns status and up to 16 KB of text or JSON. Do not combine with filter.' },
+      },
+      required: ['sharedTab'],
+      additionalProperties: false,
+    },
+    annotations: { title: 'Check network activity in a shared tab', openWorldHint: true },
+  },
+  {
     name: 'evaluate',
     title: 'Run a script in the page',
     description:
-      'Runs JavaScript in the page, with its globals and the user’s login there (fetch to the site’s own API works). Give an expression, or statements that return a value; await works. Returns the value as JSON (a string as it is), or the error it threw. Stops waiting after 30 seconds. A long result comes in parts: call again with the same script and the next offset, and the script does not run again. On a site that isn’t on this computer, the user is asked first.',
+      'Runs JavaScript only in the Browser panel with page globals and the user’s login. Give an expression or statements with return; await works. Page a long result with the same script and the next offset. For an extension tab use shared_script instead.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -290,8 +320,11 @@ export function browserCallDetail(tool: BrowserTool, input: Record<string, unkno
       return 'Take a picture of the page';
     case 'console':
       return 'Read the page’s console';
+    case 'shared_script':
     case 'evaluate':
       return text(input.script) ? `Run a script: ${clipText(text(input.script)!, 80)}` : 'Run a script in the page';
+    case 'shared_network':
+      return text(input.get) ? `Request ${clipText(text(input.get)!, 80)}` : 'List requests in the shared tab';
     case 'network':
       return text(input.id) ? `Read the response of request ${text(input.id)}` : 'List the page’s requests';
   }

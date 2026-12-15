@@ -101,17 +101,32 @@ describe('BrowserBridge', () => {
     tabs.attach(owner, { id, sessionId, origin, mode: 'control' });
     tabs.attach(owner, { id: other, sessionId, origin, mode: 'read' });
     const asked: BrowserAsk[] = [];
-    const { b, runs } = bridge({ sharedTabs: () => tabs, ask: async (_, ask) => { asked.push(ask); return 'once'; } });
+    const { b, runs } = bridge({ sharedTabs: () => tabs, scripts: () => false, ask: async (_, ask) => { asked.push(ask); return 'once'; } });
     const key = token(await b.serverFor(BASE, () => sessionId));
     const call = (tool: string, args: Record<string, unknown>) => b.handle({ id: 1, token: key, tool, args: { sharedTab: id, ...args } });
     expect((await call('click', { ref: 'one', sharedTab: other })).error).toBe(true);
-    expect((await call('evaluate', { script: '1' })).error).toBe(true);
+    expect((await call('evaluate', { script: 'document.title' })).error).toBe(true);
+    expect((await b.handle({ id: 1, token: key, tool: 'shared_script', args: { script: 'document.title' } })).error).toBe(true);
     expect((await call('type', { ref: 'one' })).error).toBe(true);
     expect(asked).toHaveLength(0);
     for (const action of [{ tool: 'click', ref: 'one' }, { tool: 'type', ref: 'two', text: 'draft', submit: true }, { tool: 'press', key: 'Escape' }]) {
       expect(JSON.parse((await call(action.tool, action)).text)).toEqual(action);
     }
     expect(asked.map((a) => a.site)).toEqual([origin, origin, origin]);
+    for (const args of [
+      { script: 'alert("test")', sharedTab: other },
+      { script: 'a'.repeat(20001) },
+      { script: 'alert("test")', offset: 1 },
+    ]) expect((await call('shared_script', args)).error).toBe(true);
+    expect(asked).toHaveLength(3);
+    const script = 'document.querySelectorAll("h1").length';
+    expect(JSON.parse((await call('shared_script', { script })).text)).toEqual({ tool: 'evaluate', script });
+    expect(asked.at(-1)).toMatchObject({ kind: 'site', tool: 'shared_script', site: origin });
+    for (const args of [{ sharedTab: other }, { get: '//another.example/path' }, { get: '/api', filter: 'api' }, { method: 'POST' }]) {
+      expect((await call('shared_network', args)).error).toBe(true);
+    }
+    expect(JSON.parse((await call('shared_network', { get: '/api/health' })).text)).toEqual({ tool: 'shared_network', get: `${origin}/api/health` });
+    expect(JSON.parse((await call('shared_network', { filter: 'api' })).text)).toEqual({ tool: 'shared_network', filter: 'api' });
     expect(runs).toEqual([]);
   });
 
@@ -142,6 +157,37 @@ describe('BrowserBridge', () => {
     expect(opened).toEqual([`${origin}/next`]);
     expect(tabs.list('one')).toHaveLength(2);
     expect(runs).toEqual([]);
+  });
+
+  it('links one new grant to the open call’s session and approved origin only while the source has control', async () => {
+    const tabs = new SharedTabs();
+    let requestId = '';
+    const owner: HandlerContext<CompanionContract> = {
+      onDispose() {},
+      emit(name, payload) {
+        if (name === 'tabs.open' && 'requestId' in payload) requestId = payload.requestId;
+      },
+    };
+    const source = crypto.randomUUID();
+    const origin = 'https://example.org';
+    tabs.attach(owner, { id: source, origin: 'http://localhost:4329', sessionId: 'one', mode: 'control' });
+    const open = () => tabs.run('one', source, { tool: 'open', url: `${origin}/blog` });
+    const result = open();
+    const child = { id: crypto.randomUUID(), origin, requestId };
+    expect(() => tabs.inherit({ ...owner }, child)).toThrow();
+    expect(() => tabs.inherit(owner, { ...child, origin: 'https://other.test' })).toThrow();
+    tabs.inherit(owner, child);
+    expect(() => tabs.inherit(owner, { ...child, id: crypto.randomUUID() })).toThrow();
+    tabs.answer(owner, requestId, { text: 'Opened' });
+    await result;
+    expect(tabs.list('one')).toContainEqual({ id: child.id, origin, mode: 'control' });
+    expect(tabs.list('two')).toEqual([]);
+    const next = open();
+    tabs.setLevel(source, owner, 'read');
+    expect(() => tabs.inherit(owner, { id: crypto.randomUUID(), requestId, origin })).toThrow();
+    tabs.revoke('one');
+    expect((await next).error).toBe(true);
+    expect(tabs.list('one')).toEqual([]);
   });
 
   it('stops both modes for one session, notifying each browser and cancelling pending calls', async () => {

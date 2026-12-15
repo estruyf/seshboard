@@ -1,54 +1,68 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CompanionProject, CompanionSessions, TabMode } from '@seshboard/protocol/companion-client';
 import { connect, type Connection, type ConnectionState } from '../lib/connection.ts';
 import { activePage, consoleErrors } from '../lib/page.ts';
+import { consoleItem, defaultTarget, pageItems, screenshotImage, targetOptions, targetSummary, waitingSessions, type ConsoleEntry } from '../lib/payload.ts';
+import { consoleRow, initialMode, mainAction, sharingCard, withRequester, type PopupMode, type Send } from '../lib/popupState.ts';
+import { openedTabOrigins, scriptPermissions, type ShareRequest, type ShareReply } from '../lib/sharedPage.ts';
 import { TargetPicker } from './TargetPicker.tsx';
-import type { ShareRequest, ShareReply } from '../lib/sharedPage.ts';
-import { consoleItem, defaultTarget, pageItems, screenshotImage, shortTitle, targetOptions, targetSummary, waitingSessions, type ConsoleEntry, type PageInfo } from '../lib/payload.ts';
 
-type Send = { kind: 'idle' } | { kind: 'sending' } | { kind: 'sent' } | { kind: 'failed'; message: string };
+const preference = 'seshboard.popup.mode';
+const heading = 'text-meta font-semibold uppercase tracking-wider text-muted';
+const secondary = 'h-8 rounded-md border border-border bg-card font-medium hover:border-faint disabled:opacity-50';
 
-/** The page the popup works on: the tab on screen. */
-/** The visible part of the tab, as a JPEG (smaller than PNG, so it fits a message). */
-async function captureTab(): Promise<string | null> {
-  try {
-    return await browser.tabs.captureVisibleTab(undefined as unknown as number, { format: 'jpeg', quality: 80 });
-  } catch {
-    return null;
-  }
-}
-
-async function loadPage(): Promise<{ page: (PageInfo & { tabId?: number }) | null }> {
-  return { page: await activePage().catch(() => null) };
-}
-
-/** The popup keeps one-time copies separate from live access to the current tab. */
+/** One recipient for copies and new shares. An existing share always keeps its own recipient. */
 export function App() {
   const [connection, setConnection] = useState<Connection | null>(null);
   const [state, setState] = useState<ConnectionState>({ kind: 'connecting' });
   const [sessions, setSessions] = useState<CompanionSessions | null>(null);
   const [projects, setProjects] = useState<{ projects: CompanionProject[]; matched: string | null } | null>(null);
-  const [page, setPage] = useState<(PageInfo & { tabId?: number }) | null>(null);
+  const [page, setPage] = useState<Awaited<ReturnType<typeof activePage>>>();
   const [include, setInclude] = useState({ selection: true, page: false, console: true, screenshot: false });
   const [errors, setErrors] = useState<ConsoleEntry[] | null>(null);
   const [shot, setShot] = useState<string | null>(null);
   const [target, setTarget] = useState<string | null>(null);
-  const [shareTarget, setShareTarget] = useState<string | null>(null);
   const [send, setSend] = useState<Send>({ kind: 'idle' });
+  const [mode, setMode] = useState<PopupMode>('send');
   const [share, setShare] = useState<ShareReply | null>(null);
-  const [busy, setBusy] = useState<ShareRequest['action'] | null>('status');
-  const [mode, setMode] = useState<TabMode>('read');
+  const [busy, setBusy] = useState(false);
+  const [level, setLevel] = useState<TabMode>('read');
+  const [shareOpened, setShareOpened] = useState(false);
+  const [now, setNow] = useState(Date.now);
+  const [error, setError] = useState('');
+  const primary = useRef<HTMLButtonElement>(null);
+  const fail = (reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason));
+
+  useEffect(() => {
+    const shortcut = (event: KeyboardEvent) => {
+      if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || event.defaultPrevented || event.repeat) return;
+      event.preventDefault();
+      primary.current?.click();
+    };
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, []);
+
   const updateShare = async (request: ShareRequest) => {
-    setBusy(request.action);
+    setBusy(true);
+    setError('');
     try {
       const reply: ShareReply = await browser.runtime.sendMessage(request);
-      if (!reply) throw new Error('The extension did not answer.');
+      if (!reply || reply.error) throw new Error(reply?.error || 'The extension did not answer.');
       setShare(reply);
-      setMode('read');
-    } catch (error) {
-      setShare({ label: null, error: error instanceof Error ? error.message : String(error) });
+      setNow(Date.now());
+      setLevel(reply.mode ?? 'read');
+      if (request.action === 'status') {
+        if (reply.suggested) setTarget(`session:${reply.suggested.sessionId}`);
+        setMode(initialMode(reply.openShare || reply.suggested ? 'share' : localStorage.getItem(preference), !!reply.target));
+      } else if (request.action === 'share' || request.action === 'stop') {
+        setMode('send');
+        setShareOpened(false);
+      }
+    } catch (reason) {
+      fail(reason);
     } finally {
-      setBusy(null);
+      setBusy(false);
     }
   };
 
@@ -56,209 +70,308 @@ export function App() {
     const conn = connect();
     setConnection(conn);
     const stop = conn.onState(setState);
-    void loadPage().then(({ page }) => {
-      setPage(page);
-      if (page?.tabId) void updateShare({ type: 'tabSharing', action: 'status', tabId: page.tabId });
-      // A page without a selection is sent as its address; starting a session sends both.
-      setInclude((current) => ({ ...current, selection: true, page: !page?.selection.trim() }));
-      if (page?.tabId) void consoleErrors(page.tabId).then(setErrors);
-    });
+    void activePage().then((tab) => {
+      setPage(tab);
+      if (!tab) return;
+      if (/^https?:/.test(tab.url)) void updateShare({ type: 'tabSharing', action: 'status', tabId: tab.tabId, url: tab.url });
+      setInclude((current) => ({ ...current, page: !tab.selection.trim() }));
+      void consoleErrors(tab.tabId).then(setErrors);
+    }, (reason: unknown) => { setPage(null); fail(reason); });
     return () => {
       stop();
       conn.close();
     };
   }, []);
 
+  // Only while the popup is open: reflect desktop Stop, draft starts and reads without reading the page.
   useEffect(() => {
-    if (!connection || state.kind !== 'connected' || !page) return;
+    if (!share?.id || !page || busy) return;
     let live = true;
-    void Promise.all([connection.client.call('sessions.list', { folders: [] }), connection.client.call('projects.list', { url: page.url })]).then(
+    const timer = setInterval(async () => {
+      try {
+        const reply: ShareReply = await browser.runtime.sendMessage({ type: 'tabSharing', action: 'status', tabId: page.tabId } satisfies ShareRequest);
+        if (!live) return;
+        if (!reply || reply.error) throw new Error(reply?.error || 'The extension did not answer.');
+        setNow(Date.now());
+        setShare(reply);
+        if (!reply.target) setLevel('read');
+      } catch (reason) {
+        if (live) fail(reason);
+      }
+    }, 1000);
+    return () => { live = false; clearInterval(timer); };
+  }, [share?.id, page, busy]);
+
+  useEffect(() => {
+    if (!connection || state.kind !== 'connected' || page === undefined) return;
+    let live = true;
+    void Promise.all([connection.client.call('sessions.list', { folders: [] }), connection.client.call('projects.list', { url: page && page.url.length <= 2000 ? page.url : undefined })]).then(
       ([list, found]) => {
         if (!live) return;
         setSessions(list);
         setProjects(found);
       },
-      (error: unknown) => live && setSend({ kind: 'failed', message: error instanceof Error ? error.message : String(error) }),
+      (reason: unknown) => { if (live) fail(reason); },
     );
-    return () => {
-      live = false;
-    };
+    return () => { live = false; };
   }, [connection, state.kind, page]);
 
-  const options = useMemo(() => (sessions && projects ? targetOptions(sessions.sessions, sessions.focused, projects.projects, projects.matched) : []), [sessions, projects]);
-  useEffect(() => {
-    if (target === null && options.length > 0) setTarget(defaultTarget(options, sessions?.focused ?? null, projects?.matched ?? null));
-  }, [options, sessions, projects, target]);
-
-  const errorsItem = page && errors && include.console ? consoleItem(errors, page) : null;
-  const items = page ? [...pageItems(page, include), ...(errorsItem ? [errorsItem] : [])] : [];
-  const image = page && shot && include.screenshot ? screenshotImage(shot, page) : null;
-
-  // The screenshot is taken when it is ticked, so the preview shows what goes.
-  const toggleScreenshot = (on: boolean) => {
-    setInclude((current) => ({ ...current, screenshot: on }));
-    if (on && !shot) void captureTab().then((url) => (url ? setShot(url) : setSend({ kind: 'failed', message: "This page can't be captured." })));
-  };
-  const chosen = options.find((o) => o.value === target) ?? null;
-  const destination = options.find((o) => o.value === shareTarget);
+  const options = useMemo(() => sessions && projects
+    ? withRequester(targetOptions(sessions.sessions, sessions.focused, projects.projects, projects.matched), share?.suggested)
+    : [], [sessions, projects, share?.suggested]);
+  const value = target ?? defaultTarget(options, sessions?.focused ?? null, projects?.matched ?? null);
+  const chosen = options.find((o) => o.value === value) ?? null;
   const linked = share?.target;
-  const pending = linked?.kind === 'new';
-  const full = (share?.mode ?? mode) === 'control';
-  const site = page && /^https?:/.test(page.url) ? new URL(page.url) : null;
-  const shareAction = share?.label
-    ? (pending ? 'Cancel sharing' : 'Stop sharing')
-    : (full ? 'Share with full control' : 'Share as read only');
+  const pickerValue = mode === 'share' && linked ? (linked.kind === 'session' ? `session:${linked.sessionId}` : `new:${linked.cwd}`) : value;
+  const card = sharingCard(share, now);
+  const changeLevel = (next: TabMode) => {
+    if (share?.id && page) void updateShare({ type: 'tabSharing', action: 'level', tabId: page.tabId, id: share.id, mode: next });
+  };
+  const toggleGroup = async (enabled: boolean) => {
+    setError('');
+    setBusy(true);
+    try {
+      if (enabled && !await browser.permissions.request({ origins: openedTabOrigins })) {
+        setError('Site access was not granted. Share each new tab separately.');
+        return;
+      }
+      if (share?.id && page) await updateShare({ type: 'tabSharing', action: 'group', tabId: page.tabId, id: share.id, enabled });
+      else setShareOpened(enabled);
+    } catch (reason) {
+      fail(reason);
+    } finally {
+      setBusy(false);
+    }
+  };
   const owner = linked?.kind === 'session'
     ? options.find((o) => o.target.kind === 'session' && o.target.sessionId === linked.sessionId)?.label || share?.label
     : share?.label;
+  const site = page && /^https?:/.test(page.url) ? new URL(page.url) : null;
+  const words = page?.selection.trim().split(/\s+/).filter(Boolean).length ?? 0;
+  const consoleOption = consoleRow(errors?.length ?? 0);
+  const errorsItem = page && errors && include.console ? consoleItem(errors, page) : null;
+  const items = page ? [...pageItems(page, include), ...(errorsItem ? [errorsItem] : [])] : [];
+  const image = page && shot && include.screenshot ? screenshotImage(shot, page) : null;
+  const waiting = sessions ? waitingSessions(sessions.sessions) : [];
+  const reveal = (sessionId: string) => {
+    void connection?.client.call('session.reveal', { sessionId }).then(() => window.close(), fail);
+  };
+  const locked = busy || send.kind === 'sending' || send.kind === 'sent';
+  const groupOption = (
+    <label className="flex cursor-pointer items-start gap-2">
+      <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-accent" disabled={locked} checked={share?.id ? !!share.shareOpened : shareOpened}
+        onChange={(event) => void toggleGroup(event.target.checked)} />
+      <span>Share tabs the agent opens
+        <span className="block text-meta text-muted">Requires browser access to all websites. Only tabs this agent opens through Seshboard inherit Full control.</span>
+      </span>
+    </label>
+  );
+  const action = mainAction(mode, chosen, send, items.length > 0 || !!image, busy || !page || (mode === 'share' ? !site : include.screenshot && !image), share, level);
 
-  const add = () => {
-    if (!connection || !chosen || (items.length === 0 && !image) || send.kind === 'sending') return;
+  const chooseMode = (next: PopupMode) => {
+    setMode(next);
+    localStorage.setItem(preference, next);
+    setLevel(share?.mode ?? 'read');
+    setSend({ kind: 'idle' });
+  };
+
+  const toggle = async (key: keyof typeof include, checked: boolean) => {
+    setInclude((current) => ({ ...current, [key]: checked }));
+    if (key !== 'screenshot' || !checked || shot) return;
+    try {
+      setError('');
+      const url = await browser.tabs.captureVisibleTab(undefined, { format: 'jpeg', quality: 80 });
+      if (!url) throw new Error("This page can't be captured.");
+      setShot(url);
+    } catch (reason) {
+      setInclude((current) => ({ ...current, screenshot: false }));
+      fail(reason);
+    }
+  };
+
+  const submit = () => {
+    if (action.disabled || !connection || !page) return;
+    if (mode === 'share' && linked) return changeLevel(level);
+    if (!chosen) return;
+    if (mode === 'share') {
+      void updateShare({ type: 'tabSharing', action: 'share', tabId: page.tabId, url: page.url, target: chosen.target, label: targetSummary(chosen), mode: level, shareOpened });
+      return;
+    }
     setSend({ kind: 'sending' });
     connection.client.call('context.add', { target: chosen.target, items, ...(image ? { images: [image] } : {}), reveal: true }).then(
       () => {
         setSend({ kind: 'sent' });
         setTimeout(() => window.close(), 900);
       },
-      (error: unknown) => setSend({ kind: 'failed', message: error instanceof Error ? error.message : String(error) }),
+      (reason: unknown) => setSend({ kind: 'failed', message: reason instanceof Error ? reason.message : String(reason) }),
     );
   };
 
-  const waiting = sessions ? waitingSessions(sessions.sessions) : [];
-  const hasSelection = !!page?.selection.trim();
-
   return (
-    <main className="grid gap-3 p-3 text-ui" data-popup>
+    <main className="grid gap-3 p-3.5 text-ui" data-popup>
       <header className="flex items-center gap-2">
-        <img src="/images/icon-32.png" alt="" className="size-5" />
+        <img src="/images/icon-32.png" alt="" className="size-6" />
         <h1 className="text-title font-semibold">Seshboard</h1>
         <StatusDot state={state} />
       </header>
-
-      {state.kind !== 'connected' ? (
-        <Offline state={state} onLaunch={() => connection?.launch()} />
-      ) : (
+      {state.kind !== 'connected' ? <Offline state={state} onLaunch={() => connection?.launch()} /> : (
         <>
+          <div className="flex items-center justify-between gap-2 rounded-md bg-card px-2.5 py-1.5 text-meta">
+            <span className="shrink-0 text-muted">This tab</span>
+            <span className="truncate font-mono" title={page?.url}>{site?.host || page?.title || 'Unavailable'}</span>
+          </div>
+          {card && share?.id && page && (
+            <section aria-label="Current share" data-current-share={share.mode} className="grid gap-2 rounded-lg border border-accent-ink bg-accent/10 p-2.5">
+              <h2 className="flex items-center gap-2">
+                <span aria-hidden className="size-2 shrink-0 rounded-full bg-accent" />
+                <strong className="min-w-0 flex-1 truncate" title={owner ?? undefined}>{card.pending ? 'Waiting for' : 'Shared with'} {owner}</strong>
+                <span className="shrink-0 text-meta text-muted">{card.detail}</span>
+              </h2>
+              <p className="text-meta text-muted">{card.description}</p>
+              {share.mode === 'control' && groupOption}
+              {share.mode === 'control' && site && <ScriptAccess origin={site.origin} />}
+              {share.mode === 'control' && share.networkError && <p role="alert" className="text-meta text-error">{share.networkError}</p>}
+              {linked?.kind === 'session' && (
+                <button type="button" className={secondary} disabled={locked} data-focus-shared-session
+                  onClick={() => reveal(linked.sessionId)}>
+                  Open in Seshboard
+                </button>
+              )}
+              <div className="flex gap-2">
+                {!card.pending && <button type="button" className={`${secondary} flex-1`} disabled={locked} onClick={() => changeLevel(share.mode === 'control' ? 'read' : 'control')}>{card.change}</button>}
+                <button type="button" className="h-8 flex-1 rounded-md border border-warn bg-warn font-semibold text-white disabled:opacity-50" disabled={locked}
+                  data-stop-sharing onClick={() => share.id && void updateShare({ type: 'tabSharing', action: 'stop', tabId: page.tabId, id: share.id })}>
+                  {card.pending ? 'Cancel sharing' : 'Stop sharing'}
+                </button>
+              </div>
+            </section>
+          )}
+          <fieldset className="grid min-w-0 gap-1" disabled={locked || (mode === 'share' && !!linked)}>
+            <legend className={`${heading} mb-1`}>Session</legend>
+            <TargetPicker options={options} value={pickerValue} onChange={setTarget} loading={!sessions || !projects} />
+          </fieldset>
+          <div role="tablist" aria-label="How to use this tab" className="flex gap-0.5 rounded-lg bg-card p-0.5">
+            {(['send', 'share'] as const).map((kind) => (
+              <button key={kind} type="button" role="tab" id={`tab-${kind}`} aria-controls="mode-options" aria-selected={mode === kind}
+                tabIndex={mode === kind ? 0 : -1} data-mode={kind} disabled={locked || (kind === 'share' && !site)} onClick={() => chooseMode(kind)}
+                onKeyDown={(event) => {
+                  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+                  event.preventDefault();
+                  const other = document.getElementById(kind === 'send' ? 'tab-share' : 'tab-send');
+                  other?.focus();
+                  other?.click();
+                }}
+                className={`h-8 flex-1 rounded-md border font-semibold disabled:opacity-50 ${mode === kind ? 'border-text/10 bg-text/10' : 'border-transparent text-muted hover:text-text'}`}>
+                {kind === 'send' ? 'Send once' : 'Share live'}
+              </button>
+            ))}
+          </div>
+          {mode === 'send' ? (
+            <fieldset role="tabpanel" id="mode-options" aria-labelledby="tab-send" className="min-w-0" disabled={locked}>
+              <legend className="sr-only">Include in this copy</legend>
+              {page ? (
+                <>
+                  <Row label="Page address" detail={site?.host || page.title} checked={include.page} onChange={(on) => toggle('page', on)} />
+                  <Row label="Screenshot" detail="visible area" checked={include.screenshot} onChange={(on) => toggle('screenshot', on)} />
+                  <Row label="Console errors" {...consoleOption} checked={!consoleOption.disabled && include.console} onChange={(on) => toggle('console', on)} />
+                  {words > 0 && <Row label="Selection" detail={`${words} ${words === 1 ? 'word' : 'words'} selected`} checked={include.selection} onChange={(on) => toggle('selection', on)} />}
+                  {include.screenshot && shot && <img src={shot} alt="Screenshot of the page" className="mt-1 max-h-28 w-full rounded border border-border object-cover object-top" />}
+                </>
+              ) : <p className="text-muted">This page can't be read.</p>}
+            </fieldset>
+          ) : (
+            <div role="tabpanel" id="mode-options" aria-labelledby="tab-share" className="grid gap-2">
+              {linked && <p>{card?.pending ? 'Waiting for the new session.' : `This tab is already shared with ${owner}.`}</p>}
+              {share?.suggested && chosen?.value === `session:${share.suggested.sessionId}` && (
+                <p className="text-meta text-muted">This session opened the tab. It can’t read it until you share.</p>
+              )}
+              <fieldset className="flex min-w-0 gap-2" disabled={locked || linked?.kind === 'new'}>
+                <legend className="sr-only">Access level</legend>
+                {(['read', 'control'] as const).map((item) => (
+                  <label key={item} className="flex-1">
+                    <input className="peer sr-only" type="radio" name="share-mode" value={item} checked={level === item} onChange={() => setLevel(item)}
+                      aria-labelledby={`mode-${item}`} aria-describedby={`detail-${item}`} />
+                    <span className="block h-full cursor-pointer rounded-lg border border-border bg-card p-2.5 hover:border-faint peer-checked:border-accent-ink peer-checked:bg-accent/10 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-1 peer-focus-visible:outline-accent-ink">
+                      <span className="flex items-center justify-between font-semibold" id={`mode-${item}`}>
+                        {item === 'read' ? 'Read only' : 'Full control'}
+                        {level === item && <span aria-hidden className="text-accent-ink">✓</span>}
+                      </span>
+                      <span id={`detail-${item}`} className="mt-1 block text-meta leading-4 text-muted">
+                        {item === 'read' ? 'Read live page text and textarea drafts.' : 'Also click, type, submit forms, open tabs and run scripts.'}
+                      </span>
+                    </span>
+                  </label>
+                ))}
+              </fieldset>
+              {!linked && level === 'control' && groupOption}
+              {level === 'control' && share?.mode !== 'control' && site && <ScriptAccess origin={site.origin} />}
+              {!linked && chosen?.group === 'new' && <p className="text-meta text-muted">Start the session in Seshboard within five minutes. No access until you start.</p>}
+            </div>
+          )}
+          <div className="grid gap-1.5">
+            <button type="button" ref={primary} aria-keyshortcuts="Meta+Enter Control+Enter" className="min-h-10 rounded-lg bg-accent px-3 py-1 font-semibold text-on-accent disabled:opacity-50"
+              disabled={action.disabled} aria-busy={busy || send.kind === 'sending'} onClick={submit} data-primary>
+              {action.label}
+            </button>
+            {mode === 'share' && <p className="text-center text-meta text-muted">Ends when you leave this page or press Stop.</p>}
+            {send.kind === 'sent' && <p role="status" className="text-center text-meta text-muted">Added to the message box. Nothing goes to the agent until you send.</p>}
+            {(error || send.kind === 'failed') && <p className="text-meta text-error" role="alert">{error || (send.kind === 'failed' && send.message)}</p>}
+          </div>
           {waiting.length > 0 && (
-            <section className="grid gap-1" aria-label="Waiting for you">
-              <h2 className="text-meta text-muted">Waiting for you</h2>
+            <section className="grid gap-1.5 border-t border-border pt-2" aria-label="Waiting for you">
+              <h2 className={heading}>Waiting for you</h2>
               {waiting.slice(0, 5).map((s) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  className="flex items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-text/10"
-                  onClick={() => void connection?.client.call('session.reveal', { sessionId: s.id }).then(() => window.close(), () => {})}
-                  data-waiting={s.id}
-                >
-                  <span aria-hidden className="size-2 shrink-0 rounded-full bg-warn" />
-                  <span className="min-w-0 flex-1 truncate">{s.title}</span>
-                  <span className="text-meta text-muted">Open</span>
+                <button key={s.id} type="button" className={`${secondary} truncate px-2 text-left`}
+                  onClick={() => reveal(s.id)} data-waiting={s.id}>
+                  Open {s.title}
                 </button>
               ))}
             </section>
           )}
-
-          <section className="grid gap-2" aria-label="Send">
-            <h2 className="text-meta text-muted">Send</h2>
-            {page ? (
-              <>
-                <div className="flex flex-wrap gap-1.5">
-                  {hasSelection && <Toggle label="Selection" on={include.selection} onChange={(selection) => setInclude({ ...include, selection })} />}
-                  <Toggle label="Page address" on={include.page} onChange={(next) => setInclude({ ...include, page: next })} />
-                  <Toggle label="Screenshot" on={include.screenshot} onChange={toggleScreenshot} />
-                  {errors && errors.length > 0 && <Toggle label={`Console errors (${errors.length})`} on={include.console} onChange={(next) => setInclude({ ...include, console: next })} />}
-                </div>
-                {hasSelection && include.selection && <blockquote className="line-clamp-3 border-l-2 border-accent-ink pl-2 text-muted">{page.selection.trim()}</blockquote>}
-                {include.page && <p className="truncate text-meta text-muted">{shortTitle(page.title, 80) || page.url}</p>}
-                {include.screenshot && shot && <img src={shot} alt="Screenshot of the page" className="max-h-28 w-full rounded border border-border object-cover object-top" />}
-                {errors && errors.length === 0 && <p className="text-meta text-faint">No console errors on this page.</p>}
-              </>
-            ) : (
-              <p className="text-muted">This page can't be read.</p>
-            )}
-          </section>
-
-          <section className="grid gap-1" aria-label="To">
-            <h2 className="text-meta text-muted">Send a copy to</h2>
-            <TargetPicker options={options} value={target} onChange={setTarget} />
-          </section>
-
-          <button
-            type="button"
-            className="h-8 rounded-md bg-accent font-semibold text-on-accent disabled:opacity-50"
-            disabled={!chosen || (items.length === 0 && !image) || send.kind === 'sending' || send.kind === 'sent'}
-            aria-busy={send.kind === 'sending'}
-            onClick={add}
-            data-add
-          >
-            {send.kind === 'sending' ? 'Adding…' : send.kind === 'sent' ? 'Added' : 'Add to Seshboard'}
-          </button>
-          {send.kind === 'sent' && <p className="text-meta text-muted">It is in the message box. Nothing goes to Claude until you send.</p>}
-          {page?.tabId && site && (
-            <section className="grid gap-2 border-t border-border pt-3" aria-label="Live tab">
-              <h2 className="flex items-center gap-2 font-semibold">
-                {share?.label && <span aria-hidden className={`size-2 rounded-full ${pending ? 'bg-accent' : 'bg-ok'}`} />}
-                <span className="shrink-0">{pending ? 'Waiting to share' : share?.label ? 'Sharing this tab' : 'Share this tab'}</span>
-                <span className="ml-auto truncate text-meta font-normal text-muted" title={site.origin}>{site.host}</span>
-              </h2>
-              {share?.label ? (
-                <div role="status" className="flex items-center gap-2 rounded-md border border-border bg-card p-2">
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-meta text-muted">{pending ? 'Waiting for' : 'Shared only with'}</span>
-                    <strong className="block truncate" title={owner ?? undefined}>{owner}</strong>
-                  </span>
-                  <span className={`rounded px-1.5 py-0.5 text-meta font-semibold ${full ? 'bg-accent/15 text-accent-ink' : 'bg-text/10'}`}>{full ? 'Full control' : 'Read only'}</span>
-                </div>
-              ) : (
-                <fieldset className="grid min-w-0 gap-2 disabled:opacity-50" disabled={!!busy}>
-                  <legend className="sr-only">Share with one session</legend>
-                  <TargetPicker options={options} value={shareTarget} onChange={setShareTarget} placeholder="Choose a session or start a new one" />
-                  <fieldset className="flex min-w-0 gap-2">
-                    <legend className="sr-only">Access level</legend>
-                    {(['read', 'control'] as const).map((value) => (
-                      <label key={value} className="flex-1">
-                        <input className="peer sr-only" type="radio" name="share-mode" value={value} checked={mode === value} onChange={() => setMode(value)}
-                          aria-labelledby={`mode-${value}`} aria-describedby={`detail-${value}`} />
-                        <span className="block h-full cursor-pointer rounded-md border border-border bg-card p-2 hover:border-faint peer-checked:border-accent-ink peer-checked:bg-accent/10 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-1 peer-focus-visible:outline-accent-ink">
-                          <span className="flex items-center justify-between font-semibold" id={`mode-${value}`}>
-                            {value === 'read' ? 'Read only' : 'Full control'}
-                            {mode === value && <span aria-hidden className="text-accent-ink">✓</span>}
-                          </span>
-                          <span id={`detail-${value}`} className="mt-0.5 block text-meta leading-4 text-muted">
-                            {value === 'read' ? 'Read live page text and textarea drafts.' : 'Also click, type, submit forms and open tabs.'}
-                          </span>
-                        </span>
-                      </label>
-                    ))}
-                  </fieldset>
-                </fieldset>
-              )}
-              {(linked ?? destination?.target)?.kind === 'new' && <p className="text-meta text-muted">Start the session in Seshboard within five minutes. No access until you start.</p>}
-              <p className="text-meta text-muted" aria-live="polite">
-                {full && 'The agent can act as you. New tabs stay private. '}Sharing ends when you leave this page.
-              </p>
-              <button type="button" className={`h-8 rounded-md border font-semibold disabled:opacity-50 ${share?.label ? 'border-error/50 text-error hover:bg-error/10' : 'border-accent-ink/50 bg-accent/10 text-accent-ink enabled:hover:bg-accent/20'}`}
-                disabled={!!busy || (!share?.label && !destination)}
-                aria-busy={!!busy}
-                onClick={() => {
-                  const tabId = page.tabId;
-                  if (!tabId) return;
-                  if (share?.label) void updateShare({ type: 'tabSharing', action: 'stop', tabId });
-                  else if (destination) void updateShare({ type: 'tabSharing', action: 'share', tabId, url: page.url, target: destination.target, label: targetSummary(destination), mode });
-                }} data-share-tab>
-                {busy === 'share' ? 'Sharing…' : busy === 'stop' ? 'Stopping…' : shareAction}
-              </button>
-              {share?.error && <p role="alert" className="text-meta text-error">{share.error}</p>}
-            </section>
-          )}
-          {send.kind === 'failed' && (
-            <p className="text-meta text-error" role="alert">
-              {send.message}
-            </p>
-          )}
         </>
       )}
     </main>
+  );
+}
+
+function ScriptAccess({ origin }: { origin: string }) {
+  if (browser.runtime.getManifest().permissions?.includes('debugger')) {
+    return <p data-script-debugger className="text-meta text-muted">Network inspection starts with Full control. The browser shows a debugging banner while attached.</p>;
+  }
+  return <FirefoxScriptAccess origin={origin} />;
+}
+
+function FirefoxScriptAccess({ origin }: { origin: string }) {
+  const [needsAccess, setNeedsAccess] = useState(false);
+  const [error, setError] = useState('');
+  const fail = (reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason));
+  useEffect(() => {
+    void browser.permissions.contains(scriptPermissions(origin)).then((allowed) => setNeedsAccess(!allowed), fail);
+  }, [origin]);
+  const grant = async () => {
+    setError('');
+    try {
+      if (!await browser.permissions.request(scriptPermissions(origin))) throw new Error('Site or script access was not granted.');
+      setNeedsAccess(false);
+    } catch (reason) {
+      fail(reason);
+    }
+  };
+  return (
+    <>
+      {needsAccess && <button type="button" className={secondary} onClick={() => void grant()}>Grant browser access for scripts</button>}
+      {error && <p role="alert" className="break-all text-error">{error}</p>}
+    </>
+  );
+}
+
+function Row({ label, detail, checked, disabled, onChange }: { label: string; detail: string; checked: boolean; disabled?: boolean; onChange(on: boolean): void }) {
+  return (
+    <label className={`flex h-8 items-center gap-2 ${disabled ? 'text-muted' : 'cursor-pointer'}`}>
+      <input className="size-4 shrink-0 accent-accent" type="checkbox" aria-label={label} checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />
+      <span className="shrink-0">{label}</span>
+      <span className="ml-auto truncate text-meta text-muted">{detail}</span>
+    </label>
   );
 }
 
@@ -295,12 +408,4 @@ function Offline({ state, onLaunch }: { state: ConnectionState; onLaunch(): void
       </div>
     );
   return null;
-}
-
-function Toggle({ label, on, onChange }: { label: string; on: boolean; onChange(on: boolean): void }) {
-  return (
-    <button type="button" aria-pressed={on} className={`h-6 rounded-full border px-2.5 text-ui ${on ? 'border-accent-ink bg-accent/15 text-text' : 'border-border text-muted hover:text-text'}`} onClick={() => onChange(!on)}>
-      {label}
-    </button>
-  );
 }

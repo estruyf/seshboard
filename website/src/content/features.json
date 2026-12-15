@@ -5193,7 +5193,7 @@
     },
     {
       "id": "feature:shared-browser-tabs",
-      "name": "Link a browser tab to one existing or new session from the right-click menu or popup. Compare access levels side by side and see the shared site and session in light or dark mode. Read only allows live text and textarea drafts. Full control also allows clicks, typing, key presses, form submissions and opening new tabs. Chrome and Firefox group shared tabs by session in each window. New tabs and tabs dragged into a group need separate sharing. Stop sharing below the session header or in the extension.",
+      "name": "Pick a session once, then choose Send once or Share live. The project picker lists names with folder paths on hover. Read only allows live text and textarea drafts. Full control also allows clicks, typing, key presses, form submissions, opening new tabs and running scripts. Chrome and Edge use the debugger for scripts. Firefox asks for script access. On Chrome and Edge, Full control includes network inspection so the agent can list requests and make same-origin GET requests without cookies. Enable Share tabs the agent opens to share those tabs with the same session automatically. Use Open in Seshboard to bring the shared session to the front. See how long the tab has been shared, change its access or stop sharing in the popup. Chrome and Firefox group shared tabs by session in each window. Dragging a tab into a group never grants access.",
       "page": "browser-extension"
     },
     {

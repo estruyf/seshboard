@@ -100,12 +100,14 @@ async function openDialog(tabId: number, page: PageInfo, action: 'send' | 'start
   }
 }
 
+let sharePopup: { tabId: number; until: number } | undefined;
 browser.contextMenus.onClicked.addListener((info, tab) => {
   if (!tab?.id || !tab.url) return;
   if (info.menuItemId === MENU.share) {
     // Keep consent in the extension popup and open it while the menu click is still a user gesture.
     const tabId = tab.id;
     const fallback = () => show(tabId, { kind: 'error', message: 'Open the Seshboard extension in your toolbar to share this tab.' });
+    sharePopup = { tabId, until: Date.now() + 10_000 };
     if (browser.action.openPopup) void browser.action.openPopup({ windowId: tab.windowId }).catch(fallback);
     else void fallback();
     return;
@@ -161,7 +163,9 @@ browser.runtime.onMessage.addListener((message: unknown, sender: { tab?: { id?: 
 browser.runtime.onMessage.addListener((message: unknown, sender) => {
   const request = message as ShareRequest | null;
   if (request?.type !== 'tabSharing' || sender.tab || sender.url !== browser.runtime.getURL('popup/index.html')) return undefined;
-  return sharing(request, current()).catch((error: unknown) => ({ label: null, error: error instanceof Error ? error.message : String(error) }));
+  const openShare = request.action === 'status' && sharePopup?.tabId === request.tabId && sharePopup.until > Date.now();
+  if (openShare) sharePopup = undefined;
+  return sharing(request, current()).then((reply) => ({ ...reply, openShare }), (error: unknown) => ({ label: null, error: error instanceof Error ? error.message : String(error) }));
 });
 
 current();

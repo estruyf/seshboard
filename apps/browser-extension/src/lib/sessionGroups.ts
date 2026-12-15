@@ -6,7 +6,7 @@ interface Membership {
   groupId: number;
 }
 
-/** Browser groups are presentation only. A tab opened by the agent is grouped but not shared. */
+/** Browser groups are presentation only. Moving a tab into a group never grants access. */
 export class SessionGroups {
   private members = new Map<number, Membership>();
   private pending = Promise.resolve();

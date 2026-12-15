@@ -79,7 +79,7 @@ describe('browser sites', () => {
   });
 
   it('offers evaluate and network only with scripts on, and says when to use read', () => {
-    expect(browserToolsFor(false)).toEqual(['open', 'snapshot', 'read', 'click', 'type', 'press', 'screenshot', 'console', 'shared_tabs']);
+    expect(browserToolsFor(false)).toEqual(['open', 'snapshot', 'read', 'click', 'type', 'press', 'screenshot', 'console', 'shared_tabs', 'shared_script', 'shared_network']);
     expect(browserToolsFor(true)).toEqual(expect.arrayContaining(['evaluate', 'network']));
     expect(browserInstructions(false)).toContain('Use read instead of snapshot');
     expect(browserInstructions(false)).not.toContain('evaluate');

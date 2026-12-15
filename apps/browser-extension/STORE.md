@@ -49,7 +49,7 @@ Where it goes:
 • Any other session, found by typing a few letters of its title or project
 • A new session in one of your projects. On a GitHub issue or pull request, the project with that repository is picked for you.
 
-For one-time copies, nothing goes to the agent until you press send in Seshboard. Alternatively, share a tab with one existing or new session. Read only lets the agent request live page text and textarea drafts without another Send. Full control also lets it click, type, press keys, submit forms as you and open new tabs. New tabs need separate sharing. Choose Stop sharing or navigate away to end access.
+For one-time copies, nothing goes to the agent until you press send in Seshboard. Alternatively, share a tab with one existing or new session. Read only lets the agent request live page text and textarea drafts without another Send. Full control also lets it click, type, press keys, submit forms as you and open new tabs. Choose Share tabs the agent opens to include those tabs in the same session. Otherwise, share them individually. Choose Stop sharing or navigate away to end access.
 
 The toolbar button lists the sessions that wait for you (a permission, a question, a finished plan), with their number on the badge. A click opens the session in Seshboard.
 
@@ -80,6 +80,12 @@ The extension talks to the Seshboard desktop app on the same computer through a 
 Adds "Send to Seshboard", "Send page to Seshboard" and "Start session from this page" to the right-click menu. They open the panel on the page where you pick what to send and where. "Share this tab…" opens the extension popup to choose the session and access level before sharing.
 ```
 
+**debugger** (Chromium only)
+
+```text
+Full control attaches the debugger to the shared tab and starts Network inspection automatically. Switching to Read only or stopping sharing detaches the debugger and discards the log. Session scripts run in an isolated world on the original document. No arbitrary debugger commands are exposed. The user can also ask for a same-origin GET without credentials or redirects.
+```
+
 **activeTab**
 
 ```text
@@ -98,6 +104,12 @@ Names and colors the group of tabs you share with a session in each window. Addi
 Used with activeTab to read the selection, show the send panel and, only while you share a tab, read its live text and textarea drafts for the session you chose. Full control also lets the agent click, type, press keys and submit forms in that tab.
 ```
 
+**Optional host permissions** (`http://*/*` and `https://*/*`)
+
+```text
+Share tabs the agent opens requests HTTP and HTTPS access because the next address is not known in advance. Moving an existing tab into the group does not grant access. Firefox also requests site access for scripts when missing.
+```
+
 **Host permission** (content scripts on http(s)://localhost/* and http(s)://127.0.0.1/*)
 
 ```text
@@ -106,15 +118,11 @@ On pages you run on your own computer (localhost and 127.0.0.1 only), two conten
 
 ### Remote code
 
-No, I am not using remote code. Every script is bundled in the package. The panel on the page is a function from the
-package, injected with `scripting.executeScript({ func })`.
+Extension logic is bundled. Full control allows agent-generated JavaScript, which is not bundled, in an isolated world on the shared document. Chromium uses the debugger API. Firefox requests **userScripts** and site permission at runtime.
 
 ### Data usage
 
-Leave every category unticked, and tick the three certifications. The extension sends nothing off the computer: it
-passes what you choose to the Seshboard app on the same computer over native messaging, and makes no network requests
-of its own. This matches `data_collection_permissions: none` in the Firefox manifest. If that ever changes, change
-both, and [PRIVACY.md](PRIVACY.md).
+Disclose the user-selected website data and shared tab activity described in [PRIVACY.md](PRIVACY.md). The extension passes results to the local app over native messaging. The session may send results to the user's agent provider. Automatic scripts and Network inspection can make requests to websites.
 
 ### Privacy policy URL
 

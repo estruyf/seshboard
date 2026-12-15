@@ -73,6 +73,15 @@ if (insideClaude && !process.argv.includes('--demo') && !only) console.log('note
 
 let world: DemoWorld | null = null;
 if (process.argv.includes('--demo')) {
+  if (process.platform !== 'win32' && (!only || new RegExp(only, 'i').test('browser extension'))) {
+    const { build } = await import('esbuild');
+    mkdirSync(outDir, { recursive: true });
+    await build({
+      entryPoints: [join(appDir, '../../tests/fixtures/browser-popup.mjs')],
+      outfile: join(outDir, 'popup.js'), bundle: true, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' },
+    });
+    writeFileSync(join(outDir, 'popup.html'), `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'"><div id="root"></div><script src="popup.js"></script>`);
+  }
   world = createDemoWorld();
   linkClaude(world.home);
   // The home folder is HOME on macOS and USERPROFILE on Windows; with CLAUDE_CONFIG_DIR, neither the app nor

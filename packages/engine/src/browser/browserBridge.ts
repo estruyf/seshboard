@@ -108,6 +108,8 @@ export class BrowserBridge {
     const tabs = this.deps.sharedTabs?.();
     if (tool === 'shared_tabs') return { text: JSON.stringify(tabs?.list(sessionId) ?? []) };
     const shared = 'sharedTab' in given;
+    if ((tool === 'shared_script' || tool === 'shared_network') && !shared) return fail('Choose a Full control tab ID from shared_tabs.');
+    if (tool === 'evaluate' && shared) return fail('Use shared_script for a tab shared through the extension.');
     const available = shared ? tabs?.list(sessionId) ?? [] : [];
     let tab = available.find(({ id }) => id === given.sharedTab);
     if (!tab && (tool === 'read' || tool === 'snapshot') && typeof given.sharedTab === 'string') {
@@ -126,6 +128,20 @@ export class BrowserBridge {
           return fail('Use an HTTP or HTTPS address without credentials or a browser profile.');
         }
         action = { tool: 'open', url: url.href };
+      } else if (tool === 'shared_network') {
+        const parsed = SharedTabAction.safeParse({ tool, filter: given.filter, get: given.get });
+        if (!parsed.success || ('filter' in given && 'get' in given) || Object.keys(given).some((key) => !['sharedTab', 'get', 'filter'].includes(key))) {
+          return fail('Use a shared tab ID with either a filter or a GET address.');
+        }
+        if ('get' in given) {
+          const url = typeof given.get === 'string' && URL.canParse(given.get, tab.origin) ? new URL(given.get, tab.origin) : null;
+          if (!url || !['http:', 'https:'].includes(url.protocol) || url.origin !== tab.origin || url.username || url.password || url.href.length > 2048) return fail('Use an address on the shared origin without credentials.');
+          action = { tool, get: url.href };
+        } else action = parsed.data;
+      } else if (tool === 'shared_script') {
+        const parsed = SharedTabAction.safeParse({ tool: 'evaluate', script: given.script });
+        if (!parsed.success || 'offset' in given) return fail('Use a script of 1 to 20,000 characters without an offset for a shared tab.');
+        action = parsed.data;
       } else {
         const parsed = SharedTabAction.safeParse({ ...given, tool });
         if (!parsed.success) return fail('Shared tabs support open, click with a ref, type with a ref and text, or press with a key.');

@@ -81,6 +81,14 @@ export class CompanionHub {
           this.tabs.prepare(context, this.focusWindow(), input);
           return { mode: input.mode };
         },
+        'tabs.inherit': (input, context) => {
+          this.tabs.inherit(context, input);
+          return {};
+        },
+        'tabs.level': ({ id, mode }, context) => {
+          this.tabs.setLevel(id, context, mode);
+          return {};
+        },
         'tabs.stop': ({ id }, context) => {
           this.tabs.stop(id, context);
           return {};

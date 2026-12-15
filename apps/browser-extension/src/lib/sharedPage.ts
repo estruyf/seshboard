@@ -1,11 +1,21 @@
 import type { CompanionTarget, SharedTabAction, TabMode } from '@seshboard/protocol/companion-client';
 
 export type ShareRequest = { type: 'tabSharing'; tabId: number } & (
-  | { action: 'status' | 'stop' }
-  | { action: 'share'; target: CompanionTarget; label: string; url: string; mode: TabMode }
+  | { action: 'status'; url?: string }
+  | { action: 'stop'; id: string }
+  | { action: 'group'; id: string; enabled: boolean }
+  | { action: 'level'; id: string; mode: TabMode }
+  | { action: 'share'; target: CompanionTarget; label: string; url: string; mode: TabMode; shareOpened?: boolean }
 );
-export type ShareReply = { label: string | null; target?: CompanionTarget; mode?: TabMode; error?: string };
-export type PageCommand = { tool: 'attach'; mode: TabMode } | { tool: 'read' | 'snapshot'; offset: number } | SharedTabAction;
+export type ShareReply = { label: string | null; id?: string; target?: CompanionTarget; mode?: TabMode; since?: number; lastRead?: number; openShare?: boolean; shareOpened?: boolean; networkError?: string; suggested?: { sessionId: string; label: string }; error?: string };
+export const openedTabOrigins = ['http://*/*', 'https://*/*'];
+/** Firefox asks for user scripts and site access at runtime. */
+export function scriptPermissions(origin: string) {
+  const site = new URL(origin);
+  return { permissions: ['userScripts'], origins: [`${site.protocol}//${site.hostname}/*`] };
+}
+
+export type PageCommand = { tool: 'attach'; mode: TabMode } | { tool: 'level'; mode: TabMode } | { tool: 'read' | 'snapshot'; offset: number } | SharedTabAction;
 
 /** Injected as a standalone function. Refs stay in the isolated world, never in the page's markup. */
 export function sharedPage(id: string, origin: string, command: PageCommand): { text: string; error: boolean } | null {
@@ -20,6 +30,11 @@ export function sharedPage(id: string, origin: string, command: PageCommand): { 
   }
   const share = world.seshboardShare;
   if (share?.id !== id) return null;
+  if (command.tool === 'level') {
+    share.mode = command.mode;
+    share.refs.clear();
+    return ok('');
+  }
   const visible = (node: HTMLElement) => node.isConnected && node.getClientRects().length > 0 && getComputedStyle(node).visibility === 'visible';
   const restricted = (node: HTMLElement) => node instanceof HTMLInputElement && ['password', 'file', 'hidden'].includes(node.type);
   const heading = document.title.slice(0, 300);

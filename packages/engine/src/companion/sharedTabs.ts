@@ -17,7 +17,7 @@ export class SharedTabs {
   constructor(private readonly changed?: (sessionId: string, tabs: Array<{ origin: string; mode: TabMode }>) => void) {}
 
   private readonly shares = new Map<string, Share>();
-  private readonly pending = new Map<string, { share: Share; finish(result: BrowserToolResult): void }>();
+  private readonly pending = new Map<string, { share: Share; destination?: string; finish(result: BrowserToolResult): void }>();
   private readonly owners = new WeakSet<Owner>();
   private readonly drafts = new Map<string, Draft>();
   private readonly windows = new WeakSet<WindowContext>();
@@ -78,6 +78,26 @@ export class SharedTabs {
     this.changed?.(input.sessionId, this.status(input.sessionId));
   }
 
+  /** Only a pending open can add one new document. Derive its session from the live parent, never the caller. */
+  inherit(owner: Owner, { requestId, id, origin }: { requestId: string; id: string; origin: string }): void {
+    const call = this.pending.get(requestId);
+    if (!call?.destination || call.share.owner !== owner || call.share.mode !== 'control' || this.shares.get(call.share.id) !== call.share) {
+      throw new RpcError('NOT_FOUND', 'The request to open a shared tab is no longer active.');
+    }
+    if (origin !== call.destination) throw new RpcError('FORBIDDEN', 'The new tab changed sites. Share it separately.');
+    delete call.destination;
+    this.attach(owner, { id, sessionId: call.share.sessionId, origin, mode: 'control' });
+  }
+
+  /** Changing access must not recreate a stopped grant or change its recipient. */
+  setLevel(id: string, owner: Owner, mode: TabMode): void {
+    const share = this.shares.get(id);
+    if (share?.owner !== owner) throw new RpcError('NOT_FOUND', 'This tab is no longer shared.');
+    share.mode = mode;
+    if (mode === 'read') for (const call of this.pending.values()) if (call.share === share) delete call.destination;
+    this.changed?.(share.sessionId, this.status(share.sessionId));
+  }
+
   stop(id: string, owner: Owner): void {
     const draft = this.drafts.get(id);
     if (draft?.owner === owner) this.cancel(draft, false);
@@ -117,8 +137,8 @@ export class SharedTabs {
         this.pending.delete(requestId);
         resolve(result);
       };
-      const timer = setTimeout(() => finish({ text: 'The shared tab did not answer in time.', error: true }), 10_000);
-      this.pending.set(requestId, { share, finish });
+      const timer = setTimeout(() => finish({ text: 'The shared tab did not answer in time.', error: true }), action.tool === 'evaluate' ? 30_000 : 10_000);
+      this.pending.set(requestId, { share, finish, destination: action.tool === 'open' ? siteOf(action.url) ?? undefined : undefined });
       if ('offset' in action) share.owner.emit('tabs.read', { id, requestId, ...action });
       else if (action.tool === 'open') share.owner.emit('tabs.open', { id, requestId, url: action.url });
       else share.owner.emit('tabs.act', { id, requestId, action });

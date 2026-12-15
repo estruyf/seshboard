@@ -12394,6 +12394,87 @@ async function runBrowserExtensionStep(win: BrowserWindow): Promise<string> {
     await js("document.querySelector('[data-new-session-view] [data-attachment-remove]')?.click()");
     if (!(await waitInPage(win, `!${tray} && ${thumbs} === 0`, 3_000))) return 'removing the chips and the screenshot left something behind';
 
+    if (process.env.SESHBOARD_SMOKE_DEMO) {
+      if (!smokeSessionId) return 'no demo session for the extension popup';
+      const popup = new BrowserWindow({ show: false, width: 360, height: 600, webPreferences: { sandbox: true, backgroundThrottling: false } });
+      const run = (code: string) => popup.webContents.executeJavaScript(code);
+      const wait = async (check: string) => {
+        if (!(await waitInPage(popup, check, 3000))) throw new Error(`Extension popup: ${check} (${await run('document.body.innerText')})`);
+      };
+      // Relay each request made by the real popup and background to the manifest's host.
+      const relay = async (method: string) => {
+        await wait('window.outgoing?.length > 0');
+        const request: BrowserHostMessage = await run('window.outgoing[0].message');
+        if (request.type !== 'wire' || request.message.kind !== 'request' || request.message.method !== method) throw new Error(`Expected ${method} from the popup`);
+        const { id } = request.message;
+        const start = received.length;
+        host!.stdin!.write(encodeFrame(request));
+        const response = () => received.slice(start).find((m) => m.type === 'wire' && m.message.kind === 'response' && m.message.id === id);
+        if (!(await waitFor(() => !!response(), 4000))) throw new Error(`No reply to ${method}`);
+        await run(`window.outgoing.shift().receive(${JSON.stringify(response())})`);
+      };
+      const select = async () => {
+        await popup.loadFile(join(smokeOutDir!, 'popup.html'));
+        await relay('sessions.list');
+        await relay('projects.list');
+        await wait(`document.querySelectorAll('[data-target-picker]').length === 1 && document.querySelector('[data-target-picker]:enabled')`);
+        await run(`document.querySelector('[data-target-picker]').click()`);
+        const row = `document.querySelector('[data-target-option="session:${smokeSessionId}"]')`;
+        await wait(row);
+        await run(`${row}.click()`);
+        await wait(`document.querySelector('[data-primary]:enabled')`);
+      };
+      const before = preferences.get();
+      const pane = `[data-current-session="${smokeSessionId}"]`;
+      const pageChip = `document.querySelector('${pane} [data-context-chip="page"]')`;
+      try {
+        updatePreferences({ browserEnabled: true, browserControl: true });
+        await js(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
+        if (!(await waitInPage(win, `document.querySelector('${pane}')`, 3000))) return 'could not open the demo session for the popup';
+        await select();
+        await wait(`document.querySelector('[data-mode="send"][aria-selected="true"]') && document.querySelector('[aria-label="Page address"]:checked')`);
+        await run(`document.querySelector('[data-primary]').click()`);
+        await relay('context.add');
+        if (!(await waitInPage(win, `${pageChip}?.innerText.includes('Popup smoke page')`, 4000))) return 'Send once missed the chosen session’s message box';
+        await js(`${pageChip}.querySelector('[data-context-chip-remove]').click()`);
+        await wait(`document.querySelector('[data-primary]').innerText === 'Sent'`);
+        await select();
+        await run(`document.querySelector('[data-mode="share"]').click()`);
+        await wait(`document.querySelector('[name="share-mode"][value="read"]:checked') && document.querySelector('[data-primary]:enabled')`);
+        if (await run(`!!document.querySelector('[data-script-debugger]')`)) return 'Read only offered script access';
+        await run(`document.querySelector('[name="share-mode"][value="control"]').click()`);
+        await wait(`document.querySelector('[data-script-debugger]')?.getClientRects().length`);
+        await run(`document.querySelector('[name="share-mode"][value="read"]').click()`);
+        await wait(`!document.querySelector('[data-script-debugger]')`);
+        await run(`document.querySelector('[data-primary]').click()`);
+        await relay('tabs.share');
+        await wait(`document.querySelector('[data-current-share="read"]')`);
+        const strip = `document.querySelector('${pane} [data-shared-tabs]')`;
+        if (!(await waitInPage(win, strip, 3000))) return 'the chosen session did not show the shared tab';
+        await js(`document.querySelector('[data-session-id]:not([data-session-id="${smokeSessionId}"])')?.click()`);
+        if (!(await waitInPage(win, `document.querySelector('[data-current-session]') && !document.querySelector('${pane}')`, 3000))) return 'could not switch away from the shared session';
+        await run(`document.querySelector('[data-focus-shared-session]').click()`);
+        await relay('session.reveal');
+        if (!(await waitInPage(win, strip, 3000))) return 'Open in Seshboard did not return to the shared session';
+        await run(`document.querySelector('[data-mode="share"]').click()`);
+        await wait(`document.querySelector('[data-primary]:disabled') && document.querySelector('[name="share-mode"][value="control"]')`);
+        await run(`document.querySelector('[name="share-mode"][value="control"]').click()`);
+        await wait(`document.querySelector('[data-primary]:enabled')`);
+        await run(`document.querySelector('[data-primary]').click()`);
+        await relay('tabs.level');
+        await wait(`document.querySelector('[data-current-share="control"]')`);
+        if (await run(`!!document.querySelector('[data-current-share] [data-network-inspection]')`)) return 'Full control offered a separate network switch';
+        await wait(`document.querySelector('[data-current-share] [data-script-debugger]')?.getClientRects().length && document.querySelectorAll('[data-script-debugger]').length === 1`);
+        await run(`document.querySelector('[data-stop-sharing]').click()`);
+        await relay('tabs.stop');
+        await wait(`!document.querySelector('[data-current-share]')`);
+        if (!(await waitInPage(win, `!${strip}`, 3000))) return 'Stop left the shared tab in the session';
+      } finally {
+        popup.destroy();
+        updatePreferences({ browserEnabled: before.browserEnabled, browserControl: before.browserControl });
+      }
+    }
+
     // Settings counts the browser while its host is connected; Disconnect takes the host out.
     if (!(await openPage())) return 'Settings › Browser extension did not open again';
     if (!(await waitInPage(win, `${status} === 'connected'`, 6_000))) return `Settings did not count the connected browser (${String(await js(status))})`;
