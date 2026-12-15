@@ -2,6 +2,7 @@ import { engineConnection } from '../engine/connection.ts';
 import { useDrafts } from './draftsStore.ts';
 import { useRightPanel } from './rightPanelStore.ts';
 import { openSimulator } from './simulatorPanelStore.ts';
+import { rotateSimulatorBy } from './simulatorFrameStore.ts';
 import { loadSimulators, useSimulators } from './simulatorStore.ts';
 import { toast } from './toastStore.ts';
 
@@ -96,4 +97,13 @@ export function addSimulatorShotToMessage(sessionId: string, name: string, png: 
   drafts.requestImages(sessionId, [{ type: 'image', mediaType: 'image/png', data: png, name: `${name}.png`.slice(0, 200) }]);
   drafts.requestFocus(sessionId);
   if (useRightPanel.getState().full.has(sessionId)) toast('Screenshot added to the message');
+}
+
+/** Turns a simulator a quarter left or right, and its frame with it. Needs SimDeck: without it a toast says so. */
+export async function rotateSimulator(id: string, direction: 'left' | 'right'): Promise<void> {
+  try {
+    await rotateSimulatorBy(id, direction);
+  } catch (error) {
+    failed('rotate the simulator', error);
+  }
 }
