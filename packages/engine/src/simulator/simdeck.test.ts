@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { flattenTree, SimdeckClient, SimdeckError, SimdeckProcess, simdeckEnv } from './simdeck.ts';
+import { chromeProfile, flattenTree, LOCAL_ICE_SERVER, SimdeckClient, SimdeckError, SimdeckProcess, simdeckEnv, streamConfig } from './simdeck.ts';
 
 const FAKE = fileURLToPath(new URL('./fakeSimdeck.mjs', import.meta.url));
 const running: SimdeckProcess[] = [];
@@ -82,6 +82,12 @@ describe('simdeckEnv', () => {
     });
   });
 
+  it('keeps WebRTC on this computer: no public STUN server', async () => {
+    const { home } = await startFake();
+    expect(readFileSync(join(home, 'ice.txt'), 'utf8')).toBe(LOCAL_ICE_SERVER);
+    expect(LOCAL_ICE_SERVER).toMatch(/^stun:127\.0\.0\.1:/);
+  });
+
   it('is what the real child gets', async () => {
     const { home } = await startFake();
     const keys = JSON.parse(readFileSync(join(home, 'env.json'), 'utf8')) as string[];
@@ -120,6 +126,29 @@ describe('SimdeckClient', () => {
     ]);
   });
 
+  it('hands SimDeck the stream offer with its settings, and gives back the answer and the video size', async () => {
+    const { client, home } = await startFake();
+    expect(await client.offer('IOS-1', 'v=0 offer', streamConfig(300, 500), 'panel-1')).toEqual({ sdp: expect.stringContaining('fake answer'), width: 1206, height: 2622 });
+    const [offer] = readFileSync(join(home, 'offers.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+    expect(offer).toEqual({ id: 'IOS-1', clientId: 'seshboard-panel-1', type: 'offer', sdp: 'v=0 offer', streamConfig: { fps: 60, profile: 'balanced', videoCodec: 'auto' } });
+  });
+
+  it('reads the bezel for iOS, and none for Android', async () => {
+    const { client } = await startFake();
+    expect(await client.chrome('IOS-1')).toEqual({ width: 500, height: 1000, screen: { x: 40, y: 50, width: 420, height: 900, radius: 55 }, png: expect.any(String) });
+    expect(await client.chrome('android:pixel')).toBeNull();
+  });
+
+  it('rotates with SimDeck’s actions', async () => {
+    const { client, home } = await startFake();
+    await client.rotate('IOS-1', 'left');
+    await client.rotate('IOS-1', 'right');
+    expect(actions(home)).toEqual([
+      { id: 'IOS-1', action: 'rotateLeft' },
+      { id: 'IOS-1', action: 'rotateRight' },
+    ]);
+  });
+
   it('throws SimDeck’s own message', async () => {
     const { client } = await startFake();
     await expect(client.tap('missing', { x: 0, y: 0 })).rejects.toThrow(new SimdeckError('Simulator missing was not found.', 404));
@@ -129,6 +158,30 @@ describe('SimdeckClient', () => {
     const { process: p } = await startFake();
     const wrong = new SimdeckClient(() => p.url, () => 'wrong');
     await expect(wrong.list()).rejects.toMatchObject({ status: 401 });
+  });
+});
+
+describe('streamConfig', () => {
+  it('picks the size from the box’s long edge', () => {
+    expect(streamConfig(300, 639).profile).toBe('balanced');
+    expect(streamConfig(400, 640).profile).toBe('full');
+    expect(streamConfig(700, 200).profile).toBe('full');
+  });
+
+  it('lets SimDeck pick the encoder, so a Mac without one in hardware still gets a stream, at 60 fps', () => {
+    expect(streamConfig(800, 900)).toEqual({ fps: 60, profile: 'full', videoCodec: 'auto' });
+  });
+});
+
+describe('chromeProfile', () => {
+  it('reads the frame and where the screen sits in it', () => {
+    expect(chromeProfile({ totalWidth: 10, totalHeight: 20, screenX: 1, screenY: 2, screenWidth: 8, screenHeight: 16, cornerRadius: 3 })).toEqual({ width: 10, height: 20, screen: { x: 1, y: 2, width: 8, height: 16, radius: 3 } });
+  });
+
+  it('gives null for something that is not a profile', () => {
+    expect(chromeProfile(null)).toBeNull();
+    expect(chromeProfile({ totalWidth: 10 })).toBeNull();
+    expect(chromeProfile({ totalWidth: 0, totalHeight: 20, screenX: 1, screenY: 2, screenWidth: 8, screenHeight: 16 })).toBeNull();
   });
 });
 
