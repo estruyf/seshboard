@@ -47,6 +47,7 @@ import { Menu, type MenuEntry } from '../Menu.tsx';
 import { ProjectIcon } from '../ProjectIcon.tsx';
 import { OVERLAY_SELECTOR } from '../session/permissionKeys.ts';
 import { ClampedPrompt } from '../transcript/ClampedPrompt.tsx';
+import { LinkedText } from '../transcript/LinkedText.tsx';
 import { WorkingPanel } from '../ui/WorkingPanel.tsx';
 import { BackgroundTaskList } from '../transcript/BackgroundTaskList.tsx';
 import { useReceivedRetry } from '../../lib/receivedRetry.ts';
@@ -648,7 +649,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
                 <div key={item.key} className="flex justify-end">
                   <div className="group/message relative max-w-[80%] min-w-0 rounded-xl border border-border bg-card px-3.5 py-2.5" data-prompt-bubble data-remember-from="user" data-message-key={item.key} data-tooltip={item.at !== null ? sentLine(item.at, item.device) : undefined}>
                     <ClampedPrompt itemKey={item.key} className="text-body whitespace-pre-wrap select-text [overflow-wrap:anywhere]">
-                      {item.text}
+                      <LinkedText text={item.text} />
                     </ClampedPrompt>
                     {item.device && <p className="mt-1 text-meta text-faint">from {item.device}</p>}
                     <MessageToolbar itemKey={item.key} kind="user" text={item.text} copyOnly />

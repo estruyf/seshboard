@@ -351,14 +351,14 @@ const result = (uuid: string, id: string, output: string, minutesAgo: number): T
 });
 
 /** The finished session's prompt, written as a Markdown brief (its catch-up shows the heading as the title). */
-const BRIEF = '# Rate limits for the webhooks\n\nAdd rate limits to the webhook endpoints: **100 requests a minute** per customer.\n\n- Answer `429` with `Retry-After` past the limit\n- Tell me what you changed';
+const BRIEF = '# Rate limits for the webhooks\n\nAdd rate limits to the webhook endpoints: **100 requests a minute** per customer.\n\n- Answer `429` with `Retry-After` past the limit\n- Tell me what you changed\n\nThe issue: https://github.com/acme/webhooks/issues/42.';
 
 function transcript(sessionId: string): TranscriptMessage[] {
   const p = sessionId.slice(-2);
   // A file Claude wrote, by its absolute path: the reply names it, and the app previews it through `files.read`.
   const review = join(dir, 'review.md');
   return [
-    text(`${p}-1`, 'user', sessionId === CATCH_UP.sessionId ? BRIEF : 'Add rate limits to the webhook endpoints. 100 requests a minute per customer, and tell me what you changed.', 40),
+    text(`${p}-1`, 'user', sessionId === CATCH_UP.sessionId ? BRIEF : 'Add rate limits to the webhook endpoints. 100 requests a minute per customer, and tell me what you changed. The issue: https://github.com/acme/webhooks/issues/42.', 40),
     text(`${p}-2`, 'assistant', "I'll look at how the webhooks are routed first.", 39),
     tool(`${p}-3`, `${p}-t1`, 'Grep', { pattern: 'router.post\\(.*webhook', path: 'src' }, 39),
     result(`${p}-4`, `${p}-t1`, 'src/webhooks/router.ts:14', 39),

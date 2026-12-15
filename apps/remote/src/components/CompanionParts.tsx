@@ -5,6 +5,7 @@ import { SwipeRow } from './SwipeRow.tsx';
 import { COMPANION_COLORS, companionNameError, isCompanionColor, MAX_COMPANION_NAME, readIndex, type AvatarState, type RemoteCompanion, type RemoteCompanionAsk } from '@seshboard/protocol/remote-client';
 import { ACTIVITY_WORD, ASK_FACE, askLine, boxFaceImage, companionBadge, companionLine, computerLabel, faceImage, phoneFace, stripOrder, type ActivityState, type CompanionPanelView, type ListedCompanion, type PanelRow } from '../lib/companions.ts';
 import { Markdown } from './Markdown.tsx';
+import { LinkedText } from './LinkedText.tsx';
 import { Sheet } from './Sheet.tsx';
 import { Button, ComputerTag, SectionHeader } from './ui.tsx';
 
@@ -434,7 +435,9 @@ export function CompanionAskRow({ ask, companion }: { ask: RemoteCompanionAsk; c
           <BoxFace companion={companion} state="default" size={16} />
           <span>To {ask.companionName}</span>
         </p>
-        <p className="text-body break-words whitespace-pre-wrap">{ask.text}</p>
+        <p className="text-body break-words whitespace-pre-wrap">
+          <LinkedText text={ask.text} />
+        </p>
         {ask.attachments > 0 && (
           <p className="mt-1 flex items-center gap-1 text-meta text-muted">
             <ImageIcon className="size-3" aria-hidden />

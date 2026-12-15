@@ -54,6 +54,7 @@ export { gerund, toolStepLabel, type StepLabel } from './toolSteps.ts';
 export { PROVIDER_NAMES, PROVIDER_SHORT_NAMES, agentName, midSentence, notWithYet, switchLosses, switchNotice, type ProviderFeature, type SessionProvider, type SwitchChoices, type SwitchLoss } from './providerConstants.ts';
 export * from './triggerOrigin.ts';
 export * from './skimMarks.ts';
+export * from './textLinks.ts';
 export * from './sessionFileLinks.ts';
 export { SESSION_NOTE_MAX } from './sessionNote.ts';
 export { liveLine, liveStepOf, shortPath, LIVE_COMMAND_MAX, type LiveStep } from './liveLine.ts';

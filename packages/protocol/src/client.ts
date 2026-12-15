@@ -111,6 +111,7 @@ export * from './sessionFileLinks.ts';
 export * from './triggerOrigin.ts';
 export * from './visuals.ts';
 export * from './skimMarks.ts';
+export * from './textLinks.ts';
 export * from './webPreview.ts';
 export * from './localFiles.ts';
 export * from './browserProfiles.ts';

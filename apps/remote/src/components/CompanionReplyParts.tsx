@@ -5,6 +5,7 @@ import { isPhoneJobReply, REPLY_SWIPE, swipeReplies, type PhoneReplyDraft } from
 import { startsEdgeSwipe } from '../lib/drawer.ts';
 import { useReducedMotion } from '../lib/media.ts';
 import { BoxFace, useDark, type BoxCompanion } from './CompanionParts.tsx';
+import { LinkedText } from './LinkedText.tsx';
 
 /*
  * Replies in a companion's chat on the phone (#424, board 10): the quote on a reply, the strip over the message box, the
@@ -161,7 +162,9 @@ export function PhoneRelayRow({ relay, companion, onJump, onOpen }: { relay: Rem
             <span className="font-semibold text-text">{relay.title}</span>
           )}
           {': '}
-          <span className="whitespace-pre-wrap text-text">{relay.text}</span>
+          <span className="whitespace-pre-wrap text-text">
+            <LinkedText text={relay.text} />
+          </span>
         </p>
       </div>
     </div>

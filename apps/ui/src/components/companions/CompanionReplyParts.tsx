@@ -6,6 +6,7 @@ import { useSessions } from '../../state/sessionsStore.ts';
 import { Button } from '../ui/Button.tsx';
 import { useFlash } from '../ui/useFlash.ts';
 import type { RenderItem } from '../transcript/displayItems.ts';
+import { LinkedText } from '../transcript/LinkedText.tsx';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
 import { companionColorVars } from './companionAsk.ts';
 import { JobReplyChip } from './JobReply.tsx';
@@ -213,7 +214,9 @@ export function RelayRow({ relay }: { relay: CompanionRelay }) {
             {relay.title}
           </button>
           {': '}
-          <span className="whitespace-pre-wrap text-text">{relay.text}</span>
+          <span className="whitespace-pre-wrap text-text">
+            <LinkedText text={relay.text} />
+          </span>
         </p>
       </div>
     </div>

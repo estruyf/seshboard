@@ -7301,6 +7301,15 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, "document.querySelector('[data-remote-session] [data-web-preview] [data-browser-address]')?.value.includes('rfc-editor.org')", 5_000))) return 'a web link in a remote session did not open in its browser';
     await click('[data-remote-session] [data-web-preview-close]');
     if (!(await waitInPage(win, "!document.querySelector('[data-remote-session] [data-web-preview]')", 3_000))) return 'the browser of a remote session did not close';
+    // The address in your own prompt is a link as well (without the full stop after it), and opens the same way.
+    const own = '[data-remote-session] [data-prompt-bubble] a[data-text-link][href="https://github.com/acme/webhooks/issues/42"]';
+    if (!(await waitInPage(win, `document.querySelector('${own}')`, 3_000))) {
+      return `the address in the remote session's prompt is not a link: ${await js("document.querySelector('[data-remote-session] [data-prompt-bubble]')?.innerHTML.slice(0, 300) ?? 'no prompt'")}`;
+    }
+    await click(own);
+    if (!(await waitInPage(win, "document.querySelector('[data-remote-session] [data-web-preview] [data-browser-address]')?.value.includes('github.com/acme/webhooks/issues/42')", 5_000))) return 'the link in the remote session’s prompt did not open in its browser';
+    await click('[data-remote-session] [data-web-preview-close]');
+    if (!(await waitInPage(win, "!document.querySelector('[data-remote-session] [data-web-preview]')", 3_000))) return 'the browser of a remote session did not close after the prompt’s link';
   } finally {
     updatePreferences({ browserEnabled: browserWas });
   }

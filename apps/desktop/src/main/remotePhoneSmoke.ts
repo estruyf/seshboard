@@ -546,7 +546,12 @@ export function runPhoneFileStep(): Promise<string> {
     }
     await js('history.back()');
     if (!(await waitInPage(win, `!document.querySelector('${sheet}')`, 3_000))) return 'the back gesture did not close the file';
-    return 'ok: the path in the reply opened review.md in a sheet, read by the computer, and Back closed it';
+    // The address in your own prompt is a link too, without its full stop, and opens outside the app.
+    const issue = `document.querySelector('${view} [data-quote-source] a[data-text-link]')`;
+    if (!(await waitInPage(win, `${issue}?.getAttribute('href') === 'https://github.com/acme/webhooks/issues/42' && ${issue}.target === '_blank'`, 3_000))) {
+      return `the address in your prompt is not a link: ${await js(`document.querySelector('${view} [data-quote-source]')?.innerHTML.slice(0, 300) ?? 'no prompt'`)}`;
+    }
+    return 'ok: the path in the reply opened review.md in a sheet, read by the computer, and Back closed it; the address in the prompt is a link';
   });
 }
 

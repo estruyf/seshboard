@@ -6,6 +6,7 @@ import { PhoneQuote, ReplyButton } from './CompanionReplyParts.tsx';
 import { runLabel, stepText, type ToolUse, type TranscriptItem } from '../lib/steps.ts';
 import { editLines, type resultsByCall } from '../lib/transcript.ts';
 import { Markdown } from './Markdown.tsx';
+import { LinkedText } from './LinkedText.tsx';
 import { CompanionBox, type BoxCompanion } from './CompanionParts.tsx';
 import { ReadAloudButton } from './ReadAloud.tsx';
 import { toast } from './Toasts.tsx';
@@ -173,7 +174,11 @@ function UserMessage({ message, companionOf, onOpenSession, reply }: { message: 
     <div className="flex flex-col gap-1">
       <div className="ml-8 rounded-xl border border-border bg-card px-3 py-2 sm:ml-16" data-quote-source data-companion-reply-to={replied?.to.key}>
         {replied && <PhoneQuote to={replied.to} companion={reply?.companion ?? null} onJump={reply?.onJump ?? null} className="mb-2" />}
-        {text && <p className="text-body break-words whitespace-pre-wrap">{text}</p>}
+        {text && (
+          <p className="text-body break-words whitespace-pre-wrap">
+            <LinkedText text={text} />
+          </p>
+        )}
         {linked.map((brief) => (
           <p key={brief.sessionId} className="mt-1 flex items-center gap-1.5 border-t border-border pt-1 text-meta text-muted" data-linked-session={brief.sessionId}>
             <Link2 aria-hidden className="size-3 shrink-0 text-accent-ink" />
