@@ -201,6 +201,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **Skills you made on claude.ai show up as a companion's sources.** A skill of your own that synced from claude.ai, such as `/productive-api-personal`, now appears when you type `/` in **Add a source**, next to the skills Anthropic provides.
 - **Images you send in a Copilot session show in the conversation.** An image added to a message reached Copilot, but the conversation showed only the text. It now shows the image, live and when you open the session later. An image Copilot didn't keep shows its name.
 - **A session that moved to another worktree opens with its conversation again.** When a session's folder changed while it ran, Claude Code can leave a second, almost empty file for it in the new folder. The session then opened empty, and Check transcript said the reader returned no messages. Seshboard now reads the file that holds the conversation, and deleting such a session moves all its files to the Trash.
 - **Codex sessions show what runs as it runs.** A command, a file change or another tool's card now shows as soon as Codex starts it, with its result when it ends, so the conversation no longer waits for a long command and then lands all at once. The session also shows Codex's retries, compacting and the tool it runs now, and Codex's config, review and deprecation warnings as notes.

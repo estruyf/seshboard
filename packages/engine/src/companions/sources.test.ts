@@ -88,7 +88,7 @@ describe('skills where Claude Code finds them', () => {
     skillAt(bucket, 'productive-api-personal', 'productive-api-personal', 'Load first.');
     skillAt(bucket, 'docs', 'docs');
     skillAt(bucket, '.staging/half', 'half');
-    writeFileSync(join(bucket, 'manifest.json'), JSON.stringify({ lastUpdated: 1, skills: [{ skillId: 'productive-api-personal', name: 'productive-api-personal' }, { skillId: 'docs', name: 'docs' }] }));
+    writeFileSync(join(bucket, 'manifest.json'), JSON.stringify({ lastUpdated: 1, skills: [{ skillId: 'skill_014kxtsobbeARyTk3w9drjLx', name: 'productive-api-personal', source: 'plugin' }, { skillId: 'docs', name: 'docs' }] }));
     writeFileSync(join(bucket, '.last-complete-round'), 'x');
     // A bucket without a manifest: every folder with a SKILL.md.
     skillAt(other, 'pdf', 'pdf');

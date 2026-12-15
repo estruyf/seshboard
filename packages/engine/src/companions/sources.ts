@@ -127,8 +127,10 @@ function syncedBuckets(skillsDir: string): SkillRoot[] {
     let only: string[] | null = null;
     try {
       const manifest = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')) as { skills?: Array<{ skillId?: unknown; name?: unknown }> };
-      const listed = (manifest.skills ?? []).map((s) => (typeof s.skillId === 'string' ? s.skillId : typeof s.name === 'string' ? s.name : null)).filter((n): n is string => !!n && !n.includes('/') && !n.includes('\\'));
-      if (listed.length) only = listed;
+      // A skill the user made on claude.ai is listed by an id (`skill_01…`) while its folder carries its name, so both
+      // are tried: the folder that has a SKILL.md is the one that counts.
+      const listed = (manifest.skills ?? []).flatMap((s) => [s.skillId, s.name]).filter((n): n is string => typeof n === 'string' && !!n && !n.includes('/') && !n.includes('\\'));
+      if (listed.length) only = [...new Set(listed)];
     } catch {
       // No manifest, or one this version doesn't know: every folder with a SKILL.md.
     }
