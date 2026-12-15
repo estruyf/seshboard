@@ -163,6 +163,7 @@ const PROTOCOL_FILES_MAIN_REACHES = [
   'skimMarks.ts',
   'streamBlock.ts',
   'syncConstants.ts',
+  'textLinks.ts',
   'theme.ts',
   'themeFormat.ts',
   'toolSteps.ts',
