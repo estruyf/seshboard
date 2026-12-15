@@ -42,6 +42,9 @@ const SHORT_PROGRAMS = new Set(['ls', 'pwd', 'which', 'wc', 'echo', 'date', 'who
 const SHORT_GIT = new Set(['status', 'log', 'diff', 'show', 'fetch', 'rev-parse', 'ls-files', 'blame', 'describe', 'merge-base', 'show-ref', 'shortlog', 'grep']);
 const SHORT_GH_ACTIONS = new Set(['view', 'list', 'status', 'diff', 'checks']);
 
+/** Flags that make a listed command write or delete, or change how it runs (`git diff --output=x`, `tree -o f`, `git fetch --prune`, `git -c k=v`). */
+const WRITING_FLAG = /^(?:-o|-c|--output|--prune|--prune-tags|--exec|--ext-diff|--config)(?:=|$)|^-o\S/;
+
 /** Flags of git and gh that take the next word as their value (`git -C repo status`, `gh -R owner/repo pr view`). */
 const FLAG_WITH_VALUE = new Set(['-C', '-c', '--git-dir', '--work-tree', '-R', '--repo']);
 
@@ -89,9 +92,11 @@ function outsideQuotes(text: string, visit: (i: number) => boolean | void): void
   }
 }
 
-/** Whether `text` ends inside a quote (a string that goes on to the next line). */
+/** Whether `text` ends inside a quote or a `$(…)`, which then goes on to the next line. */
 function endsInQuote(text: string): boolean {
   let quote: string | null = null;
+  // An open `$(` (or a bracket inside it) goes on to the next line too.
+  let depth = 0;
   for (let i = 0; i < text.length; i++) {
     const c = text[i]!;
     if (quote) {
@@ -99,8 +104,13 @@ function endsInQuote(text: string): boolean {
       else if (c === quote) quote = null;
     } else if (c === "'" || c === '"') quote = c;
     else if (c === '\\') i++;
+    else if (c === '$' && text[i + 1] === '(') {
+      depth++;
+      i++;
+    } else if (c === '(' && depth > 0) depth++;
+    else if (c === ')' && depth > 0) depth--;
   }
-  return quote !== null;
+  return quote !== null || depth > 0;
 }
 
 /** Whether `text` has any of `chars` outside quotes. */
@@ -177,9 +187,12 @@ function withoutSettings(part: string): string {
   return current.trim() ? current : part;
 }
 
-/** A part that only sets up the shell for the rest (`cd x`, `set -e`, `export X=1`, `ROOT=/x`). A sourced script runs code, so it is no set-up. */
+/**
+ * A part that only sets up the shell for the rest (`set -e`, `export X=1`, `ROOT=/x`). A sourced script runs code, and
+ * a `cd` says where a later part runs (`cd / && rm -rf *`), so neither is set-up.
+ */
 const isSetup = (part: string) =>
-  /^(?:cd(?:\s+\S+)?|set\s+[-+][\w\s-]*|export\s+[A-Za-z_]\w*=\S*)$/.test(part) ||
+  /^(?:set\s+[-+][\w\s-]*|export\s+[A-Za-z_]\w*=\S*)$/.test(part) ||
   (/^[A-Za-z_]\w*=/.test(part) && withoutSettings(part) === part && !part.includes('$(') && !part.includes('`'));
 
 /** A redirect of noise only: `2>&1`, to `/dev/null` or to a `.log` file. Any other redirect writes a file, so it stays. */
@@ -219,11 +232,16 @@ function heredocLabel(text: string, program: string, words: string[], index: num
   // The file a heredoc's text goes to: `cat > f <<X`, `cat <<X >> f`, `cat <<X &> f` (not `2> f` or `/dev/null`).
   const target = /(?<![\d>])(&?>>?)(?!&)\s*("[^"]+"|'[^']+'|[^\s<>|;&]+)/.exec(text);
   const file = target && unquote(target[2]!);
-  if (program === 'cat' && file && file !== '/dev/null') return `${target![1]!.endsWith('>>') ? 'Append to' : 'Write'} ${fileName(file)}`;
+  // A second redirect (`cat <<X > a 2> err`) also writes, so only a lone one gets a Write.
+  const others = target ? text.slice(0, target.index) + text.slice(target.index + target[0].length) : text;
+  const quiet = (t: string) => t.replace(/\s*\d*>&\d+/g, '').replace(/\s*[&\d]?>>?\s*\/dev\/null/g, '');
+  if (program === 'cat' && file && file !== '/dev/null' && !hasUnquoted(quiet(others), '>')) return `${target![1]!.endsWith('>>') ? 'Append to' : 'Write'} ${fileName(file)}`;
   // Any other redirect to a file (`python3 - <<PY > out.json`, `psql <<SQL 2> err.txt`) writes it: the line stays whole.
-  const noise = text.replace(/\s*\d*>&\d+/g, '').replace(/\s*[&\d]?>>?\s*\/dev\/null/g, '');
-  if (hasUnquoted(noise, '>')) return text;
-  const teeFile = program === 'tee' ? words.slice(1).find((w) => !w.startsWith('-') && !w.startsWith('<')) : undefined;
+  if (hasUnquoted(quiet(text), '>')) return text;
+  // tee writes every file it is given: a Write only for one (`tee a b <<X` stays whole).
+  const teeFiles = program === 'tee' ? words.slice(1, words.findIndex((w) => w.startsWith('<<'))).filter((w) => !w.startsWith('-')) : [];
+  const teeFile = teeFiles.length === 1 ? teeFiles[0] : undefined;
+  if (program === 'tee' && !teeFile) return text;
   if (teeFile) return `${words.includes('-a') ? 'Append to' : 'Write'} ${named(teeFile)}`;
   const script = SCRIPTS[program] ?? SCRIPTS[program.replace(/\d+(\.\d+)*$/, '')];
   if (script) return `Run a ${script} script`;
@@ -244,7 +262,7 @@ function partLabel(part: string, short: boolean): string {
   const read = readLabel(text);
   if (read) return read;
   const bare = withoutRedirects(text);
-  if (!short || hasUnquoted(bare, '|<>') || bare.includes('`') || bare.includes('$(')) return bare;
+  if (!short || hasUnquoted(bare, '|<>') || bare.includes('`') || bare.includes('$(') || words.some((w) => WRITING_FLAG.test(w))) return bare;
   if (program === 'rg' || program === 'grep') return 'Search';
   if (SHORT_PROGRAMS.has(program)) return program;
   if (program !== 'git' && program !== 'gh') return bare;

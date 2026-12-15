@@ -51,7 +51,9 @@ describe('commandDescription', () => {
   });
 
   it('leaves out set-up parts when more follows, and keeps them when nothing else does', () => {
-    expect(commandDescription(zsh('cd apps/web && npm test'))).toBe('Run npm test');
+    // A cd says where the rest runs, so it stays.
+    expect(commandDescription(zsh('cd apps/web && npm test'))).toBeNull();
+    expect(commandDescription(zsh('cd / && rm -rf *'))).toBeNull();
     expect(commandDescription(zsh('export PATH=/x:$PATH\nsource ~/.env.sh\npnpm packages:test > /tmp/t.log 2>&1'))).toBe('Run source ~/.env.sh, then pnpm packages:test');
     expect(commandDescription(zsh('set -euo pipefail; git fetch origin'))).toBe('Run git fetch origin');
     expect(commandDescription(zsh('cd apps/web'))).toBeNull();
@@ -65,7 +67,7 @@ describe('commandDescription', () => {
 
   it('stays fast on a long setting and a huge line', () => {
     const start = Date.now();
-    expect(commandDescription(zsh(`cd /r\nROOT=/Users/someone/Developer/repos/a-long-folder-name/apps/w${'x'.repeat(200)}\nls $ROOT`))).toBe('Run ls $ROOT');
+    expect(commandDescription(zsh(`cd /r\nROOT=/Users/someone/Developer/repos/a-long-folder-name/apps/w${'x'.repeat(200)}\nls $ROOT`))).toBe('Run cd /r, then ls');
     expect(commandDescription(`A=${'b'.repeat(5000)}'`)).toBeNull();
     commandDescription(`echo${' '.repeat(30000)}x`);
     commandDescription(`pnpm test${' '.repeat(30000)}> a.log`);
@@ -103,6 +105,17 @@ describe('commandDescription', () => {
     expect(commandDescription(zsh('git commit -m "Fix thing\n\nBody; more && stuff\n"'))).toBeNull();
     expect(commandDescription(zsh(Array.from({ length: 25 }, (_, i) => `cat <<T${i}`).join('\n')))).toBeNull();
     expect(commandDescription(zsh('echo "`rm -rf x`"; ls docs'))).toBe('Run echo "`rm -rf x`", then ls');
+  });
+
+  it('keeps a second write and flags that make a listed command write', () => {
+    expect(commandDescription(zsh("tee a.ts b.ts <<'EOF'\nhi\nEOF"))).toBeNull();
+    expect(commandDescription(zsh("cat <<'EOF' > a.ts 2> err.txt\nhi\nEOF"))).toBeNull();
+    expect(commandDescription(zsh("cat <<'EOF' > a.ts 2>&1\nhi\nEOF"))).toBe('Write a.ts');
+    expect(commandDescription(zsh('git diff --output=x.patch; ls docs'))).toBe('Run git diff --output=x.patch, then ls');
+    expect(commandDescription(zsh('git fetch --prune; ls docs'))).toBe('Run git fetch --prune, then ls');
+    expect(commandDescription(zsh('git -c core.pager=less log; ls docs'))).toBe('Run git -c core.pager=less log, then ls');
+    expect(commandDescription(zsh('tree -o out.txt; ls docs'))).toBe('Run tree -o out.txt, then ls');
+    expect(commandDescription(zsh("X=$(cat <<'EOF'\nhi\nEOF\n)\necho $X"))).toBeNull();
   });
 
   it('keeps a setting that runs a command', () => {
