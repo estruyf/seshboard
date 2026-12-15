@@ -5267,9 +5267,13 @@ export function createEngine(options: EngineOptions): Engine {
       await hosts.release(sessionId);
       const transcript = sessions.pathFor(sessionId);
       if (!transcript) throw new RpcError('NOT_FOUND', 'No transcript found for this session');
-      // The same files Claude Code's own deleteSession removes: the transcript and its subagent folder.
-      const paths = [transcript, transcript.replace(/\.jsonl$/, '')].filter((p) => existsSync(p));
-      await toTrash(paths, { configDir: profiles.runtime(sessionProfile(sessionId)).configDir });
+      const configDir = profiles.runtime(sessionProfile(sessionId)).configDir;
+      // The session's files in its profile's other project folders go too: one left there would bring the session
+      // back, empty, at the next scan.
+      const transcripts = [transcript, ...sessions.filesOf(sessionId).filter((p) => p !== transcript && isSameOrInside(p, configDir))];
+      // The same files Claude Code's own deleteSession removes: each transcript and its subagent folder.
+      const paths = transcripts.flatMap((t) => [t, t.replace(/\.jsonl$/, '')]).filter((p) => existsSync(p));
+      await toTrash(paths, { configDir });
     }
     sessions.forget(sessionId);
     hosts.forget(sessionId);

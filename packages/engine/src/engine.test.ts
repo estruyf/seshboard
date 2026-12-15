@@ -1627,8 +1627,12 @@ describe('engine over a MessagePort', () => {
     const { client, projectDir } = connect({ trashed });
     await new Promise((resolve) => client.on('sessions.changed', resolve));
     await client.call('sessions.setFlags', { sessionId: SESSION_ID, pinned: true });
+    // A file of the same session in another project folder (it moved to another worktree) goes too.
+    const other = join(projectDir, '..', '-work-parser-moved');
+    mkdirSync(other);
+    writeFileSync(join(other, `${SESSION_ID}.jsonl`), `${JSON.stringify({ type: 'last-prompt', sessionId: SESSION_ID })}\n`);
     await client.call('session.delete', { sessionId: SESSION_ID });
-    expect(trashed).toEqual([[join(projectDir, `${SESSION_ID}.jsonl`), join(projectDir, SESSION_ID)]]);
+    expect(trashed).toEqual([[join(projectDir, `${SESSION_ID}.jsonl`), join(projectDir, SESSION_ID), join(other, `${SESSION_ID}.jsonl`)]]);
     expect((await client.call('sessions.list', {})).sessions).toEqual([]);
     await expect(client.call('session.delete', { sessionId: SESSION_ID })).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
