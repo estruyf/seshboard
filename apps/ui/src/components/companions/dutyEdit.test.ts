@@ -1,0 +1,64 @@
+import { describe, expect, it } from 'vitest';
+import { draftToInput, dutyToDraft, missingSkillWhy, skillChoices, skillCloseness, swapSkill, type DutyDraft } from './dutyEdit.ts';
+
+const DUTY = { id: 'd1', name: 'Timesheet check', sentence: 'Every Tuesday at 4pm, check my timesheet with /productive-api-personal.', when: { kind: 'every', hours: 4 } as const, sources: ['s1', 's2'], outcome: 'draft' as const, on: true, runs: [], paused: { sourceId: 's1', reason: 'x', at: 1 } };
+
+describe('a duty in the form', () => {
+  it('fills the form from a saved duty, without its runs or pause, and copies its sources', () => {
+    const draft = dutyToDraft(DUTY);
+    expect(draft).toEqual({ id: 'd1', name: 'Timesheet check', sentence: DUTY.sentence, when: DUTY.when, sources: ['s1', 's2'], outcome: 'draft', on: true });
+    draft.sources.push('s3');
+    expect(DUTY.sources).toEqual(['s1', 's2']);
+  });
+
+  it('saves a trimmed sentence, and New duty for an empty name', () => {
+    expect(draftToInput({ ...dutyToDraft(DUTY), name: '  ', sentence: ' go ' })).toMatchObject({ id: 'd1', name: 'New duty', sentence: 'go' });
+    const { id: _, ...fresh } = dutyToDraft(DUTY);
+    expect('id' in draftToInput(fresh as DutyDraft)).toBe(false);
+  });
+});
+
+describe('another skill in place of one it can’t find', () => {
+  const draft = dutyToDraft(DUTY);
+  it('swaps the source and the name in the sentence, as a whole word', () => {
+    const next = swapSkill(draft, { id: 's1', name: '/productive-api-personal' }, { id: 's9', name: '/anthropic-skills:productive-api' });
+    expect(next.sources).toEqual(['s9', 's2']);
+    expect(next.sentence).toBe('Every Tuesday at 4pm, check my timesheet with /anthropic-skills:productive-api.');
+  });
+  it('leaves a longer name alone, and adds a skill already there once', () => {
+    const next = swapSkill({ ...draft, sentence: 'use /productive-api-personal-v2' }, { id: 's1', name: '/productive-api-personal' }, { id: 's2', name: '/x' });
+    expect(next.sentence).toBe('use /productive-api-personal-v2');
+    expect(next.sources).toEqual(['s2']);
+  });
+});
+
+describe('the skills to offer', () => {
+  const options = [
+    { kind: 'skill', name: '/pdf' },
+    { kind: 'skill', name: '/anthropic-skills:productive-backlog' },
+    { kind: 'skill', name: '/anthropic-skills:productive-api' },
+    { kind: 'mcp', name: '@productive' },
+    { kind: 'skill', name: '/docs' },
+  ];
+  it('rates the same name under a prefix closest, then a name inside the other, then the same first word', () => {
+    expect(skillCloseness('/productive-api', '/anthropic-skills:productive-api')).toBe(0);
+    expect(skillCloseness('/productive-api-personal', '/anthropic-skills:productive-api')).toBeLessThan(2);
+    expect(skillCloseness('/productive-api-personal', '/anthropic-skills:productive-backlog')).toBe(2);
+    expect(skillCloseness('/productive-api-personal', '/pdf')).toBeNull();
+  });
+  it('lists skills only, the close ones first', () => {
+    const list = skillChoices(options, '/productive-api-personal');
+    expect(list.map((o) => [o.name, o.close])).toEqual([
+      ['/anthropic-skills:productive-api', true],
+      ['/anthropic-skills:productive-backlog', true],
+      ['/docs', false],
+      ['/pdf', false],
+    ]);
+  });
+  it('says why it is not found', () => {
+    expect(missingSkillWhy('/productive-api-personal', options, 'Personal')).toBe('It is not installed in the Personal profile. The closest there is /anthropic-skills:productive-api.');
+    expect(missingSkillWhy('/productive-api', options, null)).toBe('It is installed as /anthropic-skills:productive-api.');
+    expect(missingSkillWhy('/docs', [...options, { kind: 'skill', name: '/x:docs' }], null)).toBe('More than one skill is called that in its profile: /docs, /x:docs. Pick one.');
+    expect(missingSkillWhy('/zzz', options, 'Work')).toBe('It is not installed in the Work profile or in its projects.');
+  });
+});

@@ -1518,7 +1518,9 @@ export class Companions {
     if (!existing && all.length >= MAX_DUTIES) throw new Error(`A companion has at most ${MAX_DUTIES} duties.`);
     const now = this.deps.store.clock();
     const changedWhen = !existing || JSON.stringify(existing.when) !== JSON.stringify(checked.when);
-    const duty: CompanionDuty = { ...(existing ?? { runs: [], paused: null }), ...checked, id: existing?.id ?? randomUUID(), runs: [...tries, ...(existing?.runs ?? [])].slice(0, 20), ...(changedWhen ? { since: now, skip: null } : {}) };
+    // Paused on a source it no longer uses (another skill picked in its place): it runs again, unless its new sources pause it below.
+    const paused = existing?.paused && !checked.sources.includes(existing.paused.sourceId) ? null : (existing?.paused ?? null);
+    const duty: CompanionDuty = { ...(existing ?? { runs: [] }), ...checked, paused, id: existing?.id ?? randomUUID(), runs: [...tries, ...(existing?.runs ?? [])].slice(0, 20), ...(changedWhen ? { since: now, skip: null } : {}) };
     this.deps.store.putDuty(id, duty, existing?.createdAt ?? now);
     // A source that doesn't work now pauses it at once, with its card.
     for (const sourceId of duty.sources) this.sourceChanged(id, sourceId);

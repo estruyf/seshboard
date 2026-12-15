@@ -1,7 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { AlertTriangle, Pencil, Play, Plus, X } from 'lucide-react';
+import { AlertTriangle, MoreHorizontal, Pencil, Play, Plus, X } from 'lucide-react';
 import { briefDays, briefRule, DUTY_EVENTS, dutyTokensSince, matchSources, needsAttention, OUTCOME_WORD, outcomeConflict, sentenceRefs, tokenWords, whenLine, whenWords, type CompanionDuty, type DutyOutcome, type DutyProposal, type DutyRun, type DutyView, type DutyWhen, type NamedCompanion, type ProposalSource, type SourceOption, type SourceView } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
+import { useProfiles } from '../../state/profilesStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { Button } from '../ui/Button.tsx';
 import { Dialog } from '../ui/Dialog.tsx';
@@ -10,11 +11,13 @@ import { SegmentedControl } from '../ui/SegmentedControl.tsx';
 import { Select } from '../ui/Select.tsx';
 import { Switch } from '../ui/Toggle.tsx';
 import { ConfirmDialog } from '../ConfirmDialog.tsx';
+import { Menu, useMenu } from '../Menu.tsx';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
 import { SELECT_FIELD } from './CompanionLookFields.tsx';
 import { AddSourceDialog } from './CompanionSources.tsx';
 import { SuggestionList, useSuggestions } from './SuggestionList.tsx';
 import { NumberField } from './CompanionWorkSettings.tsx';
+import { draftToInput, dutyToDraft, missingSkillWhy, skillChoices, swapSkill, type DutyDraft, type DutyField } from './dutyEdit.ts';
 
 /** What a duty can be asked to do, as examples to click. */
 export const DUTY_EXAMPLES = [
@@ -36,28 +39,19 @@ const DAY_NAME = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Frida
 const WEEK = [1, 2, 3, 4, 5, 6, 0];
 const EVENT_LABEL = { 'session-finished': 'A session finishes', 'job-finished': 'One of its jobs finishes', 'pr-changed': 'A pull request changes' } as const;
 
-/** A duty as the form edits it. */
-interface DutyDraft {
-  id?: string;
-  name: string;
-  sentence: string;
-  when: DutyWhen;
-  sources: string[];
-  outcome: DutyOutcome;
-  on: boolean;
-}
-
 /** The companion's sources as the sentence and the proposal see them. */
 const proposalSources = (sources: readonly SourceView[]): ProposalSource[] => sources.map((s) => ({ id: s.id, name: s.name, level: s.level, on: s.on }));
 
 /**
- * Duties (#424, boards 11, 13, 14): standing orders in your own words, as collapsed cards (a click opens the form), +
- * Add duty with its box and examples, and the empty state. Greyed out under On demand by its section.
+ * Duties (#424, boards 11, 13, 14): standing orders in your own words, as collapsed cards (Edit, a click on the card or
+ * on a chip opens the form at that field), + Add duty with its box and examples, and the empty state. Greyed out under
+ * On demand by its section.
  */
 export function DutiesSection({ companion }: { companion: NamedCompanion }) {
   const [adding, setAdding] = useState<string | null>(null);
   const [proposal, setProposal] = useState<DutyProposal | null>(null);
-  const [open, setOpen] = useState<string | null>(null);
+  // The duty open in the form, the field it opened at, and a skill to pick another for (from the card's error).
+  const [open, setOpen] = useState<{ id: string; field: DutyField; swap?: string } | null>(null);
   const duties = companion.duties;
   return (
     <div className="flex flex-col gap-3" data-companion-duties={duties.length}>
@@ -66,7 +60,7 @@ export function DutiesSection({ companion }: { companion: NamedCompanion }) {
       {duties.length > 0 && (
         <ul role="list" className="flex flex-col gap-2">
           {duties.map((duty) => (
-            <li key={duty.id}>{open === duty.id ? <DutyForm companion={companion} mode="edit" initial={duty} runs={duty.runs} onDone={() => setOpen(null)} /> : <DutyCard companion={companion} duty={duty} onOpen={() => setOpen(duty.id)} />}</li>
+            <li key={duty.id}>{open?.id === duty.id ? <DutyForm companion={companion} mode="edit" initial={dutyToDraft(duty)} runs={duty.runs} focus={open.field} swapSource={open.swap} onDone={() => setOpen(null)} /> : <DutyCard companion={companion} duty={duty} onOpen={(field, swap) => setOpen({ id: duty.id, field, swap })} />}</li>
           ))}
         </ul>
       )}
@@ -108,58 +102,148 @@ function EmptyDuties({ companion, onAdd }: { companion: NamedCompanion; onAdd(se
   );
 }
 
-/** A duty, collapsed (board 11): its name and sentence, its chips, its status line and switch, and a source problem. */
-function DutyCard({ companion, duty, onOpen }: { companion: NamedCompanion; duty: DutyView; onOpen(): void }) {
+/** Whether a source is a skill that isn't installed where the companion runs: its fix is another skill. */
+const skillNotFound = (source: SourceView) => source.kind === 'skill' && source.status.state === 'failed' && source.status.word === 'Not found';
+
+/**
+ * A duty, collapsed (board 11): its name and sentence, its chips, its status line, its switch, Edit and ⋯ (Edit, Run
+ * now, Delete), and a source problem with its fix. The card, Edit and each chip open the form, at the field clicked.
+ */
+function DutyCard({ companion, duty, onOpen }: { companion: NamedCompanion; duty: DutyView; onOpen(field: DutyField, swap?: string): void }) {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
+  const menu = useMenu();
+  const [running, setRunning] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const sources = duty.sources.map((id) => companion.sources.find((s) => s.id === id)).filter((s): s is SourceView => !!s);
   const problem = sources.find((s) => needsAttention(s.status));
+  const missing = problem && skillNotFound(problem) ? problem : null;
+  const runNow = async () => {
+    if (!client || running) return;
+    setRunning(true);
+    try {
+      const { run } = await client.call('companions.runDuty', { id: companion.id, duty: draftToInput(dutyToDraft(duty)), kind: 'run' });
+      toast(run.result === 'failed' ? `${duty.name} failed: ${run.error ?? run.summary}` : run.result === 'nothing' ? `${duty.name}: nothing new` : `${duty.name} ran`);
+    } catch (e) {
+      toast(`Could not run it: ${(e as Error).message}`);
+    } finally {
+      setRunning(false);
+    }
+  };
   return (
-    <div className={`flex flex-col gap-1.5 rounded-xl bg-text/5 p-3 ${duty.on ? '' : 'opacity-70'}`} data-companion-duty={duty.name} data-companion-duty-id={duty.id}>
-      <div className="flex items-start gap-3">
-        <button type="button" onClick={onOpen} className="min-w-0 flex-1 text-left" data-companion-duty-open>
-          <span className="block text-ui font-semibold text-text">{duty.name}</span>
+    <div className={`group/duty flex flex-col gap-1.5 rounded-xl bg-text/5 p-3 hover:bg-text/8 focus-within:bg-text/8 ${duty.on ? '' : 'opacity-70'}`} data-companion-duty={duty.name} data-companion-duty-id={duty.id}>
+      <div className="flex items-start gap-2">
+        <button type="button" onClick={() => onOpen('sentence')} aria-label={`Edit ${duty.name}`} className="min-w-0 flex-1 cursor-pointer rounded-md text-left" data-companion-duty-open>
+          <span className="block text-ui font-semibold text-text group-hover/duty:underline group-hover/duty:decoration-faint group-hover/duty:underline-offset-2">{duty.name}</span>
           <span className="block text-meta text-muted [overflow-wrap:anywhere]">{duty.sentence}</span>
         </button>
         <Switch checked={duty.on} label={`${duty.name} on`} onChange={(on) => void client?.call('companions.setDutyOn', { id: companion.id, dutyId: duty.id, on }).catch((e: Error) => toast(`Could not change the duty: ${e.message}`))} dataAttrs={{ 'data-companion-duty-switch': duty.on ? 'on' : 'off' }} />
+        <Button variant="quiet" size="sm" iconOnly icon={<Pencil size={13} aria-hidden />} aria-label={`Edit ${duty.name}`} data-tooltip="Edit" onClick={() => onOpen('sentence')} data-companion-duty-edit />
+        <Button variant="quiet" size="sm" iconOnly icon={<MoreHorizontal size={14} aria-hidden />} aria-label={`More for ${duty.name}`} data-tooltip="More" aria-busy={running || undefined} onClick={(e) => menu.openBelow(e.currentTarget)} data-companion-duty-menu />
       </div>
-      <DutyChips companion={companion} when={duty.when} sources={sources} outcome={duty.outcome} />
+      <DutyChips companion={companion} when={duty.when} sources={sources} outcome={duty.outcome} onOpen={onOpen} />
       <p className="text-meta text-faint" data-companion-duty-status>
-        {duty.status}
+        {running ? 'Running…' : duty.status}
       </p>
       {problem && (
-        <p className="flex items-center gap-1.5 text-meta text-warn" data-companion-duty-problem>
-          <AlertTriangle size={12} aria-hidden />
-          {problem.name} {problem.status.state === 'signed-out' ? 'signed out' : problem.status.word.toLowerCase()}
-          {problem.status.state === 'signed-out' && problem.kind === 'mcp' && (
-            <a href="https://claude.ai/settings/connectors" target="_blank" rel="noreferrer" className="text-link hover:underline">
-              · Connect in claude.ai
-            </a>
-          )}
-        </p>
+        <div className="flex flex-col gap-0.5" data-companion-duty-problem={problem.ref}>
+          <p className="flex flex-wrap items-center gap-x-1.5 text-meta text-warn">
+            <AlertTriangle size={12} aria-hidden />
+            {problem.name} {missing ? 'not found' : problem.status.state === 'signed-out' ? 'signed out' : problem.status.word.toLowerCase()}
+            {problem.status.state === 'signed-out' && problem.kind === 'mcp' && (
+              <a href="https://claude.ai/settings/connectors" target="_blank" rel="noreferrer" className="text-link hover:underline">
+                · Connect in claude.ai
+              </a>
+            )}
+            {missing && (
+              <Button variant="quiet" size="sm" onClick={() => onOpen('sources', missing.id)} data-companion-duty-pick-skill={missing.ref}>
+                Pick another skill
+              </Button>
+            )}
+          </p>
+          {missing && <MissingSkillWhy companion={companion} source={missing} />}
+        </div>
       )}
+      {menu.at && (
+        <Menu
+          x={menu.at.x}
+          y={menu.at.y}
+          label={duty.name}
+          onClose={menu.close}
+          entries={[
+            { label: 'Edit…', icon: <Pencil size={13} aria-hidden />, onSelect: () => onOpen('sentence'), data: { 'data-companion-duty-menu-edit': true } },
+            { label: running ? 'Running…' : 'Run now', icon: <Play size={13} aria-hidden />, disabled: running || !!problem, disabledReason: problem ? `${problem.name} needs attention first` : undefined, onSelect: () => void runNow(), data: { 'data-companion-duty-menu-run': true } },
+            'separator',
+            { label: 'Delete…', danger: true, onSelect: () => setDeleting(true), data: { 'data-companion-duty-menu-delete': true } },
+          ]}
+        />
+      )}
+      {deleting && <ConfirmDialog title={`Delete “${duty.name}”?`} body="It stops running. Its runs go with it." confirmLabel="Delete" danger onConfirm={async () => void (await client?.call('companions.deleteDuty', { id: companion.id, dutyId: duty.id }).catch((e: Error) => toast(`Could not delete it: ${e.message}`)))} onClose={() => setDeleting(false)} />}
     </div>
   );
 }
 
-/** When, then Sources, then → Outcome, as chips. */
-function DutyChips({ companion, when, sources, outcome }: { companion: NamedCompanion; when: DutyWhen; sources: readonly SourceView[]; outcome: DutyOutcome }) {
+/** Why a skill isn't found, from the skills its profile has (loaded once the line shows). */
+function MissingSkillWhy({ companion, source }: { companion: NamedCompanion; source: SourceView }) {
+  const options = useSourceOptions(companion);
+  const profile = useProfiles((s) => (companion.profileId ? s.profiles.find((p) => p.id === companion.profileId) : s.profiles.find((p) => p.isDefault))?.name ?? null);
+  if (!options) return null;
+  return (
+    <p className="text-meta text-muted" data-companion-duty-problem-why>
+      {missingSkillWhy(source.name, options, profile)}
+    </p>
+  );
+}
+
+/** What can become one of its sources (skills, MCP servers, built-ins); null until loaded. */
+function useSourceOptions(companion: NamedCompanion): SourceOption[] | null {
+  const connection = useEngineConnection();
+  const client = connection.status === 'connected' ? connection.client : null;
+  const [options, setOptions] = useState<SourceOption[] | null>(null);
+  useEffect(() => {
+    if (!client) return;
+    let live = true;
+    void client.call('companions.sourceOptions', { id: companion.id, refresh: false }).then(({ options: list }) => live && setOptions(list), () => live && setOptions([]));
+    return () => {
+      live = false;
+    };
+  }, [client, companion.id]);
+  return options;
+}
+
+/** When, then Sources, then → Outcome, as chips; each opens the form at its field. */
+function DutyChips({ companion, when, sources, outcome, onOpen }: { companion: NamedCompanion; when: DutyWhen; sources: readonly SourceView[]; outcome: DutyOutcome; onOpen(field: DutyField, swap?: string): void }) {
   return (
     <div className="flex flex-wrap items-center gap-1.5" data-companion-duty-chips>
-      <Chip>{whenLine(when, companion.work.brief)}</Chip>
-      {sources.map((s) => (
-        <Chip key={s.id} mono>
-          {s.name}
-        </Chip>
-      ))}
-      <Chip>→ {OUTCOME_WORD[outcome]}</Chip>
+      <Chip onClick={() => onOpen('when')} tooltip="Change when it runs" hook="when">
+        {whenLine(when, companion.work.brief)}
+      </Chip>
+      {sources.map((s) => {
+        const missing = skillNotFound(s);
+        return (
+          <Chip key={s.id} mono warn={needsAttention(s.status)} onClick={() => onOpen('sources', missing ? s.id : undefined)} tooltip={missing ? 'Pick another skill' : 'Change its sources'} hook={`source:${s.ref}`}>
+            {s.name}
+          </Chip>
+        );
+      })}
+      <Chip onClick={() => onOpen('outcome')} tooltip="Change what it does with it" hook="outcome">
+        → {OUTCOME_WORD[outcome]}
+      </Chip>
     </div>
   );
 }
 
-function Chip({ children, mono, onRemove, label }: { children: ReactNode; mono?: boolean; onRemove?(): void; label?: string }) {
+/** A chip: plain, a button (on a card: opens the form at its field), or with ✕ to remove (in the form). */
+function Chip({ children, mono, warn, onRemove, onClick, label, tooltip, hook }: { children: ReactNode; mono?: boolean; warn?: boolean; onRemove?(): void; onClick?(): void; label?: string; tooltip?: string; hook?: string }) {
+  const look = `inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-meta ${warn ? 'bg-warn/15 text-warn' : 'bg-text/8 text-text'} ${mono ? 'font-mono' : ''}`;
+  if (onClick)
+    return (
+      <button type="button" onClick={onClick} data-tooltip={tooltip} className={`${look} cursor-pointer hover:bg-border/60`} data-companion-duty-chip={hook}>
+        {children}
+      </button>
+    );
   return (
-    <span className={`inline-flex items-center gap-1 rounded-full bg-text/8 px-2 py-0.5 text-meta text-text ${mono ? 'font-mono' : ''}`}>
+    <span className={look}>
       {children}
       {onRemove && (
         <button type="button" aria-label={`Remove ${label ?? ''}`} onClick={onRemove} className="text-muted hover:text-text">
@@ -220,10 +304,10 @@ const Reason = ({ children }: { children: ReactNode }) => (
   </p>
 );
 
-/** One field of the form: its label, then the control and its note. */
-function Field({ label, children, hook }: { label: string; children: ReactNode; hook: string }) {
+/** One field of the form: its label, then the control and its note. `lit`: the field a click on the card opened at. */
+function Field({ label, children, hook, lit }: { label: string; children: ReactNode; hook: string; lit?: boolean }) {
   return (
-    <div className="grid grid-cols-[110px_minmax(0,1fr)] items-start gap-x-3 gap-y-1 @max-[560px]:grid-cols-1" {...{ [`data-companion-duty-field`]: hook }}>
+    <div className={`-mx-1.5 grid grid-cols-[110px_minmax(0,1fr)] items-start gap-x-3 gap-y-1 rounded-lg px-1.5 py-0.5 transition-colors duration-700 @max-[560px]:grid-cols-1 ${lit ? 'bg-accent/15' : ''}`} {...{ [`data-companion-duty-field`]: hook }} data-companion-duty-field-lit={lit || undefined}>
       <span className="pt-1 text-ui text-text">{label}</span>
       <div className="flex min-w-0 flex-col gap-1">{children}</div>
     </div>
@@ -233,12 +317,25 @@ function Field({ label, children, hook }: { label: string; children: ReactNode; 
 /**
  * The duty form (boards 13 and 17): new (your sentence on top with Edit, the proposed fields with why each was picked)
  * or edit (the name with its switch, What to do, Last runs, Delete). Try it now shows what you'd get in a dashed box;
- * after a try, Save is the main button. Only Save makes it live.
+ * after a try, Save is the main button. Only Save makes it live. Opened from a card, it starts at `focus` (that field is
+ * lit and gets the focus) and, with `swapSource`, with the skill picker open for that source.
  */
-export function DutyForm({ companion, mode, initial, reasons, runs = [], onDone, onSaved }: { companion: NamedCompanion; mode: 'new' | 'edit'; initial: DutyDraft & Partial<Pick<CompanionDuty, 'runs'>>; reasons?: DutyProposal['reasons']; runs?: readonly DutyRun[]; onDone(): void; onSaved?(): void }) {
+export function DutyForm({ companion, mode, initial, reasons, runs = [], focus, swapSource, onDone, onSaved }: { companion: NamedCompanion; mode: 'new' | 'edit'; initial: DutyDraft & Partial<Pick<CompanionDuty, 'runs'>>; reasons?: DutyProposal['reasons']; runs?: readonly DutyRun[]; focus?: DutyField; swapSource?: string; onDone(): void; onSaved?(): void }) {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const [draft, setDraft] = useState<DutyDraft>({ id: initial.id, name: initial.name, sentence: initial.sentence, when: initial.when, sources: initial.sources, outcome: initial.outcome, on: initial.on });
+  const root = useRef<HTMLDivElement | null>(null);
+  const [lit, setLit] = useState<DutyField | null>(focus ?? null);
+  const [picking, setPicking] = useState<string | null>(swapSource ?? null);
+  // Opened at a field: it scrolls into view and its first control gets the focus; the tint fades after a moment.
+  useEffect(() => {
+    if (!focus) return;
+    const field = root.current?.querySelector<HTMLElement>(`[data-companion-duty-field="${focus}"]`);
+    field?.scrollIntoView({ block: 'nearest' });
+    if (!swapSource) field?.querySelector<HTMLElement>('textarea, input, button, [role="combobox"], [role="radio"][aria-checked="true"]')?.focus();
+    const timer = setTimeout(() => setLit(null), 1600);
+    return () => clearTimeout(timer);
+  }, [focus, swapSource]);
   const [editingSentence, setEditingSentence] = useState(mode === 'edit');
   const [tries, setTries] = useState<DutyRun[]>([]);
   const [trying, setTrying] = useState(false);
@@ -251,7 +348,8 @@ export function DutyForm({ companion, mode, initial, reasons, runs = [], onDone,
   const sources = draft.sources.map((sid) => companion.sources.find((s) => s.id === sid)).filter((s): s is SourceView => !!s);
   const conflict = outcomeConflict(draft.outcome, sources);
   const lastTry = tries[0] ?? null;
-  const input = () => ({ ...(draft.id ? { id: draft.id } : {}), name: draft.name.trim() || 'New duty', sentence: draft.sentence.trim(), when: draft.when, sources: draft.sources, outcome: draft.outcome, on: draft.on });
+  const input = () => draftToInput(draft);
+  const missing = sources.filter(skillNotFound);
   const tryIt = async () => {
     if (!client || trying || !draft.sentence.trim()) return;
     setTrying(true);
@@ -288,7 +386,7 @@ export function DutyForm({ companion, mode, initial, reasons, runs = [], onDone,
   const weekStart = Date.now() - 7 * 86_400_000;
   const history = [...tries, ...runs];
   return (
-    <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-3" data-companion-duty-form={mode}>
+    <div ref={root} className="flex flex-col gap-3 rounded-xl border border-border bg-card p-3" data-companion-duty-form={mode}>
       {mode === 'new' ? (
         <div className="flex flex-col gap-1">
           <span className="text-meta font-semibold text-muted">New duty</span>
@@ -305,7 +403,7 @@ export function DutyForm({ companion, mode, initial, reasons, runs = [], onDone,
         </div>
       ) : (
         <div className="flex items-center gap-3">
-          <input value={draft.name} maxLength={60} aria-label="Name" onChange={(e) => set({ name: e.target.value })} className={`${FIELD} h-7 min-w-0 flex-1 px-2.5 text-ui font-semibold`} data-companion-duty-name />
+          <input value={draft.name} maxLength={60} aria-label="Name" onChange={(e) => set({ name: e.target.value })} className={`${FIELD} h-7 min-w-0 flex-1 px-2.5 text-ui font-semibold`} data-companion-duty-name data-companion-duty-field="name" />
           <span className="flex items-center gap-2 text-meta text-muted">
             On
             <Switch checked={draft.on} label="On" onChange={(on) => set({ on })} />
@@ -319,19 +417,19 @@ export function DutyForm({ companion, mode, initial, reasons, runs = [], onDone,
         </Field>
       )}
       {mode === 'edit' && (
-        <Field label="What to do" hook="sentence">
+        <Field label="What to do" hook="sentence" lit={lit === 'sentence'}>
           <SentenceField companion={companion} value={draft.sentence} onChange={(sentence, found) => set({ sentence, sources: [...new Set([...draft.sources, ...found])] })} />
           <p className="text-meta text-muted">Plain words. Type / for a skill, @ for an MCP server.</p>
         </Field>
       )}
-      <Field label="When" hook="when">
+      <Field label="When" hook="when" lit={lit === 'when'}>
         <WhenField companion={companion} value={draft.when} onChange={(when) => set({ when })} />
         {reasons && <Reason>{reasons.when}</Reason>}
       </Field>
-      <Field label="Sources" hook="sources">
+      <Field label="Sources" hook="sources" lit={lit === 'sources'}>
         <div className="flex flex-wrap items-center gap-1.5" data-companion-duty-sources={draft.sources.length}>
           {sources.map((s) => (
-            <Chip key={s.id} mono onRemove={() => set({ sources: draft.sources.filter((x) => x !== s.id) })} label={s.name}>
+            <Chip key={s.id} mono warn={needsAttention(s.status)} onRemove={() => set({ sources: draft.sources.filter((x) => x !== s.id) })} label={s.name}>
               {s.name}
             </Chip>
           ))}
@@ -339,10 +437,22 @@ export function DutyForm({ companion, mode, initial, reasons, runs = [], onDone,
             add
           </Button>
         </div>
+        {missing.map((s) => (
+          <div key={s.id} className="flex flex-col gap-0.5" data-companion-duty-missing-skill={s.ref}>
+            <p className="flex flex-wrap items-center gap-x-1.5 text-meta text-warn">
+              <AlertTriangle size={12} aria-hidden />
+              {s.name} not found
+              <Button variant="quiet" size="sm" onClick={() => setPicking(s.id)} data-companion-duty-pick-skill={s.ref}>
+                Pick another skill
+              </Button>
+            </p>
+            <MissingSkillWhy companion={companion} source={s} />
+          </div>
+        ))}
         {reasons && <Reason>{reasons.sources}</Reason>}
         {!sources.length && <p className="text-meta text-muted">No sources: it uses its notes and its projects only.</p>}
       </Field>
-      <Field label="Outcome" hook="outcome">
+      <Field label="Outcome" hook="outcome" lit={lit === 'outcome'}>
         <SegmentedControl<DutyOutcome> mode="radio" size="sm" label="Outcome" segments={OUTCOMES} value={draft.outcome} onChange={(outcome) => set({ outcome })} className="self-start" />
         {reasons && <Reason>{reasons.outcome}</Reason>}
         <p className="text-meta text-muted">Mails and messages to other people are always drafts.</p>
@@ -397,9 +507,76 @@ export function DutyForm({ companion, mode, initial, reasons, runs = [], onDone,
           {saving ? 'Saving…' : 'Save'}
         </Button>
       </div>
+      {picking && (
+        <SkillPicker
+          companion={companion}
+          from={companion.sources.find((s) => s.id === picking) ?? null}
+          onClose={() => setPicking(null)}
+          onPick={(to) => {
+            const from = companion.sources.find((s) => s.id === picking);
+            setDraft((d) => (from ? swapSkill(d, { id: from.id, name: from.name }, to) : { ...d, sources: [...new Set([...d.sources, to.id])] }));
+            setPicking(null);
+          }}
+        />
+      )}
       {addingSource && <AddSourceDialog companion={companion} onClose={() => setAddingSource(false)} onAdded={(sourceId) => set({ sources: [...new Set([...draft.sources, sourceId])] })} />}
       {deleting && <ConfirmDialog title={`Delete “${draft.name}”?`} body="It stops running. Its runs go with it." confirmLabel="Delete" danger onConfirm={remove} onClose={() => setDeleting(false)} />}
     </div>
+  );
+}
+
+/**
+ * Another skill in place of one it can't find: the skills its profile and projects have, the close ones first, with
+ * why the old one isn't found. A skill that isn't one of its sources yet is added at Read when you pick it.
+ */
+function SkillPicker({ companion, from, onClose, onPick }: { companion: NamedCompanion; from: SourceView | null; onClose(): void; onPick(to: { id: string; name: string }): void }) {
+  const connection = useEngineConnection();
+  const client = connection.status === 'connected' ? connection.client : null;
+  const options = useSourceOptions(companion);
+  const profile = useProfiles((s) => (companion.profileId ? s.profiles.find((p) => p.id === companion.profileId) : s.profiles.find((p) => p.isDefault))?.name ?? null);
+  const [query, setQuery] = useState('');
+  const [busy, setBusy] = useState<string | null>(null);
+  const missing = from?.name ?? '/';
+  const all = useMemo(() => (options ? skillChoices(options, missing) : []), [options, missing]);
+  const list = all.filter((o) => !query.trim() || o.name.toLowerCase().includes(query.trim().toLowerCase()) || (o.description ?? '').toLowerCase().includes(query.trim().toLowerCase()));
+  const pick = async (option: SourceOption) => {
+    if (!client || busy) return;
+    const there = companion.sources.find((s) => s.kind === 'skill' && s.ref === option.ref);
+    if (there) return onPick({ id: there.id, name: option.name });
+    setBusy(option.ref);
+    try {
+      const { sourceId } = await client.call('companions.addSource', { id: companion.id, kind: 'skill', ref: option.ref, level: 'read', notes: '' });
+      onPick({ id: sourceId, name: option.name });
+    } catch (e) {
+      toast(`Could not add ${option.name}: ${(e as Error).message}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <Dialog title={from ? `Another skill for ${from.name}` : 'Pick a skill'} subtitle={from && options ? missingSkillWhy(from.name, options, profile) : undefined} width="md" placement="top" flush onClose={onClose} data-companion-duty-skill-picker>
+      <div className="flex flex-col gap-2 p-3">
+        <input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find a skill" aria-label="Find a skill" className={`${FIELD} h-7 w-full px-2.5 text-ui`} data-companion-duty-skill-filter />
+        {!options ? (
+          <p className="px-1 text-meta text-muted">Loading skills…</p>
+        ) : !list.length ? (
+          <p className="px-1 text-meta text-muted">{all.length ? 'No skill matches.' : 'No skills are installed for this companion.'}</p>
+        ) : (
+          <ul role="list" className="flex max-h-80 flex-col overflow-y-auto">
+            {list.map((o, i) => (
+              <li key={o.ref}>
+                {i === 0 && o.close && <p className="px-2 pt-1 pb-0.5 text-meta font-semibold text-muted">Closest</p>}
+                {i > 0 && !o.close && list[i - 1]!.close && <p className="px-2 pt-2 pb-0.5 text-meta font-semibold text-muted">All skills</p>}
+                <button type="button" disabled={!!busy} aria-busy={busy === o.ref || undefined} onClick={() => void pick(o)} className="flex w-full min-w-0 items-baseline gap-2 rounded-md px-2 py-1 text-left hover:bg-border/45 disabled:opacity-60" data-companion-duty-skill-choice={o.ref}>
+                  <span className="shrink-0 font-mono text-ui text-text">{busy === o.ref ? 'Adding…' : o.name}</span>
+                  <span className="min-w-0 flex-1 truncate text-meta text-muted">{o.description}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </Dialog>
   );
 }
 

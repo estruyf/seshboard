@@ -1843,6 +1843,15 @@ describe('Companions: duties', () => {
     expect(companions.infos()[0]!.duties[0]!.nextAt).not.toBeNull();
   });
 
+  it('runs again when you save it with another source in place of the one it paused on', async () => {
+    const { companions, id, gmail } = await make(answering(false, []));
+    const dutyId = companions.saveDuty(id, { name: 'Invoice replies', sentence: 'check invoices', when: { kind: 'every', hours: 2 }, sources: [gmail], outcome: 'tell' });
+    companions.removeSource(id, gmail);
+    expect(companions.infos()[0]!.duties[0]!.paused?.reason).toBe('its source was removed');
+    companions.saveDuty(id, { id: dutyId, name: 'Invoice replies', sentence: 'check invoices', when: { kind: 'every', hours: 2 }, sources: [], outcome: 'tell' });
+    expect(companions.infos()[0]!.duties[0]!.paused).toBeNull();
+  });
+
   it('pauses the duties that use a source you remove', async () => {
     const { companions, id, gmail } = await make(answering(false, []));
     companions.saveDuty(id, { name: 'Invoice replies', sentence: 'check invoices', when: { kind: 'every', hours: 2 }, sources: [gmail], outcome: 'tell' });

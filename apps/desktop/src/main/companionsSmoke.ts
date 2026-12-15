@@ -1,7 +1,7 @@
 import type { BrowserWindow } from 'electron';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { setFieldValue, settle, until, waitInPage } from './pageDriver.ts';
 
 // The smoke step of companions (#424). Everything runs on stand-ins: the companion's own session and the session it
@@ -1492,6 +1492,74 @@ async function activityFilterAndWidth(win: BrowserWindow, deps: CompanionsSmoke,
 }
 
 /**
+ * Editing a duty from its card (after the duty is saved): the card at rest and under the pointer, Edit opens the form
+ * at What to do, the When chip opens it at When, and a skill that went (its folder renamed, then Test again) shows Not
+ * found with Pick another skill, which opens the form with the skill picker: /smoke-notes is not in it, and it says why.
+ * The skill comes back at the end, so the duty runs again for the brief.
+ */
+async function dutyEditChecks(win: BrowserWindow, deps: CompanionsSmoke, card: string, skillDir: string, into: (selector: string) => Promise<unknown>): Promise<string | null> {
+  const duty = `${card}.querySelector('[data-companion-duty]')`;
+  await into('[data-companion-duty]');
+  if (!(await waitInPage(win, `!!${duty}?.querySelector('[data-companion-duty-edit]') && !!${duty}.querySelector('[data-companion-duty-menu]') && !!${duty}.querySelector('[data-companion-duty-chip="when"]') && ${duty}.querySelector('[data-companion-duty-chip="outcome"]')?.tagName === 'BUTTON'`, 3_000))) return 'the duty card has no Edit, ⋯ or chips to click';
+  await deps.shotBoth('companion-duty-card');
+  // Under the pointer: the card's tint deepens and its name is underlined.
+  const rect = (await js(win, `(() => { const r = ${duty}.querySelector('[data-companion-duty-open]').getBoundingClientRect(); return { x: Math.round(r.left + 20), y: Math.round(r.top + 6) }; })()`)) as { x: number; y: number };
+  win.webContents.sendInputEvent({ type: 'mouseMove', x: rect.x, y: rect.y });
+  if (!(await waitInPage(win, `${duty}.matches(':hover')`, 2_000))) return 'the pointer over the duty card did not hover it';
+  await deps.shotBoth('companion-duty-card-hover');
+  win.webContents.sendInputEvent({ type: 'mouseMove', x: 1, y: 1 });
+  const form = `${card}.querySelector('[data-companion-duty-form="edit"]')`;
+  const closeForm = async () => {
+    await js(win, `${form}?.querySelector('[data-companion-duty-cancel]')?.click()`);
+    return waitInPage(win, `!${form} && !!${duty}`, 3_000);
+  };
+  await js(win, `${duty}.querySelector('[data-companion-duty-edit]').click()`);
+  if (!(await waitInPage(win, `!!${form} && ${form}.querySelector('[data-companion-duty-field-lit]')?.dataset.companionDutyField === 'sentence' && document.activeElement === ${form}.querySelector('textarea[data-companion-duty-sentence]') && !!${form}.querySelector('[data-companion-duty-name]')?.value`, 3_000))) return 'Edit did not open the filled-in form at What to do';
+  await deps.shotBoth('companion-duty-edit');
+  if (!(await closeForm())) return 'Cancel did not close the duty form';
+  await js(win, `${duty}.querySelector('[data-companion-duty-chip="when"]').click()`);
+  if (!(await waitInPage(win, `!!${form} && ${form}.querySelector('[data-companion-duty-field-lit]')?.dataset.companionDutyField === 'when' && ${form}.querySelector('[data-companion-duty-field="when"]').contains(document.activeElement)`, 3_000))) return 'the When chip did not open the form at When';
+  await deps.shotBoth('companion-duty-edit-when');
+  if (!(await closeForm())) return 'Cancel did not close the duty form';
+  // The skill goes: Test again finds it Not found, and the card offers Pick another skill.
+  // Out of the skills folder: a renamed folder inside it would still be found by its SKILL.md's name.
+  const gone = join(dirname(dirname(skillDir)), 'smoke-notes-gone');
+  renameSync(skillDir, gone);
+  // A second skill to offer in its place, close by its first word.
+  const other = join(dirname(skillDir), 'smoke-tasks');
+  mkdirSync(other, { recursive: true });
+  writeFileSync(join(other, 'SKILL.md'), '---\nname: smoke-tasks\ndescription: Reads the smoke tasks.\n---\n\nList the tasks.\n');
+  try {
+    const line = `${card}.querySelector('[data-companion-source="smoke-notes"]')`;
+    await js(win, `${line}.querySelector('[data-companion-source-open]').click()`);
+    if (!(await waitInPage(win, `!!${line}?.querySelector('[data-companion-source-retest]')`, 3_000))) return 'the skill’s line did not open with Test again';
+    await js(win, `${line}.querySelector('[data-companion-source-retest]').click()`);
+    const pick = `${duty}?.querySelector('[data-companion-duty-pick-skill="smoke-notes"]')`;
+    if (!(await waitInPage(win, `!!${pick} && ${duty}.querySelector('[data-companion-duty-problem]')?.innerText.includes('/smoke-notes not found') && !!${duty}.querySelector('[data-companion-duty-problem-why]')?.innerText`, 8_000))) return `a skill that went did not show Not found with Pick another skill (${String(await js(win, `${duty}?.innerText.slice(0, 400)`))})`;
+    await js(win, `${line}.querySelector('[data-companion-source-open]').click()`);
+    await into('[data-companion-duty]');
+    await deps.shotBoth('companion-duty-not-found');
+    await js(win, `${pick}.click()`);
+    const picker = `document.querySelector('[data-companion-duty-skill-picker]')`;
+    if (!(await waitInPage(win, `!!${form} && !!${picker} && !${picker}.querySelector('[data-companion-duty-skill-choice="smoke-notes"]') && !!${picker}.querySelector('[data-companion-duty-skill-choice="smoke-tasks"]') && ${picker}.innerText.includes('Closest') && ${picker}.innerText.includes('The closest there is /smoke-tasks') && !!${picker}.querySelector('[data-companion-duty-skill-filter]')`, 5_000))) return `Pick another skill did not open the picker without /smoke-notes and with why (${String(await js(win, `${picker}?.innerText.slice(0, 300)`))})`;
+    await deps.shotBoth('companion-duty-skill-picker');
+    await js(win, `${picker}.querySelector('[data-dialog-close], [aria-label="Close"]')?.click()`);
+    if (!(await waitInPage(win, `!${picker}`, 3_000))) return 'the skill picker did not close';
+    if (!(await closeForm())) return 'Cancel did not close the duty form';
+  } finally {
+    renameSync(gone, skillDir);
+    rmSync(other, { recursive: true, force: true });
+  }
+  const line = `${card}.querySelector('[data-companion-source="smoke-notes"]')`;
+  await js(win, `${line}.querySelector('[data-companion-source-open]').click()`);
+  await waitInPage(win, `!!${line}?.querySelector('[data-companion-source-retest]')`, 3_000);
+  await js(win, `${line}.querySelector('[data-companion-source-retest]').click()`);
+  if (!(await waitInPage(win, `${line}?.dataset.companionSourceState === 'ok' && !${duty}.querySelector('[data-companion-duty-problem]')`, 8_000))) return 'the skill back in its folder did not work again';
+  await js(win, `${line}.querySelector('[data-companion-source-open]').click()`);
+  return null;
+}
+
+/**
  * How it works for you (#424, boards 11 to 23), on Smokey: set to Proactive; a `/` skill (a made-up one in the throwaway
  * project) added through Add a source, with its status line; a duty from one sentence, its proposal's fields and
  * reasons, Try it now's card while the duty is not live yet, then Save; the brief through the stand-in agent, with its
@@ -1604,6 +1672,8 @@ async function companionWorkChecks(win: BrowserWindow, deps: CompanionsSmoke, ct
     await js(win, `${form}.querySelector('[data-companion-duty-save]').click()`);
     if (!(await waitInPage(win, `${card}.querySelector('[data-companion-duties]')?.dataset.companionDuties === '1' && !!${card}.querySelector('[data-companion-duty] [data-companion-duty-chips]')`, 5_000))) return 'Save did not make the duty live in the list';
     const dutyName = String(await js(win, `${card}.querySelector('[data-companion-duty]').dataset.companionDuty`));
+    const editCheck = await dutyEditChecks(win, deps, card, skillDir, into);
+    if (editCheck) return editCheck;
 
     // An event on Do it: its rule hint, Allow, then the event: a did-on-its-own card and the log entry.
     await into('[data-companion-wakes-on]');
@@ -1643,7 +1713,7 @@ async function companionWorkChecks(win: BrowserWindow, deps: CompanionsSmoke, ct
     await deps.shotBoth('companion-brief');
     const did = `${chat}?.querySelector('[data-companion-card="did"]')`;
     if (!(await waitInPage(win, `(${scrollExpr(chat, 'end')}, !!${did} && !!${did}.querySelector('[data-companion-card-action="undo"]') && !!${did}.querySelector('[data-companion-card-action="stop"]'))`, 5_000))) return 'the did-on-its-own card with Undo and Stop doing this is not in its chat';
-    return `ok: Settings read Who it is, Where it works, What it may do, How it works for you and Duties with a sticky index; Proactive took and the header said it; its Limits were all off with used today, and Wake-ups went on and off; Add a source offered Reload skills and Add anyway for a skill it could not find, listed the skills for / all on screen as a combobox, ↓ and ↑ moved and wrapped, Escape closed only the list, Enter picked the made-up /smoke-notes for /smoke and its line said Works; one sentence proposed a duty In the brief with /smoke-notes and Tell me, each with why, Try it now showed its card while the duty was not live, and Save made it live; Do it on an event showed → push to dev and a hint whose Allow set the rule, and the event left a did-on-its-own card with Undo and an entry in the log; Run it now wrote the brief with its card and "Duties: ${dutyName}, nothing new"; On demand greyed out the rest`;
+    return `ok: Settings read Who it is, Where it works, What it may do, How it works for you and Duties with a sticky index; Proactive took and the header said it; its Limits were all off with used today, and Wake-ups went on and off; Add a source offered Reload skills and Add anyway for a skill it could not find, listed the skills for / all on screen as a combobox, ↓ and ↑ moved and wrapped, Escape closed only the list, Enter picked the made-up /smoke-notes for /smoke and its line said Works; one sentence proposed a duty In the brief with /smoke-notes and Tell me, each with why, Try it now showed its card while the duty was not live, and Save made it live; its card's Edit opened the form at What to do and its When chip at When, and with its skill gone, Pick another skill opened the picker with /smoke-notes and why; Do it on an event showed → push to dev and a hint whose Allow set the rule, and the event left a did-on-its-own card with Undo and an entry in the log; Run it now wrote the brief with its card and "Duties: ${dutyName}, nothing new"; On demand greyed out the rest`;
   } finally {
     rmSync(join(ctx.projectPath, '.claude'), { recursive: true, force: true });
     await js(win, `document.querySelector('[data-close-settings]')?.click()`).catch(() => {});

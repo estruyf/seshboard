@@ -6353,7 +6353,7 @@
     },
     {
       "id": "feature:companion-duties",
-      "name": "A companion's duties: standing orders in one sentence; it proposes the name, when (in the brief, at a time, every few hours, or on an event), sources and outcome (Tell me, Draft for me, Do it) with why for each, Try it now shows what you'd get, and only Save makes it live; / and @ in the sentence add sources, with Did you mean for a name it can't find; in the chat a Save as duty? card (or Update it for a duplicate) and a Change card for a change you ask for; nothing new sends nothing, and a source that stops working pauses it with one card until it works again",
+      "name": "A companion's duties: standing orders in one sentence; it proposes the name, when (in the brief, at a time, every few hours, or on an event), sources and outcome (Tell me, Draft for me, Do it) with why for each, Try it now shows what you'd get, and only Save makes it live; / and @ in the sentence add sources, with Did you mean for a name it can't find; in the chat a Save as duty? card (or Update it for a duplicate) and a Change card for a change you ask for; nothing new sends nothing, and a source that stops working pauses it with one card until it works again; each duty card has Edit and a ⋯ menu (Edit, Run now, Delete), its chips open the form at that field, and a skill it can't find says why and offers Pick another skill, closest first",
       "page": "sessions/orchestrator"
     },
     {
