@@ -175,6 +175,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Changed
 
+- **Codex commands get a short label.** A Codex command's line in the conversation now says what it does, as Claude Code's do: settings in front (`CACHE=… pnpm lint`) and log redirects are left out, a heredoc says which file it writes or which script it runs, and a command of several parts names each by its program. Open the line for the full command.
 - **Run in background moved into the send menu.** It is no longer a separate button that came and went next to Stop. Find it in the send button's ▾ menu, under Steer and Queue, while Claude runs a command or an agent. `Ctrl+B` and the palette work as before.
 - **Codex's commands read like Claude Code's.** A Codex command that reads lines of a file (`sed -n`, `head`), searches (`rg`, `grep`) or lists a folder (`ls`) now shows as a Read (with its lines in the label, for every agent), Grep or LS card instead of a long shell line, and a shell Codex wraps twice shows as the command itself. A command that does more than that stays a Bash card.
 - **A session another agent starts reports back by default.** When a session starts another with `start_session`, it now gets a Session update each time that session's turn ends, whichever agent runs it. Before, it had to ask for it, and a Codex session often did not.
