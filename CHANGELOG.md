@@ -206,6 +206,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **Long Copilot sessions open quickly.** A Copilot session with a long history could show "Loading the conversation…" for seconds every time you opened it. It now opens at once, and new messages come in without reading the whole history again.
 - **Links in your own messages open.** A web address in a message you sent now works as a link in a companion's chat or a session on another computer, in a question to a companion and in a reply passed on to a session, on the computer and on your phone. It opens as links in the agent's answers do.
 - **The rail closes Settings.** Sessions, Projects and the other items with a page on the rail now close Settings, also when you opened it from a companion's view or entered that view from Settings. Before, Sessions could leave Settings on screen.
 - **⌘F searches Settings over another computer's session.** With Settings open over a session on another computer, ⌘F now puts the cursor in Settings' search. Before, it opened find in the session behind Settings.

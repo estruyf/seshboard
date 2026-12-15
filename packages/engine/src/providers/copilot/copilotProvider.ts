@@ -93,7 +93,7 @@ export function copilotProvider({ profileId, copilotHome, userHome, shellEnv = a
         return { sessionId, pid: holder(sessionId) ?? 0, status: liveStatusOf(events), updatedAt };
       });
     },
-    subagent: async (sessionId, toolUseId) => copilotSubagent(await source.events(sessionId), toolUseId),
+    subagent: async (sessionId, toolUseId) => copilotSubagent(await source.transcriptEvents(sessionId), toolUseId),
     // The session's whole folder: its events, workspace.yaml and Copilot's file-change captures.
     trashPaths: (sessionId) => (SESSION_ID.test(sessionId) ? [join(dir, sessionId)] : []),
     files: {

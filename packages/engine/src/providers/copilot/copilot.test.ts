@@ -393,7 +393,7 @@ describe('copilotProvider', () => {
     expect([...files.files().keys()]).toEqual([ID]);
   });
 
-  it("reads through Copilot's API once its runtime runs, and the files before that", async () => {
+  it("reads the files, and through Copilot's API a session without one once its runtime runs", async () => {
     const home = tempDir();
     const dir = join(home, 'session-state');
     writeSession(dir, ID, EVENTS);
@@ -428,8 +428,12 @@ describe('copilotProvider', () => {
     await adapter.driver!.status();
     // The profile's own login, and the runtime's switch for MCP Apps.
     expect(runtimeEnv).toMatchObject({ COPILOT_HOME: home, COPILOT_MCP_APPS: 'true' });
-    expect(await adapter.source.messages(ID)).toHaveLength(1);
-    expect(asked).toEqual([ID]);
+    // The file stays quicker than Copilot's pages of whole events: the API reads only a session without one.
+    expect(await adapter.source.messages(ID)).toHaveLength(fromFile);
+    expect(asked).toEqual([]);
+    const NO_FILE = '0f0f0f0f-0000-4000-8000-000000000003';
+    expect(await adapter.source.messages(NO_FILE)).toHaveLength(1);
+    expect(asked).toEqual([NO_FILE]);
     expect(await adapter.inUse!(OTHER)).toBe(true);
     expect(await adapter.inUse!(ID)).toBe(false);
     // Open in Copilot CLI: its status from the events on disk, its process from a lock when there is one.
