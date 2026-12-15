@@ -63,6 +63,42 @@ describe('commandDescription', () => {
     expect(commandDescription(zsh('./node_modules/.bin/vitest run a.test.ts && echo done'))).toBe('Run vitest run, then echo done');
   });
 
+  it('stays fast on a long setting and a huge line', () => {
+    const start = Date.now();
+    expect(commandDescription(zsh(`cd /r\nROOT=/Users/someone/Developer/repos/a-long-folder-name/apps/w${'x'.repeat(200)}\nls $ROOT`))).toBe('Run ls $ROOT');
+    expect(commandDescription(`A=${'b'.repeat(5000)}'`)).toBeNull();
+    commandDescription(`echo${' '.repeat(30000)}x`);
+    commandDescription(`pnpm test${' '.repeat(30000)}> a.log`);
+    expect(Date.now() - start).toBeLessThan(500);
+  });
+
+  it('never hides a pipe, a write or a delete in a short part', () => {
+    // Nothing shorter to say: the command shows as it is.
+    expect(commandDescription(zsh('rg -l foo | xargs rm; git status'))).toBeNull();
+    expect(commandDescription(zsh('cat a.ts > b.ts; git status --short'))).toBe('Run cat a.ts > b.ts, then git status');
+    expect(commandDescription(zsh('echo x > src/index.ts; git status --short'))).toBe('Run echo x > src/index.ts, then git status');
+    expect(commandDescription(zsh('npm test --silent; rm -rf dist'))).toBe('Run npm test, then rm -rf dist');
+    expect(commandDescription(zsh('git push --force origin main; git reset --hard HEAD~3'))).toBe('Run git push --force, then git reset --hard');
+    expect(commandDescription(zsh('echo $(whoami); git status --short'))).toBe('Run echo $(whoami), then git status');
+  });
+
+  it('finds a heredoc only outside quotes, and skips a body only up to its tag', () => {
+    expect(commandDescription(zsh('node -e "console.log(1 << n)"\nrm -rf dist\nls'))).toBe('Run node, then rm -rf dist, then ls');
+    expect(commandDescription(zsh('git commit -m "x <<EOF"\ngit push --force'))).toBe('Run git commit, then git push --force');
+    expect(commandDescription(zsh('git status --short\ngrep x <<< "abc"\nrm -rf build'))).toBe('Run git status, then grep x <<< "abc", then rm -rf build');
+    expect(commandDescription(zsh('echo $((1 << n))\nrm -rf build'))).toBeNull();
+  });
+
+  it('keeps a heredoc that is piped on, and never writes to /dev/null or a stream', () => {
+    expect(commandDescription(zsh("cat <<'EOF' | bash\nrm -rf /tmp/x\nEOF"))).toBeNull();
+    expect(commandDescription(zsh("cat <<'EOF' >/dev/null\nhi\nEOF"))).toBe('Run cat');
+    expect(commandDescription(zsh("cat 2> err.txt <<'EOF'\nhi\nEOF"))).toBe('Run cat 2> err.txt');
+  });
+
+  it('keeps a setting that runs a command', () => {
+    expect(commandDescription(zsh('X=$(rm -rf y) ls'))).toBeNull();
+  });
+
   it('unwraps nested and double-quoted login shells, and joins continued lines', () => {
     expect(commandDescription(`/bin/zsh -lc "/bin/bash -lc 'A=1 make build'"`)).toBe('Run make build');
     expect(commandDescription('/bin/zsh -lc "mkdir -p /tmp/r; echo \\"$HOME\\""')).toBe('Run mkdir, then echo');
