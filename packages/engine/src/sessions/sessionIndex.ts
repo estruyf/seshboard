@@ -106,6 +106,16 @@ export interface SessionIndexOptions {
 }
 
 const SESSION_FILE = /^([^\\/]+)[\\/]([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i;
+
+/**
+ * Whether `path` holds a newer conversation than `other`, two transcript files of one session. A file with no message
+ * (only the bookkeeping lines Claude Code appends when a session exits) never wins, and a tie keeps `other`.
+ */
+export function holdsNewerConversation(path: string, other: string): boolean {
+  const at = readLastActivity(path);
+  return at !== null && at > (readLastActivity(other) ?? -Infinity);
+}
+
 const TITLE_MAX = 300;
 
 const oneLine = (text: string, max: number) => {
@@ -139,7 +149,6 @@ export class SessionIndex {
   /** When each session's transcript was last written, as the file watcher saw it. */
   private readonly written = new Map<string, number>();
   /** Sessions with a transcript in more than one folder, at the last full scan or since. */
-  private duplicates = new Set<string>();
   private readonly statements;
 
   constructor(private readonly options: SessionIndexOptions) {
@@ -239,11 +248,12 @@ export class SessionIndex {
   }
 
   /**
-   * The one transcript file of a session, for reading it directly; null when unknown or when the session has files in
-   * more than one folder (the SDK's reader then picks one itself).
+   * The transcript file of a session, for reading it directly; null when unknown. A session with files in more than one
+   * folder gets the one with the conversation (`holdsNewerConversation`): the SDK's reader takes the first it finds,
+   * which can be a file of bookkeeping lines only, and would return no messages.
    */
   transcriptFile(sessionId: string): string | null {
-    return this.duplicates.has(sessionId) ? null : this.pathFor(sessionId);
+    return this.pathFor(sessionId);
   }
 
   /**
@@ -531,7 +541,6 @@ export class SessionIndex {
   /** Maps session id → transcript file for every top-level transcript under each profile's projects/. */
   private scanFiles(): Map<string, TranscriptFile> {
     const files = new Map<string, TranscriptFile>();
-    const duplicates = new Set<string>();
     for (const { dir: root, profileId, provider } of this.options.projectsDirs()) {
       if (provider) {
         for (const [id, path] of provider.files()) {
@@ -559,13 +568,13 @@ export class SessionIndex {
           const path = join(root, dir, name);
           const stat = statSync(path, { throwIfNoEntry: false });
           if (!stat?.isFile()) continue;
-          // The same session in two folders (a moved project): the first, as the SDK's reader finds it.
-          if (files.has(match[2]!)) duplicates.add(match[2]!);
-          else files.set(match[2]!, { path, mtime: Math.round(stat.mtimeMs), size: stat.size, profileId });
+          // The same session in two folders (a moved project, or a session that moved to another worktree): the file
+          // with the conversation, not the first one found.
+          const known = files.get(match[2]!);
+          if (!known || holdsNewerConversation(path, known.path)) files.set(match[2]!, { path, mtime: Math.round(stat.mtimeMs), size: stat.size, profileId });
         }
       }
     }
-    this.duplicates = duplicates;
     return files;
   }
 
@@ -636,10 +645,14 @@ export class SessionIndex {
     this.publish(upserted.map((e) => e.summary), removed);
   }
 
-  private fileChanged(sessionId: string, path: string, profileId: string): void {
-    // A second file for a known session, while the first is still there.
-    const known = this.entries.get(sessionId)?.path;
-    if (known && known !== path && existsSync(known) && existsSync(path)) this.duplicates.add(sessionId);
+  private fileChanged(sessionId: string, changedPath: string, profileId: string): void {
+    // Another file of a known session, while the known one is still there: stay on the one with the conversation.
+    // Claude Code appends its bookkeeping lines to both when a session exits, so a write is no sign of the right one,
+    // and the other file going away leaves the session as it is.
+    const known = this.entries.get(sessionId);
+    const keep = known?.path && known.path !== changedPath && existsSync(known.path) && (!existsSync(changedPath) || !holdsNewerConversation(changedPath, known.path));
+    const path = keep ? known.path! : changedPath;
+    if (keep) profileId = known.summary.profileId;
     this.changed.set(sessionId, { path, profileId });
     this.written.set(sessionId, Date.now());
     let runner = this.perFile.get(sessionId);

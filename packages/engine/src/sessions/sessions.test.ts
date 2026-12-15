@@ -410,16 +410,42 @@ describe('SessionIndex', () => {
     expect(t.index.get(ID_A)!.updatedAt).toBe(start + 1_000);
   });
 
-  it('reads a session with files in two folders the SDK way, and keeps the first folder\u2019s file', async () => {
+  it('reads a session with files in two folders from the one with the newest conversation', async () => {
     const t = setup([info(ID_A), info(ID_B)]);
+    const message = (at: string) => `${JSON.stringify({ type: 'user', timestamp: at })}\n`;
+    const bookkeeping = `${JSON.stringify({ type: 'last-prompt', sessionId: ID_A })}\n${JSON.stringify({ type: 'custom-title', customTitle: 'Moved', sessionId: ID_A })}\n`;
     mkdirSync(join(t.projectsDir, '-other'));
-    writeFileSync(join(t.projectsDir, '-other', `${ID_A}.jsonl`), '{"type":"user"}\n');
-    writeFileSync(join(t.projectsDir, '-repo', `${ID_A}.jsonl`), '{"type":"user"}\n');
+    mkdirSync(join(t.projectsDir, '-third'));
+    // The folder the session moved to holds only bookkeeping lines: the conversation stays in the file it started in.
+    writeFileSync(join(t.projectsDir, '-other', `${ID_A}.jsonl`), bookkeeping);
+    writeFileSync(join(t.projectsDir, '-repo', `${ID_A}.jsonl`), message('2026-12-01T10:00:00Z') + bookkeeping);
+    writeFileSync(join(t.projectsDir, '-third', `${ID_A}.jsonl`), message('2026-11-01T10:00:00Z'));
     writeFileSync(join(t.projectsDir, '-repo', `${ID_B}.jsonl`), '{"type":"user"}\n');
     await t.index.refresh();
-    expect(t.index.pathFor(ID_A)).toBe(join(t.projectsDir, '-other', `${ID_A}.jsonl`));
-    expect(t.index.transcriptFile(ID_A)).toBeNull();
+    expect(t.index.transcriptFile(ID_A)).toBe(join(t.projectsDir, '-repo', `${ID_A}.jsonl`));
     expect(t.index.transcriptFile(ID_B)).toBe(join(t.projectsDir, '-repo', `${ID_B}.jsonl`));
+  });
+
+  it('stays on the file with the conversation when the session\u2019s other file is written or removed', async () => {
+    const { index, changes, transcriptChanges, projectsDir, infos } = setup([]);
+    index.start();
+    await until(() => changes.length === 1);
+    infos.set(ID_A, info(ID_A));
+    const real = join(projectsDir, '-repo', `${ID_A}.jsonl`);
+    await writeUntilSeen(real, () => index.snapshot().sessions.length === 1);
+    appendFileSync(real, `${JSON.stringify({ type: 'user', timestamp: '2026-12-01T10:00:00Z' })}\n`);
+    expect(index.transcriptFile(ID_A)).toBe(real);
+    mkdirSync(join(projectsDir, '-other'));
+    const stub = join(projectsDir, '-other', `${ID_A}.jsonl`);
+    const seen = transcriptChanges.length;
+    writeFileSync(stub, `${JSON.stringify({ type: 'last-prompt', sessionId: ID_A })}\n`);
+    await until(() => transcriptChanges.length > seen);
+    expect(index.transcriptFile(ID_A)).toBe(real);
+    const before = transcriptChanges.length;
+    unlinkSync(stub);
+    await until(() => transcriptChanges.length > before);
+    expect(index.snapshot().sessions.map((s) => s.id)).toEqual([ID_A]);
+    expect(index.transcriptFile(ID_A)).toBe(real);
   });
 
   it('follows transcript writes and deletions through the file watcher', async () => {
