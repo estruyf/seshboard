@@ -33,14 +33,20 @@ const SCRIPTS: Record<string, string> = {
   sqlite3: 'SQL',
 };
 
-/** Programs whose part is never cut short, because their arguments say what they remove, move or kill. */
-const NEVER_SHORT = new Set(['rm', 'rmdir', 'mv', 'dd', 'sudo', 'kill', 'pkill', 'killall', 'shred', 'truncate', 'chmod', 'chown']);
+/**
+ * The only parts a description cuts short, when it names several: commands that change nothing whatever their
+ * arguments, by program and (for git and gh) the subcommand. Anything else keeps its whole text, because a flag
+ * (`--force`, `-i`, `-delete`) or an argument (`git checkout -- .`) may be what removes or rewrites files.
+ */
+const SHORT_PROGRAMS = new Set(['ls', 'pwd', 'which', 'wc', 'echo', 'date', 'whoami', 'du', 'df', 'ps', 'tree', 'file', 'stat']);
+const SHORT_GIT = new Set(['status', 'log', 'diff', 'show', 'fetch', 'rev-parse', 'ls-files', 'blame', 'describe', 'merge-base', 'show-ref', 'shortlog', 'grep']);
+const SHORT_GH_ACTIONS = new Set(['view', 'list', 'status', 'diff', 'checks']);
 
-/** Flags a short part keeps, because they make a command destructive (`git push --force`, `git reset --hard`, `rm -rf`). */
-const KEPT_FLAG = /^(?:--force(?:-with-lease)?|--hard|--delete|--no-verify|--mirror|-D|-[A-Za-z]*f[A-Za-z]*)$/;
+/** Flags of git and gh that take the next word as their value (`git -C repo status`, `gh -R owner/repo pr view`). */
+const FLAG_WITH_VALUE = new Set(['-C', '-c', '--git-dir', '--work-tree', '-R', '--repo']);
 
-/** Flags of common programs that take the next word as their value (`git -C repo`, `pnpm --filter app`). */
-const FLAG_WITH_VALUE = new Set(['-C', '-c', '--filter', '-F', '--dir', '--prefix', '--repo', '-R', '--cwd', '-w', '--workspace']);
+/** How many heredocs a command may open before its description gives up (each one scans the lines after it). */
+const MAX_HEREDOCS = 20;
 
 /** How many parts a description names before it says how many more there are. */
 const MAX_PARTS = 3;
@@ -83,6 +89,20 @@ function outsideQuotes(text: string, visit: (i: number) => boolean | void): void
   }
 }
 
+/** Whether `text` ends inside a quote (a string that goes on to the next line). */
+function endsInQuote(text: string): boolean {
+  let quote: string | null = null;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!;
+    if (quote) {
+      if (c === '\\' && quote === '"') i++;
+      else if (c === quote) quote = null;
+    } else if (c === "'" || c === '"') quote = c;
+    else if (c === '\\') i++;
+  }
+  return quote !== null;
+}
+
 /** Whether `text` has any of `chars` outside quotes. */
 function hasUnquoted(text: string, chars: string): boolean {
   let found = false;
@@ -108,16 +128,21 @@ function heredocAt(line: string): { index: number; tag: string; dash: boolean } 
 /**
  * The command's parts, in order: each line outside a heredoc's body, split at `&&`, `||` and `;` outside quotes. A
  * body is skipped only up to its closing tag; with none, no line is skipped, so a `<<` that was no heredoc hides nothing.
+ * Null when the parts cannot all be named: a line too long to read whole, a string that goes on to the next line, or
+ * too many heredocs.
  */
-function parts(command: string): string[] {
+function parts(command: string): string[] | null {
   const out: string[] = [];
   // A backslash before a newline joins the two lines.
   const lines = command.replace(/\\\n/g, '').split('\n');
+  let heredocs = 0;
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!.slice(0, MAX_LINE);
+    const line = lines[i]!;
+    if (line.length > MAX_LINE || endsInQuote(line)) return null;
     out.push(...splitLine(line));
     const heredoc = heredocAt(line);
     if (!heredoc) continue;
+    if (++heredocs > MAX_HEREDOCS) return null;
     const end = lines.findIndex((l, j) => j > i && (heredoc.dash ? l.replace(/^\t+/, '') : l).trim() === heredoc.tag);
     if (end > i) i = end;
   }
@@ -152,9 +177,9 @@ function withoutSettings(part: string): string {
   return current.trim() ? current : part;
 }
 
-/** A part that only sets up the shell for the rest (`cd x`, `set -e`, `source env.sh`, `ROOT=/x`). */
+/** A part that only sets up the shell for the rest (`cd x`, `set -e`, `export X=1`, `ROOT=/x`). A sourced script runs code, so it is no set-up. */
 const isSetup = (part: string) =>
-  /^(?:cd(?:\s+\S+)?|set\s+[-+][\w\s-]*|export\s+[A-Za-z_]\w*=\S*|(?:source|\.)\s+\S+)$/.test(part) ||
+  /^(?:cd(?:\s+\S+)?|set\s+[-+][\w\s-]*|export\s+[A-Za-z_]\w*=\S*)$/.test(part) ||
   (/^[A-Za-z_]\w*=/.test(part) && withoutSettings(part) === part && !part.includes('$(') && !part.includes('`'));
 
 /** A redirect of noise only: `2>&1`, to `/dev/null` or to a `.log` file. Any other redirect writes a file, so it stays. */
@@ -191,22 +216,24 @@ function readLabel(text: string): string | null {
 function heredocLabel(text: string, program: string, words: string[], index: number): string {
   // Piped on (`cat <<X | bash`, `cat <<X | tee f`): the first line says where it goes, so it stays whole.
   if (hasUnquoted(text, '|')) return text;
-  // The file a heredoc goes to: `cat > f <<X`, `cat <<X >> f` (not `2> f`, `&> f` or `/dev/null`).
-  const target = /(?<![\d&>])(>>?)(?!&)\s*("[^"]+"|'[^']+'|[^\s<>|;&]+)/.exec(text);
+  // The file a heredoc's text goes to: `cat > f <<X`, `cat <<X >> f`, `cat <<X &> f` (not `2> f` or `/dev/null`).
+  const target = /(?<![\d>])(&?>>?)(?!&)\s*("[^"]+"|'[^']+'|[^\s<>|;&]+)/.exec(text);
   const file = target && unquote(target[2]!);
-  if (program === 'cat' && file && file !== '/dev/null') return `${target![1] === '>>' ? 'Append to' : 'Write'} ${fileName(file)}`;
-  const teeFile = program === 'tee' ? words.slice(1).find((w) => !w.startsWith('-') && !w.startsWith('<') && !w.startsWith('>')) : undefined;
+  if (program === 'cat' && file && file !== '/dev/null') return `${target![1]!.endsWith('>>') ? 'Append to' : 'Write'} ${fileName(file)}`;
+  // Any other redirect to a file (`python3 - <<PY > out.json`, `psql <<SQL 2> err.txt`) writes it: the line stays whole.
+  const noise = text.replace(/\s*\d*>&\d+/g, '').replace(/\s*[&\d]?>>?\s*\/dev\/null/g, '');
+  if (hasUnquoted(noise, '>')) return text;
+  const teeFile = program === 'tee' ? words.slice(1).find((w) => !w.startsWith('-') && !w.startsWith('<')) : undefined;
   if (teeFile) return `${words.includes('-a') ? 'Append to' : 'Write'} ${named(teeFile)}`;
   const script = SCRIPTS[program] ?? SCRIPTS[program.replace(/\d+(\.\d+)*$/, '')];
-  if (script && !target) return `Run a ${script} script`;
+  if (script) return `Run a ${script} script`;
   return text.slice(0, index).trim() || text;
 }
 
 /**
  * What one part does, in a few words, or the part itself. `short`: the part shares the description with others, so a
- * plain command is cut to its program, its subcommands and the flags that make it destructive (`gh pr view 12 --json
- * x` is `gh pr view`, `git push --force origin` is `git push --force`). A part with a pipe, a redirect, a command
- * substitution, or a program that removes or moves things is never cut.
+ * command that changes nothing is cut to its program (`ls docs` is `ls`) and git's and gh's to their subcommand (`git
+ * -C r status --short` is `git status`, `gh pr view 12 --json x` is `gh pr view`). Every other part keeps its text.
  */
 function partLabel(part: string, short: boolean): string {
   const text = withoutSettings(part);
@@ -217,24 +244,19 @@ function partLabel(part: string, short: boolean): string {
   const read = readLabel(text);
   if (read) return read;
   const bare = withoutRedirects(text);
-  if (!short || NEVER_SHORT.has(program) || hasUnquoted(bare, '|<>`') || bare.includes('$(')) return bare;
+  if (!short || hasUnquoted(bare, '|<>') || bare.includes('`') || bare.includes('$(')) return bare;
   if (program === 'rg' || program === 'grep') return 'Search';
-  const kept: string[] = [];
-  let subcommands = 0;
-  for (let i = 1; i < words.length; i++) {
-    const w = words[i]!;
-    if (KEPT_FLAG.test(w)) kept.push(w);
-    else if (w.startsWith('-')) {
-      if (!w.includes('=') && FLAG_WITH_VALUE.has(w)) i++;
-    } else if (subcommands < 2 && kept.length === subcommands && /^[a-z][\w:-]*$/.test(w)) {
-      // Up to two plain words before any other argument (`git status`, `pnpm biome:lint`), never a file (`a.ts`).
-      kept.push(w);
-      subcommands++;
-    } else {
-      subcommands = 2;
-    }
+  if (SHORT_PROGRAMS.has(program)) return program;
+  if (program !== 'git' && program !== 'gh') return bare;
+  // The words after git's or gh's own flags: its subcommand (git), or its group and action (gh).
+  const rest: string[] = [];
+  for (let i = 1; i < words.length && rest.length < 2; i++) {
+    if (FLAG_WITH_VALUE.has(words[i]!)) i++;
+    else if (!words[i]!.startsWith('-')) rest.push(words[i]!);
   }
-  return [program, ...kept].join(' ');
+  if (program === 'git' && rest[0] && SHORT_GIT.has(rest[0])) return `git ${rest[0]}`;
+  if (program === 'gh' && rest[1] && SHORT_GH_ACTIONS.has(rest[1])) return `gh ${rest[0]} ${rest[1]}`;
+  return bare;
 }
 
 /**
@@ -243,7 +265,7 @@ function partLabel(part: string, short: boolean): string {
  */
 export function commandDescription(command: string): string | null {
   const all = parts(unwrap(command));
-  if (all.length === 0) return null;
+  if (!all || all.length === 0) return null;
   const doing = all.filter((p) => !isSetup(p));
   const kept = doing.length > 0 ? doing : all;
   const labels = kept.map((p) => partLabel(p, kept.length > 1));
