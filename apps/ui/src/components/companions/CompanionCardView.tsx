@@ -1,11 +1,12 @@
-import { useState, type ReactNode } from 'react';
+import { createContext, useContext, useState, type ReactNode } from 'react';
 import { AlertTriangle, BellRing, CheckCircle2, ChevronDown, ChevronRight, CircleHelp, Clock, FileText, GitPullRequest, Hammer, Info, ListChecks, Moon, Rocket } from 'lucide-react';
-import type { CardAction, CardIcon, CompanionCard, DutyProposal, NamedCompanion } from '@seshboard/protocol/client';
+import type { CardAction, CardActionKind, CardIcon, CompanionCard, DutyProposal, NamedCompanion } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { openRow } from '../../state/useRemoteRows.ts';
 import { toast } from '../../state/toastStore.ts';
 import { Button } from '../ui/Button.tsx';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
+import type { AvatarCompanion } from './CompanionAvatarView.tsx';
 import { DutyProposalDialog } from './CompanionDuties.tsx';
 
 const ICONS: Record<CardIcon, typeof Info> = { overdue: Clock, pr: GitPullRequest, finished: CheckCircle2, duty: ListChecks, event: BellRing, did: Hammer, draft: FileText, warn: AlertTriangle, ci: AlertTriangle, beta: Rocket, question: CircleHelp, info: Info };
@@ -14,6 +15,22 @@ export function CardIconView({ icon, className = '' }: { icon: CardIcon; classNa
   const Icon = ICONS[icon] ?? Info;
   return <Icon size={14} aria-hidden className={`shrink-0 ${icon === 'warn' || icon === 'ci' ? 'text-warn' : icon === 'did' ? 'text-accent-ink' : 'text-muted'} ${className}`} />;
 }
+
+/** What a card needs of its companion: its id, and its name and look for its face. */
+export type CardCompanion = AvatarCompanion & { id: string };
+
+/**
+ * Where a card's buttons go, for a companion on another computer (#424): its buttons to that computer, a session to
+ * one there, and Review to a dialog that tries and saves the duty there. Without it, a card is this computer's.
+ */
+export interface CardHandlers {
+  press(cardId: string, action: CardActionKind, item?: number): Promise<void>;
+  openSession(sessionId: string): void;
+  review(card: CompanionCard, action: CardAction): void;
+}
+
+const CardHandlersContext = createContext<CardHandlers | null>(null);
+export const CardHandlersProvider = CardHandlersContext.Provider;
 
 /** "08:30" or "Thu 08:30": a card's time, in the reader's words. */
 const timeOf = (at: number) => {
@@ -27,17 +44,19 @@ const timeOf = (at: number) => {
  * A card's buttons, wired: links open, Open thread opens the job, Review opens the proposed duty to save, and the rest
  * go to the engine (`companions.cardAction`). The first is the main one, unless the card is done.
  */
-export function CardButtons({ companion, card, actions, onReview, item }: { companion: NamedCompanion; card: CompanionCard; actions: readonly CardAction[]; onReview?(action: CardAction): void; item?: number }) {
+export function CardButtons({ companion, card, actions, onReview, item }: { companion: CardCompanion; card: CompanionCard; actions: readonly CardAction[]; onReview?(action: CardAction): void; item?: number }) {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
+  const handlers = useContext(CardHandlersContext);
   const [busy, setBusy] = useState<string | null>(null);
   const press = async (action: CardAction) => {
-    if (action.kind === 'open-session' && action.arg) return openRow(action.arg);
+    if (action.kind === 'open-session' && action.arg) return handlers ? handlers.openSession(action.arg) : openRow(action.arg);
     if ((action.kind === 'review' || action.kind === 'both') && onReview) return onReview(action);
-    if (!client || busy) return;
+    if ((!client && !handlers) || busy) return;
     setBusy(action.kind);
     try {
-      await client.call('companions.cardAction', { id: companion.id, cardId: card.id, action: action.kind, ...(item !== undefined ? { item } : {}) });
+      if (handlers) await handlers.press(card.id, action.kind, item);
+      else await client!.call('companions.cardAction', { id: companion.id, cardId: card.id, action: action.kind, ...(item !== undefined ? { item } : {}) });
     } catch (e) {
       toast(`Could not do that: ${(e as Error).message}`);
     } finally {
@@ -63,7 +82,7 @@ export function CardButtons({ companion, card, actions, onReview, item }: { comp
 }
 
 /** The frame of a card that waits for you: the ask_user card's, with its head and title. */
-function Frame({ companion, card, title, children, tint }: { companion: NamedCompanion; card: CompanionCard; title: ReactNode; children?: ReactNode; tint?: boolean }) {
+function Frame({ companion, card, title, children, tint }: { companion: CardCompanion; card: CompanionCard; title: ReactNode; children?: ReactNode; tint?: boolean }) {
   return (
     <section role="group" aria-label={`${companion.name}: ${typeof title === 'string' ? title : card.kind}`} className={`min-w-0 rounded-xl px-4 py-3 ${tint ? 'bg-text/5' : 'border border-border bg-card'}`} data-companion-card={card.kind} data-companion-card-id={card.id} data-companion-card-state={card.state}>
       <div className="flex items-start gap-2.5">
@@ -81,7 +100,7 @@ function Frame({ companion, card, title, children, tint }: { companion: NamedCom
 }
 
 /** A done card folds to one muted line, which opens to show it again. */
-function Folded({ companion, card, word, children }: { companion: NamedCompanion; card: CompanionCard; word: string; children: ReactNode }) {
+function Folded({ companion, card, word, children }: { companion: CardCompanion; card: CompanionCard; word: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const Chevron = open ? ChevronDown : ChevronRight;
   return (
@@ -102,10 +121,12 @@ function Folded({ companion, card, word, children }: { companion: NamedCompanion
  * One of a companion's cards in its chat (#424, boards 17, 18, 22): a proposed duty (Save as duty?), a change to one, an
  * event, what it did on its own, a draft, a notice, or the brief. Answered cards fold to a line.
  */
-export function CompanionCardView({ companion, card }: { companion: NamedCompanion; card: CompanionCard }) {
+export function CompanionCardView({ companion, card }: { companion: NamedCompanion | CardCompanion; card: CompanionCard }) {
+  const handlers = useContext(CardHandlersContext);
   const [reviewing, setReviewing] = useState<DutyProposal | null>(null);
   const [reviewAction, setReviewAction] = useState<CardAction | null>(null);
   const review = (action: CardAction) => {
+    if (handlers) return handlers.review(card, action);
     try {
       setReviewing(JSON.parse(action.arg ?? '{}') as DutyProposal);
       setReviewAction(action);
@@ -117,7 +138,8 @@ export function CompanionCardView({ companion, card }: { companion: NamedCompani
   const client = connection.status === 'connected' ? connection.client : null;
   // Saved from Review (or Save a new one): the card is answered.
   const reviewed = () => reviewAction && void client?.call('companions.cardAction', { id: companion.id, cardId: card.id, action: reviewAction.kind }).catch(() => {});
-  const dialog = reviewing && <DutyProposalDialog companion={companion} proposal={reviewing} onClose={() => setReviewing(null)} onSaved={reviewed} />;
+  // Only a companion here has a review here: one on another computer goes through `handlers.review`.
+  const dialog = reviewing && isNamed(companion) && <DutyProposalDialog companion={companion} proposal={reviewing} onClose={() => setReviewing(null)} onSaved={reviewed} />;
   const body = (
     <>
       {card.line && <p className="mt-0.5 text-ui text-muted [overflow-wrap:anywhere]" data-companion-card-line>{card.line}</p>}
@@ -192,7 +214,7 @@ export function CompanionCardView({ companion, card }: { companion: NamedCompani
  * The brief (board 22): one message from the companion. Its header ("Brief · Thu 08:30 · 22k tokens"), a short opening
  * line, its cards (each with an icon, a title, a line and one or two buttons), and how each duty went.
  */
-function BriefMessage({ companion, card }: { companion: NamedCompanion; card: CompanionCard }) {
+function BriefMessage({ companion, card }: { companion: CardCompanion; card: CompanionCard }) {
   return (
     <section aria-label={`${companion.name}’s brief`} className="flex min-w-0 flex-col gap-2" data-companion-card="brief" data-companion-card-id={card.id} data-companion-brief>
       <p className="text-meta text-faint" data-companion-brief-header>
@@ -227,3 +249,6 @@ function BriefMessage({ companion, card }: { companion: NamedCompanion; card: Co
     </section>
   );
 }
+
+/** A companion of this computer, with all its settings, rather than one on another computer seen through its card. */
+const isNamed = (companion: NamedCompanion | CardCompanion): companion is NamedCompanion => 'instructions' in companion;

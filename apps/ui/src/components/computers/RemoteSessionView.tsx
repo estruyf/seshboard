@@ -71,6 +71,9 @@ import { holdRead, releaseRead } from '../../state/heldRead.ts';
 import { ComputerChip } from './ComputerChip.tsx';
 import { computerTint } from './computerColor.ts';
 import { ComputerPrompt } from './ComputerPrompt.tsx';
+import { CompanionCardView } from '../companions/CompanionCardView.tsx';
+import { cardCompanionOf, RemoteCardHandlers, useRemoteCompanionCards, useRemoteCompanionOf } from './RemoteCompanionCards.tsx';
+import { withCompanionCards } from './remoteCardRows.ts';
 import { applyStream, applyUpdate, awayBanner, inBackground, NOT_STREAMING, prependMessages, remoteDisplay, remoteItems, toolsSummary, type RemoteTool, type Streaming } from './computerSessions.ts';
 import { RemoteAttachButton, RemoteAttachmentList, useRemoteAttachments } from './RemoteAttachments.tsx';
 import { useRemoteOptions } from './RemoteChips.tsx';
@@ -305,6 +308,11 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     });
 
   const items = useMemo(() => remoteItems(messages), [messages]);
+  // A companion's chat there: its cards between the messages, by time, as in its chat there (#424, board 23).
+  const companion = useRemoteCompanionOf(computer.id, session.id);
+  const companionCards = useRemoteCompanionCards(client, computer, companion?.id ?? null);
+  const rows = useMemo(() => withCompanionCards(items, messages, companionCards, !hasMore), [items, messages, companionCards, hasMore]);
+  const cardCompanion = useMemo(() => (companion ? cardCompanionOf(companion) : null), [companion]);
   /** Claude's last reply, for Copy last reply in the ⋯ menu. */
   const lastReply = items.findLast((item) => item.kind === 'text')?.text ?? null;
   // Each finished turn's time, duration and tokens under its last reply, from the messages (the computer's usage),
@@ -629,8 +637,14 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
                 Show earlier messages
               </Button>
             )}
-            {items.map((item) =>
-              item.kind === 'user' ? (
+            {rows.map((item) =>
+              item.kind === 'card' ? (
+                cardCompanion && (
+                  <RemoteCardHandlers key={item.key} client={client} computerId={id} companionId={cardCompanion.id}>
+                    <CompanionCardView companion={cardCompanion} card={item.card} />
+                  </RemoteCardHandlers>
+                )
+              ) : item.kind === 'user' ? (
                 <div key={item.key} className="flex justify-end">
                   <div className="group/message relative max-w-[80%] min-w-0 rounded-xl border border-border bg-card px-3.5 py-2.5" data-prompt-bubble data-remember-from="user" data-message-key={item.key} data-tooltip={item.at !== null ? sentLine(item.at, item.device) : undefined}>
                     <ClampedPrompt itemKey={item.key} className="text-body whitespace-pre-wrap select-text [overflow-wrap:anywhere]">
