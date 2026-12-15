@@ -5192,6 +5192,11 @@
       "page": "browser-extension"
     },
     {
+      "id": "feature:shared-browser-tabs",
+      "name": "Link a browser tab to one existing or new session from the right-click menu or popup. Compare access levels side by side and see the shared site and session in light or dark mode. Read only allows live text and textarea drafts. Full control also allows clicks, typing, key presses, form submissions and opening new tabs. Chrome and Firefox group shared tabs by session in each window. New tabs and tabs dragged into a group need separate sharing. Stop sharing below the session header or in the extension.",
+      "page": "browser-extension"
+    },
+    {
       "id": "feature:vscode-connection-status",
       "name": "Settings → VS Code connection status",
       "page": "vscode-companion"

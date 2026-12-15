@@ -81,7 +81,7 @@ import { ContextItem, ContextItems } from './context.ts';
 import { MAX_CONTEXT_ITEMS } from './companionConstants.ts';
 import { PromptScope, SavedPrompt, SavedPromptId, SavedPromptInput } from './savedPromptSchema.ts';
 import { GithubIssueDetail, GithubOrigin, GithubPrDetail, GithubReason, GithubSearchResult } from './github.ts';
-import { CompanionTarget } from './companion.ts';
+import { CompanionTarget, TabMode } from './companion.ts';
 import { AgentPolicySchema, DeviceName, RemoteSettings, RemoteStatus, RemoteTheme } from './remote.ts';
 import { AGENT_LEVELS } from './agentPolicy.ts';
 import { ComputerColorSchema, ComputerEvent, ComputerMethodSchema, ComputerNameSchema, ComputerNotifySchema, ComputersStatus } from './computers.ts';
@@ -344,6 +344,7 @@ const CompanionDraftSchema = z.object({
 });
 const AppStateKey = z.string().min(1).max(200);
 const SessionId = z.string().min(1).max(200);
+const SharedBrowserTabs = z.array(z.object({ origin: z.string(), mode: TabMode }));
 const Prompt = z.string().max(MAX_PROMPT_LENGTH);
 const ProfileId = z.string().min(1).max(100);
 const ProfileName = z.string().trim().min(1).max(60);
@@ -744,6 +745,7 @@ export const contract = {
     'session.create': {
       params: z.object({
         cwd: AbsolutePath,
+        sharedTabDraft: z.string().uuid().optional(),
         prompt: Prompt,
         attachments: z.array(ImageAttachment).max(20).default([]),
         model: z.string().max(200).nullable().default(null),
@@ -2145,6 +2147,9 @@ export const contract = {
     /** Whether the companion socket is listening, and how many editors are connected to it. */
     /** The companion socket: whether it listens, and how many editor windows (`clients`) and browsers are connected. */
     'companion.status': { params: z.object({}), result: z.object({ listening: z.boolean(), clients: z.number(), browsers: z.number().default(0), error: z.string().nullable() }) },
+    'companion.sharedTabs': { params: z.object({ sessionId: SessionId }), result: SharedBrowserTabs },
+    'companion.stopSharing': { params: z.object({ sessionId: SessionId }), result: z.object({}) },
+    'companion.cancelTabDraft': { params: z.object({ id: z.string().uuid() }), result: z.object({}) },
 
     // --- Remote: follow and steer sessions from a phone (docs/remote-access.md) --------------------------------
     'remote.status': { params: z.object({}), result: RemoteStatus },
@@ -2661,6 +2666,8 @@ export const contract = {
      * on a folder) and confirm with `companion.received`. Sent to the window that reported focus last.
      */
     'companion.context': z.object({ deliveryId: z.string(), target: CompanionTarget, items: z.array(ContextItem).max(MAX_CONTEXT_ITEMS), images: z.array(ImageAttachment).optional(), reveal: z.boolean() }),
+    'companion.sharedTabsChanged': z.object({ sessionId: SessionId, tabs: SharedBrowserTabs }),
+    'companion.tabDraft': z.object({ id: z.string().uuid(), cwd: AbsolutePath, origin: z.string(), mode: TabMode }).nullable(),
     /** The companion asked to show a session (its status bar item): select it and bring the window forward. */
     'companion.reveal': z.object({ sessionId: z.string() }),
     /** A session's catch-up was made, refreshed or cleared (null: a new message or turn started). */

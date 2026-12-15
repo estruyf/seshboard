@@ -1,6 +1,23 @@
 # Browser extension
 
-The browser extension (`apps/browser-extension`) sends what you look at in Chrome, Edge, Brave or Firefox to a Seshboard session: the text you select, with the page it came from, or the page itself. It arrives as chips in the session's message box (the context tray), as the [VS Code companion](vscode-companion.md)'s context does. Nothing goes to Claude until you press send in Seshboard.
+The browser extension (`apps/browser-extension`) sends what you look at in Chrome, Edge, Brave or Firefox to a Seshboard session. **Add to Seshboard** puts a one-time copy in the message box. Nothing from that copy goes to the agent until you press send.
+
+**Share this tab** is separate. Enable [browser control](browser.md#agents-in-the-browser), then right-click the page and choose **Seshboard → Share this tab…** or open the toolbar popup. Under **Share this tab**, check the site, pick an existing session or **New session in** a project and choose an access level. The destination for sending a copy does not change who has access.
+
+For a new session, the extension shows WAIT and opens New session in Seshboard. Write your first message and start within five minutes. Only this start gets the tab, not another session in the same folder, a link or a queued prompt. Dismiss the notice to start without sharing. Preparing another tab for New session in that window replaces the pending one. Share additional tabs after starting.
+
+- **Read only** (default, READ badge): the agent can request live text and textarea drafts without you pressing send.
+- **Full control** (FULL badge): the agent can also click, type, press keys, submit forms and open a new tab in the same browser window. Page controls that require trusted browser input may not respond. The extension does not offer password or file fields as targets.
+
+Ask the agent to “Read the example.org tab”. `read` and `snapshot` accept a unique shared hostname as `sharedTab`. When several shared tabs match, use the specific ID from `shared_tabs` instead. Actions always require the ID.
+
+Ask the agent to “Open https://example.org in a new tab in the browser window of my shared tab”. `open` with `sharedTab` checks the destination site, then `tabs.open` opens it in the session group without giving the agent access to the new tab. Share it separately to let the agent work on it. Without `sharedTab`, `open` still uses the built-in Browser panel.
+
+Chrome and Firefox put shared tabs in a named **Seshboard** group per session in each window. Pinned tabs and tabs already in a group stay where they are. Moving a tab into or out of a group does not change access. Check the READ or FULL badge, not the group, to see whether a tab is shared. Sharing also works if grouping is unavailable.
+
+The strip below the session header shows how many tabs are shared and highlights Full control. Hover over it to see each site's access level. **Stop sharing** (or **Stop sharing all** for multiple tabs) ends access for this session without closing any tabs. To stop just one tab, use its extension popup, navigate away or close the tab. To change modes, stop and share again.
+
+The background connection owns `tabs.share` and `tabs.stop`. The agent's `shared_tabs` lists only that session's IDs, origins and modes. Calls with `sharedTab` go through the usual site check, then a `tabs.read` or `tabs.act` event to that connection only. The extension checks the original document and mode in its isolated world and replies with `tabs.result`. Only control mode returns element refs, valid until the next snapshot. Disconnecting, ending the session or disabling browser control revokes shares and cancels pending calls. Neither mode grants arbitrary scripts or network access.
 
 [← Back to the README](../README.md)
 
@@ -44,7 +61,7 @@ Built with [Extension.js](https://extension.js.org/), React and Tailwind, from o
 - **Screenshot**: `tabs.captureVisibleTab` as a JPEG when you tick it (through `activeTab`), sent in `images`.
 - **Console errors**: on `localhost` and `127.0.0.1` only, two content scripts run from the start of the page. `content/console-main.ts` runs in the page's own world and records `console.error`, uncaught errors, unhandled rejections and failed `fetch` calls. `content/console-bridge.ts`, in the extension's world, keeps the last 50 and gives them to the popup. The browser's own network errors (`net::ERR_…`) are not seen: only the debugger API reaches those.
 
-It asks for `nativeMessaging`, `contextMenus`, `activeTab` (the tab you invoked it on: its selection and screenshot) and `scripting` (to read that selection and show the panel). Its content scripts run on local pages only; it reads no other page you didn't invoke it on.
+It asks for `nativeMessaging`, `contextMenus`, `activeTab` (the tab you invoked it on: its selection and screenshot), `tabGroups` (to name and color session groups) and `scripting` (to read that selection and show the panel). Its content scripts run on local pages only; it reads no other page you didn't invoke it on.
 
 ## Developing the extension
 
@@ -55,5 +72,7 @@ npm run build -w @seshboard/browser-extension        # dist/chrome and dist/fire
 ```
 
 First press **Connect browsers** in Settings › Browser extension of the Seshboard you run (`npm run dev` writes to `Seshboard Dev`). Chrome reads a user's native messaging hosts from its profile folder, and Extension.js runs Chrome with a profile of its own, so `npm run dev` copies the manifest there first (`scripts/dev-host.mjs`). Firefox reads one folder for every profile.
+
+If the installed app and Seshboard Dev are both running, connect browsers in **Seshboard Dev** before starting the Chrome extension. If Chrome already connected to the installed app, restart `npm run dev -w @seshboard/browser-extension` after connecting in Dev. Reloading the popup alone does not change the background connection.
 
 The Chromium id comes from the `key` in `src/manifest.json`, so a build loaded unpacked keeps it. The store gives the published extension an id of its own: add it to `BROWSER_EXTENSION_IDS.chromium` before the first store release, and leave `key` out of the store's build.

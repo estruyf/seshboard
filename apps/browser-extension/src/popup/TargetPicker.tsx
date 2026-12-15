@@ -5,7 +5,7 @@ import { filterTargets, targetSummary, type TargetOption } from '../lib/payload.
  * Where to send: a button with the choice, which opens a search field over the list of sessions and projects. Type to
  * filter, ↑ and ↓ to move, ↩ to pick, Esc to close without changing it.
  */
-export function TargetPicker({ options, value, onChange }: { options: readonly TargetOption[]; value: string | null; onChange(value: string): void }) {
+export function TargetPicker({ options, value, onChange, placeholder = 'Pick where to send' }: { options: readonly TargetOption[]; value: string | null; onChange(value: string): void; placeholder?: string }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
@@ -63,7 +63,7 @@ export function TargetPicker({ options, value, onChange }: { options: readonly T
         onClick={() => setOpen(true)}
         data-target-picker
       >
-        <span className="min-w-0 flex-1 truncate">{chosen ? targetSummary(chosen) : options.length === 0 ? 'Loading…' : 'Pick where to send'}</span>
+        <span className="min-w-0 flex-1 truncate">{chosen ? targetSummary(chosen) : options.length === 0 ? 'Loading…' : placeholder}</span>
         {chosen?.tag && <Tag text={chosen.tag} />}
         <span aria-hidden className="text-muted">
           ▾
@@ -90,7 +90,7 @@ export function TargetPicker({ options, value, onChange }: { options: readonly T
         aria-autocomplete="list"
         data-target-search
       />
-      <ul ref={list} id={listId} role="listbox" aria-label="Where to send" className="max-h-60 overflow-y-auto">
+      <ul ref={list} id={listId} role="listbox" aria-label={placeholder} className="max-h-60 overflow-y-auto">
         {shown.length === 0 && <li className="px-2 py-3 text-center text-muted">Nothing matches.</li>}
         {groups.map(({ group, items }) => (
           <li key={group} role="presentation">

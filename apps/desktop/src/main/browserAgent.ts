@@ -193,6 +193,7 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
   };
 
   const run = async (request: BrowserToolRequest): Promise<BrowserToolResult> => {
+    if (request.tool === 'shared_tabs' || 'sharedTab' in request.args) return fail('Shared tabs are only available through the browser extension.');
     if (!deps.enabled()) return fail('Claude can’t use the browser: it is off in Seshboard (Settings › General › Allow browser, and Settings › Browser).');
     const win = deps.windowFor(request.sessionId);
     if (!win || win.isDestroyed()) return fail('No Seshboard window is open for this session.');

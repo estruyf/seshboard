@@ -232,6 +232,8 @@ function LocalNewSession() {
   /** A `seshboard://` link chose the folder (or chose to leave it empty): the remembered or preferred folder must not fill it. */
   const folderFromLink = useRef(useClone.getState().form !== null);
   const linkRequest = useLinks((s) => s.newSession);
+  const tabDraft = useLinks((s) => s.tabDraft);
+  const [linkedDraftId, setLinkedDraftId] = useState<string | null>(null);
   /** Replaces the prompt: a link's prompt, or clearing it. */
   const [preset, setPreset] = useState<{ text: string; attachments?: ImageAttachment[]; context?: ContextItem[]; seq: number } | undefined>(undefined);
   const presets = useRef(0);
@@ -492,6 +494,7 @@ function LocalNewSession() {
     if (!linkRequest) return;
     const link = useLinks.getState().take();
     if (!link) return;
+    setLinkedDraftId(useLinks.getState().tabDraft?.id ?? null);
     if (fromLater || fromSchedule) leaveQueued();
     // The store has already turned a project name into its folder.
     folderFromLink.current = true;
@@ -800,6 +803,7 @@ function LocalNewSession() {
   // A queued item open here is kept on the queue, not as New session's prompt: no draft key while it is (nor while a
   // schedule is open).
   const draftKey = fromLater || fromSchedule ? undefined : newDraftKey(cwd);
+  const sharedTab = tabDraft && tabDraft.id === linkedDraftId && tabDraft.cwd === cwd && draftKey && !cloneForm ? tabDraft : null;
   const hasDraft = useDrafts((s) => draftKey !== undefined && draftKey in s.drafts);
   const onDraftLoaded = (draft: ComposerDraft) => {
     setRestored(draft.seeded ? null : draft);
@@ -1232,7 +1236,10 @@ function LocalNewSession() {
         ...(fastStart && !fromLink ? { fastMode: true } : {}),
       },
       {
-        createSession: (params) => client.call('session.create', params),
+        createSession: (params) => client.call('session.create', {
+          ...params,
+          ...(sharedTab && !fromLink && params.cwd === sharedTab.cwd ? { sharedTabDraft: sharedTab.id } : {}),
+        }),
         gate: passFocusGate,
         trust: (needed) => trustRepository(client, needed),
         addProject: (path) => client.call('projects.add', { path }).then(reloadProjects),
@@ -1651,6 +1658,12 @@ function LocalNewSession() {
 
             {/* At the focus limit: one line. What is going is in the context, and Start adds to the queue. */}
             {!fromSchedule && <FocusLine focus={focus} now={now} queues={queuesAtLimit} expandable={layoutMode === 'stack'} />}
+            {sharedTab && (
+              <Notice tone={sharedTab.mode === 'control' ? 'accent' : 'info'} data-tab-draft
+                onDismiss={() => void client?.call('companion.cancelTabDraft', { id: sharedTab.id }).catch((error: Error) => useLinks.getState().fail(error.message))}>
+                Starting this session shares {sharedTab.origin} with {sharedTab.mode === 'control' ? 'full control' : 'read-only access'}. Dismiss to start without it. Queued prompts do not get access.
+              </Notice>
+            )}
 
             {/* Edit… on a schedule: what is open, and when it runs. Save keeps both; nothing starts. */}
             {fromSchedule && scheduleTiming && (

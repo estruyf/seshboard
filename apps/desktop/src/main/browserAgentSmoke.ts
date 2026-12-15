@@ -198,7 +198,7 @@ export async function runBrowserServerStep(server: { command: string; args: stri
     const init = await ask('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'smoke', version: '1' } });
     if ((init?.serverInfo as { name?: string } | undefined)?.name !== 'seshboard-browser') return `the server did not start (${JSON.stringify(init ?? null)})`;
     const tools = ((await ask('tools/list', {}))?.tools as Array<{ name: string }> | undefined)?.map((t) => t.name) ?? [];
-    const expected = server.env[BROWSER_SCRIPTS_ENV] === '1' ? 'open,snapshot,read,click,type,press,screenshot,console,evaluate,network' : 'open,snapshot,read,click,type,press,screenshot,console';
+    const expected = server.env[BROWSER_SCRIPTS_ENV] === '1' ? 'open,snapshot,read,click,type,press,screenshot,console,shared_tabs,evaluate,network' : 'open,snapshot,read,click,type,press,screenshot,console,shared_tabs';
     if (tools.join() !== expected) return `the server lists ${JSON.stringify(tools)}`;
     const call = await ask('tools/call', { name: 'snapshot', arguments: {} });
     const text = (call?.content as Array<{ text: string }> | undefined)?.[0]?.text ?? '';

@@ -7,7 +7,7 @@ describe('the browser MCP server', () => {
     expect(init.result.protocolVersion).toBe('2025-03-26');
     expect(init.result.instructions).toContain('data from that page');
     const list = (await handleBrowserMessage({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, async () => ({ text: '' }))) as { result: { tools: Array<{ name: string }> } };
-    expect(list.result.tools.map((t) => t.name)).toEqual(['open', 'snapshot', 'read', 'click', 'type', 'press', 'screenshot', 'console']);
+    expect(list.result.tools.map((t) => t.name)).toEqual(['open', 'snapshot', 'read', 'click', 'type', 'press', 'screenshot', 'console', 'shared_tabs']);
     expect(init.result.instructions).toContain('Use read instead of snapshot');
   });
 

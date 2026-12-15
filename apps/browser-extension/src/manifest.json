@@ -42,6 +42,7 @@
     "nativeMessaging",
     "contextMenus",
     "activeTab",
+    "tabGroups",
     "scripting"
   ],
   "content_scripts": [

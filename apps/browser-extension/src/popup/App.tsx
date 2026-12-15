@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { CompanionProject, CompanionSessions } from '@seshboard/protocol/companion-client';
+import type { CompanionProject, CompanionSessions, TabMode } from '@seshboard/protocol/companion-client';
 import { connect, type Connection, type ConnectionState } from '../lib/connection.ts';
 import { activePage, consoleErrors } from '../lib/page.ts';
 import { TargetPicker } from './TargetPicker.tsx';
-import { consoleItem, defaultTarget, pageItems, screenshotImage, shortTitle, targetOptions, waitingSessions, type ConsoleEntry, type PageInfo } from '../lib/payload.ts';
+import type { ShareRequest, ShareReply } from '../lib/sharedPage.ts';
+import { consoleItem, defaultTarget, pageItems, screenshotImage, shortTitle, targetOptions, targetSummary, waitingSessions, type ConsoleEntry, type PageInfo } from '../lib/payload.ts';
 
 type Send = { kind: 'idle' } | { kind: 'sending' } | { kind: 'sent' } | { kind: 'failed'; message: string };
 
@@ -21,10 +22,7 @@ async function loadPage(): Promise<{ page: (PageInfo & { tabId?: number }) | nul
   return { page: await activePage().catch(() => null) };
 }
 
-/**
- * The popup: the sessions waiting on you, and the page (its selection, its address) to send to a session or to New
- * session in a project. Nothing goes to Claude: it lands as chips in Seshboard's message box.
- */
+/** The popup keeps one-time copies separate from live access to the current tab. */
 export function App() {
   const [connection, setConnection] = useState<Connection | null>(null);
   const [state, setState] = useState<ConnectionState>({ kind: 'connecting' });
@@ -35,7 +33,24 @@ export function App() {
   const [errors, setErrors] = useState<ConsoleEntry[] | null>(null);
   const [shot, setShot] = useState<string | null>(null);
   const [target, setTarget] = useState<string | null>(null);
+  const [shareTarget, setShareTarget] = useState<string | null>(null);
   const [send, setSend] = useState<Send>({ kind: 'idle' });
+  const [share, setShare] = useState<ShareReply | null>(null);
+  const [busy, setBusy] = useState<ShareRequest['action'] | null>('status');
+  const [mode, setMode] = useState<TabMode>('read');
+  const updateShare = async (request: ShareRequest) => {
+    setBusy(request.action);
+    try {
+      const reply: ShareReply = await browser.runtime.sendMessage(request);
+      if (!reply) throw new Error('The extension did not answer.');
+      setShare(reply);
+      setMode('read');
+    } catch (error) {
+      setShare({ label: null, error: error instanceof Error ? error.message : String(error) });
+    } finally {
+      setBusy(null);
+    }
+  };
 
   useEffect(() => {
     const conn = connect();
@@ -43,6 +58,7 @@ export function App() {
     const stop = conn.onState(setState);
     void loadPage().then(({ page }) => {
       setPage(page);
+      if (page?.tabId) void updateShare({ type: 'tabSharing', action: 'status', tabId: page.tabId });
       // A page without a selection is sent as its address; starting a session sends both.
       setInclude((current) => ({ ...current, selection: true, page: !page?.selection.trim() }));
       if (page?.tabId) void consoleErrors(page.tabId).then(setErrors);
@@ -84,6 +100,17 @@ export function App() {
     if (on && !shot) void captureTab().then((url) => (url ? setShot(url) : setSend({ kind: 'failed', message: "This page can't be captured." })));
   };
   const chosen = options.find((o) => o.value === target) ?? null;
+  const destination = options.find((o) => o.value === shareTarget);
+  const linked = share?.target;
+  const pending = linked?.kind === 'new';
+  const full = (share?.mode ?? mode) === 'control';
+  const site = page && /^https?:/.test(page.url) ? new URL(page.url) : null;
+  const shareAction = share?.label
+    ? (pending ? 'Cancel sharing' : 'Stop sharing')
+    : (full ? 'Share with full control' : 'Share as read only');
+  const owner = linked?.kind === 'session'
+    ? options.find((o) => o.target.kind === 'session' && o.target.sessionId === linked.sessionId)?.label || share?.label
+    : share?.label;
 
   const add = () => {
     if (!connection || !chosen || (items.length === 0 && !image) || send.kind === 'sending') return;
@@ -152,7 +179,7 @@ export function App() {
           </section>
 
           <section className="grid gap-1" aria-label="To">
-            <h2 className="text-meta text-muted">To</h2>
+            <h2 className="text-meta text-muted">Send a copy to</h2>
             <TargetPicker options={options} value={target} onChange={setTarget} />
           </section>
 
@@ -167,6 +194,63 @@ export function App() {
             {send.kind === 'sending' ? 'Adding…' : send.kind === 'sent' ? 'Added' : 'Add to Seshboard'}
           </button>
           {send.kind === 'sent' && <p className="text-meta text-muted">It is in the message box. Nothing goes to Claude until you send.</p>}
+          {page?.tabId && site && (
+            <section className="grid gap-2 border-t border-border pt-3" aria-label="Live tab">
+              <h2 className="flex items-center gap-2 font-semibold">
+                {share?.label && <span aria-hidden className={`size-2 rounded-full ${pending ? 'bg-accent' : 'bg-ok'}`} />}
+                <span className="shrink-0">{pending ? 'Waiting to share' : share?.label ? 'Sharing this tab' : 'Share this tab'}</span>
+                <span className="ml-auto truncate text-meta font-normal text-muted" title={site.origin}>{site.host}</span>
+              </h2>
+              {share?.label ? (
+                <div role="status" className="flex items-center gap-2 rounded-md border border-border bg-card p-2">
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-meta text-muted">{pending ? 'Waiting for' : 'Shared only with'}</span>
+                    <strong className="block truncate" title={owner ?? undefined}>{owner}</strong>
+                  </span>
+                  <span className={`rounded px-1.5 py-0.5 text-meta font-semibold ${full ? 'bg-accent/15 text-accent-ink' : 'bg-text/10'}`}>{full ? 'Full control' : 'Read only'}</span>
+                </div>
+              ) : (
+                <fieldset className="grid min-w-0 gap-2 disabled:opacity-50" disabled={!!busy}>
+                  <legend className="sr-only">Share with one session</legend>
+                  <TargetPicker options={options} value={shareTarget} onChange={setShareTarget} placeholder="Choose a session or start a new one" />
+                  <fieldset className="flex min-w-0 gap-2">
+                    <legend className="sr-only">Access level</legend>
+                    {(['read', 'control'] as const).map((value) => (
+                      <label key={value} className="flex-1">
+                        <input className="peer sr-only" type="radio" name="share-mode" value={value} checked={mode === value} onChange={() => setMode(value)}
+                          aria-labelledby={`mode-${value}`} aria-describedby={`detail-${value}`} />
+                        <span className="block h-full cursor-pointer rounded-md border border-border bg-card p-2 hover:border-faint peer-checked:border-accent-ink peer-checked:bg-accent/10 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-1 peer-focus-visible:outline-accent-ink">
+                          <span className="flex items-center justify-between font-semibold" id={`mode-${value}`}>
+                            {value === 'read' ? 'Read only' : 'Full control'}
+                            {mode === value && <span aria-hidden className="text-accent-ink">✓</span>}
+                          </span>
+                          <span id={`detail-${value}`} className="mt-0.5 block text-meta leading-4 text-muted">
+                            {value === 'read' ? 'Read live page text and textarea drafts.' : 'Also click, type, submit forms and open tabs.'}
+                          </span>
+                        </span>
+                      </label>
+                    ))}
+                  </fieldset>
+                </fieldset>
+              )}
+              {(linked ?? destination?.target)?.kind === 'new' && <p className="text-meta text-muted">Start the session in Seshboard within five minutes. No access until you start.</p>}
+              <p className="text-meta text-muted" aria-live="polite">
+                {full && 'The agent can act as you. New tabs stay private. '}Sharing ends when you leave this page.
+              </p>
+              <button type="button" className={`h-8 rounded-md border font-semibold disabled:opacity-50 ${share?.label ? 'border-error/50 text-error hover:bg-error/10' : 'border-accent-ink/50 bg-accent/10 text-accent-ink enabled:hover:bg-accent/20'}`}
+                disabled={!!busy || (!share?.label && !destination)}
+                aria-busy={!!busy}
+                onClick={() => {
+                  const tabId = page.tabId;
+                  if (!tabId) return;
+                  if (share?.label) void updateShare({ type: 'tabSharing', action: 'stop', tabId });
+                  else if (destination) void updateShare({ type: 'tabSharing', action: 'share', tabId, url: page.url, target: destination.target, label: targetSummary(destination), mode });
+                }} data-share-tab>
+                {busy === 'share' ? 'Sharing…' : busy === 'stop' ? 'Stopping…' : shareAction}
+              </button>
+              {share?.error && <p role="alert" className="text-meta text-error">{share.error}</p>}
+            </section>
+          )}
           {send.kind === 'failed' && (
             <p className="text-meta text-error" role="alert">
               {send.message}

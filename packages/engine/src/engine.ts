@@ -777,7 +777,11 @@ export function createEngine(options: EngineOptions): Engine {
     }
     // Pushes to paired phones: a prompt opened, a turn ended.
     if (name === 'session.permission') remote?.permissionAsked(payload as PermissionRequest);
-    if (name === 'session.host') remote?.hostChanged(payload as SessionHostInfo);
+    if (name === 'session.host') {
+      const info = payload as SessionHostInfo;
+      if (info.state === 'closed' || info.state === 'error') companion?.tabs.revoke(info.sessionId);
+      remote?.hostChanged(info);
+    }
     // Phones only hear these for the session they watch.
     if (name === 'session.stream') remote?.stream(payload as StreamDelta);
     if (name === 'limits.changed') remote?.limitsChanged();
@@ -1754,6 +1758,7 @@ export function createEngine(options: EngineOptions): Engine {
   // asks you for one the project doesn't allow, and has main drive the page. Off until main sends the server to start.
   let browserBase: McpStdioServer | null = null;
   const browserBridge = new BrowserBridge({
+    sharedTabs: () => browserBase ? companion?.tabs : undefined,
     run: (request) => options.browser?.(request) ?? Promise.resolve({ text: 'The browser is not available here.', error: true }),
     // `open`'s browser profile, by name among the ones the session's project can use.
     profile: (sessionId, name) => {
@@ -4430,7 +4435,7 @@ export function createEngine(options: EngineOptions): Engine {
   type CreateSessionParams = Parameters<Handlers<Contract>['session.create']>[0];
   /** `smokeStubCreate`: the starts the smoke test asked for, while it is on. */
   let stubCreate = false;
-  const createSession = async (params: CreateSessionParams, extra: { appendSystem?: string | null; title?: string | null; unattended?: boolean } = {}) => {
+  const createSession = async (params: CreateSessionParams, extra: { appendSystem?: string | null; title?: string | null; unattended?: boolean; linkTab?: (sessionId: string) => void } = {}) => {
     // Another device's new settings, skills and memory: pulled in the background, never waited for (New session pulled already).
     sync.service.pullSoon();
     // An orchestrator belongs to a project: the folder's repository, or the folder itself outside git.
@@ -4446,6 +4451,7 @@ export function createEngine(options: EngineOptions): Engine {
     const orchestratorRoot = params.orchestrator ? resolver.resolve(params.cwd).root : null;
     if (stubCreate && options.stubQueueStarts) {
       const sessionId = `smoke-new-${randomUUID()}`;
+      extra.linkTab?.(sessionId);
       appendFileSync(join(options.dataDir, 'smoke-created.jsonl'), `${JSON.stringify({ sessionId, cwd: params.cwd, prompt: params.prompt, profileId: params.profileId ?? null, fastMode: params.fastMode ?? false, parentSessionId: params.parentSessionId ?? null })}\n`);
       standInHost({ sessionId, cwd: params.cwd, state: 'running', ...(params.fastMode ? { fast: { blocked: null, on: true } } : {}) });
       if (orchestratorRoot) orchestrator.mark(sessionId, orchestratorRoot);
@@ -4554,9 +4560,10 @@ export function createEngine(options: EngineOptions): Engine {
         }
       : undefined;
     // An orchestrator is one before its first message goes, so its first tool call already finds it.
-    const setup = orchestratorRoot
+    const setup = orchestratorRoot || extra.linkTab
       ? (id: string) => {
-          orchestrator.mark(id, orchestratorRoot);
+          if (orchestratorRoot) orchestrator.mark(id, orchestratorRoot);
+          extra.linkTab?.(id);
           return worktreeSetupFor?.(id) ?? Promise.resolve();
         }
       : worktreeSetupFor;
@@ -4603,6 +4610,8 @@ export function createEngine(options: EngineOptions): Engine {
 
   if (options.companion) {
     companion = new CompanionHub({
+      browserEnabled: () => !!browserBase && !!options.browser,
+      sharedTabsChanged: (event) => broadcast('companion.sharedTabsChanged', event),
       infoDir: join(options.dataDir, COMPANION_DIR),
       appVersion: options.companion.appVersion,
       ...(options.companion.socketParent ? { socketParent: options.companion.socketParent } : {}),
@@ -5824,7 +5833,12 @@ export function createEngine(options: EngineOptions): Engine {
       return { ...list, hosts: [...list.hosts, ...smokeHosts.values()].map(withAwake), permissions: [...list.permissions, ...[...smokePermissions].map(smokePermission)] };
     },
     // Only the id goes out: `ready` is a promise, which can't cross the port.
-    'session.create': async (params) => ({ sessionId: (await createSession(params)).sessionId }),
+    'session.create': async ({ sharedTabDraft, ...params }, context) => {
+      if (sharedTabDraft && !companion) throw new RpcError('NOT_FOUND', 'Browser sharing is unavailable.');
+      const linkTab = sharedTabDraft ? companion?.tabs.bindDraft(context, sharedTabDraft, params.cwd) : undefined;
+      const { sessionId } = await createSession(params, { linkTab });
+      return { sessionId };
+    },
     'session.send': (params) => sendAsYou(params),
     'session.queue.remove': ({ sessionId, id }) => {
       if (options.stubQueueStarts && smokeHosts.has(sessionId)) {
@@ -7509,6 +7523,15 @@ export function createEngine(options: EngineOptions): Engine {
       return {};
     },
     'companion.status': () => companion?.status() ?? { listening: false, clients: 0, browsers: 0, error: null },
+    'companion.sharedTabs': ({ sessionId }) => companion?.tabs.status(sessionId) ?? [],
+    'companion.cancelTabDraft': ({ id }, context) => {
+      companion?.tabs.cancelDraft(context, id);
+      return {};
+    },
+    'companion.stopSharing': ({ sessionId }) => {
+      companion?.tabs.revoke(sessionId);
+      return {};
+    },
     'catchup.get': ({ sessionId }) => ({ catchUp: catchUp.get(sessionId) }),
     'catchup.list': () => ({ catchUps: catchUp.list() }),
     'catchup.build': async ({ sessionId }) => {
@@ -7818,6 +7841,7 @@ export function createEngine(options: EngineOptions): Engine {
     setBrowserControl: (server) => {
       if (JSON.stringify(server) === JSON.stringify(browserBase)) return;
       browserBase = server;
+      if (!server) companion?.tabs.revoke();
       hosts.browserChanged();
     },
     setOrchestratorServer: (server) => {

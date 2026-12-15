@@ -12,6 +12,16 @@ import { CompanionContextItem } from './context.ts';
  */
 
 const SessionId = z.string().min(1).max(200);
+const ShareId = z.string().uuid();
+export const TabMode = z.enum(['read', 'control']);
+export type TabMode = z.infer<typeof TabMode>;
+const TabRef = z.string().min(1).max(100);
+export const SharedTabAction = z.discriminatedUnion('tool', [
+  z.object({ tool: z.literal('click'), ref: TabRef }),
+  z.object({ tool: z.literal('type'), ref: TabRef, text: z.string().max(50000), submit: z.boolean().optional() }),
+  z.object({ tool: z.literal('press'), key: z.string().min(1).max(32) }),
+]);
+export type SharedTabAction = z.infer<typeof SharedTabAction>;
 /** Workspace folders: sessions in one of them (or whose folder holds one of them) are listed. */
 const Folders = z.array(AbsolutePath).max(50);
 
@@ -63,6 +73,19 @@ export type CompanionProject = z.infer<typeof CompanionProject>;
 
 export const companionContract = {
   requests: {
+    'tabs.share': {
+      params: z.object({ id: ShareId, sessionId: SessionId, origin: z.string().max(2048), mode: TabMode.default('read') }),
+      result: z.object({ mode: TabMode.optional() }),
+    },
+    'tabs.prepare': {
+      params: z.object({ id: ShareId, cwd: AbsolutePath, origin: z.string().max(2048), mode: TabMode }),
+      result: z.object({ mode: TabMode }),
+    },
+    'tabs.stop': { params: z.object({ id: ShareId }), result: z.object({}) },
+    'tabs.result': {
+      params: z.object({ requestId: ShareId, text: z.string().max(24000), error: z.boolean() }),
+      result: z.object({}),
+    },
     /** The first message on a connection; anything else, or a wrong token, closes it. */
     hello: {
       params: z.object({
@@ -117,6 +140,11 @@ export const companionContract = {
     },
   },
   events: {
+    'tabs.read': z.object({ id: ShareId, requestId: ShareId, tool: z.enum(['read', 'snapshot']), offset: z.number().int().nonnegative() }),
+    'tabs.act': z.object({ id: ShareId, requestId: ShareId, action: SharedTabAction }),
+    'tabs.open': z.object({ id: ShareId, requestId: ShareId, url: z.string().max(8192) }),
+    'tabs.linked': z.object({ id: ShareId, sessionId: SessionId }),
+    'tabs.stopped': z.object({ id: ShareId }),
     /** The watched folders' sessions changed (status, title, new ones). */
     'sessions.changed': CompanionSessions,
   },

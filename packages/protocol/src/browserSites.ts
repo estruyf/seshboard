@@ -5,7 +5,7 @@
  */
 
 /** The tools, as Claude Code names them: `mcp__browser__<tool>`. */
-export const BROWSER_TOOLS = ['open', 'snapshot', 'read', 'click', 'type', 'press', 'screenshot', 'console', 'evaluate', 'network'] as const;
+export const BROWSER_TOOLS = ['open', 'snapshot', 'read', 'click', 'type', 'press', 'screenshot', 'console', 'shared_tabs', 'evaluate', 'network'] as const;
 export type BrowserTool = (typeof BROWSER_TOOLS)[number];
 /**
  * The tools that reach more than the page shows (tokens in its globals, private responses, the power to change data
@@ -29,10 +29,12 @@ export const claudeServerName = (server: string): string => (server === PROVIDER
 /** What an agent reads about the tools once, as the server's instructions; `scripts`: evaluate and network are offered. */
 export function browserInstructions(scripts: boolean): string {
   return [
-    'These tools drive the Browser panel beside this session in Seshboard, which the user watches.',
+    'When the user asks to read an existing browser tab by site, use read with sharedTab set to its hostname, or call shared_tabs first. Never open a copy. If the tab is missing, ask the user to share it with this session in the extension.',
+    'These tools also drive the Browser panel beside this session in Seshboard, which the user watches.',
     'Use them to check your own work in a running app: open the dev server, read the page, click and type as a person would.',
     'open also takes a file on this computer, as a full path or a file: address, such as an HTML page you wrote: it loads with the files in its folder.',
-    'Start with open, then snapshot to find elements by their ref, and act with click and type.',
+    'For an existing tab shared through the browser extension, call shared_tabs. Pass its sharedTab id on every call. Both modes support read and snapshot. Only control mode allows click, type, press and opening a new browser tab. Use refs from the latest snapshot of that tab. Navigation ends sharing. Do not reopen its URL.',
+    'For the Browser panel, start with open, then snapshot to find elements by their ref, and act with click and type.',
     'Use read instead of snapshot for the page’s full text as it is, such as a long article, a REST response opened as a page (XML or JSON) or a log: it is paged with offset, never clipped.',
     ...(scripts
       ? [
@@ -48,6 +50,8 @@ export function browserInstructions(scripts: boolean): string {
 
 
 const REF = { type: 'string', description: 'The element’s ref from snapshot, such as e12' };
+const SHARED_TAB = { type: 'string', description: 'An id from shared_tabs instead of the Browser panel. Click, type and press require control mode.' };
+const READ_TAB = { type: 'string', description: 'A shared hostname such as example.org or an ID from shared_tabs. Omit only for the Browser panel.' };
 const OFFSET = { type: 'integer', minimum: 0, description: 'Where to start, in characters: the next offset a longer result gave. Leave it out for the start.' };
 const NO_ARGS = { type: 'object', properties: {}, additionalProperties: false };
 
@@ -56,12 +60,13 @@ export const BROWSER_TOOL_SPECS: ReadonlyArray<{ name: BrowserTool; title: strin
   {
     name: 'open',
     title: 'Open a page',
-    description: 'Opens an address, or a file on this computer, in this session’s Browser panel and waits for it to load. Returns the page’s title and address. With profile, it opens in that browser profile’s own tab, with that profile’s logins.',
+    description: 'Creates a new page, never use this to read an existing tab. Use read with sharedTab instead for an existing tab. Opens an address or local file in this session’s Browser panel. With sharedTab, opens a new HTTP(S) tab in the external browser session group. The new tab needs separate sharing before it can be read or controlled.',
     inputSchema: {
       type: 'object',
       properties: {
         url: { type: 'string', description: 'The address to open, such as http://localhost:4321/, or a file’s full path or file: address, such as /Users/me/site/index.html or C:\\site\\index.html' },
         profile: { type: 'string', description: 'The name of a browser profile the user made (another account), such as Admin. Leave it out for the Default profile.' },
+        sharedTab: { type: 'string', description: 'A control-mode tab id from shared_tabs identifying the external browser window. Do not combine with profile.' },
       },
       required: ['url'],
       additionalProperties: false,
@@ -71,37 +76,37 @@ export const BROWSER_TOOL_SPECS: ReadonlyArray<{ name: BrowserTool; title: strin
   {
     name: 'snapshot',
     title: 'Read the page',
-    description: 'Reads the page in the Browser panel as text: headings, text, links, buttons and fields, each element you can act on with a ref.',
-    inputSchema: NO_ARGS,
+    description: 'Reads a shared tab by ID or unique hostname (sharedTab), otherwise the Browser panel: headings, text, links, buttons and fields, each element you can act on with a ref.',
+    inputSchema: { type: 'object', properties: { sharedTab: READ_TAB }, additionalProperties: false },
     annotations: { title: 'Read the page', readOnlyHint: true, openWorldHint: true },
   },
   {
     name: 'read',
     title: 'Read the page’s text',
     description:
-      'Returns the page’s own text as it is, without the outline snapshot makes: the visible text of a web page, or the source of an XML, JSON or text document (such as a REST response). Long text comes in parts of about 20,000 characters: the result says the total and the offset of the next part.',
-    inputSchema: { type: 'object', properties: { offset: OFFSET }, additionalProperties: false },
+      'To read an existing tab by site, pass its hostname as sharedTab, e.g. {"sharedTab":"example.org"}, without calling open. Alternatively pass its ID from shared_tabs. Without sharedTab, reads the Browser panel. Returns visible text or XML, JSON or text source. Long text comes in parts of about 20,000 characters with the next offset.',
+    inputSchema: { type: 'object', properties: { offset: OFFSET, sharedTab: READ_TAB }, additionalProperties: false },
     annotations: { title: 'Read the page’s text', readOnlyHint: true, openWorldHint: true },
   },
   {
     name: 'click',
     title: 'Click an element',
     description: 'Clicks an element of the page, found by its ref from snapshot, as a person would. Returns the address after the click.',
-    inputSchema: { type: 'object', properties: { ref: REF }, required: ['ref'], additionalProperties: false },
+    inputSchema: { type: 'object', properties: { sharedTab: SHARED_TAB, ref: REF }, required: ['ref'], additionalProperties: false },
     annotations: { title: 'Click an element', openWorldHint: true },
   },
   {
     name: 'type',
     title: 'Type into a field',
     description: 'Types text into a field of the page, found by its ref from snapshot. What the field had is replaced. With submit, Enter follows.',
-    inputSchema: { type: 'object', properties: { ref: REF, text: { type: 'string' }, submit: { type: 'boolean', description: 'Press Enter after typing' } }, required: ['ref', 'text'], additionalProperties: false },
+    inputSchema: { type: 'object', properties: { sharedTab: SHARED_TAB, ref: REF, text: { type: 'string' }, submit: { type: 'boolean', description: 'Press Enter after typing' } }, required: ['ref', 'text'], additionalProperties: false },
     annotations: { title: 'Type into a field', openWorldHint: true },
   },
   {
     name: 'press',
     title: 'Press a key',
     description: 'Presses a key in the page: Enter, Escape, Tab, Backspace, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, or one character.',
-    inputSchema: { type: 'object', properties: { key: { type: 'string' } }, required: ['key'], additionalProperties: false },
+    inputSchema: { type: 'object', properties: { sharedTab: SHARED_TAB, key: { type: 'string' } }, required: ['key'], additionalProperties: false },
     annotations: { title: 'Press a key', openWorldHint: true },
   },
   {
@@ -117,6 +122,13 @@ export const BROWSER_TOOL_SPECS: ReadonlyArray<{ name: BrowserTool; title: strin
     description: 'Lists the page’s recent console messages (errors and warnings first), to see what broke.',
     inputSchema: NO_ARGS,
     annotations: { title: 'Read the console', readOnlyHint: true, openWorldHint: true },
+  },
+  {
+    name: 'shared_tabs',
+    title: 'List shared tabs',
+    description: 'Lists the IDs, sites and modes of tabs shared with this session. Pass sharedTab to read or snapshot, and in control mode to click, type or press.',
+    inputSchema: NO_ARGS,
+    annotations: { title: 'List shared tabs', readOnlyHint: true, openWorldHint: false },
   },
   {
     name: 'evaluate',
@@ -268,6 +280,8 @@ export function browserCallDetail(tool: BrowserTool, input: Record<string, unkno
     }
     case 'press':
       return text(input.key) ? `Press ${text(input.key)}` : 'Press a key';
+    case 'shared_tabs':
+      return 'List shared tabs';
     case 'snapshot':
       return 'Read the page';
     case 'read':

@@ -239,6 +239,7 @@ import { BackToRunButton, ParentRunRows, ParentStepTree, StepCrumb, StepStopNoti
 import { OrchestratorCrumb, OrchestratorOverview } from '../orchestrator/OrchestratorOverview.tsx';
 import { AgentLinkChips } from '../orchestrator/AgentLinks.tsx';
 import { SubSessionBar } from './SubSessionBar.tsx';
+import { SharedTabsBar } from './SharedTabsBar.tsx';
 import { RemoteStarterBar } from './RemoteStarterBar.tsx';
 import { withRunStub } from '../pipelines/runView.ts';
 import { useRunOfParent } from '../../state/pipelinesStore.ts';
@@ -2839,6 +2840,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         </>
         )}
       </header>
+      <SharedTabsBar key={sessionId} sessionId={sessionId} />
       <TriggerOriginBar sessionId={sessionId} />
       {/* In the companion's view its line says who started it. */}
       {viewMode !== 'inside' && <SubSessionBar sessionId={sessionId} />}

@@ -3,8 +3,9 @@ import { chmodSync, mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BROWSER_SOCKET_ENV, BROWSER_TOKEN_ENV, BROWSER_TOOLS, browserAccess, siteLabel, type BrowserAnswer, type BrowserAsk, type BrowserBridgeRequest, type BrowserTool, type BrowserToolRequest, type BrowserToolResult } from '@seshboard/protocol';
+import { BROWSER_SOCKET_ENV, BROWSER_TOKEN_ENV, BROWSER_TOOLS, SharedTabAction, browserAccess, siteLabel, type BrowserAnswer, type BrowserAsk, type BrowserBridgeRequest, type BrowserTool, type BrowserToolRequest, type BrowserToolResult } from '@seshboard/protocol';
 import type { McpStdioServer } from '../providers/provider.ts';
+import type { SharedTabs } from '../companion/sharedTabs.ts';
 
 /*
  * The engine's side of the browser tools (docs/browser.md, Agents in the browser). Every agent Seshboard runs (Claude
@@ -15,6 +16,7 @@ import type { McpStdioServer } from '../providers/provider.ts';
  */
 
 export interface BrowserBridgeDeps {
+  sharedTabs?(): SharedTabs | undefined;
   /** Drives the session's page (main). */
   run(request: BrowserToolRequest): Promise<BrowserToolResult>;
   /**
@@ -97,13 +99,40 @@ export class BrowserBridge {
     // `profileId` and `profileName` are the bridge's own, never the agent's: it names a profile, the bridge finds it.
     const { profileId: _id, profileName: _name, ...given } = request.args && typeof request.args === 'object' ? request.args : {};
     let args: Record<string, unknown> = given;
-    if (tool === 'open') {
+    if (tool === 'open' && !('sharedTab' in given)) {
       const named = typeof given.profile === 'string' ? given.profile : null;
       const found = this.deps.profile ? this.deps.profile(sessionId, named) : { id: null, name: null };
       if ('error' in found) return fail(found.error);
       args = { ...given, profileId: found.id, profileName: found.name };
     }
-    const where = await this.deps.where(sessionId, tool, args);
+    const tabs = this.deps.sharedTabs?.();
+    if (tool === 'shared_tabs') return { text: JSON.stringify(tabs?.list(sessionId) ?? []) };
+    const shared = 'sharedTab' in given;
+    const available = shared ? tabs?.list(sessionId) ?? [] : [];
+    let tab = available.find(({ id }) => id === given.sharedTab);
+    if (!tab && (tool === 'read' || tool === 'snapshot') && typeof given.sharedTab === 'string') {
+      const host = given.sharedTab.trim().toLowerCase().replace(/^www\./, '');
+      const matches = available.filter(({ origin }) => new URL(origin).host.replace(/^www\./, '') === host);
+      if (matches.length > 1) return fail('Several shared tabs match this site. Call shared_tabs and use the specific tab ID.');
+      tab = matches[0];
+    }
+    if (shared && !tab) return fail('This tab is not shared with this session. Call shared_tabs or ask the user to share the existing tab with this session. Do not open another copy.');
+    let action: SharedTabAction | { tool: 'open'; url: string } | undefined;
+    if (tab && tool !== 'read' && tool !== 'snapshot') {
+      if (tab.mode !== 'control') return fail('This tab is read-only. The user must share it with Full control to allow actions.');
+      if (tool === 'open') {
+        const url = typeof given.url === 'string' && URL.canParse(given.url) ? new URL(given.url) : null;
+        if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.href.length > 8192 || 'profile' in given) {
+          return fail('Use an HTTP or HTTPS address without credentials or a browser profile.');
+        }
+        action = { tool: 'open', url: url.href };
+      } else {
+        const parsed = SharedTabAction.safeParse({ ...given, tool });
+        if (!parsed.success) return fail('Shared tabs support open, click with a ref, type with a ref and text, or press with a key.');
+        action = parsed.data;
+      }
+    }
+    const where = tab ? { url: action?.tool === 'open' ? action.url : tab.origin, profile: 'Shared browser tab', target: null } : await this.deps.where(sessionId, tool, args);
     const { sites, scriptSites, project } = this.deps.sites(sessionId);
     const ours = this.sessionAllowed.get(sessionId);
     const access = browserAccess({ tool, url: where.url, scripts: this.deps.scripts(), sites, scriptSites, sessionSites: [...(ours?.site ?? [])], sessionScriptSites: [...(ours?.scripts ?? [])] });
@@ -120,6 +149,13 @@ export class BrowserBridge {
       if (answer === 'session') this.allowForSession(sessionId, access.ask, access.site);
       // Outside an added project there is nothing to keep it in: it counts for this session.
       if (answer === 'always') project ? this.deps.keep(sessionId, access.ask, access.site) : this.allowForSession(sessionId, access.ask, access.site);
+    }
+    if (tab && tabs) {
+      if (action) return tabs.run(sessionId, tab.id, action);
+      if (tool !== 'read' && tool !== 'snapshot') return fail('Unsupported shared tab action.');
+      const offset = given.offset ?? 0;
+      if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0) return fail('Use a non-negative integer offset.');
+      return tabs.run(sessionId, tab.id, { tool, offset });
     }
     return this.deps.run({ sessionId, tool, args });
   }

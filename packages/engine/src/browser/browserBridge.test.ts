@@ -1,6 +1,7 @@
 import { connect } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { BrowserAnswer, BrowserAsk, BrowserToolRequest } from '@seshboard/protocol';
+import type { BrowserAnswer, BrowserAsk, BrowserToolRequest, CompanionContract, HandlerContext } from '@seshboard/protocol';
+import { SharedTabs } from '../companion/sharedTabs.ts';
 import { BrowserBridge, type BrowserBridgeDeps } from './browserBridge.ts';
 
 const BASE = { command: '/app/Seshboard', args: ['browser-mcp.js'], env: { ELECTRON_RUN_AS_NODE: '1' } };
@@ -29,6 +30,159 @@ function bridge(overrides: Partial<BrowserBridgeDeps> = {}) {
 const token = (server: { env: Record<string, string> }) => server.env.SESHBOARD_BROWSER_TOKEN!;
 
 describe('BrowserBridge', () => {
+  it('routes only approved reads to the sharing connection, never to the panel or another session', async () => {
+    const tabs = new SharedTabs();
+    const other: HandlerContext<CompanionContract> = { emit() {}, onDispose() {} };
+    const owner: HandlerContext<CompanionContract> = {
+      onDispose() {},
+      emit(name, payload) {
+        if (name !== 'tabs.read' || !('requestId' in payload)) throw new Error('Unexpected event');
+        tabs.answer(other, payload.requestId, { text: 'wrong browser' });
+        tabs.answer(owner, payload.requestId, { text: JSON.stringify(payload) });
+      },
+    };
+    const id = crypto.randomUUID();
+    tabs.attach(owner, { id, sessionId: 'one', origin: 'https://example.org', mode: 'read' });
+    const { b, runs, asked } = bridge({ sharedTabs: () => tabs });
+    const one = token(await b.serverFor(BASE, () => 'one'));
+    const two = token(await b.serverFor(BASE, () => 'two'));
+    const call = { id: 1, token: one, tool: 'read', args: { sharedTab: id, offset: 20 } };
+    expect((await b.handle({ ...call, token: two, tool: 'shared_tabs', args: {} })).text).toBe('[]');
+    expect((await b.handle({ ...call, token: two })).error).toBe(true);
+    expect((await b.handle({ ...call, tool: 'click' })).error).toBe(true);
+    expect(asked).toHaveLength(0);
+    expect((await b.handle(call)).error).toBe(true);
+    expect(asked[0]?.site).toBe('https://example.org');
+    const allowed = bridge({ sharedTabs: () => tabs, ask: async () => 'once' });
+    const key = token(await allowed.b.serverFor(BASE, () => 'one'));
+    const reply = await allowed.b.handle({ ...call, token: key });
+    expect(JSON.parse(reply.text)).toMatchObject({ id, tool: 'read', offset: 20 });
+    expect([...runs, ...allowed.runs]).toEqual([]);
+  });
+
+  it('reads a uniquely named shared host without opening a copy or guessing between tabs', async () => {
+    const tabs = new SharedTabs();
+    const owner: HandlerContext<CompanionContract> = {
+      onDispose() {},
+      emit(name, payload) {
+        if (name !== 'tabs.read' || !('requestId' in payload)) throw new Error('Unexpected event');
+        tabs.answer(owner, payload.requestId, { text: 'live draft' });
+      },
+    };
+    const origin = 'https://www.eliostruyf.com';
+    const attach = (sessionId: string) => tabs.attach(owner, { id: crypto.randomUUID(), sessionId, origin, mode: 'control' });
+    attach('one');
+    attach('two');
+    const asked: BrowserAsk[] = [];
+    const { b, runs } = bridge({ sharedTabs: () => tabs, ask: async (_, ask) => { asked.push(ask); return 'once'; } });
+    const key = token(await b.serverFor(BASE, () => 'one'));
+    const call = (tool: string) => b.handle({ id: 1, token: key, tool, args: { sharedTab: 'eliostruyf.com' } });
+    expect((await call('read')).text).toBe('live draft');
+    expect(asked[0]?.site).toBe(origin);
+    expect((await call('press')).error).toBe(true);
+    attach('one');
+    expect((await call('snapshot')).text).toContain('Several shared tabs');
+    expect(runs).toEqual([]);
+  });
+
+  it('only dispatches validated actions to the specific tab granted full control', async () => {
+    const tabs = new SharedTabs();
+    const owner: HandlerContext<CompanionContract> = {
+      onDispose() {},
+      emit(name, payload) {
+        if (name !== 'tabs.act' || !('action' in payload) || !('requestId' in payload)) throw new Error('Unexpected event');
+        tabs.answer(owner, payload.requestId, { text: JSON.stringify(payload.action) });
+      },
+    };
+    const sessionId = 'one';
+    const origin = 'https://example.org';
+    const id = crypto.randomUUID();
+    const other = crypto.randomUUID();
+    tabs.attach(owner, { id, sessionId, origin, mode: 'control' });
+    tabs.attach(owner, { id: other, sessionId, origin, mode: 'read' });
+    const asked: BrowserAsk[] = [];
+    const { b, runs } = bridge({ sharedTabs: () => tabs, ask: async (_, ask) => { asked.push(ask); return 'once'; } });
+    const key = token(await b.serverFor(BASE, () => sessionId));
+    const call = (tool: string, args: Record<string, unknown>) => b.handle({ id: 1, token: key, tool, args: { sharedTab: id, ...args } });
+    expect((await call('click', { ref: 'one', sharedTab: other })).error).toBe(true);
+    expect((await call('evaluate', { script: '1' })).error).toBe(true);
+    expect((await call('type', { ref: 'one' })).error).toBe(true);
+    expect(asked).toHaveLength(0);
+    for (const action of [{ tool: 'click', ref: 'one' }, { tool: 'type', ref: 'two', text: 'draft', submit: true }, { tool: 'press', key: 'Escape' }]) {
+      expect(JSON.parse((await call(action.tool, action)).text)).toEqual(action);
+    }
+    expect(asked.map((a) => a.site)).toEqual([origin, origin, origin]);
+    expect(runs).toEqual([]);
+  });
+
+  it('checks the destination before opening an external tab and never grants access to it automatically', async () => {
+    const tabs = new SharedTabs();
+    const opened: string[] = [];
+    const owner: HandlerContext<CompanionContract> = {
+      onDispose() {},
+      emit(name, payload) {
+        if (name !== 'tabs.open' || !('url' in payload) || !('requestId' in payload)) throw new Error('Unexpected event');
+        opened.push(payload.url);
+        tabs.answer(owner, payload.requestId, { text: 'Opened' });
+      },
+    };
+    const id = crypto.randomUUID();
+    const origin = 'https://example.org';
+    tabs.attach(owner, { id, origin, sessionId: 'one', mode: 'control' });
+    const readOnly = crypto.randomUUID();
+    tabs.attach(owner, { id: readOnly, origin, sessionId: 'one', mode: 'read' });
+    const { b, asked, runs } = bridge({ sharedTabs: () => tabs, sites: () => ({ sites: [origin], scriptSites: [], project: true }) });
+    const key = token(await b.serverFor(BASE, () => 'one'));
+    const open = (url: string, sharedTab = id) => b.handle({ id: 1, token: key, tool: 'open', args: { sharedTab, url } });
+    expect((await open(origin, readOnly)).error).toBe(true);
+    expect((await open('file:///tmp/page.html')).error).toBe(true);
+    expect((await open('https://other.test/')).error).toBe(true);
+    expect(asked.map((ask) => ask.site)).toEqual(['https://other.test']);
+    expect((await open(`${origin}/next`)).text).toBe('Opened');
+    expect(opened).toEqual([`${origin}/next`]);
+    expect(tabs.list('one')).toHaveLength(2);
+    expect(runs).toEqual([]);
+  });
+
+  it('stops both modes for one session, notifying each browser and cancelling pending calls', async () => {
+    const tabs = new SharedTabs();
+    const stopped: string[] = [];
+    const owner: HandlerContext<CompanionContract> = {
+      onDispose() {},
+      emit(name, payload) {
+        if (name === 'tabs.stopped' && 'id' in payload) stopped.push(payload.id);
+      },
+    };
+    const origin = 'https://example.org';
+    const first = crypto.randomUUID();
+    const second = crypto.randomUUID();
+    const third = crypto.randomUUID();
+    tabs.attach(owner, { id: first, sessionId: 'one', origin, mode: 'read' });
+    tabs.attach({ ...owner }, { id: second, sessionId: 'one', origin, mode: 'control' });
+    tabs.attach(owner, { id: third, sessionId: 'two', origin, mode: 'control' });
+    const pending = tabs.run('one', second, { tool: 'click', ref: 'button' });
+    tabs.revoke('one');
+    await expect(pending).resolves.toMatchObject({ error: true });
+    expect(stopped).toEqual([first, second]);
+    expect(tabs.status('one')).toEqual([]);
+    expect(tabs.status('two')).toEqual([{ origin, mode: 'control' }]);
+  });
+
+  it('cancels pending reads on disconnect and rechecks sharing after a permission prompt', async () => {
+    const tabs = new SharedTabs();
+    let disconnect = () => {};
+    const owner = { emit() {}, onDispose(done: () => void) { disconnect = done; } };
+    const id = crypto.randomUUID();
+    tabs.attach(owner, { id, sessionId: 'one', origin: 'https://example.org', mode: 'read' });
+    const pending = tabs.run('one', id, { tool: 'snapshot', offset: 0 });
+    const { b, runs } = bridge({ sharedTabs: () => tabs, ask: async () => { disconnect(); return 'once'; } });
+    const server = await b.serverFor(BASE, () => 'one');
+    expect((await b.handle({ id: 1, token: token(server), tool: 'read', args: { sharedTab: id } })).error).toBe(true);
+    await expect(pending).resolves.toMatchObject({ error: true });
+    expect(tabs.list('one')).toEqual([]);
+    expect(runs).toEqual([]);
+  });
+
   it('runs a call on an allowed site for the session its token belongs to', async () => {
     const { b, runs } = bridge();
     const server = await b.serverFor(BASE, () => 'session-1');

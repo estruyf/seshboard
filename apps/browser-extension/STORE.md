@@ -3,7 +3,7 @@
 What the Chrome Web Store, Edge Add-ons and addons.mozilla.org ask for, ready to paste. Keep it in step with the code:
 a new permission, or anything that leaves the computer, changes the answers below.
 
-Last updated: 2026-11-27
+Last updated: 2026-12-15
 
 ## Package
 
@@ -49,13 +49,13 @@ Where it goes:
 • Any other session, found by typing a few letters of its title or project
 • A new session in one of your projects. On a GitHub issue or pull request, the project with that repository is picked for you.
 
-Nothing goes to Claude until you press send in Seshboard. You can edit the message, remove what you don't want, and add more first.
+For one-time copies, nothing goes to the agent until you press send in Seshboard. Alternatively, share a tab with one existing or new session. Read only lets the agent request live page text and textarea drafts without another Send. Full control also lets it click, type, press keys, submit forms as you and open new tabs. New tabs need separate sharing. Choose Stop sharing or navigate away to end access.
 
 The toolbar button lists the sessions that wait for you (a permission, a question, a finished plan), with their number on the badge. A click opens the session in Seshboard.
 
 Requires the Seshboard app on macOS, Windows or Linux: https://seshboard.app/. In Seshboard, open Settings › Browser extension and press Connect browsers once.
 
-Privacy: the extension talks only to the Seshboard app on your own computer, through the browser's native messaging. It sends nothing to any server, and it reads a page only when you right-click it or open the extension on it. Console errors are recorded on localhost pages only.
+Privacy: the extension talks only to the Seshboard app on your own computer through native messaging. Seshboard can pass shared content to your agent's provider. Console errors are recorded on localhost pages only.
 ```
 
 ## Privacy
@@ -77,7 +77,7 @@ The extension talks to the Seshboard desktop app on the same computer through a 
 **contextMenus**
 
 ```text
-Adds "Send to Seshboard", "Send page to Seshboard" and "Start session from this page" to the right-click menu. They open the panel on the page where you pick what to send and where.
+Adds "Send to Seshboard", "Send page to Seshboard" and "Start session from this page" to the right-click menu. They open the panel on the page where you pick what to send and where. "Share this tab…" opens the extension popup to choose the session and access level before sharing.
 ```
 
 **activeTab**
@@ -86,10 +86,16 @@ Adds "Send to Seshboard", "Send page to Seshboard" and "Start session from this 
 Reads the page you invoked the extension on, and only that one: its title and address, the text you selected, and a screenshot of the visible part when you tick Screenshot. Without it, the extension would need access to every site.
 ```
 
+**tabGroups**
+
+```text
+Names and colors the group of tabs you share with a session in each window. Adding a tab to the group does not share it or grant access to its contents.
+```
+
 **scripting**
 
 ```text
-Used with activeTab on the page you right-clicked or opened the extension on: it reads the selected text (with its line breaks), and shows the panel on the page where you pick what to send and where.
+Used with activeTab to read the selection, show the send panel and, only while you share a tab, read its live text and textarea drafts for the session you chose. Full control also lets the agent click, type, press keys and submit forms in that tab.
 ```
 
 **Host permission** (content scripts on http(s)://localhost/* and http(s)://127.0.0.1/*)

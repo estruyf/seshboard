@@ -72,6 +72,11 @@ export class CompanionServer {
 
   constructor(private readonly options: CompanionServerOptions) {}
 
+  isBrowser(context: RpcServer<CompanionContract>['context']): boolean {
+    for (const [rpc, name] of this.clientNames) if (rpc.context === context) return name === BROWSER_CLIENT;
+    return false;
+  }
+
   /** Editors connected now (past `hello`): every client but the browser extension. */
   get clients(): number {
     return this.rpcs.size - this.browsers;
@@ -202,7 +207,7 @@ export class CompanionServer {
       {
         ...this.options.handlers,
         hello: ({ client }) => {
-          if (rpc) this.clientNames.set(rpc, client.name);
+          if (rpc && !this.clientNames.has(rpc)) this.clientNames.set(rpc, client.name);
           return { protocol: COMPANION_PROTOCOL, app: { version: this.options.appVersion } };
         },
       },
