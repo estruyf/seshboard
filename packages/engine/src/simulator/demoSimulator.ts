@@ -97,5 +97,5 @@ export function demoSimulatorOptions(platform: NodeJS.Platform, log: string | un
     exists: (candidate) => candidate === sdk,
     readText: (file) => (file === join(home, '.android', 'avd', `${DEMO_AVD}.avd`, 'config.ini') ? 'image.sysdir.1=system-images/android-36/google_apis/x86_64/\n' : null),
   };
-  return { system, home, noHelper: true, env: async () => ({}) };
+  return { system, home, noHelper: 'SimDeck is off in scripted runs.', env: async () => ({}) };
 }
