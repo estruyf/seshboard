@@ -152,6 +152,11 @@ export class CopilotConverter {
   private readonly spoken = new Set<string>();
   /** The same for an event with no `apiCallId`: the thinking's own text tells the two apart. */
   private readonly thoughts = new Set<string>();
+  /**
+   * The bytes of `session.binary_asset` events by `assetId`. Copilot saves an image attached to a message once, as one
+   * of these, and the message's blob names it instead of carrying the data.
+   */
+  private readonly assets = new Map<string, string>();
   private count = 0;
 
   /**
@@ -160,18 +165,44 @@ export class CopilotConverter {
    */
   constructor(private readonly agent: string | null = null) {}
 
+  /**
+   * The images attached to a user message, as image blocks: a blob with its data inline (live), or by `assetId` (saved).
+   * An image whose bytes Copilot left out shows as its name.
+   */
+  private images(attachments: unknown): Array<Record<string, unknown>> {
+    if (!Array.isArray(attachments)) return [];
+    return attachments.flatMap((item): Array<Record<string, unknown>> => {
+      const a = obj(item);
+      const mediaType = str(a.mimeType);
+      if (a.type !== 'blob' || !mediaType?.startsWith('image/')) return [];
+      const asset = str(a.assetId);
+      const data = str(a.data) ?? (asset ? this.assets.get(asset) : undefined);
+      if (data) return [{ type: 'image', source: { type: 'base64', media_type: mediaType, data } }];
+      return [{ type: 'text', text: `[Image: ${str(a.displayName) ?? 'image'}]` }];
+    });
+  }
+
   /** The messages one event makes (none for most). */
   push(event: CopilotEvent): RawSessionMessage[] {
     const index = this.count++;
     const data = obj(event.data);
     const uuid = event.id ?? `copilot-${index}`;
     const base = { uuid, parent_tool_use_id: null, ...(event.timestamp ? { timestamp: event.timestamp } : {}) };
+    if (event.type === 'session.binary_asset') {
+      // Kept whoever's message it is: a subagent's conversation may name an asset the main one saved, and the other way round.
+      const asset = str(data.assetId);
+      const bytes = str(data.data);
+      if (asset && bytes) this.assets.set(asset, bytes);
+      return [];
+    }
     const parent = str(data.parentToolCallId);
     if (this.agent ? parent !== this.agent : parent) return [];
     switch (event.type) {
       case 'user.message': {
         const text = userText(str(data.content) ?? '');
-        return text ? [{ ...base, type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } }] : [];
+        // Images go first, as Claude Code's own messages have them (`SessionHost.push`).
+        const content = [...this.images(data.attachments), ...(text ? [{ type: 'text', text }] : [])];
+        return content.length ? [{ ...base, type: 'user', message: { role: 'user', content } }] : [];
       }
       case 'assistant.reasoning': {
         // The complete thinking, live only: Copilot doesn't save it. It has no `parentToolCallId`, so a subagent's is told apart by `agentId`.
