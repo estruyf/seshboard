@@ -7,13 +7,19 @@ import { createProjectResolver } from '../claude/projectResolver.ts';
 import { foldQuestions, moveFolder, QuestionsFolder, suggestedPlace } from './questionsFolder.ts';
 
 const dirs: string[] = [];
-afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })));
+const caches: Array<{ close(): void }> = [];
+// Windows can't delete a folder while the SQLite file inside it is open: close first.
+afterEach(() => {
+  caches.splice(0).forEach((c) => c.close());
+  dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true }));
+});
 
 /** A temporary home: never the real `~/.seshboard`. */
 function setup() {
   const home = mkdtempSync(join(tmpdir(), 'seshboard-questions-'));
   dirs.push(home);
   const cache = openCacheDatabase(join(home, 'data', 'cache.sqlite'));
+  caches.push(cache);
   const questions = new QuestionsFolder(join(home, '.seshboard', 'questions'), join(home, 'data', 'questions'), cache.db);
   return { home, cache, questions };
 }
