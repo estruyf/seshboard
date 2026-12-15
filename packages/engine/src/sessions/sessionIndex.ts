@@ -117,9 +117,9 @@ interface SessionFile {
  * Which of a session's transcript files holds its conversation, or null when none of them exists. A session can have a
  * file in more than one project folder: when it moved to another worktree, Claude Code appends its bookkeeping lines
  * (`last-prompt`, `custom-title`, `cost-state`) to a file in the new folder, while the conversation stays in the first.
- * The SDK's reader takes the first file it finds, which can be that one. Two files with messages: the newest message
- * wins. When either has no message in its tail (none at all, or a last record over 1 MB), the bigger file wins. A tie
- * keeps the earlier one.
+ * The SDK's reader takes the first file it finds, which can be that one. A file with a message in its tail wins over one
+ * without, and of two with messages the newest wins. Of two without (none at all, or a last record over 1 MB), the
+ * bigger wins. A tie keeps the earlier one.
  */
 function conversationFile<T extends SessionFile>(files: readonly T[]): T | null {
   const existing = files.filter((f, i) => files.findIndex((o) => o.path === f.path) === i && statSync(f.path, { throwIfNoEntry: false })?.isFile());
@@ -127,9 +127,16 @@ function conversationFile<T extends SessionFile>(files: readonly T[]): T | null 
   let best: { file: T; at: number | null; size: number } | null = null;
   for (const file of existing) {
     const next = { file, at: readLastActivity(file.path), size: statSync(file.path, { throwIfNoEntry: false })?.size ?? 0 };
-    if (!best || (next.at !== null && best.at !== null ? next.at > best.at : next.size > best.size)) best = next;
+    if (!best || beats(next, best)) best = next;
   }
   return best!.file;
+}
+
+/** Whether a transcript file ranks above another for `conversationFile`. */
+function beats(a: { at: number | null; size: number }, b: { at: number | null; size: number }): boolean {
+  if (a.at !== null && b.at !== null) return a.at > b.at;
+  if (a.at !== null || b.at !== null) return a.at !== null;
+  return a.size > b.size;
 }
 
 const TITLE_MAX = 300;
@@ -620,7 +627,7 @@ export class SessionIndex {
     const entrypoint = previous?.entrypoint ?? readOnce().entrypoint;
     // Read once per session; a summary cached before Seshboard read it has none (undefined) and reads it now.
     // A session that moved to the file with its conversation reads it again: the other file may not have had it.
-    const samePath = previous?.path === (file?.path ?? null);
+    const samePath = !file || previous?.path === file.path;
     const forkedFrom = previous && samePath && previous.summary.forkedFrom !== undefined ? previous.summary.forkedFrom : readOnce().forkedFrom;
     const cwd = info.cwd ?? previous?.summary.cwd ?? readOnce().cwd;
     const location = cwd ? this.options.resolver.resolve(cwd) : null;
@@ -703,13 +710,13 @@ export class SessionIndex {
 
   /**
    * The file a Claude Code session is read from after a write or a removal: the one with the conversation, of the files
-   * just changed and the one it was on. When none of those is left, another folder can still hold the session.
-   * When no file is left at all, the changed one, so `updateOne` removes the session.
+   * just changed and the one it was on. When none of those is left, another folder can still hold a listed session (not
+   * one that was just deleted). When no file is left at all, the changed one, so `updateOne` removes the session.
    */
   private fileFor(sessionId: string, changed: readonly SessionFile[]): SessionFile {
     const known = this.entries.get(sessionId);
     const candidates = known?.path ? [{ path: known.path, profileId: known.summary.profileId }, ...changed] : changed;
-    return conversationFile(candidates) ?? conversationFile(this.claudeFiles(sessionId)) ?? changed.at(-1)!;
+    return conversationFile(candidates) ?? (known ? conversationFile(this.claudeFiles(sessionId)) : null) ?? changed.at(-1)!;
   }
 
   /**

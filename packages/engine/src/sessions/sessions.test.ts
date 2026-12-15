@@ -459,6 +459,17 @@ describe('SessionIndex', () => {
     expect(t.index.pathFor(ID_A)).toBe(real);
   });
 
+  it('keeps a short conversation over a bigger file of bookkeeping lines only', async () => {
+    const t = setup([info(ID_A)]);
+    mkdirSync(join(t.projectsDir, '-other'));
+    const stub = join(t.projectsDir, '-other', `${ID_A}.jsonl`);
+    writeFileSync(stub, `${JSON.stringify({ type: 'cost-state', sessionId: ID_A, totalCostUSD: 1.5 })}\n`.repeat(50));
+    const real = join(t.projectsDir, '-repo', `${ID_A}.jsonl`);
+    writeFileSync(real, `${JSON.stringify({ type: 'user', timestamp: '2026-12-01T10:00:00Z' })}\n`);
+    await t.index.refresh();
+    expect(t.index.pathFor(ID_A)).toBe(real);
+  });
+
   it('moves to the conversation file when it is written together with the session\u2019s other file', async () => {
     const { index, changes, projectsDir, infos } = setup([]);
     index.start();
@@ -485,11 +496,49 @@ describe('SessionIndex', () => {
     appendFileSync(real, `${JSON.stringify({ type: 'user', timestamp: '2026-12-01T10:00:00Z' })}\n`);
     mkdirSync(join(projectsDir, '-other'));
     const stub = join(projectsDir, '-other', `${ID_A}.jsonl`);
+    const beforeStub = transcriptChanges.length;
     writeFileSync(stub, `${JSON.stringify({ type: 'last-prompt', sessionId: ID_A })}\n`);
+    // The stub's own update runs first, so the removal finds it only by looking in the other folders.
+    await until(() => transcriptChanges.length > beforeStub);
+    expect(index.pathFor(ID_A)).toBe(real);
     const seen = transcriptChanges.length;
     unlinkSync(real);
     await until(() => transcriptChanges.length > seen && index.pathFor(ID_A) === stub);
     expect(index.snapshot().sessions.map((s) => s.id)).toEqual([ID_A]);
+  });
+
+  it('does not bring back a deleted session from a file another folder still has', async () => {
+    const { index, changes, transcriptChanges, projectsDir, infos } = setup([]);
+    index.start();
+    await until(() => changes.length === 1);
+    infos.set(ID_A, info(ID_A));
+    const real = join(projectsDir, '-repo', `${ID_A}.jsonl`);
+    await writeUntilSeen(real, () => index.snapshot().sessions.length === 1);
+    mkdirSync(join(projectsDir, '-other'));
+    const beforeStub = transcriptChanges.length;
+    writeFileSync(join(projectsDir, '-other', `${ID_A}.jsonl`), `${JSON.stringify({ type: 'last-prompt', sessionId: ID_A })}\n`);
+    await until(() => transcriptChanges.length > beforeStub);
+    // Deleting forgets the session; the file in the other folder stays (another profile's, say).
+    index.forget(ID_A);
+    const seen = transcriptChanges.length;
+    unlinkSync(real);
+    await until(() => transcriptChanges.length > seen);
+    expect(index.snapshot().sessions).toEqual([]);
+  });
+
+  it('reads the fork a session came from again when it moves to the file with its conversation', async () => {
+    const t = setup([info(ID_A)]);
+    mkdirSync(join(t.projectsDir, '-other'));
+    const stub = join(t.projectsDir, '-other', `${ID_A}.jsonl`);
+    writeFileSync(stub, `${JSON.stringify({ type: 'last-prompt', sessionId: ID_A })}\n`);
+    await t.index.refresh();
+    expect(t.index.get(ID_A)).toMatchObject({ forkedFrom: null });
+    // The conversation file shows up later in a folder the scan sees: a fork of ID_B, with its messages.
+    const real = join(t.projectsDir, '-repo', `${ID_A}.jsonl`);
+    writeFileSync(real, `${JSON.stringify({ type: 'user', cwd: '/work/app', timestamp: '2026-12-01T10:00:00Z', forkedFrom: { sessionId: ID_B, messageUuid: 'm1' } })}\n`);
+    await t.index.refresh();
+    expect(t.index.pathFor(ID_A)).toBe(real);
+    expect(t.index.get(ID_A)).toMatchObject({ forkedFrom: ID_B });
   });
 
   it('follows transcript writes and deletions through the file watcher', async () => {
