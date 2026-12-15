@@ -73,6 +73,8 @@ export interface ListingOptions {
   now?: number;
   /** The session open in Seshboard: listed even when archived or out of scope, as the sidebar keeps it. */
   keep?: string | null;
+  /** More sessions listed however old or done, as `keep` is: the companions' chats a paired computer opens (#424). */
+  keepAll?: ReadonlySet<string>;
   /** The sidebar's choice: only sessions from Seshboard (the default), or every session. */
   scope?: 'switchboard' | 'all';
   /** Settings › Sessions: finished sessions are archived after this many days. */
@@ -129,7 +131,8 @@ export function doneSessions(sources: SessionSources, { now = Date.now(), scope 
  * The sessions Seshboard's sidebar lists outside Archived, under its scope: indexed ones, and running ones that
  * haven't written a transcript yet.
  */
-export function companionSessions(sources: SessionSources, { now = Date.now(), keep = null, scope = 'all', archiveAfterDays }: ListingOptions): CompanionSession[] {
+export function companionSessions(sources: SessionSources, { now = Date.now(), keep = null, keepAll, scope = 'all', archiveAfterDays }: ListingOptions): CompanionSession[] {
+  const kept = (id: string) => id === keep || (keepAll?.has(id) ?? false);
   const live = new Map(sources.live.map((l) => [l.sessionId, l]));
   const hosts = new Map(sources.hosts.map((h) => [h.sessionId, h]));
   const out: CompanionSession[] = [];
@@ -142,7 +145,7 @@ export function companionSessions(sources: SessionSources, { now = Date.now(), k
     const updatedAt = Math.max(summary.updatedAt, l && l.status !== 'idle' ? (l.updatedAt ?? 0) : 0);
     const openInApp = activeHost(host) || l?.origin === 'app';
     const inApp = summary.inApp || l?.origin === 'app';
-    if (summary.id !== keep) {
+    if (!kept(summary.id)) {
       if (scope === 'switchboard' && !inApp) continue;
       const listing = { status, pinned: summary.pinned, archivedAt: summary.archivedAt, restoredAt: summary.restoredAt, unread: summary.unread, updatedAt, openInApp, keep: sources.kept?.has(summary.id) ?? false };
       if (!listedInSidebar(listing, now, archiveAfterDays)) continue;
@@ -166,7 +169,7 @@ export function companionSessions(sources: SessionSources, { now = Date.now(), k
     const host = hosts.get(p.id);
     const l = live.get(p.id) ?? null;
     const status = companionStatus(null, l, host);
-    if (p.id !== keep) {
+    if (!kept(p.id)) {
       if (scope === 'switchboard' && p.origin !== 'app') continue;
       if (!listedInSidebar({ status, pinned: false, archivedAt: null, restoredAt: null, unread: false, updatedAt: p.at, openInApp: p.origin === 'app' }, now, archiveAfterDays)) continue;
     }

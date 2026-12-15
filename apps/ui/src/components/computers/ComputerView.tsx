@@ -9,7 +9,7 @@ import { Button } from '../ui/Button.tsx';
 import { PANE_HEADER } from '../ui/paneHeader.ts';
 import { computerTint } from './computerColor.ts';
 import { ComputerOverviewBody } from './ComputerOverviewBody.tsx';
-import { versionText } from './computerOverview.ts';
+import { companionChatLine, versionText, type CompanionChatState } from './computerOverview.ts';
 import { computerLine } from './computerSessions.ts';
 import { newSessionOn } from './remoteActions.ts';
 
@@ -59,9 +59,10 @@ export function paneHandle(pane: PaneProps | undefined) {
  * sessions can't be in the sidebar, its chip in the Computers strip: what needs you there, what is working and its
  * recent sessions (`ComputerOverviewBody`), or why there are none (offline, connecting, to pair again). In a pane
  * (`pane`), it stands in for a session of it: `missing`, the session is no
- * longer listed there; `starting`, New session just started it there, and its list doesn't have it yet.
+ * longer listed there; `starting`, New session just started it there, and its list doesn't have it yet;
+ * `companionChat`, it is a companion's chat that list doesn't have yet (`useCompanionChat`).
  */
-export function ComputerView({ computerId, missing = false, starting = false, pane }: { computerId: string | null; missing?: boolean; starting?: boolean; pane?: PaneProps }) {
+export function ComputerView({ computerId, missing = false, starting = false, companionChat = null, pane }: { computerId: string | null; missing?: boolean; starting?: boolean; companionChat?: CompanionChatState | null; pane?: PaneProps }) {
   const handle = paneHandle(pane);
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
@@ -120,8 +121,8 @@ export function ComputerView({ computerId, missing = false, starting = false, pa
         <ComputerOverviewBody client={client} computer={computer} list={list} />
       ) : (
         <div className="flex flex-1 items-center justify-center p-6">
-          <p className="max-w-sm text-center text-ui text-muted" data-computer-empty>
-            {starting ? `Starting the session on ${computer.name}…` : emptyLine(computer, list !== null && list.sessions.length > 0, missing)}
+          <p className="max-w-sm text-center text-ui text-muted" data-computer-empty data-companion-chat={companionChat?.state}>
+            {starting ? `Starting the session on ${computer.name}…` : companionChat ? companionChatLine(computer, companionChat) : emptyLine(computer, list !== null && list.sessions.length > 0, missing)}
           </p>
         </div>
       )}
@@ -136,3 +137,4 @@ function emptyLine(computer: Computer, hasSessions: boolean, missing: boolean): 
   if (hasSessions) return `Its sessions are in the sidebar, marked with ${computer.name}. Claude keeps running there.`;
   return `No sessions on ${computer.name} yet. Start one here, and Claude runs there.`;
 }
+

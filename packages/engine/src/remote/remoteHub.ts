@@ -1168,7 +1168,8 @@ export class RemoteHub {
   private archived(): RemoteArchivedSession[] {
     const projectNames = this.projectNames();
     const runs = this.options.pipelines?.runs();
-    return remoteArchived(this.options.sources(), { archiveAfterDays: this.options.archiveAfterDays(), scope: this.options.scope(), projectNames, profiles: this.options.profiles().profiles, ...(runs ? { runs } : {}) });
+    const companions = this.options.companions?.list();
+    return remoteArchived(this.options.sources(), { archiveAfterDays: this.options.archiveAfterDays(), scope: this.options.scope(), projectNames, profiles: this.options.profiles().profiles, ...(runs ? { runs } : {}), ...(companions ? { companions } : {}) });
   }
 
   /**

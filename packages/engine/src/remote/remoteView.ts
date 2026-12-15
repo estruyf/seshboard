@@ -122,8 +122,11 @@ export function triggerOrigins(links: readonly TriggerSession[] = []): Map<strin
 
 /** The sidebar's sessions (needs you first, then working, then the most recent) and their prompts. */
 export function remoteSessions(sources: SessionSources, options: ListOptions): RemoteSessions {
-  const all = companionSessions(sources, { scope: options.scope, archiveAfterDays: options.archiveAfterDays, ...(options.now ? { now: options.now } : {}) });
-  const listed = sessionsFor(all, [], REMOTE_SESSION_LIMIT);
+  // A companion's chat is listed however long it was idle (`REMOTE_FEATURE_COMPANION_CHATS`): a paired computer or a
+  // phone opens it from the companion, and this computer reads or sends to nothing it doesn't list (`checkSession`).
+  const chats = companionChatIds(options.companions);
+  const all = companionSessions(sources, { scope: options.scope, archiveAfterDays: options.archiveAfterDays, keepAll: chats, ...(options.now ? { now: options.now } : {}) });
+  const listed = [...sessionsFor(all.filter((s) => !chats.has(s.id)), [], REMOTE_SESSION_LIMIT), ...all.filter((s) => chats.has(s.id))];
   const flags = new Map(sources.summaries.map((s) => [s.id, s]));
   const running = new Map(sources.hosts.filter((h) => h.state !== 'closed' && h.state !== 'error').map((h) => [h.sessionId, h]));
   const live = new Map(sources.live.map((l) => [l.sessionId, l]));
@@ -316,6 +319,11 @@ export function remoteOrchestrators(orchestrators: readonly OrchestratorInfo[], 
     .map((o) => ({ sessionId: o.sessionId, createdAt: o.createdAt, workers: o.workers.map((w) => ({ sessionId: w.sessionId, itemId: w.itemId, title: w.title, startedAt: w.startedAt, pr: w.pr ?? null })) }));
 }
 
+/** The companions' own chats, which `sessions.list` always has and Done never does. */
+export function companionChatIds(companions: readonly Pick<NamedCompanion, 'sessionId'>[] | undefined): Set<string> {
+  return new Set((companions ?? []).flatMap((c) => (c.sessionId ? [c.sessionId] : [])));
+}
+
 /** The most sessions in Done a phone gets. */
 export const REMOTE_ARCHIVED_LIMIT = 50;
 
@@ -323,8 +331,10 @@ export const REMOTE_ARCHIVED_LIMIT = 50;
  * The sessions in Done (the sidebar's Archived), most recently done first, so a phone can reopen one it archived by
  * mistake. A pipeline step's session whose parent is in Done too goes with it: reopening the parent brings it back.
  */
-export function remoteArchived(sources: SessionSources, options: Pick<ListOptions, 'archiveAfterDays' | 'scope' | 'projectNames' | 'profiles' | 'runs' | 'now'>): RemoteArchivedSession[] {
-  const done = doneSessions(sources, { scope: options.scope, archiveAfterDays: options.archiveAfterDays, ...(options.now ? { now: options.now } : {}) });
+export function remoteArchived(sources: SessionSources, options: Pick<ListOptions, 'archiveAfterDays' | 'scope' | 'projectNames' | 'profiles' | 'runs' | 'now' | 'companions'>): RemoteArchivedSession[] {
+  // A companion's chat is in the list instead, however long it was idle (`remoteSessions`).
+  const chats = companionChatIds(options.companions);
+  const done = doneSessions(sources, { scope: options.scope, archiveAfterDays: options.archiveAfterDays, ...(options.now ? { now: options.now } : {}) }).filter((d) => !chats.has(d.summary.id));
   const ids = new Set(done.map((d) => d.summary.id));
   const stepParent = new Map<string, string>();
   const steps = new Map<string, Set<string>>();

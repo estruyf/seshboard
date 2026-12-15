@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Archive, Bell, Moon, MoreHorizontal, PanelLeftClose, PanelLeftOpen, RefreshCw, Settings, Zap } from 'lucide-react';
-import { checkRemoteSessions, REMOTE_FEATURE_ARCHIVED, REMOTE_FEATURE_AUTOMATION, type RemoteContract, type RpcClient } from '@seshboard/protocol/remote-client';
+import { checkRemoteSessions, companionChatAccess, REMOTE_FEATURE_ARCHIVED, REMOTE_FEATURE_AUTOMATION, type RemoteContract, type RpcClient } from '@seshboard/protocol/remote-client';
 import { keepDisconnected, nameOf, needsYouOf, pushComputers, type Computer } from '../lib/computers.ts';
 import { fromKey, listKey, mergeSessions, mergeUsage, runOnDefault } from '../lib/everywhere.ts';
 import { companionOfPrompt, companionSessionKeys, listCompanions, type ListedCompanion } from '../lib/companions.ts';
@@ -424,11 +424,27 @@ export function Connected({
   const companionNameOf = (sessionKey: string) => companionOfPrompt(companions, sessionKey)?.name ?? null;
   const openCompanion = (companion: ListedCompanion, focus = false) => {
     const afterOpen = () => focus && requestAnimationFrame(() => setTimeout(() => document.querySelector<HTMLElement>('[data-remote-composer]')?.focus(), 150));
+    const there = listComputers.get(companion.computer);
+    const list = computers.find((c) => c.id === companion.computer)?.sessions;
+    const access = companion.sessionId && list && there?.online ? companionChatAccess(list, companion.sessionId, there?.features ?? []) : null;
+    // An older computer leaves a chat idle past its archive days in Done, and reads it only once it is reopened.
+    if (companion.sessionId && access === 'reopen' && there?.client) {
+      const sessionId = companion.sessionId;
+      void there.client.call('session.setFlags', { sessionId, archived: false }).then(
+        () => {
+          openSession(companion.computer, sessionId);
+          afterOpen();
+        },
+        (error: Error) => toast(`${companion.name}'s chat could not open: ${error.message}`, { tone: 'error' }),
+      );
+      return;
+    }
+    if (access === 'missing') return toast(`${companion.name}'s chat can't be opened here. Update Seshboard on that computer, or open it there.`, { tone: 'error' });
     if (companion.sessionKey) {
       showSession(companion.sessionKey);
       return afterOpen();
     }
-    const on = listComputers.get(companion.computer)?.client;
+    const on = there?.client;
     if (!on) return toast("That didn't reach your computer.", { tone: 'error' });
     void on.call('companion.start', { id: companion.id }).then(
       ({ sessionId }) => {

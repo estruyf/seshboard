@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { BUILT_IN_PIPELINES, defaultWork, checkRemoteSessions, RemoteSessions, type ApprovalCard, type ApprovalChoice, type Pipeline, type PipelineRunState, type SessionHostInfo, type SessionSummary, type TranscriptMessage } from '@seshboard/protocol';
-import { agentLinksOf, jobFollowUps, projectIdOf, providerModelLists, remoteCompanions, remotePrompt, remoteMessage, remoteRuns, remoteSessions, type LinkWithComputer } from './remoteView.ts';
+import { BUILT_IN_PIPELINES, defaultWork, checkRemoteSessions, RemoteSessions, type ApprovalCard, type ApprovalChoice, type NamedCompanion, type Pipeline, type PipelineRunState, type SessionHostInfo, type SessionSummary, type TranscriptMessage } from '@seshboard/protocol';
+import { agentLinksOf, jobFollowUps, projectIdOf, providerModelLists, remoteArchived, remoteCompanions, remotePrompt, remoteMessage, remoteRuns, remoteSessions, REMOTE_SESSION_LIMIT, type LinkWithComputer } from './remoteView.ts';
 
 const msg = (role: TranscriptMessage['role'], blocks: TranscriptMessage['blocks']): TranscriptMessage => ({ uuid: 'm1', role, timestamp: 1, parentToolUseId: null, model: null, blocks });
 const user = (text: string) => remoteMessage(msg('user', [{ type: 'text', text }]));
@@ -258,6 +258,32 @@ describe('agentLinksOf (#419 phase 3)', () => {
     expect(agentLinksOf([there], 'a', titles)).toEqual([{ sessionId: null, title: 'B as linked', computer: 'Studio Mac', paused: true, direction: 'both' }]);
     // A row of a link across computers is only read from this computer's end.
     expect(agentLinksOf([there], 'remote:c1:b', titles)).toEqual([]);
+  });
+});
+
+describe('a companion’s chat in the list (#424)', () => {
+  const DAY = 86_400_000;
+  const summary = (id: string, updatedAt: number, over: Partial<SessionSummary> = {}) =>
+    ({ id, title: id, customTitle: null, cwd: ROOT, projectRoot: ROOT, gitBranch: null, worktree: null, updatedAt, unread: false, pinned: false, archivedAt: null, restoredAt: null, inApp: true, profileId: null, parentId: null, ...over }) as unknown as SessionSummary;
+  const mrTime = { id: 'c1', name: 'MrTime', projects: [ROOT], sessionId: 'chat', paused: false, started: [], suggestions: [], questions: [] } as unknown as NamedCompanion;
+  const options = { archiveAfterDays: 7, scope: 'switchboard' as const, projectNames: new Map(), now: NOW };
+  // Its chat idle for a month: its duties and looks run in sessions of their own, so the chat itself ages into Done.
+  const sources = { summaries: [summary('chat', NOW - 30 * DAY), summary('old', NOW - 30 * DAY), summary('work', NOW)], live: [], hosts: [] };
+
+  it('lists a companion’s chat however long it was idle, and keeps other old sessions in Done', () => {
+    // Before the fix: the chat went to Done with the rest, so the computer refused to read it or take a message for it.
+    expect(remoteSessions(sources, options).sessions.map((s) => s.id)).toEqual(['work']);
+    const list = remoteSessions(sources, { ...options, companions: [mrTime] });
+    expect(list.sessions.map((s) => s.id)).toEqual(['work', 'chat']);
+    expect(list.companions?.[0]?.sessionId).toBe('chat');
+    expect(remoteArchived(sources, { ...options, companions: [mrTime] }).map((s) => s.id)).toEqual(['old']);
+  });
+
+  it('lists it past the most sessions a list has, and one marked done too', () => {
+    const many = Array.from({ length: REMOTE_SESSION_LIMIT + 5 }, (_, i) => summary(`s${i}`, NOW - i));
+    const list = remoteSessions({ summaries: [...many, summary('chat', NOW - 30 * DAY, { archivedAt: NOW - 29 * DAY })], live: [], hosts: [] }, { ...options, companions: [mrTime] });
+    expect(list.sessions).toHaveLength(REMOTE_SESSION_LIMIT + 1);
+    expect(list.sessions.at(-1)?.id).toBe('chat');
   });
 });
 

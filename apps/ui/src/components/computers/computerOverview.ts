@@ -1,5 +1,5 @@
 import type { Computer, RemotePrompt, RemoteSession, RemoteSessions } from '@seshboard/protocol/client';
-import { shownList, type ComputerScope } from '../../state/remoteRows.ts';
+import { companionChats, shownList, type ComputerScope } from '../../state/remoteRows.ts';
 import { inBackground } from './computerSessions.ts';
 
 /**
@@ -49,7 +49,10 @@ export function computerOverview(list: RemoteSessions, computer: Pick<Computer, 
   const needs: WaitingSession[] = [];
   const working: RemoteSession[] = [];
   const rest: RemoteSession[] = [];
+  // A companion's chat is its row in the Companions section, as in the sidebar's groups.
+  const companionOf = companionChats(list);
   for (const session of shown.sessions) {
+    if (companionOf(session)) continue;
     const prompts = asking.get(session.id) ?? [];
     if (prompts.length > 0 || session.status === 'needs-you') needs.push({ session, prompts });
     else if (session.status === 'working' || inBackground(session)) working.push(session);
@@ -85,4 +88,17 @@ export function overviewSummary(overview: Pick<ComputerOverview, 'needs' | 'work
 /** "Seshboard 0.9.1" after the computer's state, once it said its version. */
 export function versionText(computer: Pick<Computer, 'version'>): string | null {
   return computer.version ? `Seshboard ${computer.version}` : null;
+}
+
+/** What a pane says of a companion's chat its computer doesn't list yet: being reopened there, or out of reach. */
+export interface CompanionChatState {
+  name: string;
+  state: 'opening' | 'missing';
+}
+
+/** The line in that pane (`ComputerView`). */
+export function companionChatLine(computer: Pick<Computer, 'name' | 'state'>, chat: CompanionChatState): string {
+  if (chat.state === 'opening') return `Opening ${chat.name}’s chat on ${computer.name}…`;
+  if (computer.state !== 'connected') return `${chat.name}’s chat opens once ${computer.name} is connected.`;
+  return `${chat.name}’s chat can’t be opened from here. Update Seshboard on ${computer.name}, or open it there.`;
 }

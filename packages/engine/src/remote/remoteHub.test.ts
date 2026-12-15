@@ -1097,6 +1097,19 @@ describe('Remote hub', () => {
     expect(calls.at(-1)).toBe('archive run-1 false');
   });
 
+  it('reads and takes messages for a companion’s chat in Done, and keeps it out of Done (#424)', async () => {
+    // The chat idle past the archive days, or marked done: before the fix, out of the list, so refused as no such session.
+    const { hub, port, on, sent } = await setup({ companionChat: SESSION, archived: new Set([SESSION]) });
+    await on();
+    const { remote } = await pair(hub, port);
+    expect((await remote.call('hello', { client: { version: '1' } })).features).toContain('companion.chats');
+    expect((await remote.call('sessions.list', {})).sessions.map((s) => s.id)).toContain(SESSION);
+    expect((await remote.call('sessions.archived', {})).sessions.map((s) => s.id)).not.toContain(SESSION);
+    expect((await remote.call('transcript.get', { sessionId: SESSION, limit: 50 })).messages.length).toBeGreaterThan(0);
+    await remote.call('session.send', { sessionId: SESSION, text: 'How did the worklog go?', mode: 'queue', images: [], files: [] });
+    expect(sent.at(-1)).toContain('How did the worklog go?');
+  });
+
   it('sends a phone a splice as the whole list, since phones only know append and replace', async () => {
     const { hub, port, on, transcriptListeners } = await setup();
     await on();

@@ -180,6 +180,13 @@ export const REMOTE_FEATURE_COMPANION_CARDS = 'companion-cards';
 export const REMOTE_FEATURE_COMPANION_PANEL = 'companion.panel';
 
 /**
+ * In `hello`'s `features`: `sessions.list` always has each companion's own chat, however long it was idle, and Done
+ * (`sessions.archived`) never does, so it opens from the companion and takes messages. A computer without it leaves a
+ * chat idle past the archive days out of its list: reopen it (`session.setFlags` with `archived: false`) to open it.
+ */
+export const REMOTE_FEATURE_COMPANION_CHATS = 'companion.chats';
+
+/**
  * In `hello`'s `features`: `agents.companions` answers, so an agent on another computer finds this computer's companions
  * by name (#424, section 9), behind the Read level of this computer's policy for that device.
  */
