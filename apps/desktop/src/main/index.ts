@@ -17001,6 +17001,10 @@ async function runSessionNoteStep(win: BrowserWindow): Promise<string> {
   if (!(await showSessionsList(win))) return 'the sessions list is not in the panel';
   await js("document.querySelector('[data-session-list]').scrollTop = 0");
   if (!(await waitInPage(win, `!!${row}`, 3_000))) return 'the smoke session has no row in the sidebar';
+  // An earlier step may have left another view open (Home, after the Settings steps): the header checks need the session.
+  const open = `document.querySelector('[data-current-session="${smokeSessionId}"]')`;
+  if (!(await js(`!!${open}`))) await js(`${row}.click()`);
+  if (!(await waitInPage(win, `!!${open}`, 3_000))) return 'the smoke session did not open';
   await js(`${row}.focus()`);
   pressKey(win, 'N');
   if (!(await waitInPage(win, `!!${dialog} && document.activeElement?.matches('[data-session-note-input]')`, 3_000))) return 'N on the row did not open the note';
