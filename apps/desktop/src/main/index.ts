@@ -18042,6 +18042,9 @@ async function runSplitEdgeStep(win: BrowserWindow): Promise<string> {
     // A catch-up banner the catch-up step left open is tall enough to push the terminal out of this short pane: fold it.
     await js(`document.querySelector('${view} [data-catchup-banner] [data-catchup-collapse]')?.click()`);
     await waitInPage(win, `!document.querySelector('${view} [data-catchup-banner]')`, 3_000);
+    // A panel an earlier step left open (Files) covers the conversation in a pane this narrow, and the terminal under it.
+    await js(`document.querySelector('${view} [data-panel-conversation="sheet"]')?.click()`);
+    if (!(await waitInPage(win, `!document.querySelector('${view} [data-narrow-panel]')`, 3_000))) return 'failed: the panel over the first pane did not close';
     await js(`document.querySelector('${view} [data-toggle-terminal]')?.click()`);
     if (!(await waitInPage(win, `document.querySelector('${view} [data-terminal-panel] .xterm')`, 5_000))) return 'failed: the terminal did not open in the first pane';
     await settle(win);
@@ -20002,6 +20005,15 @@ async function runMyCanvasesStep(win: BrowserWindow): Promise<string> {
     if (!(await until(() => existsSync(join(mine, 'smoke-copy', 'canvas.mjs')), 5_000))) return 'failed: Promote to my canvases did not copy it to your canvases folder';
     // Its settings.json keeps it on the project it came from.
     const root = (await js("document.querySelector('[data-current-session]')?.dataset.projectRoot ?? ''")) as string;
+    // It is written after the files are copied, so it can be there a moment later than canvas.mjs.
+    const named = () => {
+      try {
+        return (JSON.parse(readFileSync(join(mine, 'smoke-copy', 'settings.json'), 'utf8')) as { projects?: unknown[] }).projects !== undefined;
+      } catch {
+        return false;
+      }
+    };
+    await until(named, 5_000);
     const promoted = existsSync(join(mine, 'smoke-copy', 'settings.json')) ? (JSON.parse(readFileSync(join(mine, 'smoke-copy', 'settings.json'), 'utf8')) as { projects?: Array<{ folder: string }> }) : null;
     if (promoted?.projects?.[0]?.folder !== root) return `failed: the promoted canvas's settings.json does not name ${root} (${JSON.stringify(promoted)})`;
     // The rail's menu hides the project's canvas from the rail, and shows it again.
