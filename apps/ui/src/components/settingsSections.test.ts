@@ -12,7 +12,7 @@ describe('navGroups', () => {
     expect(groups.map((g) => [g.group, g.pages.map((p) => p.id)])).toEqual([
       ['top', ['overview']],
       ['app', ['general', 'theme', 'notifications', 'browser', 'sessions']],
-      ['agents', ['newSessions', 'conversation', 'profiles', 'usage', 'memory']],
+      ['agents', ['profiles', 'newSessions', 'conversation', 'usage', 'memory']],
       ['connect', ['remote', 'extensions', 'sync']],
       ['create', ['prompts', 'pipelines', 'triggers', 'companions', 'canvases', 'mods']],
       ['bottom', ['diagnostics', 'about']],

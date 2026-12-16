@@ -18,7 +18,7 @@ import { toast } from './toastStore.ts';
  */
 export type MainView = 'session' | 'new' | 'settings' | 'projects' | 'project' | 'usage' | 'remote' | 'upcoming' | 'triggers' | 'activity' | 'browser' | 'canvas';
 /** The pages of Settings, listed in its own sidebar (`settingsSections.ts`). */
-export type SettingsSection = 'overview' | 'general' | 'theme' | 'notifications' | 'browser' | 'sessions' | 'newSessions' | 'conversation' | 'profiles' | 'usage' | 'memory' | 'remote' | 'extensions' | 'sync' | 'prompts' | 'pipelines' | 'triggers' | 'companions' | 'canvases' | 'mods' | 'diagnostics' | 'about';
+export type SettingsSection = 'overview' | 'general' | 'theme' | 'notifications' | 'browser' | 'sessions' | 'profiles' | 'newSessions' | 'conversation' | 'usage' | 'memory' | 'remote' | 'extensions' | 'sync' | 'prompts' | 'pipelines' | 'triggers' | 'companions' | 'canvases' | 'mods' | 'diagnostics' | 'about';
 
 /** Shown when there is no room for another pane (a session opened beside, or a pane dropped where it doesn't fit). */
 const NO_ROOM = 'There is no room for that. Make the window larger or close a pane first.';

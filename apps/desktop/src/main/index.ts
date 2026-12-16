@@ -5095,12 +5095,12 @@ async function runSettingsGroupsStep(win: BrowserWindow): Promise<string> {
   const expected = preferences.get().browserEnabled ? 22 : 21;
   if (pageCount !== expected) return `the menu lists ${pageCount} pages, not ${expected}`;
 
-  // ↓ from the last page of App lands on New sessions: the Agents header is skipped.
+  // ↓ from the last page of App lands on Profiles: the Agents header is skipped.
   await js(`document.querySelector('${nav} [data-settings-section="sessions"]').focus()`);
   key('Down');
-  if (!(await waitInPage(win, "document.activeElement?.dataset.settingsSection === 'newSessions'", 2_000))) return '↓ from Projects and sessions did not move to New sessions';
+  if (!(await waitInPage(win, "document.activeElement?.dataset.settingsSection === 'profiles'", 2_000))) return '↓ from Projects and sessions did not move to Profiles';
   key('Up');
-  if (!(await waitInPage(win, "document.activeElement?.dataset.settingsSection === 'sessions'", 2_000))) return '↑ from New sessions did not move back to Projects and sessions';
+  if (!(await waitInPage(win, "document.activeElement?.dataset.settingsSection === 'sessions'", 2_000))) return '↑ from Profiles did not move back to Projects and sessions';
 
   // Create: open until you fold it, its header folds and unfolds it, and ↓ passes over its pages while it is folded.
   const header = `document.querySelector('${nav} [data-settings-create]')`;
