@@ -1,12 +1,12 @@
 ---
 title: Seshboard
-description: A fast app for macOS, Windows and Linux that runs your Claude Code, GitHub Copilot, Codex, Antigravity and Mistral Vibe sessions, with your issue tracker, pull requests and running app open right next to them.
+description: A fast app for macOS, Windows and Linux that runs your Claude Code, GitHub Copilot, Codex, Antigravity and Mistral Vibe sessions, with companions that follow them for you, canvases you build yourself, and your tools open right next to them.
 template: splash
 tableOfContents: false
 editUrl: false
 hero:
   title: All your AI sessions and tools, in one window.
-  tagline: Run Claude Code, GitHub Copilot, Codex, Antigravity and Mistral Vibe sessions side by side, and always know which one needs you. Open Jira, Productive or GitHub right next to them, so you follow up without switching apps. With the agents you already have, on Mac, Windows and Linux.
+  tagline: Run Claude Code, GitHub Copilot, Codex, Antigravity and Mistral Vibe sessions side by side, and always know which one needs you. Let a companion start and follow them for you, build your own apps inside Seshboard, and keep Jira or GitHub open right next to your work. On Mac, Windows and Linux.
 ---
 
 import CopyCommand from '../../components/CopyCommand.astro';
@@ -77,7 +77,31 @@ import Related from '../../components/Related.astro';
   - [Why is Claude asking?](/permissions/#why-is-claude-asking)
 </Feature>
 
-<Feature eyebrow="In parallel" title="Many tasks at once, without the mess" shot="split" focus="20% 30%" alt="Two sessions side by side in split view, each with its own conversation" href="/guides/parallel-sessions/" linkText="Run sessions in parallel">
+<Feature eyebrow="Companions" title="An agent that stays, and keeps track for you" shot="companion" focus="5% 0%" alt="Nova, a companion: its chat with a card for each job it started, and on the left the jobs that need you, are ready to review or are running" href="/companions/overview/" linkText="Meet companions">
+  <p>Sessions come and go. A **companion** is an agent you name, with one chat that stays. Tell it what you need, from any project. It starts the sessions, follows them, and tells you which one needs you.</p>
+  <p>It keeps notes across jobs, can start your day with a short brief, and takes on regular duties, such as a look at your open pull requests. It asks first, until you decide what it may do without asking.</p>
+
+  - [A companion's jobs](/companions/jobs/)
+  - [What it does on its own](/companions/on-its-own/)
+</Feature>
+
+<Feature eyebrow="Canvases" title="Build your own apps inside Seshboard" shot="canvas" focus="5% 40%" alt="A canvas called Release desk: a board with what is to do, in progress and ready to ship, a Start a session button on each card, a checklist and a chart, with the message box for the project beside it" href="/canvases/overview/" linkText="How canvases work" flip>
+  <p>Need a release board, a list of pull requests or an editor for your posts? Type `/create-canvas`, say what it should do, and an agent builds it. The result is a **canvas**: a small web app that runs inside Seshboard.</p>
+  <p>Start sessions from its buttons, or work on it with the agent beside it. Keep a canvas to yourself, or commit it to the repository so the whole project has it. No canvas runs until you trust it.</p>
+
+  - [Build a canvas](/canvases/build/)
+  - [Trust it first](/canvases/overview/#trust-it-first)
+</Feature>
+
+<Feature eyebrow="Five agents" title="Claude Code, Mistral Vibe and more, side by side" shot="vibe-new-session" focus="60% 50%" alt="New session with the Mistral Vibe profile picked: the prompt in the message box, and under it the profile chip with Vibe's mark, Vibe's model, effort and mode" href="/settings/other-agents/" linkText="Add an agent">
+  <p>**Mistral Vibe** is the newest agent in Seshboard, next to Claude Code, GitHub Copilot, OpenAI Codex and Google Antigravity. Pick the agent when you start a session, and it runs with its own models and login.</p>
+  <p>All their sessions share one sidebar, with the same catch-up, search and view on your phone. A companion can run on any of them too.</p>
+
+  - [Mistral Vibe](/settings/other-agents/#mistral-vibe)
+  - [Profiles](/settings/claude-profiles/)
+</Feature>
+
+<Feature eyebrow="In parallel" title="Many tasks at once, without the mess" shot="split" focus="20% 30%" alt="Two sessions side by side in split view, each with its own conversation" href="/guides/parallel-sessions/" linkText="Run sessions in parallel" flip>
   <p>Start each task in its own worktree, on its own branch, so sessions never step on each other. Queue the prompts that have to wait, and start them with one click when their project is free.</p>
   <p>Have a list of tasks? Send it to an **orchestrator**. It starts a session for each, with Claude Code or another of your agents, and tells you which ones need you and which pull requests are ready.</p>
   <p>Watch two sessions side by side, or give one its own window on another screen. Set a focus limit, and Seshboard asks before you start one more.</p>
@@ -89,7 +113,7 @@ import Related from '../../components/Related.astro';
   - [Sessions in their own window](/sessions/own-window/)
 </Feature>
 
-<Feature eyebrow="Pipelines" title="Plan, build, check and push in one run" shot="pipeline-parent" focus="62% 20%" alt="A pipeline run under its session: Plan approved on Opus, Execute on Sonnet, Validate checking a second round, and Push waiting for you, each step a sub-session in the sidebar" href="/sessions/pipelines/" linkText="How pipelines work" flip>
+<Feature eyebrow="Pipelines" title="Plan, build, check and push in one run" shot="pipeline-parent" focus="62% 20%" alt="A pipeline run under its session: Plan approved on Opus, Execute on Sonnet, Validate checking a second round, and Push waiting for you, each step a sub-session in the sidebar" href="/sessions/pipelines/" linkText="How pipelines work">
   <p>Give one task to a pipeline and each step runs in its own sub-session under it: plan with one model, build with another, have a fresh session check the work, then push. Each step gets what the one before it did.</p>
   <p>When the check still asks for changes, **Another round** sends them back to the build step. Start a run from New session's **Run as**, from a session's menu, or from your phone.</p>
 
@@ -98,7 +122,7 @@ import Related from '../../components/Related.astro';
   - [Remote access](/remote-access/)
 </Feature>
 
-<Feature eyebrow="On its own" title="Work that starts by itself" shot="upcoming" focus="45% 30%" alt="Upcoming: the queue with one prompt ready to start, the scheduled runs of the next 7 days, the schedules with their switches, and the history of the last runs" href="/sessions/upcoming/" linkText="See Upcoming">
+<Feature eyebrow="On its own" title="Work that starts by itself" shot="upcoming" focus="45% 30%" alt="Upcoming: the queue with one prompt ready to start, the scheduled runs of the next 7 days, the schedules with their switches, and the history of the last runs" href="/sessions/upcoming/" linkText="See Upcoming" flip>
   <p>Schedule a prompt for once, every weekday or every month. Let a trigger start a session, or a whole pipeline, when CI fails on a branch or an issue is assigned to you. A queued prompt starts by itself when the session it waits for is done.</p>
   <p>**Upcoming** shows all of it in one place, across your projects: what is queued, the runs of the next 7 days, and how the last ones went.</p>
 
@@ -109,28 +133,7 @@ import Related from '../../components/Related.astro';
   - [Start from a GitHub issue](/sessions/github-issues/)
 </Feature>
 
-<section class="sb-switch not-content" aria-labelledby="sb-yours-title">
-  <p class="sb-switch-eyebrow">Make it yours</p>
-  <h2 id="sb-yours-title">An agent that stays, and apps of your own</h2>
-  <p class="sb-switch-intro">Sessions come and go. These stay in Seshboard, and go with you to your next computer.</p>
-  <ul class="sb-switch-cards" role="list">
-    <li>
-      <h3>Companions</h3>
-      <p>Name an agent and talk to it from any project. It starts and follows sessions for you, keeps notes across jobs, and can start the day with a short brief. You decide what it may do without asking.</p>
-    </li>
-    <li>
-      <h3>Canvases</h3>
-      <p>Ask an agent to build a small web app inside Seshboard: a list of pull requests, a board, an editor for your posts. Start sessions from it, or let the agent beside it use it.</p>
-    </li>
-    <li>
-      <h3>Sync</h3>
-      <p>Keep your settings, instructions, skills, memory and canvases the same on every computer, through a private Git repo of your own. Seshboard has no server.</p>
-    </li>
-  </ul>
-  <p class="sb-switch-links"><a href="/companions/overview/">Companions</a><a href="/companions/on-its-own/">A companion on its own</a><a href="/canvases/overview/">Canvases</a><a href="/canvases/build/">Build a canvas</a><a href="/settings/sync/">Sync</a></p>
-</section>
-
-<Feature eyebrow="Ship" title="From changed files to a pull request" shot="git-checks" focus="100% 0%" alt="A session with the git button showing the pull request's checks, one failing, and Fix failing checks with Claude" href="/terminal-changes-git/git/" linkText="Git in Seshboard" flip>
+<Feature eyebrow="Ship" title="From changed files to a pull request" shot="git-checks" focus="100% 0%" alt="A session with the git button showing the pull request's checks, one failing, and Fix failing checks with Claude" href="/terminal-changes-git/git/" linkText="Git in Seshboard">
   <p>See what Claude changed in the **Changes** panel (<Kbd shortcut="changes.toggle" />): stage, unstage or revert files, and open any diff inline. Comment on lines as in a pull request review, and send all your comments to Claude at once. Changed images show before and after. The git button offers the next step: commit, push or create a pull request.</p>
   <p>Once the pull request is open, its checks show on the same button, and the pull request opens in the browser beside the session. When a check fails, let Claude fix it. A terminal per session is one key away (<Kbd shortcut="terminal.toggle" first />).</p>
 
@@ -141,7 +144,7 @@ import Related from '../../components/Related.astro';
   - [Project actions](/projects/actions/)
 </Feature>
 
-<Feature eyebrow="Files" title="Read the code without leaving the session" shot="file-preview" focus="70% 30%" alt="A session with a Markdown plan open in the side panel: a heading, a Note alert, a table of steps, a code block and a folded Open questions block" href="/sessions/files/" linkText="How Files works">
+<Feature eyebrow="Files" title="Read the code without leaving the session" shot="file-preview" focus="70% 30%" alt="A session with a Markdown plan open in the side panel: a heading, a Note alert, a table of steps, a code block and a folded Open questions block" href="/sessions/files/" linkText="How Files works" flip>
   <p>Every session has a rail of tools at its right edge: **Files**, Changes, the terminal, the browser and the apps you pin, each with a badge for what is in it. Files shows the project as a tree, opens any file beside the conversation and adds the lines you select to your message.</p>
   <p>**Quick open** (<Kbd shortcut="files.quick-open" />) finds a file by part of its name. **Search in files** (<Kbd shortcut="files.search" />) looks through all of them, and Claude can get the results in one click.</p>
 
@@ -151,14 +154,20 @@ import Related from '../../components/Related.astro';
   - [Preview files](/sessions/file-preview/)
 </Feature>
 
-<Feature eyebrow="Anywhere" title="Answer Claude from your phone" shots={[{ name: 'remote-phone-first-screen', alt: 'The remote app on a phone: what needs you, what is working, and the usage of every profile' }, { name: 'remote-phone-drawer', alt: 'The remote app on a phone with the sessions drawer open' }]} shotWidth={300} href="/remote-access/" linkText="Set up Remote" flip>
+<Feature eyebrow="Anywhere" title="Answer Claude from your phone" shots={[{ name: 'remote-phone-first-screen', alt: 'The remote app on a phone: what needs you, what is working, and the usage of every profile' }, { name: 'remote-phone-drawer', alt: 'The remote app on a phone with the sessions drawer open' }]} shotWidth={300} href="/remote-access/" linkText="Set up Remote">
   <p>Turn on **Remote** and pair your phone. Follow your sessions, allow what Claude asks, send the next prompt or start a new session, wherever you are. Your phone gets a notification when a session needs you.</p>
   <p>Tap **Listen** and your phone reads a reply aloud, with its own voice. Swipe a session to **Mark as unread** and come back to it later.</p>
-  <p>Have a laptop and a desktop? Their sessions show in the same sidebar, and New session can start one on the other computer. Agents and companions can work across both.</p>
 
-  - [Other computers](/other-computers/)
   - [Answer from your phone](/guides/from-your-phone/)
   - [VS Code companion](/vscode-companion/)
+</Feature>
+
+<Feature eyebrow="Your computers" title="The same setup on every computer" shot="settings-sync" focus="55% 20%" alt="Settings on Sync and backup with sync on: the status line with the repo and Sync now, the list with Overview, Projects, Devices and Activity, and the Backup section under it" href="/settings/sync/" linkText="Set up Sync" flip>
+  <p>**Sync** keeps your settings, instructions, skills, memory and canvases the same on every computer, through a private Git repo of your own. Seshboard has no server.</p>
+  <p>Have a laptop and a desktop? Pair them, and their sessions show in the same sidebar. New session can start one on the other computer, and agents and companions can work across both.</p>
+
+  - [Other computers](/other-computers/)
+  - [Export and import](/settings/backup/)
 </Feature>
 
 <Feature eyebrow="Accounts" title="Every account, and what it used" shot="usage-limits" focus="45% 25%" alt="The Usage view: the 5-hour and weekly limits with what is left, when they reset, and how they went over time" href="/usage/" linkText="See the Usage view">
