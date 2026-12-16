@@ -2,7 +2,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, unlin
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { SessionsChanged, TranscriptFileCheck, TranscriptMessage, TranscriptProfileCheck, TranscriptUpdate } from '@seshboard/protocol';
+import type { CardKind, SessionsChanged, TranscriptFileCheck, TranscriptMessage, TranscriptProfileCheck, TranscriptUpdate } from '@seshboard/protocol';
 import { createProjectResolver } from '../claude/projectResolver.ts';
 import type { RawSessionInfo, SessionSource } from '../claude/sessionSource.ts';
 import type { RawSessionMessage } from '../claude/transcript.ts';
@@ -10,7 +10,7 @@ import { openCacheDatabase } from '../db/database.ts';
 import { coalesce } from '../util/coalesce.ts';
 import { removeDir } from '../util/removeDir.ts';
 import { SessionIndex } from './sessionIndex.ts';
-import { CompanionStore, companionStarterOf } from '../companions/companionStore.ts';
+import { companionNewsOf, CompanionStore, companionStarterOf } from '../companions/companionStore.ts';
 import { MultiProfileSource } from '../profiles/profileSources.ts';
 import { diagnoseTranscript, transcriptFindings } from './transcriptDiagnosis.ts';
 import { diffTranscript, TranscriptHub, withNotices } from './transcriptHub.ts';
@@ -60,7 +60,7 @@ function fakeSource(initial: RawSessionInfo[]) {
   return { source, infos, messages };
 }
 
-function setup(infos: RawSessionInfo[], db = openCacheDatabase(join(tempDir(), 'cache.sqlite')), activityDelayMs?: number, startedByCompanion?: (id: string) => string | null) {
+function setup(infos: RawSessionInfo[], db = openCacheDatabase(join(tempDir(), 'cache.sqlite')), activityDelayMs?: number, startedByCompanion?: (id: string) => string | null, companionNews?: ReturnType<typeof companionNewsOf>) {
   const projectsDir = join(tempDir(), 'projects');
   mkdirSync(join(projectsDir, '-repo'), { recursive: true });
   const fake = fakeSource(infos);
@@ -77,6 +77,7 @@ function setup(infos: RawSessionInfo[], db = openCacheDatabase(join(tempDir(), '
     onTranscriptChanged: (id) => transcriptChanges.push(id),
     ...(activityDelayMs !== undefined ? { activityDelayMs } : {}),
     ...(startedByCompanion ? { startedByCompanion } : {}),
+    ...(companionNews ? { companionNews } : {}),
   });
   cleanups.push(() => {
     if (db.db.isOpen) db.close();
@@ -190,6 +191,73 @@ describe('SessionIndex', () => {
     // Review later (Mark as unread) puts it back.
     t.index.markUnviewed(ID_A);
     expect(t.index.get(ID_A)).toMatchObject({ unread: true });
+  });
+
+  describe('a companion’s chat with a card it put there on its own', () => {
+    /** Nova with her chat (ID_A, quiet since before the baseline), and a card of `kind` in it at `at`. */
+    function nova(db = openCacheDatabase(join(tempDir(), 'cache.sqlite'))) {
+      const store = new CompanionStore(db.db);
+      if (!store.get('nova')) {
+        store.add('nova', { name: 'Nova', projects: null, reach: 'projects', folders: [], profileId: null, model: null, effort: null, instructions: '', persona: '', appearance: 'face', body: 'blob', color: 'violet', voice: 'calm' } as never);
+        store.setSession('nova', ID_A);
+      }
+      const t = setup([info(ID_A, { lastModified: 100 }), info(ID_B, { lastModified: 100 })], db, undefined, undefined, companionNewsOf(db.db));
+      const post = (kind: CardKind, at = Date.now() + 1, id = `${kind}-${at}`) => (store.addCard({ id, companionId: 'nova', at, kind, icon: 'info', title: kind, line: '', items: [], footer: null, actions: [{ kind: 'later', label: 'Later' }], state: 'open', ref: null, tokens: null }), t.index.republish(ID_A), id);
+      return { t, db, store, post };
+    }
+    const chat = (t: ReturnType<typeof setup>) => {
+      const s = t.index.get(ID_A)!;
+      return { unread: s.unread, news: s.companionNews, cardOnly: s.unreadCardOnly };
+    };
+
+    it.each(['brief', 'event', 'did', 'draft', 'notice'] as const)('is unread for a %s, and read once you looked', async (kind) => {
+      const { t, post } = nova();
+      await t.index.refresh();
+      expect(chat(t)).toEqual({ unread: false, news: undefined, cardOnly: undefined });
+      post(kind, Date.now() - 1);
+      expect(chat(t)).toEqual({ unread: true, news: 'new', cardOnly: true });
+      // The windows hear it, and no other session changes.
+      expect(t.changes.at(-1)!.upserted).toMatchObject([{ id: ID_A, unread: true }]);
+      t.index.markViewed(ID_B);
+      expect(chat(t).unread).toBe(true);
+      t.index.markViewed(ID_A);
+      expect(chat(t)).toEqual({ unread: false, news: undefined, cardOnly: undefined });
+      expect(t.index.get(ID_B)!.unread).toBe(false);
+    });
+
+    it.each(['proposal', 'change'] as const)('asks you to decide on a %s', async (kind) => {
+      const { t, post } = nova();
+      await t.index.refresh();
+      post('brief');
+      post(kind);
+      expect(chat(t)).toMatchObject({ unread: true, news: 'decision' });
+    });
+
+    it('stays read for a skipped brief’s line, and for a card you put away', async () => {
+      const { t, store, post } = nova();
+      await t.index.refresh();
+      post('skipped');
+      expect(chat(t).unread).toBe(false);
+      const id = post('event');
+      expect(chat(t).unread).toBe(true);
+      store.updateCard(id, 'done');
+      t.index.republish(ID_A);
+      expect(chat(t).unread).toBe(false);
+    });
+
+    it('is still unread after a restart, until you read it', async () => {
+      const first = nova();
+      await first.t.index.refresh();
+      first.t.index.markViewed(ID_A);
+      first.post('brief', Date.now() + 1);
+      first.t.index.stop();
+      const again = nova(first.db);
+      expect(chat(again.t)).toMatchObject({ unread: true, news: 'new' });
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      again.t.index.markViewed(ID_A);
+      again.t.index.stop();
+      expect(chat(nova(first.db).t).unread).toBe(false);
+    });
   });
 
   it('keeps a note on a session, through Done and a restart, until you clear it', async () => {

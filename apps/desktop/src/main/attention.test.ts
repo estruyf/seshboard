@@ -135,6 +135,9 @@ describe('Attention', () => {
     // Read: no longer waits for a review.
     a.setSummary({ id: 'r', title: 'Review', unread: false, updatedAt: 5, archivedAt: null, remindAt: null, remindedAt: null });
     expect(a.attentions().has('r')).toBe(false);
+    // Unread only for a card a companion put in its chat (its brief): no badge and no nudge for it.
+    a.setSummary({ id: 'r', title: 'Nova', unread: true, unreadCardOnly: true, updatedAt: 5, archivedAt: null, remindAt: null, remindedAt: null });
+    expect(a.attentions().has('r')).toBe(false);
   });
 
   it('notifies for terminal sessions waiting, but not for Claude desktop or IDE sessions', () => {

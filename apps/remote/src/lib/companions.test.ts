@@ -19,6 +19,18 @@ describe('companions on the phone', () => {
     expect([...companionSessionKeys(list)]).toEqual(['a:own']);
   });
 
+  it('says New reply for a reply or a card not read, and Needs you for a question of its own', () => {
+    const chat = (unread: boolean) => ({ id: 'own', unread }) as never;
+    const of = (unread: boolean, over: Partial<RemoteCompanion> = {}) => listCompanions([{ id: 'a', sessions: { sessions: [chat(unread)], companions: [companion(over)] } }])[0]!;
+    expect(of(false).unread).toBe(false);
+    expect(companionLine(of(true))).toBe('New reply');
+    expect(phoneFace(of(true))).toBe('done');
+    expect(companionLine(of(true, { working: 1, state: 'working' }))).toBe('New reply · 1 working');
+    const asking = of(true, { state: 'needs-you', asks: true });
+    expect(companionLine(asking)).toBe('Needs you');
+    expect(phoneFace(asking)).toBe('question');
+  });
+
   it('orders the strip by what needs you, then what works, paused last', () => {
     const order = stripOrder([companion({ name: 'A', paused: true, state: 'needs-you' }), companion({ name: 'B' }), companion({ name: 'C', state: 'working' }), companion({ name: 'D', state: 'needs-you' }), companion({ name: 'E' })]);
     expect(order.map((c) => c.name)).toEqual(['D', 'C', 'B', 'E', 'A']);

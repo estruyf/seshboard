@@ -99,6 +99,11 @@ export interface SessionIndexOptions {
    * like any other (To review), but sends no notification of its own: the companion reports back.
    */
   startedByCompanion?: (sessionId: string) => string | null;
+  /**
+   * The newest card a companion put in its own chat by itself, when the session is that chat (`companionNewsOf`). Such a
+   * card comes from a run of its own, so the chat's transcript never changes for it: it makes the chat unread here.
+   */
+  companionNews?: (sessionId: string) => { at: number; decisionAt: number | null } | null;
   /** Safety-net full rescan, in case file events were missed. */
   refreshIntervalMs?: number;
   /** How long a change of only the time and size may wait (`ACTIVITY_DELAY_MS`; tests shorten it). */
@@ -262,7 +267,11 @@ export class SessionIndex {
     const startedByCompanion = this.options.startedByCompanion?.(raw.id) ?? null;
     // donePr stays after Reopen (the merge is handled); the label needs the merge's own move to Done to still stand.
     const mergedPr = flags.donePr !== null && flags.archivedAt !== null && flags.archivedAt === mergedAt ? flags.donePr : null;
-    return { ...raw, ...flags, mergedPr, unread: raw.updatedAt > seen + UNREAD_SLACK_MS, inApp, parentId: this.options.parentOf?.(raw.id) ?? raw.forkedFrom ?? null, startedBy: this.options.startedBy?.(raw.id) ?? null, startedByAgent: this.options.startedByAgent?.(raw.id) ?? null, startedByCompanion };
+    const turnUnread = raw.updatedAt > seen + UNREAD_SLACK_MS;
+    const news = this.options.companionNews?.(raw.id) ?? null;
+    const cardUnread = news !== null && news.at > seen;
+    const card = cardUnread ? { companionNews: (news.decisionAt ?? 0) > seen ? ('decision' as const) : ('new' as const), ...(turnUnread ? {} : { unreadCardOnly: true }) } : {};
+    return { ...raw, ...flags, ...card, mergedPr, unread: turnUnread || cardUnread, inApp, parentId: this.options.parentOf?.(raw.id) ?? raw.forkedFrom ?? null, startedBy: this.options.startedBy?.(raw.id) ?? null, startedByAgent: this.options.startedByAgent?.(raw.id) ?? null, startedByCompanion };
   }
 
   /** The transcript file behind a session, when known. */

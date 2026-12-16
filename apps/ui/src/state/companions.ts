@@ -48,7 +48,8 @@ export interface CompanionRowState {
   /** "New reply · 2 working", or "Idle"; "Not started" without a session. */
   line: string;
   /**
-   * Its own chat has a reply you haven't read (a summary after a Session update, say). The sessions it started are
+   * Its own chat has a reply you haven't read (a summary after a Session update, say), or a card it put there on its
+   * own (its brief, an event, a duty's result: `SessionSummary.companionNews`). The sessions it started are
    * in To review on their own rows once they finish; this is the companion's own news.
    */
   unread: boolean;
@@ -56,14 +57,15 @@ export interface CompanionRowState {
   needs: Array<{ sessionId: string; title: string }>;
 }
 
-export function companionRowState(own: RowStatus | undefined, hasSession: boolean, started: ReadonlyArray<{ sessionId: string; title: string; status: RowStatus | undefined }>): CompanionRowState {
+/** `asks`: it waits for your answer itself, on a question's card or a card that asks you to decide (`companionAsks`). */
+export function companionRowState(own: RowStatus | undefined, hasSession: boolean, started: ReadonlyArray<{ sessionId: string; title: string; status: RowStatus | undefined }>, asks = false): CompanionRowState {
   const working = started.filter((s) => s.status === 'running' || s.status === 'background').length;
   const needs = started.filter((s) => s.status === 'needs-you').map((s) => ({ sessionId: s.sessionId, title: s.title }));
   const unread = hasSession && own === 'unread';
-  const status: RowStatus = own === 'needs-you' || needs.length ? 'needs-you' : own === 'running' ? 'running' : (own ?? null);
+  const status: RowStatus = own === 'needs-you' || asks || needs.length ? 'needs-you' : own === 'running' ? 'running' : (own ?? null);
   if (!hasSession) return { status: null, line: 'Not started', unread: false, needs };
   // What waits on you is named on lines of its own under the row, so the line says the rest.
-  const ownWord = own === 'needs-you' ? 'Needs you' : own === 'running' ? 'Working' : unread ? 'New reply' : null;
+  const ownWord = own === 'needs-you' || asks ? 'Needs you' : own === 'running' ? 'Working' : unread ? 'New reply' : null;
   const parts = [ownWord, working ? `${working} working` : null].filter(Boolean);
   return { status, line: parts.length ? parts.join(' · ') : 'Idle', unread, needs };
 }
@@ -229,11 +231,11 @@ export function filterActivityRows(rows: readonly ActivityRow[], filter: Activit
  * finished and unread), the sessions it started, whether its session is starting, and its background look (running, or
  * its last one failed). One state by `avatarState`'s priority. Done clears as its session's unread does, when you open it.
  */
-export function companionAvatarState(companion: Pick<NamedCompanion, 'sessionId' | 'started' | 'looking' | 'looks'>, statusOf: (sessionId: string) => RowStatus | undefined, starting = false): AvatarState {
+export function companionAvatarState(companion: Pick<NamedCompanion, 'sessionId' | 'started' | 'looking' | 'looks'>, statusOf: (sessionId: string) => RowStatus | undefined, starting = false, asks = false): AvatarState {
   const own = companion.sessionId ? statusOf(companion.sessionId) : undefined;
   const started = companion.started.map((s) => statusOf(s.sessionId));
   return avatarState({
-    question: own === 'needs-you' || started.includes('needs-you'),
+    question: asks || own === 'needs-you' || started.includes('needs-you'),
     error: own === 'error' || !!companion.looks[0]?.error,
     working: starting || own === 'running' || started.some((s) => s === 'running' || s === 'background'),
     looking: companion.looking,
@@ -304,6 +306,8 @@ export interface CompanionFoldInput {
   own: RowStatus | undefined;
   hasSession: boolean;
   started: ReadonlyArray<RowStatus | undefined>;
+  /** It waits for your answer itself (`companionAsks`). */
+  asks?: boolean;
   /** On a computer that is offline: counted, but its last state says nothing now. */
   offline?: boolean;
 }
@@ -323,7 +327,7 @@ export function companionsFoldSummary(items: readonly CompanionFoldInput[]): Com
   const summary: CompanionsFoldSummary = { count: items.length, needsYou: 0, working: 0, unread: 0 };
   for (const item of items) {
     if (item.offline) continue;
-    const state = companionRowState(item.own, item.hasSession, item.started.map((status, i) => ({ sessionId: String(i), title: '', status })));
+    const state = companionRowState(item.own, item.hasSession, item.started.map((status, i) => ({ sessionId: String(i), title: '', status })), item.asks);
     if (state.status === 'needs-you') summary.needsYou++;
     else if (item.hasSession && (item.own === 'running' || item.started.some((s) => s === 'running' || s === 'background'))) summary.working++;
     if (state.unread) summary.unread++;

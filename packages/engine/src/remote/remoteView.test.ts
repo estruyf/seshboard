@@ -291,10 +291,23 @@ describe('remoteCompanions', () => {
   it('names projects without folders, lifts the state by what its sessions need, and passes the check', () => {
     const nova = { id: 'c1', name: 'Nova', projects: ['/work/app'], profileId: null, model: null, effort: null, instructions: 'secret', sessionId: 'own', paused: false, folder: '/home/me/.seshboard/companions/c1', createdAt: 1, started: [{ sessionId: 'w1', title: 'Fix', projectRoot: '/work/app', startedAt: 2, kind: 'worker' as const, lane: 0 }, { sessionId: 'w2', title: 'Docs', projectRoot: '/work/app', startedAt: 3, kind: 'worker' as const, lane: 0 }], rules: [], agent: 'Claude Code', lookAvailable: true, look: { kind: 'off' as const }, work: defaultWork(), usage: { wakes: 0, tokens: 0 }, sources: [], duties: [], lastLookAt: null, nextLookAt: null, looking: false, looks: [], questions: [], suggestions: [{ id: 's1', companionId: 'c1', projectRoot: '/work/app', text: 'Fix the CI', state: 'new' as const, createdAt: 4 }] , appearance: 'face' as const, body: 'screen' as const, color: 'teal' as const, voice: 'calm' as const, persona: '', reach: 'projects' as const, folders: [], pinnedToRail: false, railOrder: null };
     const [companion] = remoteCompanions([nova], [{ id: 'own', status: 'idle' }, { id: 'w1', status: 'working' }, { id: 'w2', status: 'needs-you' }], new Map([['/work/app', 'App']]));
-    expect(companion).toEqual({ id: 'c1', name: 'Nova', sessionId: 'own', projects: 'App', paused: false, state: 'needs-you', working: 1, needsYou: 1, started: ['w1', 'w2'], startedSessions: [{ id: 'w1', title: 'Fix', startedAt: 2, lane: 0 }, { id: 'w2', title: 'Docs', startedAt: 3, lane: 0 }], suggestions: [{ id: 's1', text: 'Fix the CI', project: 'App' }], questions: [], appearance: 'face', body: 'screen', color: 'teal' });
+    expect(companion).toEqual({ id: 'c1', name: 'Nova', sessionId: 'own', projects: 'App', paused: false, state: 'needs-you', working: 1, needsYou: 1, started: ['w1', 'w2'], startedSessions: [{ id: 'w1', title: 'Fix', startedAt: 2, lane: 0 }, { id: 'w2', title: 'Docs', startedAt: 3, lane: 0 }], suggestions: [{ id: 's1', text: 'Fix the CI', project: 'App' }], newsAt: null, questions: [], appearance: 'face', body: 'screen', color: 'teal' });
     expect(JSON.stringify(companion)).not.toContain('/work');
     expect(checkRemoteSessions({ sessions: [], prompts: [], companions: [companion] })?.dropped).toBe(0);
     expect(RemoteSessions.safeParse({ sessions: [], prompts: [], companions: [companion] }).success).toBe(true);
+  });
+
+  it('needs you for an open question or an unread card to decide on, not for one put off or a plain card, and says when its last card came', () => {
+    const nova = { id: 'c1', name: 'Nova', projects: null, sessionId: 'own', paused: false, started: [], suggestions: [], questions: [], newsAt: 7 } as unknown as NamedCompanion;
+    const question = (state: 'open' | 'later') => ({ id: 'q', companionId: 'c1', job: null, question: 'Ship it?', choices: ['Yes'], askedAt: 1, state });
+    const of = (c: NamedCompanion, decides = false) => remoteCompanions([c], [{ id: 'own', status: 'unread' }], new Map(), undefined, [], undefined, () => decides)[0]!;
+    expect(of(nova)).toMatchObject({ state: 'idle', newsAt: 7 });
+    expect(of(nova).asks).toBeUndefined();
+    expect(of({ ...nova, questions: [question('later')] })).toMatchObject({ state: 'idle' });
+    expect(of({ ...nova, questions: [question('open')] })).toMatchObject({ state: 'needs-you', asks: true, needsYou: 0 });
+    expect(of(nova, true)).toMatchObject({ state: 'needs-you', asks: true });
+    expect(checkRemoteSessions({ sessions: [], prompts: [], companions: [of(nova, true)] })?.dropped).toBe(0);
+    expect(RemoteSessions.safeParse({ sessions: [], prompts: [], companions: [of(nova, true)] }).success).toBe(true);
   });
 
   it('sends the sessions it started on other computers with their computer and last state there, and counts them', () => {

@@ -20,7 +20,7 @@ export interface FocusRemoteRow {
   id: string;
   title: string;
   updatedAt: number;
-  remote?: { status: string | null; offline: boolean; computerName: string; projectName: string } | null;
+  remote?: { status: string | null; offline: boolean; computerName: string; projectName: string; companionChat?: { id: string } | null } | null;
 }
 
 /** Why a session counts, in the order the lists show them: what gets forgotten first. */
@@ -122,6 +122,8 @@ export function focusSessions(input: FocusInput): FocusSession[] {
       if (!info || info.offline) continue;
       const state: FocusState | null = info.status === 'needs-you' ? 'needs-you' : info.status === 'running' ? 'working' : info.status === 'unread' ? 'unread' : null;
       if (!state) continue;
+      // A companion's chat there counts as one here does: only while it needs you.
+      if (state !== 'needs-you' && info.companionChat) continue;
       // The project's name stands in for a folder: the lists show its last part.
       out.push({ id: row.id, title: row.title, projectRoot: info.projectName, state, since: row.updatedAt, external: false, remote: { computerName: info.computerName } });
     }

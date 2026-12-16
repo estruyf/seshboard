@@ -244,6 +244,8 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     const first = (await js(`document.querySelector('[data-remote-companions="chips"] [data-remote-companion]').dataset.remoteCompanion`)) as string;
     if (first !== 'Nova') return `the strip starts with ${first}, not Nova, whose session asks`;
     if (!(await js(`${chip('Nova')}.querySelector('[data-remote-companion-badge]')?.innerText === '2'`))) return 'Nova’s badge does not count the question in its session and its suggestion';
+    // Something unread in its chat (a reply, its brief), and an open question of its own.
+    if (!(await js(`Boolean(${chip('Nova')}.querySelector('[data-remote-companion-unread]')) && ${chip('Nova')}.innerText.includes('Needs you') && !${chip('Atlas')}.querySelector('[data-remote-companion-unread]')`))) return `Nova’s chip has no unread dot or does not say Needs you (${String(await js(`${chip('Nova')}.innerText`))})`;
     if (await js("[...document.querySelectorAll('[data-remote-list] [data-remote-session]')].some((r) => r.innerText.startsWith('Nova'))")) return 'Nova’s chat is in the session list too';
     const card = await js("[...document.querySelectorAll('[data-remote-prompt-card]')].some((c) => c.querySelector('[data-remote-prompt-companion=\"Nova\"]') && c.innerText.includes('Pick a cache'))");
     if (!card) return 'the Needs you card of the session Nova started does not name Nova';

@@ -109,6 +109,8 @@ export interface NamedCompanion {
   suggestions: CompanionSuggestion[];
   /** Its open questions (ask_user), oldest first: the cards under Needs you in its job tray, until you answer. */
   questions: CompanionQuestion[];
+  /** When it last put a card in its chat on its own that still stands (its brief, an event, a draft); null for none. */
+  newsAt?: number | null;
   /** How it looks (`companionFaces.ts`): a face with a body, or the initial; its colour; how it writes. */
   appearance: CompanionAppearance;
   body: CompanionBody;
@@ -150,6 +152,13 @@ export interface CompanionDraft {
   /** How it works for you (New companion's last step); left out: On demand for a new one, as it is for an edit. */
   work?: CompanionWork;
 }
+
+/**
+ * Whether a companion waits for your answer itself, so its row, its face and the phone say it needs you: an open question
+ * (ask_user; one put off with Not now is not), or an unread card that asks you to decide (`decision`: a proposed duty, a
+ * change to one). A brief's, an event's or a draft's buttons are offers: those cards are only new.
+ */
+export const companionAsks = (companion: { questions?: ReadonlyArray<Pick<CompanionQuestion, 'state'>> }, decision: boolean): boolean => decision || (companion.questions ?? []).some((q) => q.state === 'open');
 
 /** Why a name can't be a companion's (empty, too long, `@` or a space, taken); null when it can. */
 export function companionNameError(name: string, taken: readonly string[]): string | null {

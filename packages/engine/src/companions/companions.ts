@@ -553,6 +553,7 @@ export class Companions {
       looks: this.deps.store.looksOf(c.id),
       suggestions: this.deps.store.suggestionsOf(c.id).filter((s) => s.state === 'new'),
       questions: this.deps.store.questionsOf(c.id),
+      newsAt: (c.sessionId && this.deps.store.newsIn(c.sessionId)?.at) || null,
       appearance: c.appearance,
       body: c.body,
       color: c.color,

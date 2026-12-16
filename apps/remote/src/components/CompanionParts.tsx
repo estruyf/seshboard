@@ -56,6 +56,9 @@ function CompanionFace({ companion }: { companion: ListedCompanion }) {
   );
 }
 
+/** The blue dot of something unread in its chat; the line beside it says it in words. */
+const UnreadDot = () => <span aria-hidden className="size-2 shrink-0 rounded-full bg-unread" data-remote-companion-unread />;
+
 /**
  * The companions, what needs you first. `chips`: a row of chips that scrolls sideways (Home on a phone, the wide Home);
  * `rows`: a group of rows (the drawer, the sidebar). A badge counts the questions waiting in its chat and its sessions.
@@ -81,7 +84,10 @@ export function CompanionsStrip({ companions, prompts, variant, labelOf, selecte
             >
               <CompanionFace companion={c} />
               <span className="flex flex-col leading-tight">
-                <span className="text-ui font-semibold">{c.name}</span>
+                <span className="flex items-center gap-1.5 text-ui font-semibold">
+                  {c.name}
+                  {c.unread && <UnreadDot />}
+                </span>
                 <span className="text-meta text-muted">{companionLine(c)}</span>
               </span>
               {badge > 0 && (
@@ -118,6 +124,7 @@ export function CompanionsStrip({ companions, prompts, variant, labelOf, selecte
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="flex items-center gap-1.5 truncate text-body font-semibold">
                     {c.name}
+                    {c.unread && <UnreadDot />}
                     {label && <ComputerTag name={label} />}
                   </span>
                   <span className="truncate text-meta text-muted">

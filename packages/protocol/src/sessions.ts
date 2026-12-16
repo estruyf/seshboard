@@ -83,6 +83,14 @@ export const SessionSummary = z.object({
    * review) as any session, but sends no notification, sound or Dock badge of its own: the companion reports back.
    */
   startedByCompanion: z.string().max(200).nullable().optional(),
+  /**
+   * Only on a companion's own chat, while a card it put there on its own (its brief, an event, a duty's result; #424) is
+   * newer than your last look: `decision` when one asks you to decide (a proposed duty, a change), else `new`.
+   * `unread` is set with it.
+   */
+  companionNews: z.enum(['new', 'decision']).optional(),
+  /** It is unread only for such a card: no turn ended. It stays out of the Dock's badge and the nudges. */
+  unreadCardOnly: z.boolean().optional(),
   /** The agent that ran it (missing: Claude Code). Other providers' sessions are read-only (`isOtherProviderSession`). */
   provider: z.enum(SESSION_PROVIDERS).optional(),
 });

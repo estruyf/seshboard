@@ -185,11 +185,11 @@ export function companionReach(projects: readonly string[] | null, nameOf: (root
  * A companion's state for its row: Needs you (it, or a session it started, waits on you), Working with how many of its
  * sessions run, New reply, Not started or Idle; Paused before it, and Offline for an offline computer's.
  */
-export function companionStateLine(input: { own: string | null | undefined; hasSession: boolean; started: ReadonlyArray<string | null | undefined>; paused: boolean; offline?: boolean }): { tone: CompanionTone; state: string } {
+export function companionStateLine(input: { own: string | null | undefined; hasSession: boolean; started: ReadonlyArray<string | null | undefined>; paused: boolean; offline?: boolean; asks?: boolean }): { tone: CompanionTone; state: string } {
   if (input.offline) return { tone: 'idle', state: 'Offline' };
   const running = input.started.filter((s) => s === 'running' || s === 'background').length;
   const paused = (line: string) => (input.paused ? `Paused · ${line}` : line);
-  if (input.own === 'needs-you' || input.started.includes('needs-you')) return { tone: 'needs-you', state: paused('Needs you') };
+  if (input.asks || input.own === 'needs-you' || input.started.includes('needs-you')) return { tone: 'needs-you', state: paused('Needs you') };
   const runningWord = running ? `${running} running` : null;
   if (input.own === 'running') return { tone: 'working', state: paused(['Working', runningWord].filter(Boolean).join(' · ')) };
   if (running) return { tone: 'working', state: paused(runningWord!) };

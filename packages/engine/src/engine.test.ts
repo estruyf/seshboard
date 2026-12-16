@@ -1666,6 +1666,39 @@ describe('engine over a MessagePort', () => {
     expect(await left()).toEqual(['q2']);
   });
 
+  it('marks a companion’s chat unread for a card it put there on its own, for the windows and the phone, until you look or put it away', async () => {
+    const chats: string[] = [];
+    // Its chat, quiet since long ago: only the cards can make it unread.
+    const source: SessionSource = { ...fakeSource, list: async () => [...(await fakeSource.list()), ...chats.map((sessionId) => ({ sessionId, summary: 'Nova', lastModified: 1_000, cwd: PARSER }) as never)] };
+    const { client, dataDir } = connect({ sdk: fakeSdk([]), source });
+    await new Promise((resolve) => client.on('sessions.changed', resolve));
+    const { id, sessionId } = await client.call('companions.create', { draft: { name: 'Nova', projects: null, profileId: null, model: null, effort: null, instructions: '' } });
+    chats.push(sessionId!);
+    await client.call('sessions.refresh', {});
+    const chat = async () => (await client.call('sessions.list', {})).sessions.find((s) => s.id === sessionId)!;
+    expect((await chat()).unread).toBe(false);
+    const post = (card: string, kind: string) => {
+      const db = new DatabaseSync(join(dataDir, 'cache.sqlite'));
+      const json = { icon: 'info', title: 'Brief', line: 'Two things', items: [], footer: null, actions: [{ kind: 'later', label: 'Later' }], tokens: null };
+      db.prepare("INSERT INTO companion_cards (id, companion_id, at, kind, card_json, state, ref) VALUES (?, ?, ?, ?, ?, 'open', NULL)").run(card, id, Date.now(), kind, JSON.stringify(json));
+      db.close();
+    };
+    post('c1', 'brief');
+    expect(await chat()).toMatchObject({ unread: true, companionNews: 'new', unreadCardOnly: true });
+    const [nova] = (await client.call('companions.list', {})).companions;
+    expect(nova!.newsAt).toBeGreaterThan(0);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await client.call('sessions.markViewed', { sessionId: sessionId! });
+    expect((await chat()).unread).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    post('c2', 'event');
+    expect((await chat()).unread).toBe(true);
+    // Put away: the windows hear that the chat has nothing new.
+    const told = new Promise<boolean>((resolve) => client.on('sessions.changed', ({ upserted }) => upserted.filter((s) => s.id === sessionId).forEach((s) => resolve(s.unread))));
+    await client.call('companions.cardAction', { id, cardId: 'c2', action: 'later' });
+    expect(await told).toBe(false);
+  });
+
   it('refuses to delete sessions when nothing can move them to the Trash', async () => {
     const { client, projectDir } = connect({ noTrash: true });
     await new Promise((resolve) => client.on('sessions.changed', resolve));

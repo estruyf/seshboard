@@ -12,6 +12,7 @@ import { looseEndText, markHidden, menuChoices, type GitLooseEnd, type ModelMenu
   type RemoteAgentLink,
   type NamedCompanion,
   type RemoteCompanion,
+  companionAsks,
   companionProjectsLine,
   type PipelineRunState,
   type RemoteRunState,
@@ -203,7 +204,7 @@ export function remoteSessions(sources: SessionSources, options: ListOptions): R
   const listedIds = new Set(sessions.map((s) => s.id));
   const orchestrators = {
     ...(options.orchestrators ? { orchestrators: remoteOrchestrators(options.orchestrators, listedIds) } : {}),
-    ...(options.companions ? { companions: remoteCompanions(options.companions, sessions, options.projectNames, options.remoteStarted, prompts, jobFollowUps(options, flags)) } : {}),
+    ...(options.companions ? { companions: remoteCompanions(options.companions, sessions, options.projectNames, options.remoteStarted, prompts, jobFollowUps(options, flags), (id) => flags.get(id)?.companionNews === 'decision') } : {}),
   };
   if (!options.runs) return { sessions, prompts, ...orchestrators };
   const now = options.now ?? Date.now();
@@ -249,6 +250,7 @@ export function jobFollowUps(options: Pick<ListOptions, 'looseEnds' | 'catchUp' 
 /**
  * The companions as a phone gets them: their projects by name, their own session's state lifted by what the sessions
  * they started need of you, and those sessions' ids. No folders. `followUps`: what each job here still has pending.
+ * `decides`: whether a companion's chat has an unread card that asks you to decide.
  */
 export function remoteCompanions(
   companions: readonly NamedCompanion[],
@@ -257,6 +259,7 @@ export function remoteCompanions(
   remoteStarted?: (key: string) => RemoteStarted | null,
   prompts: readonly Pick<RemotePrompt, 'sessionId'>[] = [],
   followUps: JobFollowUps = () => null,
+  decides: (chatId: string) => boolean = () => false,
 ): RemoteCompanion[] {
   const local = new Map(sessions.map((s) => [s.id, s.status]));
   const asking = new Set(prompts.map((p) => p.sessionId));
@@ -275,7 +278,8 @@ export function remoteCompanions(
     const working = started.filter((id) => statusOf(id) === 'working').length;
     const needsYou = started.filter((id) => statusOf(id) === 'needs-you').length;
     const own = c.sessionId ? local.get(c.sessionId) : undefined;
-    const state = own === 'needs-you' || needsYou ? 'needs-you' : own === 'working' ? 'working' : 'idle';
+    const asks = companionAsks(c, c.sessionId !== null && decides(c.sessionId));
+    const state = own === 'needs-you' || needsYou || asks ? 'needs-you' : own === 'working' ? 'working' : 'idle';
     return {
       id: c.id,
       name: c.name,
@@ -305,6 +309,8 @@ export function remoteCompanions(
       }),
       suggestions: c.suggestions.slice(-50).map((s) => ({ id: s.id, text: s.text, project: s.projectRoot ? (projectNames.get(s.projectRoot) ?? lastSegment(s.projectRoot)) : null })),
       questions: (c.questions ?? []).slice(-50).map((q) => ({ id: q.id, job: q.job, question: q.question, choices: q.choices, askedAt: q.askedAt, later: q.state === 'later' })),
+      ...(asks ? { asks } : {}),
+      newsAt: c.newsAt ?? null,
       appearance: c.appearance,
       body: c.body,
       color: c.color,

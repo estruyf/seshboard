@@ -219,6 +219,10 @@ describe('sessions on other computers', () => {
     expect(counted.map((s) => s.id)).toEqual(['remote:c1:b', 'remote:c1:a', 'remote:c1:c']);
     expect(counted[0]!.remote).toEqual({ computerName: 'studio' });
     expect(focusSessions(input({ remote: rows, countRemote: false }))).toEqual([]);
+    // A companion's chat there counts only while it needs you, as one here does.
+    const chat = (status: 'unread' | 'needs-you') => ({ ...row('nova', status), remote: { ...row('nova', status).remote, companionChat: { id: 'c1', name: 'Nova' } } });
+    expect(focusSessions(input({ remote: [chat('unread')], countRemote: true }))).toEqual([]);
+    expect(focusSessions(input({ remote: [chat('needs-you')], countRemote: true }))).toHaveLength(1);
   });
 });
 

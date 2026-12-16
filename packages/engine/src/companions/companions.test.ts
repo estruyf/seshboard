@@ -1945,6 +1945,7 @@ describe('Companions: duties', () => {
     const dutyId = companions.saveDuty(id, { name: 'Invoice replies', sentence: 'check invoices', when: { kind: 'every', hours: 2 }, sources: [gmail], outcome: 'tell' });
     await companions.runDuty(id, { ...companions.infos()[0]!.duties[0]!, id: dutyId }, 'run');
     expect(companions.cards(id)).toEqual([]);
+    expect(companions.infos()[0]!.newsAt).toBeNull();
     expect(companions.infos()[0]!.duties[0]!.status).toMatch(/^Last run today \d\d:\d\d · nothing new · 9k tokens$/);
   });
 
@@ -1953,6 +1954,7 @@ describe('Companions: duties', () => {
     const dutyId = companions.saveDuty(id, { name: 'Invoice replies', sentence: 'check invoices', when: { kind: 'every', hours: 2 }, sources: [gmail], outcome: 'tell' });
     await companions.runDuty(id, { ...companions.infos()[0]!.duties[0]!, id: dutyId }, 'run');
     expect(companions.cards(id).map((c) => [c.kind, c.title, c.ref])).toEqual([['event', 'Two invoices wait', `duty:${dutyId}`]]);
+    expect(companions.infos()[0]!.newsAt).toBe(companions.cards(id)[0]!.at);
   });
 
   it('runs on its schedule every few hours, and on its event', async () => {
@@ -1979,6 +1981,7 @@ describe('Companions: duties', () => {
     gmailStatus = 'needs-auth';
     const first = await companions.runDuty(id, { ...companions.infos()[0]!.duties[0]!, id: dutyId }, 'run');
     expect(first).toMatchObject({ result: 'failed', error: '@gmail is signed out' });
+    expect(companions.infos()[0]!.newsAt).not.toBeNull();
     await companions.runDuty(id, { ...companions.infos()[0]!.duties[0]!, id: dutyId }, 'run');
     expect(allowed).toHaveLength(0);
     const cards = companions.cards(id);
@@ -2044,12 +2047,13 @@ describe('Companions: proposing and changing duties', () => {
   });
 
   it('propose_duty puts a Save as duty? card in its chat, and Just this once sends the sentence as your words', async () => {
-    const { companions, sent } = setup({ sources: sourcesDeps });
+    const { companions, sent, store } = setup({ sources: sourcesDeps });
     const { id } = await companions.create(DRAFT);
     await companions.addSource(id, { kind: 'skill', ref: 'productive-api', level: 'read' });
     const result = await companions.run(id, 'own-1', 'propose_duty', { sentence: 'every morning check my /productive-api tasks and tell me', sources: ['/productive-api'], when: { kind: 'brief' }, outcome: 'tell' });
     expect(result.error).toBeFalsy();
     const [card] = companions.cards(id);
+    expect(store.newsIn('own-1')?.decisionAt).toBe(card!.at);
     expect(card).toMatchObject({ kind: 'proposal', title: 'Sounds like a standing order', line: '“every morning check my /productive-api tasks and tell me”', footer: 'In the brief, weekdays · /productive-api · Tell me' });
     expect(card!.actions.map((a) => a.label)).toEqual(['Review and save', 'Just this once']);
     expect(companions.infos()[0]!.duties).toEqual([]);
@@ -2105,7 +2109,7 @@ describe('Companions: the brief and what it did on its own', () => {
   it('writes one message with its cards, and how each duty in it went', async () => {
     const ref: { current: Companions | null } = { current: null };
     const seen: string[][] = [];
-    const { companions } = setup({ sources: sourcesDeps, runWork: briefRun(ref, seen) });
+    const { companions, store } = setup({ sources: sourcesDeps, runWork: briefRun(ref, seen) });
     ref.current = companions;
     const { id } = await companions.create(DRAFT);
     companions.setWork(id, workOf('check-in'));
@@ -2115,6 +2119,9 @@ describe('Companions: the brief and what it did on its own', () => {
     const [brief] = companions.cards(id);
     expect(brief).toMatchObject({ kind: 'brief', line: 'Morning. Two things need you, one finished overnight.', footer: 'Duties: Overdue tasks ✓', tokens: 22_000 });
     expect(brief!.title).toMatch(/^Brief · \w{3} \d\d:\d\d · 22k tokens$/);
+    // New in its chat, with buttons that are offers: nothing to decide.
+    expect(companions.infos()[0]!.newsAt).toBe(brief!.at);
+    expect(store.newsIn(companions.infos()[0]!.sessionId!)).toEqual({ at: brief!.at, decisionAt: null });
     expect(brief!.items.map((i) => i.title)).toEqual(['A pull request waits for you', 'Two tasks are overdue']);
     // A link that isn't http(s) is left out.
     expect(brief!.items[0]!.actions.map((a) => a.kind)).toEqual(['message']);

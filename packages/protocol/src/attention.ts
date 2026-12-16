@@ -233,7 +233,7 @@ export interface AttentionInput {
   /** Open permission prompts and questions. */
   permissions: Iterable<Pick<PermissionRequest, "sessionId" | "toolName" | "createdAt">>;
   /** Read, archived and snoozed state, and the last activity. */
-  sessions: ReadonlyMap<string, Pick<SessionSummary, "unread" | "updatedAt" | "archivedAt" | "remindAt" | "remindedAt">>;
+  sessions: ReadonlyMap<string, Pick<SessionSummary, "unread" | "unreadCardOnly" | "updatedAt" | "archivedAt" | "remindAt" | "remindedAt">>;
   /** Claude Code processes from other apps (the Terminal, an IDE): counted only with `external`. */
   live?: Iterable<Pick<LiveSession, "sessionId" | "status" | "origin" | "updatedAt" | "startedAt">>;
   external?: boolean;
@@ -264,7 +264,8 @@ export function sessionAttentions(input: AttentionInput): Map<string, SessionAtt
     const since = Math.max(summary?.updatedAt ?? 0, at);
     if (status === "needs-you" || requests.has(id)) out.set(id, waitingAttention(requests.get(id) ?? [], since));
     else if (status === "error") out.set(id, { state: "error", since });
-    else if (status === "idle" && summary?.unread && !settled(summary)) out.set(id, { state: "review", since });
+    // A companion's card (its brief, say) marks the companion, not a turn that waits for a review.
+    else if (status === "idle" && summary?.unread && !summary.unreadCardOnly && !settled(summary)) out.set(id, { state: "review", since });
   };
   const seen = new Set<string>();
   for (const host of input.hosts) {

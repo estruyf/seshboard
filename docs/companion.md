@@ -91,6 +91,14 @@ What makes a companion more than a chat: while you are away, it looks for work a
 - **What you do:** each suggestion has Start, Not now and Never for this. Start sends it to the companion as a task. Your choices go into its notes, so it learns what you want.
 - **Cost:** each look is one turn. The Activity feed shows its tokens, and Usage counts them under the companion.
 
+#### What is new in its chat
+
+A card a companion puts in its chat on its own (its brief, an event, a duty's result, a draft, a notice) comes from a run of its own, so the chat's transcript never changes for it. `SessionIndex` therefore counts the newest card that still stands (`companionNewsOf`) next to the last turn: later than your last look (`viewedAt`), the chat is unread, and the sidebar, the rail and the phone show it as a new reply. The line of a skipped brief is no news.
+
+- **Needs you** (`companionAsks`): an open question (`ask_user`), until you answer it or pick Not now; or a proposed duty or a change to one, until you have seen it. The buttons on a brief, an event or a draft are offers: those cards are only new.
+- **No notification:** `unreadCardOnly` keeps such a chat out of the Dock's badge and the nudges.
+- **On another computer:** its list says when each companion last put a card (`newsAt`) and whether it asks (`asks`). `RemoteReadState` keeps the chat unread here until you read it here. A computer from before 1.6.0 final sends neither, so its cards mark nothing.
+
 #### Limits
 
 How it works for you (Settings › Companions) has three limits for the brief, events and duties: quiet hours, wake-ups a day and tokens a day (`WorkLimits` in `packages/protocol/src/companionWork.ts`). Each has a box, and each is off by default (`null`, `DEFAULT_LIMITS`), so a new companion runs without limits while you watch "used today" and learn what it uses. Ticking a box turns the limit on at its last value, or at the suggested one the first time (`SUGGESTED_LIMITS`: 20:00 to 07:00, 6 wake-ups, 200k tokens).

@@ -1239,6 +1239,8 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     if (!(await until(() => lines<{ sessionId: string; tool: string }>(deps.logs.tools).filter((a) => a.sessionId === ownId && a.tool === 'ask_user').length > asksBefore + 1, 5_000))) return 'the second ask_user did not answer';
     const askReply = lines<{ sessionId: string; tool: string; result: { text: string } }>(deps.logs.tools).filter((a) => a.sessionId === ownId && a.tool === 'ask_user').at(-1)!.result.text;
     if (!askReply.startsWith('Asked.')) return `ask_user did not return at once (${askReply})`;
+    // Its open question is the companion's own wait: its row says so.
+    if (!(await waitInPage(win, `${row}?.dataset.companionState === 'needs-you' && ${row}.innerText.includes('Needs you')`, 3_000))) return `the companion’s row does not say Needs you for its question (${String(await js(win, `${row}?.innerText`))})`;
     const questionCard = `${tray}?.querySelector('[data-job-tray-question]')`;
     if (!(await waitInPage(win, `${tray}?.dataset.jobTray === 'open' && ${tray}.dataset.jobTrayState === 'needs-you' && ${tray}.querySelectorAll('[data-job-tray-question]').length === 1 && ${questionCard}?.querySelector('[data-job-tray-question-text]')?.innerText === ${JSON.stringify(askedQuestion)}`, 5_000))) return `the question askedQuestion twice is not one card under Needs you in an open tray (${String(await js(win, `JSON.stringify({ tray: ${tray}?.dataset.jobTray ?? null, state: ${tray}?.dataset.jobTrayState ?? null, cards: ${tray}?.querySelectorAll('[data-job-tray-question]').length ?? 0 })`))})`;
     // Its height stays when switching to In review: the tray is as tall as the biggest state.

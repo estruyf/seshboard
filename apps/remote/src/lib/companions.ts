@@ -14,14 +14,16 @@ export type ListedCompanion = RemoteCompanion & {
   /** Its own session's key; null until it has one. */
   sessionKey: string | null;
   startedKeys: string[];
+  /** Its chat has something you haven't read: a reply, or a card it put there on its own (its brief, an event). */
+  unread: boolean;
 };
 
 const keyOf = (computer: string, id: string) => `${computer}:${id}`;
 
 /** Every computer's companions, in the order the computers were paired, each in its computer's order. */
-export function listCompanions(computers: ReadonlyArray<{ id: string; sessions: Pick<RemoteSessions, 'companions'> }>): ListedCompanion[] {
+export function listCompanions(computers: ReadonlyArray<{ id: string; sessions: Pick<RemoteSessions, 'companions'> & Partial<Pick<RemoteSessions, 'sessions'>> }>): ListedCompanion[] {
   return computers.flatMap(({ id: computer, sessions }) =>
-    (sessions.companions ?? []).map((c) => ({ ...c, computer, key: keyOf(computer, c.id), sessionKey: c.sessionId ? keyOf(computer, c.sessionId) : null, startedKeys: c.started.map((s) => keyOf(computer, s)) })),
+    (sessions.companions ?? []).map((c) => ({ ...c, computer, key: keyOf(computer, c.id), sessionKey: c.sessionId ? keyOf(computer, c.sessionId) : null, startedKeys: c.started.map((s) => keyOf(computer, s)), unread: !!c.sessionId && !!sessions.sessions?.some((s) => s.id === c.sessionId && s.unread) })),
   );
 }
 
@@ -47,9 +49,9 @@ export function companionBadge(companion: Pick<ListedCompanion, 'sessionKey' | '
   return prompts.filter((p) => mine.has(p.sessionId)).length + (companion.suggestions?.length ?? 0);
 }
 
-/** The line under its name: "Paused", "2 working · 1 needs you", "Working" or "Idle". */
-export function companionLine(companion: Pick<RemoteCompanion, 'state' | 'paused' | 'working' | 'needsYou' | 'sessionId'>): string {
-  const parts = [companion.working ? `${companion.working} working` : null, companion.needsYou ? `${companion.needsYou} need${companion.needsYou === 1 ? 's' : ''} you` : null].filter(Boolean);
+/** The line under its name: "Paused", "Needs you · 2 working", "New reply", "2 working · 1 needs you", "Working" or "Idle". */
+export function companionLine(companion: Pick<RemoteCompanion, 'state' | 'paused' | 'working' | 'needsYou' | 'sessionId' | 'asks'> & { unread?: boolean }): string {
+  const parts = [companion.asks ? 'Needs you' : companion.unread ? 'New reply' : null, companion.working ? `${companion.working} working` : null, companion.needsYou ? `${companion.needsYou} need${companion.needsYou === 1 ? 's' : ''} you` : null].filter(Boolean);
   const state = parts.length ? parts.join(' · ') : !companion.sessionId ? 'Not started' : companion.state === 'working' ? 'Working' : companion.state === 'needs-you' ? 'Needs you' : 'Idle';
   return companion.paused ? `Paused · ${state}` : state;
 }
@@ -168,9 +170,9 @@ export function companionPanelView(
 /** "on mystic", or "on mystic, offline": where a session it started on another computer runs. */
 export const computerLabel = (computer: { name: string; offline: boolean }): string => `on ${computer.name}${computer.offline ? ', offline' : ''}`;
 
-/** The face a companion shows on the phone: its state there (`needs-you`, `working`, `idle`) as the desktop's priority has it. */
-export function phoneFace(c: Pick<RemoteCompanion, 'state'>): 'question' | 'working' | 'idle' {
-  return c.state === 'needs-you' ? 'question' : c.state === 'working' ? 'working' : 'idle';
+/** The face a companion shows on the phone: its state there (`needs-you`, `working`, `idle`), or done with news you haven't read, as the desktop's priority has it. */
+export function phoneFace(c: Pick<RemoteCompanion, 'state'> & { unread?: boolean }): 'question' | 'working' | 'done' | 'idle' {
+  return c.state === 'needs-you' ? 'question' : c.state === 'working' ? 'working' : c.unread ? 'done' : 'idle';
 }
 
 /**
@@ -178,7 +180,7 @@ export function phoneFace(c: Pick<RemoteCompanion, 'state'>): 'question' | 'work
  * and palette colour only, so it is never markup on the page. Null for one with the plain initial, or from a computer
  * before faces.
  */
-export function faceImage(c: Pick<RemoteCompanion, 'appearance' | 'body' | 'color' | 'state'>, dark: boolean): string | null {
+export function faceImage(c: Pick<RemoteCompanion, 'appearance' | 'body' | 'color' | 'state'> & { unread?: boolean }, dark: boolean): string | null {
   if (c.appearance !== 'face' || !isCompanionBody(c.body) || !isCompanionColor(c.color)) return null;
   return `data:image/svg+xml;utf8,${encodeURIComponent(faceSvg(c.body, phoneFace(c), 32, facePaint(c.color, dark)))}`;
 }

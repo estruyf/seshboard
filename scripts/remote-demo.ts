@@ -99,7 +99,7 @@ const SESSIONS: DemoSession[] = [
   { id: 'a0000000-0000-4000-8000-00000000000d', title: 'Plan', root: '/demo/harbor-api', branch: 'feat/webhook-retries', minutesAgo: 14, state: null, parentId: ROW_RUN },
   { id: 'a0000000-0000-4000-8000-00000000000e', title: 'Execute', root: '/demo/harbor-api', branch: 'feat/webhook-retries', minutesAgo: 0, state: 'running', parentId: ROW_RUN },
   // A companion's chat (#424): its own session, in its folder; it sits in the Companions strip, not the list.
-  { id: COMPANION_CHAT, title: 'Nova', root: '/demo/.seshboard/companions/nova', branch: 'main', minutesAgo: 3, state: 'idle' },
+  { id: COMPANION_CHAT, title: 'Nova', root: '/demo/.seshboard/companions/nova', branch: 'main', minutesAgo: 3, state: 'idle', unread: true },
 ];
 
 const HOUR = 60 * MINUTE;

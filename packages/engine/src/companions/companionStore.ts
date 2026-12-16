@@ -118,8 +118,32 @@ export function companionStarterOf(db: DatabaseSync): (sessionId: string) => str
   return (sessionId) => (one.get(sessionId) as { id: string } | undefined)?.id ?? null;
 }
 
+/** A companion's newest card that still stands, and the newest that asks you to decide (null: none). */
+export interface CompanionNews {
+  at: number;
+  decisionAt: number | null;
+}
+
+/**
+ * The news in a companion's own chat, by that chat's session; null for any other session, and without any card that
+ * stands. A card you answered or put away is no news, nor is the line of a skipped brief.
+ */
+export function companionNewsOf(db: DatabaseSync): (sessionId: string) => CompanionNews | null {
+  const one = db.prepare(
+    `SELECT MAX(k.at) AS at, MAX(CASE WHEN k.kind IN ('proposal', 'change') THEN k.at END) AS decisionAt
+     FROM companions c JOIN companion_cards k ON k.companion_id = c.id
+     WHERE c.session_id = ? AND k.state = 'open' AND k.kind != 'skipped'`,
+  );
+  return (sessionId) => {
+    const row = one.get(sessionId) as { at: number | null; decisionAt: number | null };
+    return row.at === null ? null : { at: row.at, decisionAt: row.decisionAt };
+  };
+}
+
 export class CompanionStore {
   private readonly statements;
+  /** The news in a companion's chat, by its session (`companionNewsOf`). */
+  readonly newsIn: (sessionId: string) => CompanionNews | null;
   /** Read once: every start of a session asks whether it is a companion's. */
   private cache: { companions: StoredCompanion[]; sessions: StoredCompanionSession[]; rules: CompanionRule[] } | null = null;
 
@@ -127,6 +151,7 @@ export class CompanionStore {
     private readonly db: DatabaseSync,
     private readonly now: () => number = Date.now,
   ) {
+    this.newsIn = companionNewsOf(db);
     this.statements = {
       companions: db.prepare('SELECT id, name, profile_id AS profileId, model, effort, instructions, instructions_at AS instructionsAt, session_id AS sessionId, paused, look_json AS lookJson, work_json AS workJson, look_since AS lookSince, last_look_at AS lastLookAt, look_skip_at AS lookSkipAt, look_skip_reason AS lookSkipReason, created_at AS createdAt, appearance, body, color, voice, persona, reach, folders_json AS foldersJson, rail_pin AS railPin FROM companions ORDER BY created_at, rowid'),
       clearRailPins: db.prepare('UPDATE companions SET rail_pin = NULL WHERE rail_pin IS NOT NULL'),

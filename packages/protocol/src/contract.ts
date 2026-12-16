@@ -282,6 +282,7 @@ const NamedCompanionSchema = z.object({
   looks: z.array(z.object({ at: z.number(), tokens: z.number().nullable(), suggestions: z.number(), error: z.string().nullable(), cards: z.number().default(0) })),
   suggestions: z.array(CompanionSuggestionSchema),
   questions: z.array(CompanionQuestionSchema),
+  newsAt: z.number().nullable().optional(),
   appearance: z.enum(['face', 'initial']),
   body: z.enum(COMPANION_BODIES),
   color: z.enum(COMPANION_COLOR_NAMES as [CompanionColor, ...CompanionColor[]]),

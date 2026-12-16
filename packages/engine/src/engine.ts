@@ -205,7 +205,7 @@ import { LinkStore } from './links/linkStore.ts';
 import { Orchestrator, type OrchestratorAgent } from './orchestrator/orchestrator.ts';
 import { OrchestratorBridge } from './orchestrator/orchestratorBridge.ts';
 import { OrchestratorStore } from './orchestrator/orchestratorStore.ts';
-import { CompanionStore, companionStarterOf } from './companions/companionStore.ts';
+import { companionNewsOf, CompanionStore, companionStarterOf } from './companions/companionStore.ts';
 import { Companions } from './companions/companions.ts';
 import { refusedCall } from './orchestrator/refusedCall.ts';
 import { companionsOn, CompanionsSeen, forYou, handOffRefusal, parseCompanionThere, readsHere, userHandOffBlock, writeCompanionsThere, type CompanionsThere, type PairedComputerLite } from './companions/companionsElsewhere.ts';
@@ -1035,6 +1035,7 @@ export function createEngine(options: EngineOptions): Engine {
     startedBy: deviceStarter(cache.db, (id) => runStore.parentOf(id)),
     startedByAgent: agentStarterId(cache.db),
     startedByCompanion: companionStarterOf(cache.db),
+    companionNews: companionNewsOf(cache.db),
     db: cache.db,
     source,
     projectsDirs: () => [
@@ -2339,6 +2340,9 @@ export function createEngine(options: EngineOptions): Engine {
     cardsChanged: (companionId, cards) => {
       broadcast('companions.cards', { id: companionId, cards });
       remote?.companionCardsChanged(companionId, cards);
+      // A new card makes its chat unread, and one you answered no longer does (`companionNewsOf`).
+      const chat = companionStore.get(companionId)?.sessionId;
+      if (chat) sessions.republish(chat);
     },
     // A duty's proposal: one question on the companion's profile and model, without tools (as Fit with AI asks), its
     // tokens on the profile's usage. The smoke test never asks an agent: the sentence alone proposes it.

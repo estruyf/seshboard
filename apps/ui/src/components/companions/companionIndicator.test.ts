@@ -50,6 +50,11 @@ describe('companionIndicator', () => {
     expect(html).toContain('data-companion-ring-pulse');
   });
 
+  it('needs you while it asks on a card of its own', () => {
+    const i = companionIndicator({ own: 'unread', started: [], asks: true }, 'lively');
+    expect(i).toMatchObject({ ring: 'needs-you', unread: true, words: ['needs you', 'new reply'] });
+  });
+
   it('new reply: the unread dot, except where the row has its own or the "?" badge is up', () => {
     const i = companionIndicator({ own: 'unread', started: [] }, 'lively');
     expect(i).toMatchObject({ ring: 'none', unread: true, words: ['new reply'] });
@@ -82,6 +87,6 @@ describe('companionIndicator', () => {
   it('reads the signals from a companion and its sessions', () => {
     const statuses: Record<string, 'running' | 'needs-you' | 'unread'> = { own: 'unread', a: 'running', b: 'needs-you' };
     const signals = indicatorSignals({ sessionId: 'own', started: [{ sessionId: 'a' }, { sessionId: 'b' }] as never, looking: false, looks: [] }, (id) => statuses[id], true);
-    expect(signals).toEqual({ own: 'unread', started: ['running', 'needs-you'], starting: true, looking: false, failed: false });
+    expect(signals).toEqual({ asks: false, own: 'unread', started: ['running', 'needs-you'], starting: true, looking: false, failed: false });
   });
 });

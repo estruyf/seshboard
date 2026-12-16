@@ -315,6 +315,16 @@ export const RemoteCompanion = z.object({
    * Not now. A computer from before sends none; one that sends them answers `companion.question`.
    */
   questions: z.array(z.object({ id: z.string().max(100), job: z.string().max(200).nullable(), question: z.string().max(MAX_QUESTION), choices: z.array(z.string().max(MAX_CHOICE)).min(1).max(MAX_CHOICES), askedAt: z.number(), later: z.boolean() })).max(50).optional(),
+  /**
+   * It waits for your answer itself: an open question, or an unread card that asks you to decide. `state` is then
+   * `needs-you`. Left out when it doesn't, and by a computer from before.
+   */
+  asks: z.boolean().optional(),
+  /**
+   * When it last put a card in its chat on its own (its brief, an event), by that computer's clock; null for none. A
+   * computer from before leaves it out: its cards mark nothing.
+   */
+  newsAt: z.number().nullable().optional(),
   /** How it looks (`companionFaces.ts`): a computer from before faces sends none, and the phone draws the initial. */
   appearance: z.enum(['face', 'initial']).optional(),
   body: z.enum(COMPANION_BODIES).optional(),

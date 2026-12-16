@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
-import type { AvatarState, NamedCompanion } from '@seshboard/protocol/client';
+import { companionAsks, type AvatarState, type NamedCompanion } from '@seshboard/protocol/client';
 import { companionPace, motionMode, SLOW_AFTER_MS, type Moment } from './companionMotion.ts';
 import { companionIndicator, indicatorSignals, type CompanionIndicator } from './companionIndicator.ts';
 import { useReducedMotion } from '../../lib/useMedia.ts';
@@ -42,11 +42,24 @@ export function useStatusOf(): (sessionId: string) => RowStatus | undefined {
   }, [rows, hosts, permissions, sessions, remote]);
 }
 
+/** Whether a companion waits for your answer itself (`companionAsks`): an open question, or an unread card to decide on. */
+export function useAsksOf(): (companion: Pick<NamedCompanion, 'sessionId' | 'questions'>) => boolean {
+  const sessions = useSessions((s) => s.sessions);
+  return useMemo(
+    () => (companion) => {
+      const chat = companion.sessionId ? sessions.get(companion.sessionId) : undefined;
+      return companionAsks(companion, !!chat?.unread && chat.companionNews === 'decision');
+    },
+    [sessions],
+  );
+}
+
 /** A companion's face now (`companionAvatarState`). */
 export function useAvatarState(companion: NamedCompanion | null): AvatarState {
   const statusOf = useStatusOf();
+  const asksOf = useAsksOf();
   const starting = useCompanions((s) => (companion ? s.starting.has(companion.id) : false));
-  return useMemo(() => (companion ? companionAvatarState(companion, statusOf, starting) : 'idle'), [companion, statusOf, starting]);
+  return useMemo(() => (companion ? companionAvatarState(companion, statusOf, starting, asksOf(companion)) : 'idle'), [companion, statusOf, starting, asksOf]);
 }
 
 /** Every companion's face now, by id. */
@@ -54,7 +67,8 @@ export function useCompanionFaces(): ReadonlyMap<string, AvatarState> {
   const companions = useCompanions((s) => s.companions);
   const starting = useCompanions((s) => s.starting);
   const statusOf = useStatusOf();
-  return useMemo(() => new Map(companions.map((c) => [c.id, companionAvatarState(c, statusOf, starting.has(c.id))])), [companions, starting, statusOf]);
+  const asksOf = useAsksOf();
+  return useMemo(() => new Map(companions.map((c) => [c.id, companionAvatarState(c, statusOf, starting.has(c.id), asksOf(c))])), [companions, starting, statusOf, asksOf]);
 }
 
 /** The motion the faces and their rings have now: Settings › Companions › Animations, Off with Reduce motion. */
@@ -65,8 +79,9 @@ export function useCompanionMotionMode() {
 /** A companion's state at a glance (`companionIndicator`): the ring, the count and the unread dot, and its words. */
 export function useCompanionIndicator(companion: NamedCompanion, statusOf: (sessionId: string) => RowStatus | undefined): CompanionIndicator {
   const starting = useCompanions((s) => s.starting.has(companion.id));
+  const asks = useAsksOf()(companion);
   const mode = useCompanionMotionMode();
-  return useMemo(() => companionIndicator(indicatorSignals(companion, statusOf, starting), mode), [companion, statusOf, starting, mode]);
+  return useMemo(() => companionIndicator(indicatorSignals(companion, statusOf, starting, asks), mode), [companion, statusOf, starting, asks, mode]);
 }
 
 /**

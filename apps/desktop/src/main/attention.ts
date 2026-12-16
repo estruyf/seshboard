@@ -51,7 +51,7 @@ export class Attention {
   private readonly terminalExit = new Map<string, number | null>();
   private readonly titles = new Map<string, string>();
   /** Read, archived and snoozed state and the last activity of each session: a finished turn not read yet waits for a review. */
-  private readonly summaries = new Map<string, Pick<SessionSummary, 'unread' | 'updatedAt' | 'archivedAt' | 'remindAt' | 'remindedAt'>>();
+  private readonly summaries = new Map<string, Pick<SessionSummary, 'unread' | 'unreadCardOnly' | 'updatedAt' | 'archivedAt' | 'remindAt' | 'remindedAt'>>();
   /** When each host started, for how long one waits that has nothing else to go by. */
   private readonly hostStarted = new Map<string, number>();
   /** Sessions a companion started (`SessionSummary.startedByCompanion`): the companion's reply tells you they finished, so their finished turns send nothing and leave the badge alone. */
@@ -74,11 +74,11 @@ export class Attention {
    * A session's summary, as the engine lists it: whether its finished turn is read decides whether it waits for a review.
    * One a companion started is its companion's to tell you about: its finished turns send nothing of their own.
    */
-  setSummary(summary: Pick<SessionSummary, 'id' | 'title' | 'unread' | 'updatedAt' | 'archivedAt' | 'remindAt' | 'remindedAt' | 'startedByCompanion'>): void {
+  setSummary(summary: Pick<SessionSummary, 'id' | 'title' | 'unread' | 'unreadCardOnly' | 'updatedAt' | 'archivedAt' | 'remindAt' | 'remindedAt' | 'startedByCompanion'>): void {
     this.titles.set(summary.id, summary.title);
     if (summary.startedByCompanion) this.companionStarted.add(summary.id);
     else this.companionStarted.delete(summary.id);
-    this.summaries.set(summary.id, { unread: summary.unread, updatedAt: summary.updatedAt, archivedAt: summary.archivedAt, remindAt: summary.remindAt ?? null, remindedAt: summary.remindedAt ?? null });
+    this.summaries.set(summary.id, { unread: summary.unread, unreadCardOnly: summary.unreadCardOnly, updatedAt: summary.updatedAt, archivedAt: summary.archivedAt, remindAt: summary.remindAt ?? null, remindedAt: summary.remindedAt ?? null });
   }
 
   removeSummary(sessionId: string): void {

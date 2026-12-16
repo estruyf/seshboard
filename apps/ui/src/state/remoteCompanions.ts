@@ -29,6 +29,8 @@ export interface RemoteCompanionEntry {
   own: RowStatus | undefined;
   /** The states of the sessions it started, as far as its counts say: one `running` per working, one `needs-you` per waiting. */
   started: RowStatus[];
+  /** It waits for your answer itself, on a card there (`RemoteCompanion.asks`). */
+  asks?: boolean;
 }
 
 /**
@@ -56,6 +58,7 @@ export function remoteCompanionEntries(computers: readonly RowComputer[], lists:
         rowId: c.sessionId ? remoteRowId({ computerId: computer.id, sessionId: c.sessionId }) : null,
         own,
         started: [...Array<RowStatus>(c.working).fill('running'), ...Array<RowStatus>(c.needsYou).fill('needs-you')],
+        asks: c.asks === true,
       };
     });
   });
@@ -107,8 +110,8 @@ export function pinComputers(computers: readonly RowComputer[], lists: ReadonlyM
  * and its row's line. An offline computer's companion keeps its last state, still.
  */
 export function remoteCompanionState(entry: RemoteCompanionEntry, mode: CompanionAnimations): { indicator: CompanionIndicator; face: AvatarState; state: CompanionRowState } {
-  const indicator = companionIndicator({ own: entry.own, started: entry.started }, entry.offline ? 'off' : mode);
-  const state = companionRowState(entry.own, entry.rowId !== null, entry.started.map((status, i) => ({ sessionId: String(i), title: '', status })));
+  const indicator = companionIndicator({ own: entry.own, started: entry.started, asks: entry.asks }, entry.offline ? 'off' : mode);
+  const state = companionRowState(entry.own, entry.rowId !== null, entry.started.map((status, i) => ({ sessionId: String(i), title: '', status })), entry.asks);
   const face = avatarState({ question: state.status === 'needs-you', error: entry.own === 'error', working: state.status === 'running' || indicator.running > 0, looking: false, done: entry.own === 'unread' });
   return { indicator, face, state };
 }
