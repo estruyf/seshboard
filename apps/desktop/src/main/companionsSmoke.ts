@@ -1074,7 +1074,11 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     // ⌘⇧↩ sends to the other target once: to the companion, about the job, while the switch stays on The session.
     const ownBeforeOther = toOwn();
     const relaysBeforeOther = relaysTo(first).length;
+    // The box empties a moment after the picture went: typed sooner, the question would go with it.
+    const submit = `document.querySelector('[data-companion-thread] [data-composer-submit]')`;
+    if (!(await waitInPage(win, `document.querySelector('${threadBox}')?.value === '' && !${thread(first)}?.querySelector('[data-attachment-thumb]')`, 3_000))) return 'the thread’s box did not empty after the picture went';
     await setFieldValue(win, threadBox, 'Quick question about this job.');
+    if (!(await waitInPage(win, `${submit} && !${submit}.disabled`, 3_000))) return 'the thread’s box does not send a typed question';
     const mod = process.platform === 'darwin' ? 'metaKey' : 'ctrlKey';
     await js(win, `document.querySelector('${threadBox}').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', ${mod}: true, shiftKey: true, bubbles: true, cancelable: true }))`);
     if (!(await until(() => toOwn() > ownBeforeOther, 5_000))) return '⌘⇧↩ in the thread did not send to the companion';

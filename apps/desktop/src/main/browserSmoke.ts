@@ -288,8 +288,9 @@ export async function runBrowserHistoryStep(win: BrowserWindow, deps: BrowserSmo
     if (!(await waitInPage(win, `${rows}.length === 0 && !!${q(`${dialog} [data-browser-history-empty]`)}`, 3_000))) return `× did not remove the page (rows: ${await texts()})`;
     await js(`${q(`${dialog} [data-browser-history-search]`)}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
     if (!(await waitInPage(win, `!${q(dialog)}`, 3_000))) return 'Escape did not close History';
-    // ⌘Y opens it again, from the page's address bar.
-    await js(`${q(address)}.focus(); ${q(address)}.dispatchEvent(new KeyboardEvent('keydown', { key: 'y', code: 'KeyY', ${MOD_KEY_PROPERTY}: true, bubbles: true, cancelable: true }))`);
+    // ⌘Y opens it again, from the page's address bar. Ctrl+Y in a text field is redo off a Mac, so there it comes from the view.
+    const from = process.platform === 'darwin' ? q(address) : q('[data-browser-view]');
+    await js(`${from}.focus(); ${from}.dispatchEvent(new KeyboardEvent('keydown', { key: 'y', code: 'KeyY', ${MOD_KEY_PROPERTY}: true, bubbles: true, cancelable: true }))`);
     if (!(await waitInPage(win, `!!${q(dialog)} && ${rows}.length > 0`, 3_000))) return '⌘Y did not open History';
     if (await js(`${rows}.some((r) => r.textContent.includes('/profile'))`)) return 'the removed page came back';
     // Clear all history…, after its confirm.

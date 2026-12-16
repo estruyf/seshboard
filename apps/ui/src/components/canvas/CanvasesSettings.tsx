@@ -152,7 +152,7 @@ export function CanvasesSettings() {
             </Button>
           )}
         </div>
-        <span className="text-meta text-muted">Canvases here are yours: they show in every project, and in the activity bar's Canvases list. A project's own canvases live in its .seshboard/canvases folder.</span>
+        <span className="text-meta text-muted">Canvases here are yours: they work in all your projects, or the ones you pick, and are in the activity bar's Canvases list. A project's own canvases live in its .seshboard/canvases folder.</span>
       </div>
       <label className="flex items-center justify-between gap-4" data-setting-row>
         <span>

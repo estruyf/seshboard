@@ -7117,7 +7117,8 @@ async function forgetSmokeComputers(win: BrowserWindow, savedRow: string): Promi
 async function remoteCompanionAtListCheck(win: BrowserWindow): Promise<string | null> {
   if (!smokeSessionId) return null;
   const js = (code: string) => win.webContents.executeJavaScript(code);
-  await js(`document.querySelector('[data-session-id=${JSON.stringify(smokeSessionId)}]')?.click()`);
+  // Not through its row: with another computer's sessions in the list, that can be below what the sidebar draws.
+  openSession(smokeSessionId);
   const box = "document.querySelector('[data-current-session] [data-composer]')";
   if (!(await waitInPage(win, `document.querySelector('[data-current-session]')?.dataset.currentSession === ${JSON.stringify(smokeSessionId)} && ${box} && !${box}.disabled`, 5_000))) return 'the smoke session did not open to type @ in';
   await setFieldValue(win, '[data-current-session] [data-composer]', '');
@@ -7144,6 +7145,10 @@ async function remoteCompanionAtListCheck(win: BrowserWindow): Promise<string | 
 async function remoteCompanionRailChecks(win: BrowserWindow, computerId: string): Promise<string | null> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const row = `document.querySelector('[data-companion-remote-row="Nova"][data-companion-computer=${JSON.stringify(computerId)}]')`;
+  // An earlier step closes every section at once (⌥-click) and can't open this one again while it has no companion to show.
+  const fold = "document.querySelector('[data-sidebar-companions] [data-companions-toggle][aria-expanded=\"false\"]')";
+  await waitInPage(win, "document.querySelector('[data-sidebar-companions]')", 10_000);
+  await js(`${fold}?.click()`);
   if (!(await waitInPage(win, `!!${row}`, 10_000))) return 'the other computer’s companion Nova has no row in the sidebar';
   await js(`${row}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 60, clientY: 120 }))`);
   if (!(await waitInPage(win, `!!document.querySelector('[role=menu] [data-companion-rail-pin="pin"]')`, 2_000))) return 'the remote companion’s row has no Pin to rail';
@@ -7708,14 +7713,20 @@ async function runBackupStep(win: BrowserWindow): Promise<string> {
   await click('[data-backup-import]');
   if (!(await waitInPage(win, "document.querySelector('[data-import-dialog] [data-import-preview]')", 5_000))) return 'the import preview did not open';
   await click('[data-import-mode="replace"]');
+  // The preview is read again for Replace: give it time to find a change before saying there is none.
+  await waitInPage(win, "document.querySelector('[data-import-settings]')?.disabled === false", 1_500);
   const summary = (await js("document.querySelector('[data-import-summary]')?.textContent ?? ''")) as string;
   const disabled = (await js("document.querySelector('[data-import-settings]')?.disabled === true")) as boolean;
+  const rows = (await js("[...document.querySelectorAll('[data-import-change]')].map((row) => ({ change: row.dataset.importChange, label: row.querySelector('[data-tooltip]')?.dataset.tooltip ?? '' }))")) as Array<{ change: string; label: string }>;
+  // An entry whose folder is gone (an earlier step's) is skipped, so Replace takes it off the list: nothing else may change.
+  const skipped = new Set(rows.filter((r) => r.change === 'skip').map((r) => r.label));
+  const changed = rows.filter((r) => ['add', 'change', 'remove'].includes(r.change) && !(r.change === 'remove' && skipped.has(r.label))).map((r) => `${r.change} ${r.label}`);
   await shot(win, 'backup-import.png');
   win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
   if (!(await waitInPage(win, "!document.querySelector('[data-import-dialog]') && document.querySelector('[data-settings]')", 2_000))) return 'Escape did not close only the import dialog';
   await click('[data-close-settings]');
   if (existsSync(join(app.getPath('userData'), 'backups'))) return 'a backup was written without importing';
-  if (!disabled) return `importing the file just exported would change something: ${summary}`;
+  if (changed.length > 0 || (!disabled && skipped.size === 0)) return `importing the file just exported would change something: ${summary} (${changed.join(', ')})`;
   return `ok (${summary})`;
 }
 
@@ -13760,7 +13771,7 @@ async function runWorkingPanelStep(win: BrowserWindow): Promise<string> {
   const host = (state: 'running' | 'needs-you' | 'closed', compacting?: boolean) => engine.send({ type: 'smokeQueueHost', sessionId: standIn, cwd: folder, state, ...(compacting !== undefined ? { compacting } : {}) });
   const panel = `document.querySelector('[data-current-session="${standIn}"] [data-streaming] [data-working-panel]')`;
   const scheme = nativeTheme.themeSource;
-  const themeId = preferences.get().themeId;
+  const { themeId, colorScheme } = preferences.get();
   const zoom0 = win.webContents.getZoomFactor();
   try {
     if (!smokeSessionId) return 'no session to switch to';
@@ -13776,9 +13787,9 @@ async function runWorkingPanelStep(win: BrowserWindow): Promise<string> {
     if (look.size !== 16 || look.hidden !== 'true') return `the panel is ${look.size}px and aria-hidden=${look.hidden}, not 16px and hidden`;
     // Demo Time as it is and zoomed three times for the pull request; two themes named after icon colourways, zoomed.
     for (const [theme, mode] of [['demo-time', 'light'], ['demo-time', 'dark'], ['forest', 'light'], ['forest', 'dark'], ['signal', 'light'], ['signal', 'dark']] as const) {
-      if (preferences.get().themeId !== theme) updatePreferences({ themeId: theme });
-      nativeTheme.themeSource = mode;
-      if (!(await waitInPage(win, `matchMedia('(prefers-color-scheme: dark)').matches === ${mode === 'dark'}`, 3_000))) return `the window did not switch to ${mode}`;
+      // In one change: the theme alone puts the saved scheme back first, and a Mac set to dark then misses the switch to light.
+      updatePreferences({ themeId: theme, colorScheme: mode });
+      if (!(await waitInPage(win, `matchMedia('(prefers-color-scheme: dark)').matches === ${mode === 'dark'}`, 3_000))) return `the window did not switch to ${theme} ${mode}`;
       // The plugged jacks follow the theme: Forest's are its icon's cable colours.
       if (theme === 'forest' && mode === 'dark') {
         const plug = (await js(`getComputedStyle(${panel}.querySelector('.jack-plug-a')).fill`)) as string;
@@ -13800,7 +13811,7 @@ async function runWorkingPanelStep(win: BrowserWindow): Promise<string> {
       }
       win.webContents.setZoomFactor(zoom0);
     }
-    updatePreferences({ themeId });
+    updatePreferences({ themeId, colorScheme });
     nativeTheme.themeSource = scheme;
     host('running', true);
     if (!(await waitInPage(win, `${panel}?.dataset.workingState === 'compacting' && ${panel}.closest('[data-streaming]').innerText.includes('Compacting')`, 5_000))) return 'Compacting did not show the compacting panel';
@@ -13815,7 +13826,7 @@ async function runWorkingPanelStep(win: BrowserWindow): Promise<string> {
     }
     return `ok: the working line showed the patch panel (9 jacks, ${moving} moving, 16px, hidden from screen readers) and no dots, pulsing while compacting, and waiting while a permission prompt was held`;
   } finally {
-    if (preferences.get().themeId !== themeId) updatePreferences({ themeId });
+    updatePreferences({ themeId, colorScheme });
     nativeTheme.themeSource = scheme;
     win.webContents.setZoomFactor(zoom0);
     host('closed');
@@ -17049,7 +17060,7 @@ async function runCatchUpPassStep(win: BrowserWindow): Promise<string> {
     position = 2;
     // Back as it was: find it with the search and unarchive it from the palette. That ends the pass, so it starts again.
     if (title) {
-      await setFieldValue(win, 'input[placeholder="Search sessions"]', title);
+      await filterSessions(win, title);
       if (await waitInPage(win, `!!document.querySelector('[data-session-list] [data-session-id="${current.id}"]')`, 3_000)) {
         await js(`document.querySelector('[data-session-list] [data-session-id="${current.id}"]').click()`);
         await waitInPage(win, `!!document.querySelector('[data-current-session="${current.id}"]')`, 3_000);
