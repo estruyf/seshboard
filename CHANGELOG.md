@@ -179,6 +179,7 @@ Companions that work for you, your own canvases, computers that work together, a
 - **Removing a big worktree** no longer stops after 20 seconds and leaves half a folder.
 - **The message box, cards and notes fit a narrow pane.** The side panel there has a clear way back to the conversation.
 - **Search finds the name you typed first**, in Quick start, the palette and the project pickers.
+- **Quick start keeps its first row selected** when it opens under a mouse pointer that rests there, so ↩ picks the row you expect.
 - **Release notes you can read.** Settings › About and the update message show headings, lists and bold text.
 - **Smaller fixes.** Text fields show the text cursor, Zoom In answers ⌘=, dialogs block the page behind them, the rail and tab strips show no scrollbars, and Add to message works right after a save in Files. Upcoming's header is one piece, and "Next:" no longer names a session in Done.
 

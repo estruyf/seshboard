@@ -294,6 +294,19 @@ export function firstActive(rows: readonly QuickRow[], input: { typed: boolean; 
   return project >= 0 ? project : 0;
 }
 
+/** Where the pointer is on the screen. */
+export interface PointerAt {
+  x: number;
+  y: number;
+}
+
+/**
+ * Whether the pointer moved, so the row under it is meant. The panel can open, or its list change, under a pointer that
+ * rests: Chromium then sends a move as well, and ↩ would take that row instead of the first one. The first move since
+ * the panel showed (`before` is null) only says where the pointer is.
+ */
+export const pointerMoved = (before: PointerAt | null, now: PointerAt): boolean => before !== null && (before.x !== now.x || before.y !== now.y);
+
 /** The row ↑ and ↓ move to, staying at the ends; Home and End go to the first and last. */
 export function moveActive(count: number, current: number, key: string): number {
   if (count === 0) return -1;
