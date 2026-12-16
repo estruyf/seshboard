@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { writeAgentMessage, writeCompanionReply, writeSessionUpdate } from '@seshboard/protocol/client';
 import type { DisplayItem } from '../transcript/displayItems.ts';
-import { jobOf, jobStarts, jobTags } from './companionJobs.ts';
+import { askedIn, jobOf, jobStarts, jobTags } from './companionJobs.ts';
 
 const started = [{ sessionId: 'job-a' }, { sessionId: 'job-b' }];
 
@@ -20,6 +20,29 @@ const tool = (key: string, name: string, input: unknown, result: string | null =
 });
 const update = (key: string, sessionId: string, title = 'Fix login redirect') => user(key, writeSessionUpdate({ sessionId, title, end: 'finished', did: ['Opened PR #212'], need: null, pr: null }));
 const startCall = (key: string, sessionId: string) => tool(key, 'mcp__seshboard__start_session', { title: 'Fix' }, `The user allowed it. Started "Fix" in acme as session ${sessionId}, in its own worktree.`);
+
+describe('askedIn: the message a question was asked in (See)', () => {
+  const ask = (key: string, question: string, job?: string) => tool(key, 'mcp__seshboard__ask_user', { question, choices: ['Yes'], ...(job ? { job } : {}) }, 'Asked.');
+  const why = 'The fix is on its branch and the tests pass, so it can go to dev now.';
+  const q = (question: string, job: string | null = null) => ({ question, job });
+
+  it('is the companion’s own words beside the call in that turn, the side that says more', () => {
+    expect(askedIn([user('u1', 'Go'), text('a1', why), ask('t1', 'Push it?'), text('a2', 'I asked you on a card.'), user('u2', 'Hm'), text('a3', `${why} ${why}`)], q('push it'))).toBe('a1');
+    expect(askedIn([user('u1', 'Go'), text('a1', 'One moment.'), ask('t1', 'Push it?'), text('a2', why)], q('Push it?'))).toBe('a2');
+  });
+
+  it('is the last ask about the same job, one on another computer too', () => {
+    const items = [user('u1', 'Go'), text('a1'), ask('t1', 'Push it?', 'job-a'), user('u2', 'And?'), text('a2'), ask('t2', 'Push it?', 'remote:m:x1'), user('u3', 'Again'), text('a3'), ask('t3', 'Push it?', 'job-a')];
+    expect(askedIn(items, q('Push it?', 'job-a'))).toBe('a3');
+    expect(askedIn(items, q('Push it?', 'remote:m:x1'))).toBe('a2');
+  });
+
+  it('is the call itself in a turn without words, and null when the chat has no such call', () => {
+    expect(askedIn([user('u1', 'Go'), ask('t1', 'Push it?'), user('u2', 'Ok'), text('a2')], q('Push it?'))).toBe('t1');
+    expect(askedIn([user('u1', 'Go'), text('a1')], q('Push it?'))).toBeNull();
+    expect(askedIn([ask('t1', 'Push it?', 'job-a')], q('Push it?'))).toBeNull();
+  });
+});
 
 describe('jobTags', () => {
   it('tags a session update with its session, and the companion’s answer after it', () => {

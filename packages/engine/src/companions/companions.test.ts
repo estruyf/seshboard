@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileS
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { defaultWork, newCompanionWork, type BriefRule, type CompanionDuty, type CompanionWork, COMPANION_GREETING, COMPANION_INSTRUCTIONS, COMPANION_TOOLS, isSessionUpdate, parseAgentMessage, queuedStartTitle, toolsFor, type CatchUp, type LaterDraft, type SessionStartAsk, type WorkerStatus } from '@seshboard/protocol';
+import { defaultWork, newCompanionWork, type BriefRule, type CompanionDuty, type CompanionWork, COMPANION_GREETING, COMPANION_INSTRUCTIONS, COMPANION_TOOLS, isSessionUpdate, parseAgentMessage, parseSessionUpdate, queuedStartTitle, toolsFor, type CatchUp, type LaterDraft, type SessionStartAsk, type WorkerStatus } from '@seshboard/protocol';
 import { openCacheDatabase } from '../db/database.ts';
 import { OrchestratorBridge } from '../orchestrator/orchestratorBridge.ts';
 import { CompanionStore } from './companionStore.ts';
@@ -798,6 +798,155 @@ describe('Companions: ask_user, its open questions (board 17)', () => {
     // Asked again while under Later: still the one card.
     await companions.run(id, 'own-1', 'ask_user', { question: 'Clean the worktrees?', choices: ['Clean them'] });
     expect(companions.infos()[0]!.questions).toHaveLength(1);
+  });
+
+  it('sends an answer in your own words as a choice goes, tagged with its job', async () => {
+    const { companions, sent } = setup();
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    await companions.run(id, 'own-1', 'start_session', { title: 'Fix login', prompt: 'Fix it' });
+    await companions.run(id, 'own-1', 'ask_user', { question: 'Push Fix login to dev?', choices: ['Push to dev'], job: 'worker-1' });
+    const ask = companions.infos()[0]!.questions[0]!.id;
+    await expect(companions.answerQuestion(id, ask, 'answer', undefined, '  ')).rejects.toThrow('not one of its choices');
+    await companions.answerQuestion(id, ask, 'answer', undefined, ' Only after the beta ');
+    expect(sent.at(-1)!.text).toContain('reply-to job=worker-1');
+    expect(sent.at(-1)!.text).toContain('Answer to “Push Fix login to dev?”: Only after the beta');
+    expect(companions.infos()[0]!.questions).toEqual([]);
+  });
+
+  it('asks and is answered about a job on another computer, by its key', async () => {
+    const { companions, sent } = setup();
+    const { id } = await companions.create(DRAFT);
+    await companions.run(id, 'own-1', 'start_session', { project: 'app', computer: 'mystic', title: 'Win fix', prompt: 'Go' });
+    expect(await companions.run(id, 'own-1', 'ask_user', { question: 'Push the Win fix?', choices: ['Push'], job: 'remote:m:x1' })).toEqual({ text: expect.stringMatching(/^Asked/) });
+    expect((await companions.run(id, 'own-1', 'list_sessions', {})).text).toContain('“Push the Win fix?” (about remote:m:x1)');
+    await companions.answerQuestion(id, companions.infos()[0]!.questions[0]!.id, 'answer', undefined, 'Wait for CI');
+    expect(sent.at(-1)!.text).toContain('About the job "Win fix" (session remote:m:x1): <!-- reply-to job=remote:m:x1 -->');
+    expect(sent.at(-1)!.text).toContain('Answer to “Push the Win fix?”: Wait for CI');
+  });
+
+  it('takes a question back with close_question, by its words or its id, and sends nothing', async () => {
+    const { companions, sent } = setup();
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    await companions.run(id, 'own-1', 'start_session', { title: 'Fix login', prompt: 'Fix it' });
+    await companions.run(id, 'own-1', 'ask_user', { question: 'Push Fix login to dev?', choices: ['Push'], job: 'worker-1' });
+    await companions.run(id, 'own-1', 'ask_user', { question: 'Push Fix login to dev?', choices: ['Push'] });
+    await companions.run(id, 'own-1', 'ask_user', { question: 'Look again tomorrow?', choices: ['Yes'] });
+    const before = sent.length;
+    const close = (args: Record<string, unknown>) => companions.run(id, 'own-1', 'close_question', args);
+    expect(await close({ question: 'Look again tomorrow?' })).toMatchObject({ error: true, text: expect.stringContaining('short reason') });
+    expect(await close({ question: 'Ship it?', reason: 'shipped' })).toMatchObject({ error: true, text: expect.stringContaining('“Look again tomorrow?”') });
+    expect(await close({ question: '“look again  tomorrow”', reason: 'the user said no' })).toEqual({ text: 'Closed. Its card is gone.' });
+    // Two with the same words: it says which, by id.
+    expect(await close({ question: 'Push Fix login to dev?', reason: 'pushed' })).toMatchObject({ error: true, text: expect.stringContaining('(about worker-1)') });
+    const about = companions.infos()[0]!.questions.find((q) => q.job === 'worker-1')!;
+    await close({ question: about.id, reason: 'pushed' });
+    expect(companions.infos()[0]!.questions).toMatchObject([{ job: null, question: 'Push Fix login to dev?' }]);
+    expect(sent).toHaveLength(before);
+    await expect(companions.answerQuestion(id, about.id, 'answer', 'Push')).rejects.toThrow('answered already');
+  });
+
+  it('shows the companion its open questions: in list_sessions, and in the update of the session they are about', async () => {
+    const { companions, sent } = setup();
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    await companions.run(id, 'own-1', 'start_session', { title: 'Fix login', prompt: 'Fix it' });
+    expect((await companions.run(id, 'own-1', 'list_sessions', {})).text).not.toContain('open questions');
+    await companions.run(id, 'own-1', 'ask_user', { question: 'Push Fix login to dev?', choices: ['Push'], job: 'worker-1' });
+    await companions.run(id, 'own-1', 'ask_user', { question: 'Look again tomorrow?', choices: ['Yes'] });
+    expect((await companions.run(id, 'own-1', 'list_sessions', {})).text).toMatch(/Your open questions[^]*“Push Fix login to dev\?” \(about worker-1\)[^]*“Look again tomorrow\?”/);
+    companions.turnEnded('worker-1', 'clean', null);
+    await vi.waitFor(() => expect(sent.at(-1)!.text).toContain('Session update'));
+    expect(sent.at(-1)!.text).toContain('Still open for the user: “Push Fix login to dev?”. If this settles it, call close_question.');
+    expect(sent.at(-1)!.text).not.toContain('Look again tomorrow?');
+    // You don't see that line: it is the agent's.
+    expect(parseSessionUpdate(sent.at(-1)!.text)!.lines).toEqual([]);
+  });
+
+  it('closes a push question by itself once its job is pushed, and only that one', async () => {
+    const { companions, sent } = setup();
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    await companions.run(id, 'own-1', 'start_session', { title: 'Fix login', prompt: 'Fix it' });
+    for (const question of ['Push Fix login to dev?', 'Push Fix login and merge it?', 'Which colour?']) await companions.run(id, 'own-1', 'ask_user', { question, choices: ['Yes'], job: 'worker-1' });
+    await companions.run(id, 'own-1', 'ask_user', { question: 'Push everything?', choices: ['Yes'] });
+    const before = sent.length;
+    const left = () => companions.infos()[0]!.questions.map((q) => q.question);
+    // Asked after its last activity: it is about what comes next.
+    companions.jobsPushed([{ id: 'worker-1', updatedAt: Date.now() - 60_000 }]);
+    companions.jobsPushed([{ id: 'worker-2', updatedAt: Date.now() + 60_000 }]);
+    expect(left()).toHaveLength(4);
+    companions.jobsPushed([{ id: 'worker-1', updatedAt: Date.now() + 60_000 }]);
+    expect(left()).toEqual(['Push Fix login and merge it?', 'Which colour?', 'Push everything?']);
+    expect(sent).toHaveLength(before);
+  });
+
+  it('closes the questions about a job that goes to Done, put off or not, and keeps one asked after', async () => {
+    const archived = new Map<string, number>();
+    const { companions, sent, sessions } = setup({ archivedAt: (id) => archived.get(id) ?? null });
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    for (const title of ['One', 'Two', 'Three']) await companions.run(id, 'own-1', 'start_session', { title, prompt: 'Go' });
+    const ask = (question: string, job?: string) => companions.run(id, 'own-1', 'ask_user', { question, choices: ['Yes'], ...(job ? { job } : {}) });
+    const left = () => companions.infos()[0]!.questions.map((q) => q.question);
+    await ask('Push one?', 'worker-1');
+    await ask('Which colour for two?', 'worker-2');
+    await ask('Merge three?', 'worker-3');
+    await ask('What next?');
+    await companions.answerQuestion(id, companions.infos()[0]!.questions[0]!.id, 'not-now');
+    const before = sent.length;
+    // Done from before the question: a job you closed and it asks about again.
+    companions.markSeen(id, { 'done:worker-1': Date.now() - 60_000, 'read:worker-2': Date.now() + 60_000 });
+    expect(left()).toHaveLength(4);
+    companions.markSeen(id, { 'done:worker-1': Date.now() + 1 });
+    expect(left()).toEqual(['Which colour for two?', 'Merge three?', 'What next?']);
+    archived.set('worker-2', Date.now() + 1);
+    companions.settleDoneQuestions();
+    expect(left()).toEqual(['Merge three?', 'What next?']);
+    sessions.delete('worker-3');
+    companions.sessionRemoved('worker-3');
+    expect(left()).toEqual(['What next?']);
+    expect(sent).toHaveLength(before);
+  });
+
+  it('closes a question about a job on another computer once it is in Done there, and looks only once', async () => {
+    const { companions } = setup();
+    const { id } = await companions.create(DRAFT);
+    await companions.run(id, 'own-1', 'start_session', { project: 'app', computer: 'mystic', title: 'Win fix', prompt: 'Go' });
+    const job = 'remote:m:x1';
+    await companions.run(id, 'own-1', 'ask_user', { question: 'Push it?', choices: ['Push'], job });
+    const open = () => companions.infos()[0]!.questions.length;
+    let done: Array<{ id: string; archivedAt: number; inactive: boolean }> = [];
+    let looks = 0;
+    const archived = async () => (looks++, done);
+    await companions.remoteListed('m', [{ id: 'x1' }], archived);
+    await companions.remoteListed('other', [], archived);
+    expect(looks).toBe(0);
+    // Gone, but not in Done: asked once.
+    await companions.remoteListed('m', [], archived);
+    await companions.remoteListed('m', [], archived);
+    expect([looks, open()]).toEqual([1, 1]);
+    // Back, then away without a word from that computer, then in Done by itself: none of it closes the question.
+    await companions.remoteListed('m', [{ id: 'x1' }], archived);
+    await companions.remoteListed('m', [], async () => Promise.reject(new Error('away')));
+    done = [{ id: 'x1', archivedAt: Date.now() + 1, inactive: true }];
+    await companions.remoteListed('m', [], archived);
+    expect([looks, open()]).toEqual([2, 1]);
+    await companions.remoteListed('m', [{ id: 'x1' }], archived);
+    done = [{ id: 'x1', archivedAt: Date.now() + 1, inactive: false }];
+    await companions.remoteListed('m', [], archived);
+    expect([looks, open()]).toEqual([3, 0]);
+  });
+
+  it('shows the companion its open questions when it starts a session, which may settle one', async () => {
+    const { companions } = setup();
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    expect((await companions.run(id, 'own-1', 'start_session', { title: 'One', prompt: 'Go' })).text).not.toContain('open questions');
+    await companions.run(id, 'own-1', 'ask_user', { question: 'Start the docs too?', choices: ['Start'] });
+    expect((await companions.run(id, 'own-1', 'start_session', { title: 'Docs', prompt: 'Go' })).text).toMatch(/close_question takes back[^]*“Start the docs too\?”/);
+    expect(companions.questionsAbout('own-1', 'worker-1')).toEqual([]);
+    expect(companions.questionsAbout('someone-else', 'worker-1')).toEqual([]);
+  });
+
+  it('tells the companion to close a question that was settled another way', () => {
+    expect(COMPANION_INSTRUCTIONS).toContain('call close_question');
+    expect(COMPANION_TOOLS).toContain('close_question');
   });
 
   it('tells the companion to ask once and not repeat open questions', () => {

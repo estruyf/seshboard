@@ -352,7 +352,7 @@ export function JobEcho({ row }: { row: JobEchoRow }) {
 const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
 /** One job's chip in a message's header (board 17): a light lane tint and edge, the project icon, the title cut short. */
-function HeaderJobChip({ job, maxWidth, onOpen }: { job: ChatJob; maxWidth: number; onOpen(job: string): void }) {
+export function HeaderJobChip({ job, maxWidth, onOpen }: { job: ChatJob; maxWidth: number; onOpen(job: string): void }) {
   const project = useProjects((s) => s.projects.get(job.root));
   return (
     <button

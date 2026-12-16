@@ -11,8 +11,10 @@ export const MAX_QUESTION = 300;
 export const MAX_CHOICE = 40;
 /** How many choices a question has at most. */
 export const MAX_CHOICES = 3;
+/** The longest answer in your own words, in characters. */
+export const MAX_OWN_ANSWER = 2_000;
 
-/** Open on its card, put off with Not now (under Later), or answered (gone). */
+/** Open on its card, put off with Not now (under Later), or answered (gone; also when it was settled another way). */
 export type CompanionQuestionState = 'open' | 'later' | 'answered';
 
 /** A question of a companion's, as the windows and the phone show it. */
@@ -57,11 +59,44 @@ export function sameQuestion<Q extends Pick<CompanionQuestion, 'job' | 'question
   return questions.find((q) => q.state !== 'answered' && q.job === ask.job && normalizeQuestion(q.question) === key) ?? null;
 }
 
-/** What answering sends the companion: "Answer to “<question>”: <choice>", about the job when there is one. */
-export function questionAnswerMessage(question: Pick<CompanionQuestion, 'question'>, choice: string, job: { sessionId: string; title: string } | null): string {
-  const text = `Answer to “${question.question}”: ${choice}`;
+/** What answering sends the companion: "Answer to “<question>”: <choice, or your own words>", about the job when there is one. */
+export function questionAnswerMessage(question: Pick<CompanionQuestion, 'question'>, answer: string, job: { sessionId: string; title: string } | null): string {
+  const text = `Answer to “${question.question}”: ${answer}`;
   return job ? writeCompanionReply({ to: { key: null, who: 'you', job, excerpt: '' }, text }) : text;
 }
 
 /** What ask_user returns at once: the answer comes later, as a message. */
 export const ASKED = 'Asked. The user answers on a card; you get the answer as a message.';
+
+/** The waiting questions close_question means: the one with that id, else every one with those words (as two asks compare). */
+export function questionsMeant<Q extends Pick<CompanionQuestion, 'id' | 'question' | 'state'>>(questions: readonly Q[], wanted: string): Q[] {
+  const waiting = questions.filter((q) => q.state !== 'answered');
+  const byId = waiting.find((q) => q.id === wanted.trim());
+  if (byId) return [byId];
+  // Copied with its quotes, as the lists write it.
+  const key = normalizeQuestion(wanted.trim().replace(/^[“"]|[”"]$/g, ''));
+  return waiting.filter((q) => normalizeQuestion(q.question) === key);
+}
+
+/** A companion's open questions as its tools list them: the id, the words, and the job when there is one. */
+export const questionLine = (q: Pick<CompanionQuestion, 'id' | 'question' | 'job'>): string => `- ${q.id} “${q.question}”${q.job ? ` (about ${q.job})` : ''}`;
+
+/** More than committing and pushing: such a question is still open once a job's work is pushed. */
+const BEYOND_PUSH = /\b(merge|tag|publish|deploy|pull request|prs?)\b/i;
+
+/**
+ * Whether a question only asks to commit or push a job's work, by its words and its default choice: it closes by itself
+ * once that job has nothing left to commit or push.
+ */
+export function asksToPush(question: Pick<CompanionQuestion, 'job' | 'question' | 'choices'>): boolean {
+  const said = `${question.question} ${question.choices[0] ?? ''}`;
+  return question.job !== null && /\b(commit|push)\b/i.test(said) && !BEYOND_PUSH.test(said);
+}
+
+/**
+ * The text of the answer to a question: one of its choices, or your own words. Null when it is neither.
+ */
+export function questionAnswer(question: Pick<CompanionQuestion, 'choices'>, answer: { choice?: string; text?: string }): string | null {
+  if (answer.choice !== undefined) return question.choices.includes(answer.choice) ? answer.choice : null;
+  return answer.text?.trim().slice(0, MAX_OWN_ANSWER) || null;
+}

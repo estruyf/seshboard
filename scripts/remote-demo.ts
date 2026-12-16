@@ -79,7 +79,8 @@ let demoCompanions: NamedCompanion[] = [
   { ...companionBase, id: 'demo-nova', name: 'Nova', projects: null, sessionId: COMPANION_CHAT, folder: '/demo/.seshboard/companions/nova', started: [
     { sessionId: 'a0000000-0000-4000-8000-000000000004', title: 'Move the login form to the new API', projectRoot: '/demo/tideline', startedAt: Date.now() - 600_000, kind: 'worker' },
     { sessionId: 'a0000000-0000-4000-8000-000000000003', title: 'Pick a cache for the tiles', projectRoot: '/demo/lighthouse', startedAt: Date.now() - 900_000, kind: 'worker' },
-  ], rules: [], agent: 'Claude Code', lookAvailable: true, look: { kind: 'every', hours: 4 }, lastLookAt: Date.now() - 3_600_000, nextLookAt: Date.now() + 3 * 3_600_000, looking: false, looks: [{ at: Date.now() - 3_600_000, tokens: 41_000, suggestions: 1, error: null }], appearance: 'face', body: 'blob', color: 'violet', voice: 'calm', persona: '', suggestions: [{ id: 'demo-suggestion-1', companionId: 'demo-nova', projectRoot: '/demo/harbor-api', text: 'The upload retry test failed three times this week. Make it wait for the upload instead of a fixed delay.', state: 'new', createdAt: Date.now() - 3_500_000 }] },
+  ], rules: [], agent: 'Claude Code', lookAvailable: true, look: { kind: 'every', hours: 4 }, lastLookAt: Date.now() - 3_600_000, nextLookAt: Date.now() + 3 * 3_600_000, looking: false, looks: [{ at: Date.now() - 3_600_000, tokens: 41_000, suggestions: 1, error: null }], appearance: 'face', body: 'blob', color: 'violet', voice: 'calm', persona: '', suggestions: [{ id: 'demo-suggestion-1', companionId: 'demo-nova', projectRoot: '/demo/harbor-api', text: 'The upload retry test failed three times this week. Make it wait for the upload instead of a fixed delay.', state: 'new', createdAt: Date.now() - 3_500_000 }],
+    questions: [{ id: 'demo-question-1', companionId: 'demo-nova', job: 'a0000000-0000-4000-8000-000000000004', question: 'Move the login form is ready on its branch, with the old endpoint still behind a flag for the mobile app. Push it to dev now, or wait until the mobile release on Friday so both go out together?', choices: ['Push to dev', 'Wait for Friday'], askedAt: Date.now() - 420_000, state: 'open' }] },
   { ...companionBase, id: 'demo-atlas', name: 'Atlas', projects: ['/demo/harbor-api'], sessionId: null, folder: '/demo/.seshboard/companions/atlas', started: [], rules: [], agent: 'Mistral Vibe', lookAvailable: true, look: { kind: 'off' }, lastLookAt: null, nextLookAt: null, looking: false, looks: [], suggestions: [], appearance: 'face', body: 'screen', color: 'teal', voice: 'calm', persona: '' },
 ];
 const SESSIONS: DemoSession[] = [
@@ -865,6 +866,11 @@ const hub: RemoteHub = new RemoteHub({
     },
     answer: async (id, suggestionId) => {
       demoCompanions = demoCompanions.map((c) => (c.id === id ? { ...c, suggestions: c.suggestions.filter((s) => s.id !== suggestionId) } : c));
+      hub.sessionsChanged();
+    },
+    answerQuestion: async (id, questionId, action, choice, text) => {
+      console.log(`Nova's question: ${action} ${choice ?? text ?? ''}`);
+      demoCompanions = demoCompanions.map((c) => (c.id === id ? { ...c, questions: (c.questions ?? []).flatMap((q) => (q.id !== questionId ? [q] : action === 'not-now' ? [{ ...q, state: 'later' as const }] : [])) } : c));
       hub.sessionsChanged();
     },
     activity: (id) => (id === 'demo-nova' ? { today: 182_000, week: 2_400_000 } : { today: 0, week: 0 }),

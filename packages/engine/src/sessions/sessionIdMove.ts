@@ -12,6 +12,7 @@ const SESSION_COLUMNS: ReadonlyArray<readonly [table: string, column: string]> =
   ['orchestrator_workers', 'session_id'],
   ['companions', 'session_id'],
   ['companion_sessions', 'session_id'],
+  ['companion_questions', 'job'],
   ['companion_asks', 'companion_session_id'],
   ['companion_asks', 'from_session_id'],
   ['companion_relays', 'chat_session_id'],

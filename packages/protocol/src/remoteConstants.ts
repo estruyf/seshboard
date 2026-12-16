@@ -201,6 +201,12 @@ export const REMOTE_FEATURE_AGENT_COMPANIONS = 'agents.companions';
 export const REMOTE_FEATURE_COMPANION_WORK = 'agents.companion-work';
 
 /**
+ * In `hello`'s `features`: `companion.question` takes `text`, an answer in your own words to a companion's question. A
+ * computer without it only takes one of the question's choices.
+ */
+export const REMOTE_FEATURE_COMPANION_OWN_ANSWER = 'companion-own-answer';
+
+/**
  * In `hello`'s `features`: `session.message` takes `approval`, a relayed approval (`on_behalf_of_user`) the user allowed
  * on the calling computer. This computer takes it only for a session that asking agent started here, at the Message
  * level with the policy's `relayApprovals`, and writes the header itself. Without it, the calling computer refuses

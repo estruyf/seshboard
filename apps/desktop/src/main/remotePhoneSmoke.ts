@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { BrowserWindow } from 'electron';
-import { settle, until, waitInPage } from './pageDriver.ts';
+import { setFieldValue, settle, until, waitInPage } from './pageDriver.ts';
 
 /**
  * The smoke steps of the remote app on a phone: the real app from apps/remote, served by Vite, in a hidden 390×844
@@ -291,6 +291,26 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     }
     if (!found) return 'no state of the tray lists Move the login form';
     await shot?.(win, 'phone-companion-tray-sheet.png');
+    // Its question, under Needs you: a tap opens it in place with all of it, its job's chip and an answer of your own.
+    const sheet = `document.querySelector('[data-remote-sheet="companion-tray"]')`;
+    const pickState = async (state: string) => {
+      await js(`${sheet}?.querySelector('button[aria-label="Close"]')?.click()`);
+      await waitInPage(win, `!${sheet}`, 3_000);
+      await js(`document.querySelector('[data-remote-session-view] [data-job-tray-tab="${state}"]').click()`);
+      return waitInPage(win, `!!${sheet}?.querySelector('[data-job-tray-list="${state}"]')`, 3_000);
+    };
+    const loginState = (await js(`${sheet}.querySelector('[data-job-tray-list]').dataset.jobTrayList`)) as string;
+    const question = `${sheet}?.querySelector('[data-job-tray-question="demo-question-1"]')`;
+    const toggle = `${question}?.querySelector('[data-job-tray-question-open]')`;
+    if (!(await pickState('needs-you'))) return 'Needs you did not open its sheet';
+    if (!(await waitInPage(win, `${toggle}?.getAttribute('aria-expanded') === 'false' && ${question}.querySelector('[data-job-tray-question-text]').scrollHeight > ${question}.querySelector('[data-job-tray-question-text]').clientHeight + 1`, 3_000))) return 'Nova’s question is not a closed card with two lines of it';
+    await js(`${toggle}.click()`);
+    if (!(await waitInPage(win, `${toggle}?.getAttribute('aria-expanded') === 'true' && ${question}.querySelector('[data-job-tray-question-text]').scrollHeight <= ${question}.querySelector('[data-job-tray-question-text]').clientHeight + 1 && ${question}.querySelector('[data-header-job]')?.innerText === 'Move the login form to the new API' && !!${question}.querySelector('[data-job-tray-question-field]')`, 3_000))) return `a tap did not open Nova’s question with all of it, its job and an answer field (${await js(`${question}?.innerText ?? 'no card'`)})`;
+    await shot?.(win, 'phone-companion-question.png');
+    await setFieldValue(win, '[data-job-tray-question-field]', 'Friday, with the mobile release');
+    await js(`${question}.querySelector('[data-job-tray-question-send]').click()`);
+    if (!(await waitInPage(win, `!!${sheet} && !${question}`, 5_000))) return 'an answer in your own words did not take Nova’s question away';
+    if (!(await pickState(loginState)) || !(await js(`!!${loginCard}`))) return 'the sheet with Move the login form did not open again';
     // A tap anywhere on the card opens its thread: one button covers it, "Open thread: <title>".
     if (!(await js(`${loginCard}.querySelector('[data-job-tray-open]')?.getAttribute('aria-label') === 'Open thread: ' + ${loginCard}.querySelector('[data-job-tray-open]').closest('li').querySelector('.font-semibold').innerText`))) return 'the tray card for Move the login form has no button over it labelled Open thread: <title>';
     await js(`${loginCard}.querySelector('[data-job-tray-open]').click()`);
@@ -327,7 +347,7 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     await js("history.replaceState({ kind: 'settings' }, ''); location.reload()");
     if (!(await waitInPage(win, `Boolean(document.querySelector('[data-remote-settings-switch="companion:Nova"]')) && Boolean(document.querySelector('[data-remote-settings-switch="companion:Atlas"]'))`, 15_000))) return 'Settings has no notifications switch per companion';
     await js("document.querySelector('[data-remote-settings-back]')?.click()");
-    return 'ok: Settings had a notifications switch per companion; the strip had Nova first with a badge for its question and suggestion and Atlas, Not now put its suggestion card away, its chat stayed out of the list, the card named Nova, its Activity bar and sheet listed what it started with its tokens, its job tray had its states with counts above the box (no job row, Since you looked or About rows), a state’s sheet listed a job whose card opened its own chat, with Started by Nova and The session or Ask Nova instead over its box, its ⋯ had Rename, Pause and Notes, Notes showed its index and opened a file from it, and Started by Nova led back';
+    return 'ok: Settings had a notifications switch per companion; the strip had Nova first with a badge for its question and suggestion and Atlas, Not now put its suggestion card away, its chat stayed out of the list, the card named Nova, its Activity bar and sheet listed what it started with its tokens, its job tray had its states with counts above the box (no job row, Since you looked or About rows), its question opened on a tap with all of it, its job and your own answer, which sent, a state’s sheet listed a job whose card opened its own chat, with Started by Nova and The session or Ask Nova instead over its box, its ⋯ had Rename, Pause and Notes, Notes showed its index and opened a file from it, and Started by Nova led back';
   });
 }
 

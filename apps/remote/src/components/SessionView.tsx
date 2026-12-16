@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ChevronDown, Copy, CornerDownLeft, FileDiff, LoaderCircle, MessageCircleQuestion, MoreHorizontal, Send, Square, X, Zap } from 'lucide-react';
 import { BlockedCard } from './BlockedCard.tsx';
-import { agentName, apiRetryLine, blockedNotices, type ApiRetry, PARENT_PLACEHOLDER, PROVIDER_NAMES, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_COMPANION_SEEN, REMOTE_FEATURE_COMPANION_CARDS, REMOTE_FEATURE_THREAD_RELAY, REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_PROVIDER_EFFORT, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, remoteOrchestratorOf, remoteOrchestratorOfWorker, replyToStepPlaceholder, waitsOnStep, type CatchUp, type Effort, type RemoteModel, type RemotePermissionMode, type JobFilterState, type QueuedMessage, type RemoteCompanionAsk, type RemoteCompanionRelay, type RemoteLimitStanding, type RemoteFile, type RemoteImage, type RemoteMessage, type RemoteOptions, type RemoteSessions, type SendMode } from '@seshboard/protocol/remote-client';
+import { agentName, apiRetryLine, blockedNotices, type ApiRetry, PARENT_PLACEHOLDER, PROVIDER_NAMES, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_COMPANION_SEEN, REMOTE_FEATURE_COMPANION_CARDS, REMOTE_FEATURE_COMPANION_OWN_ANSWER, REMOTE_FEATURE_THREAD_RELAY, REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_PROVIDER_EFFORT, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, remoteOrchestratorOf, remoteOrchestratorOfWorker, replyToStepPlaceholder, waitsOnStep, type CatchUp, type Effort, type RemoteModel, type RemotePermissionMode, type JobFilterState, type QueuedMessage, type RemoteCompanionAsk, type RemoteCompanionRelay, type RemoteLimitStanding, type RemoteFile, type RemoteImage, type RemoteMessage, type RemoteOptions, type RemoteSessions, type SendMode } from '@seshboard/protocol/remote-client';
 import { backgroundLine, inBackground } from '../lib/background.ts';
 import { useReceivedRetry } from '../lib/receivedRetry.ts';
 import { runsOf } from '../lib/runs.ts';
@@ -16,7 +16,7 @@ import { transcriptItems } from '../lib/steps.ts';
 import { appendMessages, applyStream, applyUpdate, NOT_STREAMING, prependMessages, resultsByCall, type Streaming } from '../lib/transcript.ts';
 import type { Client } from './Connected.tsx';
 import { ItemView, type ReplyChat } from './MessageView.tsx';
-import { PhoneHeaderJobs, PhoneTrayRow, PhoneTraySheet, usePhoneTray, type PhoneQuestion } from './PhoneJobTray.tsx';
+import { PhoneHeaderJobs, PhoneTrayRow, PhoneTraySheet, usePhoneTray, type PhoneAnswer, type PhoneQuestion } from './PhoneJobTray.tsx';
 import { PhoneQuote, PhoneRelayRow, PhoneReplyStrip, SwipeToReply } from './CompanionReplyParts.tsx';
 import { PhoneCompanionCards, PhoneDuties, usePhoneCards } from './CompanionCards.tsx';
 import { phoneCards } from '../lib/companionCards.ts';
@@ -432,9 +432,9 @@ export function SessionView({
   const trayNews = useMemo(() => (chat && seen ? phoneTrayNews(chat.jobs.filter((j) => j.id !== jobFilter), chat.lastAt, seen) : { jobs: new Set<string>(), states: new Set<JobFilterState>() }), [chat, seen, jobFilter]);
   const [traySheet, setTraySheet] = useState<JobFilterState | null>(null);
   const answerQuestion = client && ownCompanion?.questions
-    ? async (questionId: string, choice: string | null) => {
+    ? async (questionId: string, answer: PhoneAnswer) => {
         try {
-          await client.call('companion.question', { id: ownCompanion.id, questionId, ...(choice === null ? { action: 'not-now' as const } : { action: 'answer' as const, choice }) });
+          await client.call('companion.question', { id: ownCompanion.id, questionId, ...(answer === null ? { action: 'not-now' as const } : { action: 'answer' as const, ...answer }) });
           return true;
         } catch (e) {
           fail(e as Error);
@@ -931,6 +931,8 @@ export function SessionView({
               openJob(job);
             }}
             onAnswer={answerQuestion}
+            started={ownCompanion.startedSessions}
+            ownAnswers={features.includes(REMOTE_FEATURE_COMPANION_OWN_ANSWER)}
             onClose={() => setTraySheet(null)}
           />
         )}

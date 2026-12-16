@@ -106,6 +106,8 @@ export interface OrchestratorDeps {
   info(sessionId: string): Promise<{ gone: boolean; branch: string | null; pr: WorktreePullRequest | null }>;
   /** The pull request stored for a session, without asking gh. */
   pr(sessionId: string): OrchestratorWorker['pr'];
+  /** When `parentId` is a companion's chat: its questions about that session which still wait for the user, for the update. */
+  openQuestions?(parentId: string, sessionId: string): string[];
   catchUp(sessionId: string): CatchUp | null;
   /** A brief of a session, as session linking writes it for `from`. */
   brief(from: string, sessionId: string, label: string): Promise<string>;
@@ -1317,7 +1319,7 @@ export class Orchestrator {
   }
 
   private report(parentId: string, sessionId: string, title: string, end: WorkerEnd, card: CatchUp | null, pr: string | null): void {
-    const update = writeSessionUpdate({ sessionId, title, end, did: card?.did ?? [], need: end === 'waiting' ? (card?.need.text || card?.need.title || null) : null, pr });
+    const update = writeSessionUpdate({ sessionId, title, end, did: card?.did ?? [], need: end === 'waiting' ? (card?.need.text || card?.need.title || null) : null, pr, questions: this.deps.openQuestions?.(parentId, sessionId) ?? [] });
     void this.deps.send(parentId, update).catch((error: Error) => this.deps.log('warn', `Orchestrator ${parentId}: the update about ${sessionId} did not go: ${error.message}`));
   }
 }

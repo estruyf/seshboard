@@ -24,7 +24,7 @@ export const hidesWhenEmpty = (state: TrayState): boolean => state === 'follow-u
 export interface TrayQuestion {
   id: string;
   askedAt: number;
-  /** Not now: it waits under the folded Later line at the bottom of Needs you. */
+  /** Not now: it waits under the folded “3 questions for later” line at the bottom of Needs you. */
   later?: boolean;
 }
 
@@ -72,12 +72,18 @@ export function trayGroups<J extends JobFilterItem, Q extends TrayQuestion>(jobs
   };
 }
 
-/** Each state's count on its button: its cards (Needs you counts its questions, Later's too; Done counts today's). */
+/**
+ * Each state's count on its button: its cards, so the number is what the list shows (Done counts today's). A question you
+ * put off with Not now is not counted: it waits under its own line (`laterLabel`).
+ */
 export function trayCounts(groups: TrayGroups<unknown, unknown>): Record<TrayState, number> {
   const out = {} as Record<TrayState, number>;
-  for (const state of TRAY_STATES) out[state] = groups.cards[state].length + (state === 'needs-you' ? groups.later.length : 0);
+  for (const state of TRAY_STATES) out[state] = groups.cards[state].length;
   return out;
 }
+
+/** The folded line over the questions put off with Not now, at the bottom of Needs you. */
+export const laterLabel = (questions: number): string => `${questions} question${questions === 1 ? '' : 's'} for later`;
 
 /** The buttons the row shows: every state, but To follow up only while it has a job. */
 export function trayButtons(counts: Record<TrayState, number>): TrayState[] {
@@ -102,6 +108,14 @@ export function trayView(choice: TrayChoice | null, counts: Record<TrayState, nu
   if (!choice || needsYou > choice.needsYou) return needsYou > 0 ? { open: true, state: 'needs-you' } : { open: false, state: choice?.state ?? firstWithJobs(counts) };
   const shown = trayButtons(counts);
   return { open: choice.open, state: shown.includes(choice.state) ? choice.state : firstWithJobs(counts) };
+}
+
+/**
+ * Your choice once fewer things need you than when you picked: the lower number, so the next one opens the tray again.
+ * Null when nothing changes.
+ */
+export function settledChoice(choice: TrayChoice | null, counts: Record<TrayState, number>): TrayChoice | null {
+  return choice && counts['needs-you'] < choice.needsYou ? { ...choice, needsYou: counts['needs-you'] } : null;
 }
 
 /** The first state with something in it, in the row's order; Needs you when all are empty. */

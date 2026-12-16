@@ -1,4 +1,4 @@
-import { matchQueuedStarts, parseAgentMessage, parseCompanionReply, parseSessionUpdate, queuedStartTitle } from '@seshboard/protocol/client';
+import { matchQueuedStarts, normalizeQuestion, parseAgentMessage, parseCompanionReply, parseSessionUpdate, queuedStartTitle, type CompanionQuestion } from '@seshboard/protocol/client';
 import type { DisplayItem, RenderItem } from '../transcript/displayItems.ts';
 
 /*
@@ -19,6 +19,35 @@ const toolName = (name: string) => {
   const at = name.lastIndexOf('__');
   return at < 0 ? name : name.slice(at + 2);
 };
+
+/**
+ * The message a question of the companion's (ask_user) was asked in, by its key: its own words next to the call in that
+ * turn, just before or just after it, whichever says more (the explanation is usually there). The call itself when the
+ * turn has no words; null when the chat doesn't hold the call (a run of its own asked it, or the chat started again).
+ */
+export function askedIn(items: readonly DisplayItem[], question: Pick<CompanionQuestion, 'question' | 'job'>): string | null {
+  const wanted = normalizeQuestion(question.question);
+  const asks = (item: DisplayItem) => {
+    if (item.kind !== 'tool' || item.subagent || toolName(item.name) !== 'ask_user' || item.result?.isError) return false;
+    const input = (item.input ?? {}) as { question?: unknown; job?: unknown };
+    const job = typeof input.job === 'string' && input.job.trim() ? input.job.trim() : null;
+    return typeof input.question === 'string' && normalizeQuestion(input.question) === wanted && job === question.job;
+  };
+  // The last call: asking it again replaced the card.
+  const at = items.findLastIndex(asks);
+  if (at < 0) return null;
+  const words = (step: 1 | -1) => {
+    for (let i = at + step; i >= 0 && i < items.length; i += step) {
+      const item = items[i]!;
+      if ((item.kind === 'user' && !item.subagent) || item.kind === 'command') return null;
+      if (item.kind === 'text' && !item.subagent && item.text.trim()) return item;
+    }
+    return null;
+  };
+  const [before, after] = [words(-1), words(1)];
+  if (before && after) return after.text.length > before.text.length ? after.key : before.key;
+  return (before ?? after ?? items[at]!).key;
+}
 
 /** The tools that act on one session the companion started. */
 const SESSION_TOOLS = new Set(['message_session', 'read_session', 'wait_for_session']);

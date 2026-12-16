@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseCompanionReply, writeCompanionReply, type RemoteMessage } from '@seshboard/protocol/remote-client';
 import type { TranscriptItem } from './steps.ts';
-import { phoneKeyOf, phoneStartedLine, phoneCardLine, phoneJobsMentioned, phoneThreadSend, phoneAnswerQuotes, phoneBaselineSeen, phoneSeenAfter, phoneThreadMessage, phoneItemFacts, phoneJobs, phoneOverview, phoneSinceYouLooked, phoneTrayNews, phoneMessageHeaders, phoneHeaderChips, phoneJobStarts, phoneJobTags, phoneJobReplyDraft, isPhoneJobReply, phoneReplySend, phoneReplyTarget, swipeReplies, type PhoneReplyDraft } from './companionReplies.ts';
+import { phoneKeyOf, phoneStartedLine, phoneCardLine, phoneJobsMentioned, phoneThreadSend, phoneAnswerQuotes, phoneBaselineSeen, phoneSeenAfter, phoneThreadMessage, phoneItemFacts, phoneJobs, phoneOverview, phoneSinceYouLooked, phoneTrayNews, phoneMessageHeaders, phoneHeaderChips, phoneJobStarts, phoneJobTags, phoneJobReplyDraft, isPhoneJobReply, phoneReplySend, phoneReplyTarget, questionJob, swipeReplies, type PhoneReplyDraft } from './companionReplies.ts';
 
 const message = (key: string, text: string): TranscriptItem => ({ kind: 'message', key, message: { uuid: key, role: 'user', timestamp: null, parentToolUseId: null, blocks: [{ type: 'text', text }] } as RemoteMessage });
 const text = (key: string, value = 'Noted.'): TranscriptItem => ({ kind: 'text', key, text: value });
@@ -70,6 +70,25 @@ describe('replying on the phone', () => {
     expect(swipeReplies(40, 0)).toBe(false);
     expect(swipeReplies(70, 60)).toBe(false);
     expect(swipeReplies(-80, 0)).toBe(false);
+  });
+});
+
+describe('questionJob: what a question’s card says it is about', () => {
+  const jobs = phoneJobs(['job-a'], [{ id: 'job-a', title: 'Fix login', projectName: 'acme', status: 'idle', updatedAt: 1 }]);
+  const all = [{ id: 'job-a', title: 'Fix login' }, { id: 'remote:m:x1', title: 'Win fix', computer: { name: 'mystic' } }, { id: 'job-z', title: 'Gone from the list' }];
+
+  it('is the job’s chip when the phone lists it', () => {
+    expect(questionJob('job-a', jobs, all)).toMatchObject({ kind: 'job', job: { id: 'job-a', title: 'Fix login' } });
+  });
+
+  it('is the title, and the computer, of one the phone can’t open', () => {
+    expect(questionJob('remote:m:x1', jobs, all)).toEqual({ kind: 'title', title: 'Win fix', computer: 'mystic' });
+    expect(questionJob('job-z', jobs, all)).toEqual({ kind: 'title', title: 'Gone from the list', computer: null });
+  });
+
+  it('is nothing for a question about no job, or one nobody knows', () => {
+    expect(questionJob(null, jobs, all)).toBeNull();
+    expect(questionJob('job-x', jobs, all)).toBeNull();
   });
 });
 

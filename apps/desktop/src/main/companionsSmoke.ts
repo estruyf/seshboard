@@ -1218,7 +1218,16 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     const tray = `${chat}.querySelector('[data-job-tray]')`;
     if (!(await waitInPage(win, `!!${tray}?.querySelector('[role=tablist][aria-label="Jobs by state"]') && ${tray}.querySelector('[role=tabpanel]')?.getAttribute('aria-labelledby') === ${tray}.querySelector('[role=tab][aria-selected=true]')?.id && !${chat}.querySelector('[data-job-filter], [data-since-you-looked], [data-about-chips]')`, 3_000))) return `the job tray is not above the box in place of the job row (${String(await js(win, `JSON.stringify({ tray: ${tray}?.outerHTML.slice(0, 200) ?? null, filter: !!${chat}.querySelector('[data-job-filter]'), since: !!${chat}.querySelector('[data-since-you-looked]'), about: !!${chat}.querySelector('[data-about-chips]') })`))})`;
     // The companion asks the same question twice: one card under Needs you, and the tray opens on it.
-    const askedQuestion = 'Push the smoke fix to dev?';
+    const askedQuestion = 'Push the smoke fix to dev? It touches the redirect and two of its tests, and the login page reads from it, so look at it first if you want to, or say that it can go out with the next beta exactly as it is now.';
+    // What its agent wrote as it asked: See scrolls to it.
+    const askedWhy = 'The redirect fix is on its branch and its tests pass. It can go to dev now, or wait for the beta.';
+    const askedCall = `toolu_${randomUUID().replaceAll('-', '').slice(0, 20)}`;
+    at = Math.max(at, Date.now());
+    deps.live(ownId, [
+      record('assistant', [{ type: 'text', text: askedWhy }]),
+      record('assistant', [{ type: 'tool_use', id: askedCall, name: 'mcp__seshboard__ask_user', input: { question: askedQuestion, choices: ['Push to dev', 'Keep it local'], job: first } }]),
+      record('user', [{ type: 'tool_result', tool_use_id: askedCall, content: 'Asked.' }]),
+    ]);
     const asksBefore = lines<{ sessionId: string; tool: string }>(deps.logs.tools).filter((a) => a.sessionId === ownId && a.tool === 'ask_user').length;
     deps.tool(ownId, 'ask_user', { question: askedQuestion, choices: ['Push to dev', 'Keep it local'], job: first });
     if (!(await until(() => lines<{ sessionId: string; tool: string }>(deps.logs.tools).filter((a) => a.sessionId === ownId && a.tool === 'ask_user').length > asksBefore, 5_000))) return 'ask_user did not answer';
@@ -1242,9 +1251,44 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
       if (!(await waitInPage(win, `!!${thread(opened)}`, 3_000))) return 'a click on a tray card did not open its thread';
       if (!(await closeThread())) return 'the thread a tray card opened did not close';
     }
-    // Answering: the card goes, and the companion gets the answer, about its job.
     await js(win, `${tray}.querySelector('[data-job-tray-tab="needs-you"]').click()`);
     if (!(await waitInPage(win, `!!${questionCard}?.querySelector('[data-job-tray-choice="Push to dev"]')`, 3_000))) return 'the question card has no Push to dev';
+    const cardChecks = await questionCardChecks(win, deps, { tray, chat, card: questionCard, question: askedQuestion, why: askedWhy, thread: thread(first), closeThread });
+    if (cardChecks) return cardChecks;
+    // In your own words: the card goes, and the companion gets them as it gets a choice.
+    const ownBeforeWords = toOwn();
+    await setFieldValue(win, `[data-current-session="${ownId}"] [data-job-tray-question-field]`, 'Only after the beta');
+    await js(win, `${questionCard}.querySelector('[data-job-tray-question-send]').click()`);
+    if (!(await until(() => toOwn() > ownBeforeWords, 5_000))) return 'an answer in your own words sent the companion nothing';
+    const wordsText = sends().filter((l) => l.sessionId === ownId).at(-1)!.text ?? '';
+    if (!wordsText.includes(`Answer to “${askedQuestion}”: Only after the beta`) || !wordsText.includes(`reply-to job=${first}`)) return `your own words are not the answer about its job (${JSON.stringify(wordsText.slice(0, 300))})`;
+    if (!(await waitInPage(win, `!${tray}?.querySelector('[data-job-tray-question]')`, 5_000))) return 'the card answered in your own words stayed';
+    // Taken back with close_question: the card goes, and nothing is sent.
+    const toolRuns = (tool: string) => lines<{ sessionId: string; tool: string; result: { text: string } }>(deps.logs.tools).filter((a) => a.sessionId === ownId && a.tool === tool);
+    const askAgain = async () => {
+      const n = toolRuns('ask_user').length;
+      deps.tool(ownId, 'ask_user', { question: askedQuestion, choices: ['Push to dev', 'Keep it local'], job: first });
+      return (await until(() => toolRuns('ask_user').length > n, 5_000)) && waitInPage(win, `!!${questionCard}?.querySelector('[data-job-tray-choice="Push to dev"]')`, 5_000);
+    };
+    if (!(await askAgain())) return 'the question asked again got no card';
+    // Put off with Not now: out of the count, folded under a line that says what it holds.
+    const needsYouCount = `Number(${tray}?.querySelector('[data-job-tray-tab="needs-you"]')?.dataset.jobTrayCount)`;
+    const waitingBefore = Number(await js(win, needsYouCount));
+    await js(win, `${questionCard}.querySelector('[data-job-tray-choice="not-now"]').click()`);
+    const laterLine = `${tray}?.querySelector('[data-job-tray-later-toggle]')`;
+    if (!(await waitInPage(win, `${needsYouCount} === ${waitingBefore - 1} && !${questionCard}`, 5_000))) return `Not now left the question in Needs you’s count (${String(await js(win, needsYouCount))}, was ${waitingBefore})`;
+    if ((await js(win, `${tray}.dataset.jobTray`)) !== 'open') await js(win, `${tray}.querySelector('[data-job-tray-tab="needs-you"]').click()`);
+    if (!(await waitInPage(win, `${laterLine}?.innerText.trim() === '1 question for later'`, 3_000))) return 'the question put off is not under “1 question for later”';
+    await js(win, `${laterLine}.click()`);
+    if (!(await waitInPage(win, `!!${questionCard}`, 3_000))) return '“1 question for later” did not show the question';
+    const ownBeforeClose = toOwn();
+    deps.tool(ownId, 'close_question', { question: askedQuestion, reason: 'already pushed' });
+    if (!(await until(() => toolRuns('close_question').length > 0, 5_000))) return 'close_question did not answer';
+    if (!toolRuns('close_question').at(-1)!.result.text.startsWith('Closed.')) return `close_question did not close the question (${toolRuns('close_question').at(-1)!.result.text.slice(0, 200)})`;
+    if (!(await waitInPage(win, `!${tray}?.querySelector('[data-job-tray-question]')`, 5_000))) return 'the card of a question taken back stayed';
+    if (toOwn() !== ownBeforeClose) return 'taking a question back sent the companion a message';
+    // A choice: the card goes, and the companion gets the answer, about its job. The button never opens the card.
+    if (!(await askAgain())) return 'the question asked a third time got no card';
     const ownBeforeAnswer = toOwn();
     await js(win, `${questionCard}.querySelector('[data-job-tray-choice="Push to dev"]').click()`);
     if (!(await until(() => toOwn() > ownBeforeAnswer, 5_000))) return 'answering the question sent the companion nothing';
@@ -1265,11 +1309,62 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     if (!order.startsWith('ok')) return order;
     await js(win, `${panel}.querySelector('[data-companion-view-leave]').click()`);
     await waitInPage(win, `!${panel}`, 3_000);
-    return `ok: three job cards stacked under the message that started them, in three lanes, with no updates in the overview; a new report updated its card in place with NEW, put an echo at the bottom and a NEW dot in the job tray; the echo opened its thread on the session’s own messages with "Started by ${name} from your message" and went; the thread’s box sent to the session by default ("You, from this thread"), with no turn for ${name}, a pasted picture went with it, ⌘⇧↩ sent once to ${name} about the job (with a note of what you told the session) while the switch stayed on The session, Reply on the session’s final message quoted it in the box, two messages queued from the thread while the job worked showed in its Up next (from this thread) and on its card, Remove took one out and the other went when the job went idle, and Ask ${name} instead sent to ${name} about the job; Reply on a job card (by hover and by R) wrote about the job in the overview's box, Esc cancelled it, and the message went once, tagged with the job, to the overview with its job tag; ${name}'s message naming two jobs stayed in the overview with two job chips in its header, one of which opened its thread; the job tray sat above the box in place of the job row and Since you looked, the companion asked the same question twice and one card showed under Needs you in the open tray, which kept its height on In review, and Push to dev sent the answer about its job; the finished job moved to Done today in its panel with its lane bar; a finished, unread job showed under To review and as In review on its card (with changes pending too), stayed there while its thread was open, came back with Review later, moved to To follow up once its thread closed and to Done today once its changes cleared; a read job with uncommitted changes showed under To follow up (after To review, in the tray too, and out of Waiting for you) as Follow up, with Commit… on its tray card, which opens its thread on a click, and Done in its thread moved it to Done today; ${order.slice(4)}`;
+    return `ok: three job cards stacked under the message that started them, in three lanes, with no updates in the overview; a new report updated its card in place with NEW, put an echo at the bottom and a NEW dot in the job tray; the echo opened its thread on the session’s own messages with "Started by ${name} from your message" and went; the thread’s box sent to the session by default ("You, from this thread"), with no turn for ${name}, a pasted picture went with it, ⌘⇧↩ sent once to ${name} about the job (with a note of what you told the session) while the switch stayed on The session, Reply on the session’s final message quoted it in the box, two messages queued from the thread while the job worked showed in its Up next (from this thread) and on its card, Remove took one out and the other went when the job went idle, and Ask ${name} instead sent to ${name} about the job; Reply on a job card (by hover and by R) wrote about the job in the overview's box, Esc cancelled it, and the message went once, tagged with the job, to the overview with its job tag; ${name}'s message naming two jobs stayed in the overview with two job chips in its header, one of which opened its thread; the job tray sat above the box in place of the job row and Since you looked, the companion asked the same question twice and one card showed under Needs you in the open tray, which kept its height on In review; a click on that card opened it in place with the whole question, its job’s chip and an answer field, Esc and a second click closed it, its chip opened the job’s thread, See where it was asked scrolled to ${name}’s message and flashed it, an answer in your own words and Push to dev both went about its job, and close_question took the card away without a message; the finished job moved to Done today in its panel with its lane bar; a finished, unread job showed under To review and as In review on its card (with changes pending too), stayed there while its thread was open, came back with Review later, moved to To follow up once its thread closed and to Done today once its changes cleared; a read job with uncommitted changes showed under To follow up (after To review, in the tray too, and out of Waiting for you) as Follow up, with Commit… on its tray card, which opens its thread on a click, and Done in its thread moved it to Done today; ${order.slice(4)}`;
   } finally {
     await js(win, `document.querySelector('[data-current-session="${ownId}"] [data-reply-cancel]')?.click()`).catch(() => {});
     await js(win, `document.querySelector('[data-current-session="${ownId}"] [data-companion-thread] [data-companion-thread-close], [data-current-session="${ownId}"] [data-companion-thread] [data-companion-thread-back]')?.click()`).catch(() => {});
   }
+}
+
+/**
+ * A question's card in the job tray (board 17), from closed: named with the whole question, two lines of it shown. A click
+ * opens it in place (the list at most three rows tall) with the whole question, its job's chip and the answer field; Esc
+ * and a second click close it; the chip opens the job's thread; See goes to the message it was asked in, with a flash.
+ * Ends with the card open.
+ */
+async function questionCardChecks(win: BrowserWindow, deps: CompanionsSmoke, ctx: { tray: string; chat: string; card: string; question: string; why: string; thread: string; closeThread(): Promise<boolean> }): Promise<string | null> {
+  const { tray, chat, card, question, why } = ctx;
+  const toggle = `${card}?.querySelector('[data-job-tray-question-open]')`;
+  const isOpen = `${card}?.dataset.jobTrayQuestionState === 'open' && ${toggle}?.getAttribute('aria-expanded') === 'true'`;
+  const isClosed = `${card}?.dataset.jobTrayQuestionState === 'closed' && !${card}?.querySelector('[data-job-tray-question-field]')`;
+  const text = `${card}.querySelector('[data-job-tray-question-text]')`;
+  if (!(await js(win, `${isClosed} && ${toggle}?.getAttribute('aria-label') === ${JSON.stringify(question)} && ${toggle}.dataset.tooltip === ${JSON.stringify(question)}`))) return 'the closed question card is not named with its whole question';
+  const lineHeights = `(() => { const t = ${text}; return Math.round(t.clientHeight / parseFloat(getComputedStyle(t).lineHeight)); })()`;
+  const closedLines = Number(await js(win, lineHeights));
+  if (closedLines < 1 || closedLines > 2) return `the closed question shows ${closedLines} lines, not up to two`;
+  // Narrow, its buttons go on a line of their own under the question; wide, they sit beside it.
+  const below = `(() => { const r = ${card}.querySelector('[data-job-tray-actions]').getBoundingClientRect(); return r.top >= ${text}.getBoundingClientRect().bottom - 1 && r.right <= ${card}.getBoundingClientRect().right; })()`;
+  if (await js(win, below)) return 'the closed question’s buttons are not beside it in a wide card';
+  await js(win, `${card}.style.setProperty('width', '380px')`);
+  const wraps = await js(win, below);
+  await deps.shotBoth('companion-question-narrow');
+  await js(win, `${card}.style.setProperty('width', '')`);
+  if (!wraps) return 'in a narrow card the question’s buttons are not on their own line';
+  await js(win, `(${toggle}.focus(), ${toggle}.click())`);
+  if (!(await waitInPage(win, `${isOpen} && !!${card}.querySelector('[data-job-tray-question-field]') && !!${card}.querySelector('[data-header-job]') && !!${card}.querySelector('[data-job-tray-question-see]') && ${text}.scrollHeight <= ${text}.clientHeight + 1`, 3_000))) return `a click did not open the question with all of it, its job, See and the answer field (${String(await js(win, `${card}?.innerText.replace(/\\s+/g, ' ').slice(0, 400) ?? 'no card'`))})`;
+  await settle(win);
+  const height = Number(await js(win, `Math.round(${tray}.querySelector('[data-job-tray-list]').getBoundingClientRect().height)`));
+  if (height > 180) return `the tray grew to ${height}px, past its three rows, for an open question`;
+  await deps.shotBoth('companion-question-open');
+  await js(win, `document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+  if (!(await waitInPage(win, `${isClosed} && document.activeElement === ${toggle}`, 3_000))) return 'Esc did not close the question with the focus on its card';
+  await js(win, `${toggle}.click()`);
+  if (!(await waitInPage(win, isOpen, 3_000))) return 'the question did not open again';
+  await js(win, `${toggle}.click()`);
+  if (!(await waitInPage(win, isClosed, 3_000))) return 'a second click did not close the question';
+  await js(win, `${toggle}.click()`);
+  if (!(await waitInPage(win, `${isOpen} && !!${card}.querySelector('[data-header-job]')`, 3_000))) return 'the question did not open a third time';
+  await js(win, `${card}.querySelector('[data-header-job]').click()`);
+  if (!(await waitInPage(win, `!!${ctx.thread}`, 3_000))) return 'the chip on the question did not open its job’s thread';
+  if (!(await ctx.closeThread())) return 'the thread the question’s chip opened did not close';
+  if (!(await waitInPage(win, isOpen, 3_000))) return 'the question closed with the thread';
+  await scrollChat(win, chat, 'top');
+  await js(win, `${card}.querySelector('[data-job-tray-question-see]').click()`);
+  const asked = `[...${chat}.querySelectorAll('[data-transcript] [data-transcript-item]')].find((i) => i.innerText.includes(${JSON.stringify(why)}))`;
+  if (!(await waitInPage(win, `${asked}?.classList.contains('reply-flash')`, 5_000))) return `See where it was asked did not flash the message it was asked in (there: ${String(await js(win, `!!${asked}`))})`;
+  const inView = `(() => { const r = ${asked}?.getBoundingClientRect(); const box = ${chat}.querySelector('[data-transcript]').getBoundingClientRect(); return !!r && r.top < box.bottom && r.bottom > box.top; })()`;
+  if (!(await waitInPage(win, inView, 3_000))) return 'See where it was asked did not scroll to the message it was asked in';
+  return null;
 }
 
 /** A page expression that scrolls a companion's chat to its top or its end: the list renders only what is near its view. */

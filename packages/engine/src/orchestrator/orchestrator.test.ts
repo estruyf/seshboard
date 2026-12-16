@@ -695,6 +695,14 @@ describe('Orchestrator: a session that asks to start one on another computer', (
     expect(sent).toEqual([{ sessionId: 'plain', text: expect.stringMatching(/^Session update .*"Windows smoke" \(remote:c1:remote-1\) finished its turn\.\n- Registered the callback/) }]);
   });
 
+  it('names a companion’s open questions in the update of the session they are about (#424)', async () => {
+    const { orchestrator, sent } = setup({ openQuestions: (parent, session) => (parent === 'plain' && session === 'worker-1' ? ['Push Fix login?'] : []) });
+    await orchestrator.startChild('plain', { title: 'Fix login', prompt: 'x', report_back: true });
+    orchestrator.turnEnded('worker-1', 'clean', null);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.text).toContain('Still open for the user: “Push Fix login?”. If this settles it, call close_question.');
+  });
+
   it('reports an orchestrator’s session there without asking (#419)', async () => {
     const { computers, localProject } = remote();
     const { orchestrator, sent } = setup({ computers, localProject });

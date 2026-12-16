@@ -268,8 +268,8 @@ export interface RemoteHubOptions {
     notes(id: string, path?: string): string;
     activity(id: string): { today: number; week: number };
     answer(id: string, suggestionId: string, action: 'start' | 'not-now' | 'never'): Promise<void>;
-    /** Answers one of its questions (ask_user): a choice, or Not now. */
-    answerQuestion(id: string, questionId: string, action: 'answer' | 'not-now', choice?: string): Promise<void>;
+    /** Answers one of its questions (ask_user): a choice, your own words (`text`), or Not now. */
+    answerQuestion(id: string, questionId: string, action: 'answer' | 'not-now', choice?: string, text?: string): Promise<void>;
     /** What you asked companions from a session (`@Nova …`) and their answers. */
     asks?(sessionId: string): readonly CompanionAsk[];
     /** A companion chat's replies sent straight to its sessions (To the session). */
@@ -1896,9 +1896,9 @@ export class RemoteHub {
         return {};
       },
       'companion.activity': ({ id }) => this.companions().activity(id),
-      'companion.question': async ({ id, questionId, action, choice }) => {
+      'companion.question': async ({ id, questionId, action, choice, text }) => {
         try {
-          await this.companions().answerQuestion(id, questionId, action, choice);
+          await this.companions().answerQuestion(id, questionId, action, choice, text);
         } catch (error) {
           throw new RpcError('INVALID_PARAMS', (error as Error).message);
         }

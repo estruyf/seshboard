@@ -6268,7 +6268,7 @@
     },
     {
       "id": "feature:companion-replies",
-      "name": "Reply to one message in a companion's chat: Reply on a message or a session update (or ⌥↑ ⌥↓ to highlight one, then R; swipe right on the phone) puts a strip with its quote and job on the message box; your reply carries the quote, which jumps back to the message and flashes it, and the companion's answer quotes you with the same job; on a session update To the session sends your words straight to that session instead, with a row in the chat and no companion turn; the job tray just above the message box lists the jobs by state and opens a job's thread, with ⌥⌘J to find any job; on your phone too",
+      "name": "Reply to one message in a companion's chat: Reply on a message or a session update (or ⌥↑ ⌥↓ to highlight one, then R; swipe right on the phone) puts a strip with its quote and job on the message box; your reply carries the quote, which jumps back to the message and flashes it, and the companion's answer quotes you with the same job; on a session update To the session sends your words straight to that session instead, with a row in the chat and no companion turn; the job tray just above the message box lists the jobs by state and opens a job's thread, with ⌥⌘J to find any job; the companion's questions there open in place with the whole question, its job, See where it was asked and an answer in your own words, and go by themselves when the companion takes one back or its job is pushed or goes to Done; Not now puts one off under a line of its own, out of Needs you's count; on your phone too",
       "page": "sessions/orchestrator"
     },
     {

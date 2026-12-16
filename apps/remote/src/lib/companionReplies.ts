@@ -196,6 +196,21 @@ export function phoneJobs(started: readonly string[], sessions: ReadonlyArray<{ 
   });
 }
 
+/** What a question's card says it is about: a job whose thread opens, or only its title (and computer) when it can't. */
+export type QuestionJob = { kind: 'job'; job: PhoneJob } | { kind: 'title'; title: string; computer: string | null };
+
+/**
+ * The job a companion's question is about, on the phone: a chip that opens it when this computer's list has it, else its
+ * title as the computer keeps it, with its computer's name for one on another computer (the phone can't open that one).
+ */
+export function questionJob(job: string | null, jobs: readonly PhoneJob[], started: ReadonlyArray<{ id: string; title: string; computer?: { name: string } | null | undefined }>): QuestionJob | null {
+  if (!job) return null;
+  const listed = jobs.find((j) => j.id === job);
+  if (listed) return { kind: 'job', job: listed };
+  const known = started.find((s) => s.id === job);
+  return known ? { kind: 'title', title: known.title, computer: known.computer?.name ?? null } : null;
+}
+
 // --- The overview (#424, board 14) ----------------------------------------------------------------------------------
 
 /** What the phone's overview reads of a row: when it came, whether it is a message, a report's first line, its first line. */

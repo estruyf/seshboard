@@ -139,7 +139,7 @@ import { inlineQuestions, showsInline } from '../../state/companionQuestions.ts'
 import { useCompanionRelays, useCompanionReplies } from '../../state/companionReplyStore.ts';
 import { useCompanionCards } from '../../state/companionCardsStore.ts';
 import { useRows } from '../../state/rowsStore.ts';
-import { aboutJobs, jobStarts, jobTags, queuedStarts, QUEUED_JOB } from '../companions/companionJobs.ts';
+import { aboutJobs, askedIn, jobStarts, jobTags, queuedStarts, QUEUED_JOB } from '../companions/companionJobs.ts';
 import { jobGroupEntries } from '../../state/jobGroupEntries.ts';
 import { answerQuotes, chatJobs, jobReplyDraft, jumpTarget, relayItem, replySend, replyStrip, replyTargetOf, stepHighlight, threadDraft } from '../companions/companionReplyState.ts';
 import { CompanionChatContext, CompanionItemFrame, ReplyStrip, type CompanionChatValue } from '../companions/CompanionReplyParts.tsx';
@@ -2551,7 +2551,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   // A preset belongs to the thread it was made in: another one, or this one opened again, starts from its own draft.
   useEffect(() => setThreadPreset(undefined), [threadJob]);
   const threadFrom = useMemo(() => (threadJob && jobs ? startedFrom(allRenderItems, jobs.starts, threadJob) : null), [threadJob, jobs, allRenderItems]);
-  // See: the thread closes and the overview scrolls to the message the job started from, with a flash.
+  // See: the thread closes and the overview scrolls to a message (the one the job started from, or the one a question was
+  // asked in), with a flash. A message that lives in a job's thread opens that thread (the jump does it).
   const seeStart = useStableCallback((key: string) => {
     openThread(null);
     requestAnimationFrame(() => useCompanionReplies.getState().jumpTo(sessionId, key));
@@ -3241,7 +3242,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                 <StepStopNotice sessionId={sessionId} />
               </div>
               {/* A companion's job tray, just above the box (under the cards and notes): its jobs by state, and its open questions. */}
-              {overviewValue && chatCompanion && <CompanionJobTray companion={chatCompanion} jobs={filterJobs} news={trayNewsOf} overview={overviewValue} active={active} />}
+              {overviewValue && chatCompanion && <CompanionJobTray companion={chatCompanion} jobs={filterJobs} news={trayNewsOf} overview={overviewValue} active={active} askedIn={(question) => askedIn(items, question)} onSee={seeStart} />}
               {otherProvider && readOnly ? (
                 <ReadOnlyNotice provider={otherProvider} sessionId={sessionId} />
               ) : (

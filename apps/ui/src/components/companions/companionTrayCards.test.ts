@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { moreRows, trayHeight, TRAY_STATES, type TrayState } from '@seshboard/protocol/client';
 import type { FollowUp } from '../../state/jobReview.ts';
-import { trayFadeMask, trayJobActions, trayQuestionActions, trayScroll, TRAY_ROW } from './companionTrayCards.ts';
+import { trayFadeMask, trayJobActions, trayListHeight, trayQuestionActions, trayScroll, trayScrollToCard, TRAY_ROW } from './companionTrayCards.ts';
 
 const job = (state: TrayState, pending: FollowUp | null = null) => ({ state, title: 'Show queued messages in a job’s thread', pending });
 const shape = (actions: ReturnType<typeof trayJobActions>) => actions.map((a) => `${a.primary ? '*' : ''}${a.label}`);
@@ -59,6 +59,22 @@ describe('the tray’s height in rows of cards', () => {
     expect(trayHeight(counts({ running: 7 }), TRAY_ROW)).toBe(3 * TRAY_ROW);
     expect(moreRows(7)).toBe(4);
     expect(moreRows(3)).toBe(0);
+  });
+});
+
+describe('the tray’s height with a tall question', () => {
+  it('fits what Needs you’s cards take, never past three rows', () => {
+    expect(trayListHeight(TRAY_ROW, 56)).toBe(TRAY_ROW);
+    expect(trayListHeight(TRAY_ROW, 150)).toBe(150);
+    expect(trayListHeight(TRAY_ROW, 400)).toBe(3 * TRAY_ROW);
+    // Three rows already: opening a question changes nothing.
+    expect(trayListHeight(3 * TRAY_ROW, 400)).toBe(3 * TRAY_ROW);
+  });
+
+  it('scrolls an opened card to the top only when part of it is out of view', () => {
+    expect(trayScrollToCard(0, 180, { top: 60, height: 100 })).toBe(0);
+    expect(trayScrollToCard(0, 180, { top: 120, height: 150 })).toBe(120);
+    expect(trayScrollToCard(90, 180, { top: 60, height: 100 })).toBe(60);
   });
 });
 

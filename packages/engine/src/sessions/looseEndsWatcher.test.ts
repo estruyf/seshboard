@@ -32,6 +32,7 @@ const facts = (uncommitted: number, unpushed: number): RepoFacts => ({
 describe('LooseEndsWatcher', () => {
   it('finds loose ends, says when they change, keeps them across a restart, and keeps what it can’t know', async () => {
     const db = (opened = openCacheDatabase(join(dir, 'cache.sqlite')));
+    const pushed: string[] = [];
     const emitted: Array<Record<string, readonly GitLooseEnd[]>> = [];
     let next: { facts: RepoFacts | null; github: boolean } = { facts: facts(2, 1), github: true };
     const make = () =>
@@ -41,6 +42,7 @@ describe('LooseEndsWatcher', () => {
           facts: async () => next,
           ownerOf: (id) => id,
           emit: (map) => void emitted.push(Object.fromEntries(map)),
+          pushed: (sessions) => void pushed.push(...sessions.map((s) => s.id)),
         },
         new LooseEndsStore(db.db),
       );
@@ -61,8 +63,12 @@ describe('LooseEndsWatcher', () => {
     next = { facts: null, github: false };
     await again.refresh();
     expect(again.owners()).toEqual(new Set(['s']));
+    expect(pushed).toEqual([]);
     next = { facts: facts(0, 0), github: true };
     await again.refresh();
+    // All of it known and gone: said once.
+    await again.refresh();
+    expect(pushed).toEqual(['s']);
     expect(again.owners()).toEqual(new Set());
     expect(emitted.at(-1)).toEqual({});
     again.close();

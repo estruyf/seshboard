@@ -130,6 +130,11 @@ import {
   suggestionRefusal,
   readAskUser,
   sameQuestion,
+  asksToPush,
+  doneAtOf,
+  questionAnswer,
+  questionLine,
+  questionsMeant,
   questionAnswerMessage,
   ASKED,
   type CompanionQuestion,
@@ -158,7 +163,7 @@ import {
 } from '@seshboard/protocol';
 import { refusedCall } from '../orchestrator/refusedCall.ts';
 import { AgentWaits, MESSAGES_PER_HOUR, MESSAGES_WITHOUT_YOU, MessageLimits, type WaitEnd } from '../orchestrator/agentWaits.ts';
-import { parseRemoteKey } from '../orchestrator/remoteStart.ts';
+import { parseRemoteKey, remoteSessionKey } from '../orchestrator/remoteStart.ts';
 import type { CompanionStore, StoredCompanion, StoredCompanionAsk } from './companionStore.ts';
 import { companionScopeCheck, OUT_OF_SCOPE_REASON, outsideFileReason, type ScopeCheck } from './scopeGuard.ts';
 import { systemTempScope, type TempScope } from './tempFolders.ts';
@@ -180,6 +185,8 @@ export interface CompanionsDeps {
   projects(): Array<{ root: string; name: string }>;
   /** A session's project, title and profile; null when Seshboard doesn't know it. */
   session(id: string): { projectRoot: string | null; title: string; profileId: string | null } | null;
+  /** When a session on this computer went to Done, by you or its merge; null while it isn't there. */
+  archivedAt?(sessionId: string): number | null;
   status(sessionId: string): WorkerStatus | null;
   /** What a start in `projectRoot` runs with, as the orchestrator plans it (the project's mode, model and worktree). */
   plan(profileId: string | null, projectRoot: string, args: StartSessionArgs): { draft: LaterDraft; agent: { name: string } | null; workspace: 'worktree' | 'current' } | { error: string };
@@ -444,6 +451,8 @@ export class Companions {
   private readonly items = new Map<string, { companionId: string; projectRoot: string; title: string; reportBack: boolean }>();
   /** Sessions a companion started with `report_back`: a Session update goes to it when their turns end. */
   private readonly reporting = new Set<string>();
+  /** Questions whose job is neither in its computer's list nor in its Done (`remoteListed`): not looked up again until it is listed. */
+  private readonly goneJobs = new Set<string>();
   private readonly waits = new AgentWaits();
   private readonly limits = new MessageLimits(Date.now, () => this.deps.messageLimits?.() ?? { perHour: MESSAGES_PER_HOUR, withoutYou: MESSAGES_WITHOUT_YOU });
   /** `<companion session>\n<target>`: sessions you allowed a companion to message, until a restart (its rule's Ask). */
@@ -763,6 +772,8 @@ export class Companions {
   markSeen(id: string, seen: Readonly<Record<string, number>>): void {
     if (!this.deps.store.get(id)) throw new Error('That companion was deleted');
     if (this.deps.store.markSeen(id, seen)) this.deps.seenChanged?.(id, this.deps.store.seenOf(id));
+    // Done on a job's card or in its thread.
+    this.settleDoneQuestions();
   }
 
   /** The session a reply from the chat may go to: one the companion started, else why not. */
@@ -1009,7 +1020,7 @@ export class Companions {
         case 'start_session':
           return await this.startSession(companion, sessionId, args);
         case 'list_sessions':
-          return { text: this.listSessions(companion) };
+          return { text: this.listSessions(companion) + this.openQuestionsText(companion) };
         case 'find_sessions':
           return await this.findSessions(companion, sessionId, args);
         case 'read_session':
@@ -1036,6 +1047,8 @@ export class Companions {
           return this.findNotes(companion, args);
         case 'ask_user':
           return this.askUser(companion, args);
+        case 'close_question':
+          return this.closeQuestion(companion, args);
         case 'notify_me':
           // The phone says who it is from: "Nova: the Windows build passes."
           return await this.deps.sessionTool(sessionId, tool, typeof args.text === 'string' ? { ...args, text: `${companion.name}: ${args.text}` } : args);
@@ -1107,7 +1120,7 @@ export class Companions {
     if (hold) {
       const itemId = this.deps.queue(draft);
       this.items.set(itemId, { companionId: companion.id, projectRoot: project.root, title: args.title, reportBack: args.reportBack === true });
-      return { text: `The user allowed it. "${args.title}" waits in the queue: ${hold.detail} Seshboard starts it by itself in ${project.name}. Do not start it again. Tell the user it waits in the queue, and why.` };
+      return { text: `The user allowed it. "${args.title}" waits in the queue: ${hold.detail} Seshboard starts it by itself in ${project.name}. Do not start it again. Tell the user it waits in the queue, and why.${this.openQuestionsText(companion)}` };
     }
     let started: string;
     try {
@@ -1118,7 +1131,7 @@ export class Companions {
     this.adopt(companion.id, started, project.root, args.title, args.reportBack === true);
     const where = workspace === 'worktree' ? 'in its own worktree' : 'in the project’s folder';
     const follows = args.reportBack ? ' Seshboard sends you a Session update each time its turn ends.' : ' list_sessions and wait_for_session follow it.';
-    return { text: `The user allowed it. Started "${args.title}" in ${project.name} as session ${started}, ${where}${agent ? `, with ${agent.name}` : ''}.${follows}` };
+    return { text: `The user allowed it. Started "${args.title}" in ${project.name} as session ${started}, ${where}${agent ? `, with ${agent.name}` : ''}.${follows}${this.openQuestionsText(companion)}` };
   }
 
   /**
@@ -2111,10 +2124,108 @@ export class Companions {
   }
 
   /**
-   * You answered one of its questions: a choice sends it "Answer to “…”: <choice>" (about its job when it has one) and the
-   * card goes; Not now keeps the card, under Later.
+   * close_question: a question it asked that was answered or settled another way. Its card goes without a message to
+   * anyone; the reason is kept in the log.
    */
-  async answerQuestion(id: string, questionId: string, action: 'answer' | 'not-now', choice?: string): Promise<void> {
+  private closeQuestion(companion: StoredCompanion, args: Record<string, unknown>): OrchestratorToolResult {
+    const wanted = typeof args.question === 'string' ? args.question.trim() : '';
+    const reason = cardText(args.reason, 200);
+    if (!wanted || !reason) return fail('close_question needs the question (its words or its id) and a short reason.');
+    const meant = questionsMeant(this.deps.store.questionsOf(companion.id), wanted);
+    if (!meant.length) return fail(`No open question like that: it may be answered already.${this.openQuestionsText(companion)}`);
+    if (meant.length > 1) return fail(`More than one open question says that. Give its id:\n${meant.map(questionLine).join('\n')}`);
+    this.settleQuestion(companion, meant[0]!, reason);
+    this.deps.changed();
+    return { text: 'Closed. Its card is gone.' };
+  }
+
+  private settleQuestion(companion: StoredCompanion, question: CompanionQuestion, reason: string): void {
+    this.deps.store.setQuestionState(question.id, 'answered');
+    this.deps.log('info', `Companion ${companion.name}: a question closed without an answer (${reason})`);
+  }
+
+  /** What still waits for the user, at the end of list_sessions and of a start: so it can take back what is settled. Empty without any. */
+  private openQuestionsText(companion: StoredCompanion): string {
+    const open = this.deps.store.questionsOf(companion.id);
+    return open.length ? `\n\nYour open questions for the user (close_question takes back one that is settled):\n${open.map(questionLine).join('\n')}` : '';
+  }
+
+  /**
+   * Jobs whose work is now all committed and pushed, as the loose ends just found (`pushSettled`): the questions that only
+   * asked to commit or push it close by themselves. Only those asked before the job's last activity, so a question asked
+   * about what comes next (its branch is pushed, dev isn't) stays.
+   */
+  jobsPushed(jobs: ReadonlyArray<{ id: string; updatedAt: number }>): void {
+    let closed = false;
+    for (const companion of this.deps.store.list()) {
+      for (const question of this.deps.store.questionsOf(companion.id)) {
+        const job = jobs.find((j) => j.id === question.job);
+        if (!job || !asksToPush(question) || question.askedAt >= job.updatedAt) continue;
+        this.settleQuestion(companion, question, 'its job has nothing left to commit or push');
+        closed = true;
+      }
+    }
+    if (closed) this.deps.changed();
+  }
+
+  /**
+   * Closes the questions about a job that went to Done after they were asked: closing the session settles what was open
+   * about it, put off or not. `elsewhere`: when jobs on another computer went to Done there, by their key.
+   */
+  settleDoneQuestions(elsewhere: ReadonlyMap<string, number> = new Map()): void {
+    let closed = false;
+    for (const companion of this.deps.store.list()) {
+      const questions = this.deps.store.questionsOf(companion.id).filter((q) => q.job !== null);
+      if (!questions.length) continue;
+      const seen = this.deps.store.seenOf(companion.id);
+      for (const question of questions) {
+        const job = question.job!;
+        const done = Math.max(doneAtOf(seen, job) ?? 0, this.deps.archivedAt?.(job) ?? 0, elsewhere.get(job) ?? 0);
+        if (done < question.askedAt) continue;
+        this.settleQuestion(companion, question, 'its job is done');
+        closed = true;
+      }
+    }
+    if (closed) this.deps.changed();
+  }
+
+  /**
+   * A paired computer's session list changed: a job there with an open question that left the list may be in its Done,
+   * which `archived` reads. Asked once per question while the job stays away, so it is no polling.
+   */
+  async remoteListed(computerId: string, sessions: ReadonlyArray<{ id: string }>, archived: () => Promise<ReadonlyArray<{ id: string; archivedAt: number; inactive: boolean }>>): Promise<void> {
+    const listed = new Set(sessions.map((s) => remoteSessionKey(computerId, s.id)));
+    const missing: string[] = [];
+    for (const companion of this.deps.store.list()) {
+      for (const question of this.deps.store.questionsOf(companion.id)) {
+        if (!question.job || parseRemoteKey(question.job)?.computerId !== computerId) continue;
+        if (listed.has(question.job)) this.goneJobs.delete(question.id);
+        else if (!this.goneJobs.has(question.id)) missing.push(question.id);
+      }
+    }
+    if (!missing.length) return;
+    for (const id of missing) this.goneJobs.add(id);
+    try {
+      // One that went there by itself, after days without activity, was not closed by anyone.
+      const done = (await archived()).filter((s) => !s.inactive);
+      this.settleDoneQuestions(new Map(done.map((s) => [remoteSessionKey(computerId, s.id), s.archivedAt])));
+    } catch (error) {
+      for (const id of missing) this.goneJobs.delete(id);
+      this.deps.log('warn', `Companions: the Done list of another computer did not come: ${(error as Error).message}`);
+    }
+  }
+
+  /** The open questions of the companion whose chat this is about one of its jobs, for that job's session update. */
+  questionsAbout(chatSessionId: string, job: string): string[] {
+    const companion = this.ofSession(chatSessionId);
+    return companion ? this.deps.store.questionsOf(companion.id).filter((q) => q.job === job).map((q) => q.question) : [];
+  }
+
+  /**
+   * You answered one of its questions: a choice, or `text` in your own words, sends it "Answer to “…”: <answer>" (about its
+   * job when it has one) and the card goes; Not now keeps the card, under Later.
+   */
+  async answerQuestion(id: string, questionId: string, action: 'answer' | 'not-now', choice?: string, text?: string): Promise<void> {
     const companion = this.deps.store.get(id);
     if (!companion) throw new Error('No such companion.');
     const question = this.deps.store.questionsOf(id).find((q) => q.id === questionId);
@@ -2124,12 +2235,13 @@ export class Companions {
       this.deps.changed();
       return;
     }
-    if (!choice || !question.choices.includes(choice)) throw new Error('That is not one of its choices.');
+    const answer = questionAnswer(question, { choice, text });
+    if (answer === null) throw new Error('That is not one of its choices.');
     const started = question.job ? this.deps.store.sessionsOf(id).find((s) => s.sessionId === question.job) : undefined;
     const job = question.job ? { sessionId: question.job, title: started?.title ?? 'A session' } : null;
     this.deps.store.setQuestionState(questionId, 'answered');
     this.deps.changed();
-    await this.messageFromUser(id, questionAnswerMessage(question, choice, job), null);
+    await this.messageFromUser(id, questionAnswerMessage(question, answer, job), null);
   }
 
   questionsOf(id: string): CompanionQuestion[] {
@@ -2172,7 +2284,7 @@ export class Companions {
     if (choice === 'block') return fail(blockedText(companion, 'start sessions', project.name));
     const result = await this.deps.elsewhere.start(sessionId, project.root, args, choice !== 'allow');
     if (result.key) this.adopt(companion.id, result.key, project.root, args.title, args.reportBack === true, true);
-    return { text: result.text, ...(result.error ? { error: true } : {}), ...(result.blocked ? { blocked: result.blocked } : {}) };
+    return { text: result.text + (result.key ? this.openQuestionsText(companion) : ''), ...(result.error ? { error: true } : {}), ...(result.blocked ? { blocked: result.blocked } : {}) };
   }
 
   /**
@@ -2647,7 +2759,7 @@ export class Companions {
     const companion = this.deps.store.get(starter.companionId);
     if (!companion?.sessionId || ended === 'stopped' || !this.reporting.has(sessionId) || heard.has(companion.sessionId)) return;
     const pr = this.deps.pr(sessionId);
-    const update = writeSessionUpdate({ sessionId, title: starter.title, end, did: card?.did ?? [], need: end === 'waiting' ? (card?.need.text || card?.need.title || null) : null, pr: pr ? `#${pr.number} ${pr.state}, ${pr.url}` : null });
+    const update = writeSessionUpdate({ sessionId, title: starter.title, end, did: card?.did ?? [], need: end === 'waiting' ? (card?.need.text || card?.need.title || null) : null, pr: pr ? `#${pr.number} ${pr.state}, ${pr.url}` : null, questions: this.questionsAbout(companion.sessionId, sessionId) });
     this.noteTurnStart(companion.sessionId, null, '');
     void this.deps.send(companion.sessionId, this.withRelayNote(companion.sessionId, update)).catch((error: Error) => this.deps.log('warn', `Companion ${companion.name}: the update about ${sessionId} did not go: ${error.message}`));
   }
@@ -2667,6 +2779,9 @@ export class Companions {
     const own = this.ofSession(sessionId);
     if (own) this.deps.store.setSession(own.id, null);
     this.reporting.delete(sessionId);
+    for (const companion of this.deps.store.list()) {
+      for (const question of this.deps.store.questionsOf(companion.id)) if (question.job === sessionId) this.settleQuestion(companion, question, 'its job was deleted');
+    }
     if (this.deps.store.sessionRemoved(sessionId) || own) this.deps.changed();
   }
 }

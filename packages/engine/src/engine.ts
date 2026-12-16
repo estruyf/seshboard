@@ -42,6 +42,7 @@ import {
   type HookableComponent,
   type HandlerContext,
   type ComputerEvent,
+  type RemoteArchivedSession,
   type RemoteSessions,
   SESSION_TOOL_PREFIX,
   type MethodName,
@@ -1018,6 +1019,7 @@ export function createEngine(options: EngineOptions): Engine {
   const runStore = new RunStore(cache.db);
   /** Runs pipelines (set up with the schedules, below); sessions, limits and the registry poke it like the queue. */
   let runner: PipelineRunner | undefined;
+  let settleDoneQuestions: (() => void) | undefined;
   /** Event triggers (#180), set up with the schedules, below. */
   let triggerWatcher: TriggerWatcher | undefined;
   /** Titles scheduled runs once their transcript is there (set up with the schedules, below). */
@@ -1050,6 +1052,8 @@ export function createEngine(options: EngineOptions): Engine {
       runner?.check();
       scheduleSearchSync();
       if (change.complete) scanCompleteHook();
+      // A job went to Done (by you, a merge, a phone): a companion's questions about it are settled.
+      if (change.upserted.some((s) => s.archivedAt !== null && s.startedByCompanion)) settleDoneQuestions?.();
     },
     onTranscriptChanged: (id) => {
       transcripts.changed(id);
@@ -1871,6 +1875,7 @@ export function createEngine(options: EngineOptions): Engine {
     status: orchestratorStatus,
     info: (id) => links.info(id),
     pr: orchestratorPr,
+    openQuestions: (parentId, sessionId) => companions.questionsAbout(parentId, sessionId),
     catchUp: (id) => catchUpStore.get(id),
     brief: async (from, id, label) => {
       await links.warm(id);
@@ -2076,6 +2081,7 @@ export function createEngine(options: EngineOptions): Engine {
       const projectRoot = summary?.projectRoot ?? host?.projectRoot ?? null;
       return summary || host ? { projectRoot, title: summary?.title ?? '', profileId: summary?.profileId ?? host?.profileId ?? null } : null;
     },
+    archivedAt: (id) => sessions.get(id)?.archivedAt ?? null,
     status: (id) => orchestratorStatus(id),
     plan: (profileId, root, args) => orchestrator.plan(profileId, root, args),
     severalAgents: (root) => orchestratorAgents(root).length > 1,
@@ -2383,6 +2389,7 @@ export function createEngine(options: EngineOptions): Engine {
     adopted: (sessionId) => sessions.republish(sessionId),
     log,
   });
+  settleDoneQuestions = () => companions.settleDoneQuestions();
   // A job's card shows its pull request (#424, board 16): a new one, or a new state, sends the companions again.
   linkStore.onPrChanged = (sessionId) => companions.prChanged(sessionId);
   /** The companions other computers listed last (#424), so a message still finds one's chat while its computer is away. */
@@ -4727,7 +4734,7 @@ export function createEngine(options: EngineOptions): Engine {
         },
         notes: (id, path) => companions.notes(id, path),
         answer: (id, suggestionId, action) => companions.answer(id, suggestionId, action),
-        answerQuestion: (id, questionId, action, choice) => companions.answerQuestion(id, questionId, action, choice),
+        answerQuestion: (id, questionId, action, choice, text) => companions.answerQuestion(id, questionId, action, choice, text),
         asks: (sessionId) => companions.asks(sessionId),
         relays: (sessionId) => companions.relays(sessionId),
         seen: (id) => companions.seen(id),
@@ -4979,6 +4986,8 @@ export function createEngine(options: EngineOptions): Engine {
         // A session there that reports to one here (start_session with computer) ended a turn: its update (#419).
         // A companion's session there changed: its panel on the phone follows it (#424).
         if (event.name === 'sessions.changed' && companionStartedOn(event.computerId)) remote?.sessionsChanged();
+        // A companion's job there that left the list for its Done: the questions about it are settled.
+        if (event.name === 'sessions.changed') void companions.remoteListed(event.computerId, (event.payload as RemoteSessions).sessions, async () => ((await computers!.call(event.computerId, 'sessions.archived', {})) as { sessions: RemoteArchivedSession[] }).sessions);
         if (event.name === 'sessions.changed') void orchestrator.remoteListed(event.computerId, (event.payload as RemoteSessions).sessions).catch((error: Error) => log('warn', `Orchestrator: ${error.message}`));
       },
       log,
@@ -5156,6 +5165,7 @@ export function createEngine(options: EngineOptions): Engine {
       facts: async (root) => repoFacts(root, { env: (await shell.ready).env, pullRequests: pullRequestsFor(root, false), uncommitted: (path) => gitStatus.fresh(path, 'uncommitted', 30_000)?.files.length ?? null }),
       ownerOf: looseEndsOwner,
       merged: moveMerged,
+      pushed: (jobs) => companions.jobsPushed(jobs),
       emit: (map) => broadcast('sessions.looseEnds', { looseEnds: Object.fromEntries([...map].map(([owner, ends]) => [owner, [...ends]])) }),
       log: (message) => log('warn', message),
     },
@@ -5376,6 +5386,8 @@ export function createEngine(options: EngineOptions): Engine {
     }
     scanned = true;
     maybeRunOnLaunch();
+    // Questions about jobs that went to Done before their questions closed with them.
+    settleDoneQuestions?.();
     // Reminders that came due while Seshboard was closed.
     checkReminders();
     // Loose ends need the sessions: the first look waits for the first full scan.
@@ -6627,9 +6639,9 @@ export function createEngine(options: EngineOptions): Engine {
         throw new RpcError('NOT_FOUND', (error as Error).message);
       }
     },
-    'companions.question': async ({ id, questionId, action, choice }) => {
+    'companions.question': async ({ id, questionId, action, choice, text }) => {
       try {
-        await companions.answerQuestion(id, questionId, action, choice);
+        await companions.answerQuestion(id, questionId, action, choice, text);
       } catch (error) {
         throw new RpcError('INVALID', (error as Error).message);
       }

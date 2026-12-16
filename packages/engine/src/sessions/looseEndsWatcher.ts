@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { GitLooseEnd } from '@seshboard/protocol';
-import { attributeLooseEnds, changedOwners, mergeLooseEnds, type BranchSession, type RepoFacts } from './looseEnds.ts';
+import { attributeLooseEnds, changedOwners, mergeLooseEnds, pushSettled, type BranchSession, type RepoFacts } from './looseEnds.ts';
 
 /** Looked at again every few minutes while a window has focus, every 15 without (git and gh cost processes). */
 export const FOREGROUND_EVERY_MS = 3 * 60_000;
@@ -25,6 +25,8 @@ export interface LooseEndsWatcherOptions {
   emit(looseEnds: ReadonlyMap<string, readonly GitLooseEnd[]>): void;
   /** After a look with git and GitHub known, with the loose ends found then: moves merged sessions to Done (`mergedDone.ts`). */
   merged?(repo: RepoToCheck, facts: RepoFacts, looseEnds: ReadonlySet<string>): void;
+  /** After a look with git and GitHub known: the sessions that had changes or commits left and now have none (`pushSettled`). */
+  pushed?(sessions: readonly BranchSession[]): void;
   log?(message: string): void;
 }
 
@@ -151,7 +153,11 @@ export class LooseEndsWatcher {
         else this.current.delete(owner);
       }
       this.store?.save(repo.root, new Map([...this.current].filter(([, e]) => e.root === repo.root).map(([owner, e]) => [owner, e.ends])));
-      if (facts && github) this.options.merged?.(repo, facts, this.owners());
+      if (facts && github) {
+        this.options.merged?.(repo, facts, this.owners());
+        const settled = pushSettled(facts, repo.sessions, before);
+        if (settled.length) this.options.pushed?.(settled);
+      }
     }
     if (changedOwners(before, this.all()).length) this.options.emit(this.all());
     if (!roots) this.schedule(this.foreground ? FOREGROUND_EVERY_MS : BACKGROUND_EVERY_MS);

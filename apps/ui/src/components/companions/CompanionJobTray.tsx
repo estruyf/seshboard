@@ -1,27 +1,29 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { ChevronDown, Search } from 'lucide-react';
-import { jobMatches, startOfDay, trayButtons, trayCounts, trayGroups, trayHeight, trayView, TRAY_LABEL, type CompanionQuestion, type NamedCompanion, type TrayCard, type TrayState } from '@seshboard/protocol/client';
+import { jobMatches, laterLabel, settledChoice, startOfDay, trayButtons, trayCounts, trayGroups, trayHeight, trayView, TRAY_LABEL, type CompanionQuestion, type NamedCompanion, type TrayCard, type TrayState } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { shortAge } from '../../lib/format.ts';
 import { matches } from '../../lib/shortcuts.ts';
 import { useReducedMotion } from '../../lib/useMedia.ts';
 import { useCompanionTray } from '../../state/companionTrayStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
+import { toast } from '../../state/toastStore.ts';
 import { ProjectIcon } from '../ProjectIcon.tsx';
 import { Button } from '../ui/Button.tsx';
 import { FIELD } from '../ui/fieldStyles.ts';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
-import { laneVars, REVIEW_DOT, useJobLine, type CompanionOverviewValue } from './CompanionOverview.tsx';
+import { HeaderJobChip, laneVars, REVIEW_DOT, useJobLine, type CompanionOverviewValue } from './CompanionOverview.tsx';
 import { CHIP_DOT, type ChatJob } from './companionReplyState.ts';
-import { trayFadeMask, trayJobActions, trayQuestionActions, trayScroll, TRAY_ROW, type TrayAction } from './companionTrayCards.ts';
+import { trayFadeMask, trayJobActions, trayListHeight, trayQuestionActions, trayScroll, trayScrollToCard, TRAY_ROW, type TrayAction } from './companionTrayCards.ts';
 import { answersOnCard } from './jobAsk.ts';
 import { useAnswerJobAsk, useJobAsk } from './JobQuestionCard.tsx';
 import { TrayCardFrame } from './TrayCardFrame.tsx';
+import { TrayQuestionFrame } from './TrayQuestionFrame.tsx';
 
 /*
  * The job tray above a companion's message box (#424, board 17): one row of states with counts (a tablist), and the
  * picked state's jobs as compact cards with their next action. The companion's open questions (ask_user) are cards
- * under Needs you. Open, the list keeps one height while you switch states (`trayHeight`), so the chat never jumps;
+ * under Needs you, which open in place (`TrayQuestionFrame`). Open, the list keeps one height while you switch states (`trayHeight`), so the chat never jumps;
  * past three rows it scrolls inside.
  */
 
@@ -31,7 +33,20 @@ const STATE_DOT: Record<TrayState, string> = { 'needs-you': CHIP_DOT['needs-you'
 /** What an empty state says in its list. */
 const EMPTY: Record<TrayState, string> = { 'needs-you': 'Nothing needs you.', running: 'Nothing is working.', review: 'Nothing to review.', 'follow-up': 'Nothing to follow up.', done: 'Nothing done today.' };
 
-export function CompanionJobTray({ companion, jobs, news, overview, active }: { companion: NamedCompanion; jobs: readonly ChatJob[]; news: { jobs: ReadonlySet<string>; states: ReadonlySet<string> }; overview: CompanionOverviewValue; active: boolean }) {
+/** What the question cards share: whose they are, which one is open, and the answers being written. */
+interface QuestionView {
+  companion: NamedCompanion;
+  overview: CompanionOverviewValue;
+  now: number;
+  openId: string | null;
+  onToggle(id: string): void;
+  drafts: Readonly<Record<string, string>>;
+  onDraft(id: string, text: string): void;
+  askedIn(question: CompanionQuestion): string | null;
+  onSee(key: string): void;
+}
+
+export function CompanionJobTray({ companion, jobs, news, overview, active, askedIn, onSee }: { companion: NamedCompanion; jobs: readonly ChatJob[]; news: { jobs: ReadonlySet<string>; states: ReadonlySet<string> }; overview: CompanionOverviewValue; active: boolean; /** The key of the message a question was asked in, or null. */ askedIn(question: CompanionQuestion): string | null; /** Scrolls the chat to a message and flashes it. */ onSee(key: string): void }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 60_000);
@@ -42,6 +57,11 @@ export function CompanionJobTray({ companion, jobs, news, overview, active }: { 
   const counts = useMemo(() => trayCounts(groups), [groups]);
   const choice = useCompanionTray((s) => s.choices[companion.id] ?? null);
   const view = trayView(choice, counts);
+  // Answered or put off: the next thing that needs you opens the tray again, though the count is no higher than before.
+  useEffect(() => {
+    const settled = settledChoice(choice, counts);
+    if (settled) useCompanionTray.getState().choose(companion.id, settled);
+  }, [choice, counts, companion.id]);
   const buttons = trayButtons(counts);
   const choose = (open: boolean, state: TrayState) => useCompanionTray.getState().choose(companion.id, { open, state, needsYou: counts['needs-you'] });
   const tabs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -138,6 +158,8 @@ export function CompanionJobTray({ companion, jobs, news, overview, active }: { 
         overview={overview}
         now={now}
         searchRef={searchRef}
+        askedIn={askedIn}
+        onSee={onSee}
       />
     </div>
   );
@@ -145,8 +167,8 @@ export function CompanionJobTray({ companion, jobs, news, overview, active }: { 
 
 /**
  * The picked state's list: the tray's fixed height, its cards from the top, calm space under a short list, and inside
- * scroll with a fade and "+n more" past three rows. Done adds Earlier with its search; Needs you its questions under
- * Later, folded.
+ * scroll with a fade and "+n more" past three rows. Done adds Earlier with its search; Needs you the questions you put
+ * off, folded (`laterLabel`).
  */
 function TrayList({
   id,
@@ -162,6 +184,8 @@ function TrayList({
   overview,
   now,
   searchRef,
+  askedIn,
+  onSee,
 }: {
   id: string;
   labelledBy: string;
@@ -170,23 +194,44 @@ function TrayList({
   cards: ReadonlyArray<TrayCard<ChatJob, CompanionQuestion>>;
   later: readonly CompanionQuestion[];
   earlier: readonly ChatJob[];
+  /** What the counts ask for (`trayHeight`). */
   height: number;
   companion: NamedCompanion;
   news: ReadonlySet<string>;
   overview: CompanionOverviewValue;
   now: number;
   searchRef: React.RefObject<HTMLInputElement | null>;
+  askedIn(question: CompanionQuestion): string | null;
+  onSee(key: string): void;
 }) {
   const reduced = useReducedMotion();
   const scrollRef = useRef<HTMLDivElement>(null);
   // What is below the list's bottom edge: the fade and "+n more" show only while something is.
   const [scroll, setScroll] = useState({ more: false, below: 0 });
   const [laterOpen, setLaterOpen] = useState(false);
+  // The open question and the answers being written: kept while you look at another state.
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({});
+  const view: QuestionView = {
+    companion,
+    overview,
+    now,
+    openId,
+    onToggle: (question) => setOpenId((open) => (open === question ? null : question)),
+    drafts,
+    onDraft: (question, text) => setDrafts((all) => ({ ...all, [question]: text })),
+    askedIn,
+    onSee,
+  };
+  // How tall Needs you's cards are, as last shown: the list is that tall in every state (`trayListHeight`).
+  const [needsYou, setNeedsYou] = useState(0);
+  const shown = trayListHeight(height, needsYou);
   const [query, setQuery] = useState('');
   const found = useMemo(() => earlier.filter((j) => jobMatches(j, query)), [earlier, query]);
   const measure = () => {
     const el = scrollRef.current;
     if (!el) return;
+    if (state === 'needs-you') setNeedsYou(cards.length || later.length ? (el.firstElementChild as HTMLElement | null)?.offsetHeight ?? 0 : 0);
     // A row is a direct item of the list (a card, Later, Earlier), as `trayHeight` counts them.
     const rows = [...el.querySelectorAll<HTMLElement>(':scope > ul > li')].map((li) => li.offsetTop + li.offsetHeight);
     const next = trayScroll(el, rows);
@@ -196,7 +241,16 @@ function TrayList({
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: 0 });
   }, [state]);
-  useEffect(() => {
+  // An opened question shows from its top, in the height the list is about to have.
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    const card = openId && el?.querySelector<HTMLElement>(`[data-job-tray-question="${CSS.escape(openId)}"]`);
+    if (!el || !card) return;
+    const tall = trayListHeight(height, (el.firstElementChild as HTMLElement | null)?.offsetHeight ?? 0);
+    el.scrollTo({ top: trayScrollToCard(el.scrollTop, tall, { top: card.offsetTop, height: card.offsetHeight }) });
+  }, [openId]);
+  // Before the paint, so a tall question never shows in a short list first.
+  useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
     measure();
@@ -204,7 +258,7 @@ function TrayList({
     observer.observe(el);
     if (el.firstElementChild) observer.observe(el.firstElementChild);
     return () => observer.disconnect();
-  }, [open, state, cards.length, later.length, laterOpen, found.length]);
+  }, [open, state, cards.length, later.length, laterOpen, found.length, openId]);
   // "+n more" scrolls down by what is in view, less a row, so the row you were on stays as context.
   const scrollOn = () => {
     const el = scrollRef.current;
@@ -218,9 +272,9 @@ function TrayList({
       role="tabpanel"
       aria-labelledby={labelledBy}
       className="relative mt-1 min-w-0"
-      style={{ height, transition: reduced ? 'none' : 'height 150ms ease' }}
+      style={{ height: shown, transition: reduced ? 'none' : 'height 150ms ease' }}
       data-job-tray-list={state}
-      data-job-tray-height={height}
+      data-job-tray-height={shown}
     >
       {/* The fade is a mask on the scroller, not an overlay: cards, stripes and corners fade alike into the tray's own
           colour, in light and dark. No scrollbar: the fade and "+n more" say there is more. */}
@@ -238,22 +292,27 @@ function TrayList({
           </p>
         ) : (
           <ul className="flex min-w-0 flex-col gap-1" aria-label={TRAY_LABEL[state]}>
+            {!cards.length && later.length > 0 && (
+              <li className="px-2.5 pt-2 text-ui text-muted" data-job-tray-empty>
+                {EMPTY[state]}
+              </li>
+            )}
             {cards.map((card) =>
               card.kind === 'job' ? (
                 <TrayJobCard key={card.job.id} job={card.job} fresh={news.has(card.job.id)} overview={overview} />
               ) : (
-                <TrayQuestionCard key={card.question.id} question={card.question} companion={companion} now={now} later={false} />
+                <TrayQuestionCard key={card.question.id} question={card.question} later={false} view={view} />
               ),
             )}
             {later.length > 0 && (
               <li className="flex min-w-0 flex-col gap-1" data-job-tray-later={later.length}>
                 <Button variant="quiet" size="sm" aria-expanded={laterOpen} onClick={() => setLaterOpen((o) => !o)} className="self-start" data-job-tray-later-toggle>
-                  <ChevronDown size={13} aria-hidden className={laterOpen ? '' : '-rotate-90'} /> Later {later.length}
+                  <ChevronDown size={13} aria-hidden className={laterOpen ? '' : '-rotate-90'} /> {laterLabel(later.length)}
                 </Button>
                 {laterOpen && (
-                  <ul className="flex min-w-0 flex-col gap-1" aria-label="Later">
+                  <ul className="flex min-w-0 flex-col gap-1" aria-label={laterLabel(later.length)}>
                     {later.map((q) => (
-                      <TrayQuestionCard key={q.id} question={q} companion={companion} now={now} later />
+                      <TrayQuestionCard key={q.id} question={q} later view={view} />
                     ))}
                   </ul>
                 )}
@@ -359,42 +418,54 @@ function TrayJobCard({ job, fresh, overview }: { job: ChatJob; fresh: boolean; o
   );
 }
 
-/** One of the companion's questions: its 20px head with question eyes, the question, "Nova asks · 2h", the choices and Not now. */
-function TrayQuestionCard({ question, companion, now, later }: { question: CompanionQuestion; companion: NamedCompanion; now: number; later: boolean }) {
+/**
+ * One of the companion's questions (`TrayQuestionFrame`): its 20px head with question eyes, the question, "Nova asks · 2h",
+ * the choices and Not now. Open: the whole question, where it was asked, its job and your own answer.
+ */
+function TrayQuestionCard({ question, later, view }: { question: CompanionQuestion; later: boolean; view: QuestionView }) {
+  const { companion, overview, now } = view;
   const connection = useEngineConnection();
   const [busy, setBusy] = useState(false);
-  const respond = async (choice: string | null) => {
+  const respond = async (answer: { choice: string } | { text: string } | null) => {
     if (busy || connection.status !== 'connected') return;
     setBusy(true);
     try {
-      await connection.client.call('companions.question', { id: companion.id, questionId: question.id, ...(choice === null ? { action: 'not-now' as const } : { action: 'answer' as const, choice }) });
-    } catch {
-      // Gone already (answered elsewhere): the list catches up with the next change.
+      await connection.client.call('companions.question', { id: companion.id, questionId: question.id, ...(answer === null ? { action: 'not-now' as const } : { action: 'answer' as const, ...answer }) });
+    } catch (error) {
+      // Answered elsewhere or taken back meanwhile (the list catches up with the next change), or it didn't go.
+      toast((error as Error).message);
     }
     setBusy(false);
   };
+  const open = view.openId === question.id;
+  const job = question.job ? overview.jobs.get(question.job) : undefined;
+  const asked = open ? view.askedIn(question) : null;
   return (
-    <li className="relative flex min-h-14 min-w-0 shrink-0 items-center gap-2 rounded-[10px] bg-bg py-1.5 pr-1.5 pl-3" data-job-tray-question={question.id} data-job-tray-question-later={later || undefined}>
-      <span className="relative size-5 shrink-0" aria-hidden>
-        <span className="absolute top-0 left-0 origin-top-left scale-[0.8333]">
-          <CompanionAvatar companion={companion} state="question" size={24} labelled={false} />
+    <TrayQuestionFrame
+      id={question.id}
+      question={question.question}
+      by={`${companion.name} asks · ${shortAge(question.askedAt, now)}`}
+      face={
+        <span className="relative mt-0.5 size-5 shrink-0" aria-hidden>
+          <span className="absolute top-0 left-0 origin-top-left scale-[0.8333]">
+            <CompanionAvatar companion={companion} state="question" size={24} labelled={false} />
+          </span>
         </span>
-      </span>
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="min-w-0 truncate text-ui font-semibold text-text" data-tooltip={question.question} data-job-tray-question-text>
-          {question.question}
-        </span>
-        <span className="truncate text-meta text-muted">
-          {companion.name} asks · {shortAge(question.askedAt, now)}
-        </span>
-      </span>
-      <span className="flex shrink-0 flex-wrap items-center justify-end gap-1">
-        {trayQuestionActions(question, later).map((action) => (
-          <Button key={action.label} size="sm" variant={action.primary ? 'primary' : 'secondary'} disabled={busy} aria-busy={busy && action.primary ? true : undefined} aria-label={action.aria} onClick={() => void respond(action.choice)} data-job-tray-choice={action.choice ?? 'not-now'}>
-            {action.label}
-          </Button>
-        ))}
-      </span>
-    </li>
+      }
+      open={open}
+      onToggle={() => view.onToggle(question.id)}
+      choices={trayQuestionActions(question, later).map((action) => (
+        <Button key={action.label} size="sm" variant={action.primary ? 'primary' : 'secondary'} disabled={busy} aria-busy={busy && action.primary ? true : undefined} aria-label={action.aria} onClick={() => void respond(action.choice === null ? null : { choice: action.choice })} data-job-tray-choice={action.choice ?? 'not-now'}>
+          {action.label}
+        </Button>
+      ))}
+      onSee={asked ? () => view.onSee(asked) : null}
+      job={job ? <HeaderJobChip job={job} maxWidth={280} onOpen={overview.open} /> : null}
+      draft={view.drafts[question.id] ?? ''}
+      onDraft={(text) => view.onDraft(question.id, text)}
+      onOwnAnswer={(text) => void respond({ text })}
+      busy={busy}
+      later={later}
+    />
   );
 }

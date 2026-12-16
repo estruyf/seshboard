@@ -1649,6 +1649,23 @@ describe('engine over a MessagePort', () => {
     expect(trashed).toEqual([]);
   });
 
+  it('closes a companion’s questions about a session once that session goes to Done', async () => {
+    const { client, dataDir } = connect({ sdk: fakeSdk([]) });
+    await new Promise((resolve) => client.on('sessions.changed', resolve));
+    const { id } = await client.call('companions.create', { draft: { name: 'Nova', projects: null, profileId: null, model: null, effort: null, instructions: '' } });
+    const db = new DatabaseSync(join(dataDir, 'cache.sqlite'));
+    db.prepare("INSERT INTO companion_sessions (companion_id, session_id, project_root, title, kind, started_at) VALUES (?, ?, ?, 'Fix it', 'started', 1)").run(id, SESSION_ID, PARSER);
+    const ask = db.prepare("INSERT INTO companion_questions (id, companion_id, job, question, choices_json, state, asked_at) VALUES (?, ?, ?, ?, '[\"Yes\"]', ?, ?)");
+    ask.run('q1', id, SESSION_ID, 'Merge it?', 'later', Date.now() - 1_000);
+    ask.run('q2', id, null, 'What next?', 'later', Date.now() - 1_000);
+    db.close();
+    const left = async () => (await client.call('companions.list', {})).companions[0]!.questions.map((q) => q.id);
+    await client.call('sessions.setFlags', { sessionId: SESSION_ID, pinned: true });
+    expect(await left()).toEqual(['q1', 'q2']);
+    await client.call('sessions.setFlags', { sessionId: SESSION_ID, archived: true });
+    expect(await left()).toEqual(['q2']);
+  });
+
   it('refuses to delete sessions when nothing can move them to the Trash', async () => {
     const { client, projectDir } = connect({ noTrash: true });
     await new Promise((resolve) => client.on('sessions.changed', resolve));

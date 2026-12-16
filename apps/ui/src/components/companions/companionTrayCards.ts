@@ -1,4 +1,4 @@
-import type { FollowUpAction } from '@seshboard/protocol/client';
+import { TRAY_ROWS, type FollowUpAction } from '@seshboard/protocol/client';
 import type { ChatJob } from './companionReplyState.ts';
 
 /*
@@ -61,6 +61,20 @@ export function trayQuestionActions(question: { question: string; choices: reado
 
 /** The row height of a card in the tray, its gap included (px): `trayHeight` multiplies it. */
 export const TRAY_ROW = 60;
+
+/**
+ * The open list's height: the rows its counts ask for (`trayHeight`), or what Needs you's cards take (`needsYou`, px,
+ * measured) when that is more: a question on two lines, or an open one, is taller than a row. Never past three rows,
+ * where the list scrolls, and the same for every state, so switching states still changes nothing.
+ */
+export function trayListHeight(rows: number, needsYou: number): number {
+  return Math.max(rows, Math.min(TRAY_ROWS * TRAY_ROW, needsYou));
+}
+
+/** Where the list scrolls to when a card opens: nowhere when all of it shows in `height`, else with the card at the top. */
+export function trayScrollToCard(scrollTop: number, height: number, card: { top: number; height: number }): number {
+  return card.top >= scrollTop && card.top + card.height <= scrollTop + height ? scrollTop : card.top;
+}
 
 /** How tall the fade at the bottom of the tray's list is (px): it covers the lower part of the last row in view. */
 export const TRAY_FADE = 48;

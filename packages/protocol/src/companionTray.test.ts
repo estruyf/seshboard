@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { JobFilterItem, JobFilterState } from './companionJobFilter.ts';
-import { trayButtons, trayCounts, trayGroups, trayHeight, trayView, type TrayQuestion, type TrayState } from './companionTray.ts';
+import { laterLabel, settledChoice, trayButtons, trayCounts, trayGroups, trayHeight, trayView, type TrayQuestion, type TrayState } from './companionTray.ts';
 
 const job = (id: string, state: JobFilterState, since: number, startedAt = since): JobFilterItem => ({ id, title: id, project: 'acme', state, at: since, since, startedAt });
 const question = (id: string, askedAt: number, later = false): TrayQuestion => ({ id, askedAt, ...(later ? { later } : {}) });
@@ -49,9 +49,14 @@ describe('trayGroups: the order per state', () => {
 });
 
 describe('trayCounts and the row', () => {
-  it('counts each state, Needs you with its questions (Later too) and Done with today’s only', () => {
+  it('counts each state, Needs you with its questions (not the ones put off) and Done with today’s only', () => {
     const groups = trayGroups([job('a', 'needs-you', 1_100), job('b', 'running', 1_100), job('c', 'done', 1_100), job('d', 'done', 10)], [question('q', 1_200), question('l', 1_300, true)], DAY);
-    expect(trayCounts(groups)).toEqual(counts({ 'needs-you': 3, running: 1, done: 1 }));
+    expect(trayCounts(groups)).toEqual(counts({ 'needs-you': 2, running: 1, done: 1 }));
+  });
+
+  it('counts nothing for questions that are all put off, and says what their line holds', () => {
+    expect(trayCounts(trayGroups([], [question('a', 1, true), question('b', 2, true)], DAY))).toEqual(counts({}));
+    expect([laterLabel(1), laterLabel(3)]).toEqual(['1 question for later', '3 questions for later']);
   });
 
   it('hides To follow up while it is empty, and only it', () => {
@@ -76,6 +81,15 @@ describe('trayView: the default state and folding', () => {
 
   it('opens on Needs you again when something new needs you', () => {
     expect(trayView({ open: false, state: 'done', needsYou: 0 }, counts({ 'needs-you': 1 }))).toEqual({ open: true, state: 'needs-you' });
+  });
+
+  it('opens for the next question after one was put off or answered', () => {
+    const folded = { open: false, state: 'needs-you' as const, needsYou: 1 };
+    expect(settledChoice(folded, counts({ 'needs-you': 1 }))).toBeNull();
+    expect(settledChoice(null, counts({}))).toBeNull();
+    const settled = settledChoice(folded, counts({}));
+    expect(settled).toEqual({ ...folded, needsYou: 0 });
+    expect(trayView(settled, counts({ 'needs-you': 1 }))).toEqual({ open: true, state: 'needs-you' });
   });
 
   it('leaves To follow up once it empties', () => {
