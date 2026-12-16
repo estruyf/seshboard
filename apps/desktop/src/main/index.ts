@@ -8048,7 +8048,7 @@ async function runSyncJoinStep(win: BrowserWindow): Promise<string> {
   await d.click('[data-sync-setup]');
   if (!(await d.wait(d.has('[data-sync-url]')))) return 'the setup dialog did not open';
   await d.type('[data-sync-url]', repo);
-  if (!(await d.wait(d.has('[data-sync-setup-dialog="join"] [data-sync-unlock-field="passphrase"]'), 30_000))) return 'a repository with sync data did not switch to joining it with a passphrase';
+  if (!(await d.wait(d.has('[data-sync-setup-dialog="join"] [data-sync-unlock-field="passphrase"]'), 30_000))) return `a repository with sync data did not switch to joining it with a passphrase: ${String(await d.js("document.querySelector('[data-sync-setup-error], [data-sync-check]')?.textContent ?? 'no check shown'"))}`;
   await d.type('[data-sync-unlock-field="passphrase"]', 'not the passphrase');
   await d.click('[data-sync-setup-continue]');
   if (!(await d.wait(d.has('[data-sync-setup-error]'), 20_000))) return 'a wrong passphrase was not refused';
@@ -14249,6 +14249,10 @@ async function runComposerScreenshotStep(win: BrowserWindow): Promise<string> {
   return 'ok: the camera in the message box attached a screenshot, a click showed it full size, and × took it off';
 }
 
+/** Which Quick start row ↩ picks, and the row under the pointer: a pointer resting there can select it. */
+const quickStartSelection = (js: (code: string) => Promise<unknown>): Promise<unknown> =>
+  js(`(() => { const name = (e) => e?.innerText.split('\\n')[0] ?? 'none'; return 'selected: ' + name(document.querySelector('[data-quick-start] [role=option][aria-selected="true"]')) + ', under the pointer: ' + name(document.querySelector('[data-quick-start] [role=option]:hover')); })()`);
+
 /**
  * The first screen starts on Actions › Take a screenshot: ↩ hides the panel for the picker (a stand-in that writes a
  * small PNG), the panel comes back with the picture attached and the first project selected, and picking it keeps it.
@@ -14259,7 +14263,7 @@ function runQuickStartScreenshotStep(): Promise<string> {
     const onShot = "document.querySelector('[data-quick-start-action-row=\"screenshot\"]')?.getAttribute('aria-selected') === 'true'";
     const sections = "JSON.stringify([...document.querySelectorAll('[data-quick-start-section]')].map((s) => s.dataset.quickStartSection))";
     if (!(await waitInPage(panel, "document.querySelector('[data-quick-start-section]')?.dataset.quickStartSection === 'actions'", 3_000))) return `failed: Actions is not the first section (${await js(sections)})`;
-    if (!(await waitInPage(panel, onShot, 3_000))) return 'failed: the list does not start on Take a screenshot';
+    if (!(await waitInPage(panel, onShot, 3_000))) return `failed: the list does not start on Take a screenshot (${String(await quickStartSelection(js))})`;
     // Typing ranks the actions with the projects in one list: the best match is selected, whatever kind it is.
     await js("document.querySelector('[data-quick-start-field]').focus()");
     panel.webContents.insertText('scree');
@@ -14384,7 +14388,7 @@ async function runQuickStartActionOrderStep(): Promise<string> {
     const shown = (await js(ids)) as string[];
     const expected = [...shown].sort((x, y) => (scores[y] ?? 0) - (scores[x] ?? 0));
     if (shown.join() !== expected.join()) return `failed: the actions are ${shown.join(', ')}, their scores say ${expected.join(', ')}`;
-    if (!(await js("document.querySelector('[data-quick-start-action-row]')?.getAttribute('aria-selected') === 'true'"))) return 'failed: the first action is not the one Enter picks';
+    if (!(await js("document.querySelector('[data-quick-start-action-row]')?.getAttribute('aria-selected') === 'true'"))) return `failed: the first action is not the one Enter picks (${String(await quickStartSelection(js))})`;
     return `ok: using Open Seshboard raised its score, and the next opening lists the actions by use (${shown.join(', ')})`;
   });
 }

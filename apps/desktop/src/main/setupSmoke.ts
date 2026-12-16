@@ -170,7 +170,7 @@ export async function runSetupSessionsStep(win: BrowserWindow, deps: SetupSmoke)
     const unchecked = (await js(win, `[...document.querySelectorAll('[data-setup-project-box]')].filter((el) => el.getAttribute('aria-checked') === 'false').map((el) => el.getAttribute('data-setup-project-box'))`)) as string[];
     picked = unchecked.find((root) => existsSync(root)) ?? null;
     if (picked) {
-      const box = `document.querySelector('[data-setup-project-box="' + ${JSON.stringify(picked)} + '"]')`;
+      const box = `document.querySelector('[data-setup-project-box="' + CSS.escape(${JSON.stringify(picked)}) + '"]')`;
       await js(win, `${box}.click()`);
       if (!(await waitInPage(win, isAdded(picked), 3_000))) return `checking ${picked} did not add it`;
       if (!(await waitInPage(win, `${box}.getAttribute('aria-checked') === 'true'`, 3_000))) return 'the box did not show the project as added';
@@ -189,7 +189,7 @@ export async function runSetupSessionsStep(win: BrowserWindow, deps: SetupSmoke)
     return `ok: ${facts.heading}, a box adds and removes a project, the switch sets the sidebar's scope`;
   } finally {
     // A project the step added and could not remove above: one more try.
-    if (picked && (await js(win, isAdded(picked)).catch(() => false))) await js(win, `document.querySelector('[data-setup-project-box="' + ${JSON.stringify(picked)} + '"]')?.click()`).catch(() => {});
+    if (picked && (await js(win, isAdded(picked)).catch(() => false))) await js(win, `document.querySelector('[data-setup-project-box="' + CSS.escape(${JSON.stringify(picked)}) + '"]')?.click()`).catch(() => {});
     await close(win);
     deps.update({ sessionScope: scope });
   }
