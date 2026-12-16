@@ -1,4 +1,5 @@
 import { startLinkedSession } from '../newSession/linkedSession.ts';
+import { worktreeEntry, worktreeGone } from '../newSession/worktreeSession.tsx';
 import { restoreFrom, trashName } from '../../lib/platform.ts';
 import { formatKeys, keysFor } from '../../lib/shortcuts.ts';
 import { useState, type ReactNode } from 'react';
@@ -37,6 +38,7 @@ import { runPipelineSubmenu } from '../pipelines/pipelineMenu.tsx';
 import { archiveTree, askDeleteTree, isTreeParent, treeSize } from '../pipelines/RunTreeDialogs.tsx';
 import { QUICK_UNDO, quickActionToast, type QuickActionMethod } from './quickActions.ts';
 import { quickActionDone } from './quickUndo.ts';
+import { rowStartOf, worktreeFolderOf } from './rowStart.ts';
 import { useLooseEnds } from '../../state/looseEndsStore.ts';
 import { leftBehind, rowLooseEnds } from '../../state/looseEndsText.ts';
 import { useLater } from '../../state/laterStore.ts';
@@ -193,11 +195,11 @@ export function useSessionMenu(order: readonly string[], onDeleted?: () => void)
 
   const runMethod = (method: QuickActionMethod, data: SessionRowData, then?: () => void) => {
     switch (method) {
-      case 'newHere': {
-        // The session's own folder, so one in a worktree starts the new one in that worktree.
-        const folder = data.summary?.cwd;
-        if (!folder) return;
-        useProjects.getState().startIn(folder);
+      case 'newSession': {
+        // The project the row is listed under, never the session's own worktree (that is in the menu).
+        const start = rowStartOf(data, useProjects.getState());
+        if (!start) return;
+        useProjects.getState().startIn(start.folder);
         useSessions.getState().openNewSession();
         return then?.();
       }
@@ -220,7 +222,7 @@ export function useSessionMenu(order: readonly string[], onDeleted?: () => void)
   };
 
   const quickAction = (method: QuickActionMethod, data: SessionRowData) => {
-    if (method === 'stop' || method === 'newHere') return runMethod(method, data);
+    if (method === 'stop' || method === 'newSession') return runMethod(method, data);
     // Done with something left behind says what (an unsent message asks first, elsewhere).
     const queued = useLater.getState().items.some((item) => item.waitFor.kind === 'session' && item.waitFor.sessionId === data.id);
     const left = method === 'archive' ? leftBehind(rowLooseEnds(useLooseEnds.getState().byOwner.get(data.id) ?? [], { draft: false, queued })) : null;
@@ -266,6 +268,8 @@ export function useSessionMenu(order: readonly string[], onDeleted?: () => void)
     // Removing the project from here read as removing the session; that lives in the project menus.
     const projectEntries = projectIcons.entries(data.projectRoot, at, { remove: false, nested: true });
     const projectName = projects.get(data.projectRoot)?.name ?? data.projectRoot.split(/[\\/]/).filter(Boolean).at(-1) ?? data.projectRoot;
+    // Only here, not on the row's +: two agents in one worktree can overwrite each other's work, so it is a choice.
+    const worktree = worktreeFolderOf(data.summary);
     // The project's choices in one submenu, so the session's own items stay in view.
     const projectMenu: MenuEntry[] = projectEntries.length
       ? [{ label: 'Project', hint: projectName, submenu: [{ title: projectName, detail: data.projectRoot }, ...projectEntries], data: { 'data-session-project-menu': true } }]
@@ -301,6 +305,7 @@ export function useSessionMenu(order: readonly string[], onDeleted?: () => void)
         'separator',
         { label: 'Open beside', hint: '⌥-click', onSelect: () => useSessions.getState().openBeside(data.id) },
         { label: 'Open in new window', hint: formatKeys(keysFor('session.new-window')), onSelect: () => popOut(data.id) },
+        ...(worktree ? [worktreeEntry(worktree)] : []),
         { label: 'New session linked to this one', onSelect: () => data.summary && startLinkedSession({ id: data.id, title: data.title, projectRoot: data.summary.projectRoot }), disabled: !data.summary, data: { 'data-new-linked-session': true } },
         // A run row (#179) has no conversation to be the parent of another run.
         ...(isRunRowId(data.id) || !canPipeline ? [] : [runPipelineSubmenu(pipelines, { id: data.id, projectRoot: data.projectRoot })]),
@@ -314,6 +319,11 @@ export function useSessionMenu(order: readonly string[], onDeleted?: () => void)
           : { label: 'Delete session…', hint: '⌘⌫', danger: true, disabled: !data.summary || !canDelete, onSelect: () => setDeleting([data]), data: { 'data-delete-session': true } },
       ],
     });
+    // A worktree whose folder is gone (removed by hand, so git still lists it) can't start one.
+    if (client && worktree)
+      void worktreeGone(client, worktree).then((gone) => {
+        if (gone) setMenu((m) => (m && m.label === `Session “${data.title}”` ? { ...m, entries: m.entries.filter((e) => !(typeof e === 'object' && 'data' in e && e.data?.['data-new-session-worktree'])) } : m));
+      });
     // The memories it wrote, once read: added under Project while the menu is still this session's.
     void client?.call('memory.bySession', { sessionId: data.id }).then(
       ({ memories }) => {

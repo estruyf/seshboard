@@ -31,8 +31,8 @@ interface ProjectsState {
   adding: boolean;
   /** A folder the New session view should switch to when it opens (from the palette or the Projects view). */
   newSessionIn: string | null;
-  /** ...and start in a new worktree there (a session header's "New worktree…"). */
-  newSessionWorktree: boolean;
+  /** ...and in a new worktree there (a session header's "New worktree…"), or in the folder as it is (New session in this worktree); null: as the defaults say. */
+  newSessionWorkspace: 'worktree' | 'current' | null;
   /** A prompt New session should fill in with that folder (Home's start box), or null. */
   newSessionPrompt: string | null;
   /** A profile New session should pick for one session when it opens (Copilot is ready's Start a Copilot session). */
@@ -44,7 +44,7 @@ interface ProjectsState {
   toggleArchived(): void;
   reload(): void;
   showAdd(open: boolean): void;
-  startIn(root: string | null, options?: { worktree?: boolean; prompt?: string }): void;
+  startIn(root: string | null, options?: { worktree?: boolean; current?: boolean; prompt?: string }): void;
   startWith(profileId: string | null): void;
 }
 
@@ -69,7 +69,7 @@ export const useProjects = create<ProjectsState>()((set) => ({
   version: 0,
   adding: false,
   newSessionIn: null,
-  newSessionWorktree: false,
+  newSessionWorkspace: null,
   newSessionPrompt: null,
   newSessionProfile: null,
   setProjects: (listed) => set((s) => ({ listed, projects: projectsMap(listed, s.questionsDirs, s.companionFolders), loaded: true })),
@@ -84,7 +84,7 @@ export const useProjects = create<ProjectsState>()((set) => ({
   toggleArchived: () => set((s) => ({ archivedOpen: !s.archivedOpen })),
   reload: () => set((s) => ({ version: s.version + 1 })),
   showAdd: (adding) => set({ adding }),
-  startIn: (newSessionIn, options = {}) => set({ newSessionIn, newSessionWorktree: options.worktree ?? false, newSessionPrompt: options.prompt || null }),
+  startIn: (newSessionIn, options = {}) => set({ newSessionIn, newSessionWorkspace: options.worktree ? 'worktree' : options.current ? 'current' : null, newSessionPrompt: options.prompt || null }),
   startWith: (newSessionProfile) => set({ newSessionProfile }),
 }));
 

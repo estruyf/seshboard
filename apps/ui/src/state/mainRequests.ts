@@ -29,7 +29,7 @@ export function runMainRequest(request: MainWindowRequest): void {
       openProject(request.root, PROJECT_TABS.find((tab) => tab === request.tab) as ProjectTab | undefined);
       return;
     case 'new-session':
-      if (request.cwd) useProjects.getState().startIn(request.cwd, { worktree: request.worktree });
+      if (request.cwd) useProjects.getState().startIn(request.cwd, { worktree: request.worktree, current: request.current });
       useSessions.getState().setView('new');
       return;
     case 'go-to': {

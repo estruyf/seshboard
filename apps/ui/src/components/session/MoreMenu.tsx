@@ -1,5 +1,5 @@
 import { Bot, Code, Coffee, Ellipsis, Link2, NotebookPen, Pencil, Play, ScrollText, Square, Stethoscope } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { useHosts } from '../../state/hostsStore.ts';
 import { usePaletteBus } from '../../state/paletteBus.ts';
@@ -21,6 +21,8 @@ import { usePipelines } from '../../state/pipelinesStore.ts';
 import { runPipelineSubmenu } from '../pipelines/pipelineMenu.tsx';
 import { Button } from '../ui/Button.tsx';
 import { keepAwakeUntilDoneDetail } from '../general/keepAwake.ts';
+import { worktreeEntry, worktreeGone } from '../newSession/worktreeSession.tsx';
+import { worktreeFolderOf } from '../sidebar/rowStart.ts';
 import { providerEntries, type ProviderMenu } from './providerMenu.tsx';
 
 const MENU_WIDTH = 260;
@@ -87,6 +89,19 @@ export function MoreMenu({
   const client = connection.status === 'connected' ? connection.client : null;
 
   const memories = useSessionMemories(sessionId, !!menu.at);
+  // New session in this worktree: while its folder is there, asked each time the menu opens.
+  const worktree = useSessions((s) => worktreeFolderOf(s.sessions.get(sessionId)));
+  const [goneWorktree, setGoneWorktree] = useState<string | null>(null);
+  const menuOpen = menu.at !== null;
+  useEffect(() => {
+    if (!client || !worktree || !menuOpen) return;
+    let cancelled = false;
+    void worktreeGone(client, worktree).then((gone) => !cancelled && setGoneWorktree(gone ? worktree : null));
+    return () => {
+      cancelled = true;
+    };
+  }, [client, worktree, menuOpen]);
+  const worktreeEntries = worktree && worktree !== goneWorktree ? [worktreeEntry(worktree, true)] : [];
   const openIn = useOpenInEntries(cwd);
   const vscode = useHosts((s) => s.editors.find((e) => e.id === 'vscode'));
   const hasVSCode = vscode !== undefined;
@@ -212,6 +227,7 @@ export function MoreMenu({
       : []),
     // A pipeline with this session as the parent (#179).
     runPipelineSubmenu(pipelines, { id: sessionId, projectRoot }),
+    ...worktreeEntries,
     ...(readOnly ? [] : [startAfterEntry, linkEntry]),
     keepAwakeEntry,
     {
@@ -231,7 +247,7 @@ export function MoreMenu({
     },
   );
 
-  const listed = provider ? providerEntries({ ...provider, onRename: provider.supports.includes('rename') && title !== null ? () => setRenaming(true) : null, onAgents, agents, note, shared: [startAfterEntry, linkEntry, keepAwakeEntry] }, openIn.entries) : entries;
+  const listed = provider ? providerEntries({ ...provider, onRename: provider.supports.includes('rename') && title !== null ? () => setRenaming(true) : null, onAgents, agents, note, shared: [...worktreeEntries, startAfterEntry, linkEntry, keepAwakeEntry] }, openIn.entries) : entries;
   const shownEntries: MenuEntry[] = extra.length ? [...extra, 'separator', ...listed] : listed;
   const label = provider ? 'More: open in, compact, tools, copy, note, start after, link, keep awake, done' : `More: open in, project actions, agents${running ? ` (${running} running)` : ''}, stop session`;
   const error = actions.error ?? openIn.error;

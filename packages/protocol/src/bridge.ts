@@ -354,7 +354,8 @@ export type MainWindowRequest =
   | { kind: "settings"; section: string | null }
   | { kind: "usage"; profileId: string | null }
   | { kind: "project"; root: string; tab: string | null }
-  | { kind: "new-session"; cwd: string | null; worktree: boolean }
+  /** `current`: in `cwd` as it is, whatever the defaults say about a worktree (New session in this worktree). */
+  | { kind: "new-session"; cwd: string | null; worktree: boolean; current?: boolean }
   | { kind: "go-to" }
   | { kind: "search"; memory: boolean }
   | { kind: "navigate"; to: "next" | "previous" | "needs-you" }

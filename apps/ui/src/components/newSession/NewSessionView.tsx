@@ -40,7 +40,7 @@ import { rememberPipeline } from '../../state/lastPipeline.ts';
 import { RunAsChip } from './RunAsChip.tsx';
 import { RunAsSteps } from './RunAsSteps.tsx';
 import { useStartAfter } from '../../state/startAfterStore.ts';
-import { autoStartBlock, busyInProject, promptLabel, queueSession, sameDraft } from '../../state/queue.ts';
+import { autoStartBlock, busyInFolder, busyInProject, promptLabel, queueSession, sameDraft } from '../../state/queue.ts';
 import { useLinks } from '../../state/linksStore.ts';
 import { usePaletteBus } from '../../state/paletteBus.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
@@ -474,13 +474,13 @@ function LocalNewSession() {
   }, [newSessionProfile]);
 
   // The palette or Projects view asked for a folder (a session's git menu: in a new worktree).
-  /** The folder that should start on "New worktree", until its defaults are in or the user changes something. */
-  const worktreeFor = useRef<string | null>(null);
+  /** The folder that was asked for in a new worktree, or as it is, until its defaults are in or the user changes something. */
+  const workspaceFor = useRef<{ folder: string; workspace: 'worktree' | 'current' } | null>(null);
   useEffect(() => {
     if (!newSessionIn) return;
     if (fromLater || fromSchedule) leaveQueued();
-    const { newSessionWorktree, newSessionPrompt } = useProjects.getState();
-    worktreeFor.current = newSessionWorktree ? newSessionIn : null;
+    const { newSessionWorkspace, newSessionPrompt } = useProjects.getState();
+    workspaceFor.current = newSessionWorkspace ? { folder: newSessionIn, workspace: newSessionWorkspace } : null;
     setCwd(newSessionIn);
     // Home's start box: the text after the project's name is the prompt, for you to check and send.
     if (newSessionPrompt) {
@@ -635,7 +635,7 @@ function LocalNewSession() {
     // Like a link, it chose the folder; its own choices must not be replaced by the project's defaults.
     folderFromLink.current = true;
     touchedFor.current = item.cwd;
-    worktreeFor.current = null;
+    workspaceFor.current = null;
     forgetPicks();
     setLinkRepo(null);
     setLinkNoFolder(false);
@@ -664,7 +664,7 @@ function LocalNewSession() {
     const { draft } = schedule;
     folderFromLink.current = true;
     touchedFor.current = draft.cwd;
-    worktreeFor.current = null;
+    workspaceFor.current = null;
     forgetPicks();
     setLinkRepo(null);
     setLinkNoFolder(false);
@@ -696,7 +696,7 @@ function LocalNewSession() {
     // Like a link, it chose the folder; the choices made in the palette must not be replaced by the project's defaults.
     folderFromLink.current = true;
     touchedFor.current = item.root;
-    worktreeFor.current = null;
+    workspaceFor.current = null;
     forgetPicks();
     setLinkRepo(null);
     setLinkNoFolder(false);
@@ -835,7 +835,8 @@ function LocalNewSession() {
     if (!providerPicked.current) forgetProviderChoices();
     // What was set by hand goes over the defaults (a quick question keeps its own choices).
     const choices = question ? firstChoices() : { ...firstChoices(), ...picked.current };
-    setD(worktreeFor.current === cwd && !question ? { ...choices, workspace: 'worktree' } : choices);
+    const asked = workspaceFor.current;
+    setD(asked?.folder === cwd && !question ? { ...choices, workspace: asked.workspace } : choices);
   }, [loaded, cwd, defaultsKey, newSessionMode, newSessionModel, newSessionEffort, lastMode, autostarting, question, questionChoices]);
 
   // Inspect the folder (git? branch?), load its branches, and pre-warm Claude Code there.
@@ -1518,6 +1519,8 @@ function LocalNewSession() {
 
   // The picked project has a session going: say what a queued prompt would wait for, and let "Wait for…" change it.
   const busyHere = useMemo(() => (cwd ? busyInProject(rows, cwd) : []), [rows, cwd]);
+  // A folder inside a project (a worktree, most often) with a session at work in it: starting there too is worth a thought.
+  const busyFolder = useMemo(() => (cwd && !question && !useWorktree && inspection?.path === cwd && inspection.root !== cwd ? busyInFolder(rows, cwd).length : 0), [rows, cwd, question, useWorktree, inspection]);
   const queueItems = useLater((s) => s.items);
   const lastQueued = queueItems.filter((i) => i.id !== fromLater?.id).at(-1) ?? null;
   // At the focus limit, Start queues the prompt for a free slot; otherwise it waits for its project.
@@ -2160,6 +2163,13 @@ function LocalNewSession() {
               <ShieldCheck size={13} className="shrink-0" aria-hidden />
               {startNote(githubItem.type)}
             </p>
+          )}
+
+          {busyFolder > 0 && (
+            <div className="flex min-w-0 shrink-0 items-center gap-1.5 px-2 text-meta text-text" data-folder-busy-note>
+              <TriangleAlert size={12} className="shrink-0 text-caution" aria-hidden />
+              {busyFolder === 1 ? 'Another session is' : `${busyFolder} other sessions are`} working in this folder. They can overwrite each other’s work.
+            </div>
           )}
 
           {queueLine}

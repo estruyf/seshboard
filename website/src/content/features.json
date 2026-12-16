@@ -3887,8 +3887,13 @@
       "page": "sessions/sidebar"
     },
     {
-      "id": "feature:sidebar-quick-actions-new-here",
-      "name": "New session here: a + on a session row starts a session in its folder or worktree",
+      "id": "feature:sidebar-quick-actions-new-session",
+      "name": "New session in its project: a + on a session row, and on a quick question a new question",
+      "page": "sessions/sidebar"
+    },
+    {
+      "id": "feature:new-session-in-this-worktree",
+      "name": "New session in this worktree, in a session's menus, with a note when another session is working there",
       "page": "sessions/sidebar"
     },
     {

@@ -17198,6 +17198,97 @@ async function runLooseEndsStep(win: BrowserWindow): Promise<string> {
 }
 
 /**
+ * New session from a session's row: one that works in a git worktree (beside its repository, so only git knows whose it
+ * is). Its + names the repository and opens New session there; New session in this worktree, in its menu, opens it in the
+ * worktree with the note that another session works there. With the worktree's folder gone, the menu leaves the item out.
+ * The session is a transcript in the demo home, and "working" is an entry in its live registry. Nothing is started.
+ */
+async function runRowNewSessionStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const configDir = process.env.CLAUDE_CONFIG_DIR;
+  if (!process.env.SESHBOARD_SMOKE_DEMO || !configDir) return 'ok: skipped, it needs the demo home';
+  const parent = realpathSync.native(mkdtempSync(join(tmpdir(), 'seshboard-smoke-row-')));
+  const repo = join(parent, 'row-shop');
+  const tree = join(parent, 'row-tree');
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Smoke', '-c', 'user.email=smoke@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: repo, stdio: 'ignore' });
+  const id = randomUUID();
+  const at = Date.now() - 60_000;
+  const title = 'Smoke worktree session';
+  const record = (type: string, extra: Record<string, unknown>, ms: number) => JSON.stringify({ parentUuid: null, isSidechain: false, userType: 'external', cwd: tree, sessionId: id, version: '2.1.0', gitBranch: 'row-tree', entrypoint: 'cli', type, uuid: randomUUID(), timestamp: new Date(at + ms).toISOString(), ...extra });
+  const folder = join(configDir, 'projects', tree.replace(/[^a-zA-Z0-9]/g, '-'));
+  const registryEntry = join(configDir, 'sessions', `${process.pid}.json`);
+  const row = `document.querySelector('[data-session-list] [data-session-id="${id}"]')`;
+  const plus = `document.querySelector('[data-row-actions="${id}"] [data-row-action="new"]')`;
+  const item = "document.querySelector('[role=menu] [data-new-session-worktree]')";
+  const picked = "(document.querySelector('[data-new-session-view] [data-folder-select]')?.dataset.value ?? '')";
+  const note = "document.querySelector('[data-new-session-view] [data-folder-busy-note]')";
+  const shown = `(document.querySelector('[data-session-list]').scrollTop = 0, !!${row})`;
+  const openMenu = () => js(`(() => { const r = ${row}.getBoundingClientRect(); ${row}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 40, clientY: r.top + 10 })); })()`);
+  const before = (await js("document.querySelector('[data-current-session]')?.dataset.currentSession ?? null")) as string | null;
+  try {
+    mkdirSync(repo);
+    git('init', '-q', '-b', 'main');
+    writeFileSync(join(repo, 'README.md'), '# Row shop\n');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'Initial commit');
+    git('worktree', 'add', '-q', '-b', 'row-tree', tree);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, `${id}.jsonl`), [record('user', { message: { role: 'user', content: title } }, 0), record('assistant', { message: { id: 'msg_smokerow', type: 'message', role: 'assistant', model: 'claude-sonnet-5-5', content: [{ type: 'text', text: 'Done.' }], stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } } }, 4_000)].join('\n') + '\n');
+    mkdirSync(join(configDir, 'sessions'), { recursive: true });
+    writeFileSync(registryEntry, JSON.stringify({ pid: process.pid, sessionId: id, cwd: tree, startedAt: at, kind: 'interactive', entrypoint: 'cli', status: 'busy', statusUpdatedAt: Date.now(), updatedAt: Date.now() }));
+    if (!(await waitInPage(win, `${shown} && ${row}.dataset.indexed === 'true' && /Claude is working/.test(${row}.getAttribute('aria-label') ?? '')`, 10_000))) return 'the working worktree session has no row';
+
+    // 1. The +: the repository, not the worktree.
+    const tip = (await js(`${plus}?.dataset.tooltip ?? null`)) as string | null;
+    if (tip !== 'New session in row-shop') return `the + on a worktree session says “${tip}”`;
+    await js(`${plus}.click()`);
+    if (!(await waitInPage(win, `${picked} === ${JSON.stringify(repo)}`, 3_000))) return `+ opened New session in ${await js(picked)}, not the repository`;
+    if (await js(`!!${note}`)) return 'New session in the repository says another session works in that folder';
+
+    // 2. The menu: the worktree as it is, with the note about the session working there.
+    await openMenu();
+    if (!(await waitInPage(win, `!!${item}`, 2_000))) return 'the menu has no New session in this worktree';
+    await shot(win, 'row-menu-worktree.png');
+    await js(`${item}.click()`);
+    if (!(await waitInPage(win, `${picked} === ${JSON.stringify(tree)}`, 3_000))) return `New session in this worktree opened ${await js(picked)}`;
+    if (!(await waitInPage(win, `!!${note}`, 5_000))) return 'New session does not say another session works in the worktree';
+    await shot(win, 'new-session-in-worktree.png');
+
+    // 3. The open session's ⋯ menu has the same item: from the repository, so the folder has to change again.
+    const more = `document.querySelector('[data-current-session="${id}"] [data-more-menu]')`;
+    const moreWithItem = async () => {
+      await js(`${row}.click()`);
+      if (!(await waitInPage(win, `!!${more}`, 5_000))) return false;
+      await js(`${more}.click()`);
+      return waitInPage(win, "!!document.querySelector('[role=menu] [data-start-after]')", 2_000);
+    };
+    await js(`${plus}.click()`);
+    if (!(await waitInPage(win, `${picked} === ${JSON.stringify(repo)}`, 3_000))) return '+ did not go back to the repository';
+    if (!(await moreWithItem())) return 'the worktree session did not open with its ⋯ menu';
+    if (!(await js(`!!${item}`))) return 'the ⋯ menu has no New session in this worktree';
+    await js(`${item}.click()`);
+    if (!(await waitInPage(win, `${picked} === ${JSON.stringify(tree)}`, 3_000))) return `the ⋯ menu's New session in this worktree opened ${await js(picked)}`;
+
+    // 4. The folder removed by hand: git still lists the worktree, but the item goes from both menus.
+    rmSync(tree, { recursive: true, force: true });
+    if (!(await moreWithItem())) return 'the worktree session did not open again';
+    if (!(await waitInPage(win, `!${item}`, 3_000))) return 'the ⋯ menu offers a worktree whose folder is gone';
+    pressKey(win, 'Escape');
+    if (!(await waitInPage(win, "!document.querySelector('[role=menu]')", 2_000))) return 'Escape did not close the ⋯ menu';
+    await openMenu();
+    if (!(await waitInPage(win, `!!document.querySelector('[role=menu] [data-new-linked-session]') && !${item}`, 3_000))) return 'the menu offers a worktree whose folder is gone';
+    pressKey(win, 'Escape');
+    return 'ok: + opened New session in the repository, both menus in the worktree, with the note, and no item once its folder was gone';
+  } finally {
+    rmSync(registryEntry, { force: true });
+    rmSync(folder, { recursive: true, force: true });
+    rmSync(parent, { recursive: true, force: true });
+    if (before) openDeepLink(`seshboard://session/${before}`);
+    await waitInPage(win, `!${row}`, 5_000);
+  }
+}
+
+/**
  * Merged to Done: a session on a branch whose pull request merged moves to Done by itself, with "Merged #N", and Reopen
  * takes it out of Done. The session is a transcript written into the demo home, in a throwaway repository whose remote is
  * the fake gh's smoke-owner/smoke-repo; the fake lists a merged pull request on its branch while the step runs
@@ -19193,7 +19284,7 @@ async function runRenameStep(win: BrowserWindow): Promise<string> {
 
 /**
  * Quick actions on hover: hovering a finished session shows its buttons, Archive moves it under Archived with a toast,
- * and Undo brings it back. New session here opens New session in the session's folder. Archive on a working session
+ * and Undo brings it back. New session opens on the project the row is under. Archive on a working session
  * asks first (Cancel keeps it). U on the focused row marks it
  * unread, and ⌘Z takes that back. Flags live in the throwaway profile.
  */
@@ -19234,7 +19325,7 @@ async function runQuickActionsStep(win: BrowserWindow): Promise<string> {
   if (!(await hover(id))) return 'hovering a finished session showed no buttons';
   await shot(win, 'sidebar-quick-actions.png');
   const shown = await actions(id);
-  if (!/^new,(read,)?pin,archive$/.test(shown)) return `a finished session shows ${shown || 'nothing'}, not New session here, Mark read, Pin and Done`;
+  if (!/^new,(read,)?pin,archive$/.test(shown)) return `a finished session shows ${shown || 'nothing'}, not New session, Mark read, Pin and Done`;
   const label = (await js(`${toolbar(id)}.querySelector('[data-row-action="archive"]').dataset.tooltip`)) as string;
   if (!/^Done \(E\)$/.test(label)) return `the Done tooltip says “${label}”`;
   await js(`${toolbar(id)}.querySelector('[data-row-action="archive"]').click()`);
@@ -19246,17 +19337,16 @@ async function runQuickActionsStep(win: BrowserWindow): Promise<string> {
   await js("[...document.querySelectorAll('[data-quick-action-toast]')].at(-1).querySelector('[data-toast-undo]').click()");
   if (!(await waitInPage(win, `(${list}.scrollTop = 0, ${inMainList(id)})`, 3_000))) return 'Undo did not bring the session back';
 
-  // 2b. New session here opens New session in the session's own folder (its worktree, for one in a worktree).
+  // 2b. + opens New session in the session's project, which its tooltip names (a worktree's row: the step after this one).
   if (!(await hover(id))) return 'hovering the session again showed no buttons';
   const newTip = (await js(`${toolbar(id)}.querySelector('[data-row-action="new"]').dataset.tooltip`)) as string;
-  const folderName = /^New session in (.+)$/.exec(newTip)?.[1];
-  if (!folderName) return `the New session here tooltip says “${newTip}”`;
+  const projectName = /^New session in (.+)$/.exec(newTip)?.[1];
+  if (!projectName) return `the + tooltip says “${newTip}”`;
   await js(`${toolbar(id)}.querySelector('[data-row-action="new"]').click()`);
-  const picked = `document.querySelector('[data-new-session-view] [data-folder-select]')?.dataset.value ?? ''`;
-  // A Windows path ends in a backslash and the name, the others in a slash and the name.
-  if (!(await waitInPage(win, `[${JSON.stringify('/' + folderName)}, ${JSON.stringify('\\' + folderName)}].some((end) => (${picked}).endsWith(end))`, 3_000))) return `New session here did not open New session in ${folderName}: ${await js(picked)}`;
+  const heading = "document.querySelector('[data-new-session-view]')?.innerText ?? ''";
+  if (!(await waitInPage(win, `(${heading}).includes(${JSON.stringify(`in ${projectName}, on`)})`, 3_000))) return `+ did not open New session in ${projectName}: ${((await js(heading)) as string).slice(0, 120)}`;
   await js(`${row(id)}.click()`);
-  if (!(await waitInPage(win, '!document.querySelector("[data-new-session-view]")', 3_000))) return 'the session did not open again after New session here';
+  if (!(await waitInPage(win, '!document.querySelector("[data-new-session-view]")', 3_000))) return 'the session did not open again after +';
 
   // 3. A working session: Archive asks first, and Cancel keeps it where it is. The demo lists none (its working sessions
   // are on the second profile), so there one is made to look busy: an entry in the made-up home's live registry, kept
@@ -19300,7 +19390,7 @@ async function runQuickActionsStep(win: BrowserWindow): Promise<string> {
   if (!(await waitInPage(win, unread(id), 2_000))) return 'U on the focused row did not mark it unread';
   await key('z', true);
   if (!(await waitInPage(win, `!${unread(id)}`, 2_000))) return '⌘Z did not undo Mark as unread';
-  return `ok: hover showed New session here, Mark read, Pin and Archive; Archive and Undo; New session here in ${folderName}; ${working}; U and ⌘Z`;
+  return `ok: hover showed New session, Mark read, Pin and Archive; Archive and Undo; New session in ${projectName}; ${working}; U and ⌘Z`;
 }
 
 /**
@@ -20502,6 +20592,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('rename', () => runRenameStep(win));
   await step('multi-select and archive', () => runArchiveManyStep(win));
   await step('quick actions on hover: Archive with Undo, a working session asks first, U and ⌘Z', () => runQuickActionsStep(win));
+  await step('new session from a row: + on a worktree session starts in its project, its menu starts in the worktree and says another session works there', () => runRowNewSessionStep(win), { timeoutMs: 45_000 });
   await step('drop target', () => runDropStep(win));
   await step('prompt history', () => runHistoryStep(win));
   await step('ultrathink: coloured in the box, one turn from the effort chip', () => runUltrathinkStep(win));

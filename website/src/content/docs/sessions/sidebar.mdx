@@ -144,13 +144,15 @@ The session count at the bottom of the sidebar opens [Settings › Projects and 
 
 Hover a session and buttons show at the end of its row, so you can tidy the list in one click:
 
-- **+** (**New session here**) opens [New session](/new-session/form/) in that session's folder. For a session in a worktree, the new one starts in the same worktree. It isn't there for a session on another computer or a pipeline's run row.
+- **+** (**New session in** and the project's name) opens [New session](/new-session/form/) in that session's project, with the project's defaults, also for a session in a worktree. On a quick question it starts a new quick question. It isn't there for a session on another computer or a pipeline's run row.
 - **Mark as read** or **Mark as unread**, **Pin** or **Unpin**, and **Done** on a finished session.
 - **Pin**, **Stop** and **Done** on a session that is working or needs you.
 - **Reopen** on a session under Done.
 - On a row with sub-sessions or [pipeline](/sessions/pipelines/) steps, the arrow that shows or hides them is the last button, on the right, where the row's own arrow was. **Done** sits one place to its left, so a click aimed at the arrow never marks the session done.
 
-Each button does the same as its item in the session menu. A toast then says what it did, such as "Pinned", with **Undo**. <Kbd shortcut="sidebar.undo" /> in the sidebar undoes it too, while the toast is up.
+To start in a session's worktree instead, choose **New session in this worktree** in its right-click menu, or in the **⋯** menu of the open session. It's there while the worktree's folder exists. New session tells you when another session is working in that worktree, since two agents in one folder can overwrite each other's work.
+
+Each of the other buttons does the same as its item in the session menu. A toast then says what it did, such as "Pinned", with **Undo**. <Kbd shortcut="sidebar.undo" /> in the sidebar undoes it too, while the toast is up.
 
 **Done** on a session that is still working or waits for you asks first: **Stop and mark done** stops it, then marks it done. A session that runs in another app keeps running there after you mark it done.
 

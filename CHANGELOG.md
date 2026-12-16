@@ -126,6 +126,7 @@ Companions that work for you, your own canvases, computers that work together, a
 - **Wider Settings.** Pages grow with the window, and long pages list their sections on the left.
 - **Close a tab from the Browser view's list** with its ×. The tab's menu is on a right click.
 - **The Always allow button is one short line.** The full rule is in its tooltip and under Show details.
+- **The + on a session starts in its project**, also for a session in a worktree. On a quick question it starts a new one. To start in the worktree, choose **New session in this worktree** in the session's right-click or ⋯ menu. New session tells you when another session is working there.
 
 #### On your phone
 

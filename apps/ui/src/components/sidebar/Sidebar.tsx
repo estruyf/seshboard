@@ -3,6 +3,7 @@ import { CanvasList } from '../canvas/CanvasList.tsx';
 import type { SidebarSort, SidebarStyle } from '@seshboard/protocol/bridge';
 import { isOtherProviderSession, startedBy as companionStarter, PROVIDER_NAMES, providerOf, runOfParent as protocolRunOfParent, type CatchUp, type RunView } from '@seshboard/protocol/client';
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { basename, shortAge } from '../../lib/format.ts';
 import { openUnsentList } from '../drafts/UnsentList.tsx';
 import { useDraftPreview, useUnsentCount } from '../drafts/useUnsent.ts';
@@ -440,9 +441,11 @@ export const SessionRow = memo(function SessionRow({
   const quickOn = usePreferences((s) => s.prefs.quickActions);
   const quickShow = usePreferences((s) => s.prefs.quickActionsShow);
   const hosted = useHosts((s) => isActiveHost(s.hosts.get(data.id)));
+  // Where its + starts, as one object that only changes with the projects.
+  const places = useProjects(useShallow((s) => ({ projects: s.projects, questionsDir: s.questionsDir, questionsDirs: s.questionsDirs })));
   const actions = useMemo(
-    () => (onQuickAction && !picking && !remote?.offline ? quickActionsFor(quickRowOf(data, archived, { hosted, runs: runs.values() }), { quickActions: quickOn, quickActionsShow: quickShow }) : []),
-    [onQuickAction, picking, remote, data, archived, hosted, runs, quickOn, quickShow],
+    () => (onQuickAction && !picking && !remote?.offline ? quickActionsFor(quickRowOf(data, archived, { hosted, runs: runs.values(), places }), { quickActions: quickOn, quickActionsShow: quickShow }) : []),
+    [onQuickAction, picking, remote, data, archived, hosted, runs, places, quickOn, quickShow],
   );
   const hideForActions = actions.length ? 'group-hover/row:hidden group-has-[:focus-visible]/row:hidden' : '';
   /** A schedule started it (#173): the repeat icon before its second line. */
@@ -1380,7 +1383,7 @@ export function Sidebar() {
         scrollRef.current?.querySelector<HTMLElement>('[data-row-wrap]:hover > [data-session-id]')?.dataset.sessionId;
       const listed = rows.find((r) => r.kind === 'session' && r.data.id === id);
       if (listed?.kind !== 'session') return;
-      const action = quickActionForKey(quickKey, quickRowOf(listed.data, listed.archived, { hosted: isActiveHost(useHosts.getState().hosts.get(listed.data.id)), runs: runs.values() }));
+      const action = quickActionForKey(quickKey, quickRowOf(listed.data, listed.archived, { hosted: isActiveHost(useHosts.getState().hosts.get(listed.data.id)), runs: runs.values(), places: useProjects.getState() }));
       if (!action) return;
       event.preventDefault();
       menus.quickAction(action.method, listed.data);
