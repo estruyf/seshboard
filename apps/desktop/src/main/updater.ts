@@ -198,7 +198,7 @@ export class Updater {
       if (!info || result?.isUpdateAvailable === false || info.version === this.options.currentVersion) {
         this.#set(upToDate(this.#state, Date.now()));
       } else {
-        this.#set(available(this.#state, { version: info.version, releaseNotes: cleanReleaseNotes(info.releaseNotes) }, Date.now()));
+        this.#set(available(this.#state, { version: info.version, releaseNotes: cleanReleaseNotes(info.releaseNotes, info.version) }, Date.now()));
       }
     } catch (error) {
       this.options.log(`Update check failed: ${(error as Error).message}`);

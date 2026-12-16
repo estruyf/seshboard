@@ -8,6 +8,7 @@ import { useUpdates } from '../../state/updatesStore.ts';
 import { Button } from '../ui/Button.tsx';
 import { Radio, RadioGroup } from '../ui/Radio.tsx';
 import { Toggle } from '../ui/Toggle.tsx';
+import { ReleaseNotes } from './ReleaseNotes.tsx';
 import { useInstallUpdate } from './useInstallUpdate.tsx';
 import { ClaudeCodeUpdates, ProviderUpdates } from './ClaudeCodeUpdates.tsx';
 
@@ -115,7 +116,8 @@ export function AboutSettings() {
         {notesVersion && state?.releaseNotes && (
           <div className="rounded-md border border-border bg-card px-3 py-2.5" data-about-release-notes>
             <p className="text-ui font-semibold">What’s new in v{notesVersion}</p>
-            <p className="mt-1 max-h-60 overflow-y-auto text-ui leading-relaxed whitespace-pre-wrap text-muted">{state.releaseNotes}</p>
+            {/* To the card's right edge, so the scrollbar is there and not inside its padding. */}
+            <ReleaseNotes notes={state.releaseNotes} className="mt-1 -mr-3 max-h-60 pr-3" />
           </div>
         )}
 

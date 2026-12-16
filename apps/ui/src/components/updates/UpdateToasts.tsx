@@ -11,6 +11,7 @@ import { useSessions } from '../../state/sessionsStore.ts';
 import { useUpdates } from '../../state/updatesStore.ts';
 import { Button } from '../ui/Button.tsx';
 import { ToastFrame, useToastCountdown } from '../ui/ToastFrame.tsx';
+import { ReleaseNotes } from './ReleaseNotes.tsx';
 import { useInstallUpdate } from './useInstallUpdate.tsx';
 
 /** How long "Updated to …" stays while visible before it counts as seen. */
@@ -48,9 +49,7 @@ function UpdateCard({ tone, title, body, actions, notes, onClose, closeLabel, ..
   return (
     <ToastFrame lead={LEAD[tone]} title={title} body={body} actions={actions || notesButton ? <>{actions}{notesButton}</> : undefined} onDismiss={onClose} dismissLabel={closeLabel} {...countdown} {...rest}>
       {showNotes && notes && (
-        <p className="mt-1 max-h-56 overflow-y-auto pr-2 text-ui leading-relaxed whitespace-pre-wrap text-muted" tabIndex={0} data-update-notes>
-          {notes}
-        </p>
+        <ReleaseNotes notes={notes} className="mt-1 max-h-56 pr-2" data-update-notes />
       )}
     </ToastFrame>
   );

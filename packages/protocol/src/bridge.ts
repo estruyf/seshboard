@@ -1425,7 +1425,7 @@ export interface UpdateState {
   downloadedVersion: string | null;
   /** 0–100 while downloading. */
   downloadPercent: number | null;
-  /** The new version's notes as plain text, cleaned up and capped; null when there are none (or they were unusable). */
+  /** The new version's notes as Markdown without HTML or images, cleaned up and capped (it then ends with a link to all of them); null when there are none (or they were unusable). */
   releaseNotes: string | null;
   error: string | null;
   /** Retry makes sense (a network error, say), as opposed to a failure that would just happen again. */

@@ -216,6 +216,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **Release notes you can read.** What's new in Settings › About and in the update message now shows headings, lists and bold text, without a lone dash above each item. The notes in Settings fill their box, with the scrollbar at its edge. Long notes stop after a whole item and end with **See the full changelog**, which opens that version's release page.
 - **Pages keep going while the Browser panel is hidden.** A page an agent works in no longer stalls when its panel or its session isn't on screen: dialogs close, timers run and clicks arrive. Only a picture of the page still needs it on screen.
 - **Upcoming's header is one piece.** The Show filter and the project picker now sit in the header under the title, with one line under both. The selected filter fills its control, the counts sit on the same line as their names, and the project picker matches the filter's height. In a small window the side panel no longer shows a cut-off strip next to the view, and Add to queue shows only its icon so the title keeps its room.
 - **Long Copilot sessions open quickly.** A Copilot session with a long history could show "Loading the conversation…" for seconds every time you opened it. It now opens at once, and new messages come in without reading the whole history again.
