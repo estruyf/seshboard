@@ -479,6 +479,11 @@ export async function runFilesEditStep(win: BrowserWindow, pics?: FilesPictures)
       return `the editor types through a ${String(await js(win, 'document.activeElement?.tagName'))}, not a textarea: the app's single-letter keys would fire while you type`;
     toStartOfFile(win);
     await settle(win);
+    // A click where the cursor already is keeps the caret: without one the editor has the focus and ignores the keys.
+    const start = (await js(win, `(() => { const r = (${topLine(v)}).getBoundingClientRect(); return { x: Math.round(r.left) + 2, y: Math.round(r.top + r.height / 2) }; })()`)) as { x: number; y: number };
+    for (const type of ['mouseDown', 'mouseUp'] as const) win.webContents.sendInputEvent({ type, ...start, button: 'left', clickCount: 1 });
+    await settle(win);
+    if (!(await js(win, 'getSelection().rangeCount > 0'))) return 'a click where the cursor is took the caret out of the editor';
     typeKeys(win, '/* smoke */ ');
     if (!(await waitInPage(win, `!!${v}.querySelector('[data-files-dirty]')`, 3_000))) return 'typing did not mark the file unsaved';
     press(win, 'S', ['meta']);
