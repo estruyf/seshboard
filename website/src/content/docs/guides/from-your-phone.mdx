@@ -12,7 +12,7 @@ import Related from '../../../components/Related.astro';
 import Screenshot from '../../../components/Screenshot.astro';
 import { Aside, Steps } from '@astrojs/starlight/components';
 
-Claude often works for minutes and then stops to ask before it runs a command. With Remote, the question comes to your phone and you answer it there. At the end of this guide your phone is paired, it gets a notification when a session needs you, and you can answer, send a prompt and start a session from it.
+Claude often works for minutes and then stops to ask before it runs a command. With Remote, the question comes to your phone and you answer it there. It works the same for every agent Seshboard runs. At the end of this guide your phone is paired, it gets a notification when a session needs you, and you can answer, send a prompt and start a session from it.
 
 ## Turn on Remote
 
@@ -49,9 +49,9 @@ Add it to your home screen to open it like an app. On an iPhone, pair from the H
 
 ## Turn on notifications
 
-After you pair, a card on the phone offers **Turn on**. Later, tap **Notifications** in the **⋯** menu on Home to turn them on or off, or open **All settings** to pick **Away**, **Always** or **Off** for **Needs you** and **Finished**. Nothing comes while the app is open in front of you. On an iPhone, notifications only work from the Home Screen app.
+After you pair, a card on the phone offers **Turn on**. Later, tap **Notifications** in the **⋯** menu on Home to turn them on or off, or open **All settings** to pick **Away**, **Always** or **Off** for **Needs you**, **Finished** and **Reminders**. With **Away**, the default, your phone stays quiet while you use your computer. Nothing comes while the app is open in front of you. On an iPhone, notifications only work from the Home Screen app.
 
-At your desk, Seshboard's own notifications and sounds are set in [Notifications and sounds](/settings/notifications/).
+At your desk, Seshboard's own notifications and sounds are set in [Attention](/settings/notifications/). **Do not disturb** there also holds what goes to your phone.
 
 ## Answer a permission
 
@@ -61,11 +61,19 @@ Inside a session, the question stays above the message box, with **Deny**, **Alw
 
 ## Send a prompt
 
-Open a session and type in the message box. While Claude works, your message waits in Up next. A finished session starts with its catch-up. **Changes** on it shows what changed, and **Commit** there commits it; nothing is pushed. Tap **Listen** under a reply to hear it read aloud. Swipe a session right to mark it as read (or a read one as unread, for later), or left to mark it done. **Done sessions** in the **⋯** menu finds the ones you marked done, on every computer, and **Reopen** brings one back.
+Open a session and type in the message box. While Claude works, your message waits in Up next. A finished session opens on the conversation, with its catch-up in one line at the top: tap it to open it. To start on the catch-up instead, turn on **Show catch-up first** in **All settings**. **Changes** on it shows what changed, and **Commit** there commits it; nothing is pushed. Tap **Listen** under a reply to hear it read aloud. Swipe a session right to mark it as read (or a read one as unread, for later), or left to mark it done. **Done** at the bottom of the drawer finds the ones you marked done, on every computer, and **Reopen** brings one back.
 
 ## Start a session
 
 Tap **New session** at the bottom of the screen, or in the drawer from a session. The project you used last is picked: tap it to pick another. Type what Claude should do. The **Options** row under the box starts from the project's defaults: model, effort, mode, and **This folder** or **New worktree**; tap it to change them. Tap **Start session**. While a session works in that project, **Queue for later** puts the prompt in Seshboard's queue instead.
+
+## Talk to a companion
+
+With a [companion](/companions/overview/), you don't have to pick a project or a session. Companions are at the top of Home: tap one, say what you need, and it starts the sessions and tells you when they are done. Its questions show with the others under **Needs you**. See [Companions on your phone](/remote-access/#companions).
+
+## Keep triggers quiet
+
+Away for the day, and don't want new sessions to start? Open the drawer and tap **Triggers**. Turn off **All triggers** or **All schedules**, or use the menu next to a switch for an hour or until tomorrow morning. See [Triggers and schedules](/remote-access/#triggers-and-schedules).
 
 <Aside>
 Your computer has to be on, with Seshboard running. Sleep stops Remote until the computer wakes up: turn on <Os mac="Keep this Mac awake" windows="Keep this PC awake" /> in [Settings › General](/settings/#sleep) to keep it from sleeping.
@@ -75,7 +83,7 @@ Your computer has to be on, with Seshboard running. Sleep stops Remote until the
 
 Your phone can pair with several computers, such as a laptop and a desktop: open **All settings** in the **⋯** menu on Home, then tap **Pair another computer**. The sessions of all your computers are then in one list, and each says which computer it runs on, such as **mystic**. A chip for each computer at the top shows its status and how many of its sessions need you. In **New session**, **Run on** picks the computer a session starts on. See [More than one computer](/remote-access/#more-than-one-computer).
 
-Two computers can also pair with each other, so the sessions of one show in the sidebar of the other. See [Other computers](/other-computers/).
+Two computers can also pair with each other, so the sessions of one show in the sidebar of the other, and their agents can work together. See [Other computers](/other-computers/).
 
 <Aside type="tip">
 A Cloudflare quick tunnel gets a new address each time it starts. Your phone doesn't have to pair again: click **Reconnect a paired device** in Settings and scan that code with the phone. With Tailscale the address stays the same.
@@ -83,4 +91,4 @@ A Cloudflare quick tunnel gets a new address each time it starts. Your phone doe
 
 ## Related
 
-<Related pages={['remote-access', 'other-computers', 'settings/notifications', 'guides/parallel-sessions']} />
+<Related pages={['remote-access', 'other-computers', 'companions/overview', 'settings/notifications', 'guides/parallel-sessions']} />

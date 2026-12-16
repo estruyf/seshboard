@@ -8,12 +8,13 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, dirname, join } from 'node:path';
+import { basename, delimiter, dirname, join } from 'node:path';
 // Straight from the source file: Node runs these scripts as they are, and the package's index has TypeScript it can't strip.
 import { BUILT_IN_PIPELINES, changesMessage, fillStepPrompt } from '../../../packages/protocol/src/pipelines.ts';
 import { CODEX_DEMO_THREADS, codexDemoRollout } from '../../../packages/engine/src/providers/codex/codexDemo.ts';
 import { AGY_DEMO_SESSIONS, agyDemoLog } from '../../../packages/engine/src/providers/antigravity/agyDemo.ts';
 import { agyLogFile } from '../../../packages/engine/src/providers/antigravity/agyFiles.ts';
+import { VIBE_DEMO_SESSIONS, vibeDemoJournalLine } from '../../../packages/engine/src/providers/vibe/vibeDemo.ts';
 import type { PipelineClaudeStep, StepActionResult } from '../../../packages/protocol/src/pipelineSchema.ts';
 
 const VERSION = '2.1.287';
@@ -25,7 +26,7 @@ const DAY = 24 * HOUR;
 export interface DemoWorld {
   home: string;
   /** Session ids the screenshot tour opens. */
-  sessions: { hero: string; working: string; needsYou: string; copilot: string; codex: string[]; antigravity: string[] };
+  sessions: { hero: string; working: string; needsYou: string; copilot: string; codex: string[]; antigravity: string[]; vibe: string[] };
   /** The older sessions by title, with the config folder each was written to (the website's Auto model pictures). */
   history: Record<string, { id: string; configDir: string }>;
   /** Processes that stand in for Claude Code running in a terminal; stop them when done. */
@@ -39,6 +40,57 @@ function write(root: string, files: Files): void {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), content);
   }
+}
+
+/** The run id of the demo's workflow (the smoke test's "workflow from disk"). */
+export const DEMO_WORKFLOW_RUN = 'wf_demo-flaky1';
+
+/**
+ * A finished workflow in a session: its Workflow call in the transcript, and what Claude Code leaves next to the
+ * transcript (the run's summary, its journal, and one agent's own transcript). Returns what writes the files, given
+ * the session's folder (its transcript without `.jsonl`), once the transcript is written.
+ */
+function demoWorkflow(t: Transcript): (sessionDir: string) => void {
+  const runId = DEMO_WORKFLOW_RUN;
+  const start = t.at + 5_000;
+  const agents = [
+    { id: 'ademo0ci0logs', label: 'investigate:ci-logs', phase: 1, ms: 94_000, tokens: 38_200, tools: 11, result: 'Every failed run timed out on the Pay button. The shipping request was still pending each time.' },
+    { id: 'ademo0test0code', label: 'investigate:test-code', phase: 1, ms: 121_000, tokens: 46_900, tools: 15, result: 'checkout.spec.ts clicks Pay right after the address form, without waiting for the shipping options.' },
+    { id: 'ademo0verify', label: 'verify:fix', phase: 2, ms: 203_000, tokens: 61_400, tools: 22, result: 'With the wait for the shipping request, 50 runs in a row passed.' },
+  ];
+  const script = `export const meta = {\n  name: 'flaky-checkout',\n  description: 'Find why checkout.spec.ts fails on CI, then verify the fix',\n  phases: [{ title: 'Investigate' }, { title: 'Verify' }],\n}\n`;
+  t.tool('Workflow', { script }, `Workflow launched in background. Task ID: wdemo1\nSummary: Find why checkout.spec.ts fails on CI, then verify the fix\nRun ID: ${runId}`);
+  return (sessionDir) => {
+    let at = start;
+    const rows = [
+      { type: 'workflow_phase', index: 1, title: 'Investigate' },
+      { type: 'workflow_phase', index: 2, title: 'Verify' },
+      ...agents.map((a, i) => {
+        const startedAt = a.phase === 1 ? start : start + 125_000;
+        at = Math.max(at, startedAt + a.ms);
+        return { type: 'workflow_agent', index: i + 1, label: a.label, phaseIndex: a.phase, phaseTitle: a.phase === 1 ? 'Investigate' : 'Verify', agentId: a.id, model: MODEL, state: 'done', startedAt, queuedAt: startedAt, attempt: 1, tokens: a.tokens, toolCalls: a.tools, durationMs: a.ms, promptPreview: `You look into the flaky checkout test: ${a.label}.`, resultPreview: a.result };
+      }),
+    ];
+    const flow = `subagents/workflows/${runId}`;
+    const lines = (rows: unknown[]) => rows.map((r) => JSON.stringify(r)).join('\n') + '\n';
+    const agentLines = (a: (typeof agents)[number], startedAt: number) => {
+      const first = randomUUID();
+      const base = { isSidechain: true, agentId: a.id, userType: 'external', sessionId: basename(sessionDir), version: VERSION, entrypoint: 'cli', cwd: t.cwdOf() };
+      return lines([
+        { ...base, parentUuid: null, type: 'user', uuid: first, timestamp: new Date(startedAt).toISOString(), message: { role: 'user', content: `You look into the flaky checkout test: ${a.label}.` } },
+        { ...base, parentUuid: first, type: 'assistant', uuid: randomUUID(), timestamp: new Date(startedAt + a.ms).toISOString(), message: { id: `msg_${a.id}`, type: 'message', role: 'assistant', model: MODEL, content: [{ type: 'text', text: a.result }], stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 10, output_tokens: 300 } } },
+      ]);
+    };
+    write(sessionDir, {
+      [`workflows/scripts/flaky-checkout-${runId}.js`]: script,
+      [`workflows/${runId}.json`]: JSON.stringify({ runId, taskId: 'wdemo1', workflowName: 'flaky-checkout', summary: 'Find why checkout.spec.ts fails on CI, then verify the fix', status: 'completed', startTime: start, durationMs: at - start, timestamp: new Date(at).toISOString(), phases: [{ title: 'Investigate' }, { title: 'Verify' }], defaultModel: MODEL, workflowProgress: rows, totalTokens: agents.reduce((n, a) => n + a.tokens, 0), totalToolCalls: agents.reduce((n, a) => n + a.tools, 0), agentCount: agents.length, logs: [] }),
+      [`${flow}/journal.jsonl`]: lines([{ type: 'launched' }, ...agents.flatMap((a) => [{ type: 'started', agentId: a.id, label: a.label, phase: a.phase === 1 ? 'Investigate' : 'Verify' }, { type: 'result', agentId: a.id, result: a.result }])]),
+      ...Object.fromEntries(agents.flatMap((a) => [
+        [`${flow}/agent-${a.id}.jsonl`, agentLines(a, a.phase === 1 ? start : start + 125_000)],
+        [`${flow}/agent-${a.id}.meta.json`, JSON.stringify({ agentType: 'workflow-subagent', isBuiltIn: true, description: a.label, workflowPhase: a.phase === 1 ? 'Investigate' : 'Verify', model: 'opus', pickedEffortModel: MODEL, inWorkflowRun: true })],
+      ])),
+    });
+  };
 }
 
 function git(cwd: string, ...args: string[]): void {
@@ -86,7 +138,7 @@ interface TranscriptUsage {
   fast?: boolean;
 }
 
-class Transcript {
+export class Transcript {
   readonly id = randomUUID();
   private lines: string[] = [];
   private parent: string | null = null;
@@ -94,6 +146,10 @@ class Transcript {
   private last = 0;
   private readonly cwd: string;
   private readonly branch: string;
+  /** The folder the session runs in. */
+  cwdOf(): string {
+    return this.cwd;
+  }
   private readonly usage: TranscriptUsage;
   private turns = 0;
 
@@ -200,11 +256,11 @@ class Transcript {
   }
 }
 
-/** The id of the demo's VS Code icon theme, as Settings › Theme › File icons saves it. */
+/** The id of the demo's VS Code icon theme, as Settings › Appearance › File icons saves it. */
 export const DEMO_ICON_THEME = 'seshboard-demo.file-icons/demo-icons';
 
 /**
- * A small VS Code file icon theme, installed in the demo's `~/.vscode/extensions`, so Settings › Theme › File icons
+ * A small VS Code file icon theme, installed in the demo's `~/.vscode/extensions`, so Settings › Appearance › File icons
  * has one to offer and the Files tree draws its icons: a folder, `src`, TypeScript (by language), Markdown, JSON,
  * README and a plain file, each a coloured square with a letter.
  */
@@ -650,6 +706,8 @@ export function createDemoWorld(home =realpathSync.native(mkdtempSync(join(tmpdi
   // Two long replies with headings, for reading mode (the smoke test and the website's picture of it).
   const reading = new Transcript(acme, 'main', now - 4 * HOUR, { scale: 1.4 })
     .user('Why is the checkout slow? Look at what the page asks the server for, and tell me what you would change. No code yet.')
+    // Thinking, folded in the activity line until Show thinking is on (the smoke test's "show thinking").
+    .assistant({ type: 'thinking', thinking: 'The page asks for the cart in several places. Let me count the requests before I guess.' })
     .tool('Grep', { pattern: 'fetchCart', path: `${acme}/src` }, 'Found 4 files')
     .say(READING_FIRST)
     .user('Go ahead with the shared cart query, and tell me how to check it.')
@@ -727,8 +785,10 @@ export function createDemoWorld(home =realpathSync.native(mkdtempSync(join(tmpdi
       .user(prompt)
       .tool('Grep', { pattern: title.split(' ').at(-1)!.toLowerCase(), path: `${cwd}/src` }, 'Found 3 files');
     if (commits[title]) commitsAt(cwd, t.at, `refs/demo/${t.id}`, commits[title]);
+    const workflow = title === 'Investigate flaky checkout test' ? demoWorkflow(t) : null;
     t.say(answer);
-    t.write(cwd === payments ? workConfigDir : configDir, title);
+    const file = t.write(cwd === payments ? workConfigDir : configDir, title);
+    workflow?.(file.replace(/\.jsonl$/, ''));
     written[title] = { id: t.id, configDir: cwd === payments ? workConfigDir : configDir };
   }
 
@@ -748,10 +808,11 @@ export function createDemoWorld(home =realpathSync.native(mkdtempSync(join(tmpdi
   const copilot = writeCopilotDemo(home, acme, now - 3 * HOUR);
   const codex = writeCodexDemo(home, acme, now - 2 * HOUR);
   const antigravity = writeAgyDemo(home, acme, now - 4 * HOUR);
+  const vibe = writeVibeDemo(home, acme, now - 5 * HOUR);
 
   return {
     home,
-    sessions: { hero: hero.id, working: working.id, needsYou: needsYou.id, copilot, codex, antigravity },
+    sessions: { hero: hero.id, working: working.id, needsYou: needsYou.id, copilot, codex, antigravity, vibe },
     history: written,
     stop: () => sleepers.forEach((child) => child.kill()),
   };
@@ -828,6 +889,23 @@ function writeAgyDemo(home: string, cwd: string, at: number): string[] {
     writeFileSync(file, agyDemoLog(session, cwd, time));
     utimesSync(file, time, time);
     return session.id;
+  });
+}
+
+/**
+ * Mistral Vibe sessions on acme-store (read-only), as journal files in `~/.vibe/logs/session/unified/<id>/journal/`:
+ * shown once a Vibe profile is added. The demo's Vibe (SESHBOARD_STUB_VIBE) lists the sessions that have a journal
+ * here and answers their history itself; a file holds only its first line. Returns their ids, newest first.
+ */
+function writeVibeDemo(home: string, cwd: string, at: number): string[] {
+  return VIBE_DEMO_SESSIONS.map((item, i) => {
+    const time = new Date(at - i * 7 * HOUR);
+    const dir = join(home, '.vibe', 'logs', 'session', 'unified', item.id, 'journal');
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, '0001.jsonl');
+    writeFileSync(file, vibeDemoJournalLine(item, cwd, time));
+    utimesSync(file, time, time);
+    return item.id;
   });
 }
 

@@ -2,16 +2,16 @@ import type { SessionGroup } from './sidebarRows.ts';
 
 /**
  * The sidebar's sections that can close: every one but Needs you, To review, Reminders and Snoozed (and Archived, which
- * has its own toggle).
+ * has its own toggle), plus Companions above the list.
  */
-export type SectionKey = Exclude<SessionGroup, 'needs-you' | 'review' | 'reminders' | 'snoozed'> | 'queue';
+export type SectionKey = Exclude<SessionGroup, 'needs-you' | 'review' | 'reminders' | 'snoozed'> | 'queue' | 'companions';
 
-export const SECTION_KEYS: readonly SectionKey[] = ['working', 'queue', 'pinned', 'open', 'read', 'still-working'];
+export const SECTION_KEYS: readonly SectionKey[] = ['working', 'queue', 'pinned', 'open', 'read', 'still-working', 'companions'];
 
 /** Which sections are open. They all start open. */
 export type SectionsOpen = Record<SectionKey, boolean>;
 
-export const DEFAULT_SECTIONS: SectionsOpen = { working: true, queue: true, pinned: true, open: true, read: true, 'still-working': true };
+export const DEFAULT_SECTIONS: SectionsOpen = { working: true, queue: true, pinned: true, open: true, read: true, 'still-working': true, companions: true };
 
 /** The sections by day before To review and Open: what they say about Open, when nothing is stored for it yet. */
 const BY_DAY = ['today', 'yesterday', 'earlier'] as const;

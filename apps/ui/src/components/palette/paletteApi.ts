@@ -1,4 +1,8 @@
+import { openCompanion, useCompanions } from '../../state/companionsStore.ts';
 import { startAfter } from '../../state/startAfterStore.ts';
+import { RELEASES, welcome } from '../whatsNew/content.ts';
+import { whatsNewOnRequest } from '../whatsNew/whatsNew.ts';
+import { useWhatsNew } from '../../state/whatsNewStore.ts';
 import { fileManagerName } from '../../lib/platform.ts';
 import { listNames, shellCommandStatus } from '../general/shellCommand.ts';
 import type { EngineClient } from '../../engine/connection.ts';
@@ -33,28 +37,35 @@ import { cleanUpWorktrees, openProject } from '../../state/projectPageStore.ts';
 import { copyForClaudeApp, importFromClaudeExport, pasteFromClaudeApp } from '../memory/memoryDialogs.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import { goToAdjacentSession, goToNextNeedsYou } from '../../state/sessionNav.ts';
+import { goToNextWaiting, setAttentionMode, setSounds } from '../../state/attentionNav.ts';
 import { openSessionManager } from '../../state/sessionManagerStore.ts';
 import { popOut } from '../../state/popoutsStore.ts';
 import { popOutBrowser } from '../../state/browserWindow.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
+import { useSync } from '../../state/syncStore.ts';
+import { useSetup } from '../../state/setupStore.ts';
 import { openUsage } from '../../state/usageViewStore.ts';
 import { openUpcoming } from '../../state/upcomingStore.ts';
+import { openTriggers } from '../../state/triggersViewStore.ts';
+import { turnAllAutomationOff, turnSchedulesOff, turnSchedulesOn, turnTriggersOff, turnTriggersOn } from '../../state/triggersActions.ts';
 import { openActivity } from '../../state/activityStore.ts';
 import { openToSchedule } from '../../state/schedulesStore.ts';
 import { useSidebar } from '../../state/sidebarStore.ts';
 import { openTerminal, restartTerminal, useTerminals } from '../../state/terminalsStore.ts';
-import { ownerSession } from '../terminal/appTerminal.ts';
+import { APP_TERMINAL, ownerSession } from '../terminal/appTerminal.ts';
 import { useThemes } from '../../state/themeStore.ts';
 import { useWhy } from '../../state/whyStore.ts';
 import { useComposerTargets } from '../../state/composerTargets.ts';
 import { submitReview as submitReviewComments } from '../changes/submitReview.ts';
 import { useSavedPromptsStore } from '../savedPrompts/savedPromptsStore.ts';
 import { sameScope } from '../savedPrompts/fillModel.ts';
-
+import { CREATE_CANVAS } from '../savedPrompts/builtInPrompts.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
 import { startLinkedSession } from '../newSession/linkedSession.ts';
 import { toast, useToasts } from '../../state/toastStore.ts';
+import { runInBackground } from '../../state/runInBackground.ts';
 import { lastLimit } from '../focus/focusLimit.ts';
+import { addDoNotDisturb, setDoNotDisturb } from '../notifications/doNotDisturb.ts';
 import { syncStep } from '../git/gitPlan.ts';
 import { manage } from '../sidebar/ProjectMenu.tsx';
 import { goInHistory } from '../../state/navHistoryStore.ts';
@@ -112,9 +123,14 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
     openUsage: () => openUsage(),
     openUpcoming: (kind) => openUpcoming({ kind }),
     openActivity: () => openActivity(),
+    openTriggers: () => openTriggers(),
+    setTriggersSwitch: (on, off) => void (on ? turnTriggersOn({ kind: 'all' }) : turnTriggersOff({ kind: 'all' }, off ?? 'manual')),
+    setSchedulesSwitch: (on) => void (on ? turnSchedulesOn() : turnSchedulesOff('manual')),
+    turnAutomationOff: () => void turnAllAutomationOff(),
     showSearch: () => useOverlay.getState().show('search'),
     showMemorySearch: () => useOverlay.getState().searchMemory(),
     showShortcuts: () => useOverlay.getState().show('shortcuts'),
+    showWhatsNew: () => useWhatsNew.getState().open(whatsNewOnRequest(window.seshboard?.appInfo.version ?? '0.0.0', RELEASES, welcome())),
     showUnsent: () => openUnsentList(),
     openSettings: (section) => useSessions.getState().openSettings(section),
     manageSessions: (options) => openSessionManager(options),
@@ -126,6 +142,9 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
     goToSession: (direction) => goToAdjacentSession(direction),
     openSession: (sessionId) => useSessions.getState().select(sessionId),
     goToNextNeedsYou: () => goToNextNeedsYou(),
+    goToNextWaiting: () => goToNextWaiting(),
+    setAttentionMode: (mode) => setAttentionMode(mode),
+    setSounds: (on) => setSounds(on),
     manageProjects: () => manage(),
     openProject: (root, tab) => openProject(root, tab),
     cleanUpWorktrees: (root) => cleanUpWorktrees(root),
@@ -160,6 +179,24 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
         }
       }),
     backup: (kind) => useBackup.getState().show(kind),
+    syncNow: () =>
+      call('sync', async (c) => {
+        const pending = toast('Syncing…', { durationMs: 60_000 });
+        try {
+          await c.call('sync.now', {});
+          const status = await c.call('sync.status', {});
+          useSync.getState().setStatus(status);
+          if (status.state === 'paused') toast(`Sync paused: ${status.lastError ?? 'it failed'}`);
+          else toast(status.state === 'offline' ? `Offline: ${status.waiting} waiting` : 'Synced', status.state === 'offline' ? {} : { tone: 'ok' });
+        } finally {
+          useToasts.getState().dismiss(pending);
+        }
+      }),
+    setUpSync: () => {
+      useSessions.getState().openSettings('sync');
+      useSync.getState().open('setup');
+    },
+    runSetup: () => useSetup.getState().start(false),
     selectTheme: (id) => useThemes.getState().select(id, { announce: true }),
     importTheme: () => void useThemes.getState().chooseImport(),
     exportTheme: () => {
@@ -167,11 +204,13 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
       void exportTheme(active.entry.id).then((path) => path && toast(`Exported ${active.entry.file.name} to ${basename(path)}`), failed('export the theme'));
     },
     setFocusLimit: (on) => usePreferences.getState().update({ focusLimit: on ? lastLimit() : null }),
+    setDoNotDisturb: (choice) => setDoNotDisturb(choice),
+    addDoNotDisturb: (minutes) => addDoNotDisturb(minutes),
 
     renameSession: () => session && usePaletteBus.getState().showDialog({ kind: 'rename-session', sessionId, title: session.title }),
     githubStart: (type, root) => usePaletteBus.getState().showDialog({ kind: 'github-start', type, root }),
     newLinkedSession: () => session?.projectRoot && startLinkedSession({ id: sessionId, title: session.title, projectRoot: session.projectRoot }),
-    startAfterSession: () => session?.projectRoot && startAfter({ id: sessionId, projectRoot: session.projectRoot }),
+    startAfterSession: () => session?.projectRoot && startAfter({ id: sessionId, projectRoot: session.projectRoot, profileId: useSessions.getState().sessions.get(sessionId)?.profileId }),
     showCatchUp: () => {
       const card = useCatchUp.getState().cards.get(sessionId);
       if (card) useCatchUp.getState().setCollapsed(card, false);
@@ -223,9 +262,12 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
       if (text) setTimeout(() => useDrafts.getState().requestQuote(sessionId, text));
     },
     copySessionId: () => void navigator.clipboard.writeText(sessionId).catch(failed('copy the session id')),
+    linkSession: () => usePaletteBus.getState().showDialog({ kind: 'link-session', sessionId }),
     checkTranscript: () => usePaletteBus.getState().showDialog({ kind: 'transcript-diagnosis', sessionId, title: session?.title ?? null }),
     toggleTerminal: () => owner && toggleTerminalPanel(owner),
-    newTerminalTab: () => owner && call('open a terminal', (c) => openTerminal(c, owner, ctx.terminal.cwd, 'shell')),
+    // A session's terminal with no folder yet (a companion's chat that asks for a project): the panel opens and asks.
+    newTerminalTab: () =>
+      owner && (ctx.terminal.cwd === null && owner !== APP_TERMINAL ? useTerminals.getState().togglePanel(owner, true) : call('open a terminal', (c) => openTerminal(c, owner, ctx.terminal.cwd, 'shell'))),
     toggleChanges: () => {
       const id = useSessions.getState().selectedId;
       if (id) toggleChangesPanel(id, isAskOpen(id) || isAgentsOpen(id) || isCommandsOpen(id));
@@ -293,6 +335,10 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
       // After the palette's own close, so the focus lands in the message box.
       if (prompt && ctx.composer) setTimeout(() => useDrafts.getState().requestPrompt(ctx.composer!.key, prompt));
     },
+    // After the palette's own close, so the focus lands in the message box.
+    createCanvas: () => {
+      if (ctx.composer) setTimeout(() => useDrafts.getState().requestPrompt(ctx.composer!.key, CREATE_CANVAS.prompt));
+    },
     newPrompt: () => usePaletteBus.getState().showDialog({ kind: 'prompt-editor', editing: null, root: ctx.currentProject?.root ?? null }),
     addContext: () => {
       // After the palette's own close, so the picker isn't closed along with it.
@@ -315,6 +361,7 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
       else closeSession();
     },
     deleteSession: () => session && usePaletteBus.getState().showDialog({ kind: 'delete-session', sessionId, title: session.title }),
+    background: () => runInBackground(client, sessionId),
     stop: () => call('stop Claude', (c) => c.call('session.interrupt', { sessionId })),
     goToWaiting: () => {
       // After the palette has closed and handed focus back, or that would take it again.
@@ -383,6 +430,10 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
     openNewSession: () => useSessions.getState().openNewSession(),
     openToSchedule: () => openToSchedule(),
     newSessionOn: (computerId) => newSessionOn(computerId),
+    // After the palette's own close, so the focus lands in the companion's message box.
+    openCompanion: (id, focus) => setTimeout(() => void openCompanion(id, focus)),
+    newCompanion: () => setTimeout(() => useCompanions.getState().edit('new')),
+    openComputer: (computerId) => useComputers.getState().openPage(computerId),
     showOnlyComputer: (computerId) => {
       const computers = useComputers.getState().status?.computers ?? [];
       useComputers.getState().setHidden(onlySource([THIS_COMPUTER, ...computers.map((c) => c.id)], computerId));

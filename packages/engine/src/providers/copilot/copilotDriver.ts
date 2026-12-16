@@ -1,19 +1,28 @@
 import { randomUUID } from 'node:crypto';
-import type { Effort, ImageAttachment, ModelOption, PermissionDecision, PermissionMode, ProviderMode, ProviderQuota, RewindResult } from '@seshboard/protocol';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { RpcError } from '@seshboard/protocol';
+import type { Effort, ImageAttachment, ModelOption, PermissionDecision, PermissionMode, PermissionRequest, ProviderMode, ProviderQuota, RewindResult } from '@seshboard/protocol';
 import type { DriverEvents, DriverSession, DriverSessionConfig, DriverStatus, ProviderDriver } from '../provider.ts';
 import { backgroundTasks, cannotRewind, effortsOf, rewindOutcome, rewindPreview, rewindProblem, type CopilotTask } from './copilotActions.ts';
 import { mentionAttachments, type CopilotFileAttachment } from './copilotAttachments.ts';
-import { ASK_TIMEOUT_MS, isReadOnlyTool, READ_ONLY_REASON } from '../../host/sideQuestions.ts';
+import { ASK_TIMEOUT_MS, isReadOnlyTool, NO_TOOLS_REASON, READ_ONLY_REASON, refusalFor, sumByModel, type AskText, type AskUsage } from '../../host/sideQuestions.ts';
+import type { ElicitationReply } from '../../host/elicitation.ts';
 import type { CopilotEvent } from './copilotEvents.ts';
 import { CopilotLive } from './copilotLive.ts';
+import { LOOK_REASON, workAllows, WORK_REASON } from '../../companions/lookGuard.ts';
+import { sdkCopilotClient } from './copilotSdk.ts';
 import { commandList, commandOutcome, parseCommand, type CopilotCommand } from './copilotCommands.ts';
-import { copilotCapabilities, type CopilotMcpServer, type CopilotSkill } from './copilotCapabilities.ts';
-import { toCopilotDecision, toPermissionRequest } from './copilotPermissions.ts';
+import { copilotCapabilities, type CopilotMcpServer, type CopilotPlugin, type CopilotSkill } from './copilotCapabilities.ts';
+import { elicitationAnswer, elicitationRequest, inPersonalMemory, shellAnswer, shellAsksSecret, shellRequest, SHELL_PASSWORD_NOTE, type CopilotShellAsk, NO_ANSWER, planAnswer, planRequest, questionAnswer, questionRequest, toCopilotDecision, toPermissionRequest, type CopilotElicitation, type CopilotPlan, type CopilotQuestion } from './copilotPermissions.ts';
 import { copilotModel, fusionModels, isTierModel, modelOfChange, withFusion, type CopilotAutoTier } from './copilotFusion.ts';
 
 /** The subset of the Copilot SDK's `CopilotSession` the driver uses (tests fake it). */
 export interface CopilotSdkSession {
   readonly sessionId: string;
+  /** The approval mode the runtime applied for `permissionMode` (undefined: it didn't say). */
+  permissionMode?(): { success: boolean; mode: string } | undefined;
   on(handler: (event: CopilotEvent) => void): () => void;
   send(options: { prompt: string; attachments?: Array<{ type: 'blob'; data: string; mimeType: string; displayName?: string } | CopilotFileAttachment>; mode?: 'enqueue' | 'immediate' }): Promise<string>;
   abort(): Promise<void>;
@@ -26,8 +35,16 @@ export interface CopilotSdkSession {
       enable(params: { serverName: string }): Promise<unknown>;
       disable(params: { serverName: string }): Promise<unknown>;
       restartServer(params: { serverName: string }): Promise<unknown>;
+      /** A server's tools, each with its `_meta.ui.visibility` (whether an app may call it). */
+      listTools?(params: { serverName: string }): Promise<{ tools: unknown[] }>;
+      /** MCP Apps: a server's page (`ui://`), the tools its page may call, and a call from the page. */
+      apps?: {
+        readResource(params: { serverName: string; uri: string }): Promise<{ contents: unknown[] }>;
+        listTools(params: { serverName: string; originServerName: string }): Promise<{ tools: unknown[] }>;
+        callTool(params: { serverName: string; toolName: string; arguments?: Record<string, unknown>; originServerName: string }): Promise<unknown>;
+      };
     };
-    skills: { list(): Promise<{ skills: CopilotSkill[] }> };
+    skills: { list(): Promise<{ skills: CopilotSkill[] }>; reload?(): Promise<unknown> };
     agent: { list(): Promise<{ agents: Array<{ name: string; description?: string; model?: string }> }> };
     /** Its name, as Copilot CLI shows it too. */
     name: { set(params: { name: string }): Promise<unknown> };
@@ -37,22 +54,40 @@ export interface CopilotSdkSession {
       previewRewind(params: { eventId: string }): Promise<{ available: boolean; reason?: string; files: Array<{ path: string; linesAdded: number; linesRemoved: number }> }>;
       rewind(params: { eventId: string; mode: 'conversation' | 'conversation-and-files' }): Promise<{ outcome: string; restoredFiles: string[]; error?: string }>;
     };
+    /** The plugins installed for it. */
+    plugins?: { list(): Promise<{ plugins: CopilotPlugin[] }> };
+    /** Session options that can change while it runs: Next Action Prediction (the suggested reply) is turned on here. */
+    options?: { update(params: { execution?: { nextActionPrediction?: { enabled: boolean } } }): Promise<unknown> };
     /** Its shell commands and agents, the ones running in the background among them. */
     tasks: { list(): Promise<{ tasks: CopilotTask[] }>; cancel(params: { id: string }): Promise<{ cancelled: boolean }> };
   };
-  /** `autoTier`: one of Auto's routing preferences (Fusion), only with `auto`; null goes back to Auto's default. */
-  setModel(model: string, options?: { reasoningEffort?: Effort; autoTier?: string | null }): Promise<void>;
+  /** `autoTier`: one of Auto's routing preferences, only with `auto`; null goes back to Auto's default. `fusionTier`: Fusion's tier, with `fusion`. */
+  setModel(model: string, options?: { reasoningEffort?: Effort; autoTier?: string | null; fusionTier?: string }): Promise<void>;
   disconnect(): Promise<void>;
 }
 
 
+/** How long Tools waits for one server's tools: a server that hangs shows without them and doesn't hold the list. */
+export const MCP_TOOLS_TIMEOUT_MS = 5_000;
+
+/** The promise's value, or null when it took longer than `ms` (or there was no promise). */
+function withinTime<T>(promise: Promise<T> | undefined, ms: number): Promise<T | null> {
+  if (!promise) return Promise.resolve(null);
+  let timer: ReturnType<typeof setTimeout>;
+  return Promise.race([promise, new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), ms)))]).finally(() => clearTimeout(timer));
+}
+
 type PermissionAnswer = ReturnType<typeof toCopilotDecision> | { kind: 'user-not-available' };
 
 export interface CopilotSessionOptions {
+  /** Its id, picked here (Fit with AI's throwaway session, registered as ephemeral before it exists). */
+  sessionId?: string;
   workingDirectory: string;
   model?: string;
-  /** One of Auto's routing preferences (Fusion), with `model: 'auto'`. */
+  /** One of Auto's routing preferences, with `model: 'auto'`. */
   autoTier?: string;
+  /** Fusion's tier (`standard`, `high`, `max`), with `model: 'fusion'`. */
+  fusionTier?: string;
   reasoningEffort?: Effort;
   streaming: boolean;
   /** Copilot keeps what each turn changed in files, which Rewind restores. */
@@ -62,7 +97,59 @@ export interface CopilotSessionOptions {
   /** Seshboard's text after Copilot's own prompt (Skim's marks). */
   systemMessage?: { mode: 'append'; content: string };
   clientName: string;
+  /** Only these tools (the SDK's `builtin:`, `mcp:` and `custom:` patterns); `[]`: none. */
+  availableTools?: string[];
+  /** Tools turned off, over `availableTools`. */
+  excludedTools?: string[];
+  /** Leaves out the folder's custom instructions (AGENTS.md, `.github/copilot-instructions.md`, CLAUDE.md). */
+  skipCustomInstructions?: boolean;
+  /** MCP Apps: servers draw pages (`ui://`) for their tool calls, which the transcript shows. */
+  enableApps?: boolean;
+  /** Copilot's own approval mode from the start. Without it a resume keeps the mode it had, allow-all included. */
+  permissionMode?: 'manual';
   onPermissionRequest(request: Record<string, unknown>, invocation: { sessionId: string }): Promise<PermissionAnswer>;
+  /** Copilot's `ask_user` tool asks you something (the tool is off without it). */
+  onUserInputRequest?(request: CopilotQuestion & { requestId?: string }, invocation: { sessionId: string }): Promise<{ answer: string; wasFreeform: boolean }>;
+  /** Copilot's plan is ready at the end of Plan mode (without it, Copilot can't hand you its plan). */
+  onExitPlanModeRequest?(request: CopilotPlan & { requestId?: string }, invocation: { sessionId: string }): Promise<{ approved: boolean; selectedAction?: string; feedback?: string }>;
+  /** An MCP server asks you something mid-call: its form or page (without it, Copilot has no elicitations). */
+  onElicitationRequest?(request: CopilotElicitation & { sessionId: string }): Promise<ElicitationReply>;
+  /** A shell command asks for an answer (sudo, ssh, git): without it, the command fails for lack of a terminal. */
+  onShellAuthenticationRequest?(request: CopilotShellAsk, invocation: { sessionId: string; signal: AbortSignal }): Promise<{ action: 'accept'; value: string } | { action: 'cancel' }>;
+}
+
+/** A model the account can pick. `policy.state` is `disabled` for one its plan or organisation turned off. */
+export interface CopilotModelInfo {
+  id: string;
+  name: string;
+  supportedReasoningEfforts?: string[];
+  capabilities?: { supports?: { reasoningEffort?: boolean } };
+  defaultReasoningEffort?: string;
+  policy?: { state?: string };
+  /** What a call costs: a premium-request `multiplier` (older runtimes) or `tokenPrices` (per million tokens). */
+  billing?: { multiplier?: number; tokenPrices?: { inputPrice?: number; outputPrice?: number } };
+}
+
+/**
+ * The cheapest model the account has, compared in one unit: the lowest input plus output token price when every
+ * candidate has prices, else the lowest premium-request multiplier (0 is free) among those that have one. Only models
+ * whose policy is enabled (or says nothing) count, and `auto`, which has no price. Of equals the first listed wins.
+ * Null when none says.
+ */
+export function cheapestModel(models: readonly CopilotModelInfo[]): string | null {
+  const candidates = models.filter((m) => m.id !== 'auto' && (m.policy?.state === undefined || m.policy.state === 'enabled'));
+  const price = (m: CopilotModelInfo): number | null => {
+    const prices = m.billing?.tokenPrices;
+    return prices && typeof prices.inputPrice === 'number' && typeof prices.outputPrice === 'number' ? prices.inputPrice + prices.outputPrice : null;
+  };
+  const multiplier = (m: CopilotModelInfo): number | null => (typeof m.billing?.multiplier === 'number' ? m.billing.multiplier : null);
+  const unit = candidates.length > 0 && candidates.every((m) => price(m) !== null) ? price : multiplier;
+  let best: { id: string; cost: number } | null = null;
+  for (const m of candidates) {
+    const cost = unit(m);
+    if (cost !== null && (!best || cost < best.cost)) best = { id: m.id, cost };
+  }
+  return best?.id ?? null;
 }
 
 /** The subset of the Copilot SDK's `CopilotClient` the driver uses (tests fake it). */
@@ -70,7 +157,7 @@ export interface CopilotSdkClient {
   start(): Promise<void>;
   stop(): Promise<unknown>;
   getAuthStatus(): Promise<{ isAuthenticated: boolean; login?: string; statusMessage?: string }>;
-  listModels(): Promise<Array<{ id: string; name: string; supportedReasoningEfforts?: string[]; capabilities?: { supports?: { reasoningEffort?: boolean } }; defaultReasoningEffort?: string }>>;
+  listModels(): Promise<CopilotModelInfo[]>;
   createSession(options: CopilotSessionOptions): Promise<CopilotSdkSession>;
   resumeSession(sessionId: string, options: CopilotSessionOptions): Promise<CopilotSdkSession>;
   /** The headless `copilot` the SDK started (its locks on sessions are Seshboard's own). */
@@ -84,7 +171,7 @@ export interface CopilotSdkClient {
   readonly rpc?: {
     commands?: { list(): Promise<{ commands: CopilotCommand[] }> };
     /** The account's models, with Auto's routing preferences (Fusion's tiers) on runtimes that have them. */
-    models?: { list(params: Record<string, never>): Promise<{ auto?: { tiers: CopilotAutoTier[] } }> };
+    models?: { list(params: Record<string, never>): Promise<{ models?: CopilotModelInfo[]; auto?: { tiers: CopilotAutoTier[] } }> };
     account?: { getQuota(params: Record<string, never>): Promise<{ quotaSnapshots: Record<string, CopilotQuotaSnapshot | undefined> }> };
     sessions?: {
       fork(params: { sessionId: string; toEventId?: string; name?: string }): Promise<{ sessionId: string }>;
@@ -136,6 +223,16 @@ export const COPILOT_MODES: ProviderMode[] = [
 /** Copilot's agent mode for one of Seshboard's. */
 export const agentModeOf = (mode: PermissionMode): CopilotAgentMode => (mode === 'plan' ? 'plan' : mode === 'auto' ? 'autopilot' : 'interactive');
 
+/**
+ * Seshboard's mode after Copilot changed its agent mode by itself (an approved plan, a command): the current one while
+ * it still matches, so Accept edits stays Accept edits in interactive mode.
+ */
+export function modeOfAgent(agentMode: string, current: PermissionMode): PermissionMode {
+  if (agentMode !== 'interactive' && agentMode !== 'plan' && agentMode !== 'autopilot') return current;
+  if (agentModeOf(current) === agentMode) return current;
+  return agentMode === 'plan' ? 'plan' : agentMode === 'autopilot' ? 'auto' : 'default';
+}
+
 /** Requests Seshboard approves without asking in a mode: file reads and edits in Accept edits, everything in Auto mode. */
 export function approvesItself(mode: PermissionMode, request: Record<string, unknown>): boolean {
   if (mode === 'auto') return true;
@@ -144,16 +241,6 @@ export function approvesItself(mode: PermissionMode, request: Record<string, unk
 
 /** The name Copilot records for sessions Seshboard starts (`client_name` in `workspace.yaml`). */
 export const SESHBOARD_CLIENT = 'seshboard';
-
-/**
- * The real client: the Copilot SDK (loaded on first use), running the user's own `copilot` in headless mode. No token
- * is passed: `copilot` uses its own login (`copilot` then `/login`, or the GitHub CLI's), which Seshboard never sees.
- */
-export const sdkCopilotClient: CreateCopilotClient = async ({ cliPath, cliArgs, env }) => {
-  const { CopilotClient, RuntimeConnection } = await import('@github/copilot-sdk');
-  const clean = Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => typeof e[1] === 'string'));
-  return new CopilotClient({ connection: RuntimeConnection.forStdio({ path: cliPath, ...(cliArgs?.length ? { args: cliArgs } : {}), env: clean }), logLevel: 'error' }) as unknown as CopilotSdkClient;
-};
 
 export interface CopilotDriverOptions {
   /** The user's `copilot` (null: not installed), looked up when first needed. */
@@ -179,11 +266,34 @@ export interface CopilotDriver extends ProviderDriver {
 }
 
 /** A session's model in its options: Fusion's tiers are Auto with the tier. */
-const modelOptions = (model: string | null | undefined): Pick<CopilotSessionOptions, 'model' | 'autoTier'> => {
-  if (!model) return {};
-  const { model: id, autoTier } = copilotModel(model);
-  return { model: id, ...(autoTier ? { autoTier } : {}) };
+const modelOptions = (model: string | null | undefined): Pick<CopilotSessionOptions, 'model' | 'autoTier' | 'fusionTier'> => {
+  return model ? copilotModel(model) : {};
 };
+
+/** How long a companion's look may run, as Claude Code's (`HostManager.lookAround`). */
+const LOOK_TIMEOUT_MS = 10 * 60_000;
+
+/** Every tool Copilot has, by the SDK's patterns: built-in, MCP servers' and custom ones (Fit with AI has none). */
+export const NO_TOOLS = ['builtin:*', 'mcp:*', 'custom:*'];
+
+/** Copilot's `assistant.usage` as Usage's tokens: its input counts the cached part too. */
+export function copilotAskUsage(data: Record<string, unknown>): AskUsage | null {
+  const count = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
+  const cacheRead = count(data.cacheReadTokens);
+  const cacheWrite = count(data.cacheWriteTokens);
+  const tokens = { input: Math.max(0, count(data.inputTokens) - cacheRead - cacheWrite), output: count(data.outputTokens), cacheRead, cacheWrite };
+  if (!tokens.input && !tokens.output && !cacheRead && !cacheWrite) return null;
+  return { model: typeof data.model === 'string' && data.model ? data.model : 'copilot', tokens };
+}
+
+/** An MCP App's page as Copilot kept it with its call's result (`uiResource`), for a session not running here. */
+export function keptPage(events: readonly CopilotEvent[] | null, callId: string, uri: string, server: string): Record<string, unknown> | null {
+  const asked = events?.flatMap((e) => (e.type === 'assistant.message' && Array.isArray(e.data?.toolRequests) ? (e.data.toolRequests as unknown[]) : [])).find((r) => (r as { toolCallId?: unknown } | null)?.toolCallId === callId);
+  if ((asked as { mcpServerName?: unknown } | undefined)?.mcpServerName !== server) return null;
+  const done = events?.find((e) => e.type === 'tool.execution_complete' && e.data?.toolCallId === callId);
+  const page = (done?.data?.result as { uiResource?: unknown } | undefined)?.uiResource;
+  return page && typeof page === 'object' && (page as { uri?: unknown }).uri === uri ? (page as Record<string, unknown>) : null;
+}
 
 /** Copilot takes names of 1 to 100 characters. */
 const sessionName = (title: string) => title.trim().slice(0, 100);
@@ -192,6 +302,13 @@ const sessionName = (title: string) => title.trim().slice(0, 100);
 const MAX_PAGES = 500;
 
 const INSTALL = 'Install GitHub Copilot CLI to start Copilot sessions here.';
+
+/** The SDK's protocol mismatch asks you to update the SDK or the server: say which one you can update. */
+export function startProblem(message: string): string {
+  const mismatch = /SDK supports versions (\d+)-(\d+), but server (?:reports version (\d+)|does not report)/.exec(message);
+  if (!mismatch) return message;
+  return mismatch[3] && Number(mismatch[3]) > Number(mismatch[2]) ? 'This Copilot CLI is newer than Seshboard supports. Update Seshboard.' : 'Copilot CLI is out of date. Run copilot update.';
+}
 const SIGN_IN = 'Not signed in to GitHub Copilot CLI. Use Sign in on this profile in Settings › Profiles, or run `copilot login`. Seshboard uses that login.';
 
 /**
@@ -220,6 +337,114 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
     return client;
   };
 
+  /**
+   * One turn in a throwaway fork of a session (Ask about this session, a companion's look): the session itself and its
+   * conversation are left alone. `servers` go to the fork alone. `allows` says which requests go through, by Copilot's
+   * request and the card's name for it; the rest is declined with `reason`, without asking anyone. The fork is deleted
+   * after, as Claude Code's never stays on disk.
+   */
+  const forkTurn = async (params: {
+    sessionId: string;
+    cwd: string;
+    model: string | null;
+    prompt: string;
+    onText(text: AskText): void;
+    onFork(forkId: string): void;
+    timeoutMs: number;
+    tooLate: string;
+    reason: string;
+    servers?: CopilotSessionOptions['mcpServers'];
+    allows(request: Record<string, unknown>, card: { name: string; input: Record<string, unknown> }): boolean;
+  }): Promise<{ answer: string | null; error?: string; spent: number; usage: AskUsage[] | null }> => {
+    const sdk = await connect();
+    const sessions = sdk.rpc?.sessions;
+    if (!sessions) throw new Error("This version of Copilot CLI can't fork sessions");
+    const { sessionId: forkId } = await sessions.fork({ sessionId: params.sessionId });
+    params.onFork(forkId);
+    let answer: string | null = null;
+    let error: string | undefined;
+    let spent = 0;
+    const usage: AskUsage[] = [];
+    let off = () => {};
+    try {
+      const fork = await sdk.resumeSession(forkId, {
+        workingDirectory: params.cwd,
+        ...modelOptions(params.model),
+        streaming: true,
+        clientName: SESHBOARD_CLIENT,
+        ...(params.servers ? { mcpServers: params.servers } : {}),
+        // A fork keeps its source's approval mode: in allow-all, no request would reach `allows`.
+        permissionMode: 'manual',
+        onPermissionRequest: async (request) => {
+          const asked = toPermissionRequest('fork', request);
+          const input = asked.input && typeof asked.input === 'object' && !Array.isArray(asked.input) ? (asked.input as Record<string, unknown>) : {};
+          return params.allows(request, { name: asked.toolName, input }) ? { kind: 'approve-once' } : toCopilotDecision({ behavior: 'deny', message: refusalFor(asked.toolName, input, params.reason) });
+        },
+      });
+      try {
+        if (fork.permissionMode?.()?.mode !== 'manual') throw new Error("Copilot didn't let this fork ask before each tool. If Copilot CLI is out of date, run copilot update.");
+        const finished = new Promise<void>((resolve) => {
+          let turns = 0;
+          off = fork.on((event) => {
+            const data = (event.data ?? {}) as Record<string, unknown>;
+            // Its own subagents' steps aren't the answer.
+            if (typeof data.parentToolCallId === 'string') return;
+            if (event.type === 'assistant.turn_start' && turns++ > 0) params.onText({ reset: true });
+            else if (event.type === 'assistant.message_delta' && typeof data.deltaContent === 'string') params.onText({ delta: data.deltaContent });
+            else if (event.type === 'assistant.message' && typeof data.content === 'string' && data.content.trim()) answer = data.content;
+            else if (event.type === 'assistant.usage') {
+              if (typeof data.cost === 'number') spent += data.cost;
+              const used = copilotAskUsage(data);
+              if (used) usage.push(used);
+            } else if (event.type === 'session.error') {
+              error = typeof data.message === 'string' ? data.message : 'GitHub Copilot stopped with an error';
+              resolve();
+            } else if (event.type === 'session.idle') resolve();
+          });
+        });
+        await fork.send({ prompt: params.prompt });
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const late = new Promise<'late'>((resolve) => (timer = setTimeout(() => resolve('late'), params.timeoutMs)));
+        if ((await Promise.race([finished, late])) === 'late') {
+          error = params.tooLate;
+          await fork.abort().catch(() => {});
+        }
+        clearTimeout(timer);
+      } finally {
+        off();
+        await fork.disconnect().catch(() => {});
+      }
+    } finally {
+      await sdk.deleteSession?.(forkId).catch(() => {});
+    }
+    return { answer, ...(error ? { error } : {}), spent, usage: usage.length ? sumByModel(usage) : null };
+  };
+
+  /** A session's events through Copilot's own API, while its runtime runs here (null otherwise: the file is read). */
+const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => {
+    const sessions = started?.rpc?.sessions;
+    if (!sessions) return null;
+    const events: CopilotEvent[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const read = await sessions.readPersistedEvents({ sessionId, max: 1000, ...(cursor ? { cursor } : {}) });
+      // An expired cursor is a read that didn't finish: the file has it whole.
+      if (read.cursorStatus !== 'ok') throw new Error(`Copilot couldn't read session ${sessionId} (${read.cursorStatus})`);
+      events.push(...read.events);
+      if (!read.hasMore) return events;
+      cursor = read.cursor;
+    }
+    throw new Error(`Session ${sessionId} has more events than Seshboard reads through Copilot`);
+  };
+
+  /** The sessions running here, by id: an MCP App talks to its server through its session. */
+  const running = new Map<string, CopilotSdkSession>();
+  const appsOf = (sessionId: string) => {
+    const apps = running.get(sessionId)?.rpc.mcp.apps;
+    if (!apps) throw new RpcError('NOT_RUNNING', 'Continue the session to use this.');
+    return apps;
+  };
+
   return {
     modes: COPILOT_MODES,
     runtimePid: () => started?.cliProcess?.pid ?? null,
@@ -229,9 +454,9 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
       try {
         const auth = await (await connect()).getAuthStatus();
         const login = auth.isAuthenticated ? (auth.login ?? null) : null;
-        return { binary: binary.path, version: binary.version, signedIn: auth.isAuthenticated, account: auth.statusMessage ?? auth.login ?? null, login, problem: auth.isAuthenticated ? null : SIGN_IN };
+        return { binary: binary.path, version: binary.version, signedIn: auth.isAuthenticated, account: auth.statusMessage ?? auth.login ?? null, login, problem: auth.isAuthenticated ? null : SIGN_IN, ...(auth.isAuthenticated ? {} : { needsSignIn: true }) };
       } catch (error) {
-        return { binary: binary.path, version: binary.version, signedIn: false, account: null, login: null, problem: (error as Error).message };
+        return { binary: binary.path, version: binary.version, signedIn: false, account: null, login: null, problem: startProblem((error as Error).message) };
       }
     },
 
@@ -249,7 +474,10 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
     async models(): Promise<ModelOption[]> {
       const sdk = await connect();
       // Fusion's tiers come with the model list on newer runtimes; an older one has none, and its models still show.
-      const [models, listed] = await Promise.all([sdk.listModels(), sdk.rpc?.models?.list({}).catch(() => null)]);
+      // The runtime's own list is asked every time, so it follows the account; the SDK's is cached for as long as the runtime runs.
+      const listed = await sdk.rpc?.models?.list({}).catch(() => null);
+      const all = listed?.models?.length ? listed.models : await sdk.listModels();
+      const models = all.filter((m) => m.policy?.state !== 'disabled');
       const options = models.map((m) => {
         const efforts = effortsOf(m.supportedReasoningEfforts);
         return { value: m.id, displayName: m.name, description: '', supportsEffort: m.capabilities?.supports?.reasoningEffort === true, ...(efforts ? { efforts } : {}) };
@@ -257,21 +485,13 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
       return withFusion(options, fusionModels(listed?.auto?.tiers));
     },
 
-    async readEvents(sessionId) {
-      const sessions = started?.rpc?.sessions;
-      if (!sessions) return null;
-      const events: CopilotEvent[] = [];
-      let cursor: string | undefined;
-      for (let page = 0; page < MAX_PAGES; page++) {
-        const read = await sessions.readPersistedEvents({ sessionId, max: 1000, ...(cursor ? { cursor } : {}) });
-        // An expired cursor is a read that didn't finish: the file has it whole.
-        if (read.cursorStatus !== 'ok') throw new Error(`Copilot couldn't read session ${sessionId} (${read.cursorStatus})`);
-        events.push(...read.events);
-        if (!read.hasMore) return events;
-        cursor = read.cursor;
-      }
-      throw new Error(`Session ${sessionId} has more events than Seshboard reads through Copilot`);
+    async cheapModel() {
+      const sdk = await connect();
+      const listed = await sdk.rpc?.models?.list({}).catch(() => null);
+      return cheapestModel(listed?.models?.length ? listed.models : await sdk.listModels());
     },
+
+    readEvents,
 
     async inUse(sessionIds) {
       const sessions = started?.rpc?.sessions;
@@ -287,64 +507,137 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
       return (await sessions.fork({ sessionId, ...(toEventId ? { toEventId } : {}) })).sessionId;
     },
 
+    mcpApps: {
+      async resource({ sessionId, server, uri, callId }) {
+        const apps = running.get(sessionId)?.rpc.mcp.apps;
+        if (apps) return (await apps.readResource({ serverName: server, uri })).contents;
+        // Not running here: the page as Copilot kept it with the call's result.
+        const page = callId ? keptPage(await connect().then(() => readEvents(sessionId)).catch(() => null), callId, uri, server) : null;
+        if (!page) throw new RpcError('NOT_RUNNING', 'Continue the session to use this.');
+        return [page];
+      },
+      async tools({ sessionId, server }) {
+        // Every tool with its visibility, so a model-only one is refused as that (the apps list leaves them out).
+        // A runtime without `mcp.listTools`: the apps list, where a model-only tool is simply not there.
+        const apps = appsOf(sessionId);
+        const all = await running.get(sessionId)?.rpc.mcp.listTools?.({ serverName: server }).catch(() => null);
+        const { tools } = all ?? (await apps.listTools({ serverName: server, originServerName: server }));
+        return Object.fromEntries(tools.flatMap((tool) => (tool && typeof tool === 'object' && typeof (tool as { name?: unknown }).name === 'string' ? [[(tool as { name: string }).name, tool]] : [])));
+      },
+      callTool: ({ sessionId, server, tool, arguments: args }) =>
+        appsOf(sessionId).callTool({ serverName: server, toolName: tool, ...(args && typeof args === 'object' ? { arguments: args as Record<string, unknown> } : {}), originServerName: server }),
+    },
+
     async ask({ sessionId, cwd, model, prompt, onText, onFork }) {
-      const sdk = await connect();
-      const sessions = sdk.rpc?.sessions;
-      if (!sessions) throw new Error("This version of Copilot CLI can't fork sessions");
-      // A fork of it answers: the session itself, and its conversation, are left alone.
-      const { sessionId: forkId } = await sessions.fork({ sessionId });
-      onFork(forkId);
+      // Ask's tokens stay off your usage: the fork is Seshboard's own question.
+      const { usage: _usage, ...answered } = await forkTurn({ sessionId, cwd, model, prompt, onText, onFork, timeoutMs: ASK_TIMEOUT_MS, tooLate: 'Copilot took too long to answer', reason: READ_ONLY_REASON, allows: (_request, card) => isReadOnlyTool(card.name, card.input, cwd) });
+      return answered;
+    },
+
+    // A companion's look and its runs of its own (#424: the brief, an event's Do it, a duty): the same throwaway fork,
+    // with the server for the fork alone. Copilot names its requests as Claude Code's tools (`Bash`, `WebFetch`,
+    // `mcp__<server>__<tool>`), so `workAllows` decides as it does for Claude Code: reading, and only the tools the run
+    // may use (`sourceTools`). Its tokens go to Usage under the companion's chat, as Claude Code's look's do.
+    look: ({ sessionId, cwd, prompt, server, tools, onFork }) => {
+      const allowed = workAllows(tools);
+      // A run of its own always has its own tools (report_action, brief_card); the older look has neither.
+      const reason = tools.includes('report_action') || tools.includes('brief_card') ? WORK_REASON : LOOK_REASON;
+      return forkTurn({
+        sessionId,
+        cwd,
+        model: null,
+        prompt,
+        onText: () => {},
+        onFork,
+        timeoutMs: LOOK_TIMEOUT_MS,
+        tooLate: 'The look took too long.',
+        reason,
+        servers: { [server.name]: { type: 'local', ...server.config, tools: ['*'] } },
+        allows: (request, card) => allowed(card.name, card.input, cwd) || (request.kind === 'mcp' && request.serverName === server.name && typeof request.toolName === 'string' && tools.includes(request.toolName)),
+      });
+    },
+
+    async answerOnce({ model, system, prompt, timeoutMs, onStart }) {
+      // Named here, so it is kept out of the sidebar before Copilot writes anything of it.
+      const id = randomUUID();
+      onStart(id);
       let answer: string | null = null;
       let error: string | undefined;
-      let spent = 0;
+      const usage: AskUsage[] = [];
       let off = () => {};
-      try {
-        const fork = await sdk.resumeSession(forkId, {
+      let sdk: CopilotSdkClient | null = null;
+      let session: CopilotSdkSession | null = null;
+      let cwd: string | null = null;
+      /** The run is over (answered, failed or timed out): whatever it still makes is let go of at once. */
+      let over = false;
+      // Nothing of it stays: the session and its folder were only for this question. Safe to call again.
+      const letGo = async () => {
+        off();
+        off = () => {};
+        const open = session;
+        session = null;
+        if (open) await open.disconnect().catch(() => {});
+        if (sdk) await sdk.deleteSession?.(id).catch(() => {});
+        const folder = cwd;
+        cwd = null;
+        if (folder) await rm(folder, { recursive: true, force: true }).catch(() => {});
+      };
+      const run = async () => {
+        const client = await connect();
+        sdk = client;
+        // An empty folder: no project files, instructions or environment of yours for it to see.
+        cwd = await mkdtemp(join(tmpdir(), 'seshboard-fit-'));
+        const made = await client.createSession({
+          sessionId: id,
           workingDirectory: cwd,
           ...modelOptions(model),
-          streaming: true,
+          streaming: false,
           clientName: SESHBOARD_CLIENT,
-          // Only tools that read, by the rule of Claude Code's Ask; the rest is denied without asking anyone.
-          onPermissionRequest: async (request) => {
-            const asked = toPermissionRequest('ask', request);
-            const input = asked.input && typeof asked.input === 'object' && !Array.isArray(asked.input) ? (asked.input as Record<string, unknown>) : {};
-            return isReadOnlyTool(asked.toolName, input) ? { kind: 'approve-once' } : toCopilotDecision({ behavior: 'deny', message: READ_ONLY_REASON });
-          },
+          // No tools at all: none offered (the exclusions win over the list), and any request still made is refused.
+          availableTools: [],
+          excludedTools: NO_TOOLS,
+          skipCustomInstructions: true,
+          systemMessage: { mode: 'append', content: system },
+          onPermissionRequest: async () => toCopilotDecision({ behavior: 'deny', message: NO_TOOLS_REASON }),
         });
-        try {
-          const finished = new Promise<void>((resolve) => {
-            let turns = 0;
-            off = fork.on((event) => {
-              const data = (event.data ?? {}) as Record<string, unknown>;
-              // Its own subagents' steps aren't the answer.
-              if (typeof data.parentToolCallId === 'string') return;
-              if (event.type === 'assistant.turn_start' && turns++ > 0) onText({ reset: true });
-              else if (event.type === 'assistant.message_delta' && typeof data.deltaContent === 'string') onText({ delta: data.deltaContent });
-              else if (event.type === 'assistant.message' && typeof data.content === 'string' && data.content.trim()) answer = data.content;
-              else if (event.type === 'assistant.usage' && typeof data.cost === 'number') spent += data.cost;
-              else if (event.type === 'session.error') {
-                error = typeof data.message === 'string' ? data.message : 'GitHub Copilot stopped with an error';
-                resolve();
-              } else if (event.type === 'session.idle') resolve();
-            });
+        session = made;
+        if (over) return;
+        const finished = new Promise<void>((resolve) => {
+          off = made.on((event) => {
+            const data = (event.data ?? {}) as Record<string, unknown>;
+            if (event.type === 'assistant.message' && typeof data.content === 'string' && data.content.trim()) answer = data.content;
+            else if (event.type === 'assistant.usage') {
+              const used = copilotAskUsage(data);
+              if (used) usage.push(used);
+            } else if (event.type === 'session.error') {
+              error = typeof data.message === 'string' ? data.message : 'GitHub Copilot stopped with an error';
+              resolve();
+            } else if (event.type === 'session.idle') resolve();
           });
-          await fork.send({ prompt });
-          let timer: ReturnType<typeof setTimeout> | undefined;
-          const late = new Promise<'late'>((resolve) => (timer = setTimeout(() => resolve('late'), ASK_TIMEOUT_MS)));
-          if ((await Promise.race([finished, late])) === 'late') {
-            error = 'Copilot took too long to answer';
-            await fork.abort().catch(() => {});
-          }
-          clearTimeout(timer);
-        } finally {
-          off();
-          await fork.disconnect().catch(() => {});
+        });
+        await made.send({ prompt });
+        await finished;
+      };
+      const running = run();
+      // A start that finishes after the time is up (a slow runtime or MCP server) is let go of then.
+      const late = () => (over ? letGo() : undefined);
+      running.then(late, late);
+      // The whole run is timed, the start included, as Claude Code's `answerOnce` is.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const timedOut = new Promise<'late'>((resolve) => (timer = setTimeout(() => resolve('late'), timeoutMs)));
+        if ((await Promise.race([running, timedOut])) === 'late') {
+          error = 'Copilot took too long to answer';
+          await (session as CopilotSdkSession | null)?.abort().catch(() => {});
         }
+      } catch (failed) {
+        error = (failed as Error).message;
       } finally {
-        // The fork was only for this question: it goes, as Claude Code's never stays on disk.
-        await sdk.deleteSession?.(forkId).catch(() => {});
+        clearTimeout(timer);
+        over = true;
+        await letGo();
       }
-      return { answer, ...(error ? { error } : {}), spent };
+      return { answer, ...(error ? { error } : {}), usage: usage.length ? sumByModel(usage) : null };
     },
 
     async renameSession(sessionId, cwd, title) {
@@ -366,23 +659,48 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
       const sdk = await connect();
       /** Requests waiting for an answer, with what they asked: a mode that asks less answers them. */
       const pending = new Map<string, { request: Record<string, unknown>; resolve: (answer: PermissionAnswer) => void }>();
+      /** Questions and plans waiting on their card: no mode answers them, only you. */
+      const asks = new Map<string, (decision: PermissionDecision) => void>();
+      /**
+       * Shows a question, plan or elicitation card, and waits for its answer (a deny when the turn stops first). `signal`:
+       * Copilot no longer needs the answer (the command ended), so the card goes.
+       */
+      const ask = <T>(sdkId: string | undefined, request: (id: string) => Omit<PermissionRequest, 'sessionId'>, answer: (decision: PermissionDecision) => T, signal?: AbortSignal) =>
+        new Promise<T>((resolve) => {
+          const requestId = sdkId ?? `copilot-${randomUUID()}`;
+          asks.set(requestId, (decision) => resolve(answer(decision)));
+          events.permission(request(requestId));
+          // Aborted before it arrived: the card goes at once (an abort event never fires again).
+          if (signal?.aborted) withdraw(requestId);
+          else signal?.addEventListener('abort', () => withdraw(requestId), { once: true });
+        });
+      /** Takes a card away that Copilot answered or dropped elsewhere: cancelled, never accepted. */
+      const withdraw = (requestId: string) => {
+        const open = asks.get(requestId);
+        if (!open) return;
+        asks.delete(requestId);
+        open({ behavior: 'deny', message: NO_ANSWER, interrupt: true });
+        events.permissionDone(requestId);
+      };
       let mode = config.permissionMode;
       /** The model it runs on (null: Copilot's `auto` before it picks one), which an effort change keeps. */
       let model = config.model;
       // A read-only step: Accept edits and Auto mode approve only reads by themselves; every other request is asked.
       // Seshboard's own `visualize` server only draws in the conversation: its tools never ask.
       const ownTool = (request: Record<string, unknown>) => request.kind === 'mcp' && typeof request.serverName === 'string' && config.mcpServers?.[request.serverName] !== undefined;
-      const approves = (request: Record<string, unknown>) => ownTool(request) || (approvesItself(mode, request) && (!config.readOnly || request.kind === 'read'));
+      const approves = (request: Record<string, unknown>) => ownTool(request) || inPersonalMemory(request, config.personalMemory?.dir ?? null, config.readOnly === true) || (approvesItself(mode, request) && (!config.readOnly || request.kind === 'read'));
       const sessionOptions: CopilotSessionOptions = {
         workingDirectory: config.cwd,
         ...modelOptions(config.model),
         ...(config.model && config.effort && !isTierModel(config.model) ? { reasoningEffort: config.effort } : {}),
         streaming: true,
         clientName: SESHBOARD_CLIENT,
+        // Seshboard's modes answer each request (Auto included): a resume never keeps an allow-all set in a terminal.
+        permissionMode: 'manual',
         ...(config.mcpServers ? { mcpServers: Object.fromEntries(Object.entries(config.mcpServers).map(([name, server]) => [name, { type: 'local' as const, ...server, tools: ['*'] }])) } : {}),
         // For Rewind. On a resume it starts only when the session still has a baseline: earlier turns can't be restored.
         enableFileChangeTracking: true,
-        ...(config.appendSystem || config.instructions ? { systemMessage: { mode: 'append' as const, content: [config.appendSystem, config.instructions].filter(Boolean).join('\n\n') } } : {}),
+        ...(config.appendSystem || config.instructions || config.personalMemory ? { systemMessage: { mode: 'append' as const, content: [config.appendSystem, config.instructions, config.personalMemory?.text].filter(Boolean).join('\n\n') } } : {}),
         onPermissionRequest: (request) =>
           approves(request)
             ? Promise.resolve<PermissionAnswer>({ kind: 'approve-once' })
@@ -392,11 +710,34 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
                 pending.set(requestId, { request, resolve });
                 events.permission(toPermissionRequest(requestId, request));
               }),
+        onUserInputRequest: (request) => ask(request.requestId, (id) => questionRequest(id, request), (decision) => questionAnswer(request, decision)),
+        onExitPlanModeRequest: (request) => ask(request.requestId, (id) => planRequest(id, request), (decision) => planAnswer(request, decision)),
+        onElicitationRequest: (request) => ask(request.requestId, (id) => elicitationRequest(id, request), (decision) => elicitationAnswer(request, decision)),
+        // sudo, ssh or git asks mid-command. A password is never shown: cancelled at once, with a note to run it in a
+        // terminal. A host-key check or a user name gets a card.
+        onShellAuthenticationRequest: (request, { signal }) => {
+          if (shellAsksSecret(request)) {
+            events.messages([{ type: 'system', uuid: `copilot-note-${randomUUID()}`, parent_tool_use_id: null, timestamp: new Date().toISOString(), message: { subtype: SHELL_PASSWORD_NOTE } }], { keep: true });
+            return Promise.resolve({ action: 'cancel' as const });
+          }
+          return ask(request.requestId, (id) => shellRequest(id, request), (decision) => shellAnswer(request, decision), signal);
+        },
+        enableApps: true,
       };
       const session = config.resume ? await sdk.resumeSession(config.resume, sessionOptions) : await sdk.createSession(sessionOptions);
+      // A mode the runtime refuses leaves the one it had: never run a session whose tools would go without a card.
+      const applied = session.permissionMode?.();
+      if (applied && applied.mode !== 'manual') {
+        await session.disconnect().catch(() => {});
+        throw new Error("Copilot didn't let this session ask before each tool. If Copilot CLI is out of date, run copilot update.");
+      }
       // Copilot starts interactive: another mode is set before the first message.
       if (agentModeOf(mode) !== 'interactive') await session.rpc.mode.set({ mode: agentModeOf(mode) });
+      // Only once it started: a start that failed leaves nothing for MCP Apps to call.
+      running.set(session.sessionId, session);
       const live = new CopilotLive(events);
+      // Copilot's guess at your next message, as Claude Code's prompt suggestions are on for every session that can reply. A Copilot without it says so here: no suggestion.
+      if (events.suggestion && !config.readOnly && !config.unattended) void session.rpc.options?.update({ execution: { nextActionPrediction: { enabled: true } } }).catch(() => {});
       /** Reads the session's tasks again: the background ones show in the pill and the panel. */
       const refreshTasks = () => {
         if (!events.tasks) return;
@@ -409,6 +750,18 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
         live.handle(event);
         // A command, or Auto picking one: the model shown is the one an effort applies to.
         if (event.type === 'session.model_change') model = modelOfChange(event.data) ?? model;
+        // Copilot left Plan mode by itself (an approved plan) or a command changed it: the mode chip follows.
+        if (event.type === 'session.mode_changed') {
+          const next = modeOfAgent(String(event.data?.newMode), mode);
+          if (next !== mode) {
+            mode = next;
+            events.mode?.(next);
+          }
+        }
+        // A skill or MCP prompt installed meanwhile may send only the last two: the next `commands()` asks Copilot again.
+        if (event.type === 'commands.changed' || event.type === 'session.skills_loaded' || event.type === 'mcp.prompts.list_changed') commands = undefined;
+        // An elicitation answered or withdrawn elsewhere (it timed out, another client answered): its card goes.
+        if (event.type === 'elicitation.completed') withdraw(String(event.data?.requestId ?? ''));
         // Copilot only says that its tasks changed; a turn's end settles the ones it waited for.
         if (event.type === 'session.background_tasks_changed' || event.type === 'session.idle') refreshTasks();
       });
@@ -419,8 +772,13 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
           events.permissionDone(requestId);
         }
         pending.clear();
+        for (const [requestId, answer] of asks) {
+          answer({ behavior: 'deny', message: NO_ANSWER });
+          events.permissionDone(requestId);
+        }
+        asks.clear();
       };
-      /** The session's commands, read once (they change only with plugins and skills). */
+      /** The session's commands, read again after Copilot says they or its skills or MCP prompts changed. */
       let commands: Promise<CopilotCommand[]> | undefined;
       const sessionCommands = () => (commands ??= session.rpc.commands.list({}).then((r) => r.commands, () => []));
       /** A line in the conversation that isn't Copilot's reply: what you typed, or what a command answered. */
@@ -446,17 +804,30 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
       return {
         sessionId: session.sessionId,
         commands: async () => commandList(await sessionCommands()),
+        // Copilot finds a skill added mid-session only when asked: `skills_loaded` follows, and the lists include it.
+        async reloadSkills() {
+          await session.rpc.skills.reload?.();
+          commands = undefined;
+        },
         async capabilities() {
           // Each list on its own: one Copilot can't give leaves the others.
-          const [mcp, skills, agents] = await Promise.all([
+          const [mcp, skills, agents, plugins] = await Promise.all([
             session.rpc.mcp.list().then((r) => r.servers, () => []),
             session.rpc.skills.list().then((r) => r.skills, () => []),
             session.rpc.agent.list().then((r) => r.agents, () => []),
+            session.rpc.plugins?.list().then((r) => r.plugins, () => []) ?? [],
           ]);
-          return copilotCapabilities({ mcp, skills, agents });
+          // The tools of the servers that run: one that can't say leaves its server without them.
+          const tools = new Map<string, readonly unknown[]>();
+          const slow = new Set<string>();
+          // A runtime without `mcp.listTools` skips this: it would show every server as slow.
+          if (session.rpc.mcp.listTools) await Promise.all(mcp.filter((s) => s.status === 'connected').map((s) => withinTime(session.rpc.mcp.listTools!({ serverName: s.name }), MCP_TOOLS_TIMEOUT_MS).then((r) => (r ? void tools.set(s.name, r.tools) : void slow.add(s.name)), () => {})));
+          return copilotCapabilities({ mcp, skills, agents, tools, slow, plugins });
         },
         async mcp(server, action) {
-          const params = { serverName: server };
+          // Tools shows a server by its display name ("GitHub MCP Server"); Copilot takes its own name, and starts a server of the other name that isn't there.
+          const servers = await session.rpc.mcp.list().then((r) => r.servers, () => []);
+          const params = { serverName: servers.find((s) => s.displayName === server && s.name !== server)?.name ?? server };
           await (action === 'enable' ? session.rpc.mcp.enable(params) : action === 'disable' ? session.rpc.mcp.disable(params) : session.rpc.mcp.restartServer(params));
         },
         async send(text: string, attachments: readonly ImageAttachment[], steer?: boolean) {
@@ -469,8 +840,16 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
           return session.send({ prompt: text, ...(all.length ? { attachments: all } : {}), ...(steer ? { mode: 'immediate' as const } : {}) });
         },
         async setMode(next: PermissionMode) {
-          if (agentModeOf(next) !== agentModeOf(mode)) await session.rpc.mode.set({ mode: agentModeOf(next) });
+          // The new mode first: Copilot's `mode_changed` can come before its answer, and must not show the old one.
+          const before = mode;
           mode = next;
+          try {
+            if (agentModeOf(next) !== agentModeOf(before)) await session.rpc.mode.set({ mode: agentModeOf(next) });
+          } catch (error) {
+            // Unless Copilot moved the mode itself meanwhile (an approved plan): that one stays.
+            if (mode === next) mode = before;
+            throw error;
+          }
           // A request asked before the change waits on its card; the new mode answers the ones it approves.
           for (const [requestId, { request, resolve }] of pending) {
             if (!approves(request)) continue;
@@ -485,9 +864,9 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
         },
         async setModel(next: string | null) {
           // Copilot's own default is `auto`. The effort goes back to the model's default.
-          const { model: id, autoTier } = copilotModel(next ?? 'auto');
+          const { model: id, autoTier, fusionTier } = copilotModel(next ?? 'auto');
           // Leaving a Fusion tier for Auto takes Auto's default routing again; a runtime without tiers is never sent one.
-          const tier = autoTier ? { autoTier } : id === 'auto' && isTierModel(model) ? { autoTier: null } : null;
+          const tier = fusionTier ? { fusionTier } : autoTier ? { autoTier } : id === 'auto' && isTierModel(model) ? { autoTier: null } : null;
           await session.setModel(id, tier ?? undefined);
           model = next;
         },
@@ -514,6 +893,14 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
           refreshTasks();
         },
         respond(requestId: string, decision: PermissionDecision) {
+          const asked = asks.get(requestId);
+          if (asked) {
+            asks.delete(requestId);
+            asked(decision);
+            events.permissionDone(requestId);
+            if (decision.behavior === 'deny' && decision.interrupt) void session.abort().catch(() => {});
+            return;
+          }
           const open = pending.get(requestId);
           if (!open) return;
           pending.delete(requestId);
@@ -524,6 +911,7 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
         async close() {
           dropAll();
           off();
+          if (running.get(session.sessionId) === session) running.delete(session.sessionId);
           await session.disconnect();
         },
       };

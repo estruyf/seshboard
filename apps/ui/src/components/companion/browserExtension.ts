@@ -1,6 +1,6 @@
 import type { BrowserExtensionHostStatus } from '@seshboard/protocol/bridge';
 
-/** The line in Settings › Browser extension: connected browsers first, then what is left to do. */
+/** The line in Settings › Extensions: connected browsers first, then what is left to do. */
 export function browserExtensionLabel(host: BrowserExtensionHostStatus, connected: number): string {
   if (connected > 0) return `Connected to ${connected} ${connected === 1 ? 'browser' : 'browsers'}`;
   if (host.installed) return 'Seshboard waits for the extension. Install it, then open a page.';

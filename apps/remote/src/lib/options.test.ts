@@ -102,3 +102,16 @@ describe("a Codex session's actions on the phone", () => {
     expect(sessionCan(codex(['ask']), null, 'ask')).toBe(true);
   });
 });
+
+describe("a Vibe session's actions on the phone", () => {
+  const vibe = (supports: string[]): RemoteOptions => ({
+    ...options,
+    profiles: [...options.profiles!, { id: 'vibe', name: 'Vibe', color: 'orange', defaults: { model: null, effort: null, permissionMode: null, worktree: null }, provider: { id: 'vibe', name: 'Mistral Vibe', modes: [], supports } }],
+  }) as RemoteOptions;
+
+  it('offers Ask and the actions the computer says Mistral Vibe has, and its own to none of them', () => {
+    expect(sessionCan(vibe(['delete', 'effort', 'ask', 'worktree', 'branch']), 'vibe', 'ask')).toBe(true);
+    expect(sessionCan(vibe(['delete', 'effort']), 'vibe', 'ask')).toBe(false);
+    expect(sessionCan(vibe(['ask']), 'vibe', 'rewind')).toBe(false);
+  });
+});

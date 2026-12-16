@@ -135,6 +135,17 @@ export class TerminalManager {
     return [...this.terminals.values()].map((t) => t.info);
   }
 
+  /** A session went on under another id (/clear): its terminals are the new id's, so its panel keeps them. */
+  moveSession(from: string, to: string): void {
+    let moved = false;
+    for (const terminal of this.terminals.values()) {
+      if (terminal.info.sessionId !== from) continue;
+      terminal.info = { ...terminal.info, sessionId: to };
+      moved = true;
+    }
+    if (moved) this.changed();
+  }
+
   async open(params: {
     sessionId: string | null;
     cwd: string;

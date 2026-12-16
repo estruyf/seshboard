@@ -1,6 +1,6 @@
 import { AlertTriangle, CircleDot, CircleX, Folder, GitBranch, GitPullRequest, ListTree, MessageSquareDiff, Pencil, SquareTerminal, Zap } from 'lucide-react';
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { BUILT_IN_PIPELINES, notWithYet, pipelineProblem, stateLabelKeys, TRIGGER_LIMITS, type ProviderFeature, type StateLabelKey, type TriggerRepoInfo } from '@seshboard/protocol/client';
+import { BUILT_IN_PIPELINES, menuChoices, describeHours, notWithYet, pipelineProblem, stateLabelKeys, TRIGGER_LIMITS, type ProviderFeature, type StateLabelKey, type TriggerRepoInfo } from '@seshboard/protocol/client';
 import { modelLabel } from '../../lib/autoModel.ts';
 import { basename } from '../../lib/format.ts';
 import { MODE_CHOICES, MODE_DOT, MODE_LABEL } from '../../lib/modes.ts';
@@ -12,14 +12,19 @@ import { useProvider, useProviderReadiness, useProviders, useStartableProfiles }
 import { startLabel } from '../providers/startable.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import {
+  AFTER_PAUSE_CHOICES,
   firstCheckLine,
   formPipeline,
   formProblem,
+  formFromDraft,
   formToSave,
+  hoursLine,
+  hoursStatus,
   initialFolds,
   keptFolds,
   limitsLine,
   newTriggerForm,
+  PRIORITIES,
   problemSection,
   sectionNumber,
   sharedRepoWarning,
@@ -27,12 +32,17 @@ import {
   triggerForm,
   triggerSummary,
   updateForm,
+  waitingChoice,
+  waitingFields,
   WHICH_ISSUES,
   WHICH_REVIEWS,
   type TriggerForm,
+  type TriggerPriority,
   type TriggerSection,
 } from '../../state/triggers.ts';
-import { closeTriggerEditor, loadRepoInfo, saveTrigger, useTriggers, type TriggerEditorRequest } from '../../state/triggersStore.ts';
+import { saveTriggerWithUndo } from '../../state/triggersHistoryStore.ts';
+import { closeTriggerEditor, loadRepoInfo, useTriggers, type TriggerEditorRequest } from '../../state/triggersStore.ts';
+import { afterPauseDefaultWords } from '../../state/triggerSwitches.ts';
 import { globalMode, layeredDefaults } from '../newSession/choices.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
 import { PROFILE_DOT } from '../profiles/ProfileBadge.tsx';
@@ -40,10 +50,12 @@ import { Button } from '../ui/Button.tsx';
 import { Checkbox } from '../ui/Checkbox.tsx';
 import { Dialog } from '../ui/Dialog.tsx';
 import { Notice } from '../ui/Notice.tsx';
-import { RadioGroup } from '../ui/Radio.tsx';
+import { Radio, RadioGroup } from '../ui/Radio.tsx';
 import { SegmentedControl } from '../ui/SegmentedControl.tsx';
 import { Select } from '../ui/Select.tsx';
 import { Stepper } from '../ui/Stepper.tsx';
+import { useMinute } from '../focus/useMinute.ts';
+import { ActiveHoursPicker, WORK_HOURS } from './ActiveHoursPicker.tsx';
 import { TriggerPromptField } from './TriggerPromptField.tsx';
 
 const FIELD = 'field h-8 px-2.5 text-ui outline-none';
@@ -173,7 +185,7 @@ function TriggerEditor({ request, onClose }: { request: TriggerEditorRequest; on
     return { effort: null, workspace: null, baseRef: null, branch: null, defaultBranch: null, ...layered, model, permissionMode };
   }, [project?.defaults, profileDefaults, globalSetting, globalModel]);
   const models = useHosts((s) => s.models);
-  const [form, setForm] = useState<TriggerForm>(() => (request.draft ? { ...triggerForm(request.draft), id: request.trigger?.id ?? null } : request.trigger ? triggerForm(request.trigger) : newTriggerForm(request.root, defaults, request.from)));
+  const [form, setForm] = useState<TriggerForm>(() => (request.draft ? formFromDraft(request.draft, request.trigger?.id ?? null, useTriggers.getState().settings.newTriggers) : request.trigger ? triggerForm(request.trigger) : newTriggerForm(request.root, defaults, request.from, useTriggers.getState().settings.newTriggers)));
   // A profile of another provider (GitHub Copilot) starts it: its models and modes, and none of what it can't do yet.
   const providerOf = (profile: string) => profiles.find((p) => p.id === profile)?.provider ?? 'claude';
   const runsWith = providerOf(form.profileId ?? project?.profileId ?? defaultProfile);
@@ -184,13 +196,18 @@ function TriggerEditor({ request, onClose }: { request: TriggerEditorRequest; on
   const runWithInfo = useProvider(runWith);
   const readiness = useProviderReadiness(runWith ? (form.profileId ?? project?.profileId ?? defaultProfile) : null);
   const lacks = (feature: ProviderFeature) => runWith !== null && !(runWithInfo?.supports.includes(feature) ?? false);
-  /** The form as it can run: another provider's in the project's folder, as one session, until it has worktrees and pipelines. */
   // A review starts a session on the pull request's code; a pipeline's run would start from the default branch.
   const runnable = (f: TriggerForm): TriggerForm => ({ ...f, ...(lacks('worktree') ? { workspace: 'current' as const } : {}), ...(lacks('pipeline') || f.kind === 'reviews' ? { start: 'session' as const } : {}) });
   const shown = runnable(form);
   const [info, setInfo] = useState<TriggerRepoInfo | null>(() => useTriggers.getState().repoInfo.get(request.root) ?? null);
   const [renaming, setRenaming] = useState(false);
   const [otherAssignee, setOtherAssignee] = useState(() => form.assignee !== '@me');
+  const waiting = waitingChoice(form.waiting, form.maxWaiting);
+  // What Use the default means now, from Triggers settings.
+  const whenOnAgain = useTriggers((s) => s.settings.whenOnAgain);
+  const settingsHours = useTriggers((s) => s.settings.activeHours);
+  // The status line under the hours keeps up with the clock while it shows.
+  const now = useMinute(form.activeHours !== null);
   const [folded, setFolded] = useState(() => initialFolds(form));
   const [tried, setTried] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -247,7 +264,7 @@ function TriggerEditor({ request, onClose }: { request: TriggerEditorRequest; on
     setSaving(true);
     setError(null);
     try {
-      const saved = await saveTrigger(formToSave(runnable(form)));
+      const saved = await saveTriggerWithUndo(formToSave(runnable(form)));
       request.onSaved?.(saved);
       onClose();
     } catch (e) {
@@ -628,7 +645,7 @@ function TriggerEditor({ request, onClose }: { request: TriggerEditorRequest; on
                     onChange={(value) => update({ model: value || null })}
                     options={
                       runWith
-                        ? [{ value: '', label: 'Default model' }, ...(readiness?.models ?? []).map((m) => ({ value: m.value, label: m.displayName })), ...(form.model && !readiness?.models.some((m) => m.value === form.model) ? [{ value: form.model, label: form.model }] : [])]
+                        ? [{ value: '', label: 'Default model' }, ...menuChoices(readiness?.models ?? [], form.model).map((m) => ({ value: m.value, label: m.displayName })), ...(form.model && !readiness?.models.some((m) => m.value === form.model) ? [{ value: form.model, label: form.model }] : [])]
                         : [{ value: '', label: 'Default model' }, ...models.filter((m) => m.value !== 'default').map((m) => ({ value: m.value, label: m.displayName })), ...(form.model && !models.some((m) => m.value === form.model) ? [{ value: form.model, label: modelLabel(models, form.model) }] : [])]
                     }
                     dataAttrs={{ 'data-trigger-model': true }}
@@ -661,7 +678,45 @@ function TriggerEditor({ request, onClose }: { request: TriggerEditorRequest; on
           </Checkbox>
         </Section>
 
+        <Section section="hours" number={number('hours')} title="When may it run?" aside="optional" folded={folds.has('hours') ? hoursLine(settingsHours) : null} onOpen={() => open('hours')}>
+          <RadioGroup label="When may it run?" className="grid gap-2.5">
+            <Radio checked={form.activeHours === null} onSelect={() => update({ activeHours: null })} dataAttrs={{ 'data-trigger-hours-choice': 'any' }}>
+              <span className="grid gap-0.5">
+                <span className="text-ui text-text">{settingsHours ? 'Same as Triggers settings' : 'Any time'}</span>
+                <span className="text-meta text-muted">{settingsHours ? `${describeHours(settingsHours)}.` : `Checks every ${form.intervalMinutes === 1 ? 'minute' : `${form.intervalMinutes} minutes`}, day and night.`}</span>
+              </span>
+            </Radio>
+            <Radio checked={form.activeHours !== null} onSelect={() => form.activeHours === null && update({ activeHours: WORK_HOURS })} dataAttrs={{ 'data-trigger-hours-choice': 'own' }}>
+              <span className="grid gap-0.5">
+                <span className="text-ui text-text">Only during set hours</span>
+                <span className="text-meta text-muted">Outside them it checks nothing and starts nothing. Sessions that already work keep going.{settingsHours ? ' Triggers settings\' hours don\'t apply to it.' : ''}</span>
+              </span>
+            </Radio>
+          </RadioGroup>
+          {form.activeHours && (
+            <div className="grid gap-2 pl-5.5" data-trigger-hours>
+              <ActiveHoursPicker hours={form.activeHours} onChange={(activeHours) => update({ activeHours })} hook="trigger-hours" />
+              <span className="text-meta text-muted">A window that ends before it starts runs past midnight, such as 22:00 to 06:00.</span>
+              <span className="text-meta text-text" aria-live="polite" data-trigger-hours-status>
+                {hoursStatus(form.activeHours, now)}
+              </span>
+            </div>
+          )}
+        </Section>
+
         <Section section="limits" number={number('limits')} title="Limits" folded={folds.has('limits') ? limitsLine(form) : null} onOpen={() => open('limits')}>
+          <div className="grid gap-1" data-trigger-priority-field>
+            <span className="text-ui font-medium text-text">Priority</span>
+            <SegmentedControl<TriggerPriority>
+              mode="radio"
+              label="Priority"
+              value={form.priority}
+              onChange={(priority) => update({ priority })}
+              segments={PRIORITIES.map((p) => ({ value: p.value, label: p.label, data: { 'data-trigger-priority-choice': p.value } }))}
+              className="w-fit"
+            />
+            <span className="text-meta text-muted">Goes first when something is short: the limit over all triggers, starts per day or the usage guard. Most triggers stay Normal.</span>
+          </div>
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-ui">
             <Stepper
               value={atOnce}
@@ -679,12 +734,69 @@ function TriggerEditor({ request, onClose }: { request: TriggerEditorRequest; on
               {folder ? 'Sessions in the project folder edit the same files, so only one runs at a time.' : startsPipeline ? 'A run counts while a step works or it waits for you.' : 'A session counts while it works or waits for you.'}
             </span>
           </div>
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-ui">
-            <Stepper value={form.maxWaiting} min={TRIGGER_LIMITS.waiting.min} max={TRIGGER_LIMITS.waiting.max} onChange={(maxWaiting) => update({ maxWaiting })} label="Events that may wait" less="Fewer waiting" more="More waiting" hook="trigger-waiting" />
-            <span className="text-text">{form.maxWaiting === 1 ? 'event waiting' : 'events waiting'}</span>
-            <span className="text-meta text-muted">{form.maxWaiting === 0 ? 'New ones are skipped while all are busy.' : `Oldest first. Past ${form.maxWaiting}, new ones are skipped.`}</span>
-          </div>
+          <fieldset className="grid gap-2 border-0 p-0" data-trigger-waiting>
+            <legend className="mb-1 text-ui font-medium text-text">Waiting list</legend>
+            <p className="text-meta text-muted">When this trigger finds more than it may start at once ({atOnce} at once).</p>
+            <RadioGroup label="Waiting list" className="grid gap-2.5">
+              <Radio checked={waiting === 'none'} onSelect={() => update(waitingFields('none', form.maxWaiting))} dataAttrs={{ 'data-trigger-waiting-choice': 'none' }}>
+                <span className="grid gap-0.5">
+                  <span className="text-ui text-text">No waiting list: look again at the next check</span>
+                  <span className="text-meta text-muted">What doesn't fit isn't remembered. If it still matches at the next check, it starts then, oldest first. Nothing goes stale.</span>
+                </span>
+              </Radio>
+              {/* The stepper sits beside the radio, not in it: a click on it must not select the choice again. */}
+              <div className="grid gap-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Radio checked={waiting === 'list'} onSelect={() => update(waitingFields('list', form.maxWaiting))} dataAttrs={{ 'data-trigger-waiting-choice': 'list' }}>
+                    <span className="text-ui text-text">Keep a waiting list of up to</span>
+                  </Radio>
+                  <Stepper
+                    value={Math.max(1, form.maxWaiting)}
+                    min={1}
+                    max={TRIGGER_LIMITS.waiting.max}
+                    onChange={(maxWaiting) => update({ waiting: 'list', maxWaiting })}
+                    label="Events that may wait"
+                    less="Fewer waiting"
+                    more="More waiting"
+                    hook="trigger-waiting"
+                  />
+                </div>
+                <span className="pl-5.5 text-meta text-muted">Items wait in order and start as slots free up. Each is looked at again before it starts: one that was closed or no longer matches is skipped.</span>
+              </div>
+              <Radio checked={waiting === 'skip'} onSelect={() => update(waitingFields('skip', form.maxWaiting))} dataAttrs={{ 'data-trigger-waiting-choice': 'skip' }}>
+                <span className="grid gap-0.5">
+                  <span className="text-ui text-text">Skip what doesn't fit</span>
+                  <span className="text-meta text-muted">Only what fits right now starts. The rest is marked as seen and doesn't come back. Start anyway is still there.</span>
+                </span>
+              </Radio>
+            </RadioGroup>
+          </fieldset>
+          <fieldset className="grid gap-2 border-0 p-0" data-trigger-after-pause>
+            <legend className="mb-1 text-ui font-medium text-text">After a pause, time off or quiet hours</legend>
+            <p className="text-meta text-muted">What came in while it was paused, while its project's or all triggers were off, or outside its active hours.</p>
+            <RadioGroup label="After a pause, time off or quiet hours" className="grid gap-2.5">
+              {AFTER_PAUSE_CHOICES.map((choice) => (
+                <Radio key={choice.value} checked={form.afterPause === choice.value} onSelect={() => update({ afterPause: choice.value })} dataAttrs={{ 'data-trigger-after-pause-choice': choice.value }}>
+                  <span className="grid gap-0.5">
+                    <span className="text-ui text-text">{choice.label}</span>
+                    <span className="text-meta text-muted">{choice.value === 'default' ? `Triggers settings decide: now ${afterPauseDefaultWords(whenOnAgain)}.` : choice.detail}</span>
+                  </span>
+                </Radio>
+              ))}
+            </RadioGroup>
+          </fieldset>
         </Section>
+
+        <Checkbox checked={form.watchOnly} onChange={(watchOnly) => update({ watchOnly })} dataAttrs={{ 'data-trigger-watch-only': true }}>
+          <span className="grid gap-0.5">
+            <span className="text-ui text-text">Watch only</span>
+            <span className="text-meta text-muted">
+              {form.watchOnly
+                ? 'Checks as usual and lists what it would start. Nothing starts and nothing changes on GitHub. Untick it to run for real: only what comes in after that starts.'
+                : 'A dry run: it lists what it would start, and starts nothing.'}
+            </span>
+          </span>
+        </Checkbox>
 
         {tried && problem && (
           <p className="text-ui text-error" role="alert" data-trigger-problem>

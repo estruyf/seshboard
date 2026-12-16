@@ -1,4 +1,4 @@
-import { mcpLabel, pathInside, toolStepLabel, type StepLabel } from '@seshboard/protocol/client';
+import { mcpLabel, pathInside, readRange, toolStepLabel, type StepLabel } from '@seshboard/protocol/client';
 
 export { gerund, type StepLabel } from '@seshboard/protocol/client';
 
@@ -21,6 +21,7 @@ export function toolSummary(name: string, input: unknown, cwd: string | null): T
     case 'Bash':
       return { label: 'Bash', detail: str(i.description) ? `${i.description}` : (str(i.command) ?? '') };
     case 'Read':
+      return { label: name, detail: file ? relative(file, cwd) + readRange(i) : '' };
     case 'Write':
     case 'Edit':
     case 'MultiEdit':
@@ -42,6 +43,17 @@ export function toolSummary(name: string, input: unknown, cwd: string | null): T
       const done = todos.filter((t) => (t as { status?: unknown })?.status === 'completed').length;
       return { label: 'Todos', detail: `${done}/${todos.length} done` };
     }
+    // The to-do tools exist in Claude Code in a terminal; the SDK doesn't offer them, so only a session read here shows them.
+    case 'TaskCreate':
+      return { label: 'New task', detail: str(i.subject) ?? str(i.description)?.slice(0, 120) ?? '' };
+    case 'TaskUpdate':
+      return { label: 'Task', detail: [str(i.taskId) && `#${i.taskId}`, str(i.status)?.replace('_', ' ') ?? str(i.subject)].filter(Boolean).join(' ') };
+    case 'TaskGet':
+      return { label: 'Task', detail: str(i.taskId) ? `#${i.taskId}` : '' };
+    case 'TaskList':
+      return { label: 'Tasks', detail: 'the task list' };
+    case 'TaskStop':
+      return { label: 'Stop task', detail: str(i.task_id) ?? str(i.shell_id) ?? '' };
     case 'Skill':
       return { label: 'Skill', detail: str(i.skill) ?? str(i.command) ?? '' };
     case 'AskUserQuestion': {
@@ -105,7 +117,7 @@ export function activitySummary(items: ReadonlyArray<{ kind: string; name?: stri
     if (name === 'Bash') commands++;
     else if (EDIT_TOOLS.has(name)) edited.add(path);
     else if (name === 'Read') read.add(path);
-    else if (name === 'Grep' || name === 'Glob') searches++;
+    else if (name === 'Grep' || name === 'Glob' || name === 'LS') searches++;
     else if (name === 'WebFetch' || name === 'WebSearch') web++;
     else if (name === 'Task' || name === 'Agent') agents++;
     else if (name === 'TodoWrite') todos = true;
@@ -129,6 +141,21 @@ export function activitySummary(items: ReadonlyArray<{ kind: string; name?: stri
   if (parts.length === 0) return thoughts ? 'Thought it through' : 'Worked on it';
   const sentence = parts.length === 1 ? parts[0]! : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
   return sentence.charAt(0).toUpperCase() + sentence.slice(1);
+}
+
+/**
+ * A thought's own heading, as Copilot's reasoning starts ("**Looking up code meaning**"), with the text after it. Null
+ * for a thought without one.
+ */
+export function thinkingHeading(text: string): { heading: string; rest: string } | null {
+  const match = /^\s*\*\*([^*\n]+)\*\*[ \t]*(?:\n+|$)/.exec(text);
+  return match ? { heading: match[1]!.trim(), rest: text.slice(match[0].length) } : null;
+}
+
+/** A thought as the open block shows it: a heading of its own on a line of its own, without its `**`. */
+export function thinkingShown(text: string): string {
+  const titled = thinkingHeading(text);
+  return titled ? (titled.rest ? `${titled.heading}\n\n${titled.rest}` : titled.heading) : text;
 }
 
 const short = (text: string, max = 80) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);

@@ -22,6 +22,7 @@ import {
   type PipelineRunState,
   type PipelineRunStep,
   type PermissionDecision,
+  ELICITATION_TOOL,
   type PushPreview,
   type RunChoices,
   type SessionOutcome,
@@ -29,7 +30,10 @@ import {
   type SessionSummary,
   type StepActionResult,
 } from '@seshboard/protocol';
+import { PLAN_APPROVED_MESSAGE } from '../host/sideQuestions.ts';
+import { planAsReadOnly } from './runTarget.ts';
 import type { RunStore } from './runStore.ts';
+import type { PushOutcome } from './push.ts';
 
 /** How a step's sub-session runs. */
 export interface StepSettings {
@@ -61,6 +65,8 @@ export interface RunnerDeps {
   send(sessionId: string, text: string): Promise<void>;
   /** Stops a session's turn, if it works. */
   interrupt(sessionId: string): Promise<void>;
+  /** Stops a session's background tasks (agents, workflows, shell commands), which a plain Stop spares. */
+  stopBackground?(sessionId: string): Promise<void>;
   /** Gives a sub-session its title once it has a transcript. */
   title(sessionId: string, title: string): void;
   /** A session's parent changed: send it again. */
@@ -89,8 +95,13 @@ export interface RunnerDeps {
   pushPreview(run: PipelineRun): Promise<PushPreview>;
   /** What the run's checkout looks like now (branch, last commit, changed files), so a kept preview that no longer matches is written again. */
   checkoutStamp?(run: PipelineRun): Promise<string>;
-  /** Commits (with `message`), pushes and opens the pull request; the pull request, or null when gh opened none. */
-  push(run: PipelineRun, request: { message: string; title: string; body: string; draft: boolean }): Promise<{ number: number; url: string } | null>;
+  /**
+   * Commits (with `message`), pushes and opens the pull request: nothing when there was nothing to commit or push, else
+   * the pull request (null when gh opened none) and the branch's new name when the remote's rules made Push rename it.
+   */
+  push(run: PipelineRun, request: { message: string; title: string; body: string; draft: boolean }): Promise<PushOutcome>;
+  /** Whether Push would have nothing to commit or push, so it ends at once instead of waiting for you. */
+  nothingToPush?(run: PipelineRun): Promise<boolean>;
   changed(state: PipelineRunState): void;
   notify(notice: PipelineNotice): void;
   log(level: 'info' | 'warn', message: string): void;
@@ -99,11 +110,17 @@ export interface RunnerDeps {
 
 /** Told to a step that was working when Seshboard quit, when the run goes on. */
 export const RESUME_STEP_PROMPT = 'Seshboard was closed while you were working on this. Go on where you stopped.';
-/** What a step in plan mode hears when you approve its plan: the next step builds it. */
-export const PLAN_APPROVED_MESSAGE = 'The user approved this plan. Don’t start building it: the next step of the pipeline does that. Reply with one line that says the plan is ready, and stop.';
+export { PLAN_APPROVED_MESSAGE };
 /** How long a session that settled after its background tasks gets to take the turn they usually start. */
 const SETTLE_MS = 5_000;
 const PAUSED_REASON = 'Paused: Seshboard was closed. The run goes on at the next start.';
+
+/** What Push's row says when it is done. */
+export function pushReason(outcome: PushOutcome): string {
+  if (outcome.kind === 'nothing') return 'Nothing to push.';
+  const pushed = outcome.pr ? `Pull request #${outcome.pr.number} opened.` : 'Pushed.';
+  return outcome.renamed ? `The remote's rules refused ${outcome.renamed.from}, so it was pushed as ${outcome.renamed.to}. ${pushed}` : pushed;
+}
 /** What Claude hears instead of an answer to a question, in a run that goes on without you. */
 export const UNATTENDED_ANSWER = 'No one is watching this run, so nobody can answer. Make the most reasonable choice yourself, say in your reply what you assumed, and go on.';
 
@@ -133,8 +150,23 @@ function askReason(step: string, toolName: string): string {
  *
  * Calls for one run are made one at a time, so a turn that ends while a step starts can't start two.
  */
+/**
+ * The profile a run keeps: its parent session's, else the one New session picked. A run put on a provider with a
+ * profile of its own (the approval card's pick) keeps that one, since the parent's is another tool's.
+ */
+export function runProfile(parentProfileId: string | null | undefined, pickedProfileId: string | null | undefined, provider: OptionalProvider | null | undefined): string | null {
+  if (provider && pickedProfileId) return pickedProfileId;
+  return parentProfileId ?? pickedProfileId ?? null;
+}
+
 export class PipelineRunner {
   /** How each session's last turn ended, for a step whose session id comes back after its turn did. */
+  /** Sessions whose plan was approved by hand, until their turn ends (or the step is left): see `planApproved`. */
+  private readonly planApprovedFor = new Set<string>();
+  /** Sessions whose clean turn ended while a card was open (Codex raises its plan card after the turn; a Claude Code turn never ends while it asks). */
+  private readonly cardAfterTurn = new Set<string>();
+  /** A plan card answered before its turn's end arrived (a slow catch-up): what the answer was, for that end. */
+  private readonly answeredEarly = new Map<string, 'approved' | 'declined'>();
   private readonly lastTurns = new Map<string, { outcome: SessionOutcome; catchUp: CatchUp | null }>();
   /** Steps that are ready but held, by run. */
   private readonly holds = new Map<string, StepHold>();
@@ -172,6 +204,21 @@ export class PipelineRunner {
     return hold ? { ...state, run: { ...state.run, hold: hold.kind } } : state;
   }
 
+  /**
+   * A session went on under another id (/clear): the runs that follow it follow the new one. Only the rows, for the
+   * caller's transaction; the ids of the runs it touched go to `sessionMoved` once that has committed.
+   */
+  moveSession(from: string, to: string): string[] {
+    return this.deps.runs.moveSession(from, to);
+  }
+
+  /** The runs `moveSession` touched show the new id. */
+  sessionMoved(from: string, to: string, runIds: readonly string[]): void {
+    if (runIds.length === 0) return;
+    this.deps.republishSessions([from, to]);
+    for (const runId of runIds) this.emit(runId);
+  }
+
   private emit(runId: string): void {
     const state = this.state(runId);
     if (state) this.deps.changed(state);
@@ -200,6 +247,8 @@ export class PipelineRunner {
     attachments?: ImageAttachment[];
     projectRoot?: string;
     profileId?: string | null;
+    /** The provider the user put the run on: its steps that name no tool run there. Null: Claude Code, wherever the profile points. */
+    provider?: OptionalProvider | null;
     choices?: RunChoices | null;
     /**
      * A trigger starts it (#185): its title, the event's text for the first step, whether it runs without stopping for
@@ -212,7 +261,7 @@ export class PipelineRunner {
     // The run keeps its own copy: New session's choices go into what each step leaves open. A trigger's run pushes
     // without you only when the trigger says so (not the pipeline), and never bypasses permissions: it started from
     // text other people wrote.
-    const chosen = withRunChoices(saved, input.choices ?? null);
+    const chosen = withRunChoices(saved, input.choices ?? null, input.provider ?? null);
     const pipeline = input.trigger ? { ...chosen, autoPush: !!input.trigger.autoPush } : chosen;
     if (input.trigger) {
       const bypass = pipeline.steps.find((step) => step.kind === 'claude' && step.permissionMode === 'bypassPermissions');
@@ -227,7 +276,7 @@ export class PipelineRunner {
     const title = input.trigger?.title || parent?.title || linkLabel(task ?? pipeline.name);
     const from = parent?.cwd ?? projectRoot;
     const cwd = await this.deps.workspace({ from, projectRoot, parentSessionId: parent?.id ?? null, name: title });
-    const run = this.deps.runs.create({ pipeline, parentSessionId: parent?.id ?? null, task, title, projectRoot, cwd, profileId: parent?.profileId ?? input.profileId ?? null, attachments: input.attachments, context: input.trigger?.context ?? null, unattended: !!input.trigger?.unattended });
+    const run = this.deps.runs.create({ pipeline, parentSessionId: parent?.id ?? null, task, title, projectRoot, cwd, profileId: runProfile(parent?.profileId, input.profileId, input.provider), attachments: input.attachments, context: input.trigger?.context ?? null, unattended: !!input.trigger?.unattended });
     this.deps.log('info', `Pipelines: started “${pipeline.name}” for “${title}” in ${cwd}`);
     await this.serial(run.id, () => this.apply(run.id, enterStep(pipeline.steps, 0, pipeline.autoPush)));
     return this.state(run.id)!;
@@ -260,11 +309,22 @@ export class PipelineRunner {
   /** A session's turn ended, with its catch-up (null when there is none). */
   turnEnded(sessionId: string, outcome: SessionOutcome, catchUp: CatchUp | null): Promise<void> {
     this.lastTurns.set(sessionId, { outcome, catchUp });
+    this.planApprovedFor.delete(sessionId);
+    if (outcome === 'clean' && this.hostStates.get(sessionId) === 'needs-you') this.cardAfterTurn.add(sessionId);
+    else this.cardAfterTurn.delete(sessionId);
+    // A stopped or failed turn has its own outcome: an answer given before it ended says nothing about it.
+    const early = outcome === 'clean' ? this.answeredEarly.get(sessionId) : undefined;
+    this.answeredEarly.delete(sessionId);
     // Quitting ends every turn: the run pauses instead (`pauseAll`).
     if (outcome === 'quit' || this.closed) return Promise.resolve();
     const runs = this.deps.runs.list();
     return Promise.all([
-      ...this.waitingOn(sessionId).map((run) => this.serial(run.id, () => this.afterTurn(run.id, sessionId))),
+      ...this.waitingOn(sessionId).map((run) => {
+        const step = run.pipeline.steps[run.sentBackTo ?? run.step];
+        // Its plan card was declined before this end arrived: the step doesn't move on.
+        if (early === 'declined' && step?.kind === 'claude' && step.permissionMode === 'plan') return this.serial(run.id, () => this.stopFor(run.id, `${step.name} plan declined`, false));
+        return this.serial(run.id, () => this.afterTurn(run.id, sessionId));
+      }),
       ...runs.filter((run) => this.handBackSession(run) === sessionId).map((run) => this.serial(run.id, () => this.afterHandBack(run.id, sessionId))),
     ]).then(() => {});
   }
@@ -293,8 +353,29 @@ export class PipelineRunner {
     if (info.state === 'closed' || info.state === 'error') this.hostStates.delete(info.sessionId);
     const wasBusy = before === 'starting' || before === 'running' || before === 'needs-you';
     if (wasBusy && info.state === 'closed' && !this.closed) void this.turnEnded(info.sessionId, 'stopped', null);
+    if (before === 'needs-you' && info.state === 'idle') this.cardAnswered(info.sessionId);
     // The step works again (you replied after it stopped for you, or sent a message instead of answering): so does the run.
     if (info.state === 'running' && before !== 'running') this.answered(info.sessionId);
+  }
+
+  /**
+   * A session went from needs-you to idle after a turn that ended with its card open: that card is Codex's plan card, answered
+   * with no turn after it (`answered` already set the run running, so this doesn't look at the run's status). Approved by hand,
+   * the plan is kept and the step is done, as a clean turn that waits for nobody; declined (or kept planning with no text),
+   * nothing moves, so the run waits for you.
+   */
+  private cardAnswered(sessionId: string): void {
+    const flagged = this.planApprovedFor.delete(sessionId);
+    // The turn's end hasn't arrived yet (its catch-up is slow): the answer waits for it.
+    if (!this.cardAfterTurn.delete(sessionId)) return void this.answeredEarly.set(sessionId, flagged ? 'approved' : 'declined');
+    for (const run of this.waitingOn(sessionId)) {
+      const step = run.pipeline.steps[run.sentBackTo ?? run.step];
+      if (step?.kind !== 'claude' || step.permissionMode !== 'plan') continue;
+      if (flagged) {
+        this.lastTurns.set(sessionId, { outcome: 'clean', catchUp: null });
+        void this.serial(run.id, () => this.afterTurn(run.id, sessionId));
+      } else void this.serial(run.id, () => this.stopFor(run.id, `${step.name} plan declined`, false));
+    }
   }
 
   /**
@@ -331,13 +412,18 @@ export class PipelineRunner {
     this.deps.runs.updateStep(run.id, row.index, row.round, { plan: plan.slice(0, 20_000), reason: forYou ? 'plan approved for you' : 'plan approved' });
     this.emit(run.id);
     // Only while the run still goes on: after a stop, approving builds it in this session, as anywhere else.
-    return run.status === 'stopped' || run.status === 'done' ? null : PLAN_APPROVED_MESSAGE;
+    if (run.status === 'stopped' || run.status === 'done') return null;
+    // Claude Code takes a turn for the message (needs-you, then running), and that turn's end moves the run on. Codex takes none:
+    // its card is Seshboard's own, so its session goes needs-you, then idle, which `onHost` takes as the step's end.
+    this.planApprovedFor.add(sessionId);
+    return PLAN_APPROVED_MESSAGE;
   }
 
   /**
    * Answers a step's permission request for you, before it is shown; null to ask you as usual. A plan step set to
    * approve its plan (or any plan step of a run that goes on without you) gets its plan approved, which `planApproved`
-   * then keeps. In a run without you, a question gets "decide yourself". Tool permissions always ask.
+   * then keeps. In a run without you, a question gets "decide yourself" and an MCP server's question is declined. Tool
+   * permissions always ask.
    */
   autoAnswer(request: { sessionId: string; toolName: string }): PermissionDecision | null {
     const row = this.deps.runs.stepOf(request.sessionId);
@@ -349,6 +435,11 @@ export class PipelineRunner {
       this.deps.log('info', `Pipelines: approved the plan of ${step.name} for “${run.title}”`);
       this.approvedForYou.add(request.sessionId);
       return { behavior: 'allow' };
+    }
+    // An MCP server's form or page waits for you; a run without you declines it, never accepts.
+    if (request.toolName === ELICITATION_TOOL && run.unattended) {
+      this.deps.log('info', `Pipelines: an MCP server asked ${step.name} something in “${run.title}”; declined`);
+      return { behavior: 'deny', message: 'Declined: nobody is there to answer.', interrupt: false };
     }
     if (request.toolName === 'AskUserQuestion' && run.unattended) {
       this.deps.log('info', `Pipelines: ${step.name} asked a question in “${run.title}”; told to decide`);
@@ -362,7 +453,7 @@ export class PipelineRunner {
     const row = this.deps.runs.stepOf(sessionId);
     if (!row) return false;
     const step = this.deps.runs.get(row.runId)?.pipeline.steps[row.index];
-    return step?.kind === 'claude' && step.readOnly;
+    return step?.kind === 'claude' && (step.readOnly || planAsReadOnly(step));
   }
 
   /** The run started from a session (the newest one), for the parent's view and its brief. */
@@ -398,6 +489,8 @@ export class PipelineRunner {
     const turn = this.lastTurns.get(sessionId);
     if (!run || !turn || this.waitedSession(run) !== sessionId) return;
     if (!(run.status === 'running' || (run.status === 'waiting' && run.waitingFor === 'you'))) return;
+    // A card still open (Codex raises its plan card after the turn): the step doesn't move on under it.
+    if (this.deps.asks(sessionId)) return;
     // Claude Code ends a turn while background tasks still run, and works on when they report back: the next step
     // (or Push) would start under it, in the same folder. The run goes on once the session settles (`settle`).
     if (this.deps.backgroundWork?.(sessionId)) {
@@ -416,7 +509,14 @@ export class PipelineRunner {
     // A turn you took in the step after its verdict (asking what it needs) has no verdict of its own: the last one stands.
     const before = verdictStep && turn.outcome === 'clean' ? (this.deps.runs.steps(run.id).find((s) => s.index === run.step && s.round === run.round)?.verdict ?? null) : null;
     const verdict = read ?? before;
-    const next = nextStep({ ...run, autoPush: run.pipeline.autoPush }, steps, { outcome: turn.outcome, waitsForYou: waitsForYou(turn.catchUp), verdict });
+    // No plan card on this provider: the step's last reply is its plan, as an approved plan is for Claude Code.
+    const planned = !!step && planAsReadOnly(step) && turn.outcome === 'clean' && run.sentBackTo === null;
+    const plan = planned ? ((await this.deps.lastReply(sessionId).catch(() => null))?.slice(0, 20_000) ?? null) : null;
+    const going = nextStep({ ...run, autoPush: run.pipeline.autoPush }, steps, { outcome: turn.outcome, waitsForYou: waitsForYou(turn.catchUp), verdict });
+    // A plan with no card to approve is reviewed here: the run waits for Continue, as it waits on a Claude Code plan card, unless the step approves it or nobody is there.
+    // Decided from the step, not from whether its text could be read: a reader that fails must not let the next step write unreviewed.
+    const review = planned && step?.kind === 'claude' && !step.approvePlan && !run.unattended && going.kind !== 'stop';
+    const next: NextStep = review ? { kind: 'stop', reason: `${step!.name} waits for you to review the plan.` } : going;
     if (run.sentBackTo !== null) {
       // The step the changes went to: its row stays as it is, only its reason says how the round went.
       const row = this.deps.runs.latest(run.id, run.sentBackTo);
@@ -427,6 +527,7 @@ export class PipelineRunner {
         status: stopped ? (turn.outcome === 'error' ? 'failed' : turn.outcome === 'stopped' ? 'stopped' : 'waiting') : 'done',
         outcome: turn.outcome,
         ...(verdictStep ? { verdict } : {}),
+        ...(plan ? { plan } : {}),
         ...(stopped ? { reason: next.reason } : {}),
         endedAt: this.now(),
       });
@@ -487,6 +588,12 @@ export class PipelineRunner {
         if (run.unattended && next.wait === 'confirm') {
           this.deps.log('info', `Pipelines: started ${steps[next.index]?.name ?? 'a step'} of “${run.title}” without waiting`);
           await this.startStep(run, next.index, 1);
+          break;
+        }
+        // Nothing to commit or push leaves you nothing to decide: Push ends as done, and the run finishes.
+        if (next.wait === 'push' && (await this.deps.nothingToPush?.(run).catch(() => false))) {
+          this.deps.runs.update(run.id, { step: next.index, round: 1, sentBackTo: null, status: 'running', waitingFor: null, reason: null });
+          await this.doPush(runId, null);
           break;
         }
         this.deps.runs.update(run.id, { step: next.index, round: 1, sentBackTo: null, status: 'waiting', waitingFor: next.wait, reason: next.reason });
@@ -566,7 +673,7 @@ export class PipelineRunner {
         steps: sessions,
         actions,
       });
-      const settings: StepSettings = { model: step.model, effort: step.effort, permissionMode: step.permissionMode ?? 'default', readOnly: step.readOnly, ...(step.provider ? { provider: step.provider } : {}) };
+      const settings: StepSettings = { model: step.model, effort: step.effort, permissionMode: step.permissionMode ?? 'default', readOnly: step.readOnly || planAsReadOnly(step), ...(step.provider ? { provider: step.provider } : {}) };
       // A triggered run's event text goes to the first step that starts a session; later steps fork it or link it.
       const context = Object.keys(sessions).length === 0 ? this.deps.runs.context(run.id) : null;
       const prompt = context ? `${filled.text}\n\n${context}` : filled.text;
@@ -712,10 +819,20 @@ export class PipelineRunner {
     this.deps.runs.update(run.id, { sentBackTo: null });
   }
 
-  /** Stops the turn of the session the run waits on, if it works. */
+  /**
+   * Stops the turn of the session the run waits on, if it works, and its background tasks: a step that ends or is
+   * redone must not leave agents running in a session the run has left. The tasks go first, so one that ends can't
+   * start a turn of Claude's own between the two; the interrupt then comes whether or not a turn works, so a notice
+   * that a task was stopped can't wake Claude after the run has left.
+   */
   private async stopWorking(run: PipelineRun): Promise<void> {
     const sessionId = this.waitedSession(run);
-    if (sessionId && this.deps.busy(sessionId)) await this.deps.interrupt(sessionId).catch(() => {});
+    if (!sessionId) return;
+    this.planApprovedFor.delete(sessionId);
+    this.cardAfterTurn.delete(sessionId);
+    this.answeredEarly.delete(sessionId);
+    await this.deps.stopBackground?.(sessionId).catch(() => {});
+    await this.deps.interrupt(sessionId).catch(() => {});
   }
 
   // --- Push ----------------------------------------------------------------------------------------------------------
@@ -758,11 +875,12 @@ export class PipelineRunner {
     this.deps.runs.startStep(runId, run.step, round, step.name);
     this.emit(runId);
     try {
-      const text = commitMessage?.trim() || (await this.pushPreview(runId)).message;
+      // Nothing wrote one (no Claude login to ask): the run's title, as the pull request has.
+      const text = commitMessage?.trim() || (await this.pushPreview(runId)).message || linkLabel(run.title);
       const { title, body } = this.pullRequestText(runId);
-      const pr = await this.deps.push(this.deps.runs.get(runId)!, { message: text, title, body, draft: step.draft });
-      this.deps.runs.updateStep(runId, run.step, round, { status: 'done', outcome: 'clean', reason: pr ? `Pull request #${pr.number} opened.` : 'Pushed.', endedAt: this.now() });
-      if (pr) this.deps.runs.update(runId, { pr });
+      const pushed = await this.deps.push(this.deps.runs.get(runId)!, { message: text, title, body, draft: step.draft });
+      this.deps.runs.updateStep(runId, run.step, round, { status: 'done', outcome: 'clean', reason: pushReason(pushed), endedAt: this.now() });
+      if (pushed.kind === 'pushed' && pushed.pr) this.deps.runs.update(runId, { pr: pushed.pr });
       this.previews.delete(runId);
       await this.apply(runId, enterStep(run.pipeline.steps, run.step + 1, run.pipeline.autoPush));
     } catch (error) {
@@ -857,13 +975,13 @@ export class PipelineRunner {
 
   /**
    * Archives (or unarchives) a run's tree in one go: the parent session or the run row, and every sub-session under it.
-   * A run that goes on is never archived: stop it first.
+   * A run that goes on is never archived: stop it first. `mergedPr`: its pull request merged and moved it.
    */
-  archive(runId: string, archived: boolean): PipelineRunState[] {
+  archive(runId: string, archived: boolean, mergedPr?: number): PipelineRunState[] {
     const tree = this.tree(runId);
     if (archived && tree.runs.some(goesOn)) throw new Error('The run is still going. Stop it first.');
     this.deps.archiveSessions([...(tree.parentSessionId ? [tree.parentSessionId] : []), ...tree.children], archived);
-    if (!tree.parentSessionId) this.deps.runs.setArchived(runId, archived);
+    if (!tree.parentSessionId) this.deps.runs.setArchived(runId, archived, mergedPr, Math.max(0, ...tree.children.map((id) => this.deps.session(id)?.updatedAt ?? 0)));
     for (const run of tree.runs) this.emit(run.id);
     return tree.runs.map((run) => this.state(run.id)!);
   }

@@ -22,8 +22,9 @@ import { homedir, tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { _electron, chromium, type ElectronApplication, type Locator, type Page } from 'playwright-core';
 import sharp from 'sharp';
-import { createDemoWorld, writePipelineDemo, type DemoWorld, type PipelineDemo } from '../apps/desktop/scripts/screenshot-demo.ts';
+import { createDemoWorld, Transcript, writePipelineDemo, type DemoWorld, type PipelineDemo } from '../apps/desktop/scripts/screenshot-demo.ts';
 import { BUILT_IN_PIPELINES } from '../packages/protocol/src/pipelines.ts';
+import { migrations } from '../packages/engine/src/db/migrations.ts';
 import { x25519 } from '@noble/curves/ed25519.js';
 
 const root = join(import.meta.dirname, '..');
@@ -345,6 +346,13 @@ class Tour {
     await (await this.need(selector, what)).click();
   }
 
+  /** A page under Create in Settings' menu, which can be folded. */
+  async createPage(page: string): Promise<void> {
+    await this.need('[data-settings-create]', 'Settings has no Create group');
+    if ((await this.q('[data-settings-create]').getAttribute('aria-expanded')) === 'false') await this.click('[data-settings-create]');
+    await this.click(`[data-settings-section="${page}"]`);
+  }
+
   async press(keys: string): Promise<void> {
     await this.page.keyboard.press(keys);
   }
@@ -415,16 +423,20 @@ class Tour {
   }
 
   /** Paths as they would read on a real Mac: the demo home (and this Mac's own) as `~`. */
-  async scrub(): Promise<void> {
+  async scrub(replace: ReadonlyArray<readonly [string, string]> = []): Promise<void> {
     const homes = [this.world.home, realHome, `/private${this.world.home}`].sort((a, b) => b.length - a.length);
-    await this.page.evaluate((homes) => {
+    await this.page.evaluate(({ homes, replace }) => {
       const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
       // The throwaway app profile lives in a temporary folder; show where a real install keeps its data.
-      const appData = /(\/private)?\/var\/folders\/\S*?\/T\/seshboard-smoke-[A-Za-z0-9]+/g;
+      const appData = /(\/private)?\/var\/folders\/\S*?\/T\/seshboard-(smoke|shots-profile)-[A-Za-z0-9]+/g;
+      // The mods picture's project is in a temporary folder of its own.
+      const modsProject = /(\/private)?\/var\/folders\/\S*?\/T\/seshboard-shots-mods-[A-Za-z0-9]+/g;
       const otherComputer = /(\/private)?\/var\/folders\/\S*?\/T\/seshboard-shots-computer-[A-Za-z0-9]+/g;
+      // The demo computer's own folder is temporary too: show it as a session's scratchpad.
+      const real = (s: string) => s.replace(appData, '~/Library/Application Support/Seshboard').replace(modsProject, '~/Developer').replace(otherComputer, '/tmp/scratchpad');
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        // The demo computer's own folder is temporary too: show it as a session's scratchpad.
-        let text = (node.nodeValue ?? '').replace(appData, '~/Library/Application Support/Seshboard').replace(otherComputer, '/tmp/scratchpad');
+        let text = real(node.nodeValue ?? '');
+        for (const [from, to] of replace) text = text.split(from).join(to);
         for (const home of homes) text = text.split(home).join('~');
         if (text !== node.nodeValue) node.nodeValue = text;
       }
@@ -432,16 +444,16 @@ class Tour {
         for (const attr of ['data-tooltip', 'title']) {
           const value = el.getAttribute(attr);
           if (!value) continue;
-          let text = value;
+          let text = real(value);
           for (const home of homes) text = text.split(home).join('~');
           if (text !== value) el.setAttribute(attr, text);
         }
       }
-    }, homes);
+    }, { homes, replace });
     const leaks = await this.page.evaluate(
       ({ realHome, realUser }) => {
         const text = document.body.innerText;
-        return [realHome, realUser.length >= 3 ? realUser : null].filter((s): s is string => !!s && text.includes(s));
+        return [realHome, realUser.length >= 3 ? realUser : null, '/var/folders/'].filter((s): s is string => !!s && text.includes(s));
       },
       { realHome, realUser },
     );
@@ -449,14 +461,14 @@ class Tour {
   }
 
   /** Saves the window (or one element of it) as <name>-<scheme>.png. */
-  async shot(name: string, options: { clip?: string; keepFocus?: boolean; pad?: number; keepPointer?: boolean } = {}): Promise<void> {
+  async shot(name: string, options: { clip?: string; keepFocus?: boolean; pad?: number; keepPointer?: boolean; replace?: ReadonlyArray<readonly [string, string]> } = {}): Promise<void> {
     if (!options.keepFocus) await this.page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.());
     // No tooltips or hover states left over from the clicks that got here; `keepPointer` for what shows under it (the peek).
     if (!options.keepPointer) await this.page.mouse.move(SIZE.width - 2, SIZE.height - 2);
     await this.settle();
     await new Promise((resolve) => setTimeout(resolve, 350));
     await dismissToasts(this);
-    await this.scrub();
+    await this.scrub(options.replace);
     const path = join(outDir, `${name}-${this.scheme}.png`);
     if (options.clip) {
       const box = await (await this.need(options.clip, `nothing to take for ${name}`)).boundingBox();
@@ -507,14 +519,10 @@ async function withComputer(t: Tour, take: (computerId: string) => Promise<void>
     await t.need('[data-computer][data-computer-state="connected"]', 'the demo computer did not connect', 20_000);
     const computerId = (await t.page.getAttribute('[data-computer]', 'data-computer'))!;
     await t.click('[data-close-settings]');
-    // A paired computer starts on Mine, and nothing there is mine yet: its chip's menu, in the rail's Computers menu,
-    // switches to All.
+    // A paired computer starts on Mine, and nothing there is mine yet: its row, in the rail's Computers menu, switches
+    // to All.
     await t.click('[data-nav-rail] [data-nav-computers]', 'no Computers on the rail with a paired computer');
-    await t.page.locator(`[data-computers-strip] [data-computer-filter=${JSON.stringify(computerId)}]`).hover();
-    await t.click('[data-computers-strip] [data-computer-menu-button]');
-    await t.click('[data-computer-scope-menu] [data-computer-scope-option="all"]');
-    await t.page.keyboard.press('Escape');
-    await t.gone('[data-computer-scope-menu]', "the chip's menu did not close");
+    await t.click(`[data-computers-strip] [data-computer-chip-of=${JSON.stringify(computerId)}] [data-computer-row-scope="all"]`);
     await t.page.keyboard.press('Escape');
     await t.gone('[data-nav-computers-popover]', 'the Computers menu did not close');
     await t.showSessions();
@@ -533,6 +541,64 @@ async function withComputer(t: Tour, take: (computerId: string) => Promise<void>
     await t.click('[data-close-settings]').catch(() => {});
     hub.kill();
     rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
+/**
+ * Three more computers for the Computers list's picture, each a Remote hub over scripts/remote-demo.ts's made-up
+ * sessions, paired through Settings › Remote. `take` gets their ids and a way to stop one (it goes offline); then all
+ * are removed and their hubs stopped.
+ */
+async function withComputers(t: Tour, names: readonly string[], take: (ids: string[], stop: (index: number) => void) => Promise<void>): Promise<void> {
+  const hubs = await Promise.all(
+    names.map(async (name) => {
+      const port = await new Promise<number>((resolve) => {
+        const server = createServer().listen(0, '127.0.0.1', () => {
+          const { port } = server.address() as { port: number };
+          server.close(() => resolve(port));
+        });
+      });
+      const dir = mkdtempSync(join(tmpdir(), 'seshboard-shots-computer-'));
+      const linkFile = join(dir, 'link.txt');
+      const proc = spawn(process.execPath, ['--experimental-transform-types', '--no-warnings', join(root, 'scripts', 'remote-demo.ts')], {
+        env: { ...process.env, SESHBOARD_DEMO_DIR: dir, SESHBOARD_DEMO_NAME: name, SESHBOARD_DEMO_LINK_FILE: linkFile, PORT: String(port) },
+        stdio: 'ignore',
+      });
+      return { dir, linkFile, proc };
+    }),
+  );
+  try {
+    await t.click('[data-open-settings]');
+    await t.click('[data-settings-section="remote"]');
+    const ids: string[] = [];
+    for (const [i, hub] of hubs.entries()) {
+      const started = Date.now();
+      while (!existsSync(hub.linkFile)) {
+        if (Date.now() - started > 20_000) throw new Error('a demo computer wrote no pairing link');
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      await t.page.fill('[data-computers-link]', readFileSync(hub.linkFile, 'utf8').trim());
+      await t.click('[data-computers-add]');
+      await t.until(`document.querySelectorAll('[data-computer][data-computer-state="connected"]').length >= ${i + 1}`, `demo computer ${i + 1} did not connect`, 20_000);
+    }
+    ids.push(...((await t.page.evaluate("[...document.querySelectorAll('[data-computer]')].map((el) => el.dataset.computer)")) as string[]));
+    await t.click('[data-close-settings]');
+    await take(ids, (index) => hubs[index]?.proc.kill());
+  } finally {
+    await t.home().catch(() => {});
+    await t.click('[data-open-settings]').catch(() => {});
+    await t.click('[data-settings-section="remote"]').catch(() => {});
+    for (let i = 0; i < names.length && (await t.page.locator('[data-computer-more]').count()); i++) {
+      await t.click('[data-computer-more]').catch(() => {});
+      await t.click('[role=menu] [data-computer-forget]').catch(() => {});
+      await t.click('[data-confirm-strip] [data-confirm]').catch(() => {});
+      await t.page.waitForTimeout(300);
+    }
+    await t.click('[data-close-settings]').catch(() => {});
+    for (const hub of hubs) {
+      hub.proc.kill();
+      rmSync(hub.dir, { recursive: true, force: true, maxRetries: 5 });
+    }
   }
 }
 
@@ -898,6 +964,8 @@ const screens: Screen[] = [
   {
     name: 'catch-up-banner',
     async take(t) {
+      // Catch-up is off by default: on for these pictures only.
+      await t.page.evaluate('window.seshboard.setPreferences({ catchUpSummaries: true })');
       await t.openSession(CATCH_UP);
       // Read sessions show the strip; Show catch-up opens the banner.
       await t.need('[data-current-session] [data-catchup-strip]', 'the catch-up strip did not show');
@@ -912,9 +980,10 @@ const screens: Screen[] = [
       await t.click('[data-current-session] [data-catchup-details-toggle]');
       await t.need('[data-current-session] [data-catchup-details]', 'Details did not open');
       await t.shot('catch-up-banner-details', { clip: '[data-current-session] [data-catchup-banner]', pad: 12 });
-      // Folded again, so the session opens on its strip in the other screens.
+      // Folded again and back to the default, so the session opens without it in the other screens.
       await t.click('[data-current-session] [data-catchup-collapse]');
       await t.need('[data-current-session] [data-catchup-strip]', 'the banner did not fold into the strip');
+      await t.page.evaluate('window.seshboard.setPreferences({ catchUpSummaries: false })');
     },
   },
   {
@@ -1183,9 +1252,9 @@ const screens: Screen[] = [
     name: 'auto-model-settings',
     async take(t) {
       await t.click('[data-open-settings]');
-      await t.click('[data-settings-section="conversation"]');
-      // Below Catch-up on the page: bring it into view for its picture.
-      await (await t.need('[data-auto-model-settings]', 'Settings › Conversation has no Auto model block')).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      await t.click('[data-settings-section="newSessions"]');
+      // Below What wins on the page: bring it into view for its picture.
+      await (await t.need('[data-auto-model-settings]', 'Settings › New sessions has no Auto model block')).evaluate((el) => el.scrollIntoView({ block: 'center' }));
       await t.shot('auto-model-settings', { clip: '[data-auto-model-settings]', pad: 16 });
       await t.click('[data-close-settings]');
     },
@@ -1234,7 +1303,7 @@ const screens: Screen[] = [
         process.env.SESHBOARD_PICK_FOLDER = dir;
       }, folder);
       await t.click('[data-open-settings]');
-      await t.click('[data-settings-section="projects"]');
+      await t.click('[data-settings-section="sessions"]');
       await t.click('[data-clone-enabled]');
       await t.until(`document.querySelector('[data-clone-enabled]')?.getAttribute('aria-checked') === 'true'`, 'Clone from GitHub did not turn on');
       await t.click('[data-close-settings]');
@@ -1253,7 +1322,7 @@ const screens: Screen[] = [
       // Back as it was: the form closed, the project removed, the setting off, the clone gone.
       await t.click('[data-clone-close]');
       await t.click('[data-open-settings]');
-      await t.click('[data-settings-section="projects"]');
+      await t.click('[data-settings-section="sessions"]');
       await t.click('[data-clone-enabled]');
       await t.until(`document.querySelector('[data-clone-enabled]')?.getAttribute('aria-checked') === 'false'`, 'Clone from GitHub did not turn off');
       await t.click('[data-close-settings]');
@@ -1393,7 +1462,7 @@ const screens: Screen[] = [
     name: 'saved-prompt-editor',
     async take(t) {
       await t.click('[data-open-settings]');
-      await t.click('[data-settings-section="prompts"]');
+      await t.createPage('prompts');
       await t.click('[data-saved-prompts-new]', 'Settings › Prompts has no New prompt');
       await (await t.need('[data-prompt-editor-name]', 'New prompt did not open')).fill('Ship a fix');
       await t.click('[data-prompt-editor]');
@@ -1410,7 +1479,7 @@ const screens: Screen[] = [
     name: 'settings-prompts',
     async take(t) {
       await t.click('[data-open-settings]');
-      await t.click('[data-settings-section="prompts"]');
+      await t.createPage('prompts');
       await t.need('[data-saved-prompt-row="fix-failing-test"]', 'Settings › Prompts did not list the shared prompts');
       await t.click('[data-saved-prompt-row="fix-failing-test"] [data-saved-prompt-menu]');
       await t.need('[role="menu"] [data-prompt-move]', 'the prompt menu has no Use in');
@@ -1540,15 +1609,19 @@ const screens: Screen[] = [
       try {
         await openProjectPage(t, 'acme-store');
         await t.click('[data-project-tab="triggers"]');
-        await t.until("document.querySelectorAll('[data-triggers-tab] [data-trigger-card]').length === 3", 'the Triggers tab showed no demo triggers', 30_000);
-        await t.until("document.querySelector('[data-trigger-filter-assignee]')?.innerText === '@mara-k'", "the card didn't show gh's account");
-        await t.until("document.querySelector('[data-trigger-status]')?.innerText === '1 of 1 busy'", "the hero session didn't show as working");
+        await t.until("document.querySelectorAll('[data-triggers-tab] [data-trigger-row]').length === 3", 'the Triggers tab showed no demo triggers', 30_000);
+        const issues = t.page.locator('[data-triggers-tab] [data-trigger-row]', { hasText: 'Issues for you' });
+        await t.until("/assigned to @mara-k/.test(document.querySelector('[data-triggers-tab]')?.innerText ?? '')", "the row didn't show gh's account");
+        await t.until("/1 of 1 busy/.test(document.querySelector('[data-triggers-tab]')?.innerText ?? '')", "the hero session didn't show as working");
+        // Open, a row shows what it waits for, its prompt and its last issues.
+        await issues.locator('[data-trigger-row-toggle]').click();
+        await t.settle();
         await t.shot('triggers-tab');
       } finally {
         writeFileSync(demoTriggersFile(t.world), 'null');
         writeFileSync(demoQueueHostFile(t.world), 'null');
       }
-      await t.until("!document.querySelector('[data-trigger-card]')", 'the demo triggers stayed');
+      await t.until("!document.querySelector('[data-trigger-row]')", 'the demo triggers stayed');
       await t.home();
     },
   },
@@ -1603,7 +1676,7 @@ const screens: Screen[] = [
     async take(t) {
       // Settings › Pipelines with the built-in Plan, execute, validate, push, its Validate step open.
       await t.click('[data-open-settings]');
-      await t.click('[data-settings-section="pipelines"]');
+      await t.createPage('pipelines');
       await t.click('[data-pipelines-settings] [data-pipeline-row="builtin-plan-execute-validate-push"]', 'Settings › Pipelines has no built-in pipeline');
       await t.need('[data-pipeline-editor="builtin-plan-execute-validate-push"]', 'the built-in pipeline did not open');
       const validate = '[data-pipeline-editor] [data-pipeline-step-card="Validate"]';
@@ -1762,17 +1835,14 @@ const screens: Screen[] = [
     },
   },
   {
-    // Sounds turned on for the picture, so the moments and their sounds read at full strength; put back after.
     name: 'settings-notifications',
     async take(t) {
       await t.click('[data-open-settings]');
       await t.click('[data-settings-section="notifications"]');
-      await t.need('[data-sound-event="finished"]', 'Settings › Notifications has no sound per moment');
-      await t.click('[data-sounds-toggle]');
-      await t.until(`!document.querySelector('[data-sound-picker="finished"]')?.disabled`, 'turning sounds on did not enable the rows');
+      await t.need('[data-sound-event="finished"]', 'Settings › Attention has no sound per moment');
       await t.settle();
+      await settingsPart(t, 'Notifications and sounds');
       await t.shot('settings-notifications');
-      await t.click('[data-sounds-toggle]');
       await t.click('[data-close-settings]');
     },
   },
@@ -1888,6 +1958,30 @@ const screens: Screen[] = [
     },
   },
   {
+    // The Computers list in the rail's Computers menu: four computers, one offline (studio), one hidden (winbox), one
+    // on Mine (mystic), with the summary, Show all and the filter's mark on the rail.
+    name: 'computers-list',
+    async take(t) {
+      await withComputers(t, ['mystic', 'winbox', 'studio'], async (ids, stop) => {
+        const row = (id: string | undefined) => `[data-computers-strip] [data-computer-chip-of=${JSON.stringify(id)}]`;
+        stop(2);
+        await t.click('[data-nav-rail] [data-nav-computers]', 'no Computers on the rail with a paired computer');
+        await t.until(`/offline/.test(document.querySelector(${JSON.stringify(`${row(ids[2])} [data-computer-state-line]`)})?.textContent ?? '')`, 'studio did not go offline', 30_000);
+        if (await t.page.locator('[data-computers-show-all]').count()) await t.click('[data-computers-show-all]');
+        await t.click(`${row(ids[1])} [data-computer-filter]`);
+        await t.click(`${row(ids[0])} [data-computer-row-scope="mine"]`);
+        await t.need('[data-computers-summary]:text("Showing 3 of 4 computers")', 'the summary did not count the hidden computer');
+        await t.need('[data-nav-rail] [data-nav-computers-filter]', 'the rail has no filter mark');
+        // The pointer rests on the summary: leaving the popover would close it.
+        await t.page.hover('[data-computers-summary]');
+        await t.shot('computers-list', { clip: '[data-nav-computers-popover]', pad: 56, keepPointer: true });
+        await t.click('[data-computers-show-all]');
+        await t.escape();
+        await t.gone('[data-nav-computers-popover]', 'Esc did not close the Computers menu');
+      });
+    },
+  },
+  {
     // Other computers: a paired computer's sessions in the sidebar with its chips and the Computers strip, one of them
     // open with the violet line, New session with Run on set to it, and Usage counting its tokens. Nothing is started there.
     name: 'computers',
@@ -1950,7 +2044,7 @@ const screens: Screen[] = [
     },
   },
   {
-    // Settings › Theme › App icon with another colourway picked, so the chosen tile and Reset to Graphite show; put back after.
+    // Settings › Appearance › App icon with another colourway picked, so the chosen tile and Reset to Graphite show; put back after.
     name: 'settings-app-icon',
     async take(t) {
       await t.click('[data-open-settings]');
@@ -1964,20 +2058,275 @@ const screens: Screen[] = [
       await t.click('[data-close-settings]');
     },
   },
-  ...(['general', 'theme', 'sidebar', 'projects', 'conversation', 'mods', 'focus', 'profiles', 'usage', 'memory', 'vscode', 'backup', 'diagnostics', 'about'] as const).map(
-    (section): Screen => ({
-      name: `settings-${section}`,
+  // A picture's name, the page in Settings' menu and, for a part of a long page, the heading it starts at.
+  ...(
+    [
+      ['overview', 'overview'],
+      ['general', 'general'],
+      ['theme', 'theme'],
+      ['sidebar', 'theme', 'Sidebar'],
+      ['attention', 'notifications'],
+      ['focus', 'notifications', 'Focus'],
+      ['projects', 'sessions'],
+      ['conversation', 'conversation'],
+      ['profiles', 'profiles'],
+      ['usage', 'usage'],
+      ['memory', 'memory'],
+      ['vscode', 'extensions'],
+      ['backup', 'sync', 'Backup'],
+      ['mods', 'mods'],
+      ['diagnostics', 'diagnostics'],
+      ['about', 'about'],
+    ] as ReadonlyArray<readonly [name: string, section: string, part?: string]>
+  ).map(
+    ([name, section, part]): Screen => ({
+      name: `settings-${name}`,
       async take(t) {
         await t.click('[data-open-settings]');
-        await t.click(`[data-settings-section="${section}"]`);
-        await t.until(`document.querySelector('[data-settings-section="${section}"]')?.getAttribute('aria-current') === 'page' || document.querySelector('[data-settings-section="${section}"]')?.hasAttribute('data-active') || true`, 'no section');
+        if (section === 'mods') await t.createPage(section);
+        else await t.click(`[data-settings-section="${section}"]`);
+        await t.need(`[data-settings-page="${section}"]`, `Settings has no ${section} page`);
         await t.settle();
-        await t.shot(`settings-${section}`);
+        if (part) await settingsPart(t, part);
+        await t.shot(`settings-${name}`);
         await t.click('[data-close-settings]');
       },
     }),
   ),
+  {
+    // Nova's view: what needs you, what to review and what runs, her chat with a card per job, and the tray above the box.
+    name: 'companion',
+    async take(t) {
+      await t.home();
+      // From her face on the rail: her own view, with her jobs on the left.
+      await t.click('[data-nav-companion="Nova"]');
+      await t.need('[data-companion-panel="Nova"]', 'her view has no panel');
+      // Her activity folds to one line, so the jobs in her chat show.
+      const toggle = await t.need('[data-current-session] [data-companion-activity-toggle]', 'the companion shows no activity');
+      if ((await toggle.getAttribute('aria-expanded')) === 'true') await toggle.click();
+      await t.need('[data-current-session] [data-companion-job-card]', 'the companion’s chat shows no job cards');
+      await t.settle();
+      // From the top of the chat: what you asked and the jobs she started for it.
+      await t.page.evaluate(() => {
+        let area = document.querySelector<HTMLElement>('[data-current-session] [data-companion-job-card]')!.parentElement;
+        while (area && !(area.scrollHeight > area.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(area).overflowY))) area = area.parentElement;
+        if (area) area.scrollTop = 0;
+      });
+      await t.settle();
+      await t.shot('companion');
+      await t.home();
+    },
+  },
+  {
+    name: 'companion-new',
+    async take(t) {
+      await t.command('new-companion', 'New companion');
+      const name = await t.need('[data-companion-dialog] [data-companion-name]', 'New companion did not open');
+      await name.fill('Atlas');
+      await t.shot('companion-new', { clip: '[data-companion-dialog] form, [data-companion-dialog]', pad: 12 });
+      await t.page.locator('[data-companion-dialog]').getByRole('button', { name: 'Cancel' }).click();
+      await t.gone('[data-companion-dialog]', 'New companion did not close');
+    },
+  },
+  {
+    name: 'companion-settings',
+    async take(t) {
+      await t.click('[data-open-settings]');
+      await t.createPage('companions');
+      await t.need('[data-companion-settings]', 'Settings › Companions shows no companion');
+      await t.settle();
+      await t.shot('companion-settings');
+      await t.click('[data-close-settings]');
+    },
+  },
+  {
+    // The demo's canvas (scripts/demo-canvas), across the main area with the message box for acme-store beside it.
+    name: 'canvas',
+    async take(t) {
+      await withCanvas(t, async () => {
+        await t.click('[data-open-settings]');
+        await t.createPage('canvases');
+        await t.need('[data-my-canvas="~release-desk"] [data-my-canvas-trusted]', 'the demo canvas is not trusted');
+        await t.settle();
+        await t.shot('settings-canvases');
+        await t.click('[data-close-settings]');
+        await t.click('[data-nav-rail] [data-nav="canvases"]', 'no Canvases on the rail');
+        await t.click('[data-panel-canvases] [data-canvas-list-row="~release-desk"] button', 'the Canvases list has no demo canvas');
+        await t.until(`document.querySelector('[data-canvas-panel="~release-desk"][data-canvas-variant="view"]')?.dataset.canvasView === 'page'`, 'the canvas did not show', 30_000);
+        await t.need('[data-canvas-chat-pane="~release-desk"]', 'no message box beside the canvas');
+        // The list folds away: the canvas gets the width.
+        await t.click('[data-sidebar-toggle]');
+        await t.gone('[data-panel-canvases]', 'the Canvases list stayed open');
+        await t.settle();
+        // Playwright gives the canvas's page a size and a look of its own: make them its panel's and the app's.
+        const slot = (await t.q('[data-canvas-panel="~release-desk"] [data-canvas-slot]').boundingBox())!;
+        const web = t.app.context().pages().find((p) => p.url().startsWith('http://127.0.0.1:') && p !== t.page);
+        if (!web) throw new Error('the canvas has no page');
+        await web.addStyleTag({ content: `html { width: ${Math.round(slot.width)}px; overflow: hidden; }` });
+        await web.emulateMedia({ colorScheme: t.scheme });
+        // It paints on its own time.
+        await new Promise((resolve) => setTimeout(resolve, 1_500));
+        await t.shot('canvas');
+        await t.click('[data-sidebar-toggle]');
+        await t.home();
+        await t.showSessions();
+      });
+    },
+  },
+  {
+    // Sync on, with a bare repository in the demo home as your private one. Turned off after.
+    name: 'settings-sync',
+    async take(t) {
+      const repo = join(t.world.home, 'remotes', `seshboard-setup-${t.scheme}.git`);
+      mkdirSync(repo, { recursive: true });
+      git(repo, ['init', '-q', '--bare', '-b', 'main']);
+      await t.click('[data-open-settings]');
+      await t.click('[data-settings-section="sync"]');
+      await t.click('[data-sync-setup]', 'Sync is not off with Set up sync…');
+      await (await t.need('[data-sync-setup-dialog] [data-sync-url]', 'the sync setup did not open')).fill(repo);
+      await t.need('[data-sync-check="ok"]', 'the repository check did not pass', 30_000);
+      for (let step = 0; step < 6 && !(await t.page.locator('[data-sync-start]').count()); step++) {
+        const at = await t.q('[data-sync-setup-dialog]').getAttribute('data-sync-setup-step');
+        await t.until(`document.querySelector('[data-sync-setup-continue]')?.disabled === false`, `Continue stayed off on ${at}`, 30_000);
+        await t.click('[data-sync-setup-continue]');
+        await t.until(`document.querySelector('[data-sync-setup-dialog]')?.dataset.syncSetupStep !== ${JSON.stringify(at)}`, `Continue did not leave ${at}`, 30_000);
+      }
+      await t.click('[data-sync-start]');
+      await t.need('[data-sync-on] [data-sync-status="idle"], [data-sync-status="idle"]', 'sync did not settle', 60_000);
+      await t.settle();
+      // The folder stands in for a private repository: show it as one.
+      await t.shot('settings-sync', { replace: [[repo, 'github.com/mara-k/seshboard-setup']] });
+      await t.click('[data-sync-open-turn-off]');
+      await t.click('[data-sync-turn-off-dialog] [data-confirm]');
+      await t.need('[data-sync-off]', 'sync did not turn off');
+      await t.click('[data-close-settings]');
+    },
+  },
+  {
+    // Every trigger across the projects: the demo's three, with what they did.
+    name: 'triggers-view',
+    async take(t) {
+      const hero = await t.sessionId(HERO);
+      writeFileSync(demoQueueHostFile(t.world), JSON.stringify({ sessionId: hero, cwd: join(t.world.home, 'Developer', 'acme-store') }));
+      writeFileSync(demoTriggersFile(t.world), JSON.stringify(demoTriggers(t.world, Date.now(), hero)));
+      try {
+        await t.click('[data-triggers-nav]');
+        await t.until("document.querySelectorAll('[data-triggers-view] [data-trigger-row]').length === 3", 'the Triggers view showed no demo triggers', 30_000);
+        await t.settle();
+        await t.shot('triggers-view');
+      } finally {
+        writeFileSync(demoTriggersFile(t.world), 'null');
+        writeFileSync(demoQueueHostFile(t.world), 'null');
+      }
+      await t.until("!document.querySelector('[data-trigger-row]')", 'the demo triggers stayed');
+      await t.home();
+      await t.showSessions();
+    },
+  },
+  {
+    // New session on a Mistral Vibe profile, with the demo's made-up Vibe. The profile is removed after, so the other
+    // pictures keep their sessions.
+    name: 'vibe-new-session',
+    async take(t) {
+      await t.click('[data-open-settings]');
+      await t.click('[data-settings-section="profiles"]');
+      await t.click('[data-provider-offer="vibe"] [data-provider-offer-add]', 'no offer for Mistral Vibe');
+      await t.until(`document.querySelector('[data-add-profile-next]')?.disabled === false`, 'the demo Vibe was not found');
+      await t.click('[data-add-profile-next]');
+      await t.need('[data-new-profile-signed-in]', 'the demo Vibe is not signed in');
+      await t.click('[data-add-profile-submit]');
+      const profileId = (await (await t.need('[data-profile-ready]', 'Vibe is not ready')).getAttribute('data-profile-ready'))!;
+      await t.click('[data-profile-ready-done]');
+      await t.click('[data-close-settings]');
+      await openNewSession(t, 'acme-store');
+      await t.click('[data-new-session-view] [data-profile-select]');
+      await t.click(`[data-menu="profile"] [data-choice="${profileId}"]`);
+      await t.need('[data-new-session-view] [data-chip-provider="vibe"]', 'New session has no Mistral mark');
+      await t.click('[data-new-session-view] [data-model-select]');
+      await t.click('[data-menu="model"] [data-choice="mistral-large-latest"]');
+      const box = t.page.locator('[data-new-session-view] [data-composer]').first();
+      await box.fill('Add a gift card field to the checkout. Keep the total right when the card covers all of it, and write the tests first.');
+      await t.shot('vibe-new-session');
+      await box.fill('');
+      await t.home();
+      await t.click('[data-open-settings]');
+      await t.click('[data-settings-section="profiles"]');
+      await t.click(`[data-profile="${profileId}"] [data-remove-profile]`);
+      await t.page.locator('[role=alertdialog], [role=dialog]').getByRole('button', { name: 'Remove', exact: true }).click();
+      await t.gone(`[data-profile="${profileId}"]`, 'the Vibe profile was not removed');
+      await t.click('[data-close-settings]');
+    },
+  },
 ];
+
+/** Scrolls a Settings page to one of its sections, by its heading, so the picture starts there. */
+async function settingsPart(t: Tour, heading: string): Promise<void> {
+  await t.need(`[data-settings-heading="${heading}"]`, `Settings has no section ${heading}`);
+  await t.page.evaluate((heading) => document.querySelector(`[data-settings-heading="${heading}"]`)!.scrollIntoView({ block: 'start' }), heading);
+  await t.settle();
+}
+
+/** The demo's canvas in the demo home's `~/.seshboard/canvases`, trusted in Settings as a person would; gone after `take`. */
+async function withCanvas(t: Tour, take: () => Promise<void>): Promise<void> {
+  const dir = join(t.world.home, '.seshboard', 'canvases', 'release-desk');
+  cpSync(join(root, 'scripts', 'demo-canvas', 'release-desk'), dir, { recursive: true });
+  writeFileSync(join(dir, 'settings.json'), JSON.stringify({ version: 1, projects: [{ folder: join(t.world.home, 'Developer', 'acme-store') }], companions: ['Nova'] }));
+  const look = () => t.page.evaluate("window.dispatchEvent(new Event('focus'))");
+  await look();
+  try {
+    await t.click('[data-open-settings]');
+    await t.createPage('canvases');
+    await t.need('[data-my-canvas="~release-desk"]', 'the demo canvas is not in Settings › Canvases');
+    if (await t.page.locator('[data-my-canvas="~release-desk"] [data-my-canvas-trust]').count()) await t.click('[data-my-canvas="~release-desk"] [data-my-canvas-trust]');
+    await t.need('[data-my-canvas="~release-desk"] [data-my-canvas-trusted]', 'the demo canvas was not trusted');
+    await t.click('[data-close-settings]');
+    await take();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    await look().catch(() => {});
+  }
+}
+
+/** The demo's companion: her folder's name is her id. */
+const NOVA = 'demo-nova';
+
+/**
+ * Nova, a companion with four of the demo's sessions as her jobs, and her chat as her agent would have written it.
+ * Her rows go into the throwaway profile's cache before the app starts: making her in the app would start Claude Code,
+ * and the engine reads the companions once.
+ */
+function addCompanion(world: DemoWorld, profileDir: string): void {
+  const minutes = (n: number) => Date.now() - n * 60_000;
+  const dev = join(world.home, 'Developer');
+  const history = world.history;
+  const jobs = [
+    { id: world.sessions.needsYou, title: 'Upgrade Stripe SDK to v18', project: 'payments-api', at: minutes(24) },
+    { id: world.sessions.working, title: 'Fix rounding in invoice totals', project: 'payments-api', at: minutes(23) },
+    { id: history[LONG_REPLY]!.id, title: LONG_REPLY, project: 'acme-store', at: minutes(22) },
+    { id: history['Write a getting started guide']!.id, title: 'Write a getting started guide', project: 'docs-site', at: minutes(21) },
+  ];
+  const folder = join(world.home, '.seshboard', 'companions', NOVA);
+  mkdirSync(folder, { recursive: true });
+  const chat = new Transcript(folder, '', minutes(26))
+    .user('Acme Store 4.2 ships on Thursday. What is still open, and can you get it moving?')
+    .say('Four things are open. The Stripe upgrade and the invoice rounding block the release. The checkout is slow, and the docs have no getting started guide. I start a session for each.');
+  for (const job of jobs) chat.tool('mcp__seshboard__start_session', { project: job.project, title: job.title, prompt: job.title }, `The user allowed it. Started "${job.title}" in ${job.project} as session ${job.id}, in its own worktree.`);
+  chat.say('All four are under way. The Stripe upgrade needs your OK to install v18. The checkout answer and the guide are ready for you to read.');
+  chat.write(join(world.home, '.claude'), 'Nova');
+  const db = new DatabaseSync(join(profileDir, 'cache.sqlite'));
+  try {
+    // The tables as the engine makes them: it finds the cache up to date when it starts.
+    for (const migration of migrations) db.exec(migration);
+    db.exec(`PRAGMA user_version = ${migrations.length}`);
+    db.prepare('INSERT INTO companions (id, name, instructions, session_id, created_at, voice, persona, model, rail_pin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)').run(
+      NOVA, 'Nova', 'Keep pull requests small. Ask before you change the database.', chat.id, minutes(9 * 24 * 60), 'calm', 'A patient release manager who likes small steps', 'opus',
+    );
+    for (const project of ['acme-store', 'payments-api', 'docs-site']) db.prepare('INSERT INTO companion_projects (companion_id, project_root) VALUES (?, ?)').run(NOVA, join(dev, project));
+    for (const job of jobs) db.prepare("INSERT INTO companion_sessions (companion_id, session_id, project_root, title, kind, started_at) VALUES (?, ?, ?, ?, 'worker', ?)").run(NOVA, job.id, join(dev, job.project), job.title, job.at);
+  } finally {
+    db.close();
+  }
+}
 
 async function hideUsageStatus(t: Tour): Promise<void> {
   // The demo logins have no credentials, so usage could only say it is unavailable.
@@ -2044,7 +2393,7 @@ async function openNewSession(t: Tour, project: string): Promise<void> {
 /** Makes a saved prompt in Settings › Prompts, the text pasted in (its blanks become chips). */
 async function makePrompt(t: Tour, name: string, text: string, useIn: 'global' | 'personal'): Promise<void> {
   await t.click('[data-open-settings]');
-  await t.click('[data-settings-section="prompts"]');
+  await t.createPage('prompts');
   await t.click('[data-saved-prompts-new]', 'Settings › Prompts has no New prompt');
   await (await t.need('[data-prompt-editor-name]', 'New prompt did not open')).fill(name);
   await t.click(`[data-prompt-use-in="${useIn}"]`);
@@ -2353,7 +2702,7 @@ function demoTriggers(world: DemoWorld, now: number, hero: string) {
         stateLabels: { on: true, working: 'seshboard: working', needsInput: 'seshboard: needs input', prOpen: 'seshboard: pr open', failed: 'seshboard: failed' },
         lastCheckedAt: minutes(1),
       }),
-      trigger('release', 'CI fails on release', { source: { kind: 'ci', branch: 'release', workflows: ['CI'] }, paused: true, pausedReason: 'gh is signed out', failures: 5, lastError: 'gh is signed out', lastCheckedAt: minutes(3 * 60) }),
+      trigger('release', 'CI fails on release', { source: { kind: 'ci', branch: 'release', workflows: ['CI'] }, paused: true, pausedReason: "gh can't read this repository", failures: 5, lastError: "gh can't read this repository", lastCheckedAt: minutes(3 * 60) }),
     ],
     events,
     sessions: [...session(events[0]!, 'CI fails on main', 'CI #4512'), ...session(events[1]!, 'CI fails on main', 'CI #4509'), ...session(events[2]!, 'CI fails on main', 'CI #4497'), ...session(events[3]!, 'Issues for you', '#212')],
@@ -2498,12 +2847,12 @@ function demoCatchUps(world: DemoWorld, now: number) {
 // Setup: what someone would do after installing, then the state the pictures need.
 
 /**
- * The demo's sessions are old, so the app counts them as read and To review would be empty. Marks one unread with its
+ * The demo's sessions are old, so the app counts them as read and Home's To review would be empty. Marks one unread with its
  * button, as a person would, for the pictures that show To review.
  */
 async function leaveOneToReview(t: Tour): Promise<void> {
-  // The section's header, in capitals, not a row's "~3 min to review".
-  const listed = "/TO REVIEW/.test(document.querySelector('[data-session-list]')?.innerText ?? '')";
+  // Home's lane with a session in it. The sidebar has it under Waiting for you, with the others that wait.
+  const listed = `(() => { const lane = document.querySelector('[aria-labelledby="home-lane-review"]'); return !!lane && !lane.querySelector('[data-home-lane-empty]'); })()`;
   if (await t.page.evaluate(listed)) return;
   await t.page.locator('[data-session-list] [data-session-id]', { hasText: 'Speed up the checkout page' }).first().hover();
   await t.page.getByRole('button', { name: 'Mark as unread Speed up the checkout page' }).click();
@@ -2574,7 +2923,7 @@ async function setUp(t: Tour): Promise<void> {
 
   // The focus limit, counting terminal sessions too, so the counter has something to show.
   await t.click('[data-open-settings]');
-  await t.click('[data-settings-section="focus"]');
+  await t.click('[data-settings-section="notifications"]');
   await t.click('[data-focus-limit-switch]');
   await t.need('[data-focus-options]', 'the focus options did not show');
   if (await t.page.locator('[data-focus-count-external]').count()) {
@@ -2583,6 +2932,7 @@ async function setUp(t: Tour): Promise<void> {
   }
   await t.click('[data-close-settings]');
   await t.home();
+  await t.need('[data-sidebar-companions] [data-companion-row="Nova"]', 'Nova did not show in the sidebar', 20_000);
   await dismissToasts(t);
 }
 
@@ -2629,6 +2979,9 @@ const modsSpec = { pluginDir: demoMods.join(':'), configDir: join(world.home, '.
 
 const electronPath = createRequire(join(appDir, 'package.json'))('electron') as unknown as string;
 const { ELECTRON_RUN_AS_NODE: _, ...env } = process.env;
+// The app's throwaway profile, named here so it can be removed once the app has exited.
+const profileDir = mkdtempSync(join(tmpdir(), 'seshboard-shots-profile-'));
+addCompanion(world, profileDir);
 const app = await _electron.launch({
   executablePath: electronPath,
   args: [appDir, `--force-device-scale-factor=${SCALE}`],
@@ -2637,6 +2990,17 @@ const app = await _electron.launch({
     HOME: world.home,
     CLAUDE_CONFIG_DIR: join(world.home, '.claude'),
     SESHBOARD_DRIVEN: '1',
+    SESHBOARD_DRIVEN_PROFILE: profileDir,
+    // Seshboard's own folder, in the demo home: its paths read as ~/.seshboard.
+    SESHBOARD_HOME: join(world.home, '.seshboard'),
+    // The other agents are made up too, so nothing starts this Mac's own Copilot, Codex, Antigravity or Vibe.
+    COPILOT_HOME: join(world.home, '.copilot'),
+    CODEX_HOME: join(world.home, '.codex'),
+    VIBE_HOME: join(world.home, '.vibe'),
+    SESHBOARD_STUB_COPILOT: '1',
+    SESHBOARD_STUB_CODEX: '1',
+    SESHBOARD_STUB_AGY: '1',
+    SESHBOARD_STUB_VIBE: '1',
     SESHBOARD_SMOKE_MODS: JSON.stringify(modsSpec),
     SESHBOARD_GH: fakeGh(world.home),
     SESHBOARD_DEMO_USAGE: demoUsage(world),
@@ -2668,7 +3032,18 @@ try {
     await tour.setScheme(scheme);
     for (const screen of screens) {
       if (only && !only.has(screen.name)) continue;
-      await screen.take(tour);
+      // A screen that fails doesn't stop the rest: one run names them all, each with its own picture.
+      try {
+        await screen.take(tour);
+      } catch (error) {
+        failed = true;
+        console.error(`✗ ${screen.name} (${scheme}): ${(error as Error).message.split('\n')[0]}`);
+        await page.screenshot({ path: join(outDir, '..', `failed-${screen.name}.png`) }).catch(() => {});
+        for (let i = 0; i < 3; i++) await page.keyboard.press('Escape').catch(() => {});
+        if (await page.locator('[data-close-settings]').count()) await page.locator('[data-close-settings]').first().click().catch(() => {});
+        await tour.home().catch(() => {});
+        await tour.showSessions().catch(() => {});
+      }
     }
   }
   if (!only || only.has('remote-phone')) await phoneShots();
@@ -2686,6 +3061,16 @@ try {
   world.stop();
   rmSync(world.home, { recursive: true, force: true });
   rmSync(modsDir, { recursive: true, force: true });
+  // The app's profile holds its logs (logs/main.log): a failed tour keeps it to look at. On Windows one of Electron's
+  // processes can still hold a file in it for a moment: a temp folder left, not a failed tour.
+  if (failed) console.error(`  app profile kept: ${profileDir}`);
+  else {
+    try {
+      rmSync(profileDir, { recursive: true, force: true, maxRetries: 5 });
+    } catch (error) {
+      console.log(`could not remove the app profile ${profileDir}: ${(error as Error).message}`);
+    }
+  }
 }
 if (failed) process.exit(1);
 console.log(`✓ screenshots written to ${outDir}`);

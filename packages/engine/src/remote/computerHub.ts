@@ -1,5 +1,8 @@
 import type { DatabaseSync } from 'node:sqlite';
 import {
+  REMOTE_FEATURE_AGENTS_PEER,
+  fromBase64Url,
+  type AgentLevel,
   keyPairFromSecret,
   parseRemoteLink,
   REMOTE_DESKTOP_ORIGIN,
@@ -10,6 +13,7 @@ import {
   type Computer,
   type ComputerColor,
   type ComputerNotify,
+  type RemoteSession,
   type RemoteSessions,
   type ComputerEvent,
   type ComputerMethod,
@@ -22,10 +26,16 @@ import { checkEvent, checkResult, type CheckedData } from './computerData.ts';
 import { ComputerLink, dialWebSocket, LinkError, pairComputer, type Dial, type LinkFailure, type LinkState } from './computerLink.ts';
 import { ComputerStore, shownName, type PairedComputer } from './computerStore.ts';
 import { computerName } from './computerName.ts';
+import { AgentAccess } from './agentAccess.ts';
+import { RemoteReadState } from './remoteReadState.ts';
 import { CLOSE } from './remoteServer.ts';
 
 export interface ComputerHubOptions {
   db: DatabaseSync;
+  /** A pairing asked to pair back finished (`add` with `pairBack`): the engine asks that computer once it is connected. */
+  onPaired?(computerId: string): void;
+  /** This computer's Remote key, so a computer can say which of its paired devices this one is (#419). Null while Remote is off. */
+  engineKey?(): string | null;
   /**
    * This app's device key, which main keeps in the system's keychain: one key for every computer it pairs with, as
    * an SSH key. Asked for only once a computer is paired or pairing starts; null when the keychain can't be used.
@@ -47,8 +57,12 @@ export interface ComputerHubOptions {
  */
 export class ComputerHub {
   private readonly store: ComputerStore;
+  /** What agents here may do on each computer (#419, `agent_access`, direction `out`). */
+  private readonly agentAccess: AgentAccess;
   private readonly dial: Dial;
   private readonly links = new Map<string, LinkEntry>();
+  /** Which of their sessions are unread here, on top of what each computer says (`RemoteReadState`). */
+  private readonly readState = new RemoteReadState();
   private pairing: ComputerPairing = null;
   private pairingAbort: AbortController | null = null;
   private device: KeyPair | null = null;
@@ -56,6 +70,7 @@ export class ComputerHub {
 
   constructor(private readonly options: ComputerHubOptions) {
     this.store = new ComputerStore(options.db, options.now);
+    this.agentAccess = new AgentAccess(options.db);
     this.dial = options.dial ?? dialWebSocket({ origin: REMOTE_DESKTOP_ORIGIN });
   }
 
@@ -76,6 +91,13 @@ export class ComputerHub {
     this.links.clear();
   }
 
+  /** The id of the paired computer with this Remote key (base64url), for a link another computer made (#419); null when none. */
+  idByEngineKey(engineKey: string): { id: string; deviceId: string } | null {
+    const key = fromBase64Url(engineKey);
+    const computer = key ? this.store.find(key) : null;
+    return computer ? { id: computer.id, deviceId: computer.deviceId } : null;
+  }
+
   status(): ComputersStatus {
     return { available: true, computers: this.store.list().map((computer) => this.view(computer)), pairing: this.pairing };
   }
@@ -85,7 +107,7 @@ export class ComputerHub {
    * this returns (`computers.changed` has the code, then the computer or why it failed); a connect link (Show the
    * address to paired phones) moves a paired computer to its new address.
    */
-  async add(text: string): Promise<void> {
+  async add(text: string, options: { pairBack?: boolean } = {}): Promise<void> {
     const hash = text.indexOf('#');
     const link = parseRemoteLink(hash >= 0 ? text.slice(hash + 1) : text);
     if (!link) throw new RpcError('INVALID_LINK', 'That isn’t a link from Seshboard. On the other computer, click Pair a phone in Settings › Remote, then Copy link.');
@@ -129,6 +151,8 @@ export class ComputerHub {
         this.links.get(computer.id)?.link.stop();
         this.links.delete(computer.id);
         this.pairing = null;
+        // Paired: it can be asked to pair back once it is connected (#419 phase 4).
+        if (options.pairBack) this.options.onPaired?.(computer.id);
         this.connect(computer, device);
         this.changed();
       },
@@ -138,6 +162,18 @@ export class ComputerHub {
         this.setPairing({ state: 'failed', code: null, message: pairingMessage(error) });
       },
     );
+  }
+
+  /**
+   * Another computer that paired with this one asks to be paired back (`pair.back`, #419 phase 4): pairs with its link,
+   * unless that computer is here already. Allow is still clicked there.
+   */
+  async pairBack(text: string): Promise<boolean> {
+    const hash = text.indexOf('#');
+    const link = parseRemoteLink(hash >= 0 ? text.slice(hash + 1) : text);
+    if (link?.kind === 'pair' && this.store.find(link.enginePublicKey)) return false;
+    await this.add(text);
+    return true;
   }
 
   /** Stops pairing, or clears what a failed one said. */
@@ -151,17 +187,42 @@ export class ComputerHub {
   forget(id: string): void {
     this.links.get(id)?.link.stop();
     this.links.delete(id);
+    this.agentAccess.remove('out', id);
+    this.readState.forget(id);
     if (this.store.remove(id)) this.changed();
   }
 
   /** Names or colours a computer here only, or picks which of its notifications show; an empty name goes back to its own. */
-  update(id: string, changes: { name?: string; color?: ComputerColor; notify?: ComputerNotify }): void {
+  update(id: string, changes: { name?: string; color?: ComputerColor; notify?: ComputerNotify; agents?: AgentLevel }): void {
     const computer = this.store.list().find((c) => c.id === id);
     if (!computer) throw new RpcError('NOT_FOUND', 'This computer isn’t paired');
     if (changes.name !== undefined) this.store.setLabel(id, changes.name.trim() === computer.name ? '' : changes.name);
     if (changes.color !== undefined) this.store.setColor(id, changes.color);
     if (changes.notify !== undefined) this.store.setNotify(id, changes.notify);
+    if (changes.agents !== undefined) this.agentAccess.set('out', id, { ...this.agentAccess.get('out', id), level: changes.agents });
     this.changed();
+  }
+
+  /**
+   * Adds a session there to mine here, or takes it out: someone else started it, but it works on your task. A sub-session
+   * of one that is mine stays mine through its parent (`isMine`).
+   */
+  setMine(id: string, sessionId: string, mine: boolean): void {
+    if (!this.store.list().some((c) => c.id === id)) throw new RpcError('NOT_FOUND', 'This computer isn’t paired');
+    if (mine ? this.store.addMine(id, sessionId) : this.store.dropMine(id, sessionId)) this.changed();
+  }
+
+  /**
+   * What this computer last heard of a session on a paired one: the computer's name, whether it is away now, and the
+   * session as its last list had it (kept while the computer is away, so it is the last state it had), with whether one
+   * of its prompts was open. The session is null when no list here had it; the whole is null for a computer not paired.
+   */
+  lastSessionOf(id: string, sessionId: string): { computerName: string; offline: boolean; session: RemoteSession | null; asking: boolean } | null {
+    const entry = this.links.get(id);
+    if (!entry) return null;
+    const list = entry.seenList;
+    const session = list?.sessions.find((s) => s.id === sessionId) ?? null;
+    return { computerName: this.nameOf(id), offline: entry.state.kind !== 'connected', session, asking: !!session && !!list?.prompts.some((p) => p.sessionId === sessionId) };
   }
 
   retry(id: string): void {
@@ -175,11 +236,21 @@ export class ComputerHub {
     const result = await entry.link.call(method, params);
     const checked = this.checked(id, entry, method, checkResult(method, result));
     if (!checked.ok) throw new RpcError('UNREADABLE', unreadableLine(this.nameOf(id), null));
-    if (method === 'sessions.list') entry.lastList = checked.value as RemoteSessions;
+    let value = checked.value;
+    if (method === 'sessions.list') value = this.listed(id, entry, value as RemoteSessions);
     // A session started from here, or one acted on from here: mine (`isMine`), for the Mine filter and Only mine.
     const mine = mineOf(method, params, checked.value, entry.lastList);
     if (mine && this.store.addMine(id, mine)) this.changed();
-    return checked.value;
+    // A turn you started from here ends unread here, and opening or marking it here reads it (`RemoteReadState`).
+    if (mine && TURNS_FROM_HERE.has(method)) this.readState.sent(id, mine, (this.options.now ?? Date.now)());
+    const target = (params as { sessionId?: unknown } | null)?.sessionId;
+    if (typeof target === 'string' && (method === 'session.markRead' || method === 'session.markUnread')) {
+      if (method === 'session.markRead') this.readState.read(id, target);
+      else this.readState.markUnread(id, target);
+      // That computer may not list it again (it was read there already): the windows get the list as it is now here.
+      if (entry.rawList) this.options.onEvent({ computerId: id, name: 'sessions.changed', payload: this.listed(id, entry, entry.rawList) as ComputerEvent['payload'] });
+    }
+    return value;
   }
 
   /**
@@ -195,6 +266,12 @@ export class ComputerHub {
     else if (!checked.ok) entry.problem = unreadableLine(name, null);
     if ((entry.listProblem ?? entry.problem) !== before) this.changed();
     return checked;
+  }
+
+  /** A computer's list as it came, kept, and as the windows get it: with the sessions unread here marked so. */
+  private listed(id: string, entry: LinkEntry, list: RemoteSessions): RemoteSessions {
+    entry.rawList = list;
+    return (entry.lastList = entry.seenList = this.readState.apply(id, list));
   }
 
   private nameOf(id: string): string {
@@ -235,6 +312,8 @@ export class ComputerHub {
           }
           // Its updater, for Settings › Remote (`REMOTE_FEATURE_UPDATE`); `app.update.changed` keeps it current.
           if (state.kind === 'connected' && state.features.includes(REMOTE_FEATURE_UPDATE)) void this.readUpdate(computer.id, entry);
+          // Which of this computer's devices it is, and what each side lets agents do (#419): one tile in Settings › Remote.
+          if (state.kind === 'connected') void this.readPeer(computer.id, entry);
           if (state.kind === 'connected' && state.name && state.name !== this.store.find(computer.enginePublicKey)?.name) this.store.setName(computer.id, state.name);
           if (state.kind === 'unpaired') this.options.log('info', `Other computers: ${computer.address} no longer knows this computer`);
           this.changed();
@@ -243,12 +322,13 @@ export class ComputerHub {
           const event = checkEvent(name, payload);
           const checked = event && this.checked(computer.id, entry, name, event);
           if (!checked?.ok) return;
-          if (name === 'sessions.changed') entry.lastList = checked.value as RemoteSessions;
+          let value = checked.value;
+          if (name === 'sessions.changed') value = this.listed(computer.id, entry, value as RemoteSessions);
           if (name === 'app.update.changed') {
-            entry.update = checked.value as RemoteAppUpdate;
+            entry.update = value as RemoteAppUpdate;
             this.changed();
           }
-          this.options.onEvent({ computerId: computer.id, name, payload: checked.value as ComputerEvent['payload'] });
+          this.options.onEvent({ computerId: computer.id, name, payload: value as ComputerEvent['payload'] });
         },
       }),
     };
@@ -260,16 +340,47 @@ export class ComputerHub {
     const entry = this.links.get(computer.id);
     const state = entry?.state ?? { kind: 'connecting' as const };
     const name = shownName(computer);
-    const base = { id: computer.id, name, ownName: computer.name, renamed: computer.label !== null, color: computer.color, notify: computer.notify, mineHere: this.store.mineOn(computer.id), address: computer.address, pairedAt: computer.pairedAt, lastSeen: entry?.lastSeen ?? null, problem: entry?.listProblem ?? entry?.problem ?? null };
+    const base = { id: computer.id, name, ownName: computer.name, renamed: computer.label !== null, color: computer.color, notify: computer.notify, agents: this.agentAccess.get('out', computer.id).level, mineHere: this.store.mineOn(computer.id), address: computer.address, pairedAt: computer.pairedAt, lastSeen: entry?.lastSeen ?? null, problem: entry?.listProblem ?? entry?.problem ?? null };
     switch (state.kind) {
       case 'connected':
-        return { ...base, state: 'connected', message: null, retryAt: null, version: state.version, features: state.features, update: entry?.update ?? null, lastSeen: null };
+        return { ...base, state: 'connected', message: null, retryAt: null, version: state.version, features: state.features, update: entry?.update ?? null, lastSeen: null, peer: entry?.peer ?? null };
       case 'connecting':
-        return { ...base, state: 'connecting', message: null, retryAt: null, version: null, features: [], update: null };
+        return { ...base, state: 'connecting', message: null, retryAt: null, version: null, features: [], update: null, peer: entry?.peer ?? null };
       case 'offline':
-        return { ...base, state: 'offline', message: offlineMessage(state.failure, name), retryAt: state.retryAt, version: null, features: [], update: null };
+        return { ...base, state: 'offline', message: offlineMessage(state.failure, name), retryAt: state.retryAt, version: null, features: [], update: null, peer: entry?.peer ?? null };
       case 'unpaired':
-        return { ...base, state: 'unpaired', message: `${name} no longer knows this computer. Pair it again.`, retryAt: null, version: null, features: [], update: null };
+        return { ...base, state: 'unpaired', message: `${name} no longer knows this computer. Pair it again.`, retryAt: null, version: null, features: [], update: null, peer: null };
+    }
+  }
+
+  /** What agents here may do on a paired computer, by this computer's own setting (`agent_access` `out`). */
+  outLevel(id: string): AgentLevel {
+    return this.agentAccess.get('out', id).level;
+  }
+
+  /** Asks every connected computer again what it allows (Settings › Remote opened): the other side may have changed it. */
+  refreshPeers(): void {
+    for (const [id, entry] of this.links) if (entry.state.kind === 'connected') void this.readPeer(id, entry);
+  }
+
+  /**
+   * Asks a connected computer which of this computer's devices it is and what each side lets agents do (#419), by
+   * this computer's Remote key. An older Seshboard (no `REMOTE_FEATURE_AGENTS_PEER`) is left without: it shows twice.
+   */
+  private async readPeer(id: string, entry: LinkEntry): Promise<void> {
+    if (entry.state.kind !== 'connected' || !entry.state.features.includes(REMOTE_FEATURE_AGENTS_PEER)) return;
+    const engineKey = this.options.engineKey?.() ?? null;
+    try {
+      const parsed = remoteContract.requests['agents.policy'].result.safeParse(await entry.link.call('agents.policy', engineKey ? { engineKey } : {}));
+      if (!parsed.success || this.links.get(id) !== entry) return;
+      const policy = parsed.data;
+      const peer = { deviceId: policy.deviceId ?? null, in: policy.enabled ? policy.level : ('off' as const), out: policy.deviceId ? (policy.out ?? null) : null };
+      if (JSON.stringify(peer) === JSON.stringify(entry.peer)) return;
+      entry.peer = peer;
+      this.changed();
+    } catch (error) {
+      if (this.stopped) return;
+      this.options.log('warn', `Other computers: couldn't ask ${this.nameOf(id)} about agents: ${(error as Error).message}`);
     }
   }
 
@@ -307,6 +418,12 @@ interface LinkEntry {
   listProblem: string | null;
   /** Its last session list: which session an answered prompt was for (`session.respond` only names the prompt). */
   lastList?: RemoteSessions;
+  /** The same, kept while it is away: what a session there was like last (`lastSessionOf`). */
+  seenList?: RemoteSessions;
+  /** The last list as that computer sent it, before `RemoteReadState` (kept while it is away, as `seenList`). */
+  rawList?: RemoteSessions;
+  /** What it said about agents (`REMOTE_FEATURE_AGENTS_PEER`), kept while it is away. */
+  peer?: Computer['peer'];
   /** Its updater, while connected (`REMOTE_FEATURE_UPDATE`). */
   update: RemoteAppUpdate | null;
 }
@@ -356,6 +473,9 @@ export function pairingMessage(error: unknown): string {
   }
   return error instanceof Error ? error.message : String(error);
 }
+
+/** The requests from here that start a turn in a session there: its end is unread here (`RemoteReadState`). */
+const TURNS_FROM_HERE: ReadonlySet<ComputerMethod> = new Set<ComputerMethod>(['session.create', 'session.send', 'session.queue.sendNow', 'session.respond']);
 
 /**
  * The session a request from here makes mine there (`isMine`): the one New session or Run on started, or the one it

@@ -50,11 +50,14 @@ async function otherComputer(name = 'Studio Mac') {
         'sessions.list': () => ({ sessions: [], prompts: [{ requestId: 'r1', sessionId: 's1', toolName: 'Bash', input: { command: device.name }, title: null, description: null, alwaysLabel: null, createdAt: 1 }] }),
         // What this computer does to a session there that makes it mine (`mineOf`).
         'session.send': () => ({ queued: true }),
+        'session.markRead': () => ({}),
         'session.respond': () => ({}),
         'limits.resume': () => ({}),
         'limits.arm': () => ({}),
         // Its updater, for the row in Settings › Remote there.
         'app.update.get': () => ({ update: { status: 'up-to-date', currentVersion: '9.9.9', availableVersion: null, downloadedVersion: null, downloadPercent: null, channel: 'stable', error: null, disabledReason: null, checkedAt: 1, whenIdle: false } }),
+        // What agents on the calling computer may do here; with its Remote key, which device it is and the way back.
+        'agents.policy': ({ engineKey }: { engineKey?: string }) => ({ enabled: true, level: 'read', projects: 'all', modeCap: 'none', ...(engineKey === 'KEY-A' ? { deviceId: 'me-there', out: 'message' } : {}) }),
         'session.create': ({ projectId }: { projectId: string }) => {
           // One project there, for the sessions this computer starts (Started here).
           if (projectId === 'fedcba9876543210') return { sessionId: `started-${++created}` };
@@ -91,10 +94,11 @@ async function olderComputerRefusing(): Promise<string> {
 }
 
 /** Computer A: the hub, with its own database and device key. */
-function thisComputer(db = tempDb(), secret = generateKeyPair().secretKey) {
+function thisComputer(db = tempDb(), secret = generateKeyPair().secretKey, engineKey: string | null = null) {
   const statuses: ComputersStatus[] = [];
   const events: ComputerEvent[] = [];
-  const hub = new ComputerHub({ db, deviceKey: async () => secret, computerName: () => 'MacBook Air', onStatus: (status) => statuses.push(status), onEvent: (event) => events.push(event), log: () => {} });
+  const paired: string[] = [];
+  const hub = new ComputerHub({ db, deviceKey: async () => secret, computerName: () => 'MacBook Air', onStatus: (status) => statuses.push(status), onEvent: (event) => events.push(event), onPaired: (id) => void paired.push(id), engineKey: () => engineKey, log: () => {} });
   cleanups.push(() => hub.stop());
   const until = async (test: (status: ComputersStatus) => boolean, ms = 5_000): Promise<ComputersStatus> => {
     const end = Date.now() + ms;
@@ -105,7 +109,7 @@ function thisComputer(db = tempDb(), secret = generateKeyPair().secretKey) {
     }
     throw new Error(`Timed out; last status: ${JSON.stringify(hub.status())}`);
   };
-  return { hub, statuses, events, until, db, secret };
+  return { hub, statuses, events, until, db, secret, paired };
 }
 
 describe('Other computers', () => {
@@ -179,6 +183,38 @@ describe('Other computers', () => {
     expect(a.events.map((e) => e.payload)).toEqual([{ sessions: [], prompts: [prompt] }, { sessions: [], prompts: [] }]);
     // Its answers go through the same check (B's sessions.list answer is a list it can read).
     expect(await a.hub.call(id, 'sessions.list', {})).toMatchObject({ sessions: [] });
+  });
+
+  it('asks to pair back only when told to, and pairs back only with a computer it doesn’t have yet (#419)', async () => {
+    const b = await otherComputer();
+    const a = thisComputer();
+    b.answerNext(true);
+    await a.hub.add(b.pairLink(), { pairBack: true });
+    const status = await a.until((s) => s.computers[0]?.state === 'connected');
+    expect(a.paired).toEqual([status.computers[0]!.id]);
+    // Asked to pair back by a computer it has: nothing to do.
+    expect(await a.hub.pairBack(b.pairLink())).toBe(false);
+    const c = await otherComputer();
+    c.answerNext(true);
+    expect(await a.hub.pairBack(c.pairLink())).toBe(true);
+    await a.until((s) => s.computers.length === 2 && s.computers.every((x) => x.state === 'connected'));
+    // Pairing back doesn't ask to pair back again.
+    expect(a.paired).toHaveLength(1);
+  });
+
+  it('asks a connected computer which device this one is there, and what each side lets agents do (#419)', async () => {
+    const b = await otherComputer();
+    const a = thisComputer(undefined, undefined, 'KEY-A');
+    b.answerNext(true);
+    await a.hub.add(b.pairLink());
+    const status = await a.until((s) => s.computers[0]?.peer != null);
+    expect(status.computers[0]!.peer).toEqual({ deviceId: 'me-there', in: 'read', out: 'message' });
+    // Without a Remote key here, it can't tell: no device, no way back.
+    const c = thisComputer();
+    b.answerNext(true);
+    await c.hub.add(b.pairLink());
+    expect((await c.until((s) => s.computers[0]?.peer != null)).computers[0]!.peer).toEqual({ deviceId: null, in: 'read', out: null });
+    expect(a.hub.outLevel(status.computers[0]!.id)).toBe('start');
   });
 
   it('says why pairing failed when the other computer denies it', async () => {
@@ -265,12 +301,16 @@ describe('Other computers', () => {
     first.hub.update(id, { notify: 'needs-you' });
     expect(first.hub.status().computers[0]).toMatchObject({ notify: 'needs-you', color: 'violet', renamed: false });
     first.hub.update(id, { notify: 'off' });
+    // What agents here may do there (#419): Start until set, kept across a restart.
+    expect(first.hub.status().computers[0]!.agents).toBe('start');
+    first.hub.update(id, { agents: 'read' });
     first.hub.stop();
 
     const again = thisComputer(first.db, first.secret);
     await again.hub.start();
     await again.until((s) => s.computers[0]?.state === 'connected');
     expect(again.hub.status().computers[0]!.notify).toBe('off');
+    expect(again.hub.status().computers[0]!.agents).toBe('read');
     b.answerNext(true);
     await again.hub.add(b.pairLink());
     await again.until((s) => s.pairing === null && s.computers[0]?.state === 'connected');
@@ -300,8 +340,11 @@ describe('Other computers', () => {
     const again = thisComputer(first.db, first.secret);
     await again.hub.start();
     expect(again.hub.status().computers[0]!.mineHere).toEqual(['started-1', 'started-2']);
+    again.hub.update(id, { agents: 'message' });
     again.hub.forget(id);
     expect(new ComputerStore(first.db).mineOn(id)).toEqual([]);
+    // What agents here could do there goes with it (#419): a new pairing starts from the default.
+    expect(first.db.prepare('SELECT COUNT(*) AS n FROM agent_access WHERE peer_id = ?').get(id)).toEqual({ n: 0 });
   });
 
   it('makes a session mine when this computer acts on it there: a message, an answer, a resume', async () => {
@@ -320,6 +363,24 @@ describe('Other computers', () => {
     // Acting on one again keeps it once, as the most recent.
     await a.hub.call(id, 'session.send', { sessionId: 's1', text: 'again' });
     expect(a.hub.status().computers[0]!.mineHere).toEqual(['theirs-sent-to', 'resumed', 's1']);
+  });
+
+  it('adds someone else’s session to mine by hand, and takes it out again', async () => {
+    const b = await otherComputer();
+    const a = thisComputer();
+    b.answerNext(true);
+    await a.hub.add(b.pairLink());
+    const { id } = (await a.until((s) => s.computers[0]?.state === 'connected')).computers[0]!;
+    const told = a.statuses.length;
+    a.hub.setMine(id, 'theirs', true);
+    expect(a.hub.status().computers[0]!.mineHere).toEqual(['theirs']);
+    expect(a.statuses.length).toBe(told + 1);
+    // Adding it again changes nothing, so the windows don't hear of it.
+    a.hub.setMine(id, 'theirs', true);
+    expect(a.statuses.length).toBe(told + 1);
+    a.hub.setMine(id, 'theirs', false);
+    expect(a.hub.status().computers[0]!.mineHere).toEqual([]);
+    expect(() => a.hub.setMine('unknown', 'theirs', true)).toThrow(/isn’t paired/);
   });
 
   it('says which session a request makes mine', () => {
@@ -416,6 +477,50 @@ describe('Other computers', () => {
     await a.until((s) => s.computers[0]?.state === 'connected');
     await a.hub.add(b.connectLink(await olderComputerRefusing()));
     await a.until((s) => s.computers[0]?.state === 'unpaired');
+  });
+
+  it('keeps what it last heard of a session there while the computer is away (a companion’s panel, #424)', async () => {
+    const b = await otherComputer();
+    const a = thisComputer();
+    b.answerNext(true);
+    await a.hub.add(b.pairLink());
+    const { computers } = await a.until((s) => s.computers[0]?.state === 'connected');
+    const id = computers[0]!.id;
+    expect(a.hub.lastSessionOf(id, 'x1')).toEqual({ computerName: 'Studio Mac', offline: false, session: null, asking: false });
+    expect(a.hub.lastSessionOf('not-paired', 'x1')).toBeNull();
+    const session = { id: 'x1', title: 'Windows smoke', projectId: '0123456789abcdef', projectName: 'app', branch: null, status: 'working', updatedAt: 5, unread: false, pinned: false, model: null, permissionMode: null, profile: null };
+    const prompt = { requestId: 'r1', sessionId: 'x1', toolName: 'Bash', input: {}, title: null, description: null, alwaysLabel: null, createdAt: 1 };
+    b.server.each((rpc) => rpc.emit('sessions.changed', { sessions: [session], prompts: [prompt] } as never));
+    await a.until(() => a.events.length > 0);
+    expect(a.hub.lastSessionOf(id, 'x1')).toMatchObject({ offline: false, asking: true, session: { title: 'Windows smoke', status: 'working', updatedAt: 5 } });
+    b.server.stop();
+    await a.until((s) => s.computers[0]?.state === 'offline');
+    // Away: the state it last had, not nothing.
+    expect(a.hub.lastSessionOf(id, 'x1')).toMatchObject({ offline: true, asking: true, session: { status: 'working' } });
+  });
+
+  it('turns a session there unread here when the turn you sent from here ends, whatever that computer says', async () => {
+    const b = await otherComputer();
+    const a = thisComputer();
+    b.answerNext(true);
+    await a.hub.add(b.pairLink());
+    const { computers } = await a.until((s) => s.computers[0]?.state === 'connected');
+    const id = computers[0]!.id;
+    const session = (status: string) => ({ id: 'x1', title: 'Get PR', projectId: '0123456789abcdef', projectName: 'app', branch: null, status, updatedAt: 5, unread: false, pinned: false, model: null, permissionMode: null, profile: null });
+    const lists = () => a.events.filter((e) => e.name === 'sessions.changed').map((e) => (e.payload as { sessions: Array<{ unread: boolean; status: string }> }).sessions[0]);
+    b.server.each((rpc) => rpc.emit('sessions.changed', { sessions: [session('idle')], prompts: [] } as never));
+    await a.until(() => lists().length === 1);
+    await a.hub.call(id, 'session.send', { sessionId: 'x1', text: 'go on', mode: 'queue', images: [] });
+    b.server.each((rpc) => rpc.emit('sessions.changed', { sessions: [session('working')], prompts: [] } as never));
+    await a.until(() => lists().length === 2);
+    // That computer says it is read (an older version, or read there): here it is unread, and Mark as read here reads it.
+    b.server.each((rpc) => rpc.emit('sessions.changed', { sessions: [session('idle')], prompts: [] } as never));
+    await a.until(() => lists().length === 3);
+    expect(lists()[2]).toMatchObject({ unread: true, status: 'unread' });
+    expect(a.hub.lastSessionOf(id, 'x1')?.session).toMatchObject({ unread: true });
+    await a.hub.call(id, 'session.markRead', { sessionId: 'x1' });
+    await a.until(() => lists().length === 4);
+    expect(lists()[3]).toMatchObject({ unread: false, status: 'idle' });
   });
 
   it('says it can’t reach a computer that is off, and tries again later', async () => {

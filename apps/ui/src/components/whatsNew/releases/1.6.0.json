@@ -1,0 +1,25 @@
+{
+  "version": "1.6.0",
+  "highlights": [
+    {
+      "title": "Meet companions",
+      "text": "A companion is an agent you name that stays in Seshboard. It starts and follows sessions in your projects, can give you a daily brief and takes on regular duties. Run New companion… from the command palette.",
+      "image": "companion"
+    },
+    {
+      "title": "Build your own canvases",
+      "text": "Make dashboards and small tools inside Seshboard, and start work from them. Type /create-canvas in a message box and say what it should do. An agent builds it for you.",
+      "image": "canvas"
+    },
+    {
+      "title": "Your computers work together",
+      "text": "Sync your setup through your own private Git repo in Settings › Sync and backup. Pair a computer in Settings › Remote, and agents can hand work to it, as far as that computer allows.",
+      "image": "settings-sync"
+    },
+    {
+      "title": "Mistral Vibe joins Seshboard",
+      "text": "Start and follow Mistral AI’s coding agent next to Claude Code. Add a Mistral Vibe profile in Settings › Profiles, then pick it in New session.",
+      "image": "vibe-new-session"
+    }
+  ]
+}

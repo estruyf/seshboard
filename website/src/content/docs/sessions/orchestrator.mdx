@@ -1,8 +1,6 @@
 ---
 title: Orchestrator
 description: Send one session a list of tasks. It starts a session for each, in its own worktree, and tells you which ones need you.
-sidebar:
-  badge: New
 ---
 
 import Kbd from '../../../components/Kbd.astro';
@@ -11,7 +9,7 @@ import Related from '../../../components/Related.astro';
 
 An orchestrator is a session that hands work to other sessions instead of doing it. Send it a list of tasks, such as six bugs from this morning. It starts one session per task, each in its own worktree, and keeps track of them: which ones work, which ones wait for you, and which ones have a pull request ready.
 
-You don't have to start each session, repeat the same background in each, or keep checking which finished. A [pipeline](/sessions/pipelines/) runs steps you set up front, one after the other. An orchestrator picks the sessions itself, as your messages come in, and runs them side by side.
+You don't have to start each session, repeat the same background in each, or keep checking which finished. A [pipeline](/sessions/pipelines/) runs steps you set up front, one after the other. An orchestrator picks the sessions itself, as your messages come in, and runs them side by side. For an agent that stays, works in several projects and keeps notes, make a [companion](/companions/overview/). A companion can start an orchestrator too.
 
 ## Start one
 
@@ -25,7 +23,7 @@ You don't have to start each session, repeat the same background in each, or kee
 
 An orchestrator always starts now: its Start has no queue, schedule or trigger.
 
-It works with Claude Code, GitHub Copilot and OpenAI Codex. Pick the profile in the profile chip as for any session. See [Other agents](/settings/other-agents/).
+It works with every agent Seshboard runs. Pick the profile in the profile chip as for any session. See [Other agents](/settings/other-agents/).
 
 ## What it does
 
@@ -34,14 +32,14 @@ For each task, the orchestrator starts a session and gives it a title. The sessi
 While they run, you can keep talking to the orchestrator:
 
 - Ask how things stand. It answers from its sessions, with their branch, pull request and what each did or asks.
-- Have it send a message to one of its sessions. If that session is working, the message waits in its Up next until its turn ends.
+- Have it send a message to one of its sessions. If that session is working, the message waits in its Up next until its turn ends. The orchestrator can wait for the reply and go on with it.
 - Give it more tasks. Each one becomes another session.
 
-When one of its sessions finishes, fails or waits for you, the orchestrator hears about it and tells you what matters in a line or two. These reports show in its conversation as quiet dashed rows, not as your messages. A turn you stopped yourself isn't reported.
+When one of its sessions finishes, fails or waits for you, also on another computer, the orchestrator hears about it and tells you what matters in a line or two. These reports show in its conversation as quiet dashed rows, not as your messages. A turn you stopped yourself isn't reported.
 
 ### On another computer
 
-Tell it "run the Windows checks on the Windows box", and it starts that session on a computer you paired in **Settings › Remote › Other computers**. The project there is found by its GitHub repository, so its folder can differ. That computer's own focus and usage limits apply, and the session shows under the orchestrator with the others. The orchestrator doesn't hear when a session on another computer finishes: ask it to check, or open the session. See [Seshboard tools in sessions](/sessions/seshboard-tools/#on-another-computer).
+Tell it "run the Windows checks on the Windows box", and it starts that session on a [computer you paired](/other-computers/). The project there is found by its GitHub repository, so its folder can differ. That computer's own focus and usage limits apply, and the session shows under the orchestrator with the others. Both computers have to [let agents do that](/other-computers/#agents-across-computers). See [Seshboard tools in sessions](/sessions/seshboard-tools/#on-another-computer).
 
 An orchestrator can also run one of the project's [pipelines](/sessions/pipelines/) for a task, as a run of its own.
 
@@ -53,8 +51,8 @@ A task runs with the orchestrator's own profile, unless you name another. Tell i
 
 Each session takes what [New session](/new-session/form/) would give it:
 
-- **Mode:** the project's default permission mode, else the profile's. Without either, **Accept edits**, so a session doesn't stop on every file. The orchestrator can't pick a mode, so a session only skips permission prompts when your defaults say so.
-- **Model and effort:** the project's defaults, else the profile's, else the global ones in [Settings › General](/settings/#new-sessions). The orchestrator can name a model for one task.
+- **Mode:** the project's default permission mode, else the profile's, else the one in **Settings › New sessions**. When that is Ask before edits, it uses **Accept edits**, so a session doesn't stop on every file. The orchestrator can't pick a mode, so a session only skips permission prompts when your defaults say so.
+- **Model and effort:** the project's defaults, else the profile's, else the ones in [Settings › New sessions](/settings/#new-sessions). The orchestrator can name a model for one task.
 - **Its first instructions:** to get on with the work, make any call it can undo itself, and say later which calls it made, so it doesn't stop for small decisions. Then the project's [orchestrator instructions](#orchestrator-instructions).
 
 Each session asks for what its own mode asks for, in its own [permission card](/permissions/). The orchestrator's own tools never ask.
@@ -114,4 +112,4 @@ An orchestrator runs on one computer, and you can start and follow it from your 
 
 ## Related
 
-<Related pages={['sessions/pipelines', 'new-session/worktrees', 'projects/settings', 'settings/other-agents']} />
+<Related pages={['companions/overview', 'sessions/pipelines', 'sessions/seshboard-tools', 'new-session/worktrees', 'projects/settings', 'settings/other-agents']} />

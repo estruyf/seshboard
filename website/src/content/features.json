@@ -27,6 +27,16 @@
       "page": "sessions/sidebar"
     },
     {
+      "id": "feature:mcp-elicitation",
+      "name": "MCP servers' questions: a form or a page to open, on one card for every agent",
+      "page": "permissions"
+    },
+    {
+      "id": "feature:copilot-shell-prompts",
+      "name": "A command Copilot runs asks to confirm or for a user name: a card; a password: a note to use a terminal",
+      "page": "permissions"
+    },
+    {
       "id": "feature:note-panel",
       "name": "Note in the session header and the Note panel",
       "page": "sessions/sidebar"
@@ -77,6 +87,11 @@
       "page": "new-session/models-and-options"
     },
     {
+      "id": "palette:link-session",
+      "name": "Link with a session…",
+      "page": "sessions/linking"
+    },
+    {
       "id": "palette:check-transcript",
       "name": "Check transcript…",
       "page": "sessions/conversation"
@@ -105,6 +120,11 @@
       "id": "palette:close-other-panes",
       "name": "Close other panes",
       "page": "sessions/split-view"
+    },
+    {
+      "id": "palette:create-canvas",
+      "name": "Create a canvas…",
+      "page": "canvases/build"
     },
     {
       "id": "palette:new-saved-prompt",
@@ -174,6 +194,11 @@
     {
       "id": "feature:files-panel",
       "name": "Files panel: the project's tree and a viewer for any text file",
+      "page": "sessions/files"
+    },
+    {
+      "id": "feature:files-ignored",
+      "name": "Show ignored files in the Files panel",
       "page": "sessions/files"
     },
     {
@@ -345,6 +370,26 @@
       "id": "palette:focus-on",
       "name": "Focus limit: turn on",
       "page": "focus-limit"
+    },
+    {
+      "id": "palette:dnd-hour",
+      "name": "Do not disturb for 1 hour",
+      "page": "settings/notifications"
+    },
+    {
+      "id": "palette:dnd-for",
+      "name": "Do not disturb…: for 30 minutes, 1 or 2 hours, until tomorrow morning, until you turn it off, or a time you type (14:30, 45m)",
+      "page": "settings/notifications"
+    },
+    {
+      "id": "palette:dnd-add",
+      "name": "Do not disturb: add 30 minutes",
+      "page": "settings/notifications"
+    },
+    {
+      "id": "palette:dnd-off",
+      "name": "Turn off Do not disturb",
+      "page": "settings/notifications"
     },
     {
       "id": "palette:notifications-off",
@@ -682,8 +727,13 @@
       "page": "settings"
     },
     {
-      "id": "palette:settings-backup",
-      "name": "settings-backup",
+      "id": "palette:settings-overview",
+      "name": "Settings: Overview",
+      "page": "settings"
+    },
+    {
+      "id": "palette:settings-newSessions",
+      "name": "Settings: New sessions",
       "page": "settings"
     },
     {
@@ -694,11 +744,6 @@
     {
       "id": "palette:settings-diagnostics",
       "name": "settings-diagnostics",
-      "page": "settings"
-    },
-    {
-      "id": "palette:settings-focus",
-      "name": "settings-focus",
       "page": "settings"
     },
     {
@@ -713,7 +758,7 @@
     },
     {
       "id": "palette:settings-notifications",
-      "name": "Settings: Notifications",
+      "name": "Settings: Attention",
       "page": "settings/notifications"
     },
     {
@@ -722,44 +767,39 @@
       "page": "settings"
     },
     {
+      "id": "palette:settings-companions",
+      "name": "settings-companions",
+      "page": "companions/overview"
+    },
+    {
       "id": "palette:settings-usage",
       "name": "settings-usage",
       "page": "settings"
     },
     {
-      "id": "palette:settings-sidebar",
-      "name": "settings-sidebar",
-      "page": "settings"
-    },
-    {
       "id": "palette:settings-sessions",
-      "name": "Settings: Sessions",
+      "name": "Settings: Projects and sessions",
       "page": "settings/sessions"
     },
     {
-      "id": "palette:settings-projects",
-      "name": "Settings: Projects",
-      "page": "settings"
-    },
-    {
       "id": "palette:settings-theme",
-      "name": "settings-theme",
+      "name": "Settings: Appearance",
       "page": "settings"
     },
     {
-      "id": "palette:settings-vscode",
-      "name": "settings-vscode",
-      "page": "settings"
-    },
-    {
-      "id": "palette:settings-browserExtension",
-      "name": "settings-browserExtension",
+      "id": "palette:settings-extensions",
+      "name": "Settings: Extensions",
       "page": "settings"
     },
     {
       "id": "palette:settings-remote",
       "name": "Settings: Remote",
       "page": "settings"
+    },
+    {
+      "id": "palette:settings-canvases",
+      "name": "Settings: Canvases",
+      "page": "canvases/overview"
     },
     {
       "id": "palette:settings-mods",
@@ -770,6 +810,11 @@
       "id": "palette:share-memory",
       "name": "Share memory with the team…",
       "page": "memory/share-with-the-team"
+    },
+    {
+      "id": "palette:whats-new",
+      "name": "What’s new",
+      "page": "settings/updates"
     },
     {
       "id": "palette:shortcuts",
@@ -817,6 +862,11 @@
       "page": "terminal-changes-git/changes"
     },
     {
+      "id": "palette:background",
+      "name": "Run in background",
+      "page": "sessions/conversation"
+    },
+    {
       "id": "palette:stop",
       "name": "Stop Claude",
       "page": "sessions/conversation"
@@ -845,6 +895,11 @@
       "id": "palette:code-highlighting",
       "name": "Turn code highlighting on or off",
       "page": "themes/built-in"
+    },
+    {
+      "id": "shortcut:dnd.toggle",
+      "name": "Do not disturb for 1 hour, or turn it off",
+      "page": "settings/notifications"
     },
     {
       "id": "shortcut:view.minimal",
@@ -937,6 +992,26 @@
       "page": "browser/in-a-session"
     },
     {
+      "id": "feature:browser-local-files",
+      "name": "Files on this computer in the browser: type a path or file: address, Open in Seshboard browser on a file link or an HTML preview, and the agent's open takes a path",
+      "page": "browser/tabs-and-pages"
+    },
+    {
+      "id": "feature:browser-history",
+      "name": "Browser history: the pages you opened by day, with search, This session or All in a session's browser, the agent's pages marked, and clear a page, a day or all of it",
+      "page": "browser/tabs-and-pages"
+    },
+    {
+      "id": "palette:browser-history",
+      "name": "Browser history",
+      "page": "browser/tabs-and-pages"
+    },
+    {
+      "id": "feature:browser-back-forward-list",
+      "name": "Hold or right-click Back or Forward for the tab's pages that way",
+      "page": "browser/tabs-and-pages"
+    },
+    {
       "id": "palette:reload-browser-page",
       "name": "Reload page",
       "page": "browser/tabs-and-pages"
@@ -998,8 +1073,13 @@
     },
     {
       "id": "settings:browser",
-      "name": "Settings › Browser: Allow Seshboard to control the browser, Allow scripts in pages, browser profiles and Site actions (shown while the browser is on)",
+      "name": "Settings › Browser: Allow Seshboard to control the browser, Allow scripts in pages, Search from the address bar, browser profiles and Site actions (shown while the browser is on)",
       "page": "browser/agents"
+    },
+    {
+      "id": "feature:browser-search",
+      "name": "Search from the address bar: off until you pick DuckDuckGo, Google, Bing, Brave Search, Ecosia, Kagi or your own address in Settings › Browser, then words in the address bar open its results, in a session's Browser panel and the Browser view",
+      "page": "browser/tabs-and-pages"
     },
     {
       "id": "palette:settings-browser",
@@ -1182,6 +1262,11 @@
       "page": "browser/tabs-and-pages"
     },
     {
+      "id": "shortcut:browser.history",
+      "name": "Browser: history",
+      "page": "browser/tabs-and-pages"
+    },
+    {
       "id": "shortcut:browser.bookmark",
       "name": "Browser: bookmark the page, or edit its bookmark",
       "page": "browser/favourites-and-bookmarks"
@@ -1292,6 +1377,16 @@
       "page": "other-computers"
     },
     {
+      "id": "palette:show-computer:*",
+      "name": "Show <computer>: its page",
+      "page": "other-computers"
+    },
+    {
+      "id": "feature:computer-tiles",
+      "name": "Each paired computer once in Settings › Remote: what agents may do both ways, the other computer's own setting, and what applies",
+      "page": "other-computers"
+    },
+    {
       "id": "palette:use-saved-prompt",
       "name": "Use saved prompt…",
       "page": "sessions/saved-prompts"
@@ -1377,6 +1472,11 @@
       "page": "command-palette"
     },
     {
+      "id": "shortcut:claude.background",
+      "name": "claude.background",
+      "page": "sessions/conversation"
+    },
+    {
       "id": "shortcut:composer.add-context",
       "name": "composer.add-context",
       "page": "new-session/form"
@@ -1400,6 +1500,26 @@
       "id": "shortcut:composer.history",
       "name": "composer.history",
       "page": "new-session/form"
+    },
+    {
+      "id": "shortcut:companion.reply-pick",
+      "name": "companion.reply-pick",
+      "page": "companions/jobs"
+    },
+    {
+      "id": "shortcut:companion.reply",
+      "name": "companion.reply",
+      "page": "companions/jobs"
+    },
+    {
+      "id": "shortcut:companion.thread-send-other",
+      "name": "companion.thread-send-other",
+      "page": "companions/jobs"
+    },
+    {
+      "id": "shortcut:companion.find-job",
+      "name": "companion.find-job",
+      "page": "companions/jobs"
     },
     {
       "id": "shortcut:composer.mention",
@@ -1977,13 +2097,18 @@
       "page": "settings"
     },
     {
-      "id": "feature:settings-groups",
-      "name": "Settings: the pages grouped under App, Claude, Your work and Connect, with Backup, Diagnostics and About at the bottom",
+      "id": "settings:overview",
+      "name": "Settings: Overview (what you changed, with Reset, and the Quiet, Lean and Minimal presets)",
       "page": "settings"
     },
     {
-      "id": "settings:backup",
-      "name": "Settings: Backup",
+      "id": "settings:newSessions",
+      "name": "Settings: New sessions (the global model, effort and mode, What wins, Auto model)",
+      "page": "settings"
+    },
+    {
+      "id": "feature:settings-groups",
+      "name": "Settings: the pages grouped under App, Agents, Connect and Create (which folds), with Overview at the top, and Diagnostics and About at the bottom",
       "page": "settings"
     },
     {
@@ -1997,14 +2122,19 @@
       "page": "settings"
     },
     {
+      "id": "settings:canvases",
+      "name": "Settings: Canvases",
+      "page": "canvases/overview"
+    },
+    {
       "id": "settings:mods",
       "name": "Settings: Mods",
       "page": "sessions/mods"
     },
     {
-      "id": "settings:focus",
-      "name": "Settings: Focus",
-      "page": "focus-limit"
+      "id": "feature:settings-outline",
+      "name": "Settings outline: the open page's sections under its row, the one on screen marked, a click scrolls to it",
+      "page": "settings"
     },
     {
       "id": "settings:general",
@@ -2018,12 +2148,12 @@
     },
     {
       "id": "settings:notifications",
-      "name": "Settings: Notifications",
+      "name": "Settings: Attention (All, Push, Quiet or Pull, the table per state, the waiting time and the nudge), with notifications, sounds and the focus limit",
       "page": "settings/notifications"
     },
     {
       "id": "settings:profiles",
-      "name": "Settings: Claude profiles (project's profile)",
+      "name": "Settings: Profiles (project's profile)",
       "page": "projects/settings"
     },
     {
@@ -2037,23 +2167,13 @@
       "page": "settings"
     },
     {
-      "id": "settings:sidebar",
-      "name": "Settings: Sidebar",
-      "page": "sessions/sidebar"
-    },
-    {
       "id": "settings:sessions",
-      "name": "Settings: Sessions",
+      "name": "Settings: Projects and sessions (Project order, Clone from GitHub, Done, All sessions)",
       "page": "settings/sessions"
     },
     {
-      "id": "settings:projects",
-      "name": "Settings: Projects (Project order, Clone from GitHub)",
-      "page": "projects/clone-from-github"
-    },
-    {
       "id": "settings:theme",
-      "name": "Settings: Theme",
+      "name": "Settings: Appearance (with the sidebar)",
       "page": "settings"
     },
     {
@@ -2092,18 +2212,33 @@
       "page": "new-session/form"
     },
     {
+      "id": "feature:quick-start-companions",
+      "name": "Quick start: Companions after Actions, with each one's face, reach and state, a paired computer's marked \"on <computer>\" and dimmed while offline; needs you first, then working, then the most recently used; typing finds them by name; picking one makes it the token, as a project, and the field takes a message (\"Message Nova…\", ⌫ at the start goes back), with its chat's model, effort and mode for one here; ↩ Send puts it in its chat in the background and says Sent to Nova, ⌘↩ Send and open sends it and opens the companion, and with nothing typed only opens it; pictures go to one here, text alone to another computer's; an offline computer's can't be picked",
+      "page": "new-session/form"
+    },
+    {
+      "id": "feature:quick-start-finder",
+      "name": "Quick start: pressed over Finder (macOS), Actions starts with Open Finder folder, which opens New session in the folder Finder shows (a single selected folder wins), as seshboard . does in a terminal",
+      "page": "new-session/form"
+    },
+    {
+      "id": "feature:quick-start-action-order",
+      "name": "Quick start: Actions follow your use, the ones you use most and most recently first (a use counts half after a week), so Enter picks the one you reach for; Open Finder folder stays first while Finder is in front",
+      "page": "new-session/form"
+    },
+    {
       "id": "feature:quick-start-settings",
       "name": "Settings: General: Quick start (Shortcut, with Reset and a message when another app has it; Start in the background; Show what needs you)",
       "page": "settings"
     },
     {
-      "id": "feature:pause-notifications",
-      "name": "Pause notifications from the menu bar: for 1 hour, 3 hours or until tomorrow",
+      "id": "feature:do-not-disturb",
+      "name": "Do not disturb (once Pause notifications): holds notifications, sounds, the Dock bounce or taskbar flash and phone pushes (notify_me too) for 30 minutes, 1 or 2 hours, until tomorrow morning, until you turn it off or a time you type; from the palette, ⌘⌥D, Settings › Notifications, the Dock menu and the menu bar; a moon in the title bar with the time left (Add 30 minutes, Add 1 hour, Until tomorrow morning, Turn off); one summary notification when it ends; the badge still counts",
       "page": "settings/notifications"
     },
     {
       "id": "feature:copilot-sessions",
-      "name": "GitHub Copilot sessions: Settings: Profiles offers Copilot CLI when it finds it (Add Copilot profile, Not now); Add profile asks which tool runs its sessions, uses Copilot CLI's own folder and skips sign in when it is signed in already, and ends on Copilot is ready (Start a Copilot session, Use Copilot for a project, Make it the default); New session groups profiles by tool, says what switching to Copilot turned off (Back to), offers Use Copilot for the project from now on and shows its premium requests; a Copilot session's ⋯ menu (Compact, Tools, Copy the last reply, Open in Copilot CLI, Done); its models, with Copilot Fusion's tiers (Standard, High, Max) after Auto; the same permission modes as Claude, Auto mode without asking; signed in with Copilot CLI's own login",
+      "name": "GitHub Copilot sessions: Settings: Profiles offers Copilot CLI when it finds it (Add Copilot profile, Not now); Add profile asks which tool runs its sessions, uses Copilot CLI's own folder and skips sign in when it is signed in already, and ends on Copilot is ready (Start a Copilot session, Use Copilot for a project, Make it the default); New session groups profiles by tool, says what switching to Copilot turned off (Back to), offers Use Copilot for the project from now on and shows its premium requests; a Copilot session's ⋯ menu (Compact, Tools, Copy the last reply, Open in Copilot CLI, Done); its models, with Copilot Fusion's tiers (Standard, High, Max) after Auto, in your order with Models in the menu (drag, arrows, hide a model, Use Copilot's order); the same permission modes as Claude, Auto mode without asking; its questions and its finished plan on the same question and plan cards as Claude's; signed in with Copilot CLI's own login",
       "page": "settings/other-agents"
     },
     {
@@ -2122,13 +2257,38 @@
       "page": "settings/other-agents"
     },
     {
-      "id": "settings:vscode",
-      "name": "Settings: VS Code",
-      "page": "settings"
+      "id": "feature:vibe-sessions",
+      "name": "Mistral Vibe sessions: Settings: Profiles offers Mistral Vibe when it finds the vibe CLI, uses its own folder (~/.vibe), and ends on whether Vibe is installed and signed in, with Sign in running vibe --setup in the profile's terminal; its sessions show in the sidebar with Vibe's mark, with title, folder, model and last activity, and their transcript shows prompts, replies and tool calls; New session starts one with Vibe's models and the Ask before edits, Accept edits, Auto mode (Vibe's Smart Approve) and Bypass permissions modes, and the message box continues a session, steers a running turn, and shows Vibe's permission and question cards; Rename, Fork, Rewind (it restores the files too) and Delete to the Trash work on Vibe's sessions, effort and the model change mid-session, and Ask about this session answers from a throwaway fork; Settings: About checks the installed version against PyPI and updates with uv tool upgrade mistral-vibe, and a session shows and continues on a paired phone with a Vibe profile in New session there; the read-only notice shows the resume command, vibe --resume <id>, for sessions Seshboard isn't running",
+      "page": "settings/other-agents"
     },
     {
-      "id": "settings:browserExtension",
-      "name": "Settings: Browser extension",
+      "id": "feature:vibe-tools",
+      "name": "Mistral Vibe Tools: a running Vibe session lists its MCP servers with a switch (saved in Vibe's own config, so it holds for every Vibe session) and Reconnect, and its skills, which also show in the / list",
+      "page": "settings/other-agents"
+    },
+    {
+      "id": "feature:vibe-compact",
+      "name": "Compact for Mistral Vibe: the More menu or /compact with what to keep summarises the conversation in place; it shows the session as working until the summary is written",
+      "page": "settings/other-agents"
+    },
+    {
+      "id": "feature:vibe-plan-usage",
+      "name": "Mistral Vibe's plan and account: Settings › Profiles names who Vibe is signed in as and the plan, and its monthly budget shows as plan usage under the message box, in Usage, New session and Home, with what a session has spent so far on its context meter",
+      "page": "settings/other-agents"
+    },
+    {
+      "id": "feature:vibe-live-status",
+      "name": "Mistral Vibe sessions open in a Vibe window of their own show in the sidebar as working, waiting for you or between turns, and can't be deleted while open",
+      "page": "settings/other-agents"
+    },
+    {
+      "id": "feature:vibe-personal-memory",
+      "name": "Use your personal memory in Mistral Vibe: a switch in Settings › Memory writes a block into the profile's AGENTS.md, and Vibe sessions may read and write the memory folder without asking",
+      "page": "memory/personal-memory"
+    },
+    {
+      "id": "settings:extensions",
+      "name": "Settings: Extensions (the VS Code and the browser extension)",
       "page": "settings"
     },
     {
@@ -2139,6 +2299,26 @@
     {
       "id": "feature:other-computers",
       "name": "Other computers: their sessions in the same sidebar and view, marked with the computer's name",
+      "page": "other-computers"
+    },
+    {
+      "id": "feature:agent-messages",
+      "name": "A session messages a session it started and waits for its reply; the message shows as a row from that agent, not as yours",
+      "page": "other-computers"
+    },
+    {
+      "id": "feature:pair-both-ways",
+      "name": "Pair both ways in one go: \"Also let it reach this computer\" has the other computer pair back, which you allow here",
+      "page": "other-computers"
+    },
+    {
+      "id": "feature:agent-links",
+      "name": "Link two sessions, here or on a paired computer, so their agents may message and wait for each other, from the ⋯ menu or when Claude asks; the header chip pauses or removes the link",
+      "page": "sessions/linking"
+    },
+    {
+      "id": "feature:agents-across-computers",
+      "name": "Agents across computers: Claude finds, reads and follows sessions on a paired computer, as far as each computer allows (Off, Start or Read)",
       "page": "other-computers"
     },
     {
@@ -2172,8 +2352,13 @@
       "page": "other-computers"
     },
     {
+      "id": "feature:computer-add-mine",
+      "name": "Me on your sessions on a paired computer, Add to my sessions and Remove from my sessions in a session's menu, and who started a session here from another device",
+      "page": "other-computers"
+    },
+    {
       "id": "feature:computers-filter",
-      "name": "Computers strip and Show sessions from: filter the sidebar by computer",
+      "name": "Computers list in the rail's Computers menu and Show sessions from: filter the sidebar by computer, Mine or All per computer, Show all",
       "page": "other-computers"
     },
     {
@@ -2227,6 +2412,11 @@
       "page": "other-computers"
     },
     {
+      "id": "feature:remote-quick-replies",
+      "name": "Suggested replies on another computer and in the remote app: send the reply Claude Code expects, or press Tab to put it in the box",
+      "page": "remote-access"
+    },
+    {
       "id": "feature:remote-done",
       "name": "Remote app: Done sessions (⋯ menu, drawer, palette) lists the sessions in Done on every computer, with a search, and Reopen puts one back in the list",
       "page": "remote-access"
@@ -2234,6 +2424,11 @@
     {
       "id": "feature:remote-push-away",
       "name": "Remote app: Settings › Notifications, Needs you and Finished each Away, Always or Off (Away: no keyboard or mouse on the computer for 5 minutes, or it is locked or asleep)",
+      "page": "remote-access"
+    },
+    {
+      "id": "feature:remote-catch-up-first",
+      "name": "Remote app: Settings › Sessions › Show catch-up first, on this phone. Off (the default), a finished session opens on the conversation with its catch-up in one line at the top, which opens the card",
       "page": "remote-access"
     },
     {
@@ -2707,6 +2902,16 @@
       "page": "sessions/agents"
     },
     {
+      "id": "feature:agents-workflows",
+      "name": "Workflows in the Agents panel: their phases and agents, each agent's work, Stop, and the background row that opens them",
+      "page": "sessions/agents"
+    },
+    {
+      "id": "feature:agents-workflows-terminal",
+      "name": "Workflows of a session started in a terminal, read from Claude Code's files, in the Agents panel",
+      "page": "sessions/agents"
+    },
+    {
       "id": "feature:agents-open-from-conversation",
       "name": "Open in Agents panel, from an agent's call",
       "page": "sessions/agents"
@@ -2914,6 +3119,11 @@
     {
       "id": "feature:side-questions-usage",
       "name": "Side questions in Usage",
+      "page": "usage"
+    },
+    {
+      "id": "feature:fit-with-ai-usage",
+      "name": "Fit with AI in Usage",
       "page": "usage"
     },
     {
@@ -3177,6 +3387,11 @@
       "page": "links"
     },
     {
+      "id": "feature:deep-link-companion",
+      "name": "seshboard://companion: open a companion by name or id, here or on a paired computer (computer=), with a message in its box (message=, never sent) and the cursor at its end",
+      "page": "links"
+    },
+    {
       "id": "feature:deep-link-open",
       "name": "seshboard://open: a web page in the Browser view or a session's Browser panel",
       "page": "links"
@@ -3264,6 +3479,11 @@
     {
       "id": "feature:engine-diagnostics",
       "name": "Engine diagnostics",
+      "page": "troubleshooting"
+    },
+    {
+      "id": "feature:log-files",
+      "name": "Log files: main.log and engine.log in the data folder's logs folder, at most 20 MB each and 14 days old, with Show log files in Settings › Diagnostics",
       "page": "troubleshooting"
     },
     {
@@ -3468,7 +3688,7 @@
     },
     {
       "id": "feature:mcp-apps",
-      "name": "MCP Apps in Codex sessions: a tool's page drawn in the conversation, with its buttons and your theme",
+      "name": "MCP Apps in Codex and GitHub Copilot sessions: a tool's page drawn in the conversation, with its buttons and your theme",
       "page": "sessions/visuals"
     },
     {
@@ -3667,8 +3887,13 @@
       "page": "sessions/sidebar"
     },
     {
-      "id": "feature:sidebar-quick-actions-new-here",
-      "name": "New session here: a + on a session row starts a session in its folder or worktree",
+      "id": "feature:sidebar-quick-actions-new-session",
+      "name": "New session in its project: a + on a session row, and on a quick question a new question",
+      "page": "sessions/sidebar"
+    },
+    {
+      "id": "feature:new-session-in-this-worktree",
+      "name": "New session in this worktree, in a session's menus, with a note when another session is working there",
       "page": "sessions/sidebar"
     },
     {
@@ -3788,7 +4013,7 @@
     },
     {
       "id": "feature:pasted-text",
-      "name": "Pasted text cards",
+      "name": "Pasted text tags in the message",
       "page": "sessions/conversation"
     },
     {
@@ -4068,12 +4293,17 @@
     },
     {
       "id": "feature:schedule-start-menu",
-      "name": "Schedule… in New session's Start menu, and Save schedule after Edit…",
+      "name": "Schedule… in New session's Start menu",
+      "page": "new-session/schedules"
+    },
+    {
+      "id": "feature:schedule-edit",
+      "name": "Edit… on a schedule: New session in edit mode (Editing schedule with its timing, Change timing…, Save, Save and run now, Cancel or Esc), nothing starts on Save",
       "page": "new-session/schedules"
     },
     {
       "id": "feature:schedule-dialog",
-      "name": "Schedule a session dialog: Name, Repeat, At, If missed, Next runs, Runs with",
+      "name": "Schedule a session dialog: Name, Repeat (every 1 to 4 weeks from a start date; a day, the last day, or the nth or last weekday or working day of the month), At, During the day (every 15 minutes to 6 hours until a time), If missed, Ends (never, on a date, after a number of runs), Next runs, Runs with",
       "page": "new-session/schedules"
     },
     {
@@ -4100,6 +4330,21 @@
       "id": "feature:schedule-session-icon",
       "name": "Repeat icon on sessions a schedule started",
       "page": "new-session/schedules"
+    },
+    {
+      "id": "feature:queue-browser-backup",
+      "name": "Queue, browser profiles, bookmarks and favourites in settings export, import and sync",
+      "page": "settings/backup"
+    },
+    {
+      "id": "feature:action-order-approvals-backup",
+      "name": "Order of actions in settings export, import and sync, approved commands in the backup",
+      "page": "settings/backup"
+    },
+    {
+      "id": "feature:saved-prompts-backup",
+      "name": "Saved prompts in settings export, import and sync",
+      "page": "settings/backup"
     },
     {
       "id": "feature:schedules-backup",
@@ -4150,6 +4395,11 @@
       "id": "feature:quick-question",
       "name": "Quick questions",
       "page": "new-session/quick-questions"
+    },
+    {
+      "id": "feature:project-tags",
+      "name": "Pick a project with @: New session opens without a project, @ picks one, and without one Claude answers a quick question",
+      "page": "new-session/form"
     },
     {
       "id": "feature:quick-question-link",
@@ -4327,13 +4577,18 @@
       "page": "sessions/catch-up"
     },
     {
+      "id": "feature:helper-model",
+      "name": "Helper model: a model from another profile (GitHub Copilot's) writes the catch-ups, commit messages, the day in short and Auto model's pick in place of Haiku, in Settings, Conversation",
+      "page": "sessions/catch-up"
+    },
+    {
       "id": "feature:catch-up-folded",
       "name": "Show catch-ups folded: start every catch-up as the strip (Settings › Conversation › Catch-up)",
       "page": "sessions/catch-up"
     },
     {
       "id": "feature:mark-read-after",
-      "name": "Mark as read after a few seconds of looking at a session (Settings › Sessions)",
+      "name": "Mark as read after a few seconds of looking at a session, with its row kept in place until you leave it (Settings › Sessions)",
       "page": "settings/sessions"
     },
     {
@@ -4537,18 +4792,33 @@
       "page": "browser/agents"
     },
     {
+      "id": "feature:browser-blocked-card",
+      "name": "A card in the conversation when a setting or a hidden panel stops the agent in the browser: the switch for Allow scripts in pages or the browser, Show browser and Try again, one per reason, folded to a line once fixed. The phone and another computer's session say what to turn on",
+      "page": "browser/agents"
+    },
+    {
+      "id": "feature:blocked-notice",
+      "name": "The fix on what stopped something: a switch for agents across computers, Clone from GitHub and Allow browser (which then opens the link), Sign in for an agent that isn't signed in, and the setting to change on another computer with Try again",
+      "page": "browser/agents"
+    },
+    {
       "id": "feature:browser-scripts-any-site",
       "name": "Any site in Scripts in pages: the agent runs scripts and reads requests on every site without asking",
       "page": "browser/agents"
     },
     {
       "id": "feature:sidebar-view",
-      "name": "The sidebar's View button: group by State or Project, sort Recent or Quickest to unblock, show Done and Compact rows",
+      "name": "The sidebar's View button: group by State, Project or Computer, sort Recent or Quickest to unblock, show Done and Compact rows",
       "page": "sessions/sidebar"
     },
     {
       "id": "feature:sidebar-by-project",
       "name": "Sessions grouped by project: what needs you first, a folded project says what is in it (\"1 needs you · 2 working\"), + and ⋯ on its header",
+      "page": "sessions/sidebar"
+    },
+    {
+      "id": "feature:sidebar-by-computer",
+      "name": "Sessions grouped by computer: this computer first, then each paired computer with its online dot, sessions by state under each, a folded computer says what is in it, + starts a session there",
       "page": "sessions/sidebar"
     },
     {
@@ -4577,6 +4847,11 @@
       "page": "projects/actions"
     },
     {
+      "id": "shortcut:triggers.project-move",
+      "name": "Move a project in Settings › Triggers › Projects in order, or a model in Settings › Profiles › Models in the menu",
+      "page": "projects/triggers-view"
+    },
+    {
       "id": "shortcut:rail.move",
       "name": "Move a tool or an app on the rail up or down",
       "page": "sessions/tool-rail"
@@ -4584,6 +4859,11 @@
     {
       "id": "palette:sidebar-group-project",
       "name": "Group sessions by project",
+      "page": "sessions/sidebar"
+    },
+    {
+      "id": "palette:sidebar-group-computer",
+      "name": "Group sessions by computer",
       "page": "sessions/sidebar"
     },
     {
@@ -4817,6 +5097,11 @@
       "page": "sessions/skim"
     },
     {
+      "id": "feature:show-thinking",
+      "name": "Show thinking: the agent's thinking shows open in the conversation, in Settings, Conversation",
+      "page": "sessions/conversation"
+    },
+    {
       "id": "feature:tool-activity",
       "name": "Tool activity: Summarised or Every step",
       "page": "settings"
@@ -4894,6 +5179,11 @@
     {
       "id": "feature:browser-extension",
       "name": "Browser extension for Chrome, Edge, Brave and Firefox: right-click to send the selected text or the page to a session, or start a session in the project a GitHub page belongs to; the popup lists the sessions waiting for you and sends the selection, the page's address, a screenshot and a local page's console errors to a session or project you search for, as chips and images in the message box",
+      "page": "browser-extension"
+    },
+    {
+      "id": "feature:shared-browser-tabs",
+      "name": "Pick a session once, then choose Send once or Share live. The project picker lists names with folder paths on hover. Read only allows live text and textarea drafts. Full control also allows clicks, typing, key presses, form submissions, opening new tabs and running scripts. Chrome and Edge use the debugger for scripts. Firefox asks for script access. On Chrome and Edge, Full control includes network inspection so the agent can list requests and make same-origin GET requests without cookies. Enable Share tabs the agent opens to share those tabs with the same session automatically. Use Open in Seshboard to bring the shared session to the front. See how long the tab has been shared, change its access or stop sharing in the popup. Chrome and Firefox group shared tabs by session in each window. Dragging a tab into a group never grants access.",
       "page": "browser-extension"
     },
     {
@@ -5492,6 +5782,46 @@
       "page": "projects/triggers"
     },
     {
+      "id": "palette:triggers-view",
+      "name": "Open Triggers: every trigger in one view",
+      "page": "projects/triggers-view"
+    },
+    {
+      "id": "shortcut:triggers",
+      "name": "Triggers: every trigger and its switches",
+      "page": "projects/triggers-view"
+    },
+    {
+      "id": "palette:triggers-all-off",
+      "name": "Turn all triggers off",
+      "page": "projects/triggers-view"
+    },
+    {
+      "id": "palette:triggers-all-off-hour",
+      "name": "Turn all triggers off for 1 hour",
+      "page": "projects/triggers-view"
+    },
+    {
+      "id": "palette:triggers-all-on",
+      "name": "Turn all triggers on",
+      "page": "projects/triggers-view"
+    },
+    {
+      "id": "palette:schedules-all-off",
+      "name": "Turn all schedules off",
+      "page": "sessions/upcoming"
+    },
+    {
+      "id": "palette:schedules-all-on",
+      "name": "Turn all schedules on",
+      "page": "sessions/upcoming"
+    },
+    {
+      "id": "palette:automation-all-off",
+      "name": "Turn all automation off: triggers and schedules",
+      "page": "projects/triggers-view"
+    },
+    {
       "id": "feature:trigger-editor",
       "name": "Trigger editor: a sentence that says what it does, then five numbered sections: when it starts, which issues or runs, what happens on GitHub, what it starts, and limits",
       "page": "projects/triggers"
@@ -5527,8 +5857,18 @@
       "page": "projects/triggers"
     },
     {
+      "id": "feature:trigger-active-hours",
+      "name": "When may it run?: a trigger's own active hours (days of the week, from and to, all day or past midnight), used instead of Triggers settings' active hours, with Quiet until on its row and on the phone, and what came in while quiet following After a pause",
+      "page": "projects/triggers"
+    },
+    {
       "id": "feature:trigger-done-when-finished",
       "name": "Mark done when it finishes: a triggered session that ends without an error, or a pipeline run that is done, goes to Done instead of To review (and stops counting toward the focus limit), and its worktree lets the branch go",
+      "page": "projects/triggers"
+    },
+    {
+      "id": "feature:trigger-cost-outcome",
+      "name": "Cost and outcome per trigger: a trigger's card says what the sessions and pipeline runs it started in the last 30 days cost at API prices, and how many merged a pull request, went to Done, are still open or failed",
       "page": "projects/triggers"
     },
     {
@@ -5568,7 +5908,7 @@
     },
     {
       "id": "feature:upcoming-triggers",
-      "name": "Upcoming's Triggers filter: every trigger across projects, with what waits",
+      "name": "Upcoming's Triggers filter: what needs you, what waits for a slot and which triggers are off, across projects",
       "page": "sessions/upcoming"
     },
     {
@@ -5627,6 +5967,86 @@
       "page": "sessions/pipelines"
     },
     {
+      "id": "feature:triggers-view",
+      "name": "Triggers view: every trigger across projects as rows, grouped by project (with its switch), repository, source, account, provider, model, starts or status, with search, filter chips, sort and a sidebar of status and projects",
+      "page": "projects/triggers-view"
+    },
+    {
+      "id": "feature:triggers-activity",
+      "name": "Recent activity in the Triggers view: what every trigger started, held back, skipped or failed, and which are paused, newest first, each with its trigger and item; a click opens the session or run it started, else the trigger",
+      "page": "projects/triggers-view"
+    },
+    {
+      "id": "feature:triggers-priority",
+      "name": "Trigger priority: High, Normal or Low in the editor's Limits and the row's ⋯ menu (Priority ›), a Priority column and chip, Sort, Group by and a filter for priority in the Triggers view, Settings: Triggers: Projects in order (drag or arrows) and Keep slots for High, and why a waiting event waits when a limit over all triggers holds it",
+      "page": "projects/triggers-view"
+    },
+    {
+      "id": "feature:triggers-duplicate",
+      "name": "Duplicate to… and Sync from… in a trigger's ⋯ menu: copy a trigger to one or more projects with what doesn't exist there marked (a label, workflow, branch or pipeline) and a pick from what does, a copy that is always saved paused, with what it will start and its mode shown first, copies that remember their original (3 copies, 2 are behind), Sync from… with a diff per field to tick, and Sync copies on the original",
+      "page": "projects/triggers-view"
+    },
+    {
+      "id": "feature:triggers-watch-only",
+      "name": "Watch only: a trigger that checks as usual and lists what it would start (Would start, with a time) without starting anything, changing GitHub or counting towards limits, with Watch only on its card and row and in save_trigger and list_triggers",
+      "page": "projects/triggers"
+    },
+    {
+      "id": "feature:triggers-fit-with-ai",
+      "name": "Fit with AI in Duplicate to… and Sync from…: an optional helper (it costs a little) rewrites a trigger's prompt, branch, workflows, labels and pipeline for another project, on the Claude Code or GitHub Copilot profile and model you pick (default in Settings: Triggers: Fit with AI), with a diff per field to tick before anything is saved",
+      "page": "projects/triggers-view"
+    },
+    {
+      "id": "feature:triggers-undo",
+      "name": "Undo for triggers: a toast with Undo after saving a trigger in the editor, Duplicate to… (removes the copies), Sync from… (puts the copy's earlier fields back), a pause or resume of one trigger and a change of its priority, next to the Undo that switches, bulk pause and resume and Delete already have",
+      "page": "projects/triggers-view"
+    },
+    {
+      "id": "feature:triggers-history",
+      "name": "History… in a trigger's ⋯ menu: its last 20 versions, newest first, with when, who (You, An agent, Sync, Import or Restore) and what changed against the version before, a diff of a picked version against the trigger as it is, Restore this version with an Undo (a restore never resumes a trigger), and Clear history… after asking",
+      "page": "projects/triggers-view"
+    },
+    {
+      "id": "feature:triggers-switches",
+      "name": "Three switches over a trigger: all triggers, its project's and its own; off for 1 hour, until tomorrow morning or until you turn it on, with what each row says when it does not run",
+      "page": "projects/triggers-view"
+    },
+    {
+      "id": "feature:trigger-after-pause",
+      "name": "A trigger's own choice for what came in while it was off (After a pause, time off or quiet hours in the editor's Limits: Use the default, Start what came in, Skip it), shown in its card",
+      "page": "projects/triggers"
+    },
+    {
+      "id": "feature:triggers-turn-on",
+      "name": "Turning triggers on again starts what came in meanwhile, oldest first, or with Ask asks (start it, skip it, Don't ask again), counts what a look found and how many triggers follow their own choice, and Only this trigger stays quiet for 10 minutes",
+      "page": "projects/triggers-view"
+    },
+    {
+      "id": "feature:triggers-bulk",
+      "name": "Select triggers to Pause, Resume, Check now or Delete several at once; Pause all and Resume all in a group, with Undo",
+      "page": "projects/triggers-view"
+    },
+    {
+      "id": "feature:triggers-waiting-list",
+      "name": "Waiting list in the trigger editor: no waiting list (look again at the next check), keep a list of up to N, or skip what doesn't fit",
+      "page": "projects/triggers"
+    },
+    {
+      "id": "feature:schedules-switch",
+      "name": "Schedules switch in Upcoming: off for a while, and a dialog of what came due when it goes on again (Run selected, Skip all)",
+      "page": "sessions/upcoming"
+    },
+    {
+      "id": "feature:upcoming-triggers-card",
+      "name": "Upcoming's Triggers card shows only what needs you, what waits for a slot and which triggers are off, with See all in Triggers",
+      "page": "sessions/upcoming"
+    },
+    {
+      "id": "settings:triggers",
+      "name": "Settings › Triggers: the switch for all triggers and what happens when it goes on again, limits over all triggers (most at once across triggers and schedules, starts per day, active hours, usage guard) and what new triggers start with",
+      "page": "projects/triggers-view"
+    },
+    {
       "id": "feature:pipeline-builtins-switch",
       "name": "Settings › Pipelines: the Built-in pipelines switch, to see only your own",
       "page": "sessions/pipelines"
@@ -5650,6 +6070,11 @@
       "id": "feature:pipeline-sidebar-tree",
       "name": "Steps nested under their parent in the sidebar",
       "page": "sessions/pipelines"
+    },
+    {
+      "id": "feature:claude-app-sub-sessions",
+      "name": "Sessions the Claude app started from another nest under it, with Started by",
+      "page": "sessions/sidebar"
     },
     {
       "id": "feature:pipeline-another-round",
@@ -5695,6 +6120,11 @@
       "id": "feature:pipelines-backup",
       "name": "Pipelines in the settings file",
       "page": "sessions/pipelines"
+    },
+    {
+      "id": "palette:settings-triggers",
+      "name": "Settings › Triggers",
+      "page": "projects/triggers-view"
     },
     {
       "id": "palette:settings-pipelines",
@@ -5772,14 +6202,219 @@
       "page": "sessions/orchestrator"
     },
     {
+      "id": "feature:companions",
+      "name": "Companions: agents you name, with one session that stays, at the top of the sidebar. A companion reaches all your projects or the ones you pick, starts sessions in them after you allow each on a card, follows and reads them, and keeps notes across jobs, one file per topic with an index that comes with each start; a session it started says \"Started by\" with its name",
+      "page": "companions/overview"
+    },
+    {
+      "id": "feature:companion-autonomy",
+      "name": "How much a companion does on its own: New companion in five steps (Name, Projects, Look, How much on its own, How it works for you) with three presets (Ask me every time; Start and steer sessions on its own; Also run automation), the same presets on top of What it may do in Settings › Companions with only the rules that differ from the preset below them (the rest behind \"n rules come from the preset\", each with Change), and a hint on a companion with no rules that lets it start and steer sessions; deleting automation and cleaning up worktrees always ask",
+      "page": "companions/overview"
+    },
+    {
+      "id": "feature:companion-agent",
+      "name": "A companion runs on the agent you pick: any profile that starts sessions (Claude Code, Mistral Vibe, GitHub Copilot, Codex), with its mark, models and effort; changing it starts a fresh chat on the new agent with its notes and a link to the old chat; its brief, events and duties run on its own agent where it can (Claude Code, Mistral Vibe, GitHub Copilot, Codex), and Settings says when Check in and Proactive aren't available",
+      "page": "companions/overview"
+    },
+    {
+      "id": "feature:companion-view",
+      "name": "A companion's view: click a companion pinned to the rail (or Open in its menu) for its own space: its face, state and reach at the top of the panel (a click opens its chat), Needs you, To review, To follow up, Running and Done today, its chat in the main area with its Activity folded to one line and the rail of tools beside it (Terminal and Files open in one of its projects, asking which first when it reaches several, with a switcher in their header; Files also offers its Notes; its projects' canvases are there too, each running on its own project for you and the companion), its questions as cards in the chat with Allow and Not now that fold to one line once answered, and its sessions opened inside the view with a breadcrumb back; the rail keeps its counts, a chip in the title bar lists what waits outside the view, notifications from outside its world are held (everything but questions by default, everything, or nothing) and sum up in one notification when you leave with Esc, Leave or Sessions on the rail; its overview shows each job as one card where it started, in its own lane colour, that updates in place with NEW and a one-line echo at the bottom when it reports back, with the job's own session summary on its card and echo (what it does now while it runs); a job's thread is the session itself, live (its last turns with Show earlier, its steps folded, a now row while it works, its questions answerable there), for a job on another computer too, read there over the paired connection, with a line in its place while that computer is offline or doesn't let this one read it, with a pinned “Started by Nova from your message” line and See, ⤢ Open full and ×, and opens beside the overview (or in its place in a narrow window, and as the job's own chat full screen on the phone) from a card, an echo, a chip in a message's header, a panel row or the job tray; its message box sends to the session by default (Nova sees it without a turn) or, with the Send to switch, asks the companion about the job, and ⌘⇧↩ sends to the other one once (the switch on the phone too); the companion's messages stay in the overview with the jobs they are about in their header (“Nova on [job] 9:44”, two chips then +n, the full title on hover), one header for a run of messages about the same job; a job tray above the message box shows Needs you, Working, In review, To follow up (only while it has a job) and Done with counts and NEW dots, opens on Needs you when anything needs you and folds to its state row when nothing does, and lists the picked state's jobs as compact cards that open the job's thread on a click anywhere, with their next action (Allow or Answer, Commit…, Create PR…), Done with Earlier and a search (⌥⌘J), at one height that never jumps when you switch states and scrolls inside past three rows; the companion asks open questions once with ask_user, as cards under Needs you with its choices and Not now (under Later), and the answer goes back to it about its job, on the phone too, where the tray's states open a sheet; Esc and back and forward close it; what you have seen is the same in every window and on the phone; a job that finishes is In review (unread, on its card and thread header, under To review in its panel, in the job tray, in Waiting for you and Home's To review with its companion's face, with no notification of its own) until you read it at the end of its thread or in Open full (a card in view never reads it), stays there while its thread or session is open, and goes to Done today once you leave it, unless work is still pending: then it shows Follow-up with the step (Uncommitted changes, Not pushed, Next: commit the changes, a question back) and Commit… or Create PR…; Review later and Mark as unread put it back, Done closes it; inside the view a finished job makes no sound",
+      "page": "companions/jobs"
+    },
+    {
+      "id": "feature:companion-job-reply",
+      "name": "Reply about a job from a companion's overview: Reply on a job's card or echo (on hover, or R on the focused card; a tap on the phone) puts \"Reply about <job>\" with its lane square over the message box (× or Esc cancels); what you send goes to the companion tagged with the job, once, and shows in its thread and in the overview with the job's tag, with no echo for your own words",
+      "page": "companions/jobs"
+    },
+    {
+      "id": "feature:companion-thread-up-next",
+      "name": "Up next in a companion's job thread: the job's session's whole queue (from the thread, the session view or the phone) shows above the thread's message box, with Edit, Remove, Send now and drag or ⌥↑ ⌥↓ to reorder, \"from this thread\" on what you queued there; a sent message leaves it and shows in the thread; the job's card says \"2 queued\"",
+      "page": "companions/jobs"
+    },
+    {
+      "id": "feature:companion-job-questions",
+      "name": "Answer a job's question from its companion: a question, permission or plan from a session a companion started shows as a card at the foot of the job's thread (the session's own answers, field and keys), folding to one line once answered; the job's card in the overview says what it asks with Answer, or Allow and Not now for a simple permission; Needs you in the panel, Waiting for you in the Activity, its card in the job tray and the companion's \"needs you\" line in the sidebar open the thread at the question; a job on another computer is answered there, or says why not with Open the session",
+      "page": "companions/jobs"
+    },
+    {
+      "id": "feature:companions-fold",
+      "name": "The Companions section folds like the sidebar's other sections (chevron, ← →, ⌥-click folds them all) and stays folded after a restart; folded, its heading counts the companions and marks those that need you, are working or have a new reply, remote ones included",
+      "page": "companions/overview"
+    },
+    {
+      "id": "feature:companions-intro",
+      "name": "A card in the sidebar after the update says you can make your own companion; New companion opens the dialog, and it goes for good once dismissed or once you have a companion",
+      "page": "companions/overview"
+    },
+    {
+      "id": "feature:companion-faces",
+      "name": "Companion faces: a playful face with one of five bodies in the companion's colour, showing its state (asleep, working, has a question, done, a problem, looking around), or the plain initial with a status dot; in the sidebar, its page, Activity, Started by, its messages and the phone's strip; a question peeks from the window's corner, never under Do not disturb; a voice for how it writes and a persona, a few lines on who it is",
+      "page": "companions/overview"
+    },
+    {
+      "id": "feature:companion-address",
+      "name": "@Nova at the start of a message in any session sends it to that companion, with the session linked for it to read; the @ list offers your companions",
+      "page": "companions/overview"
+    },
+    {
+      "id": "feature:companion-address-remote",
+      "name": "@Atlas@studio in a session sends your message to a companion on another paired computer, in its chat there, with the session's brief; the @ list shows other computers' companions after yours, with their face and \"on involv-elio\", an offline computer's dimmed; two of the same name insert different mentions; your question shows under \"To Innie on involv-elio\" with Open Innie's chat, and its answer comes back under it; a setting that blocks it says which, on which computer",
+      "page": "companions/overview"
+    },
+    {
+      "id": "feature:companion-relay-approval",
+      "name": "A companion passes on your approval to a session it started: a card shows the exact words, and once you allow it the session takes them as yours, shown as \"Nova, approved by you\"; denied, nothing is sent; a rule, Pass on your approvals, can let it go without a card; any session that started another can do the same, always with a card",
+      "page": "companions/jobs"
+    },
+    {
+      "id": "feature:companion-relay-approval-remote",
+      "name": "Pass on your approval to a session a companion started on another paired computer: the card is on this computer, and the other computer takes it only for a session that agent started there, at the Message level, with Accept your approvals passed on from … turned on in Settings › Remote there (off by default); shown as \"Nova, approved by you on <computer>\"",
+      "page": "companions/jobs"
+    },
+    {
+      "id": "feature:started-session-link",
+      "name": "A start_session or start_orchestrator call in a chat links to the session it started (Started “Browser history” ›), on another paired computer too; a queued start or one you did not allow says so, without a link",
+      "page": "sessions/conversation"
+    },
+    {
+      "id": "feature:companion-replies",
+      "name": "Reply to one message in a companion's chat: Reply on a message or a session update (or ⌥↑ ⌥↓ to highlight one, then R; swipe right on the phone) puts a strip with its quote and job on the message box; your reply carries the quote, which jumps back to the message and flashes it, and the companion's answer quotes you with the same job; on a session update To the session sends your words straight to that session instead, with a row in the chat and no companion turn; the job tray just above the message box lists the jobs by state and opens a job's thread, with ⌥⌘J to find any job; the companion's questions there open in place with the whole question, its job, See where it was asked and an answer in your own words, and go by themselves when the companion takes one back or its job is pushed or goes to Done; Not now puts one off under a line of its own, out of Needs you's count; on your phone too",
+      "page": "companions/jobs"
+    },
+    {
+      "id": "feature:companion-asks",
+      "name": "@Nova in a session: your question shows there under \"To Nova\", then the companion's answer comes back under it in its own box, in its colour, with its face, the time and Open Nova's chat; \"Nova is on it\" while it works, \"after its current turn\" while it's busy, and why when it couldn't answer; long answers fold with Show all; a message a companion sends a session uses the same box; on your phone too; kept across restarts",
+      "page": "companions/overview"
+    },
+    {
+      "id": "feature:companion-messages",
+      "name": "A session's agent finds companions with find_sessions and messages one (companion:Nova) after you allow it once on a card, and can wait for its reply; a companion's notify_me says its name; Pause stops a companion starting sessions",
+      "page": "companions/overview"
+    },
+    {
+      "id": "feature:remote-companions",
+      "name": "Remote: companions in a strip on the phone's Home and a group in the drawer, with what needs you counted; a tap opens its chat, whose menu has Rename, Pause and Notes; Needs you cards and sessions it started name it; Message and Go to in the palette",
+      "page": "remote-access"
+    },
+    {
+      "id": "feature:companion-animations",
+      "name": "Companions move: each state of a face has its own animation (breathing while idle, a bob and scanning eyes while working, a bounce for a question, a jump with confetti when done, a shake and smoke on an error, a sweeping magnifier while looking), small moments such as a hop when a session it started finishes, and Settings › Companions › Animations: Lively, Calm or Off (Reduce motion keeps them still)",
+      "page": "companions/overview"
+    },
+    {
+      "id": "feature:companions-rail",
+      "name": "Companions on the rail: pin up to three companions to the rail from a companion's menu (Pin to rail) or Show on the rail in Settings › Companions; each goes under Sessions, drag it or press ⌥↑ or ⌥↓ to move it anywhere on the rail, right-click to unpin",
+      "page": "companions/overview"
+    },
+    {
+      "id": "feature:companions-rail-remote",
+      "name": "Another computer's companions on the rail: Pin to rail in its sidebar row's menu (on studio), with a small monitor on its face and its state from that computer; a click opens its chat there; while that computer is offline it stays in its place, dimmed, and says so; it counts toward the three pins",
+      "page": "companions/overview"
+    },
+    {
+      "id": "feature:companion-state-ring",
+      "name": "A companion's state at a glance, on the rail and its sidebar row: a turning ring in the working colour while it or a session it started works (with a count from two sessions), the pink attention ring when it needs you, the blue dot for a new reply; with Animations Off or Reduce motion the rings stay, still, and the tooltip says the state (Nova · working · 2 sessions running)",
+      "page": "companions/overview"
+    },
+    {
+      "id": "settings:companions",
+      "name": "Settings › Companions: each companion's name, projects, profile, model, effort, instructions and Pause, and its rules as one list",
+      "page": "companions/overview"
+    },
+    {
+      "id": "feature:companion-rules",
+      "name": "Companion rules: Ask, Allow or Block starting sessions, starting orchestrators, messaging its sessions and each automation change, per project or for all, with when each rule last applied; deleting automation and cleaning up worktrees always ask (Block only)",
+      "page": "companions/overview"
+    },
+    {
+      "id": "feature:companion-activity",
+      "name": "A companion's Activity above its chat: the sessions and orchestrators it started and how each is doing, the questions waiting for you, and its tokens today and this week; on the phone in a bar that opens a sheet",
+      "page": "companions/jobs"
+    },
+    {
+      "id": "feature:companion-look",
+      "name": "How a companion works for you: On demand (only when you message it), Check in (a daily brief and a card for each event; it asks, never starts anything) or Proactive (it also acts on what it finds, within its rules). The brief runs on the days and time you pick and is one message with cards for what needs you today and how each duty went; a skipped brief says why with Run it now. Wakes on: a job in To follow up too long, the same CI step failing twice, new pull requests from others, commits since the last beta, a failed trigger or schedule, an unanswered question, each Tell me or Do it (Check in is locked to Tell me; Do it shows the rule it needs with Allow). Limits: quiet hours, wake-ups and tokens a day; old background looks move over",
+      "page": "companions/on-its-own"
+    },
+    {
+      "id": "feature:companion-settings-sections",
+      "name": "Settings › Companions › <name> in five parts with a sticky index (Profile · Reach · Rules · How it works · Duties): its face, a status line (\"Working · 3 jobs · Proactive · next brief tomorrow 08:30\") and On/Off on top; labels stack over controls in a narrow panel",
+      "page": "companions/overview"
+    },
+    {
+      "id": "feature:companion-sources",
+      "name": "A companion's sources: installed skills (/ in Add a source, with what each comes with), MCP servers and claude.ai connectors (@, their tools grouped Read, Draft and Act by their annotations, each one you can keep off) and built-ins (its projects, GitHub, Worklog, Seshboard sessions, Web search), each with a level, notes and a tested status; Set up writes a skill's missing key where the skill reads it, never into Seshboard; a run only gets the tools of the sources it may use",
+      "page": "companions/on-its-own"
+    },
+    {
+      "id": "feature:companion-duties",
+      "name": "A companion's duties: standing orders in one sentence; it proposes the name, when (in the brief, at a time, every few hours, or on an event), sources and outcome (Tell me, Draft for me, Do it) with why for each, Try it now shows what you'd get, and only Save makes it live; / and @ in the sentence add sources, with Did you mean for a name it can't find; in the chat a Save as duty? card (or Update it for a duplicate) and a Change card for a change you ask for; nothing new sends nothing, and a source that stops working pauses it with one card until it works again; each duty card has Edit and a ⋯ menu (Edit, Run now, Delete), its chips open the form at that field, and a skill it can't find says why and offers Pick another skill, closest first",
+      "page": "companions/on-its-own"
+    },
+    {
+      "id": "feature:companion-did-on-its-own",
+      "name": "What a companion did on its own: a card in its chat for every action it took without you (a Do it event, a Proactive brief, a duty with Do it) with Undo where it can be undone, Why? and Stop doing this (back to Tell me), the same list in Settings under How it works for you, and draft cards with Open and Discard",
+      "page": "companions/on-its-own"
+    },
+    {
+      "id": "feature:companion-cards-remote",
+      "name": "On the phone: a companion's brief as its cards, Save as duty? and Change cards with Review (a sheet with Try it now and Save) and Just once, what it did on its own with Undo, drafts, and an On/Off switch per duty",
+      "page": "remote-access"
+    },
+    {
+      "id": "feature:remote-companion-suggestions",
+      "name": "Remote: a companion's suggestions as cards in its chat and Activity sheet, with Start, Not now and Never; swipe right starts, swipe left is Not now; its badge counts them",
+      "page": "remote-access"
+    },
+    {
+      "id": "feature:companions-across-computers",
+      "name": "Companions across computers: a companion starts, finds and reads sessions on a paired computer behind both computers' agent levels and its rules, and what it starts there says Started by its name; agents on other computers see the companions by name",
+      "page": "other-computers"
+    },
+    {
+      "id": "feature:companion-messages-across-computers",
+      "name": "Message a companion on another computer by name (companion:Nova@mystic) after a card, and wait for its reply; a companion messages what it started there; messages wait for a computer that is away",
+      "page": "other-computers"
+    },
+    {
+      "id": "feature:companion-hand-off-across-computers",
+      "name": "Hand work to a companion on another computer: message_companion sends a task to its chat, marked as a companion's request, and its reply comes back; list_computers shows each companion's state and whether it takes work; Companions here take work from …, per computer in Settings › Remote, off by default",
+      "page": "other-computers"
+    },
+    {
+      "id": "feature:remote-companion-notifications",
+      "name": "Remote: a switch per companion in the phone's Settings; off, that companion's notifications don't come to that phone",
+      "page": "remote-access"
+    },
+    {
+      "id": "palette:new-companion",
+      "name": "New companion…",
+      "page": "companions/overview"
+    },
+    {
+      "id": "palette:go-to-companion:*",
+      "name": "Go to <companion>",
+      "page": "companions/overview"
+    },
+    {
+      "id": "palette:message-companion:*",
+      "name": "Message <companion>",
+      "page": "companions/overview"
+    },
+    {
       "id": "feature:nav-rail",
       "name": "The nav rail at the window's left edge: New session, Home, Sessions (with what needs you), Upcoming, Activity, Browser, Projects, Computers, Running and Settings, each with its list in the panel",
       "page": "sessions/rail"
     },
     {
       "id": "feature:title-bar",
-      "name": "The title bar: Back and Forward, a search field that opens Go to, and the Panel, Tools panel and More buttons",
+      "name": "The title bar: Back and Forward, a search field that opens Go to, the attention chip, and the Panel, Tools panel and More buttons",
       "page": "sessions/rail"
+    },
+    {
+      "id": "feature:title-bar-notifications",
+      "name": "The attention chip in the title bar (in the bell's place): the mode and when you last looked (looked 18m ago); its menu picks All, Push, Quiet or Pull (each with its icon, and a ticked Custom item with your own table), turns notifications on or off, turns on Do not disturb, and opens Attention settings…",
+      "page": "settings/notifications"
     },
     {
       "id": "feature:nav-rail-customize",
@@ -5830,6 +6465,231 @@
       "id": "feature:nav-rail-panels",
       "name": "Every nav rail item but Home and Computers has its list in the panel: Upcoming and Activity filter by project there, Settings shows its sections, Running what counts; Computers is a menu on hover or click",
       "page": "sessions/rail"
+    },
+    {
+      "id": "feature:canvases",
+      "name": "Canvases: a project's own web apps (.seshboard/canvases) on a session's rail, each in a side panel, run after you trust it; the agent lists, opens and uses them, and writes one when asked",
+      "page": "canvases/overview"
+    },
+    {
+      "id": "feature:my-canvases",
+      "name": "Your canvases: canvases in ~/.seshboard/canvases (or a folder you pick), in the activity bar's Canvases list and beside your sessions, with Trust, On and Stop when idle in Settings › Canvases, and Promote to my canvases on a project's canvas",
+      "page": "canvases/overview"
+    },
+    {
+      "id": "feature:canvases-activity-bar",
+      "name": "The Canvases item on the activity bar: your canvases in the panel with a run dot and a trust shield, a filter, Show on activity bar for a button of its own (or Pin from a session's rail), opened across the main area with a project picker you type in to find a project",
+      "page": "canvases/overview"
+    },
+    {
+      "id": "feature:canvas-message-box",
+      "name": "The message box beside a canvas on the activity bar: starts a session for the canvas's project when you send, then shows it; a picker switches between the sessions the canvas started",
+      "page": "canvases/overview"
+    },
+    {
+      "id": "feature:canvas-settings",
+      "name": "Settings for your canvases: the projects each works on, the agent, model, mode and instructions of the sessions it starts, and its own settings as a form; the agent saves them with save_canvas after you allow it",
+      "page": "canvases/overview"
+    },
+    {
+      "id": "feature:canvas-compose-target",
+      "name": "A canvas's message for another project: a pull request or issue as a chip, a new session in that project (a new worktree on the pull request's branch), or an offer to clone a repository you don't have",
+      "page": "canvases/build"
+    },
+    {
+      "id": "feature:canvas-compose-companion",
+      "name": "Your canvases work with companions: Configure in a canvas's header picks its projects and companions (settings.json); their chats join the picker of the message box beside it, and the canvas hands them work (host.companions, host.compose with target companion), never sent",
+      "page": "canvases/overview"
+    },
+    {
+      "id": "feature:canvas-promote",
+      "name": "Promote to my canvases: a project's canvas, from its ⋯ menu or its right-click menu on the rail, copied to your canvases with a settings.json that keeps it on that project",
+      "page": "canvases/overview"
+    },
+    {
+      "id": "feature:canvas-open-url",
+      "name": "A canvas opens a web page in Seshboard's browser (host.openUrl): the Browser panel of the session beside it, or the Browser view when it is open on the activity bar",
+      "page": "canvases/build"
+    },
+    {
+      "id": "feature:canvas-dashboards",
+      "name": "Canvas dashboards: a canvas reads your sessions and how each is doing, plan usage, tokens and activity, brings a session to the front, opens a file in your editor, puts a count on its icon, sends a notification, and starts sessions after you say yes in a dialog",
+      "page": "canvases/build"
+    },
+    {
+      "id": "feature:canvas-panel-project",
+      "name": "A project picker in a session's canvas panel for one of your canvases that works on several projects; the agent opens it on another project with open_canvas's project",
+      "page": "canvases/overview"
+    },
+    {
+      "id": "feature:create-canvas",
+      "name": "/create-canvas in the message box (and Create a canvas… in the palette): a prompt to fill in, for this project or all your projects, that has the agent build the canvas with canvas_guide and open it",
+      "page": "canvases/build"
+    },
+    {
+      "id": "feature:canvas-theme-colours",
+      "name": "Canvas pages get Seshboard's theme colours and fonts as --sb-* CSS variables, for light and dark, updated when you change the theme; the agent uses them unless you ask for other colours",
+      "page": "canvases/build"
+    },
+    {
+      "id": "feature:canvas-change",
+      "name": "The ⋯ menu in a canvas's header (Change with an agent, Restart, Reload the page, Show in Finder, the log, Stop); Change with an agent starts a session in the canvas's own folder (on the activity bar) or fills the session's message box (on a rail), with the error and log of a canvas that failed; Restart runs it again with its latest code",
+      "page": "canvases/build"
+    },
+    {
+      "id": "feature:canvas-icons",
+      "name": "Canvas icons: a lucide icon by name or the canvas's own icon.svg, checked and drawn in the text colour on the rails, the Canvases list, Settings and the save_canvas card; the letter otherwise",
+      "page": "canvases/build"
+    },
+    {
+      "id": "feature:canvas-sync",
+      "name": "Your canvases in device sync: code, settings and icon on every device, projects by Git remote, trust asked on each device and again when the code changes, a newer version noted on a running canvas, and a clash settled with Keep this one, Use the other one, Keep both or Ask the agent to merge",
+      "page": "canvases/overview"
+    },
+    {
+      "id": "settings:sync",
+      "name": "Settings: Sync and backup",
+      "page": "settings/sync"
+    },
+    {
+      "id": "feature:device-sync",
+      "name": "Device sync through your own private Git repo: settings, instructions, skills and memory of Claude Code, Codex and Copilot, and Seshboard's settings, the same on every device, with no Seshboard server",
+      "page": "settings/sync"
+    },
+    {
+      "id": "feature:device-sync-join",
+      "name": "Joining a sync on a second device: the passphrase or the recovery key, the profiles matched by their Sync as name, and the first sync with Merge or Replace with synced",
+      "page": "settings/sync"
+    },
+    {
+      "id": "feature:device-sync-encryption",
+      "name": "Encrypted sync data with a passphrase and a recovery key, which a public repo needs",
+      "page": "settings/sync"
+    },
+    {
+      "id": "feature:device-sync-projects",
+      "name": "Synced projects matched by their Git remote on each device: two clones, a fork, Clone here, Locate… and Ignore",
+      "page": "settings/sync"
+    },
+    {
+      "id": "feature:device-sync-history",
+      "name": "Sync's devices with when each last synced, its activity, and Restore mine on an item another device's newer change replaced",
+      "page": "settings/sync"
+    },
+    {
+      "id": "feature:device-sync-held-items",
+      "name": "Files held back for what looks like a secret: where each hit is (file, line, the match with the value hidden), a click opens it in your editor, and Include in sync for one that holds no real secret, asked again when the file changes",
+      "page": "settings/sync"
+    },
+    {
+      "id": "palette:settings-sync",
+      "name": "Settings: Sync and backup",
+      "page": "settings/sync"
+    },
+    {
+      "id": "feature:device-sync-restart",
+      "name": "New settings from another device: a banner above the message box of each running session they reach, Restart (after the turn for a busy session, which its row says) or Later, and Restart idle sessions in Settings › Sync",
+      "page": "settings/sync"
+    },
+    {
+      "id": "feature:device-sync-needs-you",
+      "name": "Sync needs you: a notification once per thing to fix on this device, the card on Home, and the sync state in the sidebar footer (Synced, Syncing, Offline, N to fix, Sync paused), which opens Settings › Sync",
+      "page": "settings/sync"
+    },
+    {
+      "id": "palette:sync-now",
+      "name": "Sync now",
+      "page": "settings/sync"
+    },
+    {
+      "id": "palette:sync-setup",
+      "name": "Set up sync…",
+      "page": "settings/sync"
+    },
+    {
+      "id": "feature:shared-memory-tools",
+      "name": "Use your personal memory in Codex, GitHub Copilot, Antigravity and Mistral Vibe: offered once per tool in Settings › Memory with a preview (Turn on, Not now), a switch per tool, kept up to date, and the smallest limit on the meter",
+      "page": "memory/personal-memory"
+    },
+    {
+      "id": "feature:device-sync-devices",
+      "name": "Sync's device list: name, system, profiles, version and last sync of each device, the needs-an-update line, Rename this device, and Remove from the device list",
+      "page": "settings/sync"
+    },
+    {
+      "id": "palette:setup-again",
+      "name": "Run setup again",
+      "page": "getting-started/first-launch"
+    },
+    {
+      "id": "feature:first-launch-setup",
+      "name": "The first launch setup: find your coding agents, add your projects, pick a calm look, and turn on notifications and focus mode, in five steps; Run setup again in Settings › General",
+      "page": "getting-started/first-launch"
+    },
+    {
+      "id": "palette:attention-push",
+      "name": "Attention: Push",
+      "page": "settings/notifications"
+    },
+    {
+      "id": "palette:attention-quiet",
+      "name": "Attention: Quiet",
+      "page": "settings/notifications"
+    },
+    {
+      "id": "palette:attention-pull",
+      "name": "Attention: Pull",
+      "page": "settings/notifications"
+    },
+    {
+      "id": "palette:attention-all",
+      "name": "Attention: All",
+      "page": "settings/notifications"
+    },
+    {
+      "id": "palette:next-waiting",
+      "name": "Go to the next waiting session (the one that waited longest)",
+      "page": "sessions/states"
+    },
+    {
+      "id": "shortcut:session.next-waiting",
+      "name": "Go to the next waiting session (no key by default)",
+      "page": "sessions/states"
+    },
+    {
+      "id": "feature:attention-modes",
+      "name": "Attention modes: All (colours in the list, banners, sounds and the Dock count), Push (banners, sounds and the Dock count, no colours; the default), Quiet (the Dock count only) or Pull (nothing moves; colours in the list), with a table per state (a question, a needed OK, a review, an error) for the colour in the list, the banner, the sound and the Dock count; without colours a waiting session looks as it did, with its timer; existing settings carry over; a gentle nudge after a long wait (not in Pull); waiting sessions in the list in their state's colour with an icon, a word and how long they waited, longest first under Waiting for you with the total, in Minimal mode and Black and white too; the state chip in the session header, the question and permission card's label, and a Next: line after you answer; the four state colours in the theme format",
+      "page": "settings/notifications"
+    },
+    {
+      "id": "feature:activity-waiting",
+      "name": "Activity › Waiting: how long agents waited for you, how often you checked in, the typical and the longest wait, waiting per hour in the state colours with your check-ins, your rhythm and the longest waits; kept 90 days",
+      "page": "sessions/activity"
+    },
+    {
+      "id": "feature:companion-reach",
+      "name": "A companion's Reach in New companion and Settings › Companions: Its projects (the default), Its projects and these folders (a list you add to with a folder picker, or from Always allow on its card), or Anywhere on this computer, with a warning; Anywhere lets its file tools and shell use any folder within its rules, its sessions and automation any Seshboard project, and shows as Anywhere in its header",
+      "page": "companions/overview"
+    },
+    {
+      "id": "feature:triggers-gh-health",
+      "name": "Triggers: a line under the header says which account gh is signed in as and whether the rate limit is fine (orange when low, red when gh is signed out or the limit is used up), and one banner when a gh problem (signed out, gh missing, rate limited) holds back two or more triggers, with Check again and Resume",
+      "page": "projects/triggers-view"
+    },
+    {
+      "id": "feature:phone-provider-chips",
+      "name": "A running Copilot, Codex, Antigravity or Mistral Vibe session on your phone has the model, effort and mode chips, with that tool's own models (in your order), effort levels and modes; a pick changes the running session, and a chip the tool can't change while it runs is left out; New session with such a profile offers its effort too",
+      "page": "settings/other-agents"
+    },
+    {
+      "id": "feature:run-pipeline-with-agent",
+      "name": "An agent's Run pipeline approval card says which tool the steps run with (Claude Code by default) and has a Steps run with picker for GitHub Copilot, OpenAI Codex, Google Antigravity and Mistral Vibe profiles; Run as in New session and Run pipeline in a Codex, Antigravity or Vibe session put the run on that tool",
+      "page": "settings/other-agents"
+    },
+    {
+      "id": "feature:question-folders",
+      "name": "Each new quick question works in a folder of its own in Seshboard's home folder (~/.seshboard/questions/<day>-<words from the question>, ~/.seshboard-dev for a development build); questions from before stay where they were; when a question's folder starts to look like a project, a hint offers Move… (to ~/Developer/<name> or a folder you pick, added as a project, with Start a git repository there, and the conversation goes on there), Not now and Don't ask for this question",
+      "page": "new-session/quick-questions"
     }
   ]
 }

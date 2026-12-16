@@ -19,6 +19,9 @@ const MODE_IDS: Partial<Record<PermissionMode, string>> = { default: 'default', 
  */
 export const agyModeId = (mode: PermissionMode, readOnly = false): string => (readOnly ? 'default' : (MODE_IDS[mode] ?? 'default'));
 
+/** Seshboard's mode for one of Antigravity's (the reverse of `agyModeId`); null for a mode Seshboard has no name for. */
+export const agyModeFrom = (id: string | null): PermissionMode | null => (Object.entries(MODE_IDS).find(([, value]) => value === id)?.[0] as PermissionMode | undefined) ?? null;
+
 /** One choice of a `select` config option (`model`, `thought_level`). */
 export interface AgyConfigChoice {
   value: string;

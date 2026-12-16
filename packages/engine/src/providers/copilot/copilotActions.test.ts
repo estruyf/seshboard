@@ -21,6 +21,11 @@ describe('forkBoundary', () => {
     expect(forkBoundary(events, 'u1')).toBe('a1');
   });
 
+  it("finds an MCP call the transcript showed as its own message by its reply's event", () => {
+    expect(forkBoundary(events, 'a1-t2')).toBe('a2');
+    expect(forkBoundary(events, 'a1-t2-open')).toBe('a2');
+  });
+
   it('keeps everything for the last message, and knows nothing of other ids', () => {
     expect(forkBoundary(events, 'u2')).toBeNull();
     expect(forkBoundary(events, 'gone')).toBeUndefined();

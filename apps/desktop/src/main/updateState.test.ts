@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { cleanReleaseNotes } from './releaseNotes.ts';
 import { acceptsPreviewRemote, available, changeChannel, channelOf, checking, dismissUpdated, downloaded, downloading, failed, initialUpdateState, installing, nextCommand, updatesDisabledReason, upToDate } from './updateState.ts';
 
 const start = (channel: 'stable' | 'beta' = 'stable') => initialUpdateState({ currentVersion: '0.0.3', channel, disabledReason: null });
@@ -99,28 +98,5 @@ describe('update state', () => {
     expect(changeChannel(found, 'stable')).toBe(found);
     const updated = initialUpdateState({ currentVersion: '0.0.4', channel: 'stable', disabledReason: null, updatedTo: '0.0.4' });
     expect(dismissUpdated(updated).updatedTo).toBeNull();
-  });
-});
-
-describe('release notes', () => {
-  it('turns GitHub’s HTML into plain text', () => {
-    const html = '<h3>Projects</h3><ul><li>A <strong>new</strong> view &amp; more</li><li>Fixes&nbsp;#4</li></ul><p>Thanks!</p><script>alert(1)</script>';
-    expect(cleanReleaseNotes(html)).toBe('Projects\n\n- A new view & more\n- Fixes #4\n\nThanks!');
-  });
-
-  it('simplifies Markdown and joins a full changelog', () => {
-    expect(cleanReleaseNotes('### Fixed\n\n* **Restart** works, see [#4](https://x)\n\n\n\n')).toBe('Fixed\n\n- Restart works, see #4');
-    expect(cleanReleaseNotes([{ version: '0.0.5', note: 'Five' }, { version: '0.0.4', note: '' }, null])).toBe('0.0.5\n\nFive');
-  });
-
-  it('caps long notes at a line break, and gives null for nothing usable', () => {
-    const long = Array.from({ length: 200 }, (_, i) => `- Change number ${i}`).join('\n');
-    const capped = cleanReleaseNotes(long, 500)!;
-    expect(capped.length).toBeLessThanOrEqual(502);
-    expect(capped.endsWith('\n…')).toBe(true);
-    expect(capped.split('\n').at(-2)).toMatch(/^- Change number \d+$/);
-    expect(cleanReleaseNotes(null)).toBeNull();
-    expect(cleanReleaseNotes({ html: 'x' })).toBeNull();
-    expect(cleanReleaseNotes('  <p> </p> ')).toBeNull();
   });
 });

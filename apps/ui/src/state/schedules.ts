@@ -36,6 +36,7 @@ export function nextRunLine(schedule: Schedule, now: number): ScheduleLine | nul
   if (schedule.paused) return { text: schedule.pausedReason && schedule.pausedReason !== 'Folder not found' ? `Paused · ${schedule.pausedReason}` : 'Paused', tone: 'caution' };
   const [next] = nextRuns(schedule.rule, now, 1);
   if (!next && schedule.rule.kind === 'once') return { text: 'Done', tone: 'muted' };
+  if (!next && schedule.rule.ends) return { text: 'Ended', tone: 'muted' };
   return next ? { text: `Next: ${formatNext(next, now)}`, tone: 'muted' } : null;
 }
 
@@ -72,8 +73,8 @@ export function scheduleLabel(schedule: Schedule, now: number, lastState: LastRu
   return parts.join(', ');
 }
 
-/** The dialog's Repeat choices, in the order the control shows them. */
-export type RepeatKind = ScheduleRepeat['kind'];
+/** The dialog's Repeat choices, in the order the control shows them. The nth weekday is a choice under Every month. */
+export type RepeatKind = Exclude<ScheduleRepeat['kind'], 'monthlyNth'>;
 export const REPEAT_LABELS: Record<RepeatKind, string> = { once: 'Once', daily: 'Every day', weekdays: 'Monday to Friday', weekly: 'Every week', monthly: 'Every month' };
 
 /** The dialog's fields, kept apart so switching Repeat back and forth keeps the days and the day of the month. */
@@ -82,8 +83,25 @@ export interface ScheduleForm {
   repeat: RepeatKind;
   /** Every week's days (`getDay()` numbers). */
   days: number[];
+  /** Every week: every 1 to 4 weeks, from a local date (`YYYY-MM-DD`). */
+  every: number;
+  from: string;
+  /** The saved rule has a start date: kept (and shown) at every week too, so an edit doesn't move its first run. */
+  keepFrom: boolean;
+  /** Every month: on a day, on the nth weekday, or on the last day. */
+  monthMode: 'day' | 'nth' | 'last';
   /** Every month's day, as typed. */
   monthDay: string;
+  nth: number;
+  weekday: number | 'workday';
+  /** More runs during the day: every `duringEvery` minutes, up to and with `duringUntil`. */
+  during: boolean;
+  duringEvery: number;
+  duringUntil: string;
+  /** When it stops: never, after its runs on `endDate`, or after `endRuns` runs. */
+  ends: 'never' | 'date' | 'after';
+  endDate: string;
+  endRuns: number;
   /** Once's date, as `YYYY-MM-DD`. */
   date: string;
   time: string;
@@ -103,7 +121,8 @@ export function inOneHour(now: number): Pick<ScheduleForm, 'date' | 'time'> {
 /** A new schedule's fields: today's day of the week and of the month, at 08:00; Once is an hour from now. */
 export function newForm(name: string, now: number): ScheduleForm {
   const today = new Date(now);
-  return { name, repeat: 'weekdays', days: [today.getDay()], monthDay: String(today.getDate()), date: inOneHour(now).date, time: '08:00', missed: 'run' };
+  const inAMonth = new Date(today.getFullYear(), today.getMonth() + 1, today.getDate());
+  return { name, repeat: 'weekdays', days: [today.getDay()], every: 1, from: dateOf(today), keepFrom: false, monthMode: 'day', monthDay: String(today.getDate()), nth: 1, weekday: 'workday', date: inOneHour(now).date, time: '08:00', during: false, duringEvery: 120, duringUntil: '17:00', ends: 'never', endDate: dateOf(inAMonth), endRuns: 10, missed: 'run' };
 }
 
 /** A schedule's fields, to change it. */
@@ -112,33 +131,63 @@ export function formOf(schedule: Schedule, now: number): ScheduleForm {
   const { rule } = schedule;
   return {
     ...base,
-    repeat: rule.kind,
+    repeat: rule.kind === 'monthlyNth' ? 'monthly' : rule.kind,
     days: rule.kind === 'weekly' ? [...rule.days] : base.days,
-    monthDay: rule.kind === 'monthly' ? String(rule.day) : base.monthDay,
+    every: rule.kind === 'weekly' ? (rule.every ?? 1) : base.every,
+    from: rule.kind === 'weekly' && rule.from ? rule.from : base.from,
+    keepFrom: rule.kind === 'weekly' && !!rule.from,
+    monthMode: rule.kind === 'monthlyNth' ? 'nth' : rule.kind === 'monthly' && rule.day === -1 ? 'last' : 'day',
+    monthDay: rule.kind === 'monthly' && rule.day !== -1 ? String(rule.day) : base.monthDay,
+    nth: rule.kind === 'monthlyNth' ? rule.nth : base.nth,
+    weekday: rule.kind === 'monthlyNth' ? rule.weekday : base.weekday,
     date: rule.kind === 'once' ? rule.date : base.date,
     time: rule.time,
+    during: !!rule.repeatDuring,
+    duringEvery: rule.repeatDuring?.everyMinutes ?? base.duringEvery,
+    duringUntil: rule.repeatDuring?.until ?? base.duringUntil,
+    ends: rule.ends?.kind ?? 'never',
+    endDate: rule.ends?.kind === 'date' ? rule.ends.date : base.endDate,
+    endRuns: rule.ends?.kind === 'after' ? rule.ends.runs : base.endRuns,
     missed: schedule.missed,
   };
 }
 
-/** The rule the fields make. */
+/** An until time after the first run: as it is when it already is, else two hours on, at 23:59 at the latest. */
+export function untilAfter(time: string, until: string): string {
+  const minutes = (t: string) => {
+    const [h, m] = t.split(':').map(Number);
+    return (h ?? 0) * 60 + (m ?? 0);
+  };
+  if (minutes(until) > minutes(time)) return until;
+  const at = Math.min(minutes(time) + 120, 23 * 60 + 59);
+  return `${pad(Math.floor(at / 60))}:${pad(at % 60)}`;
+}
+
+/** The rule the fields make. An `after` end's count (`done`) is the engine's: it keeps the saved one. */
 export function ruleOf(form: ScheduleForm): ScheduleRule {
+  if (form.repeat === 'once') return { kind: 'once', date: form.date, time: form.time };
+  const during = form.during ? { repeatDuring: { everyMinutes: form.duringEvery, until: form.duringUntil } } : {};
+  const ends = form.ends === 'date' ? { ends: { kind: 'date' as const, date: form.endDate } } : form.ends === 'after' ? { ends: { kind: 'after' as const, runs: form.endRuns } } : {};
   switch (form.repeat) {
-    case 'once':
-      return { kind: 'once', date: form.date, time: form.time };
     case 'daily':
-      return { kind: 'daily', time: form.time };
+      return { kind: 'daily', time: form.time, ...during, ...ends };
     case 'weekdays':
-      return { kind: 'weekdays', time: form.time };
+      return { kind: 'weekdays', time: form.time, ...during, ...ends };
     case 'weekly':
-      return { kind: 'weekly', days: [...form.days].sort((a, b) => a - b), time: form.time };
+      // Every week from today needs no start date: it is left out, as before, unless the saved rule had one.
+      return { kind: 'weekly', days: [...form.days].sort((a, b) => a - b), ...(form.every > 1 ? { every: form.every } : {}), ...(form.every > 1 || form.keepFrom ? { from: form.from } : {}), time: form.time, ...during, ...ends };
     case 'monthly':
-      return { kind: 'monthly', day: /^\d{1,2}$/.test(form.monthDay.trim()) ? Number(form.monthDay.trim()) : NaN, time: form.time };
+      if (form.monthMode === 'nth') return { kind: 'monthlyNth', nth: form.nth, weekday: form.weekday, time: form.time, ...during, ...ends };
+      if (form.monthMode === 'last') return { kind: 'monthly', day: -1, time: form.time, ...during, ...ends };
+      return { kind: 'monthly', day: /^\d{1,2}$/.test(form.monthDay.trim()) ? Number(form.monthDay.trim()) : NaN, time: form.time, ...during, ...ends };
   }
 }
 
-/** Why the dialog can't save yet, in words; null when it can. */
-export function formProblem(form: ScheduleForm, now: number): string | null {
+/**
+ * Why the dialog can't save yet, in words; null when it can. `saved` is the rule being changed: an end date it already
+ * had may have passed (the schedule ended), and it still saves, to change its prompt or name.
+ */
+export function formProblem(form: ScheduleForm, now: number, saved?: ScheduleRule | null): string | null {
   if (!form.name.trim()) return 'Give it a name.';
   if (form.name.trim().length > 200) return 'Use a shorter name.';
   const rule = ruleOf(form);
@@ -146,7 +195,20 @@ export function formProblem(form: ScheduleForm, now: number): string | null {
   if (problem) return problem;
   // A run in the past would never happen.
   if (rule.kind === 'once' && nextRuns(rule, now, 1).length === 0) return 'Pick a time that is still to come.';
+  const keptDate = rule.ends?.kind === 'date' && saved?.ends?.kind === 'date' && saved.ends.date === rule.ends.date;
+  if (rule.ends?.kind === 'date' && !keptDate && nextRuns(rule, now, 1).length === 0) return 'It ends before its next run.';
   return null;
+}
+
+/**
+ * The note beside an end after a number of runs, from the rule with the runs it had (`carryDone`): "4 left", or that it
+ * ends at once when the number is at or below them. Null before any run.
+ */
+export function runsNote(rule: ScheduleRule): string | null {
+  const done = rule.ends?.kind === 'after' ? (rule.ends.done ?? 0) : 0;
+  if (rule.ends?.kind !== 'after' || done === 0) return null;
+  const left = rule.ends.runs - done;
+  return left > 0 ? `${left} left` : `It has already run ${done === 1 ? 'once' : `${done} times`}, so it ends now.`;
 }
 
 /** Turns a day of the week on or off. */

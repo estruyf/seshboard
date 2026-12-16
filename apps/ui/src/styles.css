@@ -26,6 +26,14 @@
   --sb-error: #d73a49;
   /* Finished with something you haven't read yet. Blue, so yellow only ever means "working". */
   --sb-unread: #005cc5;
+  --sb-state-question-ink: #005cc5;
+  --sb-state-question-tint: #e6eff9;
+  --sb-state-permission-ink: #7a4100;
+  --sb-state-permission-tint: #fff4e5;
+  --sb-state-review-ink: #007b6b;
+  --sb-state-review-tint: #e6f2f1;
+  --sb-state-error-ink: #cc2e40;
+  --sb-state-error-tint: #fbebed;
   /* A level that is getting high (usage bars, the context ring): between ok and error. */
   --sb-caution: #b35900;
   /* Claude Code memory (MEMORY.md in What loads here): a hue of its own, never a status. */
@@ -126,6 +134,14 @@
     --sb-warn: #ed217c;
     --sb-error: #ff6b6b;
     --sb-unread: #74c0fc;
+    --sb-state-question-ink: #74c0fc;
+    --sb-state-question-tint: #22303e;
+    --sb-state-permission-ink: #ffa94d;
+    --sb-state-permission-tint: #362c25;
+    --sb-state-review-ink: #51cf66;
+    --sb-state-review-tint: #1d3229;
+    --sb-state-error-ink: #ff6b6b;
+    --sb-state-error-tint: #36242a;
     --sb-caution: #ffa94d;
     --sb-memory: #b197fc;
     --sb-remote: #b197fc;
@@ -198,6 +214,14 @@
   --sb-warn: #ed217c;
   --sb-error: #ff6b6b;
   --sb-unread: #74c0fc;
+  --sb-state-question-ink: #74c0fc;
+  --sb-state-question-tint: #22303e;
+  --sb-state-permission-ink: #ffa94d;
+  --sb-state-permission-tint: #362c25;
+  --sb-state-review-ink: #51cf66;
+  --sb-state-review-tint: #1d3229;
+  --sb-state-error-ink: #ff6b6b;
+  --sb-state-error-tint: #36242a;
   --sb-caution: #ffa94d;
   --sb-memory: #b197fc;
   --sb-remote: #b197fc;
@@ -366,6 +390,14 @@
   --color-warn: var(--sb-warn);
   --color-error: var(--sb-error);
   --color-unread: var(--sb-unread);
+  --color-state-question-ink: var(--sb-state-question-ink);
+  --color-state-question-tint: var(--sb-state-question-tint);
+  --color-state-permission-ink: var(--sb-state-permission-ink);
+  --color-state-permission-tint: var(--sb-state-permission-tint);
+  --color-state-review-ink: var(--sb-state-review-ink);
+  --color-state-review-tint: var(--sb-state-review-tint);
+  --color-state-error-ink: var(--sb-state-error-ink);
+  --color-state-error-tint: var(--sb-state-error-tint);
   --color-caution: var(--sb-caution);
   --color-memory: var(--sb-memory);
   --color-remote: var(--sb-remote);
@@ -685,6 +717,13 @@ body {
     cursor: default;
   }
   /*
+   * A text field is typed in, even with a role above (the address bar, the palette and the other search fields are
+   * `combobox` inputs): the I-beam over the whole field, as anywhere else on the system.
+   */
+  :is(input:not([type='checkbox'], [type='radio'], [type='range'], [type='button'], [type='submit'], [type='reset'], [type='color'], [type='file']), textarea):not(:disabled, [readonly]) {
+    cursor: text;
+  }
+  /*
    * Text people can select (messages, code, diffs) gets the browser's own cursor back: the I-beam over
    * the text and the arrow over the space around it, instead of the body's arrow everywhere.
    */
@@ -718,13 +757,18 @@ html[data-quick-start-window] body {
   background: transparent;
 }
 
-/* Scrollbars in the theme's colours: a thin thumb on a transparent track (no grey system gutter). */
-* {
-  scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--sb-text) 22%, transparent) transparent;
-}
-*:hover {
-  scrollbar-color: color-mix(in srgb, var(--sb-text) 34%, transparent) transparent;
+/*
+ * Scrollbars in the theme's colours: a thin thumb on a transparent track (no grey system gutter). In the base layer,
+ * so a utility such as `[scrollbar-width:none]` (the nav rail, tab strips, the job tray) still wins.
+ */
+@layer base {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--sb-text) 22%, transparent) transparent;
+  }
+  *:hover {
+    scrollbar-color: color-mix(in srgb, var(--sb-text) 34%, transparent) transparent;
+  }
 }
 
 ::selection {
@@ -1076,4 +1120,500 @@ html[data-keyboard-nav] [data-prompt-mark]:focus-visible {
 /* A faded sentence fades as a whole: inline code and links in it take its colour. */
 [data-skim-faded] * {
   color: inherit;
+}
+
+/*
+ * Companion faces (#424), as Settings › Theme › Companion animations says (`companionMotion.ts` picks the classes).
+ * Calm: one hop on a change of state and a blink on its page. Lively also loops each state's animation on the drawing's
+ * groups (`companion-body`, `companion-eyes`, `companion-sign` and its parts) and has little moments. The loops pause
+ * while the window isn't focused and slow down after 30 seconds without input (`data-companion-pace` on the root).
+ * Each property moves on its own (`translate`, `scale`, `rotate`), so a loop, a blink and the pupils' shift add up.
+ */
+:root {
+  --companion-tempo: 1;
+}
+:root[data-companion-pace='slow'] {
+  --companion-tempo: 2;
+}
+:root[data-companion-pace='paused'] :is(.companion-loop, .companion-blinks, .companion-loop *, .companion-blinks *) {
+  animation-play-state: paused !important;
+}
+.companion-face .companion-eyes {
+  transform: var(--companion-look, none);
+  transition: transform 0.2s ease-out;
+}
+.companion-face :is(.companion-body, .companion-sign > *, .companion-z, .companion-dot, .companion-mark, .companion-confetti, .companion-smoke, .companion-magnifier) {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.companion-face .companion-body {
+  transform-origin: 50% 100%;
+}
+.companion-hop {
+  animation: companion-hop 260ms ease-out;
+}
+@keyframes companion-hop {
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+/* The blink, every 4 to 7 seconds (a period picked for each face). */
+.companion-blinks .companion-eyes {
+  animation: companion-blink var(--companion-blink-every, 5s) linear infinite;
+}
+@keyframes companion-blink {
+  0%,
+  95%,
+  100% {
+    scale: 1 1;
+  }
+  97.5% {
+    scale: 1 0.1;
+  }
+}
+
+/* idle: slow breathing, the zz drifting up and fading. */
+.companion-loop-idle .companion-body {
+  animation: companion-breathe calc(3s * var(--companion-tempo)) ease-in-out infinite;
+}
+@keyframes companion-breathe {
+  50% {
+    scale: 1.03;
+  }
+}
+.companion-loop-idle .companion-z {
+  animation: companion-drift calc(3s * var(--companion-tempo)) ease-out infinite;
+}
+@keyframes companion-drift {
+  0% {
+    translate: 0 4px;
+    opacity: 0;
+  }
+  30% {
+    opacity: 1;
+  }
+  100% {
+    translate: 3px -8px;
+    opacity: 0;
+  }
+}
+
+/* working: a 3px bob to a beat, the eyes scanning, the dots pulsing one after another. */
+.companion-loop-working .companion-body {
+  animation: companion-bob calc(0.7s * var(--companion-tempo)) ease-in-out infinite;
+}
+@keyframes companion-bob {
+  50% {
+    translate: 0 -3px;
+  }
+}
+.companion-loop-working .companion-eyes {
+  animation: companion-scan calc(2.4s * var(--companion-tempo)) ease-in-out infinite;
+}
+.companion-blinks.companion-loop-working .companion-eyes {
+  animation:
+    companion-scan calc(2.4s * var(--companion-tempo)) ease-in-out infinite,
+    companion-blink var(--companion-blink-every, 5s) linear infinite;
+}
+@keyframes companion-scan {
+  0%,
+  100% {
+    translate: 0 0;
+  }
+  25% {
+    translate: calc(-1 * var(--companion-scan, 3px)) 0;
+  }
+  75% {
+    translate: var(--companion-scan, 3px) 0;
+  }
+}
+.companion-loop-working .companion-dot {
+  animation: companion-pulse calc(1.05s * var(--companion-tempo)) ease-in-out infinite;
+}
+.companion-loop-working .companion-dot:nth-child(2) {
+  animation-delay: calc(0.35s * var(--companion-tempo));
+}
+.companion-loop-working .companion-dot:nth-child(3) {
+  animation-delay: calc(0.7s * var(--companion-tempo));
+}
+@keyframes companion-pulse {
+  0%,
+  100% {
+    scale: 1;
+    opacity: 0.35;
+  }
+  30% {
+    scale: 1.35;
+    opacity: 1;
+  }
+}
+
+/* question: a bounce every couple of seconds with a small second one, the "?" wiggling, a blink. */
+.companion-loop-question .companion-body {
+  animation: companion-bounce calc(2.4s * var(--companion-tempo)) ease-out infinite;
+}
+@keyframes companion-bounce {
+  0%,
+  40%,
+  100% {
+    translate: 0 0;
+  }
+  10% {
+    translate: 0 -6px;
+  }
+  20% {
+    translate: 0 0;
+  }
+  27% {
+    translate: 0 -2px;
+  }
+  33% {
+    translate: 0 0;
+  }
+}
+.companion-loop-question .companion-mark {
+  animation: companion-wiggle calc(2.4s * var(--companion-tempo)) ease-in-out infinite;
+}
+@keyframes companion-wiggle {
+  0%,
+  30%,
+  100% {
+    rotate: 0deg;
+  }
+  8% {
+    rotate: -12deg;
+  }
+  16% {
+    rotate: 10deg;
+  }
+  24% {
+    rotate: -5deg;
+  }
+}
+.companion-loop-question .companion-eyes {
+  animation: companion-blink calc(2.4s * var(--companion-tempo)) linear infinite;
+}
+/*
+ * At 32px (the sidebar's rows and the rail): no sign, so the body and the eyes carry the state, a little wider in the
+ * drawing's units so it reads at that size. Idle breathes, working scans, a question bounces every few seconds, done
+ * jumps three times, a new error shakes once, looking sweeps its eyes.
+ */
+.companion-loop-small.companion-loop-idle .companion-body {
+  animation-duration: calc(4s * var(--companion-tempo));
+}
+.companion-loop-small.companion-loop-working .companion-eyes {
+  --companion-scan: 6px;
+}
+.companion-loop-small.companion-loop-looking .companion-eyes {
+  --companion-sweep: 6px;
+}
+.companion-loop-small.companion-loop-question .companion-body {
+  animation: companion-bounce-small calc(3.6s * var(--companion-tempo)) ease-out infinite;
+}
+.companion-loop-small.companion-loop-question .companion-eyes {
+  animation: none;
+}
+.companion-loop-small.companion-loop-working .companion-body {
+  animation: none;
+}
+@keyframes companion-bounce-small {
+  0%,
+  20%,
+  100% {
+    translate: 0 0;
+  }
+  8% {
+    translate: 0 -4px;
+  }
+}
+
+/* done: squash, jump, land, the confetti popping out; three times, then the happy eyes stay. */
+.companion-loop-done .companion-body {
+  animation: companion-done-jump 0.9s ease-in-out 3;
+}
+@keyframes companion-done-jump {
+  0%,
+  100% {
+    scale: 1 1;
+    translate: 0 0;
+  }
+  15% {
+    scale: 1.08 0.9;
+    translate: 0 0;
+  }
+  45% {
+    scale: 0.96 1.05;
+    translate: 0 -10px;
+  }
+  75% {
+    scale: 1.05 0.95;
+    translate: 0 0;
+  }
+}
+.companion-loop-done .companion-confetti {
+  animation: companion-confetti 0.9s ease-out 3;
+}
+@keyframes companion-confetti {
+  0% {
+    scale: 0.2;
+    translate: 0 10px;
+    opacity: 0;
+  }
+  40% {
+    opacity: 1;
+  }
+  100% {
+    scale: 1;
+    translate: 0 0;
+    opacity: 1;
+  }
+}
+
+/* error: one quick shake for a new error, then only the smoke rising and fading. */
+.companion-shake .companion-body {
+  animation: companion-shake 0.45s ease-in-out 1;
+}
+@keyframes companion-shake {
+  20%,
+  60% {
+    translate: -3px 0;
+  }
+  40%,
+  80% {
+    translate: 3px 0;
+  }
+}
+.companion-loop-error .companion-smoke {
+  animation: companion-smoke calc(2.6s * var(--companion-tempo)) ease-out infinite;
+}
+.companion-loop-error .companion-smoke:nth-child(2) {
+  animation-delay: calc(1.3s * var(--companion-tempo));
+}
+@keyframes companion-smoke {
+  0% {
+    translate: 0 6px;
+    scale: 0.7;
+    opacity: 0;
+  }
+  30% {
+    opacity: 1;
+  }
+  100% {
+    translate: 2px -10px;
+    scale: 1.15;
+    opacity: 0;
+  }
+}
+
+/* looking: the magnifier sweeping sideways, the eyes following it. */
+.companion-loop-looking .companion-magnifier,
+.companion-loop-looking .companion-eyes {
+  animation: companion-sweep calc(2.8s * var(--companion-tempo)) ease-in-out infinite;
+}
+.companion-loop-looking .companion-magnifier {
+  --companion-sweep: 14px;
+}
+.companion-loop-looking .companion-eyes {
+  --companion-sweep: 3px;
+}
+@keyframes companion-sweep {
+  0%,
+  100% {
+    translate: 0 0;
+  }
+  50% {
+    translate: calc(-1 * var(--companion-sweep)) 0;
+  }
+}
+
+/* The moments (Lively): a stretch, looking away, dozing off. A hop is `companion-hop`. */
+.companion-stretch {
+  animation: companion-stretch 600ms ease-in-out;
+}
+@keyframes companion-stretch {
+  40% {
+    transform: scale(1.04, 0.94);
+  }
+  70% {
+    transform: scale(0.97, 1.05);
+  }
+}
+.companion-away .companion-face .companion-eyes {
+  transform: translateX(-5px);
+}
+.companion-doze .companion-face .companion-eyes {
+  animation: companion-doze 2.5s ease-in forwards;
+}
+@keyframes companion-doze {
+  to {
+    scale: 1 0.12;
+  }
+}
+/* The corner peek rises from below. */
+.companion-peek-rise {
+  animation: companion-peek-rise 420ms cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+@keyframes companion-peek-rise {
+  from {
+    translate: 0 24px;
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(.companion-hop, .companion-stretch, .companion-peek-rise),
+  :is(.companion-loop, .companion-blinks, .companion-shake, .companion-doze) :is(.companion-body, .companion-eyes, .companion-sign *) {
+    animation: none !important;
+  }
+  .companion-face .companion-eyes {
+    transition: none;
+  }
+}
+
+/*
+ * A companion's message box (#424, `CompanionReplyBox`): its colour as `--companion`, from the light or dark value the
+ * box carries by the mode, so switching needs no render. A tint of it on the card and a border; the text keeps the text
+ * colour.
+ */
+[data-companion-box] {
+  --companion: var(--companion-light);
+  background: color-mix(in srgb, var(--companion) 8%, var(--sb-card));
+  border: 1px solid color-mix(in srgb, var(--companion) 35%, transparent);
+}
+@media (prefers-color-scheme: dark) {
+  [data-companion-box] {
+    --companion: var(--companion-dark);
+  }
+}
+.theme-dark [data-companion-box] {
+  --companion: var(--companion-dark);
+}
+
+/* A reply's quote and the reply strip in a companion's chat (#424, board 10): `--companion` for their bar, by the mode. */
+[data-companion-tint] {
+  --companion: var(--companion-light);
+}
+@media (prefers-color-scheme: dark) {
+  [data-companion-tint] {
+    --companion: var(--companion-dark);
+  }
+}
+.theme-dark [data-companion-tint] {
+  --companion: var(--companion-dark);
+}
+
+/* The message a quote jumped to: a background that fades in 1.2s. With reduced motion it shows still, then goes. */
+.reply-flash > * {
+  animation: reply-flash 1.2s ease-out;
+  border-radius: 0.75rem;
+}
+@keyframes reply-flash {
+  0%,
+  45% {
+    background-color: color-mix(in srgb, var(--sb-accent) 16%, transparent);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .reply-flash > * {
+    animation: none;
+    background-color: color-mix(in srgb, var(--sb-accent) 16%, transparent);
+  }
+}
+
+/*
+ * A job's lane colour in a companion's overview (#424, board 14): `--lane` from the light or dark value the element
+ * carries (`laneVars`), by the mode. The stripe on its card and echo, the bar on its panel row and thread, the square
+ * on its chip.
+ */
+[data-lane] {
+  --lane: var(--lane-light);
+}
+@media (prefers-color-scheme: dark) {
+  [data-lane] {
+    --lane: var(--lane-dark);
+  }
+}
+.theme-dark [data-lane] {
+  --lane: var(--lane-dark);
+}
+.lane-fill {
+  background: var(--lane);
+}
+
+/* A job's card when a report lands: a soft outline in the warning tint for 2s. With reduced motion it shows still. */
+.job-glow {
+  animation: job-glow 2s ease-out;
+}
+@keyframes job-glow {
+  0%,
+  60% {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--sb-warn) 45%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 2px transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .job-glow {
+    animation: none;
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--sb-warn) 45%, transparent);
+  }
+}
+
+/* The bar at the rail's edge beside a companion in its view (`RailCompanion`): its colour, by the mode. */
+[data-companion-bar] {
+  background: var(--companion-light);
+}
+@media (prefers-color-scheme: dark) {
+  [data-companion-bar] {
+    background: var(--companion-dark);
+  }
+}
+.theme-dark [data-companion-bar] {
+  background: var(--companion-dark);
+}
+
+/*
+ * A companion's state around its face (`CompanionIndicatorView`): the working ring turns (Lively, slower with Calm), the
+ * needs-you ring sends out a soft pulse (Lively). With Off or Reduce motion the classes aren't there: the rings stay,
+ * still. Like the faces' loops, they pause while the window isn't focused and slow down without input.
+ */
+.companion-ring-spin {
+  animation: companion-ring-spin calc(1.2s * var(--companion-tempo)) linear infinite;
+}
+.companion-ring-slow {
+  animation-duration: calc(2.4s * var(--companion-tempo));
+}
+@keyframes companion-ring-spin {
+  to {
+    rotate: 360deg;
+  }
+}
+/* At rest it is gone, so a paused or stopped pulse never sits over the ring. */
+.companion-ring-pulse {
+  opacity: 0;
+  animation: companion-ring-pulse calc(1.6s * var(--companion-tempo)) ease-out infinite;
+}
+@keyframes companion-ring-pulse {
+  0% {
+    opacity: 0.7;
+    scale: 1;
+  }
+  100% {
+    opacity: 0;
+    scale: 1.3;
+  }
+}
+:root[data-companion-pace='paused'] :is(.companion-ring-spin, .companion-ring-pulse),
+html[data-blurred] :is(.companion-ring-spin, .companion-ring-pulse) {
+  animation-play-state: paused;
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.companion-ring-spin, .companion-ring-pulse) {
+    animation: none !important;
+  }
 }

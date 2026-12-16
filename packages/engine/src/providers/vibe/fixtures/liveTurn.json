@@ -1,0 +1,377 @@
+{
+ "notes": [
+  {
+   "method": "history/entryAdded",
+   "params": {
+    "eventId": 4,
+    "sessionId": "3c1ac23f-3a0f-64ac-8368-45ff1c0dddd4",
+    "emittedAt": 1797170474843,
+    "turnId": "turn-fc22e9d260da328034fdbe86ab3c2c1b",
+    "entry": {
+     "id": "7f4aa385-a446-4693-a7f7-f76a35725b78",
+     "sessionId": "3c1ac23f-3a0f-64ac-8368-45ff1c0dddd4",
+     "turnId": "turn-fc22e9d260da328034fdbe86ab3c2c1b",
+     "inputEntryId": null,
+     "createdAt": 1797170474825,
+     "updatedAt": 1797170474825,
+     "generationStatus": "completed",
+     "relatedEntryId": null,
+     "type": "message",
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Run `ls` with your shell tool, then say how many entries there are, in one short sentence."
+      }
+     ],
+     "source": "turn_start",
+     "userDisplayContent": null,
+     "outcome": null
+    }
+   }
+  },
+  {
+   "method": "history/entryAdded",
+   "params": {
+    "eventId": 9,
+    "sessionId": "3c1ac23f-3a0f-64ac-8368-45ff1c0dddd4",
+    "emittedAt": 1797170475506,
+    "turnId": "turn-fc22e9d260da328034fdbe86ab3c2c1b",
+    "entry": {
+     "id": "effect-302b1627-5e92-5525-9078-b9b84b6d00e3",
+     "sessionId": "3c1ac23f-3a0f-64ac-8368-45ff1c0dddd4",
+     "turnId": "turn-fc22e9d260da328034fdbe86ab3c2c1b",
+     "inputEntryId": "7f4aa385-a446-4693-a7f7-f76a35725b78",
+     "createdAt": 1797170475501,
+     "updatedAt": 1797170475501,
+     "generationStatus": "in_progress",
+     "relatedEntryId": null,
+     "type": "effect",
+     "title": "file_system.bash",
+     "detail": {
+      "toolName": "file_system.bash",
+      "display": {
+       "summary": "bash: ls",
+       "content": null,
+       "suffix": "",
+       "verb": "Running",
+       "message": "ls",
+       "settledVerb": "Ran",
+       "settledMessage": "ls",
+       "statusText": "Running command"
+      },
+      "kind": "shell",
+      "input": {
+       "command": "ls"
+      }
+     },
+     "state": {
+      "status": "running",
+      "outputText": ""
+     },
+     "toolCallId": "chatcmpl-tool-853b9224cb14e1e5"
+    }
+   }
+  },
+  {
+   "method": "history/entryUpdated",
+   "params": {
+    "eventId": 13,
+    "sessionId": "3c1ac23f-3a0f-64ac-8368-45ff1c0dddd4",
+    "emittedAt": 1797170475609,
+    "turnId": "turn-fc22e9d260da328034fdbe86ab3c2c1b",
+    "entryId": "effect-302b1627-5e92-5525-9078-b9b84b6d00e3",
+    "patch": [
+     {
+      "op": "replace",
+      "path": "/updatedAt",
+      "value": 1797170475601
+     },
+     {
+      "op": "replace",
+      "path": "/generationStatus",
+      "value": "completed"
+     },
+     {
+      "op": "add",
+      "path": "/state/output",
+      "value": {
+       "stdout": "a.txt\n",
+       "stderr": "",
+       "output": "",
+       "truncated": false
+      }
+     },
+     {
+      "op": "add",
+      "path": "/state/durationMs",
+      "value": 0
+     },
+     {
+      "op": "add",
+      "path": "/state/display",
+      "value": {
+       "success": true,
+       "verb": "Ran",
+       "message": "ls",
+       "warnings": [],
+       "approvalNote": null,
+       "suffix": ""
+      }
+     },
+     {
+      "op": "add",
+      "path": "/state/decision",
+      "value": "execute"
+     },
+     {
+      "op": "add",
+      "path": "/state/approvalType",
+      "value": "always"
+     },
+     {
+      "op": "add",
+      "path": "/state/approvalSource",
+      "value": "config"
+     },
+     {
+      "op": "replace",
+      "path": "/state/status",
+      "value": "completed"
+     },
+     {
+      "op": "append",
+      "path": "/state/outputText",
+      "value": "a.txt\n"
+     }
+    ]
+   }
+  },
+  {
+   "method": "history/entryAdded",
+   "params": {
+    "eventId": 15,
+    "sessionId": "3c1ac23f-3a0f-64ac-8368-45ff1c0dddd4",
+    "emittedAt": 1797170475956,
+    "turnId": "turn-fc22e9d260da328034fdbe86ab3c2c1b",
+    "entry": {
+     "id": "assistant-8af52564-9c26-51c6-bdb2-77ac1f813d2a",
+     "sessionId": "3c1ac23f-3a0f-64ac-8368-45ff1c0dddd4",
+     "turnId": "turn-fc22e9d260da328034fdbe86ab3c2c1b",
+     "inputEntryId": "7f4aa385-a446-4693-a7f7-f76a35725b78",
+     "createdAt": 1797170475954,
+     "updatedAt": 1797170475954,
+     "generationStatus": "in_progress",
+     "relatedEntryId": null,
+     "type": "message",
+     "role": "assistant",
+     "content": [
+      {
+       "type": "text",
+       "text": "There"
+      }
+     ],
+     "source": "harness",
+     "userDisplayContent": null,
+     "outcome": null
+    }
+   }
+  },
+  {
+   "method": "history/entryUpdated",
+   "params": {
+    "eventId": 18,
+    "sessionId": "3c1ac23f-3a0f-64ac-8368-45ff1c0dddd4",
+    "emittedAt": 1797170475996,
+    "turnId": "turn-fc22e9d260da328034fdbe86ab3c2c1b",
+    "entryId": "assistant-8af52564-9c26-51c6-bdb2-77ac1f813d2a",
+    "patch": [
+     {
+      "op": "replace",
+      "path": "/updatedAt",
+      "value": 1797170475994
+     },
+     {
+      "op": "append",
+      "path": "/content/0/text",
+      "value": " is 1 entry:"
+     }
+    ]
+   }
+  },
+  {
+   "method": "history/entryUpdated",
+   "params": {
+    "eventId": 20,
+    "sessionId": "3c1ac23f-3a0f-64ac-8368-45ff1c0dddd4",
+    "emittedAt": 1797170476040,
+    "turnId": "turn-fc22e9d260da328034fdbe86ab3c2c1b",
+    "entryId": "assistant-8af52564-9c26-51c6-bdb2-77ac1f813d2a",
+    "patch": [
+     {
+      "op": "replace",
+      "path": "/updatedAt",
+      "value": 1797170476038
+     },
+     {
+      "op": "append",
+      "path": "/content/0/text",
+      "value": " `a.txt`."
+     }
+    ]
+   }
+  },
+  {
+   "method": "history/entryUpdated",
+   "params": {
+    "eventId": 22,
+    "sessionId": "3c1ac23f-3a0f-64ac-8368-45ff1c0dddd4",
+    "emittedAt": 1797170476049,
+    "turnId": "turn-fc22e9d260da328034fdbe86ab3c2c1b",
+    "entryId": "assistant-8af52564-9c26-51c6-bdb2-77ac1f813d2a",
+    "patch": [
+     {
+      "op": "replace",
+      "path": "/createdAt",
+      "value": 1797170476042
+     },
+     {
+      "op": "replace",
+      "path": "/updatedAt",
+      "value": 1797170476042
+     },
+     {
+      "op": "replace",
+      "path": "/generationStatus",
+      "value": "completed"
+     },
+     {
+      "op": "replace",
+      "path": "/outcome",
+      "value": {
+       "type": "committed"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "method": "turn/completed",
+   "params": {
+    "eventId": 24,
+    "sessionId": "3c1ac23f-3a0f-64ac-8368-45ff1c0dddd4",
+    "emittedAt": 1797170476049,
+    "turn": {
+     "id": "turn-fc22e9d260da328034fdbe86ab3c2c1b",
+     "sessionId": "3c1ac23f-3a0f-64ac-8368-45ff1c0dddd4",
+     "status": "completed",
+     "inputEntryId": "7f4aa385-a446-4693-a7f7-f76a35725b78",
+     "startedAt": 1797170474825,
+     "completedAt": 1797170476042,
+     "error": null,
+     "stopReason": null,
+     "queueItemId": null,
+     "retryable": false
+    }
+   }
+  }
+ ],
+ "items": [
+  {
+   "id": "7f4aa385-a446-4693-a7f7-f76a35725b78",
+   "sessionId": "3c1ac23f-3a0f-64ac-8368-45ff1c0dddd4",
+   "turnId": "turn-fc22e9d260da328034fdbe86ab3c2c1b",
+   "inputEntryId": null,
+   "createdAt": 1797170474825,
+   "updatedAt": 1797170474825,
+   "generationStatus": "completed",
+   "relatedEntryId": null,
+   "type": "message",
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Run `ls` with your shell tool, then say how many entries there are, in one short sentence."
+    }
+   ],
+   "source": "turn_start",
+   "userDisplayContent": null,
+   "outcome": null
+  },
+  {
+   "id": "effect-302b1627-5e92-5525-9078-b9b84b6d00e3",
+   "sessionId": "3c1ac23f-3a0f-64ac-8368-45ff1c0dddd4",
+   "turnId": "turn-fc22e9d260da328034fdbe86ab3c2c1b",
+   "inputEntryId": "7f4aa385-a446-4693-a7f7-f76a35725b78",
+   "createdAt": 1797170475501,
+   "updatedAt": 1797170475601,
+   "generationStatus": "completed",
+   "relatedEntryId": null,
+   "type": "effect",
+   "title": "file_system.bash",
+   "detail": {
+    "toolName": "file_system.bash",
+    "display": {
+     "summary": "bash: ls",
+     "content": null,
+     "suffix": "",
+     "verb": "Running",
+     "message": "ls",
+     "settledVerb": "Ran",
+     "settledMessage": "ls",
+     "statusText": "Running command"
+    },
+    "kind": "shell",
+    "input": {
+     "command": "ls"
+    }
+   },
+   "state": {
+    "status": "completed",
+    "output": {
+     "stdout": "a.txt\n",
+     "stderr": "",
+     "output": "",
+     "truncated": false
+    },
+    "outputText": "a.txt\n",
+    "durationMs": 0,
+    "display": {
+     "success": true,
+     "verb": "Ran",
+     "message": "ls",
+     "warnings": [],
+     "approvalNote": null,
+     "suffix": ""
+    },
+    "decision": "execute",
+    "approvalType": "always",
+    "approvalSource": "config"
+   },
+   "toolCallId": "chatcmpl-tool-853b9224cb14e1e5"
+  },
+  {
+   "id": "assistant-8af52564-9c26-51c6-bdb2-77ac1f813d2a",
+   "sessionId": "3c1ac23f-3a0f-64ac-8368-45ff1c0dddd4",
+   "turnId": "turn-fc22e9d260da328034fdbe86ab3c2c1b",
+   "inputEntryId": "7f4aa385-a446-4693-a7f7-f76a35725b78",
+   "createdAt": 1797170476042,
+   "updatedAt": 1797170476042,
+   "generationStatus": "completed",
+   "relatedEntryId": null,
+   "type": "message",
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "There is 1 entry: `a.txt`."
+    }
+   ],
+   "source": "harness",
+   "userDisplayContent": null,
+   "outcome": {
+    "type": "committed"
+   }
+  }
+ ]
+}

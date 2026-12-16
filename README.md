@@ -4,7 +4,7 @@
 
 <h1 align="center">Seshboard</h1>
 
-<p align="center">A fast app for Mac, Windows and Linux to run and keep track of your Claude Code sessions, across all your Claude accounts.</p>
+<p align="center">A fast app for Mac, Windows and Linux to run and keep track of your Claude Code sessions, and those of your other coding agents.</p>
 
 <p align="center">
   <a href="https://github.com/estruyf/seshboard/releases/latest"><b>Download for Mac, Windows or Linux</b></a> · <a href="https://seshboard.app/">Docs</a> · <code>brew install --cask estruyf/tap/seshboard</code>
@@ -16,7 +16,7 @@
 
 Seshboard puts all your Claude Code sessions in one window: the ones you start in the app, and the ones running in your terminal. Start new sessions, see at a glance which ones are working or waiting for you, approve permissions, and pick up any past conversation where you left off.
 
-It uses the Claude Code you already have installed, with your login, settings, commands and skills. Nothing extra to sign in to. Use more than one Claude account, like a personal plan and a work one? Add each as a profile and see all their sessions in the same list.
+It uses the Claude Code you already have installed, with your login, settings, commands and skills. Nothing extra to sign in to. Use more than one Claude account, like a personal plan and a work one? Add each as a profile and see all their sessions in the same list. GitHub Copilot, OpenAI Codex, Google Antigravity and Mistral Vibe work the same way: add a profile, and their sessions join the list.
 
 **Why Seshboard?** *Sesh* is short for sessions: the sessions your agents run. *Board* is the one app where you manage them all.
 
@@ -37,7 +37,7 @@ It uses the Claude Code you already have installed, with your login, settings, c
 - One list of all your sessions, newest first, across every project. Sessions you haven't touched for a while move to **Done**, out of the way, and each says why ("Done" or "Inactive 3 days"). You can mark one done yourself too, even while it works: it comes back when it needs you or has finished. Nothing is deleted; to remove a session for good, delete it (it goes to the Trash).
 - Select several sessions with ⌘-click or ⇧-click to mark them done or reopen them together.
 - See at a glance which sessions are **working**, **waiting for you**, **finished** or **unread**. Sort the sidebar by **Quickest to unblock** to see the sessions that wait for you first, then the unread ones by how long they take to review.
-- **Catch-up:** when a session finishes, a short briefing says what you asked, the one thing it needs from you next, whether the tests passed and how much changed, with a key for every action.
+- **Catch-up (off by default, in Settings › Conversation):** when a session finishes, a short briefing says what you asked, the one thing it needs from you next, whether the tests passed and how much changed, with a key for every action.
 - Filter by one of your projects, filter by title, and pin the sessions you keep coming back to.
 - Close a section of the sidebar (Working, Queue, Pinned, Open) by clicking its header, or ← and → on it; ⌥-click closes or opens them all. A closed section keeps its count and says what's unread, and the session you have open stays visible under it.
 - **Search every conversation** (⌘⇧F): your prompts and Claude's replies across all sessions, with the matching words highlighted. Pick a result to jump straight to that message.
@@ -69,11 +69,16 @@ It uses the Claude Code you already have installed, with your login, settings, c
   - **Fork** from any of Claude's replies.
 - **Copy** any message from the same hover toolbar: your prompts and commands as you typed them, Claude's replies as Markdown. You can also select text in any message and press ⌘C.
 
+**Let it work for you**
+- **Companions:** agents you name that stay in Seshboard. A companion starts and follows sessions in your projects, keeps notes across jobs, and can give you a daily brief or take on regular duties. You choose how much it may do without asking. See [Companions](https://seshboard.app/companions/overview/).
+- **Canvases:** your own dashboards and small tools inside Seshboard, for one project or all of them. Type `/create-canvas`, say what it should do, and an agent builds it. See [Canvases](https://seshboard.app/canvases/overview/).
+- **Your other computers:** pair them and see their sessions here. Agents can start, read and message sessions there, as far as each computer allows. See [Other computers](https://seshboard.app/other-computers/).
+
 **Stay on top of things**
 - A notification and Dock badge when a session needs you or finishes, so you can leave it running in the background.
 - A **queue** of prompts to start next, each one saying when it's ready (when its project is free), or starting by itself once the session it waits for finishes. See [Queue](#queue).
 - **Schedules** that start a prompt at set times, every day, on weekdays, on the days you pick or once a month. See [Schedules](#schedules).
-- **Triggers** that start a session when CI fails on a branch, or when an issue is labelled or assigned to you. See [Triggers](#triggers).
+- **Triggers** that start a session when CI fails on a branch, when an issue is labelled or assigned to you, or when a pull request asks for your review. See [Triggers](#triggers).
 - **Unsent messages** are kept, also after you quit. See [Unsent messages](#unsent-messages).
 - **Saved prompts** with blanks: type / in any message box, pick one, fill in an issue, a pull request, a branch or your own options, and send. Keep them for every project, for one project just for you, or share them with the project in its `.seshboard.json`. See [Saved prompts](https://seshboard.app/sessions/saved-prompts/).
 - An optional **focus limit**: how many sessions you want going at the same time, so starting another doesn't come at the cost of the ones already running. See [Focus limit](#focus-limit).
@@ -93,6 +98,7 @@ It uses the Claude Code you already have installed, with your login, settings, c
 - **Home** (⌘⇧H, or **Home** on the rail) shows what needs you, what is working, and your projects. **Upcoming** (⌘⇧Y) shows your queue, the scheduled runs of the next 7 days and every schedule, across projects. **Close a session** with the × in its header to go back to Home. A session that is working keeps running; pick it in the sidebar to open it again.
 - **Tools** (below the message box): the session's MCP servers, with their status and tools (turn them on or off, or reconnect, while the session runs in Seshboard), plus its skills, commands, agents and plugins.
 - A built-in terminal per session: ⌘J (or **Terminal** in the header) opens a shell in the session's folder. Outside a session, ⌘J opens a terminal too: in the project's folder on its page, otherwise in your home folder. **⋯ → Open in → Claude Code** opens the session in the full Claude Code terminal interface.
+- When a session's folder is removed (an agent removed its own worktree), the session moves to the repository's main checkout, or the nearest folder that is still there, and says so. Claude Code starts again there once its turn is over, and the terminal and run buttons follow. Seshboard never makes the removed folder again.
 - **Project actions**: one-click buttons for things like *Commit*, *Test* or *Publish*, running a command or sending Claude a prompt. See [Project actions](docs/project-actions.md).
 - **Open in** your editor, terminal or Finder (⌘O), or on GitHub. Click a file path in the conversation to show it in Finder, or ⇧-click to open it in your editor at that line.
 - **Continue in VS Code** (under **⋯** in the session header): stops the session in Seshboard and opens it in Claude Code's VS Code extension, in the window for its folder.
@@ -218,11 +224,13 @@ On Windows and Linux, ⌘ is Ctrl, ⌥ is Alt and ⇧ is Shift, and the app show
 |  | Go forward (No key by default: use the title bar's Forward, the mouse's forward button, or the command palette) |
 | ⌘1 to ⌘9 | Start in a project (on Home; with what you typed in the start box as the prompt) |
 | ⌘⇧Y | Upcoming: queued and scheduled |
+| ⌘⌥T | Triggers: every trigger and its switches |
 | ⌘⇧T | Activity: what you did per day |
 |  | Open usage (No key by default: use the command palette, or click a usage bar) |
 | ⌘, | Settings |
 | ⌘/ | Keyboard shortcuts |
 | ⌘⇧. | Turn Minimal mode on or off (Shows less at once: one-line sessions, no chips, no counts) |
+| ⌘⌥D | Do not disturb for 1 hour, or turn it off (Holds notifications, sounds, the Dock and phone pushes. Sessions keep running) |
 | ⌘↩ | Start new work in the background (in the menu bar's panel) |
 | ⌘0 | Open Seshboard (in the menu bar's panel) |
 | ⌃⌥Space | Quick start: start a session from any app (in any app; Change it in Settings › General › Quick start) |
@@ -250,6 +258,7 @@ On Windows and Linux, ⌘ is Ctrl, ⌥ is Alt and ⇧ is Shift, and the app show
 | ⌘D | Bookmark the page, or edit its bookmark (while a page or its address bar has focus) |
 | ⌘R | Reload the page (with a browser page on screen; The page on screen, wherever the focus is) |
 | ⌘⇧R | Hard reload the page (with a browser page on screen; Skips the cache, so changed scripts, styles and pictures load fresh) |
+| ⌘Y | Browser history (with a browser on screen; The pages you opened, by day. In a session's browser it starts on that session's) |
 | ⌘[ | Back in the page (while a page has focus) |
 | ⌘] | Forward in the page (while a page has focus) |
 | ⌘J or ⌃` | Show or hide the terminal |
@@ -264,6 +273,7 @@ On Windows and Linux, ⌘ is Ctrl, ⌥ is Alt and ⇧ is Shift, and the app show
 | ⌃⇥ | Next session (in the sidebar's order) |
 | ⌃⇧⇥ | Previous session (in the sidebar's order) |
 | ⌘⇧U | Next session that needs you |
+|  | Go to the next waiting session (The one that waited longest; No key by default: use the line under the conversation after you answer, or the command palette) |
 | ⌘⌥O | Open this session in a new window (in a session; Closing that window puts nothing away: the session keeps running) |
 | ↑ or ↓ | Move through sessions (in the sidebar) |
 | ⌘-click or ⇧-click or ⇧↑ or ⇧↓ | Select several sessions (in the sidebar) |
@@ -343,6 +353,7 @@ On Windows and Linux, ⌘ is Ctrl, ⌥ is Alt and ⇧ is Shift, and the app show
 | ⌘↩ | Create the pull request (in Create pull request) |
 | ⌘O | Open the folder in your editor |
 | Esc then Esc | Stop Claude (while Claude is working; Press once if you turned that off in Settings › Conversation) |
+| ⌃B on macOS, Ctrl+Alt+B on Windows and Linux | Run in background (while Claude runs a command or an agent; Sends it to the background and goes on, as Ctrl+B does in the terminal) |
 | ⌘⇧↩ | Send now (while Claude is working; Stops what Claude is doing so your message runs right away) |
 | ⌥↩ | Queue or steer, the other way (while Claude is working; Does what Enter doesn't: steers when Enter queues, queues when Enter steers) |
 | ⇧⇥ | Switch permission mode (in the message box) |
@@ -363,6 +374,10 @@ On Windows and Linux, ⌘ is Ctrl, ⌥ is Alt and ⇧ is Shift, and the app show
 | ⇥ | Next blank (in a saved prompt; After the last blank, on to the text under the prompt) |
 | ⇧⇥ | Previous blank (in a saved prompt; Backspace in an empty blank takes it out of the prompt) |
 | ↑ or ↓ | Bring back an earlier message (at the start of your text; Esc goes back to what you were typing) |
+| ⌥↑ or ⌥↓ | Highlight a message to reply to (in a companion's chat, with the message box empty; Esc takes the highlight off) |
+| R | Reply to the highlighted message (in a companion's chat, with a message highlighted and the message box empty, or a job's card focused; The reply quotes it. Esc or × cancels the reply) |
+| ⌘⇧↩ | Send to the other target once (in a job's thread in a companion's chat; To the companion when the switch says The session, and the other way round. The switch stays as it is) |
+| ⌘⌥J | Find a job (in a companion's chat; Opens Done in the job tray with its search. ⌘J is the terminal) |
 
 **Permissions and questions**
 
@@ -410,6 +425,7 @@ On Windows and Linux, ⌘ is Ctrl, ⌥ is Alt and ⇧ is Shift, and the app show
 
 | Shortcut | What it does |
 |---|---|
+| ⌥↑ or ⌥↓ | Move a project in Settings › Triggers › Projects in order, or a model in Settings › Profiles › Models in the menu (on a project's or a model's arrows in the list; Or drag it) |
 | ⌘F | Search settings |
 | Esc | Close Settings |
 
@@ -419,7 +435,7 @@ In the command palette, the first character picks what it lists: `>` commands, `
 
 Right-click a session for more: rename it, open it beside, pin, mark it done, open its folder, copy its ID, or delete it. Middle-click a finished session to mark it done in one go. With several sessions selected, right-click one of them to mark them done or reopen them all at once.
 
-Drag the sidebar's right edge to make it wider or narrower; double-click the edge to reset it. Drag it further in and it snaps to a narrow rail with one project icon per session (hover one to see its title and what it's doing), and further still to hide it. Drag the edge out again to open it. ⌘B, the sidebar button at the left of the header, and the command palette do the same; Settings → Sidebar chooses whether collapsing shows the rail or hides the sidebar. Seshboard remembers the width and the state. With the sidebar hidden, a pill in the header says when sessions need you, and ⌃⇥, ⌘⇧U and ⌘P take you between sessions.
+Drag the sidebar's right edge to make it wider or narrower; double-click the edge to reset it. ⌘B, the panel button in the title bar, or a click on the selected item on the rail closes the sidebar and opens it again. Seshboard remembers the width and the state. ⌃⇥, ⌘⇧U and ⌘P take you between sessions while it is closed.
 
 ## Settings
 
@@ -427,21 +443,22 @@ Open Settings with ⌘, or the gear at the bottom of the rail. While it is open,
 
 - **General:** *Open at login* opens Seshboard when you log in (handy on a virtual machine that restarts by itself), and what it shows when it opens: *The last session* (the default; only if the sidebar lists it, so not a session from another app while those are hidden) or *New session*. You can also turn off the "Ask before quitting" prompt.
 
-- **Theme:** *Appearance* is Match System, Light or Dark. Under it, pick a [theme](#themes): Demo Time (the default), Catppuccin, Nord (dark only), Solarized, one of the nine that match the app icons (Graphite, Midnight, Paper, Signal, Forest, Plum, Aluminium, Ocean, Neon), or one you imported.
-- **Sidebar:** *Large icons* (easy to spot each project), *Standard*, or *Compact* (one line per session). *Show sessions from other apps* also lists sessions from the terminal, Claude desktop and your editor (off by default), and notifies you when a terminal session is waiting.
-- **Projects:** *Project order* picks how New session, Home and the command palette list your projects: *Recent* (the ones you used last first, the default) or *Your order* (the order you set in Projects). *Clone from GitHub* (off by default) starts a project from a GitHub URL: New session clones it into the *Clone into* folder, adds it to your projects and runs your first prompt there. Before the first session in a clone that brings hooks, MCP servers or permission rules, Seshboard lists them and asks.
+- **Appearance:** *Light or dark* is Match System, Light or Dark. Under it, pick a [theme](#themes): Demo Time (the default), Catppuccin, Nord (dark only), Solarized, one of the nine that match the app icons (Graphite, Midnight, Paper, Signal, Forest, Plum, Aluminium, Ocean, Neon), or one you imported.
+- **Appearance › Sidebar:** *Large icons* (easy to spot each project), *Standard*, or *Compact* (one line per session). *Show sessions from other apps* also lists sessions from the terminal, Claude desktop, your editor and your other agents (off by default), and notifies you when a terminal session is waiting.
+- **Projects and sessions:** *Project order* picks how New session, Home and the command palette list your projects: *Recent* (the ones you used last first, the default) or *Your order* (the order you set in Projects). *Clone from GitHub* (off by default) starts a project from a GitHub URL: New session clones it into the *Clone into* folder, adds it to your projects and runs your first prompt there. Before the first session in a clone that brings hooks, MCP servers or permission rules, Seshboard lists them and asks.
 - **Conversation:** *Summarised* (the default) shows each run of tool calls as one line, like Claude Code: what Claude is doing right now, or what it did, with how long it took. Click it to see the steps, and a step to see its details. *Every step* shows each tool call as its own card.
-- **Notifications and sounds:** two cards, each with its own switch. *Notifications* (on by default) turns the notifications for sessions that need you, finish or stop with an error, and for project actions that end, on or off; the Dock badge stays either way. *Send a test notification* checks that they come through, and the page says so when notifications are off for Seshboard in System Settings. *Sounds* (off by default) plays a sound per moment, with notifications on or off: pick the sound for *Needs you*, *Finished*, *Stopped with an error* and *Project action ended* from the system sounds (or *None*), hover one to hear it, play it with ▶, and set the *Volume* for all. Turning sounds off keeps your picks. Neither shows for the session you're looking at.
-- **Focus:** the [focus limit](#focus-limit): on or off, how many sessions at the same time (1 to 10, 3 to start with), *Nudge* or *Strict*, and whether sessions from the terminal and your editor count.
-- **Claude profiles:** use more than one Claude account, for example a personal plan and a work one. Each profile is a Claude Code config folder with its own login, settings, plugins and sessions (`~/.claude` is the first). Add one, sign in there once in a terminal with the command Settings shows (`CLAUDE_CONFIG_DIR=~/.claude-work claude`, then `/login`), and pick the default. *How to set up another profile* under the list walks through it step by step. Link a project to a profile from its menu or the Settings tab of its page; New session shows the profile a folder uses and lets you pick another for one session. With more than one profile, sessions show which account they use, and the usage band shows that account's limits.
-- **VS Code:** what the [VS Code companion](#vs-code-companion) sends, links to install it (Visual Studio Marketplace, or Open VSX for Cursor and Windsurf), and whether an editor is connected right now. *VS Code extension* in the command palette opens it.
-- **Backup:** export your settings to a file and import them again. See [Back up and move your settings](#back-up-and-move-your-settings).
+- **Attention:** two cards, each with its own switch. *Notifications* (on by default) turns the notifications for sessions that need you, finish or stop with an error, and for project actions that end, on or off; the Dock badge stays either way. *Send a test notification* checks that they come through, and the page says so when notifications are off for Seshboard in System Settings. *Sounds* (off by default) plays a sound per moment, with notifications on or off: pick the sound for *Needs you*, *Finished*, *Stopped with an error* and *Project action ended* from the system sounds (or *None*), hover one to hear it, play it with ▶, and set the *Volume* for all. Turning sounds off keeps your picks. Neither shows for the session you're looking at.
+- **Attention › Focus:** the [focus limit](#focus-limit): on or off, how many sessions at the same time (1 to 10, 3 to start with), *Nudge* or *Strict*, and whether sessions from the terminal and your editor count.
+- **Profiles:** use more than one account, for example a personal Claude plan and a work one, or another agent: GitHub Copilot, OpenAI Codex, Google Antigravity or Mistral Vibe. Each Claude profile is a Claude Code config folder with its own login, settings, plugins and sessions (`~/.claude` is the first). Add one, sign in there once in a terminal with the command Settings shows (`CLAUDE_CONFIG_DIR=~/.claude-work claude`, then `/login`), and pick the default. *How to set up another profile* under the list walks through it step by step. Link a project to a profile from its menu or the Settings tab of its page; New session shows the profile a folder uses and lets you pick another for one session. With more than one profile, sessions show which account they use, and the usage band shows that account's limits.
+- **Extensions:** what the [VS Code companion](#vs-code-companion) sends, links to install it (Visual Studio Marketplace, or Open VSX for Cursor and Windsurf), and whether an editor is connected right now. *VS Code extension* in the command palette opens it.
+- **Sync and backup:** keep the same setup on all your computers through your own private Git repository, or export your settings to a file and import them again. See [Back up and move your settings](#back-up-and-move-your-settings).
+- **Companions** and **Canvases:** your companions with their rules, and your canvases with the projects they work on.
 - **Diagnostics:** whether the engine is connected, which Claude Code it found, version numbers and the engine's recent log. Useful when something doesn't work.
 - **About:** the version you're running (and the commit it was built from, handy for bug reports), links to its release notes and the changelog, and the update controls: *Check for Updates*, automatic checks on or off, and the channel. The version also shows at the bottom of the Settings sidebar. Below them, the Claude Code that Seshboard runs: its version, path and how it was installed, the newest version, and an *Update* button when there is one.
 
 ## Themes
 
-A theme sets the colours of the app, the code blocks and the terminal, for light and dark. Pick one in **Settings → Theme** or with *Theme: <name>* in the command palette; it applies at once, and the toast's **Undo** takes you back.
+A theme sets the colours of the app, the code blocks and the terminal, for light and dark. Pick one in **Settings → Appearance** or with *Theme: <name>* in the command palette; it applies at once, and the toast's **Undo** takes you back.
 
 - **Built in:** Demo Time, Catppuccin (Latte and Mocha), Nord and Solarized, and nine themes that match the app icons: Graphite, Midnight, Paper, Signal, Forest, Plum, Aluminium, Ocean and Neon. Nord has only a dark version; in light mode it shows Demo Time.
 - **Import…** (or drop a theme `.json` on the window, outside a session's message box) shows both modes, how many colours the file sets and which are worked out from its background and accent, any text that is hard to read, and its terminal and code colours, before you add it. *Add and use* switches to it right away.
@@ -462,7 +479,7 @@ See [Themes](docs/themes.md) for the file format, every colour and where it show
 
 AI makes starting work easy, and every session you start is one more thing to keep up with. The focus limit helps you not start more than you can follow. Why it helps: [The AI chaos beast in your head](https://www.eliostruyf.com/ai-chaos-beast-head/).
 
-Turn it on in **Settings → Focus** and choose a number (1 to 10). A counter at the bottom of the sidebar shows how many sessions are going, for example `2 / 3`: neutral under the limit, yellow at it, pink over it. Click it to see which ones, sessions that need you first, and open one.
+Turn it on in **Settings → Attention** and choose a number (1 to 10). A counter at the bottom of the sidebar shows how many sessions are going, for example `2 / 3`: neutral under the limit, yellow at it, pink over it. Click it to see which ones, sessions that need you first, and open one.
 
 **What counts.** A session counts while it's on your mind: Claude is **working** on it, it **needs you** (a question or a permission), or it **finished something you haven't read**. Reading the result or marking the session done frees its place; stopped sessions never count. By default only sessions you started or continued in Seshboard count. Turn on *Count terminal and IDE sessions* to also count Claude Code running in your terminal or editor.
 
@@ -504,7 +521,7 @@ A schedule starts a session from a prompt at set times, for work that comes back
 
 ## Triggers
 
-A trigger starts a session when there is work: when CI fails on a branch, or when an open issue gets your label, is assigned to you, or both. Seshboard checks GitHub through the [GitHub CLI](https://cli.github.com) every 5 minutes, on this computer only; no webhook is needed.
+A trigger starts a session when there is work: when CI fails on a branch, when an open issue gets your label, is assigned to you, or both, or when a pull request asks for your review. Seshboard checks GitHub through the [GitHub CLI](https://cli.github.com) every 5 minutes, on this computer only; no webhook is needed.
 
 **Make one.** On a project's **Triggers** tab, choose **New trigger** (or **Start when…** in New session's Start menu, with the prompt you wrote). Pick the source, write the prompt (type `{{` for the event's fields, such as `{{event.title}}`), and check what the sessions run with and how many may run at once. The first check marks what is there as seen; only new failures and issues start a session.
 
@@ -646,11 +663,11 @@ How the connection works: [VS Code companion](docs/vscode-companion.md).
 
 ## Back up and move your settings
 
-To move to a new Mac, restore your setup after a reset, or share a set of actions with someone, use **Settings → Backup** (or *Export settings…* and *Import settings…* in the command palette).
+To move to a new Mac, restore your setup after a reset, or share a set of actions with someone, use **Settings → Sync and backup** (or *Export settings…* and *Import settings…* in the command palette). To keep two computers the same all the time, choose **Set up sync…** there. It uses a private Git repository you pick, and never syncs logins, tokens or transcripts. See [Sync](https://seshboard.app/settings/sync/).
 
-- **Export** saves the parts you tick to one `.json` file: preferences, themes you imported, projects (in your order, with their names, icons and defaults), project actions (global and per project, with shortcuts and worktree setup), and app choices such as your default editor. Pinned and Done sessions are left out unless you tick them; they're only useful on the same Mac, or when you copy `~/.claude` too. Your sessions themselves are never in the file.
+- **Export** saves the parts you tick to one `.json` file: preferences, themes you imported, projects (in your order, with their names, icons and defaults), project actions (global and per project, with shortcuts, worktree setup and the commands you approved), schedules, triggers, pipelines, the queue, saved prompts, browser profiles, bookmarks and favourites, and app choices such as your default editor. Pinned and Done sessions are left out unless you tick them; they're only useful on the same Mac, or when you copy `~/.claude` too. Your sessions themselves are never in the file.
 - **Import** shows what the file would add, change or skip before anything happens. *Merge* (the default) adds what's missing and keeps your own values; *Replace* makes your projects, actions and preferences match the file. A project folder that doesn't exist on this Mac (a different user name, say) can be pointed at another folder, or skipped.
-- Imported shell actions ask for your approval the first time they run, even if you approved them on the other Mac, so a settings file can't run a command you haven't seen.
+- An imported action that runs a shell command asks for your approval the first time it runs. The commands you approved travel with the project actions and run without asking, and the import says how many there are.
 - Before importing, Seshboard saves your current settings in the `backups` folder of its app data. To undo an import, import that file with *Replace*.
 
 ## Your data

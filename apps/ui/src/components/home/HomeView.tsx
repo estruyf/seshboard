@@ -18,10 +18,12 @@ import { StartInProject, UpNext } from './HomeBelow.tsx';
 import { NeedsLane, ReviewLane, WorkingLane } from './HomeLanes.tsx';
 import { HOME_HEIGHT, HOME_WIDTH } from '../newSession/newSessionLayout.ts';
 import { greeting, homeSessions, homeSummary, reviewSessions } from './homeModel.ts';
+import { useHeldRead } from '../../state/heldRead.ts';
 import { HomeStartBox } from './HomeStartBox.tsx';
 import { HomeUsage } from './HomeUsage.tsx';
 import { QueueCard } from './QueueCard.tsx';
 import { UnsentCard } from './UnsentCard.tsx';
+import { SyncNeedsYouCard } from '../sync/SyncNotices.tsx';
 
 function Onboarding() {
   return (
@@ -52,7 +54,9 @@ export function HomeView() {
 
   const rows = useMemo(() => baseRows.filter((row) => inScope(row, scope)), [baseRows, scope]);
   const { needs, working } = useMemo(() => homeSessions(rows), [rows]);
-  const review = useMemo(() => reviewSessions(rows, { now, archiveAfterDays }), [rows, now, archiveAfterDays]);
+  // Sessions read while open keep their card until you leave them (`heldRead.ts`).
+  const heldRead = useHeldRead((s) => s.ids);
+  const review = useMemo(() => reviewSessions(rows, { now, archiveAfterDays }), [rows, now, archiveAfterDays, heldRead]);
   const nameOf = (root: string) => projects.get(root)?.name ?? basename(root);
   const ctx = { now, projects, nameOf };
 
@@ -64,6 +68,7 @@ export function HomeView() {
         <div className="@container flex flex-1 flex-col items-center justify-center gap-8 px-6 pb-16">
           <Onboarding />
           <div className="grid w-full max-w-3xl gap-7">
+            <SyncNeedsYouCard />
             <YesterdayCard now={now} />
             <QueueCard now={now} />
             <SchedulesCard now={now} />
@@ -102,6 +107,7 @@ export function HomeView() {
                 <YesterdayCard now={now} />
                 <UpNext now={now} nameOf={nameOf} />
               </div>
+              <SyncNeedsYouCard />
               <UnsentCard now={now} />
               <QueueCard now={now} />
               <SchedulesCard now={now} />

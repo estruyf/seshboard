@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LimitsState, ResumeAtLimit } from '@seshboard/protocol';
 import { openCacheDatabase, type CacheDatabase } from '../db/database.ts';
+import { moveSessionRows } from '../sessions/sessionIdMove.ts';
 import { LimitStore } from './limitStore.ts';
 import { MAX_RESUME_ATTEMPTS, RESUME_GRACE_MS } from './usageLimit.ts';
 import { UsageLimits } from './usageLimits.ts';
@@ -90,6 +91,19 @@ describe('UsageLimits', () => {
     expect(t.resumed).toEqual(['s1']);
   });
 
+  it('resumes a session that went on under another id (/clear) as the new one, also after a restart', async () => {
+    const t = open();
+    t.limits.hit('default', 's1', stop());
+    t.limits.arm('s1', true);
+    moveSessionRows(t.cache.db, 's1', 's2');
+    t.limits.sessionMoved('s1', 's2');
+    expect(t.limits.state().resumes.map((r) => r.sessionId)).toEqual(['s2']);
+    expect(t.limits.of('default')!.sessionIds).toEqual(['s2']);
+    expect(open().limits.state().resumes.map((r) => r.sessionId)).toEqual(['s2']);
+    await vi.advanceTimersByTimeAsync(HOUR + RESUME_GRACE_MS);
+    expect(t.resumed).toEqual(['s2']);
+  });
+
   it('keeps an armed resume when the app restarts, and sends it once, shortly after start when it was missed', async () => {
     const first = open();
     first.limits.hit('default', 's1', stop());
@@ -145,6 +159,23 @@ describe('UsageLimits', () => {
     const untimed = open({ mode: 'always' });
     untimed.limits.hit('work', 's9', stop(null));
     expect(untimed.limits.state().resumes.map((r) => r.sessionId)).toEqual(['s1']);
+  });
+
+  it('never arms a limit that resumes nothing by itself, in any mode, and says so', () => {
+    const t = open({ mode: 'always' });
+    t.limits.hit('default', 's1', { kind: 'premium_requests', resetsAt: null, message: 'Quota used up', resumes: false });
+    expect(t.limits.of('default')).toMatchObject({ resumes: false });
+    expect(t.limits.state().resumes).toEqual([]);
+    expect(() => t.limits.arm('s1', true)).toThrow(/too slowly/);
+    // Even with a reset time, and across a restart.
+    t.limits.hit('default', 's2', { ...stop(), resumes: false });
+    expect(t.limits.state().resumes).toEqual([]);
+    expect(open().limits.of('default')).toMatchObject({ resumes: false });
+    // A turn that gets through clears it, and the next limit resumes again.
+    t.limits.ok('default', 's1');
+    t.limits.hit('default', 's3', stop());
+    expect(t.limits.of('default')!.resumes).toBeUndefined();
+    expect(t.limits.state().resumes.map((r) => r.sessionId)).toEqual(['s3']);
   });
 
   it('refuses to arm without a reset time, and can be disarmed', () => {

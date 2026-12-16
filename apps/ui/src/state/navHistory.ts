@@ -4,15 +4,20 @@ import { leafIds, type Tile } from './tiling.ts';
 
 /** A place the main area can show, as the mouse's back and forward buttons return to it. Home is a session place with no session. */
 export type NavPlace =
-  | { view: 'session'; layout: Tile | null; active: string | null }
+  /** `companion`: a companion's view was on (its id), so back and forward enter and leave it as steps of their own. */
+  /** `thread`: a job's thread was open beside the active companion chat (its job), a step of its own too. */
+  | { view: 'session'; layout: Tile | null; active: string | null; companion?: string; thread?: string }
   | { view: 'new' }
   | { view: 'settings'; section: SettingsSection; from: Exclude<MainView, 'settings'> }
   | { view: 'projects' }
   | { view: 'project'; root: string; tab: ProjectTab }
   | { view: 'usage'; profileId: string | null }
   | { view: 'upcoming' }
+  | { view: 'triggers' }
   | { view: 'activity' }
   | { view: 'browser' }
+  /** One of your canvases across the main area, from the activity bar. */
+  | { view: 'canvas'; id: string }
   /** A paired computer's page (its sessions are panes, in a session place). */
   | { view: 'remote'; computerId: string };
 
@@ -34,10 +39,13 @@ const samePlace = (a: NavPlace, b: NavPlace) => JSON.stringify(a) === JSON.strin
 /** Another tab of the same project, page of Settings, or arrangement, sizes or active pane of the same sessions: it changes the entry instead of adding one. */
 function sameStop(a: NavPlace, b: NavPlace): boolean {
   // The same sessions in any arrangement (panes moved, swapped, resized, another one active) are the same stop; opening or closing a pane is a new one.
-  if (a.view === 'session' && b.view === 'session') return JSON.stringify(leafIds(a.layout).sort()) === JSON.stringify(leafIds(b.layout).sort());
+  // Entering or leaving a companion's view is a stop of its own, even on the same chat.
+  // So is opening another job's thread beside a companion's chat.
+  if (a.view === 'session' && b.view === 'session') return (a.companion ?? null) === (b.companion ?? null) && (a.thread ?? null) === (b.thread ?? null) && JSON.stringify(leafIds(a.layout).sort()) === JSON.stringify(leafIds(b.layout).sort());
   if (a.view === 'project' && b.view === 'project') return a.root === b.root;
   // Another remote session is another stop, as another local one is.
   if (a.view === 'remote' && b.view === 'remote') return a.computerId === b.computerId;
+  if (a.view === 'canvas' && b.view === 'canvas') return a.id === b.id;
   return a.view === b.view;
 }
 

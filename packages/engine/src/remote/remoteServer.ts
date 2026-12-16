@@ -29,6 +29,14 @@ import {
   REMOTE_FEATURE_THEME,
   REMOTE_FEATURE_STARTED_BY,
   REMOTE_FEATURE_FILES,
+  REMOTE_FEATURE_AUTOMATION,
+  REMOTE_FEATURE_AGENTS,
+  REMOTE_FEATURE_AGENT_MESSAGES,
+  REMOTE_FEATURE_AGENT_LINKS,
+  REMOTE_FEATURE_PAIR_BACK,
+  REMOTE_FEATURE_AGENTS_PEER,
+  REMOTE_FEATURE_PROVIDER_EFFORT,
+  REMOTE_FEATURE_APPROVAL_CHOICES,
   REMOTE_FEATURE_COMMANDS,
   REMOTE_FEATURE_UPDATE,
   REMOTE_FEATURE_ARCHIVED,
@@ -36,6 +44,18 @@ import {
   REMOTE_FEATURE_PIPELINES,
   REMOTE_FEATURE_PUSH_AWAY,
   REMOTE_FEATURE_ORCHESTRATOR,
+  REMOTE_FEATURE_COMPANIONS,
+  REMOTE_FEATURE_COMPANION_RELAY,
+  REMOTE_FEATURE_THREAD_RELAY,
+  REMOTE_FEATURE_COMPANION_SEEN,
+  REMOTE_FEATURE_COMPANION_CARDS,
+  REMOTE_FEATURE_COMPANION_PANEL,
+  REMOTE_FEATURE_COMPANION_CHATS,
+  REMOTE_FEATURE_AGENT_COMPANIONS,
+  REMOTE_FEATURE_COMPANION_WORK,
+  REMOTE_FEATURE_COMPANION_OWN_ANSWER,
+  REMOTE_FEATURE_AGENT_RELAY,
+  REMOTE_FEATURE_AGENT_READ_STARTED,
   REMOTE_FEATURE_PUSH_KEY,
   REMOTE_FEATURE_QUEUE_MOVE,
   REMOTE_FEATURE_QUEUE_SEND_NOW,
@@ -65,7 +85,8 @@ interface Caller {
 }
 
 /** Every remote request but `hello`, which the server answers; `device` is the phone that asks. */
-export type RemoteHandlers = (device: RemoteDevice) => Omit<Handlers<RemoteContract>, 'hello'>;
+/** `features` reads what this connection said it shows, when it is asked. */
+export type RemoteHandlers = (device: RemoteDevice, features: () => ReadonlySet<string>) => Omit<Handlers<RemoteContract>, 'hello'>;
 
 export interface RemoteServerOptions {
   /** The engine's identity key, the one in the QR code. */
@@ -76,8 +97,10 @@ export interface RemoteServerOptions {
   appVersion: string;
   /** What the phone calls this computer ("Elio's iMac"); asked once, at the first connection. */
   computerName?: () => string;
-  /** The app icon colourway the phone shows (Settings › Theme › App icon), for hello; Graphite without it. */
+  /** The app icon colourway the phone shows (Settings › Appearance › App icon), for hello; Graphite without it. */
   appIcon?: () => string;
+  /** This engine has companions (#424): hello lists `REMOTE_FEATURE_COMPANIONS`. */
+  companions?: boolean;
   /**
    * The remote app's origins: a socket from a page anywhere else is refused. Browsers always send `Origin` on a
    * WebSocket and a page can't fake it, so another site open on the phone or this computer can't reach the engine.
@@ -165,7 +188,7 @@ export class Backoff {
 export class RemoteServer {
   private server: Server | null = null;
   private readonly sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME, perMessageDeflate: false });
-  private readonly connections = new Map<WebSocket, RemoteConnection & { rpc: RpcServer<RemoteContract> }>();
+  private readonly connections = new Map<WebSocket, RemoteConnection & { rpc: RpcServer<RemoteContract>; features: ReadonlySet<string> }>();
   private readonly pending = new Set<WebSocket>();
   /** The page each socket came from, so `closeRefused` can tell which aren't let in any more. */
   private readonly origins = new WeakMap<WebSocket, string>();
@@ -241,9 +264,14 @@ export class RemoteServer {
     this.backoff.clear();
   }
 
-  /** Sends an event to every connected phone (the hub decides what each may see). */
-  each(fn: (rpc: RpcServer<RemoteContract>, deviceId: string) => void): void {
-    for (const connection of this.connections.values()) fn(connection.rpc, connection.deviceId);
+  /** How many phones are connected now: what is only for them isn't built while there are none. */
+  connectionCount(): number {
+    return this.connections.size;
+  }
+
+  /** Sends an event to every connected phone (the hub decides what each may see). `features` is what that connection said it shows (`hello`'s `client.features`); one from before shows none. */
+  each(fn: (rpc: RpcServer<RemoteContract>, deviceId: string, features: ReadonlySet<string>) => void): void {
+    for (const connection of this.connections.values()) fn(connection.rpc, connection.deviceId, connection.features);
   }
 
   /** Only the socket lives here: the app's page comes from its own site. */
@@ -367,7 +395,7 @@ export class RemoteServer {
         this.options.log('info', `Remote: ${known.name} connected from ${address}${from.waiting ? ', which waits after refused attempts' : ''}`);
         this.options.devices.touch(known.id, this.options.address?.() ?? null);
         this.pending.delete(ws);
-        this.connections.set(ws, { deviceId: known.id, name: known.name, since: Date.now(), rpc });
+        this.connections.set(ws, { deviceId: known.id, name: known.name, since: Date.now(), rpc, features: new Set() });
         this.connectionsChanged();
       },
     });
@@ -376,8 +404,13 @@ export class RemoteServer {
       remoteContract,
       transport,
       {
-        ...this.options.handlers(known),
-        hello: () => ({ app: { version: this.options.appVersion }, device: { id: known.id, name: known.name }, computer: { name: this.computerName() }, features: [REMOTE_FEATURE_ATTACHMENTS, REMOTE_FEATURE_USAGE_TOKENS, REMOTE_FEATURE_ACTIVITY, REMOTE_FEATURE_BRANCHES, REMOTE_FEATURE_WORKTREE_BASE, REMOTE_FEATURE_MARK_UNREAD, REMOTE_FEATURE_PUSH_KEY, REMOTE_FEATURE_PUSH_AWAY, REMOTE_FEATURE_CLONE, REMOTE_FEATURE_COSTS, REMOTE_FEATURE_LIMITS, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, REMOTE_FEATURE_THEME, REMOTE_FEATURE_STARTED_BY, REMOTE_FEATURE_UPDATE, REMOTE_FEATURE_ARCHIVED, REMOTE_FEATURE_FILES, REMOTE_FEATURE_COMMANDS, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_ORCHESTRATOR], appIcon: this.options.appIcon?.() ?? DEFAULT_APP_ICON }),
+        ...this.options.handlers(known, () => this.connections.get(ws)?.features ?? new Set()),
+        hello: ({ client }) => {
+          // What this client shows is remembered for as long as it is connected, per connection: `each` and the handlers read it.
+          const connection = this.connections.get(ws);
+          if (connection) connection.features = new Set(client.features ?? []);
+          return { app: { version: this.options.appVersion }, device: { id: known.id, name: known.name }, computer: { name: this.computerName() }, features: [REMOTE_FEATURE_ATTACHMENTS, REMOTE_FEATURE_USAGE_TOKENS, REMOTE_FEATURE_ACTIVITY, REMOTE_FEATURE_BRANCHES, REMOTE_FEATURE_WORKTREE_BASE, REMOTE_FEATURE_MARK_UNREAD, REMOTE_FEATURE_PUSH_KEY, REMOTE_FEATURE_PUSH_AWAY, REMOTE_FEATURE_CLONE, REMOTE_FEATURE_COSTS, REMOTE_FEATURE_LIMITS, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, REMOTE_FEATURE_THEME, REMOTE_FEATURE_STARTED_BY, REMOTE_FEATURE_UPDATE, REMOTE_FEATURE_ARCHIVED, REMOTE_FEATURE_FILES, REMOTE_FEATURE_COMMANDS, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_ORCHESTRATOR, REMOTE_FEATURE_AUTOMATION, REMOTE_FEATURE_AGENTS, REMOTE_FEATURE_AGENT_MESSAGES, REMOTE_FEATURE_AGENT_LINKS, REMOTE_FEATURE_PAIR_BACK, REMOTE_FEATURE_AGENTS_PEER, REMOTE_FEATURE_PROVIDER_EFFORT, REMOTE_FEATURE_APPROVAL_CHOICES, REMOTE_FEATURE_AGENT_READ_STARTED, REMOTE_FEATURE_AGENT_RELAY, ...(this.options.companions ? [REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_AGENT_COMPANIONS, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_THREAD_RELAY, REMOTE_FEATURE_COMPANION_SEEN, REMOTE_FEATURE_COMPANION_PANEL, REMOTE_FEATURE_COMPANION_CHATS, REMOTE_FEATURE_COMPANION_WORK, REMOTE_FEATURE_COMPANION_CARDS, REMOTE_FEATURE_COMPANION_OWN_ANSWER] : [])], appIcon: this.options.appIcon?.() ?? DEFAULT_APP_ICON };
+        },
       },
       { onUnexpectedError: (method, error) => this.options.log('error', `Remote ${method} failed: ${error instanceof Error ? error.message : String(error)}`) },
     );
@@ -437,7 +470,10 @@ export class RemoteServer {
         if (!claimed || asked || pairing.generation !== generation) throw new RpcError('DENIED', 'Pairing is closed');
         asked = true;
         const allowed = await pairing.ask(name, pairingCode(session.handshakeHash));
-        if (!allowed) throw new RpcError('DENIED', 'Pairing was not allowed on the computer');
+        if (!allowed) {
+          this.options.log('info', `Remote: pairing ${name} was not allowed (denied, timed out or cancelled)`);
+          throw new RpcError('DENIED', 'Pairing was not allowed on the computer');
+        }
         const device = this.options.devices.add(name, phoneKey, kind);
         this.options.log('info', `Remote: paired ${name}`);
         return { deviceId: device.id };

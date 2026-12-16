@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { LaterItem, LiveSession, QueueWaitFor } from '@seshboard/protocol/client';
 import type { SessionRowData } from './sessionsStore.ts';
-import { busyInProject, dropIndex, moveTarget, projectOf, queueInList, queueStates, queueToast, readyTransitions, sameDraft, sameWait, startsAfter, type QueueEntry } from './queue.ts';
+import { busyInFolder, busyInProject, dropIndex, moveTarget, projectOf, queueInList, queueStates, queueToast, readyTransitions, sameDraft, sameWait, startsAfter, type QueueEntry } from './queue.ts';
 
 const NOW = Date.UTC(2026, 9, 9, 12);
 
@@ -229,6 +229,12 @@ describe('queue helpers', () => {
   it('lists the busy sessions of a project, worktrees included', () => {
     const rows = [session('a', 'running'), session('b', 'idle'), session('c', 'needs-you', { projectRoot: '/work/switchboard/.claude/worktrees/x' }), session('d', 'running', { projectRoot: '/work/other' })];
     expect(busyInProject(rows, '/work/switchboard').map((r) => r.id)).toEqual(['a', 'c']);
+  });
+
+  it('lists the busy sessions in one worktree, not the rest of its project', () => {
+    const at = (cwd: string) => ({ summary: { cwd } }) as Partial<SessionRowData>;
+    const rows = [session('a', 'running', at('/work/shop')), session('b', 'running', at('/work/shop-fix')), session('c', 'needs-you', at('/work/shop-fix/src')), session('d', 'idle', at('/work/shop-fix'))];
+    expect(busyInFolder(rows, '/work/shop-fix').map((r) => r.id)).toEqual(['b', 'c']);
   });
 
   it('compares waits', () => {

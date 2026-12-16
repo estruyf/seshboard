@@ -7,7 +7,7 @@ import { Notice } from '../ui/Notice.tsx';
 import { SegmentedControl } from '../ui/SegmentedControl.tsx';
 import { Toggle } from '../ui/Toggle.tsx';
 
-/** Settings › Conversation › Auto model. */
+/** Settings › New sessions › Auto model. */
 export function AutoModelSettings() {
   const prefs = usePreferences((s) => s.prefs.autoModel);
   const updatePrefs = usePreferences((s) => s.update);
@@ -17,7 +17,7 @@ export function AutoModelSettings() {
     <div className="grid gap-4" data-auto-model-settings>
       <Toggle
         label="Auto model"
-        detail="Shows Auto in the model menu. Haiku reads only your prompt, never your files or memory."
+        detail="Shows Auto in the model menu. The helper model (Claude Haiku by default) reads only your prompt, never your files or memory."
         checked={prefs.enabled}
         attr="data-auto-model-enabled"
         onChange={(enabled) => update({ enabled })}

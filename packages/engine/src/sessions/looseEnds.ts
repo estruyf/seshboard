@@ -98,6 +98,21 @@ export function mergeLooseEnds(
   return out;
 }
 
+/**
+ * The sessions whose work is all committed and pushed now, and wasn't before this look: they had changes or commits left,
+ * and the checkout of their own branch has neither. Read from the checkout, not from the loose ends alone: those go to
+ * the newest session on a branch, so they can leave a session while the work is still there (and a removed worktree, or a
+ * commit on the default branch, says nothing about a push).
+ */
+export function pushSettled(repo: RepoFacts, sessions: readonly BranchSession[], before: ReadonlyMap<string, readonly GitLooseEnd[]>): BranchSession[] {
+  return sessions.filter((s) => {
+    if (!before.get(s.id)?.some((e) => e.kind === 'uncommitted' || e.kind === 'unpushed')) return false;
+    if (!s.branch || s.branch === repo.baseBranch) return false;
+    const checkout = repo.checkouts.find((c) => c.branch === s.branch);
+    return !!checkout && checkout.uncommitted === 0 && (checkout.unpushed === 0 || repo.pullRequests?.get(s.branch)?.state === 'merged');
+  });
+}
+
 /** The owners whose loose ends changed between two maps (added, changed or gone). */
 export function changedOwners(before: ReadonlyMap<string, readonly GitLooseEnd[]>, after: ReadonlyMap<string, readonly GitLooseEnd[]>): string[] {
   const ids = new Set([...before.keys(), ...after.keys()]);

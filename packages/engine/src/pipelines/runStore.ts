@@ -25,6 +25,8 @@ interface RunRow {
   ended_at: number | null;
   archived_at: number | null;
   restored_at: number | null;
+  done_pr: number | null;
+  merged_at: number | null;
   unattended: number;
 }
 
@@ -95,7 +97,7 @@ export class RunStore {
       setContext: db.prepare('UPDATE pipeline_runs SET context = ? WHERE id = ?'),
       setUnattended: db.prepare('UPDATE pipeline_runs SET unattended = ? WHERE id = ?'),
       context: db.prepare('SELECT context FROM pipeline_runs WHERE id = ?'),
-      archiveRun: db.prepare('UPDATE pipeline_runs SET archived_at = ?, restored_at = ? WHERE id = ?'),
+      archiveRun: db.prepare('UPDATE pipeline_runs SET archived_at = ?, restored_at = ?, done_pr = ?, merged_at = ? WHERE id = ?'),
       steps: db.prepare('SELECT * FROM pipeline_run_steps WHERE run_id = ? ORDER BY idx, round'),
       stepBySession: db.prepare('SELECT * FROM pipeline_run_steps WHERE session_id = ? ORDER BY started_at DESC LIMIT 1'),
       upsertStep: db.prepare(`
@@ -109,6 +111,9 @@ export class RunStore {
       setParent: db.prepare('INSERT INTO session_parents (session_id, parent_id, run_id) VALUES (?, ?, ?) ON CONFLICT (session_id) DO UPDATE SET parent_id = excluded.parent_id, run_id = excluded.run_id'),
       reparent: db.prepare('UPDATE session_parents SET parent_id = ? WHERE parent_id = ?'),
       removeParents: db.prepare('DELETE FROM session_parents WHERE run_id = ?'),
+      moveSteps: db.prepare('UPDATE pipeline_run_steps SET session_id = ? WHERE session_id = ?'),
+      moveParent: db.prepare('UPDATE session_parents SET session_id = ? WHERE session_id = ?'),
+      moveRunParent: db.prepare('UPDATE pipeline_runs SET parent_session_id = ? WHERE parent_session_id = ?'),
     };
   }
 
@@ -191,10 +196,20 @@ export class RunStore {
     return this.state(run.id);
   }
 
-  /** Archives a run row by hand, or unarchives it (it then stays up until it has new activity). */
-  setArchived(id: string, archived: boolean): PipelineRun | null {
+  /**
+   * Archives a run row by hand, or unarchives it (it then stays up until it has new activity). `mergedPr`: its pull
+   * request merged and moved it (`mergedDone.ts`). A row still in Done from its merge, quiet since, keeps that moment
+   * when it is archived again, so "Merged #…" stays. `activityAt`: the newest activity of its step sessions, which
+   * lift the row's own (activity after the merge brings the row back, so Done by hand then takes a new moment).
+   * Reopen clears the merge's moment, so Done by hand later never reads "Merged #…", even in the same millisecond.
+   */
+  setArchived(id: string, archived: boolean, mergedPr?: number, activityAt = 0): PipelineRun | null {
+    const row = this.statements.run.get(id) as unknown as RunRow | undefined;
+    if (!row) return null;
     const now = this.now();
-    this.statements.archiveRun.run(archived ? now : null, archived ? null : now, id);
+    const stays = archived && mergedPr === undefined && row.archived_at !== null && row.archived_at === row.merged_at && row.archived_at >= Math.max(row.updated_at, activityAt);
+    const at = stays ? row.archived_at : now;
+    this.statements.archiveRun.run(archived ? at : null, archived ? null : now, mergedPr ?? row.done_pr, mergedPr !== undefined ? at : archived ? row.merged_at : null, id);
     return this.get(id);
   }
 
@@ -271,6 +286,23 @@ export class RunStore {
     return [...this.parentMap()].filter(([, parent]) => parent === parentId).map(([id]) => id);
   }
 
+  /**
+   * A session went on under another id (/clear starts a new transcript): the steps it ran, its place under a run, the
+   * runs it is the parent of and its own sub-sessions follow it. The ids of the runs this touched.
+   */
+  moveSession(from: string, to: string): string[] {
+    const runs = new Set<string>();
+    for (const row of this.list()) if (row.parentSessionId === from) runs.add(row.id);
+    const step = this.stepOf(from);
+    if (step) runs.add(step.runId);
+    this.statements.moveSteps.run(to, from);
+    this.statements.moveParent.run(to, from);
+    this.statements.reparent.run(to, from);
+    this.statements.moveRunParent.run(to, from);
+    this.parents = null;
+    return [...runs];
+  }
+
   private parentMap(): Map<string, string> {
     this.parents ??= new Map((this.statements.parents.all() as Array<{ session_id: string; parent_id: string }>).map((r) => [r.session_id, r.parent_id]));
     return this.parents;
@@ -310,6 +342,8 @@ function toRun(row: RunRow): PipelineRun | null {
     endedAt: row.ended_at,
     archivedAt: row.archived_at ?? null,
     restoredAt: row.restored_at ?? null,
+    donePr: row.done_pr ?? null,
+    mergedPr: row.done_pr !== null && row.archived_at !== null && row.archived_at === row.merged_at ? row.done_pr : null,
   };
 }
 

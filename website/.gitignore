@@ -1,3 +1,4 @@
 dist/
 .astro/
 src/assets/failed.png
+src/assets/failed-*.png

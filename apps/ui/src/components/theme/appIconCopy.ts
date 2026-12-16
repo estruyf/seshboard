@@ -1,7 +1,7 @@
 import { currentPlatform } from '../../lib/platform.ts';
 
 /**
- * Settings › Theme › App icon's words, shared by the page and Settings search. macOS shows the bundle's icon on
+ * Settings › Appearance › App icon's words, shared by the page and Settings search. macOS shows the bundle's icon on
  * notifications whatever is chosen, so only the other systems mention them.
  */
 export const appIconDetail = (platform = currentPlatform()) =>
@@ -15,7 +15,7 @@ export const appIconNote = (platform = currentPlatform()) =>
       ? 'Pinned shortcuts and the Start menu keep the original icon.'
       : 'The app menu keeps the original icon.';
 
-/** Settings › Theme › App icon's choice for the Dock's working animation (macOS only: the Dock has the icon to animate). */
+/** Settings › Appearance › App icon's choice for the Dock's working animation (macOS only: the Dock has the icon to animate). */
 export const DOCK_ACTIVITY_LABEL = 'Show when Claude is working';
 export const DOCK_ACTIVITY_DETAIL = 'The empty jacks in the Dock icon light up in turn, and light runs along the cables, while a session works.';
 /** Under the choice while Smooth is picked: its motion costs CPU (measured: about 20% of a core while Claude works). */

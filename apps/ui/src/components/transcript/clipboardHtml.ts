@@ -55,7 +55,15 @@ interface Context {
   code: boolean;
   /** Already in a monospace font by an element above: it is not set again. */
   mono: boolean;
+  /** Already inside a blockquote: a quote in it stays a quote. */
+  quoted: boolean;
 }
+
+/**
+ * A blockquote that copies as the text it quotes, without the quote around it (a draft Claude wrote in a quote pastes as
+ * the draft): one that is not inside another, and not a GitHub alert (`data-alert`), which is a callout.
+ */
+const isQuote = (node: ClipNode) => tagOf(node) === 'blockquote' && !node.getAttribute?.('data-alert');
 
 const mono = (inner: string) => (inner ? `<code style="${css(CODE_STYLE)}">${inner}</code>` : '');
 /** Block elements, which a monospace font goes on as a style (a `code` around them would put blocks inside inline code). */
@@ -110,7 +118,7 @@ function renderChildren(node: ClipNode, context: Context): string {
     }
     // Rows that follow each other are one code block, a line each.
     const rows: string[] = [];
-    while (i < node.childNodes.length && isCodeRow(node.childNodes[i]!, context)) rows.push(renderChildren(node.childNodes[i++]!, { pre: true, code: true, mono: true }));
+    while (i < node.childNodes.length && isCodeRow(node.childNodes[i]!, context)) rows.push(renderChildren(node.childNodes[i++]!, { pre: true, code: true, mono: true, quoted: context.quoted }));
     i--;
     html += `<pre style="${css(PRE_STYLE)}">${rows.join('\n')}</pre>`;
   }
@@ -126,10 +134,11 @@ function render(node: ClipNode, context: Context): string {
   if (DROPPED.has(tag)) return '';
   if (tag === 'br' || tag === 'hr') return `<${tag}>`;
   const font = !!node.monospace && !context.mono && !context.code;
-  const next = { pre: context.pre || !!node.preformatted, code: context.code || tag === 'pre' || tag === 'code', mono: context.mono || !!node.monospace };
+  const unquote = !context.quoted && isQuote(node);
+  const next = { pre: context.pre || !!node.preformatted, code: context.code || tag === 'pre' || tag === 'code', mono: context.mono || !!node.monospace, quoted: context.quoted || tag === 'blockquote' };
   let inner = renderChildren(node, next);
   if (font && !KEPT.has(tag) && !OWN_MARKUP.has(tag)) inner = mono(inner);
-  return markup(tag, node, inner, font);
+  return markup(unquote ? 'div' : tag, node, inner, font);
 }
 
 const BLOCK_TEXT = new Set(['p', 'div', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'tr', 'blockquote', 'ul', 'ol', 'table', 'pre', 'hr']);
@@ -173,21 +182,25 @@ export function plainText(fragment: ClipNode): string {
  * it is an element) up to the page's prose, innermost first: marks and headings around a selection come back around it, so
  * a few words in a bold run, a link or a heading stay bold, a link or a heading; a container's own tag (`table`, `tbody`,
  * `tr`, `ul`, `ol`, `blockquote`, and the `li`s above them) only when the selection spans several of its children, so
- * two table rows paste as a table and one cell's words as words. Empty when nothing is left.
+ * two table rows paste as a table and one cell's words as words. A blockquote is the text it quotes (`isQuote`). Empty
+ * when nothing is left.
  */
 export function cleanSelectionHtml(fragment: ClipNode, ancestors: readonly ClipNode[] = []): string {
   const code = ancestors.some((a) => tagOf(a) === 'pre' || tagOf(a) === 'code');
   // A selection inside a block that keeps its line breaks in a monospace font (a diff row) is a code block.
   const block = !!fragment.preformatted && !!fragment.monospace && !code;
-  const context = { pre: !!fragment.preformatted, code: code || block, mono: !!fragment.monospace };
+  // The outermost blockquote around the selection, which is left out when it is a quote.
+  const outer = ancestors.findLastIndex((a) => tagOf(a) === 'blockquote');
+  const context = { pre: !!fragment.preformatted, code: code || block, mono: !!fragment.monospace, quoted: outer >= 0 };
   let html = renderChildren(fragment, context);
   if (block && html.trim()) html = `<pre style="${css(PRE_STYLE)}">${html}</pre>`;
   // A span, not code: what is selected in a monospace container may hold blocks.
   else if (fragment.monospace && !code && !block && html.trim() && !(html.startsWith('<pre ') && html.endsWith('</pre>') && html.split('<pre ').length === 2)) html = `<span style="${css(CODE_STYLE)}">${html}</span>`;
   if (!html.trim()) return '';
   const spans = ancestors.length > 0 && CONTAINERS.has(tagOf(ancestors[0]!));
-  for (const ancestor of ancestors) {
+  for (const [i, ancestor] of ancestors.entries()) {
     const tag = tagOf(ancestor);
+    if (i === outer && isQuote(ancestor)) continue;
     if (WRAP_ALWAYS.has(tag) || (spans && WRAP_IN_CONTAINER.has(tag))) html = markup(tag, ancestor, html);
   }
   return html;

@@ -3,8 +3,10 @@
  * can be tested; the engine applies it after a look at loose ends (`looseEndsWatcher.ts`), with no window open too.
  *
  * Whose is the pull request: the newest session on its branch, as for loose ends (`looseEnds.ts`), or the session a
- * pipeline run started from. A run row of its own is left alone (it has no session flags).
+ * pipeline run started from. A run row of its own (a run started from New session) takes the merge of the branch its
+ * step sessions worked on: `runCandidate` makes it a candidate, so the same rules apply to it.
  */
+import { listedInMainList } from '@seshboard/protocol';
 import type { RepoFacts } from './looseEnds.ts';
 
 /** A session of the repository, with what decides whether a merge may move it. */
@@ -25,6 +27,32 @@ export interface MergeCandidate {
   donePr: number | null;
   /** It still has loose ends (files not committed, say): work not finished, so it stays where it is. */
   looseEnds: boolean;
+}
+
+/** A run row of its own, with what decides whether a merge may move it. */
+export interface RunToMove {
+  id: string;
+  /** Still going, waiting or paused: the run is work in progress. */
+  goesOn: boolean;
+  updatedAt: number;
+  archivedAt: number | null;
+  restoredAt: number | null;
+  donePr?: number | null;
+}
+
+/**
+ * The run row as a candidate. Its step sessions (`steps`) say whether anything of it works, waits for you or is open
+ * in Seshboard, and carry its newest activity. Pinned when a step is (a pinned session never moves on a merge); it has no branch of its own, its steps' branches lead to it.
+ */
+export function runCandidate(run: RunToMove, steps: readonly MergeCandidate[], looseEnds: boolean, now: number, archiveAfterDays: number): MergeCandidate {
+  const any = (key: 'pinned' | 'working' | 'attention' | 'openInApp') => steps.some((s) => s[key]);
+  const updatedAt = Math.max(run.updatedAt, ...steps.map((s) => s.updatedAt));
+  const working = run.goesOn || any('working');
+  const attention = any('attention');
+  const openInApp = any('openInApp');
+  const pinned = any('pinned');
+  const listed = listedInMainList({ attention, working, pinned, archivedAt: run.archivedAt, restoredAt: run.restoredAt, unread: false, updatedAt, openInApp, keep: looseEnds }, now, archiveAfterDays);
+  return { id: run.id, branch: null, updatedAt, listed, pinned, working, attention, openInApp, restoredAt: run.restoredAt, donePr: run.donePr ?? null, looseEnds };
 }
 
 export interface MergedMove {

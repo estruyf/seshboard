@@ -1,0 +1,38 @@
+/*
+ * The form for one of your canvases' own settings (#384): what Seshboard can draw from the JSON Schema a canvas
+ * declares (`settings` in its definition). Pure, for its tests.
+ */
+
+/** A field the form draws. */
+export type SettingsField =
+  | { key: string; kind: 'text'; title: string; description: string | null }
+  | { key: string; kind: 'number'; title: string; description: string | null }
+  | { key: string; kind: 'switch'; title: string; description: string | null }
+  | { key: string; kind: 'choice'; title: string; description: string | null; choices: string[] };
+
+/** The fields of a canvas's settings schema: strings, numbers, booleans and string enums. Anything else is left out. */
+export function settingsFields(schema: unknown): SettingsField[] {
+  const properties = (schema as { properties?: unknown } | null)?.properties;
+  if (!properties || typeof properties !== 'object') return [];
+  const fields: SettingsField[] = [];
+  for (const [key, raw] of Object.entries(properties as Record<string, unknown>).slice(0, 40)) {
+    const prop = (raw ?? {}) as { type?: unknown; title?: unknown; description?: unknown; enum?: unknown };
+    const title = typeof prop.title === 'string' && prop.title ? prop.title : key;
+    const description = typeof prop.description === 'string' && prop.description ? prop.description : null;
+    if (Array.isArray(prop.enum) && prop.enum.every((v) => typeof v === 'string') && prop.enum.length) fields.push({ key, kind: 'choice', title, description, choices: prop.enum as string[] });
+    else if (prop.type === 'string') fields.push({ key, kind: 'text', title, description });
+    else if (prop.type === 'number' || prop.type === 'integer') fields.push({ key, kind: 'number', title, description });
+    else if (prop.type === 'boolean') fields.push({ key, kind: 'switch', title, description });
+  }
+  return fields;
+}
+
+/** A typed value as the field keeps it: a number field's text as a number (empty: left out). */
+export function fieldValue(field: SettingsField, input: string | boolean): unknown {
+  if (field.kind === 'switch') return input === true;
+  if (field.kind === 'number') {
+    const n = Number(input);
+    return String(input).trim() === '' || Number.isNaN(n) ? undefined : n;
+  }
+  return input;
+}

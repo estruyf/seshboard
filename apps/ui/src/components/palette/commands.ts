@@ -1,4 +1,5 @@
 import { fileManagerName } from '../../lib/platform.ts';
+import type { AttentionMode } from '@seshboard/protocol/client';
 import {
   Activity,
   AppWindow,
@@ -13,10 +14,12 @@ import {
   Bell,
   BellOff,
   BellRing,
+  BellDot,
   Blocks,
   Bot,
   Bookmark,
   BookmarkPlus,
+  LayoutDashboard,
   Brain,
   CircleDot,
   CircleHelp,
@@ -55,6 +58,7 @@ import {
   ListFilter,
   Rows3,
   Keyboard,
+  Layers,
   ListChecks,
   ListEnd,
   ListPlus,
@@ -115,6 +119,8 @@ import {
   Wrench,
   X,
   Zap,
+  ZapOff,
+  Power,
   ListTree,
   type LucideIcon,
   CalendarClock,
@@ -128,13 +134,12 @@ import {
   ZoomOut,
   Search,
   Leaf,
-  Code2,
-} from 'lucide-react';
+  Code2, Sparkles, History } from 'lucide-react';
 import type { BrowserAction } from '../../state/browserActions.ts';
 import type { ColorScheme, ConversationView, PreferencesPatch, SidebarStyle } from '@seshboard/protocol/bridge';
-import type { PromptScope } from '@seshboard/protocol/client';
+import type { NotificationPause, PromptScope } from '@seshboard/protocol/client';
 import { fuzzyMatch } from '../../lib/fuzzy.ts';
-import { keysFor } from '../../lib/shortcuts.ts';
+import { keysFor, keysIfAny } from '../../lib/shortcuts.ts';
 import type { SettingsSection } from '../../state/sessionsStore.ts';
 import { SETTINGS_SECTIONS, settingsPageShown } from '../settingsSections.ts';
 import type { Way } from '../../state/tilingGeometry.ts';
@@ -158,6 +163,14 @@ export interface PaletteApi {
   openUpcoming(kind?: 'all' | 'queue' | 'schedules'): void;
   /** Activity, on today. */
   openActivity(): void;
+  /** The Triggers view. */
+  openTriggers(): void;
+  /** Turns all triggers on, or off (an hour, or until you turn them on). */
+  setTriggersSwitch(on: boolean, off?: 'hour' | 'manual'): void;
+  /** Turns all schedules on or off (until you turn them on). */
+  setSchedulesSwitch(on: boolean): void;
+  /** Turns all triggers and all schedules off, until you turn them on. */
+  turnAutomationOff(): void;
   /** The Usage view, for the default profile. */
   openUsage(): void;
   showSearch(): void;
@@ -165,10 +178,12 @@ export interface PaletteApi {
   showMemorySearch(): void;
   /** The keyboard shortcuts sheet (⌘/). */
   showShortcuts(): void;
+  /** What's new: the newest release's highlights, or the welcome tour. */
+  showWhatsNew(): void;
   /** The Unsent messages list. */
   showUnsent(): void;
   openSettings(section?: SettingsSection): void;
-  /** Settings › Sessions: every session, or with the delete switch focused. */
+  /** Settings › Projects and sessions: every session, or with the delete switch focused. */
   manageSessions(options?: { focus?: 'archive' | 'delete' }): void;
   setPreferences(patch: PreferencesPatch): void;
   setSidebar(state: SidebarState): void;
@@ -181,6 +196,12 @@ export interface PaletteApi {
   /** The next (1) or previous (-1) session in the sidebar's order. */
   goToSession(direction: 1 | -1): void;
   goToNextNeedsYou(): void;
+  /** The waiting session that waited longest, other than this one (Settings › Attention). */
+  goToNextWaiting(): void;
+  /** Settings › Attention's mode, with its table. */
+  setAttentionMode(mode: Exclude<AttentionMode, 'custom'>): void;
+  /** Ticks or clears the whole Sound column in Settings › Attention. */
+  setSounds(on: boolean): void;
   /** Opens a session by its id (Go to orchestrator). */
   openSession(sessionId: string): void;
   manageProjects(): void;
@@ -198,10 +219,20 @@ export interface PaletteApi {
   /** Running sessions read their plugins and MCP servers again. */
   reloadMcp(): void;
   backup(kind: 'export' | 'import'): void;
+  /** Device sync: sync now, and say when it is done or failed. */
+  syncNow(): void;
+  /** Settings › Sync and backup with its setup open. */
+  setUpSync(): void;
+  /** The first launch setup again, on step 1 with what is set now. */
+  runSetup(): void;
   selectTheme(id: string): void;
   importTheme(): void;
   exportTheme(): void;
   setFocusLimit(on: boolean): void;
+  /** Do not disturb: on with one of its choices, or off with null. */
+  setDoNotDisturb(choice: NotificationPause | null): void;
+  /** Do not disturb: more time, from its end. */
+  addDoNotDisturb(minutes: number): void;
   renameSession(): void;
   /** New session on this session's project, linked to it (session linking). */
   newLinkedSession(): void;
@@ -236,6 +267,8 @@ export interface PaletteApi {
   quoteInReply(): void;
   copySessionId(): void;
   checkTranscript(): void;
+  /** Link with a session…: this session and another of the project may message each other (#419). */
+  linkSession(): void;
   toggleTerminal(): void;
   newTerminalTab(): void;
   toggleChanges(): void;
@@ -271,6 +304,7 @@ export interface PaletteApi {
   continueInVSCode(): void;
   closeSession(): void;
   deleteSession(): void;
+  background(): void;
   stop(): void;
   goToWaiting(): void;
   sessionRequest(kind: SessionRequest): void;
@@ -284,6 +318,8 @@ export interface PaletteApi {
   runAction(id: string): void;
   /** Puts a saved prompt in the message box on screen, to fill in. */
   usePrompt(scope: PromptScope, id: string): void;
+  /** Fills the message box on screen with /create-canvas, to say what the canvas does. */
+  createCanvas(): void;
   /** The saved prompt editor, for a new one. */
   newPrompt(): void;
   hideTerminal(): void;
@@ -312,6 +348,12 @@ export interface PaletteApi {
   newSessionOn(computerId: string): void;
   /** The sidebar shows only that computer's sessions (the Computers filter). */
   showOnlyComputer(computerId: string): void;
+  /** Opens a companion's session (`focus`: in its message box), starting it again when it has none. */
+  openCompanion(id: string, focus: boolean): void;
+  /** New companion's dialog. */
+  newCompanion(): void;
+  /** A paired computer's page: its state, what each side lets agents do, linked and recent sessions. */
+  openComputer(computerId: string): void;
   /** Starts a queued item (through the focus limit's gate). */
   startQueued(id: string): void;
 }
@@ -471,6 +513,7 @@ export const COMMANDS: PaletteCommand[] = [
   { id: 'go-to-session', title: 'Go to session…', group: 'general', shortcut: keysFor('palette.goto'), icon: MessagesSquare, keywords: 'open switch find project quick', when: always, mode: 'goto' },
   { id: 'next-session', title: 'Next session', group: 'general', shortcut: keysFor('session.next'), icon: ChevronsDown, keywords: 'switch cycle down sidebar order', when: always, run: (api) => api.goToSession(1) },
   { id: 'previous-session', title: 'Previous session', group: 'general', shortcut: keysFor('session.previous'), icon: ChevronsUp, keywords: 'switch cycle up sidebar order back', when: always, run: (api) => api.goToSession(-1) },
+  { id: 'next-waiting', title: 'Go to the next waiting session', group: 'general', shortcut: keysIfAny('session.next-waiting'), icon: BellRing, keywords: 'waiting longest wait attention question needs ok review error next', when: always, run: (api) => api.goToNextWaiting() },
   { id: 'next-needs-you', title: 'Go to next session that needs you', group: 'general', shortcut: keysFor('session.next-needs-you'), icon: BellRing, keywords: 'waiting permission question attention', when: always, run: (api) => api.goToNextNeedsYou() },
   { id: 'toggle-sidebar', title: 'Open or close the panel', group: 'general', shortcut: keysFor('sidebar.toggle'), icon: PanelLeft, keywords: 'sidebar toggle hide show collapse list', when: always, run: (api) => api.toggleSidebar() },
   { id: 'sidebar-open', title: 'Open the panel', group: 'general', icon: PanelLeftOpen, keywords: 'sidebar show expand list', when: (ctx) => ctx.sidebar !== 'open', run: (api) => api.setSidebar('open') },
@@ -480,6 +523,7 @@ export const COMMANDS: PaletteCommand[] = [
   { id: 'customize-nav-rail', title: 'Customize the rail…', group: 'general', icon: PanelLeftDashed, keywords: 'nav rail left views hide show order reorder icons', when: always, run: (api) => api.customizeNavRail() },
   { id: 'home', title: 'Home', group: 'general', shortcut: keysFor('home'), icon: LayoutList, keywords: 'start overview dashboard', when: (ctx) => ctx.view !== 'home', run: (api) => api.goHome() },
   { id: 'upcoming', title: 'Go to Upcoming', group: 'general', shortcut: keysFor('upcoming'), icon: CalendarClock, keywords: 'queue queued schedules scheduled runs planned later timeline week', when: (ctx) => ctx.view !== 'upcoming', run: (api) => api.openUpcoming('all') },
+  { id: 'triggers-view', title: 'Open Triggers', group: 'general', shortcut: keysFor('triggers'), icon: Zap, keywords: 'triggers view overview all switch pause automation events ci issues reviews', when: (ctx) => ctx.view !== 'triggers', run: (api) => api.openTriggers() },
   { id: 'activity', title: 'Go to Activity', group: 'general', shortcut: keysFor('activity'), icon: Clock, keywords: 'what did i do today yesterday week history standup timesheet export summary day', when: (ctx) => ctx.view !== 'activity', run: (api) => api.openActivity() },
   { id: 'open-usage', title: 'Open usage', group: 'general', icon: Gauge, keywords: 'plan limits tokens usage insights session weekly cache', when: (ctx) => ctx.view !== 'usage', run: (api) => api.openUsage() },
   { id: 'search-memory', title: 'Search memory…', group: 'general', icon: Brain, keywords: 'find memories knowledge notes', when: (ctx) => ctx.connected, run: (api) => api.showMemorySearch() },
@@ -498,6 +542,7 @@ export const COMMANDS: PaletteCommand[] = [
   ),
   // The sidebar's View button: grouping, and one line per row (the Compact sidebar style).
   { id: 'sidebar-group-project', title: 'Group sessions by project', group: 'general', icon: FolderTree, keywords: 'sidebar view folders projects', when: (ctx) => ctx.sidebarGroup !== 'project', run: (api) => api.setPreferences({ sidebarGroup: 'project' }) },
+  { id: 'sidebar-group-computer', title: 'Group sessions by computer', group: 'general', icon: Monitor, keywords: 'sidebar view computers machines devices remote paired', when: (ctx) => ctx.sidebarGroup !== 'computer', run: (api) => api.setPreferences({ sidebarGroup: 'computer' }) },
   { id: 'sidebar-group-state', title: 'Group sessions by state', group: 'general', icon: ListFilter, keywords: 'sidebar view needs you working review open', when: (ctx) => ctx.sidebarGroup !== 'state', run: (api) => api.setPreferences({ sidebarGroup: 'state' }) },
   {
     id: 'sidebar-compact-rows',
@@ -647,10 +692,13 @@ export const COMMANDS: PaletteCommand[] = [
   { id: 'reload-skills', title: 'Reload skills', group: 'general', icon: RefreshCw, keywords: 'refresh slash commands plugins', when: (ctx) => ctx.connected, run: (api) => api.reloadSkills() },
   { id: 'reload-mcp', title: 'Reload MCP servers', group: 'general', icon: RefreshCw, keywords: 'refresh mcp servers plugins tools connectors', when: (ctx) => ctx.connected, run: (api) => api.reloadMcp() },
   { id: 'export-settings', title: 'Export settings…', group: 'general', icon: Upload, keywords: 'backup save move mac projects actions preferences', when: always, run: (api) => api.backup('export') },
+  { id: 'sync-now', title: 'Sync now', group: 'general', icon: RefreshCw, keywords: 'device sync devices git push pull other computer', when: (ctx) => ctx.sync === 'on', run: (api) => api.syncNow() },
+  { id: 'sync-setup', title: 'Set up sync…', group: 'general', icon: RefreshCw, keywords: 'device sync devices git repo other computer settings skills memory', when: (ctx) => ctx.sync === 'off', run: (api) => api.setUpSync() },
+  { id: 'setup-again', title: 'Run setup again', group: 'general', icon: Sparkles, keywords: 'first launch setup wizard onboarding welcome start agents notifications minimal', when: always, run: (api) => api.runSetup() },
   { id: 'import-settings', title: 'Import settings…', group: 'general', icon: Download, keywords: 'backup restore move mac projects actions preferences', when: always, run: (api) => api.backup('import') },
   { id: 'connect-computer', title: 'Connect to another computer…', group: 'general', icon: Monitor, keywords: 'pair remote machine mac pc other computers sessions link', when: always, run: (api) => api.openSettings('remote') },
-  { id: 'vscode-extension', title: 'VS Code extension', group: 'general', icon: SquareCode, keywords: 'companion cursor windsurf install marketplace settings', when: always, run: (api) => api.openSettings('vscode') },
-  { id: 'browser-extension', title: 'Browser extension', group: 'general', icon: AppWindow, keywords: 'chrome firefox edge brave web page selection connect install settings', when: always, run: (api) => api.openSettings('browserExtension') },
+  { id: 'vscode-extension', title: 'VS Code extension', group: 'general', icon: SquareCode, keywords: 'companion cursor windsurf install marketplace settings', when: always, run: (api) => api.openSettings('extensions') },
+  { id: 'browser-extension', title: 'Browser extension', group: 'general', icon: AppWindow, keywords: 'chrome firefox edge brave web page selection connect install settings', when: always, run: (api) => api.openSettings('extensions') },
   { id: 'manage-sessions', title: 'Manage sessions', group: 'general', icon: Archive, keywords: 'archived archive done delete trash clean up old all sessions overview size disk', when: always, run: (api) => api.manageSessions() },
   {
     id: 'delete-archived-sessions',
@@ -662,13 +710,22 @@ export const COMMANDS: PaletteCommand[] = [
     run: (api) => api.manageSessions({ focus: 'delete' }),
   },
   { id: 'diagnostics', title: 'Engine diagnostics', group: 'general', icon: Activity, keywords: 'settings log version', when: always, run: (api) => api.openSettings('diagnostics') },
+  { id: 'whats-new', title: 'What’s new', group: 'general', icon: Sparkles, keywords: 'release notes highlights new features update welcome tour changelog', when: always, run: (api) => api.showWhatsNew() },
   { id: 'shortcuts', title: 'Keyboard shortcuts', group: 'general', shortcut: keysFor('shortcuts'), icon: Keyboard, keywords: 'help keys hotkeys cheat sheet', when: always, run: (api) => api.showShortcuts() },
   { id: 'focus-on', title: 'Focus limit: turn on', group: 'general', icon: Target, keywords: 'limit sessions', when: (ctx) => ctx.focusLimit === null, run: (api) => api.setFocusLimit(true) },
   { id: 'focus-off', title: 'Focus limit: turn off', group: 'general', icon: Target, keywords: 'limit sessions', when: (ctx) => ctx.focusLimit !== null, run: (api) => api.setFocusLimit(false) },
-  { id: 'notifications-off', title: 'Notifications: turn off', group: 'general', icon: BellOff, keywords: 'alerts quiet do not disturb', when: (ctx) => ctx.notifications, run: (api) => api.setPreferences({ notifications: { enabled: false } }) },
+  { id: 'attention-all', title: 'Attention: All', group: 'general', icon: BellRing, keywords: 'attention mode everything colours banners sounds dock count all', when: always, run: (api) => api.setAttentionMode('all') },
+  { id: 'attention-push', title: 'Attention: Push', group: 'general', icon: Bell, keywords: 'attention mode banners sounds notifications notify waiting push no colours', when: always, run: (api) => api.setAttentionMode('push') },
+  { id: 'attention-quiet', title: 'Attention: Quiet', group: 'general', icon: BellDot, keywords: 'attention mode dock count badge no banners no sounds quiet', when: always, run: (api) => api.setAttentionMode('quiet') },
+  { id: 'attention-pull', title: 'Attention: Pull', group: 'general', icon: BellOff, keywords: 'attention mode deep work nothing silent pull focus colours', when: always, run: (api) => api.setAttentionMode('pull') },
+  { id: 'dnd-hour', title: 'Do not disturb for 1 hour', group: 'general', icon: Moon, keywords: 'focus quiet mute pause notifications sounds silence dnd', shortcut: keysFor('dnd.toggle'), when: (ctx) => !ctx.dnd, run: (api) => api.setDoNotDisturb('1h') },
+  { id: 'dnd-for', title: (ctx) => (ctx.dnd ? 'Do not disturb: change when it ends…' : 'Do not disturb…'), group: 'general', icon: Moon, keywords: 'focus quiet mute pause notifications sounds silence dnd until minutes hours tomorrow custom time', when: always, next: () => ({ kind: 'pick', list: 'dnd', chip: 'Do not disturb' }) },
+  { id: 'dnd-add', title: 'Do not disturb: add 30 minutes', group: 'general', icon: Moon, keywords: 'focus quiet more time longer extend dnd', when: (ctx) => ctx.dnd === 'timed', run: (api) => api.addDoNotDisturb(30) },
+  { id: 'dnd-off', title: 'Turn off Do not disturb', group: 'general', icon: Bell, keywords: 'focus quiet resume notifications sounds end dnd', shortcut: keysFor('dnd.toggle'), when: (ctx) => !!ctx.dnd, run: (api) => api.setDoNotDisturb(null) },
+  { id: 'notifications-off', title: 'Notifications: turn off', group: 'general', icon: BellOff, keywords: 'alerts quiet', when: (ctx) => ctx.notifications, run: (api) => api.setPreferences({ notifications: { enabled: false } }) },
   { id: 'notifications-on', title: 'Notifications: turn on', group: 'general', icon: Bell, keywords: 'alerts', when: (ctx) => !ctx.notifications, run: (api) => api.setPreferences({ notifications: { enabled: true } }) },
-  { id: 'sounds-on', title: 'Sounds: turn on', group: 'general', icon: Volume2, keywords: 'sound audio chime alert notifications', when: (ctx) => !ctx.sounds, run: (api) => api.setPreferences({ sounds: { enabled: true } }) },
-  { id: 'sounds-off', title: 'Sounds: turn off', group: 'general', icon: VolumeX, keywords: 'sound audio mute quiet notifications', when: (ctx) => ctx.sounds, run: (api) => api.setPreferences({ sounds: { enabled: false } }) },
+  { id: 'sounds-on', title: 'Sounds: turn on', group: 'general', icon: Volume2, keywords: 'sound audio chime alert notifications', when: (ctx) => !ctx.sounds, run: (api) => api.setSounds(true) },
+  { id: 'sounds-off', title: 'Sounds: turn off', group: 'general', icon: VolumeX, keywords: 'sound audio mute quiet notifications', when: (ctx) => ctx.sounds, run: (api) => api.setSounds(false) },
   { id: 'catch-up-folded-on', title: 'Catch-ups: show folded', group: 'general', icon: FoldVertical, keywords: 'catch-up strip collapse closed briefing summary banner', when: (ctx) => ctx.catchUpFolded === false, run: (api) => api.setPreferences({ catchUpFolded: true }) },
   { id: 'catch-up-folded-off', title: 'Catch-ups: show in full', group: 'general', icon: UnfoldVertical, keywords: 'catch-up banner expand open briefing summary', when: (ctx) => ctx.catchUpFolded === true, run: (api) => api.setPreferences({ catchUpFolded: false }) },
   { id: 'focus-set', title: 'Focus limit: set limit…', group: 'general', icon: Target, keywords: 'limit sessions number', when: always, next: () => ({ kind: 'pick', list: 'focus-limit', chip: 'Focus limit' }) },
@@ -779,10 +836,64 @@ export const COMMANDS: PaletteCommand[] = [
     title: 'Triggers: pick one…',
     group: 'general',
     icon: Zap,
-    keywords: 'trigger event check now pause resume delete edit ci issues',
+    keywords: 'trigger event check now pause resume delete edit ci issues duplicate copy sync copies original fit history version restore undo',
     hint: (ctx) => String(ctx.triggers),
     when: (ctx) => ctx.triggers > 0 && ctx.connected,
     next: () => ({ kind: 'pick', list: 'triggers', chip: 'Triggers' }),
+  },
+  {
+    id: 'triggers-all-off',
+    title: 'Turn all triggers off',
+    group: 'general',
+    icon: ZapOff,
+    keywords: 'triggers stop pause switch automation off everything until i turn them on',
+    when: (ctx) => ctx.connected && ctx.triggersOn,
+    run: (api) => api.setTriggersSwitch(false, 'manual'),
+  },
+  {
+    id: 'triggers-all-off-hour',
+    title: 'Turn all triggers off for 1 hour',
+    group: 'general',
+    icon: ZapOff,
+    keywords: 'triggers stop pause switch automation off for a while hour',
+    when: (ctx) => ctx.connected && ctx.triggersOn,
+    run: (api) => api.setTriggersSwitch(false, 'hour'),
+  },
+  {
+    id: 'triggers-all-on',
+    title: 'Turn all triggers on',
+    group: 'general',
+    icon: Zap,
+    keywords: 'triggers start resume switch automation on everything',
+    when: (ctx) => ctx.connected && !ctx.triggersOn,
+    run: (api) => api.setTriggersSwitch(true),
+  },
+  {
+    id: 'schedules-all-off',
+    title: 'Turn all schedules off',
+    group: 'general',
+    icon: Repeat,
+    keywords: 'schedules stop pause switch automation off everything until i turn them on',
+    when: (ctx) => ctx.connected && ctx.schedulesOn,
+    run: (api) => api.setSchedulesSwitch(false),
+  },
+  {
+    id: 'schedules-all-on',
+    title: 'Turn all schedules on',
+    group: 'general',
+    icon: Repeat,
+    keywords: 'schedules start resume switch automation on everything',
+    when: (ctx) => ctx.connected && !ctx.schedulesOn,
+    run: (api) => api.setSchedulesSwitch(true),
+  },
+  {
+    id: 'automation-all-off',
+    title: 'Turn all automation off',
+    group: 'general',
+    icon: Power,
+    keywords: 'triggers schedules stop pause switch everything off quiet vacation',
+    when: (ctx) => ctx.connected && (ctx.triggersOn || ctx.schedulesOn),
+    run: (api) => api.turnAutomationOff(),
   },
   {
     id: 'pipelines',
@@ -945,12 +1056,15 @@ export const COMMANDS: PaletteCommand[] = [
   { id: 'prompt-next', title: 'Next prompt', group: 'session', shortcut: keysFor('transcript.prompt-next'), icon: ArrowDown, keywords: 'outline rail jump forward later message scroll', when: hasSession, run: (api) => api.sessionRequest('prompt-next') },
   { id: 'remember-this', title: 'Remember this…', group: 'session', icon: Brain, keywords: 'memory save note selection reply', when: (ctx) => !!session(ctx)?.hasReply && ctx.connected, run: (api) => api.rememberThis() },
   { id: 'use-saved-prompt', title: 'Use saved prompt…', group: 'general', icon: Bookmark, keywords: 'template snippet blanks fill prompts', when: (ctx) => ctx.composer !== null && ctx.prompts.length > 0, next: () => ({ kind: 'pick', list: 'prompt', chip: 'Saved prompt' }) },
+  { id: 'new-companion', title: 'New companion…', group: 'general', icon: Bot, keywords: 'companion agent assistant named create add always across projects', when: (ctx) => ctx.connected, run: (api) => api.newCompanion() },
+  { id: 'create-canvas', title: 'Create a canvas…', group: 'general', icon: LayoutDashboard, keywords: 'canvas new build make app dashboard board editor panel agent', when: (ctx) => ctx.composer !== null && ctx.connected, run: (api) => api.createCanvas() },
   { id: 'new-saved-prompt', title: 'New saved prompt…', group: 'general', icon: BookmarkPlus, keywords: 'template snippet blanks create prompts', when: (ctx) => ctx.connected, run: (api) => api.newPrompt() },
   { id: 'quote-in-reply', title: 'Quote in reply', group: 'session', icon: TextQuote, keywords: 'quote answer question selection reply message box', when: (ctx) => !!session(ctx)?.hasReply, run: (api) => api.quoteInReply() },
   { id: 'read-last-reply', title: 'Read the last reply', group: 'session', icon: BookOpen, keywords: 'reading mode focus outline full window', shortcut: keysFor('read.toggle'), when: (ctx) => !!session(ctx)?.hasReply, run: (api) => api.readLastReply() },
   { id: 'copy-last-reply', title: 'Copy last reply', group: 'session', icon: Copy, keywords: 'clipboard markdown answer', when: (ctx) => !!session(ctx)?.hasReply, run: (api) => api.copyLastReply() },
   { id: 'preview-last-file', title: 'Preview last written file', group: 'session', icon: Eye, keywords: 'markdown html code preview plan readme file open written', when: (ctx) => session(ctx) !== null && ctx.lastPreviewableFile !== null, run: (api) => api.previewLastFile() },
   { id: 'copy-session-id', title: 'Copy session id', group: 'session', icon: Hash, keywords: 'clipboard uuid resume', when: (ctx) => session(ctx) !== null, run: (api) => api.copySessionId() },
+  { id: 'link-session', title: 'Link with a session…', group: 'session', icon: Link2, keywords: 'agent message together other half pair', when: (ctx) => session(ctx) !== null && ctx.connected, run: (api) => api.linkSession() },
   { id: 'check-transcript', title: 'Check transcript…', group: 'session', icon: Stethoscope, keywords: 'diagnose empty missing messages error debug compacted', when: (ctx) => session(ctx) !== null && ctx.connected, run: (api) => api.checkTranscript() },
   { id: 'toggle-terminal', title: 'Toggle terminal', group: 'session', shortcut: keysFor('terminal.toggle'), icon: SquareTerminal, keywords: 'shell panel', when: (ctx) => session(ctx) !== null, run: (api) => api.toggleTerminal() },
   { id: 'new-terminal-tab', title: 'New terminal tab', group: 'session', icon: Plus, keywords: 'shell', when: (ctx) => withCwd(ctx) && ctx.connected, run: (api) => api.newTerminalTab() },
@@ -971,6 +1085,7 @@ export const COMMANDS: PaletteCommand[] = [
   { id: 'browser-go-to-tab', title: 'Go to tab…', group: 'general', icon: AppWindow, keywords: 'browser switch tabs pages web', when: (ctx) => !!ctx.browser && (ctx.browserTabs ?? 0) > 0, next: () => ({ kind: 'pick', list: 'browser-tabs', chip: 'Go to tab' }) },
   { id: 'browser-open-favorite', title: 'Open favourite…', group: 'general', icon: Star, keywords: 'favorite bookmark site browser web', when: (ctx) => !!ctx.browser && (ctx.favorites ?? 0) > 0, next: () => ({ kind: 'pick', list: 'favorites', chip: 'Open favourite' }) },
   { id: 'browser-address', title: 'Go to address', group: 'general', shortcut: keysFor('browser.address'), icon: Globe, keywords: 'browser url type location open page', when: onPage, run: (api) => api.browserAction('address') },
+  { id: 'browser-history', title: 'Browser history', group: 'general', shortcut: keysFor('browser.history'), icon: History, keywords: 'browser pages visited past opened recent clear', when: onPage, run: (api) => api.browserAction('history') },
   { id: 'browser-find', title: 'Find in the page', group: 'general', shortcut: keysFor('browser.find'), icon: Search, keywords: 'browser search text match page', when: onLoadedPage, run: (api) => api.browserAction('find') },
   { id: 'browser-back', title: 'Back in the page', group: 'general', shortcut: keysFor('browser.back'), icon: ArrowLeft, keywords: 'browser previous history', when: (ctx) => onLoadedPage(ctx) && ctx.browserPage!.back, run: (api) => api.browserAction('back') },
   { id: 'browser-forward', title: 'Forward in the page', group: 'general', shortcut: keysFor('browser.forward'), icon: ArrowRight, keywords: 'browser next history', when: (ctx) => onLoadedPage(ctx) && ctx.browserPage!.forward, run: (api) => api.browserAction('forward') },
@@ -1034,6 +1149,7 @@ export const COMMANDS: PaletteCommand[] = [
     when: (ctx) => (session(ctx)?.unsent ?? 0) > 0 && ctx.connected,
     run: (api) => api.sessionRequest('retry'),
   },
+  { id: 'background', title: 'Run in background', group: 'session', shortcut: keysFor('claude.background'), icon: Layers, keywords: 'ctrl+b send command agent', when: (ctx) => !!session(ctx)?.host?.canBackground && ctx.connected, run: (api) => api.background() },
   { id: 'stop', title: 'Stop Claude', group: 'session', shortcut: keysFor('claude.stop'), icon: StopCircle, keywords: 'interrupt cancel', when: (ctx) => !!session(ctx)?.running && !!session(ctx)?.host && ctx.connected, run: (api) => api.stop() },
   {
     id: 'go-to-waiting',
@@ -1187,7 +1303,15 @@ export function projectCommands(ctx: PaletteContext): PaletteCommand[] {
   }));
 }
 
-/** For each connected computer: "New session on <name>…" (New session with it picked in Run on) and "Show only <name>". */
+/** For each companion (#424): "Go to <name>" opens its session, "Message <name>" puts the cursor in its message box. */
+export function companionCommands(ctx: PaletteContext): PaletteCommand[] {
+  return ctx.companions.flatMap((companion) => [
+    { id: `go-to-companion:${companion.id}`, title: `Go to ${companion.name}`, group: 'general' as const, icon: Bot, keywords: 'companion agent assistant open', when: always, run: (api: PaletteApi) => api.openCompanion(companion.id, false) },
+    { id: `message-companion:${companion.id}`, title: `Message ${companion.name}`, group: 'general' as const, icon: Bot, keywords: 'companion agent assistant ask send tell', when: always, run: (api: PaletteApi) => api.openCompanion(companion.id, true) },
+  ]);
+}
+
+/** For each connected computer: "New session on <name>…" (New session with it picked in Run on), "Show only <name>" and "Show <name>" (its page). */
 export function computerCommands(ctx: PaletteContext): PaletteCommand[] {
   return ctx.computers.flatMap((computer) => [
     {
@@ -1208,6 +1332,15 @@ export function computerCommands(ctx: PaletteContext): PaletteCommand[] {
       when: always,
       run: (api: PaletteApi) => api.showOnlyComputer(computer.id),
     },
+    {
+      id: `show-computer:${computer.id}`,
+      title: `Show ${computer.name}`,
+      group: 'general' as const,
+      icon: Monitor,
+      keywords: 'page computer remote other machine linked sessions agents',
+      when: always,
+      run: (api: PaletteApi) => api.openComputer(computer.id),
+    },
   ]);
 }
 
@@ -1216,7 +1349,7 @@ export function computerCommands(ctx: PaletteContext): PaletteCommand[] {
  * (`popoutCommands.ts`) are left out, whatever their `when()` says.
  */
 export function visibleCommands(ctx: PaletteContext, commands: readonly PaletteCommand[] = COMMANDS): PaletteCommand[] {
-  return [...commands, ...actionCommands(ctx), ...promptCommands(ctx), ...themeCommands(ctx), ...projectCommands(ctx), ...computerCommands(ctx)].filter(
+  return [...commands, ...actionCommands(ctx), ...promptCommands(ctx), ...themeCommands(ctx), ...projectCommands(ctx), ...computerCommands(ctx), ...companionCommands(ctx)].filter(
     (command) => (!ctx.popout || popoutClass(command.id) !== 'hide') && command.when(ctx),
   );
 }

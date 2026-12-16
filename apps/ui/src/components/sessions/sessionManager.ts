@@ -248,7 +248,7 @@ export const KEEP_COUNT_TEXT: Record<KeepReason, string> = {
   pinned: 'pinned',
   working: 'working',
   'needs-you': 'waiting for you',
-  'open-elsewhere': 'open in another window',
+  'open-elsewhere': 'running in another app or terminal',
   queued: 'with a queued prompt',
   draft: 'with an unsent message',
 };

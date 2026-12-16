@@ -221,5 +221,5 @@ export function pushComputers(computers: readonly Computer[]): PushComputers {
 }
 
 export function pushTarget(computer: Computer): PushTarget | null {
-  return computer.state.kind === 'connected' ? { client: computer.state.client, features: computer.state.features, name: nameOf(computer) } : null;
+  return computer.state.kind === 'connected' ? { id: computer.id, client: computer.state.client, features: computer.state.features, name: nameOf(computer) } : null;
 }

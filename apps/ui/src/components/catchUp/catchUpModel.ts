@@ -105,7 +105,7 @@ export interface ActionContext {
 /**
  * The quieter actions after the primary one, in a fixed order, leaving out the primary and what doesn't apply: Review
  * changes and Commit only with a diff (Commit not after a commit). There is no Mark as read: looking at the session marks
- * it read after a few seconds (Settings › Sessions).
+ * it read after a few seconds (Settings › Projects and sessions).
  */
 export function secondaryActions(card: CatchUp, ctx: ActionContext): CatchUpActionId[] {
   const primary = primaryAction(card.need.kind, ctx.committed);

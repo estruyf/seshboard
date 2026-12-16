@@ -1,6 +1,6 @@
 import { ChevronDown, ChevronRight, Square } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
-import { isPaused, NOTIFICATION_PAUSES, pauseUntil, type NotificationPause } from '@seshboard/protocol/client';
+import { isPaused, NOTIFICATION_PAUSES, pauseLabel, pauseUntil, type NotificationPause } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { ariaKeysFor, ariaShortcut, formatKeys, keysFor, matches } from '../../lib/shortcuts.ts';
 import { useCatchUp } from '../../state/catchUpStore.ts';
@@ -448,13 +448,13 @@ function ProjectPicker({ onPick }: { onPick(root: string): void }) {
   );
 }
 
-/** Open Seshboard (⌘0), Pause notifications with its choices, Settings… (⌘,) and Quit Seshboard (⌘Q, through the quit guard). */
+/** Open Seshboard (⌘0), Do not disturb with its choices, Settings… (⌘,) and Quit Seshboard (⌘Q, through the quit guard). */
 function Footer({ innerEscape }: { innerEscape: RefObject<Set<() => void>> }) {
   const pausedUntil = usePreferences((s) => s.prefs.notificationsPausedUntil);
   const update = usePreferences((s) => s.update);
   const [choosing, setChoosing] = useState(false);
   const paused = isPaused(pausedUntil, Date.now());
-  const until = paused && pausedUntil ? new Date(pausedUntil).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : null;
+  const until = pauseLabel(pausedUntil, Date.now());
   useOpenOnEscape(choosing, () => setChoosing(false), innerEscape);
   const pause = (choice: NotificationPause | null) => {
     update({ notificationsPausedUntil: choice ? pauseUntil(choice, new Date()) : null });
@@ -467,24 +467,24 @@ function Footer({ innerEscape }: { innerEscape: RefObject<Set<() => void>> }) {
         <span className="flex-1">Open Seshboard</span>
       </button>
       <button type="button" className={item} onClick={() => setChoosing((open) => !open)} aria-expanded={choosing} data-menubar-pause>
-        <span className="flex-1">{paused ? 'Notifications paused' : 'Pause notifications'}</span>
+        <span className="flex-1">Do not disturb</span>
         <span className="flex items-center gap-0.5 text-meta text-faint">
-          {until && `Until ${until}`}
+          {until}
           <ChevronRight size={12} aria-hidden className={choosing ? 'rotate-90' : ''} />
         </span>
       </button>
       {choosing && (
-        <div role="group" aria-label="Pause notifications" className="grid pl-4" data-menubar-pause-choices>
+        <div role="group" aria-label="Do not disturb" className="grid pl-4" data-menubar-pause-choices>
+          {paused && (
+            <button type="button" className={item} onClick={() => pause(null)} data-menubar-pause-choice="resume">
+              Turn off
+            </button>
+          )}
           {NOTIFICATION_PAUSES.map((choice) => (
             <button key={choice.id} type="button" className={item} onClick={() => pause(choice.id)} data-menubar-pause-choice={choice.id}>
               {choice.label}
             </button>
           ))}
-          {paused && (
-            <button type="button" className={item} onClick={() => pause(null)} data-menubar-pause-choice="resume">
-              Resume notifications
-            </button>
-          )}
         </div>
       )}
       <button

@@ -1,18 +1,28 @@
-import { describe, expect, it } from 'vitest';
-import type { Effort, PermissionMode, PermissionRequest, SessionHostInfo } from '@seshboard/protocol';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Effort, PermissionDecision, PermissionMode, PermissionRequest, SessionHostInfo } from '@seshboard/protocol';
 import type { TurnOutcome } from '../host/sessionHost.ts';
 import type { StoredUpNext } from '../host/upNextStore.ts';
 import type { DriverEvents, DriverSession, ProviderAdapter, ProviderDriver } from './provider.ts';
+import { openCacheDatabase, type CacheDatabase } from '../db/database.ts';
+import { LimitStore } from '../usageLimit/limitStore.ts';
+import { UsageLimits } from '../usageLimit/usageLimits.ts';
 import { ProviderHosts, type ProviderHostsDeps } from './providerHosts.ts';
+import { plainRepo } from '../system/testing.ts';
 
 const ID = 'c0ffee00-0000-4000-8000-000000000002';
 
 /** A provider whose driver records what it is asked, and lets the test end turns. */
 function setup(stored: StoredUpNext[] = [], extra: Partial<ProviderHostsDeps> = {}) {
   const calls: string[] = [];
+  const decisions: Array<[string, PermissionDecision]> = [];
   let events: DriverEvents | undefined;
+  let steerable = true;
   const session: DriverSession = {
     sessionId: ID,
+    canSteer: () => steerable,
     send: async (text, _a, steer) => (calls.push(`${steer ? 'steer' : 'send'}:${text}`), 'm'),
     interrupt: async () => {
       calls.push('interrupt');
@@ -24,11 +34,12 @@ function setup(stored: StoredUpNext[] = [], extra: Partial<ProviderHostsDeps> = 
     commands: async () => [{ name: 'review', description: 'Review the changes', argumentHint: '' }],
     capabilities: async () => ({ live: true, mcp: [], agents: [], commands: [], plugins: [] }),
     mcp: async (server, action) => void calls.push(`mcp:${action}:${server}`),
+    reloadSkills: async () => void calls.push('reloadSkills'),
     setEffort: async (e) => void calls.push(`effort:${e}`),
     rename: async (title) => void calls.push(`rename:${title}`),
     rewind: async (id, dryRun) => (calls.push(`rewind:${id}:${dryRun}`), { canRewind: true, error: null, files: [], insertions: 0, deletions: 0 }),
     stopTask: async (id) => void calls.push(`stop:${id}`),
-    respond: (id, decision) => void calls.push(`respond:${id}:${decision.behavior}`),
+    respond: (id, decision) => (decisions.push([id, decision]), void calls.push(`respond:${id}:${decision.behavior}`)),
     close: async () => void calls.push('close'),
   };
   const driver: ProviderDriver = {
@@ -67,7 +78,7 @@ function setup(stored: StoredUpNext[] = [], extra: Partial<ProviderHostsDeps> = 
   });
   const last = () => infos.at(-1)!;
   const turn = { start: () => events!.state('running'), end: () => events!.state('idle') };
-  return { hosts, driver, calls, saved, settings, last, turn, turns, events: () => events!, elsewhere: (on: boolean) => (busyElsewhere = on) };
+  return { hosts, driver, session, calls, decisions, saved, settings, last, turn, turns, events: () => events!, canSteer: (on: boolean) => (steerable = on), elsewhere: (on: boolean) => (busyElsewhere = on) };
 }
 
 const send = (hosts: ProviderHosts, text: string, mode?: 'queue' | 'steer' | 'now') => hosts.send({ sessionId: ID, text, attachments: [], ...(mode ? { mode } : {}) });
@@ -82,6 +93,44 @@ describe('ProviderHosts visuals', () => {
     hosts.setVisuals(visualize);
     await send(hosts, 'draw it');
     expect(started).toEqual([{ visualize }]);
+  });
+});
+
+describe('ProviderHosts unattended runs', () => {
+  it('keeps a scheduled run unattended when it is resumed after a close', async () => {
+    const started: Array<boolean | undefined> = [];
+    const { hosts, driver } = setup();
+    const start = driver.start.bind(driver);
+    driver.start = (config, events) => (started.push(config.unattended), start(config, events));
+    await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'Nightly', attachments: [], model: null, unattended: true });
+    await hosts.close(ID);
+    await send(hosts, 'go on');
+    expect(started).toEqual([true, true]);
+  });
+});
+
+describe('ProviderHosts forked steps', () => {
+  it("resumes a pipeline step's fork read-only and unattended on its first send, before the runner has recorded the step", async () => {
+    const started: Array<[boolean | undefined, boolean | undefined]> = [];
+    const { hosts, driver } = setup();
+    const start = driver.start.bind(driver);
+    driver.start = (config, events) => (started.push([config.readOnly, config.unattended]), start(config, events));
+    hosts.markStep(ID, true);
+    await send(hosts, 'Review');
+    expect(started).toEqual([[true, true]]);
+    expect(hosts.working(ID)).toBe(true);
+    // Closed, the mark goes: the runner's record says read-only from then on.
+    await hosts.close(ID);
+    expect(started.at(-1)).toEqual([true, true]);
+    await send(hosts, 'again');
+    expect(started.at(-1)).toEqual([false, true]);
+    // A step that may write is only unattended.
+    const other = setup();
+    const start2 = other.driver.start.bind(other.driver);
+    other.driver.start = (config, events) => (started.push([config.readOnly, config.unattended]), start2(config, events));
+    other.hosts.markStep(ID, false);
+    await send(other.hosts, 'Build');
+    expect(started.at(-1)).toEqual([false, true]);
   });
 });
 
@@ -106,6 +155,85 @@ describe('ProviderHosts orchestrator', () => {
       { servers: { orchestrator: server }, instructions: 'You are the orchestrator.' },
       { servers: undefined, instructions: undefined },
     ]);
+  });
+});
+
+describe('ProviderHosts companions (#424)', () => {
+  it("starts a companion in its own folder with its system text and the server's companion role, and resumes it with both", async () => {
+    const started: Array<{ servers: unknown; instructions: unknown; resume: unknown }> = [];
+    const folder = '/home/.seshboard/companions/nova';
+    const asked: Array<string | null> = [];
+    const companion = { command: '/Apps/Seshboard', args: ['/Apps/orchestrator-mcp.js'], env: { SESHBOARD_ORCHESTRATOR_ROLE: 'companion' } };
+    // The engine gives a companion's own folder the companion role (`sessionsServer`), and its system text on a resume.
+    const { hosts, driver } = setup([], {
+      sessionsServer: async (_id, cwd) => (asked.push(cwd), cwd === folder ? companion : null),
+      sessionCwd: () => folder,
+      appendSystemFor: (id) => (id === ID ? 'You are Nova.' : null),
+    });
+    const start = driver.start.bind(driver);
+    driver.start = (config, events) => (started.push({ servers: config.mcpServers, instructions: config.instructions, resume: config.resume ?? null }), start(config, events));
+    await hosts.create({ profileId: 'work-copilot', cwd: folder, prompt: 'Hello', attachments: [], model: null, appendSystem: 'You are Nova.' });
+    await hosts.close(ID);
+    await send(hosts, 'And now?');
+    expect(asked).toEqual([folder, folder]);
+    expect(started).toEqual([
+      { servers: { seshboard: companion }, instructions: 'You are Nova.', resume: null },
+      { servers: { seshboard: companion }, instructions: 'You are Nova.', resume: ID },
+    ]);
+  });
+
+  it('resumes an idle companion anew before its next message when its scope changed, and not while it is unchanged', async () => {
+    const started: Array<{ instructions: unknown; resume: unknown }> = [];
+    let scope = 'You are Nova. Projects you reach (all the user added): app, other.';
+    const { hosts, driver, turn } = setup([], {
+      sessionCwd: () => '/home/.seshboard/companions/nova',
+      appendSystemFor: (id) => (id === ID ? scope : null),
+      systemOutdated: (id, startedWith) => id === ID && startedWith !== scope,
+    });
+    const start = driver.start.bind(driver);
+    driver.start = (config, events) => (started.push({ instructions: config.instructions, resume: config.resume ?? null }), start(config, events));
+    await hosts.create({ profileId: 'work-copilot', cwd: '/home/.seshboard/companions/nova', prompt: 'Hello', attachments: [], model: null, appendSystem: scope });
+    turn.end();
+    await send(hosts, 'Still here?');
+    turn.end();
+    expect(started).toHaveLength(1);
+    scope = 'You are Nova. Projects you reach: app.';
+    await send(hosts, 'Check the open issues');
+    expect(started).toEqual([
+      { instructions: 'You are Nova. Projects you reach (all the user added): app, other.', resume: null },
+      { instructions: 'You are Nova. Projects you reach: app.', resume: ID },
+    ]);
+  });
+
+  it('does not restart an idle session for a changed scope when its provider keeps the system text', async () => {
+    let scope = 'You are Nova. Projects you reach: app, other.';
+    const { hosts, driver, turn } = setup([], { sessionCwd: () => '/home/.seshboard/companions/nova', appendSystemFor: (id) => (id === ID ? scope : null), systemOutdated: (id, startedWith) => id === ID && startedWith !== scope });
+    driver.keepsSystemText = true;
+    const started: unknown[] = [];
+    const start = driver.start.bind(driver);
+    driver.start = (config, events) => (started.push(config.resume ?? null), start(config, events));
+    await hosts.create({ profileId: 'work-copilot', cwd: '/home/.seshboard/companions/nova', prompt: 'Hello', attachments: [], model: null, appendSystem: scope });
+    turn.end();
+    scope = 'You are Nova. Projects you reach: app.';
+    await send(hosts, 'Check the open issues');
+    expect(started).toEqual([null]);
+  });
+
+  it("looks around only where the driver can, in a fork with the look's server, with the tokens it reports", async () => {
+    const { hosts, driver } = setup([], { sessionCwd: () => '/home/.seshboard/companions/nova' });
+    expect(hosts.canLook('work-copilot')).toBe(false);
+    await expect(hosts.lookAround(ID, 'Look around.', { command: 'node', args: [], env: {} }, ['suggest'])).rejects.toThrow('not available');
+    const looks: unknown[] = [];
+    const usage = [{ model: 'mistral-large-latest', tokens: { input: 900, output: 120, cacheRead: 3_000, cacheWrite: 0 } }];
+    let reported: typeof usage | null = usage;
+    driver.look = async (params) => (looks.push({ cwd: params.cwd, server: params.server.name, tools: params.tools }), params.onFork('fork-1'), { answer: 'Left one suggestion.', spent: 0, usage: reported });
+    expect(hosts.canLook('work-copilot')).toBe(true);
+    const server = { command: 'node', args: [], env: { SESHBOARD_ORCHESTRATOR_ROLE: 'look' } };
+    expect(await hosts.lookAround(ID, 'Look around.', server, ['suggest'])).toEqual({ answer: 'Left one suggestion.', usage });
+    expect(looks).toEqual([{ cwd: '/home/.seshboard/companions/nova', server: 'seshboard', tools: ['suggest'] }]);
+    // A provider that reports nothing: unknown, not 0.
+    reported = null;
+    expect(await hosts.lookAround(ID, 'Look around.', server, ['suggest'])).toEqual({ answer: 'Left one suggestion.', usage: [], usageUnknown: true });
   });
 });
 
@@ -136,6 +264,14 @@ describe('ProviderHosts: a session asks to start another', () => {
     hosts.respond(asked[1]!.requestId, { behavior: 'deny' });
     await expect(denied).resolves.toBe(false);
     await expect(hosts.askStart('not-running', ask)).resolves.toBe(false);
+  });
+
+  it("asks as the companion on a companion's own chat, naming the project", async () => {
+    const asked: PermissionRequest[] = [];
+    const { hosts } = setup([], { onPermission: (request) => void asked.push(request), askerFor: (id) => (id === ID ? 'Smokey' : null) });
+    await send(hosts, 'hello');
+    void hosts.askStart(ID, { title: 'Fix the login', prompt: 'Fix it.', agent: null, workspace: 'worktree', project: 'acme-store' });
+    expect(asked[0]!.title).toBe('Smokey wants to start a session in acme-store: Fix the login');
   });
 });
 
@@ -178,6 +314,30 @@ describe('ProviderHosts MCP Apps', () => {
 });
 
 describe('ProviderHosts session actions', () => {
+  it('refuses a model or an effort the provider does not list, and lets anything through when its list is empty or fails', async () => {
+    const { hosts, driver, calls, settings } = setup();
+    await send(hosts, 'go');
+    // An empty list (or one that fails to load) checks nothing.
+    await hosts.setModel(ID, 'anything');
+    driver.models = async () => {
+      throw new Error('signed out');
+    };
+    await hosts.setModel(ID, 'also-anything');
+    driver.models = async () => [
+      { value: 'gpt-5', displayName: 'GPT', description: '', supportsEffort: true, efforts: ['low', 'high'] },
+      { value: 'any', displayName: 'Any', description: '', supportsEffort: true },
+    ];
+    await expect(hosts.setModel(ID, 'nope')).rejects.toMatchObject({ code: 'INVALID' });
+    await hosts.setModel(ID, null);
+    await hosts.setModel(ID, 'gpt-5');
+    await expect(hosts.setEffort(ID, 'max')).rejects.toMatchObject({ code: 'INVALID' });
+    await hosts.setEffort(ID, 'high');
+    await hosts.setModel(ID, 'any');
+    await hosts.setEffort(ID, 'max');
+    expect(calls.filter((c) => c.startsWith('effort:'))).toEqual(['effort:high', 'effort:max']);
+    expect(settings.get(ID)).toMatchObject({ model: 'any', effort: 'max' });
+  });
+
   it('keeps the effort while it is not running and resumes with it; another model drops it', async () => {
     const { hosts, calls, settings, last } = setup();
     settings.set(ID, { model: 'gpt-5-mini' });
@@ -213,6 +373,45 @@ describe('ProviderHosts session actions', () => {
     expect((await hosts.capabilities(ID, '/work')).live).toBe(true);
   });
 
+  it("has a running session's provider read its skills again on Reload skills, and on Tools' refresh", async () => {
+    const { hosts, calls } = setup();
+    await hosts.reloadSkills();
+    expect(calls).not.toContain('reloadSkills');
+    await send(hosts, 'hi');
+    await hosts.reloadSkills();
+    expect(calls.filter((c) => c === 'reloadSkills')).toHaveLength(1);
+    await hosts.capabilities(ID, '/work');
+    expect(calls.filter((c) => c === 'reloadSkills')).toHaveLength(1);
+    await hosts.capabilities(ID, '/work', true);
+    expect(calls.filter((c) => c === 'reloadSkills')).toHaveLength(2);
+  });
+
+  it('gives each session a short time to reload its skills, and logs a failure once per session', async () => {
+    const logged: string[] = [];
+    const { hosts, session } = setup([], { log: (_l, m) => void logged.push(m) });
+    hosts.reloadMs = 20;
+    await send(hosts, 'hi');
+    // One that never answers doesn't hold Reload skills up.
+    session.reloadSkills = () => new Promise(() => {});
+    await hosts.reloadSkills();
+    expect(logged).toEqual([expect.stringContaining('no answer')]);
+    // One that answers late tells the windows once.
+    let changed = 0;
+    let finishLate: () => void = () => {};
+    (hosts as unknown as { deps: ProviderHostsDeps }).deps.commandsChanged = () => void changed++;
+    session.reloadSkills = () => new Promise<void>((resolve) => (finishLate = resolve));
+    await hosts.reloadSkills();
+    expect(changed).toBe(0);
+    finishLate();
+    await new Promise((r) => setTimeout(r, 5));
+    expect(changed).toBe(1);
+    // A CLI without the method fails every time and is logged the first time only.
+    session.reloadSkills = async () => Promise.reject(new Error('Unhandled method session.skills.reload'));
+    await hosts.reloadSkills();
+    await hosts.reloadSkills();
+    expect(logged.filter((m) => m.includes('Unhandled method'))).toHaveLength(1);
+  });
+
   it('renames a running session through it, and leaves a stopped one to the source', async () => {
     const { hosts, calls } = setup();
     expect(await hosts.rename(ID, 'New name')).toBe(false);
@@ -237,8 +436,9 @@ describe('ProviderHosts session actions', () => {
   });
 
   it('lets a read-only step only read: it answers each request itself, with the read-only rule', async () => {
+    const repo = plainRepo();
     const { hosts, calls, events, last } = setup();
-    await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'Review it', attachments: [], model: null, readOnly: true });
+    await hosts.create({ profileId: 'work-copilot', cwd: repo, prompt: 'Review it', attachments: [], model: null, readOnly: true });
     expect(calls[0]).toBe('start:new:default:read-only');
     const ask = (requestId: string, toolName: string, input: Record<string, string>) =>
       events().permission({ requestId, toolName, input, toolUseId: null, title: null, description: null, decisionReason: null, blockedPath: null, alwaysLabel: null, agentId: null, createdAt: 0 });
@@ -250,6 +450,75 @@ describe('ProviderHosts session actions', () => {
     // Nobody was asked.
     expect(last().state).not.toBe('needs-you');
     expect(hosts.list().permissions).toEqual([]);
+  });
+
+  it("lets a pipeline answer a step's cards, and tells a plan step's agent the next step builds its approved plan", async () => {
+    const plans: string[] = [];
+    const { hosts, decisions, events } = setup([], {
+      autoAnswer: (request) => (request.toolName === 'AskUserQuestion' ? { behavior: 'deny', message: 'Decide yourself.' } : null),
+      planApproved: (_id, plan) => (plans.push(plan), 'The next step builds it.'),
+    });
+    await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'Plan it', attachments: [], model: null, permissionMode: 'plan' });
+    const card = (requestId: string, toolName: string, input: PermissionRequest['input']) =>
+      events().permission({ requestId, toolName, input, toolUseId: null, title: null, description: null, decisionReason: null, blockedPath: null, alwaysLabel: null, agentId: null, createdAt: 0 });
+    card('q1', 'AskUserQuestion', { questions: [] });
+    expect(decisions).toEqual([['q1', { behavior: 'deny', message: 'Decide yourself.' }]]);
+    expect(hosts.list().permissions).toEqual([]);
+    card('x1', 'ExitPlanMode', { plan: '# Plan' });
+    expect(hosts.list().permissions).toEqual([expect.objectContaining({ requestId: 'x1' })]);
+    hosts.respond('x1', { behavior: 'allow' });
+    expect(decisions.at(-1)).toEqual(['x1', { behavior: 'deny', message: 'The next step builds it.', interrupt: false }]);
+    expect(plans).toEqual(['# Plan']);
+  });
+
+  it("approves a pipeline plan step's plan for you, without a card, and keeps it for the next step", async () => {
+    const plans: string[] = [];
+    const { hosts, decisions, events } = setup([], {
+      autoAnswer: (request) => (request.toolName === 'ExitPlanMode' ? { behavior: 'allow' } : null),
+      planApproved: (_id, plan) => (plans.push(plan), 'The next step builds it.'),
+    });
+    await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'Plan it', attachments: [], model: null, permissionMode: 'plan' });
+    events().permission({ requestId: 'x1', toolName: 'ExitPlanMode', input: { plan: '# Plan' }, toolUseId: null, title: null, description: null, decisionReason: null, blockedPath: null, alwaysLabel: null, agentId: null, createdAt: 0 });
+    expect(hosts.list().permissions).toEqual([]);
+    expect(decisions).toEqual([['x1', { behavior: 'deny', message: 'The next step builds it.', interrupt: false }]]);
+    expect(plans).toEqual(['# Plan']);
+  });
+
+  it('answers a request the provider raised while it started, once it has the session', async () => {
+    const plans: string[] = [];
+    const { hosts, driver, decisions } = setup([], { autoAnswer: () => ({ behavior: 'allow' }), planApproved: (_id, plan) => (plans.push(plan), 'The next step builds it.') });
+    const start = driver.start;
+    driver.start = async (config, e) => {
+      const session = await start(config, e);
+      // A resume's pending plan, raised before start returns.
+      e.permission({ requestId: 'x1', toolName: 'ExitPlanMode', input: { plan: '# Plan' }, toolUseId: null, title: null, description: null, decisionReason: null, blockedPath: null, alwaysLabel: null, agentId: null, createdAt: 0 });
+      expect(decisions).toEqual([]);
+      return session;
+    };
+    await send(hosts, 'go on');
+    expect(decisions).toEqual([['x1', { behavior: 'deny', message: 'The next step builds it.', interrupt: false }]]);
+    expect(plans).toEqual(['# Plan']);
+  });
+
+  it('keeps a session at needs-you for a card raised while it resumed', async () => {
+    const { hosts, driver, last } = setup();
+    const start = driver.start;
+    driver.start = async (config, e) => {
+      const session = await start(config, e);
+      e.permission({ requestId: 'x1', toolName: 'ExitPlanMode', input: { plan: '# Plan' }, toolUseId: null, title: null, description: null, decisionReason: null, blockedPath: null, alwaysLabel: null, agentId: null, createdAt: 0 });
+      return session;
+    };
+    await hosts.rewind(ID, 'u1', true);
+    expect(hosts.list().permissions).toEqual([expect.objectContaining({ requestId: 'x1', sessionId: ID })]);
+    expect(last().state).toBe('needs-you');
+  });
+
+  it('follows a mode the agent changed itself, and keeps it for the next resume', async () => {
+    const { hosts, events, last, settings } = setup();
+    await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'Plan it', attachments: [], model: null, permissionMode: 'plan' });
+    events().mode!('default');
+    expect(last().permissionMode).toBe('default');
+    expect(settings.get(ID)?.permissionMode).toBe('default');
   });
 
   it('writes linked sessions\' briefs into what it sends, as for Claude Code, but not into a slash command', async () => {
@@ -271,10 +540,45 @@ describe('ProviderHosts session actions', () => {
     expect(last().backgroundTasks).toEqual([task]);
     await hosts.stopTask(ID, 't1');
     expect(calls.at(-1)).toBe('stop:t1');
+    // Stop all of them (Stop and archive, a pipeline leaving the step).
+    events().tasks!([task, { ...task, taskId: 't2' }]);
+    await hosts.stopBackground(ID);
+    expect(calls.slice(-2).sort()).toEqual(['stop:t1', 'stop:t2']);
+    await hosts.stopBackground('not-hosted');
+  });
+});
+
+describe('a new session whose driver corrects the mode while it starts', () => {
+  it('saves the corrected mode under the new id, and nothing under an empty one', async () => {
+    const { hosts, driver, settings } = setup();
+    const start = driver.start;
+    driver.start = async (config, e) => {
+      const session = await start(config, e);
+      e.mode?.('default');
+      return session;
+    };
+    await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null, permissionMode: 'plan' });
+    expect(settings.get(ID)?.permissionMode).toBe('default');
+    expect(settings.has('')).toBe(false);
   });
 });
 
 describe('ProviderHosts Up next', () => {
+  it('puts a steer in Up next while the turn takes no message (a compaction)', async () => {
+    const { hosts, calls, last, turn, canSteer } = setup();
+    await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null, permissionMode: 'plan' });
+    turn.start();
+    canSteer(false);
+    expect((await send(hosts, 'wait for it', 'steer')).queued).toBe(true);
+    expect(calls).not.toContain('steer:wait for it');
+    expect(last().state).toBe('running');
+    expect(last().queue.map((q) => q.text)).toEqual(['wait for it']);
+    canSteer(true);
+    turn.end();
+    await Promise.resolve();
+    expect(calls.at(-1)).toBe('send:wait for it');
+  });
+
   it('queues while a turn runs, sends the next when it ends, and steers or stops it on request', async () => {
     const { hosts, calls, saved, last, turn, turns } = setup();
     await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null, permissionMode: 'plan' });
@@ -340,5 +644,437 @@ describe('ProviderHosts Up next', () => {
     expect((await hosts.commands(ID)).map((c) => c.name)).toEqual(['review']);
     await hosts.setPermissionMode(ID, 'default');
     expect(calls.at(-1)).toBe('mode:default');
+  });
+});
+
+describe('ProviderHosts move, context and retry', () => {
+  /** The folders the driver was started in. */
+  const folders = (driver: ProviderDriver) => {
+    const started: Array<string | undefined> = [];
+    const start = driver.start.bind(driver);
+    driver.start = (config, events) => (started.push(config.cwd), start(config, events));
+    return started;
+  };
+
+  it('moves an idle session now: it closes and resumes in the new folder', async () => {
+    const { hosts, driver, calls, last, turn } = setup();
+    const started = folders(driver);
+    await send(hosts, 'go');
+    turn.end();
+    expect(await hosts.move(ID, '/elsewhere')).toBe('now');
+    expect(calls.filter((c) => c === 'close' || c.startsWith('start'))).toEqual([`start:${ID}:default`, 'close', `start:${ID}:default`]);
+    expect(started).toEqual(['/w', '/elsewhere']);
+    expect(last()).toMatchObject({ state: 'idle', cwd: '/elsewhere' });
+  });
+
+  it('moves a session in a turn once the turn is over, and the header has the new folder at once', async () => {
+    const { hosts, driver, calls, last, turn } = setup();
+    const started = folders(driver);
+    await send(hosts, 'go');
+    turn.start();
+    expect(await hosts.move(ID, '/elsewhere')).toBe('after-turn');
+    expect(last().cwd).toBe('/elsewhere');
+    expect(calls).not.toContain('close');
+    turn.end();
+    await vi.waitFor(() => expect(started).toEqual(['/w', '/elsewhere']));
+    expect(calls).toContain('close');
+  });
+
+  it('does not move a session that is not running here', async () => {
+    const { hosts, calls } = setup();
+    expect(await hosts.move(ID, '/elsewhere')).toBe('not-running');
+    expect(calls).toEqual([]);
+  });
+
+  it('answers the context from what the driver reported, with its categories', async () => {
+    const { hosts, events } = setup();
+    await expect(hosts.context(ID)).rejects.toMatchObject({ code: 'NOT_RUNNING' });
+    await send(hosts, 'go');
+    await expect(hosts.context(ID)).rejects.toMatchObject({ code: 'CONTEXT_FAILED' });
+    events().model('gpt-5');
+    events().usage({ contextTokens: 13_000, contextMax: 128_000, categories: [{ name: 'System prompt', tokens: 3000 }, { name: 'Messages', tokens: 10_000 }, { name: 'Tool definitions', tokens: 0 }] });
+    expect(await hosts.context(ID)).toEqual({
+      totalTokens: 13_000,
+      maxTokens: 128_000,
+      percentage: 10,
+      model: 'gpt-5',
+      categories: [
+        { name: 'System prompt', tokens: 3000, color: '', kind: 'used' },
+        { name: 'Messages', tokens: 10_000, color: '', kind: 'used' },
+      ],
+    });
+    // A provider that gives only a total has no categories.
+    events().usage({ contextTokens: 20_000, contextMax: 128_000 });
+    expect((await hosts.context(ID)).categories).toEqual([]);
+  });
+
+  it('shows a compaction while it runs, and drops it when the turn ends', async () => {
+    const { hosts, events, last, turn } = setup();
+    await send(hosts, 'go');
+    turn.start();
+    events().compacting!(true);
+    expect(last().compacting).toBe(true);
+    events().compacting!(false);
+    expect(last().compacting).toBe(false);
+    // A turn that ends in the middle of one (stopped, failed) leaves nothing behind.
+    events().compacting!(true);
+    turn.end();
+    expect(last().compacting).toBe(false);
+  });
+
+  it('shows a retry while the provider retries, and drops it when the turn ends', async () => {
+    const { hosts, events, last, turn } = setup();
+    await send(hosts, 'go');
+    turn.start();
+    const retry = { attempt: 1, maxRetries: 0, delayMs: 0, status: 429, at: 1 };
+    events().apiRetry!(retry);
+    expect(last().apiRetry).toEqual(retry);
+    events().apiRetry!(null);
+    expect(last().apiRetry).toBeUndefined();
+    events().apiRetry!(retry);
+    events().state('error', 'boom');
+    expect(last().apiRetry).toBeUndefined();
+  });
+
+  it('shows what the provider waits on, and drops it when the turn ends', async () => {
+    const { hosts, events, last, turn } = setup();
+    await send(hosts, 'go');
+    turn.start();
+    events().waiting!('Starting MCP servers');
+    expect(last().waitLine).toBe('Starting MCP servers');
+    events().waiting!(null);
+    expect(last().waitLine).toBeUndefined();
+    events().waiting!('Codex is checking its reply');
+    turn.end();
+    expect(last().waitLine).toBeUndefined();
+  });
+
+  it("passes a running tool's live output on, by the session", async () => {
+    const outputs: unknown[] = [];
+    const { hosts, events } = setup([], { onToolOutput: (sessionId, toolUseId, update) => outputs.push([sessionId, toolUseId, update]) });
+    await send(hosts, 'go');
+    events().toolOutput!('t1', { append: 'ok\n' });
+    events().toolOutput!('t1', null);
+    expect(outputs).toEqual([
+      [ID, 't1', { append: 'ok\n' }],
+      [ID, 't1', null],
+    ]);
+  });
+
+  it('shows the call the provider is in, and drops it when the turn ends', async () => {
+    const { hosts, events, last, turn } = setup();
+    await send(hosts, 'go');
+    turn.start();
+    events().step!({ tool: 'Bash', command: 'npm test' });
+    expect(last().step).toEqual({ tool: 'Bash', command: 'npm test' });
+    events().step!(null);
+    expect(last().step).toBeUndefined();
+    events().step!({ tool: 'Read', file: '/w/a.ts' });
+    turn.end();
+    expect(last().step).toBeUndefined();
+  });
+
+  it('offers the provider\'s suggested reply between turns, and takes it back when a turn starts', async () => {
+    const { hosts, events, last, turn } = setup();
+    await send(hosts, 'go');
+    // While the turn runs, a guess answers nothing yet.
+    events().suggestion!('yes');
+    expect(last().suggestion).toBeUndefined();
+    turn.end();
+    events().suggestion!(' yes, run the tests ');
+    expect(last().suggestion).toBe('yes, run the tests');
+    events().suggestion!(null);
+    expect(last().suggestion).toBeUndefined();
+    events().suggestion!('go');
+    await send(hosts, 'next');
+    expect(last().suggestion).toBeUndefined();
+  });
+
+  it('does not send a message again that the provider got, even when its turn failed', async () => {
+    const { hosts, calls, turn, events } = setup();
+    await send(hosts, 'fix it');
+    turn.start();
+    events().state('error', 'boom');
+    calls.length = 0;
+    await expect(hosts.retry(ID)).rejects.toMatchObject({ code: 'NOT_RUNNING' });
+    expect(calls).toEqual([]);
+  });
+
+  it('shows Try again for a message that never reached the provider', async () => {
+    const { hosts, last, calls, turn } = setup();
+    await send(hosts, 'hello');
+    turn.end();
+    const start = calls.length;
+    const failing = hosts as unknown as { hosts: Map<string, { session: { send: (...args: unknown[]) => Promise<string> } }> };
+    const session = failing.hosts.get(ID)!.session;
+    const working = session.send;
+    // It fails once: the retry's start and send work again.
+    session.send = async () => {
+      session.send = working;
+      throw new Error('socket closed');
+    };
+    await expect(send(hosts, 'again')).rejects.toMatchObject({ code: 'PROVIDER_FAILED' });
+    expect(last()).toMatchObject({ state: 'error', unsent: 1 });
+    expect(calls.length).toBe(start);
+    // Try again: a new start and the message, once; then it has reached the provider and there is nothing left.
+    await hosts.retry(ID);
+    expect(calls.slice(start)).toEqual(['close', `start:${ID}:default`, 'send:again']);
+    await expect(hosts.retry(ID)).rejects.toMatchObject({ code: 'NOT_RUNNING' });
+  });
+
+  it('names the profile to sign in to when a start or a message fails because its CLI is signed out', async () => {
+    const blocked = { code: 'sign-in', about: { profile: 'work-copilot', name: 'Work Copilot', agent: 'GitHub Copilot' } };
+    const signedOut = async () => ({ binary: '/c', version: null, signedIn: false, account: null, login: null, problem: 'Not signed in.', needsSignIn: true });
+    const { hosts, driver, turn } = setup([], { profileName: () => 'Work Copilot' });
+    const start = driver.start;
+    driver.start = async () => {
+      throw new Error('401');
+    };
+    // Signed in, so something else is wrong: no reason, whatever the words.
+    await expect(send(hosts, 'hello')).rejects.toMatchObject({ code: 'PROVIDER_FAILED', message: '401', details: undefined });
+    const signedIn = driver.status;
+    driver.status = signedOut;
+    await expect(send(hosts, 'hello')).rejects.toMatchObject({ code: 'PROVIDER_FAILED', message: '401', details: { blocked } });
+    await expect(hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'hi', attachments: [], model: null })).rejects.toMatchObject({ details: { blocked } });
+    driver.start = start;
+    driver.status = signedIn;
+    await send(hosts, 'hello');
+    turn.end();
+    driver.status = signedOut;
+    (hosts as unknown as { hosts: Map<string, { session: { send: () => Promise<string> } }> }).hosts.get(ID)!.session.send = async () => {
+      throw new Error('401');
+    };
+    await expect(send(hosts, 'again')).rejects.toMatchObject({ details: { blocked } });
+  });
+
+  it('moves a failed session now, not after a turn, and keeps its Try again', async () => {
+    const { hosts, driver, last, turn } = setup();
+    const started = folders(driver);
+    await send(hosts, 'hello');
+    turn.end();
+    const failing = hosts as unknown as { hosts: Map<string, { session: { send: () => Promise<string> } }> };
+    failing.hosts.get(ID)!.session.send = async () => {
+      throw new Error('socket closed');
+    };
+    await expect(send(hosts, 'again')).rejects.toMatchObject({ code: 'PROVIDER_FAILED' });
+    expect(await hosts.move(ID, '/elsewhere')).toBe('now');
+    expect(started).toEqual(['/w', '/elsewhere']);
+    expect(last()).toMatchObject({ state: 'error', unsent: 1, cwd: '/elsewhere' });
+  });
+
+  it('starts a session once when a message comes during its move, and sends it to the new session', async () => {
+    const { hosts, driver, calls, turn } = setup();
+    const started = folders(driver);
+    await send(hosts, 'hello');
+    turn.end();
+    // The second start waits, so the message arrives while the move is between close and resume.
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const start = driver.start.bind(driver);
+    driver.start = async (config, events) => (await gate, start(config, events));
+    const moved = hosts.move(ID, '/elsewhere');
+    const sent = send(hosts, 'hi');
+    release();
+    await moved;
+    await sent;
+    expect(started).toEqual(['/w', '/elsewhere']);
+    expect(calls.filter((c) => c.startsWith('start'))).toEqual([`start:${ID}:default`, `start:${ID}:default`]);
+    expect(calls.filter((c) => c === 'close')).toHaveLength(1);
+    expect(calls.at(-1)).toBe('send:hi');
+  });
+
+  it('moves an idle session once its last background task ends, as nothing else wakes the move', async () => {
+    const { hosts, driver, events, turn } = setup();
+    const started = folders(driver);
+    await send(hosts, 'go');
+    turn.end();
+    const task = { taskId: 't1', type: 'local_bash', description: 'npm run dev', startedAt: 1 };
+    events().tasks!([task]);
+    expect(await hosts.move(ID, '/elsewhere')).toBe('after-turn');
+    expect(started).toEqual(['/w']);
+    events().tasks!([]);
+    await vi.waitFor(() => expect(started).toEqual(['/w', '/elsewhere']));
+  });
+
+  it('moves a session that is still starting once it runs, and says after-turn', async () => {
+    const { hosts, driver, turn } = setup();
+    const started = folders(driver);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const start = driver.start.bind(driver);
+    driver.start = async (config, events) => (await gate, start(config, events));
+    const sent = send(hosts, 'go');
+    await vi.waitFor(() => expect(started).toEqual([]));
+    expect(await hosts.move(ID, '/elsewhere')).toBe('after-turn');
+    release();
+    await sent;
+    turn.end();
+    await vi.waitFor(() => expect(started).toEqual(['/w', '/elsewhere']));
+  });
+
+  it('ends in the last folder when it is moved twice during its start', async () => {
+    const { hosts, driver, turn } = setup();
+    const started = folders(driver);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const start = driver.start.bind(driver);
+    driver.start = async (config, events) => (await gate, start(config, events));
+    const sent = send(hosts, 'go');
+    await vi.waitFor(() => expect(started).toEqual([]));
+    expect(await hosts.move(ID, '/first')).toBe('after-turn');
+    expect(await hosts.move(ID, '/second')).toBe('after-turn');
+    release();
+    await sent;
+    turn.end();
+    await vi.waitFor(() => expect(started.at(-1)).toBe('/second'));
+    expect(started).not.toContain('/first');
+  });
+});
+
+describe('ProviderHosts cheapModel', () => {
+  it('rejects when the driver\'s lookup fails, so a failure is not taken for "none"', async () => {
+    const { hosts, driver } = setup();
+    driver.cheapModel = async () => { throw new Error('runtime not ready'); };
+    await expect(hosts.cheapModel('work-copilot')).rejects.toThrow('runtime not ready');
+    driver.cheapModel = async () => 'gpt-6-luna';
+    expect(await hosts.cheapModel('work-copilot')).toBe('gpt-6-luna');
+    driver.cheapModel = undefined;
+    expect(await hosts.cheapModel('work-copilot')).toBeNull();
+  });
+});
+
+describe('ProviderHosts usage limits', () => {
+  const dirs: string[] = [];
+  const caches: CacheDatabase[] = [];
+  afterEach(() => {
+    for (const cache of caches.splice(0)) cache.close();
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  /** A provider session on real `UsageLimits` (a real SQLite file), as the engine wires them: a limit change reaches `limitChanged`. */
+  function limited(mode: 'ask' | 'always' = 'ask') {
+    const dir = mkdtempSync(join(tmpdir(), 'sb-provider-limits-'));
+    dirs.push(dir);
+    const cache = openCacheDatabase(join(dir, 'cache.sqlite'));
+    caches.push(cache);
+    const resumed: string[] = [];
+    let hosts!: ProviderHosts;
+    const limits = new UsageLimits({
+      store: new LimitStore(cache.db),
+      resume: async (sessionId) => void resumed.push(sessionId),
+      profileOf: () => 'work-copilot',
+      mode: () => mode,
+      onChange: () => {},
+      onLimitChanged: (profileId) => hosts.limitChanged(profileId),
+      onResumed: () => {},
+      log: () => {},
+    });
+    const t = setup([], { limits });
+    hosts = t.hosts;
+    return { ...t, limits, resumed };
+  }
+  const stop = (over: Partial<{ resetsAt: number | null; resumes: boolean; message: string }> = {}) => ({ kind: 'five_hour', resetsAt: Date.now() + 3_600_000, message: 'Limit reached', ...over });
+
+  it('sets the profile\'s limit when a turn ends on one, shows it on the session, and holds Up next for it instead of for an error', async () => {
+    const { hosts, calls, last, turn, events, limits } = limited();
+    await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null });
+    turn.start();
+    await send(hosts, 'second');
+    events().limit!(stop());
+    events().state('error', 'Limit reached');
+    expect(limits.of('work-copilot')).toMatchObject({ profileId: 'work-copilot', kind: 'five_hour', sessionIds: [ID] });
+    expect(last()).toMatchObject({ state: 'error', queueHold: null, usageLimit: { profileId: 'work-copilot' } });
+    await Promise.resolve();
+    // Up next waits for the limit, not for you.
+    expect(calls).not.toContain('send:second');
+    expect(last().queue.map((q) => q.text)).toEqual(['second']);
+  });
+
+  it('sets the limit from a stop said after the failure (a status only a later read showed to be a limit), and frees the queue the failure held', async () => {
+    const { hosts, calls, last, turn, events, limits } = limited();
+    await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null });
+    turn.start();
+    await send(hosts, 'second');
+    events().state('error', 'RESOURCE_EXHAUSTED');
+    expect(limits.of('work-copilot')).toBeNull();
+    expect(last()).toMatchObject({ state: 'error', queueHold: 'error' });
+    events().limit!(stop({ message: 'RESOURCE_EXHAUSTED' }));
+    expect(limits.of('work-copilot')).toMatchObject({ kind: 'five_hour' });
+    expect(last()).toMatchObject({ queueHold: null, usageLimit: { profileId: 'work-copilot' } });
+    await Promise.resolve();
+    expect(calls).not.toContain('send:second');
+  });
+
+  it('ignores a late stop once another failure or a new turn came since', async () => {
+    const { hosts, last, turn, events, limits } = limited();
+    await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null });
+    turn.start();
+    events().state('error', 'Something else');
+    events().limit!(stop({ message: 'Late one' }));
+    expect(limits.of('work-copilot')).toBeNull();
+    expect(last().usageLimit).toBeNull();
+  });
+
+  it('goes on with Up next once a turn gets through, and clears the limit', async () => {
+    const { hosts, calls, last, turn, events, limits } = limited();
+    await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null });
+    turn.start();
+    await send(hosts, 'second');
+    events().limit!(stop());
+    events().state('error', 'Limit reached');
+    // Another turn (you sent something yourself) gets through.
+    turn.start();
+    turn.end();
+    expect(limits.of('work-copilot')).toBeNull();
+    expect(last().usageLimit).toBeNull();
+    await vi.waitFor(() => expect(calls).toContain('send:second'));
+  });
+
+  it('lets Up next go as soon as the limit is cleared from elsewhere (Resume now)', async () => {
+    const { hosts, calls, turn, events, limits } = limited();
+    await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null });
+    turn.start();
+    await send(hosts, 'second');
+    events().limit!(stop());
+    events().state('error', 'Limit reached');
+    limits.ok('work-copilot', ID);
+    await vi.waitFor(() => expect(calls).toContain('send:second'));
+  });
+
+  it('arms a session to resume by itself after the reset, through the same limits as Claude Code', async () => {
+    const { hosts, turn, events, limits } = limited('always');
+    await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null });
+    turn.start();
+    events().limit!(stop());
+    events().state('error', 'Limit reached');
+    expect(limits.state().resumes.map((r) => r.sessionId)).toEqual([ID]);
+  });
+
+  it('never arms a limit that resets too slowly to wait for (Copilot\'s monthly quota), and says so when you try', async () => {
+    const { hosts, turn, events, limits } = limited('always');
+    await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null });
+    turn.start();
+    events().limit!({ kind: 'premium_requests', resetsAt: null, message: 'Quota used up', resumes: false });
+    events().state('error', 'Quota used up');
+    expect(limits.of('work-copilot')).toMatchObject({ kind: 'premium_requests', resumes: false });
+    expect(limits.state().resumes).toEqual([]);
+    expect(() => limits.arm(ID, true)).toThrow(/too slowly/);
+  });
+
+  it('treats a turn that fails for another reason, or that you stopped, as no limit and no all-clear', async () => {
+    const { hosts, last, turn, events, limits } = limited();
+    await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null });
+    turn.start();
+    await send(hosts, 'second');
+    events().state('error', 'Something else');
+    expect(limits.of('work-copilot')).toBeNull();
+    expect(last().queueHold).toBe('error');
+    // A limit is set; a stopped turn doesn't clear it.
+    turn.start();
+    events().limit!(stop());
+    events().state('error', 'Limit reached');
+    turn.start();
+    await hosts.interrupt(ID);
+    expect(limits.of('work-copilot')).not.toBeNull();
   });
 });

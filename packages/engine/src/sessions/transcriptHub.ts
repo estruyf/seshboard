@@ -19,7 +19,9 @@ interface Watcher {
 /**
  * Works out the smallest update that brings a watcher from `sent` to `next`
  * (the file's current content). When the file is merely behind what was
- * already streamed live, nothing is sent: it will catch up. When the two part
+ * already streamed live, nothing is sent: it will catch up. That includes a
+ * file that lacks a live message in the middle (Codex's thread read mid-turn
+ * leaves out a tool that still runs, and has the ones that ended after it). When the two part
  * after a common start (a line only the file has, among messages that came
  * live), only what follows it is sent again (`splice`), with the messages that
  * came live and the file doesn't have yet (`liveMessage` finds them). Nothing
@@ -33,8 +35,7 @@ export function diffTranscript(
 ): Pick<TranscriptUpdate, 'mode' | 'messages' | 'at'> | null {
   const sentIsPrefix = next.length >= sent.length && sent.every((uuid, i) => next[i]!.uuid === uuid);
   if (sentIsPrefix) return next.length === sent.length ? null : { mode: 'append', messages: next.slice(sent.length) };
-  const fileIsBehind = next.every((m, i) => sent[i] === m.uuid) && sent.slice(next.length).every((uuid) => live.has(uuid));
-  if (fileIsBehind) return null;
+  if (fileIsBehind(sent, next, live)) return null;
   let at = 0;
   while (at < sent.length && at < next.length && sent[at] === next[at]!.uuid) at++;
   if (at === 0) return { mode: 'replace', messages: [...next] };
@@ -44,6 +45,16 @@ export function diffTranscript(
     return message ? [message] : [];
   });
   return { mode: 'splice', at, messages: [...next.slice(at), ...stillLive] };
+}
+
+/** Whether the file has only messages already sent, in their order, and what it lacks was all streamed live. */
+function fileIsBehind(sent: readonly string[], next: readonly TranscriptMessage[], live: ReadonlySet<string>): boolean {
+  let at = 0;
+  for (const uuid of sent) {
+    if (at < next.length && next[at]!.uuid === uuid) at++;
+    else if (!live.has(uuid)) return false;
+  }
+  return at === next.length;
 }
 
 /**
@@ -73,6 +84,8 @@ const LIVE_TAIL = 200;
  * only the file has (a compaction, a system line) without waiting for the turn to end.
  */
 const TURN_READ_MS = 30_000;
+/** The least time between two rebuilds that a replaced notice causes (`rebuildSoon`). */
+const NOTICE_REBUILD_MS = 1_000;
 
 /**
  * Live transcripts for open windows. Each watcher gets the full transcript
@@ -104,6 +117,8 @@ export class TranscriptHub {
   private readonly liveTail = new Map<string, Map<string, TranscriptMessage>>();
   /** Sessions whose next reload sends the whole list again (after a retraction). */
   private readonly rebuilds = new Set<string>();
+  /** When a replaced notice last sent the list again, by session (`rebuildSoon`). */
+  private readonly noticeRebuilds = new Map<string, { at: number; timer: ReturnType<typeof setTimeout> | undefined }>();
   /**
    * Sessions whose turn this app runs now: their file changes are not read while the live messages show them, only once
    * the turn ends (or every `TURN_READ_MS`). `missed`: the file changed since it was last read. `next`: a window started
@@ -190,6 +205,13 @@ export class TranscriptHub {
     }
     if (!set) return;
     this.remember(sessionId, messages);
+    // A message that takes the place of one a window already shows (Copilot's whole plan for the summary its file has)
+    // is not new to it: the window gets the list again, with the provider's note in that place.
+    const replacing = new Set(raw.filter((m) => m.replaces).map((m) => m.uuid));
+    if (replacing.size && [...set].some((watcher) => watcher.uuids?.some((uuid) => replacing.has(uuid)))) {
+      this.rebuilds.add(sessionId);
+      this.reload(sessionId).trigger();
+    }
     for (const watcher of set) {
       if (watcher.uuids === null) {
         watcher.early.push(...messages);
@@ -223,9 +245,43 @@ export class TranscriptHub {
   notice(sessionId: string, raw: RawSessionMessage): void {
     const message = normaliseMessage(raw);
     const list = this.notices.get(sessionId) ?? [];
-    if (!list.some((m) => m.uuid === message.uuid)) list.push(message);
-    this.notices.set(sessionId, list.slice(-20));
-    this.pushLive(sessionId, [raw]);
+    const at = list.findIndex((m) => m.uuid === message.uuid);
+    if (at < 0) {
+      list.push(message);
+      this.notices.set(sessionId, list.slice(-20));
+      this.pushLive(sessionId, [raw]);
+      return;
+    }
+    // The same uuid again (one tool call's progress line) replaces the text. Nothing changed: nothing to send.
+    if (JSON.stringify(list[at]!.blocks) === JSON.stringify(message.blocks)) return;
+    list[at] = message;
+    this.remember(sessionId, [message]);
+    // A window whose list ends with that line takes just the new one; any other gets the list again, at most once a second.
+    let rebuild = false;
+    for (const watcher of this.watchers.get(sessionId) ?? []) {
+      const sent = watcher.uuids;
+      if (sent && sent.length > 0 && sent[sent.length - 1] === message.uuid) watcher.emit({ sessionId, mode: 'splice', at: sent.length - 1, messages: [message] });
+      else rebuild = true;
+    }
+    if (rebuild) this.rebuildSoon(sessionId);
+  }
+
+  /** The list again for every window, but not more than once a second: a tool that reports progress all the time would read the file each time. */
+  private rebuildSoon(sessionId: string): void {
+    const state = this.noticeRebuilds.get(sessionId) ?? { at: 0, timer: undefined };
+    this.noticeRebuilds.set(sessionId, state);
+    const run = () => {
+      state.at = Date.now();
+      state.timer = undefined;
+      this.rebuilds.add(sessionId);
+      this.reload(sessionId).trigger();
+    };
+    const wait = NOTICE_REBUILD_MS - (Date.now() - state.at);
+    if (wait <= 0) run();
+    else if (!state.timer) {
+      state.timer = setTimeout(run, wait);
+      state.timer.unref?.();
+    }
   }
 
   /**
@@ -396,6 +452,8 @@ export class TranscriptHub {
     this.turns.clear();
     for (const reload of this.reloads.values()) reload.stop();
     this.reloads.clear();
+    for (const state of this.noticeRebuilds.values()) clearTimeout(state.timer);
+    this.noticeRebuilds.clear();
     this.watchers.clear();
     this.held.clear();
     this.liveTail.clear();

@@ -8,6 +8,7 @@ import {
   BROWSER_OWNER,
   closeTab,
   dropOwner,
+  moveOwner as moveOwnerTabs,
   frontTab,
   moveTab,
   stepTab,
@@ -49,7 +50,7 @@ export interface PanelWeb {
 /** Settings › General › Enable browser: any web page, tabs and pins. Off, one local page per session, as before. */
 export const browserOn = (): boolean => usePreferences.getState().prefs.browserEnabled;
 
-/** A web page may show at all: the browser is on, or Settings › General › New sessions › Allow browser previews. */
+/** A web page may show at all: the browser is on, or Settings › New sessions › Allow browser previews. */
 export const previewAllowed = (): boolean => usePreferences.getState().prefs.browserEnabled || usePreferences.getState().prefs.webPreview;
 
 /** `previewAllowed`, for a view: the Web button and the Open preview offers show only then. */
@@ -122,6 +123,8 @@ interface WebPreviewState extends TabsState {
   restorePinned(saved: readonly SavedTab[]): void;
   /** A session deleted: its tabs and panel go. */
   forget(sessionId: string): void;
+  /** A session went on under another id (/clear): its tabs and panel go with it. */
+  moveOwner(from: string, to: string): void;
   /** Another window hands over a session's panel (`sessionView.ts`); null closes it. */
   handOver(sessionId: string, web: SessionWeb | null): void;
   /** A session's browser moves to a window of its own: its tabs leave this window and its panel closes. Its tabs, to hand over. */
@@ -265,6 +268,13 @@ export const useWebPreview = create<WebPreviewState>()((set, get) => {
     forget: (sessionId) => {
       tabs((s) => dropOwner(s, sessionId));
       set((s) => ({ panels: without(s.panels, sessionId), full: without(s.full, sessionId) }));
+    },
+    moveOwner: (from, to) => {
+      tabs((s) => moveOwnerTabs(s, from, to));
+      set((s) => ({
+        panels: s.panels.has(from) ? withValue(without(s.panels, from), to) : s.panels,
+        full: s.full.has(from) ? withValue(without(s.full, from), to) : s.full,
+      }));
     },
     handOver: (sessionId, web) => {
       if (!web) {

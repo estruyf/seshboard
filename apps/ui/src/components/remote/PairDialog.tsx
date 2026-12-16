@@ -58,7 +58,8 @@ export function PairDialog({ client, status, onClose }: { client: Client; status
   const [offer, setOffer] = useState<{ url: string; expiresAt: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [paired, setPaired] = useState<string | null>(null);
-  const request = status.pairing.request;
+  // A computer pairing back has its own card (`PairBackHost`).
+  const request = status.pairing.request?.back ? null : status.pairing.request;
   const devices = status.devices.length;
   const [devicesBefore] = useState(devices);
   const left = useCountdown(offer && !request ? offer.expiresAt : null);

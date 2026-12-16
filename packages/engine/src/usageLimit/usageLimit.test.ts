@@ -86,4 +86,9 @@ describe('remoteLimit', () => {
     expect(remoteLimit(state({ resumes: [{ sessionId: 'b', profileId: 'p', at: 5030, attempts: 0 }] }), 'b', 'p')).toMatchObject({ stopped: true, resumeAt: 5030 });
     expect(remoteLimit(state({ gaveUp: ['b'] }), 'b', 'p')).toMatchObject({ stopped: true, gaveUp: true });
   });
+
+  it('says a limit never resumes a session by itself (Copilot\'s monthly quota), and says nothing otherwise', () => {
+    expect(remoteLimit(state({ limits: [{ ...hit, resumes: false }] }), 'a', 'p')).toMatchObject({ stopped: true, resumes: false });
+    expect(remoteLimit(state(), 'a', 'p')).not.toHaveProperty('resumes');
+  });
 });

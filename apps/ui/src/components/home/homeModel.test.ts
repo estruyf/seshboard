@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { LiveSession } from '@seshboard/protocol/client';
 import type { SessionRowData } from '../../state/sessionsStore.ts';
 import type { QueueEntry } from '@seshboard/protocol/client';
+import { holdRead, releaseRead } from '../../state/heldRead.ts';
 import { greeting, homeSessions, homeSummary, profileActivity, profileActivityLine, profileIsBusy, quietNumbers, reviewSessions, runWhen, startTarget, upNext } from './homeModel.ts';
 
 const live = (status: LiveSession['status']): LiveSession => ({
@@ -80,6 +81,25 @@ describe('home', () => {
     const capped = reviewSessions(rows, { now, archiveAfterDays: 30, limit: 2 });
     expect(capped.shown.map((r) => r.id)).toEqual(['new', 'failed']);
     expect(capped.total).toBe(4);
+    // Read while open: its card stays until you leave the session.
+    holdRead('read');
+    try {
+      expect(reviewSessions(rows, { now, archiveAfterDays: 30 }).shown.map((r) => r.id)).toEqual(['read', 'new', 'failed', 'closed', 'old']);
+    } finally {
+      releaseRead('read');
+    }
+  });
+
+  it('lists a finished job a companion started in To review, held while open, as any session', () => {
+    const job = { ...row('job', 50, 'idle'), unread: true, summary: { startedByCompanion: 'nova' } as SessionRowData['summary'] };
+    expect(reviewSessions([job], { now: 100, archiveAfterDays: 30 }).shown.map((r) => r.id)).toEqual(['job']);
+    holdRead('job');
+    try {
+      expect(reviewSessions([{ ...job, unread: false }], { now: 100, archiveAfterDays: 30 }).shown.map((r) => r.id)).toEqual(['job']);
+    } finally {
+      releaseRead('job');
+    }
+    expect(reviewSessions([{ ...job, unread: false }], { now: 100, archiveAfterDays: 30 }).total).toBe(0);
   });
 
   it('reads a project name at the start of the start box, and the rest as the prompt', () => {

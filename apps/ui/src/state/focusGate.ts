@@ -5,6 +5,10 @@ import { useHosts } from './hostsStore.ts';
 import { currentRemoteRows, openRow, useRemoteRows } from './useRemoteRows.ts';
 import { usePreferences } from './preferencesStore.ts';
 import { useSessions } from './sessionsStore.ts';
+import { useCompanions } from './companionsStore.ts';
+
+/** Companions' own chats: talk with the sessions they started, so the count leaves them out unless they need you. */
+const chatsOf = (companions: ReadonlyArray<{ sessionId: string | null }>): ReadonlySet<string> => new Set(companions.flatMap((c) => (c.sessionId ? [c.sessionId] : [])));
 
 /** The focus limit as the UI shows it: on or off, what counts, and where the count stands. */
 export interface FocusSummary {
@@ -27,10 +31,11 @@ export function useFocus(): FocusSummary {
   const countExternal = usePreferences((s) => s.prefs.focusCountExternal);
   const countRemote = usePreferences((s) => s.prefs.focusCountRemote);
   const remote = useRemoteRows();
+  const companions = useCompanions((s) => s.companions);
   const counted = useMemo(
     // Off, nothing needs counting.
-    () => (limit === null ? [] : focusSessions({ hosts, live, sessions, permissions: permissions.values(), countExternal, remote, countRemote })),
-    [limit, hosts, live, sessions, permissions, countExternal, remote, countRemote],
+    () => (limit === null ? [] : focusSessions({ hosts, live, sessions, permissions: permissions.values(), countExternal, remote, countRemote, companionChats: chatsOf(companions) })),
+    [limit, hosts, live, sessions, permissions, countExternal, remote, countRemote, companions],
   );
   return { limit, mode, sessions: counted, count: counted.length, level: limit === null ? 'under' : focusLevel(counted.length, limit) };
 }
@@ -41,7 +46,10 @@ export function currentVerdict(target: string | null = null): FocusVerdict {
   if (prefs.focusLimit === null) return { kind: 'allowed' };
   const { hosts, permissions } = useHosts.getState();
   const { live, sessions } = useSessions.getState();
-  const counted = focusSessions({ hosts, live, sessions, permissions: permissions.values(), countExternal: prefs.focusCountExternal, remote: currentRemoteRows(), countRemote: prefs.focusCountRemote });
+  const companionChats = chatsOf(useCompanions.getState().companions);
+  // A message to a companion is talk, never new work: the limit doesn't stand in its way.
+  if (target !== null && companionChats.has(target)) return { kind: 'allowed' };
+  const counted = focusSessions({ hosts, live, sessions, permissions: permissions.values(), countExternal: prefs.focusCountExternal, remote: currentRemoteRows(), countRemote: prefs.focusCountRemote, companionChats });
   return focusVerdict(counted, prefs, target);
 }
 

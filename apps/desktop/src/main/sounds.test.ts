@@ -5,33 +5,34 @@ describe('soundListFrom', () => {
   it('lists the macOS system sounds by name, sorted, with a fallback for each moment', () => {
     expect(soundListFrom(['Tink.aiff', 'Glass.aiff', 'Ping.aiff', 'Basso.aiff', 'Pop.aiff', '.DS_Store'], 'darwin')).toEqual({
       sounds: ['Basso', 'Glass', 'Ping', 'Pop', 'Tink'],
-      fallback: { needsYou: 'Ping', finished: 'Glass', error: 'Basso', actionEnded: 'Pop' },
+      fallback: { question: 'Ping', needsYou: 'Ping', finished: 'Glass', error: 'Basso', actionEnded: 'Pop' },
     });
   });
 
   it('lists the Windows sounds, and falls back to the first one when a default is missing', () => {
     expect(soundListFrom(['tada.wav', 'Windows Notify Messaging.wav', 'chimes.WAV', 'desktop.ini'], 'win32')).toEqual({
       sounds: ['chimes', 'tada', 'Windows Notify Messaging'],
-      fallback: { needsYou: 'Windows Notify Messaging', finished: 'chimes', error: 'chimes', actionEnded: 'chimes' },
+      fallback: { question: 'Windows Notify Messaging', needsYou: 'Windows Notify Messaging', finished: 'chimes', error: 'chimes', actionEnded: 'chimes' },
     });
   });
 
   it('falls back to a different Windows sound for each moment', () => {
     const files = ['Windows Notify Messaging.wav', 'Windows Notify System Generic.wav', 'Windows Critical Stop.wav', 'Windows Ding.wav'];
     const { fallback } = soundListFrom(files, 'win32');
-    expect(fallback).toEqual({ needsYou: 'Windows Notify Messaging', finished: 'Windows Notify System Generic', error: 'Windows Critical Stop', actionEnded: 'Windows Ding' });
+    expect(fallback).toEqual({ question: 'Windows Notify Messaging', needsYou: 'Windows Notify Messaging', finished: 'Windows Notify System Generic', error: 'Windows Critical Stop', actionEnded: 'Windows Ding' });
+    // A question shares a needed OK's sound; the other moments each have their own.
     expect(new Set(Object.values(fallback)).size).toBe(4);
   });
 
   it('reads the freedesktop sound theme on Linux', () => {
     expect(soundListFrom(['dialog-error.oga', 'bell.oga', 'complete.oga', 'message-new-instant.oga', 'index.theme'], 'linux')).toEqual({
       sounds: ['bell', 'complete', 'dialog-error', 'message-new-instant'],
-      fallback: { needsYou: 'message-new-instant', finished: 'complete', error: 'dialog-error', actionEnded: 'bell' },
+      fallback: { question: 'message-new-instant', needsYou: 'message-new-instant', finished: 'complete', error: 'dialog-error', actionEnded: 'bell' },
     });
   });
 
   it('has nothing to offer elsewhere, or in an empty folder', () => {
-    const none = { needsYou: null, finished: null, error: null, actionEnded: null };
+    const none = { question: null, needsYou: null, finished: null, error: null, actionEnded: null };
     expect(soundListFrom(['bell.oga'], 'freebsd')).toEqual({ sounds: [], fallback: none });
     expect(soundListFrom([], 'darwin')).toEqual({ sounds: [], fallback: none });
   });

@@ -73,6 +73,11 @@ describe('the sidebar entry', () => {
     expect(listedSchedules([{ id: 'done', rule: once('2026-10-19') }, { id: 'daily', rule: daily }, { id: 'later', rule: once('2026-10-20') }], NOW).map((s) => s.id)).toEqual(['daily', 'later']);
     expect(scheduleDone({ rule: once('2026-10-19') }, NOW)).toBe(true);
     expect(scheduleDone({ rule: daily }, NOW)).toBe(false);
+    // A repeating schedule that ended stays in the lists (its row says Ended), but isn't planned any more.
+    const ended = { kind: 'daily', time: '08:00', ends: { kind: 'after', runs: 2, done: 2 } } as const;
+    const pastDate = { kind: 'daily', time: '08:00', ends: { kind: 'date', date: '2026-10-01' } } as const;
+    expect(listedSchedules([{ id: 'ended', rule: ended }, { id: 'past', rule: pastDate }], NOW).map((s) => s.id)).toEqual(['ended', 'past']);
+    expect(upcomingCount(0, [{ paused: false, rule: ended }, { paused: false, rule: pastDate }, { paused: false, rule: daily }], NOW)).toBe(1);
   });
 });
 

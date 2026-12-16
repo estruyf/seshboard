@@ -76,6 +76,10 @@ export const SettingsFile = z.object({
     .object({
       global: z.array(z.unknown()).max(1000).default([]),
       projects: z.array(z.object({ path: AnyAbsolutePath, actions: z.array(z.unknown()).max(1000) })).max(5000).default([]),
+      /** The order you gave each project's actions (their ids); left out by versions from before. */
+      order: z.array(z.object({ path: AnyAbsolutePath, ids: z.array(z.string().max(200)).max(1000) })).max(5000).optional(),
+      /** Commands of a project you approved, by their hash; left out by versions from before. */
+      trusted: z.array(z.object({ path: AnyAbsolutePath, hashes: z.array(z.string().min(1).max(200)).max(10_000) })).max(5000).optional(),
     })
     .optional(),
   /**
@@ -88,8 +92,42 @@ export const SettingsFile = z.object({
    * skipped. Every trigger is imported paused, to be checked before it starts sessions here.
    */
   triggers: z.array(z.unknown()).max(1000).optional(),
+  /**
+   * The history of those triggers (with the triggers section): their last versions, each a `TriggerVersion`; a list of
+   * unknowns so one bad entry is skipped. Left out by versions from before. Device sync never carries it.
+   */
+  triggerVersions: z.array(z.unknown()).max(30_000).optional(),
+  /**
+   * Triggers settings with the switch for all triggers (with the triggers section), read whole on import; left out by
+   * versions from before. Device sync never carries it: the switches belong to the computer that runs the triggers.
+   */
+  triggerSettings: z.unknown().optional(),
+  /** The projects whose triggers are off, with their switch (with the triggers section); left out by versions from before. */
+  triggerSwitches: z.array(z.object({ path: AnyAbsolutePath, switch: z.unknown() })).max(5000).optional(),
+  /** The switch for all schedules (with the schedules section); left out by versions from before. Never synced. */
+  schedulesSwitch: z.unknown().optional(),
   /** Your pipelines (#179), without their runs; a list of unknowns so one bad entry is skipped. */
   pipelines: z.array(z.unknown()).max(1000).optional(),
+  /**
+   * Your saved prompts, for every project (`global`) and per project folder; a list of unknowns so one bad entry is
+   * skipped. The ones shared in a project's .seshboard.json travel with the project, not here.
+   */
+  prompts: z
+    .object({
+      global: z.array(z.unknown()).max(5000).default([]),
+      projects: z.array(z.object({ path: AnyAbsolutePath, prompts: z.array(z.unknown()).max(5000) })).max(5000).default([]),
+    })
+    .optional(),
+  /** The queue (the Later list): prompts to start later; a list of unknowns so one bad entry is skipped. */
+  later: z.array(z.unknown()).max(1000).optional(),
+  /** Browser profiles (without their pages' data), bookmarks and favourites; lists of unknowns so one bad entry is skipped. */
+  browser: z
+    .object({
+      profiles: z.array(z.unknown()).max(500).default([]),
+      bookmarks: z.array(z.unknown()).max(10_000).default([]),
+      favorites: z.array(z.unknown()).max(1000).default([]),
+    })
+    .optional(),
   /** App choices by key (default editor, New session defaults, …); only known keys are imported. */
   choices: z.record(z.string(), z.json()).optional(),
   /** Session ids are only meaningful where the same transcripts are (the same Mac, or a copied ~/.claude). */
@@ -103,8 +141,8 @@ export const SettingsFile = z.object({
       continued: z.array(SessionId).max(100_000).default([]),
       /** What's left in a session (phase 3 of session triage); left out by versions from before notes. */
       notes: z.array(z.object({ id: SessionId, note: z.string().max(1000) })).max(100_000).optional(),
-      /** Sessions moved to Done by their merged pull request, with its number; left out by versions from before. */
-      donePrs: z.array(z.object({ id: SessionId, pr: z.number().int() })).max(100_000).optional(),
+      /** Sessions moved to Done by their merged pull request, with its number, and the Done time the merge set (it still shows "Merged #…" while the session is archived at that time); left out by versions from before. */
+      donePrs: z.array(z.object({ id: SessionId, pr: z.number().int(), mergedAt: z.number().nullable().optional() })).max(100_000).optional(),
       /** Remind me later: when each comes back, and when it came due; left out by versions from before. */
       reminders: z.array(z.object({ id: SessionId, at: z.number(), remindedAt: z.number().nullable() })).max(100_000).optional(),
     })

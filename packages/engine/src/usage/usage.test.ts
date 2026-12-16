@@ -1,5 +1,6 @@
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { zstdCompressSync } from 'node:zlib';
 import { join } from 'node:path';
 import { canSymlink } from '../util/canSymlink.ts';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -171,6 +172,28 @@ describe('UsageScanner', () => {
     await new UsageScanner(cache.db).scan(targets);
     expect(cache.db.prepare('SELECT output, turns, usd FROM session_usage WHERE scope = ?').get(scopeOf(copilot))).toEqual({ output: 30, turns: 2, usd: 0.05 });
     expect(sessionCost(cache.db, scopeOf(copilot), 'c1')!.usd).toBeCloseTo(0.05, 9);
+  });
+
+  it("reads a Codex rollout Codex compressed (.jsonl.zst), and counts it once next to the plain one", async () => {
+    const codex = join(dir, 'codex');
+    mkdirSync(join(codex, 'sessions', '2026', '10', '12'), { recursive: true });
+    const rollout = [
+      { timestamp: '2026-10-12T10:00:00Z', type: 'session_meta', payload: { id: 't1', cwd: '/work/app' } },
+      { timestamp: '2026-10-12T10:00:01Z', type: 'turn_context', payload: { turn_id: 'u1', model: 'gpt-6-luna' } },
+      { timestamp: '2026-10-12T10:00:02Z', type: 'token_usage_record', payload: { thread_id: 't1', turn_id: 'u1', response_id: 'r1', usage: { input_tokens: 200_000, cached_input_tokens: 0, output_tokens: 1_000_000 } } },
+    ];
+    // A large tool output runs over several chunks of the stream, around the usage line.
+    const big = JSON.stringify({ timestamp: '2026-10-12T10:00:01Z', type: 'response_item', payload: { output: 'x'.repeat(300_000) } });
+    const text = [big, ...rollout.map((l) => JSON.stringify(l)), big].join('\n') + '\n';
+    const base = join(codex, 'sessions', '2026', '10', '12', 'rollout-2026-10-12T10-00-00-t1.jsonl');
+    writeFileSync(base + '.zst', zstdCompressSync(Buffer.from(text)));
+    const target = { scope: scopeOf(codex), configDir: codex, provider: 'codex' as const };
+    await new UsageScanner(cache.db).scan([target]);
+    expect(sessionCost(cache.db, scopeOf(codex), 't1')!.usd).toBeCloseTo(0.02 + 0.5, 9);
+    // The same responses in the plain file (before it was compressed) are not counted again.
+    writeFileSync(base, text);
+    await new UsageScanner(cache.db).scan([target]);
+    expect(cache.db.prepare('SELECT output, turns FROM session_usage WHERE scope = ?').get(scopeOf(codex))).toEqual({ output: 1_000_000, turns: 1 });
   });
 
   it('counts subagents under the session they ran in', async () => {

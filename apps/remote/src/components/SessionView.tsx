@@ -1,32 +1,45 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ChevronDown, Copy, CornerDownLeft, FileDiff, LoaderCircle, MessageCircleQuestion, MoreHorizontal, Send, Square, X, Zap } from 'lucide-react';
-import { agentName, apiRetryLine, type ApiRetry, PARENT_PLACEHOLDER, PROVIDER_NAMES, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, remoteOrchestratorOf, remoteOrchestratorOfWorker, replyToStepPlaceholder, waitsOnStep, type CatchUp, type QueuedMessage, type RemoteLimitStanding, type RemoteFile, type RemoteImage, type RemoteMessage, type RemoteOptions, type RemoteSessions, type SendMode } from '@seshboard/protocol/remote-client';
+import { BlockedCard } from './BlockedCard.tsx';
+import { agentName, apiRetryLine, blockedNotices, type ApiRetry, PARENT_PLACEHOLDER, PROVIDER_NAMES, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_COMPANION_SEEN, REMOTE_FEATURE_COMPANION_CARDS, REMOTE_FEATURE_COMPANION_OWN_ANSWER, REMOTE_FEATURE_THREAD_RELAY, REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_PROVIDER_EFFORT, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, remoteOrchestratorOf, remoteOrchestratorOfWorker, replyToStepPlaceholder, waitsOnStep, type CatchUp, type Effort, type RemoteModel, type RemotePermissionMode, type JobFilterState, type QueuedMessage, type RemoteCompanionAsk, type RemoteCompanionRelay, type RemoteLimitStanding, type RemoteFile, type RemoteImage, type RemoteMessage, type RemoteOptions, type RemoteSessions, type SendMode } from '@seshboard/protocol/remote-client';
 import { backgroundLine, inBackground } from '../lib/background.ts';
 import { useReceivedRetry } from '../lib/receivedRetry.ts';
 import { runsOf } from '../lib/runs.ts';
 import { RunBar, RunPipelineSheet, RunSheet } from './RunParts.tsx';
-import { BackToOrchestrator, OrchestratorBar, OrchestratorSheet, overviewOf } from './OrchestratorParts.tsx';
-import { commitTitle, showsCatchUp } from '../lib/catchUp.ts';
+import { AgentLinksBar, BackToOrchestrator, OrchestratorBar, OrchestratorSheet, overviewOf } from './OrchestratorParts.tsx';
+import { CompanionActivityBar, CompanionActivitySheet, CompanionAskView, CompanionNotesSheet, RenameCompanionSheet, StartedByCompanion, SuggestionCards } from './CompanionParts.tsx';
+import { companionOwning, companionPanelView, companionStarting, listCompanions, withCompanionAsks, type ListedCompanion } from '../lib/companions.ts';
+import { catchUpView, commitTitle, showsCatchUp } from '../lib/catchUp.ts';
+import { useCatchUpFirst } from '../lib/catchUpChoice.ts';
 import { clearDraft, loadDraft, saveDraft, type DraftKey } from '../lib/drafts.ts';
 import { transcriptItems } from '../lib/steps.ts';
 import { appendMessages, applyStream, applyUpdate, NOT_STREAMING, prependMessages, resultsByCall, type Streaming } from '../lib/transcript.ts';
 import type { Client } from './Connected.tsx';
-import { ItemView } from './MessageView.tsx';
+import { ItemView, type ReplyChat } from './MessageView.tsx';
+import { PhoneHeaderJobs, PhoneTrayRow, PhoneTraySheet, usePhoneTray, type PhoneAnswer, type PhoneQuestion } from './PhoneJobTray.tsx';
+import { PhoneQuote, PhoneRelayRow, PhoneReplyStrip, SwipeToReply } from './CompanionReplyParts.tsx';
+import { PhoneCompanionCards, PhoneDuties, usePhoneCards } from './CompanionCards.tsx';
+import { phoneCards } from '../lib/companionCards.ts';
+import { phoneAnswerQuotes, phoneItemFacts, phoneJobs, phoneJobReplyDraft, phoneJobsMentioned, phoneCardLine, phoneKeyOf, phoneJobStarts, phoneJobTags, phoneOverview, phoneReplySend, phoneReplyTarget, phoneSeenAfter, phoneBaselineSeen, phoneThreadMessage, phoneThreadSend, phoneTrayNews, phoneMessageHeaders, type PhoneReplyDraft, type PhoneThreadTarget } from '../lib/companionReplies.ts';
+import { PhoneJobCard, PhoneJobEcho, PhoneSendTo, PhoneThreadHeader } from './CompanionOverview.tsx';
+import { replyExcerpt } from '@seshboard/protocol/remote-client';
 import { ReadSheet } from './ReadSheet.tsx';
 import { SelectionQuote } from './SelectionQuote.tsx';
 import { StreamingMarkdown } from './Markdown.tsx';
 import { formatDuration, turnStart, workingLabel } from '../lib/working.ts';
 import { turnEnds, turnLine } from '../lib/turns.ts';
 import { answer } from './answer.ts';
-import { CatchUpCard } from './CatchUpCard.tsx';
+import { CatchUpCard, CatchUpStrip } from './CatchUpCard.tsx';
 import { ChangesSheet, CommitSheet, type ChangesState } from './ChangesSheet.tsx';
 import { FileOpenerContext } from './fileOpener.ts';
 import { FileSheet } from './FileSheet.tsx';
 import { useNow } from './SessionList.tsx';
 import { AnchoredMenu, MenuButton, type MenuItem } from './Menu.tsx';
-import { EffortChip, ModeChip, ModelChip, ModelModeChip } from './OptionChips.tsx';
+import { EffortChip, ModeChip, ModelChip, ModelModeChip, ProviderSessionChips, type ProviderChoices } from './OptionChips.tsx';
+import { providerEffortLevels, providerModelKnown, providerProfileOf } from '../lib/providerChips.ts';
 import { lastReply, turnPrompt } from '../lib/promptTitle.ts';
 import { continueListKey } from '../lib/listEdit.ts';
+import { offeredReply, replyLabel, takesReply } from '../lib/quickReply.ts';
 import { startState } from '../lib/newOptions.ts';
 import { DockedPrompt } from './PermissionCard.tsx';
 import { WorkingPanel } from './WorkingPanel.tsx';
@@ -48,6 +61,10 @@ import { Button, ComputerTag, RoundButton, STATUS_LABEL, StatusDot } from './ui.
 import { TriggerOrigin } from './TriggerOrigin.tsx';
 
 const PAGE = 50;
+/** The job each companion's chat shows, by its list key: kept while the app runs, not across a restart. */
+const JOB_FILTERS = new Map<string, string>();
+/** By a companion's chat: the message to go to once it opens (a job's "Started by" line, board 16), by its uuid. */
+const START_JUMPS = new Map<string, string>();
 
 /** What goes in the message box: Ask Claude to fix… replaces what is there, Quote in message adds to it. */
 type Fill = { text: string; id: number; quote?: boolean };
@@ -74,6 +91,7 @@ export function SessionView({
   computerName,
   computerId,
   onOpenSession,
+  onMoved,
 }: {
   client: Client;
   /** The paired computer it is on (drafts are kept per computer). */
@@ -96,6 +114,8 @@ export function SessionView({
   computerName?: string | undefined;
   /** Opens another session (or run row) of this computer: a pipeline run's parent or one of its steps. */
   onOpenSession?: (sessionId: string) => void;
+  /** The session went on under another id (/clear): show that one. */
+  onMoved?: (sessionId: string) => void;
 }) {
   const session = sessions.sessions.find((s) => s.id === sessionId) ?? null;
   // Pipelines (#179): the run this session started, or the run and step it is a sub-session of.
@@ -114,10 +134,41 @@ export function SessionView({
   const [overviewSheet, setOverviewSheet] = useState(false);
   const startedBy = orchestrator ? null : remoteOrchestratorOfWorker(sessions.orchestrators, sessionId);
   const startedByTitle = startedBy && listed.has(startedBy.sessionId) ? (sessions.sessions.find((s) => s.id === startedBy.sessionId)?.title ?? 'Orchestrator') : null;
+  // Companions (#424): the one whose chat this is (its menu has Rename, Pause and Notes), or the one that started it.
+  const companionList = useMemo(() => listCompanions([{ id: computerId, sessions }]), [computerId, sessions]);
+  const ownCompanion = companionOwning(companionList, `${computerId}:${sessionId}`);
+  const starter = ownCompanion ? null : companionStarting(companionList, `${computerId}:${sessionId}`);
+  const [companionSheet, setCompanionSheet] = useState<'rename' | 'activity' | { notes: string | null } | null>(null);
+  // Its Activity, from this computer's list (the keys are the list's, `<computer>:<id>`).
+  const activity = useMemo(() => {
+    if (!ownCompanion) return null;
+    const keyed = sessions.sessions.map((s) => ({ ...s, id: `${computerId}:${s.id}` }));
+    return companionPanelView(ownCompanion, keyed, sessions.prompts.map((p) => ({ sessionId: `${computerId}:${p.sessionId}` })), Date.now());
+  }, [ownCompanion, sessions, computerId]);
+  const [activityTokens, setActivityTokens] = useState<{ today: number; week: number } | null>(null);
+  useEffect(() => {
+    if (companionSheet !== 'activity' || !ownCompanion || !client) return;
+    void client.call('companion.activity', { id: ownCompanion.id }).then(setActivityTokens, () => setActivityTokens(null));
+  }, [companionSheet, ownCompanion?.id, client]);
+  const unkey = (key: string) => key.slice(computerId.length + 1);
+  /** Answers one of its suggestions; Start sends it to the companion, whose chat this is. */
+  const answerSuggestion = (id: string, action: 'start' | 'not-now' | 'never') =>
+    client && ownCompanion
+      ? client.call('companion.suggestion', { id: ownCompanion.id, suggestionId: id, action }).then(
+          () => toast(action === 'start' ? `Sent to ${ownCompanion.name}` : action === 'never' ? 'It won’t suggest that again' : 'Put away for now'),
+          (e: Error) => void fail(e),
+        )
+      : Promise.resolve();
+  const suggestionCards = ownCompanion?.suggestions?.length ? <SuggestionCards name={ownCompanion.name} suggestions={ownCompanion.suggestions} onAnswer={answerSuggestion} /> : null;
+  // Its cards (#424, board 23): its brief, proposed duties and changes, what it did on its own, drafts.
+  const cardsOn = Boolean(ownCompanion) && features.includes(REMOTE_FEATURE_COMPANION_CARDS);
+  const companionCards = usePhoneCards(client, ownCompanion?.id ?? null, cardsOn);
+  const cardStrip = cardsOn && client && ownCompanion && phoneCards(companionCards, Date.now()).length ? <PhoneCompanionCards client={client} companionId={ownCompanion.id} name={ownCompanion.name} cards={companionCards} onOpenSession={onOpenSession} /> : null;
   const runParentId = runs.step && !runs.parent ? (runs.step.state.run.parentSessionId ?? runs.step.state.run.id) : null;
   const canOpenParent = runParentId !== null && (listed.has(runParentId) || runs.step?.state.run.parentSessionId === null);
   const stepName = runs.step ? runs.step.state.run.pipeline.steps[runs.step.index]?.name : undefined;
-  const idlePlaceholder = runs.parent ? PARENT_PLACEHOLDER : runs.step && waitsOnStep(runs.step.state, runs.step.index, runs.step.round) ? replyToStepPlaceholder(stepName ?? 'the step') : undefined;
+  // A companion's own chat names the companion in its box, whatever agent runs it.
+  const idlePlaceholder = ownCompanion ? `Message ${ownCompanion.name}, or start a new job` : runs.parent ? PARENT_PLACEHOLDER : runs.step && waitsOnStep(runs.step.state, runs.step.index, runs.step.round) ? replyToStepPlaceholder(stepName ?? 'the step') : undefined;
   const prompts = sessions.prompts.filter((p) => p.sessionId === sessionId);
   const [messages, setMessages] = useState<RemoteMessage[]>([]);
   const [hasMore, setHasMore] = useState(false);
@@ -127,6 +178,44 @@ export function SessionView({
   const [limit, setLimit] = useState<RemoteLimitStanding | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [catchUp, setCatchUp] = useState<CatchUp | null>(null);
+  // What you asked companions from here (`@Nova …`) and their answers, apart from the transcript.
+  const [companionAsks, setCompanionAsks] = useState<RemoteCompanionAsk[]>([]);
+  const takesAsks = features.includes(REMOTE_FEATURE_COMPANIONS);
+  useEffect(() => {
+    setCompanionAsks([]);
+    if (!client || !takesAsks) return;
+    let live = true;
+    // An older computer has no `companion.asks`: nothing to show.
+    void client.call('companion.asks', { sessionId }).then((r) => live && setCompanionAsks(r.asks), () => {});
+    const off = client.on('companion.asks', (event) => event.sessionId === sessionId && setCompanionAsks(event.asks));
+    return () => {
+      live = false;
+      off();
+    };
+  }, [client, sessionId, takesAsks]);
+  // Replies in a companion's chat (#424, board 10): the one being written, the job its chips show (kept while the app
+  // runs), and the replies sent straight to a session.
+  const [replyDraft, setReplyDraft] = useState<PhoneReplyDraft | null>(null);
+  useEffect(() => setReplyDraft(null), [sessionId]);
+  const [jobFilter, setJobFilterState] = useState<string | null>(() => (ownCompanion ? (JOB_FILTERS.get(ownCompanion.key) ?? null) : null));
+  const setJobFilter = (job: string | null) => {
+    if (ownCompanion) job ? JOB_FILTERS.set(ownCompanion.key, job) : JOB_FILTERS.delete(ownCompanion.key);
+    setJobFilterState(job);
+  };
+  const [relays, setRelays] = useState<RemoteCompanionRelay[]>([]);
+  const chatOn = Boolean(ownCompanion) && features.includes(REMOTE_FEATURE_COMPANION_RELAY);
+  useEffect(() => {
+    setRelays([]);
+    if (!client || !chatOn) return;
+    let live = true;
+    // An older computer has no `companion.relays`: nothing to show.
+    void client.call('companion.relays', { sessionId }).then((r) => live && setRelays(r.relays), () => {});
+    const off = client.on('companion.relays', (event) => event.sessionId === sessionId && setRelays(event.relays));
+    return () => {
+      live = false;
+      off();
+    };
+  }, [client, sessionId, chatOn]);
   const [changes, setChanges] = useState<ChangesState | null>(null);
   const ask = useSessionAsk(sessionId);
   /** At 1280px and wider Changes is a panel on the right (remembered in this browser); below that, a sheet. */
@@ -136,6 +225,9 @@ export function SessionView({
   const panelOpen = panelFits && panel && !ask.open;
   const [sheet, setSheet] = useState<'changes' | 'commit' | null>(() => (initialChanges && !(wide && window.matchMedia('(min-width: 1280px)').matches) ? 'changes' : null));
   const [unfolded, setUnfolded] = useState(false);
+  /** Settings › Projects and sessions › Show catch-up first (this device); off, the strip opens the card. */
+  const catchUpFirst = useCatchUpFirst();
+  const [catchUpOpen, setCatchUpOpen] = useState(false);
   /** The turn committed from here, so its card says Committed. */
   const [committed, setCommitted] = useState<string | null>(null);
   const [fill, setFill] = useState<Fill | null>(null);
@@ -180,6 +272,7 @@ export function SessionView({
       }),
       client.on('session.stream', (delta) => delta.sessionId === sessionId && setStreaming((current) => applyStream(current, delta))),
       client.on('upNext.changed', (event) => event.sessionId === sessionId && setQueue(event.queue)),
+      client.on('session.idChanged', (event) => event.from === sessionId && onMoved?.(event.to)),
       client.on('limits.changed', (event) => event.sessionId === sessionId && setLimit(event.limit)),
       client.on('catchup.changed', (event) => event.sessionId === sessionId && setCatchUp(event.catchUp)),
     ];
@@ -210,6 +303,28 @@ export function SessionView({
     if (client && (running || session?.provider) && !options) void client.call('options.get', {}).then(setOptions, () => {});
   }, [client, running, options, session?.provider]);
   const profile = session?.profile ?? null;
+  // Another provider's model list (its profile's own order, hidden ones left out): asked once its session runs here.
+  const providerProfile = providerProfileOf(options, session ?? null);
+  const providerProfileId = running ? (providerProfile?.id ?? null) : null;
+  const [providerModels, setProviderModels] = useState<{ profileId: string; models: RemoteModel[]; hidden: RemoteModel[]; problem: string | null } | null>(null);
+  const askProviderModels = (profileId: string) =>
+    void client?.call('providers.ready', { profileId }).then(
+      (result) => setProviderModels({ profileId, models: result.models, hidden: result.hidden ?? [], problem: result.problem }),
+      () => {},
+    );
+  useEffect(() => {
+    if (providerProfileId) askProviderModels(providerProfileId);
+  }, [client, providerProfileId]);
+  // A model the list lacks (changed in Settings since it was asked) asks again once, per profile and model.
+  const askedFor = useRef(new Set<string>());
+  const sessionModel = session?.model ?? null;
+  useEffect(() => {
+    if (!providerProfileId || providerModels?.profileId !== providerProfileId || providerModelKnown(providerModels.models, providerModels.hidden, sessionModel)) return;
+    const key = `${providerProfileId}\n${sessionModel}`;
+    if (askedFor.current.has(key)) return;
+    askedFor.current.add(key);
+    askProviderModels(providerProfileId);
+  }, [providerProfileId, providerModels, sessionModel]);
 
   const turnEnded = status !== 'working';
   useEffect(loadChanges, [client, sessionId, turnEnded, catchUp?.turnId]);
@@ -231,13 +346,206 @@ export function SessionView({
   /** Its turn ended but a task it started still runs: still at work, so no catch-up yet. */
   const background = inBackground(session);
   const tasks = session?.background ?? [];
-  const results = resultsByCall(messages);
+  const results = useMemo(() => resultsByCall(messages), [messages]);
+  // Each item's job, the jobs for the filter, and what a reply needs (a companion's own chat only).
+  const chat = useMemo(() => {
+    if (!ownCompanion || !takesAsks) return null;
+    const items = transcriptItems(messages);
+    const tags = phoneJobTags(items, ownCompanion.started, results, ownCompanion.startedSessions ?? []);
+    const titles = new Map(sessions.sessions.map((s) => [s.id, s.title]));
+    // Each job's lane, as the computer gave it (the same as there).
+    const lanes = new Map((ownCompanion.startedSessions ?? []).flatMap((s) => (typeof s.lane === 'number' ? [[s.id, s.lane] as const] : [])));
+    // When each started, so the chips keep their order while the jobs work (`compareJobStart`).
+    const startedAt = new Map((ownCompanion.startedSessions ?? []).map((s) => [s.id, s.startedAt] as const));
+    // Each job's pull request, for the chip on its card (board 16).
+    const prs = new Map((ownCompanion.startedSessions ?? []).flatMap((s) => (s.pr ? [[s.id, s.pr] as const] : [])));
+    // The jobs with work still pending, as the computer worked it out: read, they wait under To follow up.
+    const pending = new Set((ownCompanion.startedSessions ?? []).flatMap((s) => (s.followUp ? [s.id] : [])));
+    const jobs = phoneJobs(ownCompanion.started, sessions.sessions, lanes, startedAt, prs, pending);
+    const starts = phoneJobStarts(items, tags);
+    // When each job's newest message came, for the tray's NEW dots and what counts as seen.
+    const times = new Map(messages.map((m) => [m.uuid, m.timestamp]));
+    const timeOf = (key: string) => times.get(key.split(':')[0]!) ?? null;
+    const cards = phoneOverview(items, (i) => tags.get(i.key) ?? null, starts, (i) => phoneItemFacts(i, timeOf(i.key)), {});
+    const lastAt = new Map<string, number | null>();
+    const counts = new Map<string, number>();
+    for (const c of cards) if (c.kind === 'job-card') (lastAt.set(c.job, c.lastAt), counts.set(c.job, c.count));
+    return { items, tags, starts, answers: phoneAnswerQuotes(items), titles, jobs, lastAt, counts, timeOf };
+  }, [ownCompanion, takesAsks, messages, sessions, results]);
+  // What you have seen of each job here (by the companion), on this phone: NEW, the echoes and the tray's dots.
+  // What you have seen of its jobs: the computer's (shared with its windows), or this phone's own from a computer
+  // without it. The first look marks what is there as seen.
+  const seenOnComputer = features.includes(REMOTE_FEATURE_COMPANION_SEEN);
+  const seenKey = ownCompanion ? `seshboard.companionSeen.${ownCompanion.key}` : null;
+  const [seen, setSeen] = useState<Record<string, number> | null>(null);
+  useEffect(() => {
+    setSeen(null);
+    if (!ownCompanion || !takesAsks) return;
+    if (seenOnComputer && client) {
+      let live = true;
+      void client.call('companion.seen', { id: ownCompanion.id }).then((r) => live && setSeen(r.seen), () => live && setSeen({}));
+      const off = client.on('companion.seen', (event) => event.id === ownCompanion.id && setSeen(event.seen));
+      return () => {
+        live = false;
+        off();
+      };
+    }
+    try {
+      const stored = seenKey ? localStorage.getItem(seenKey) : null;
+      setSeen(stored ? (JSON.parse(stored) as Record<string, number>) : {});
+    } catch {
+      // Storage off: start from nothing.
+      setSeen({});
+    }
+  }, [ownCompanion?.id, seenOnComputer, client, takesAsks]);
+  const saveSeen = (next: Record<string, number>) => {
+    setSeen(next);
+    if (!ownCompanion) return;
+    if (seenOnComputer && client) {
+      const changed = Object.fromEntries(Object.entries(next).filter(([job, at]) => at !== seen?.[job]));
+      void client.call('companion.markSeen', { id: ownCompanion.id, seen: changed }).catch(() => {});
+      return;
+    }
+    try {
+      if (seenKey) localStorage.setItem(seenKey, JSON.stringify(next));
+    } catch {
+      // Storage off: seen for now only.
+    }
+  };
+  useEffect(() => {
+    if (!seen || !chat) return;
+    const base = phoneBaselineSeen(seen, chat.lastAt);
+    if (base) saveSeen(base);
+  }, [seen === null, chat === null]);
+  const markSeen = (job: string) => {
+    if (!seen || !chat) return;
+    const next = phoneSeenAfter(seen, job, chat.lastAt.get(job) ?? null);
+    if (next) saveSeen(next);
+  };
+  // The open thread counts as seen, also when something new comes in while it is open.
+  useEffect(() => {
+    if (jobFilter) markSeen(jobFilter);
+  }, [jobFilter, chat, seen === null]);
+  // The job tray (board 17): its states with counts above the box, a state's cards in a sheet, NEW dots from `seen`.
+  const questions = useMemo<PhoneQuestion[]>(() => ownCompanion?.questions ?? [], [ownCompanion?.questions]);
+  const tray = usePhoneTray(chat?.jobs ?? [], questions);
+  const trayNews = useMemo(() => (chat && seen ? phoneTrayNews(chat.jobs.filter((j) => j.id !== jobFilter), chat.lastAt, seen) : { jobs: new Set<string>(), states: new Set<JobFilterState>() }), [chat, seen, jobFilter]);
+  const [traySheet, setTraySheet] = useState<JobFilterState | null>(null);
+  const answerQuestion = client && ownCompanion?.questions
+    ? async (questionId: string, answer: PhoneAnswer) => {
+        try {
+          await client.call('companion.question', { id: ownCompanion.id, questionId, ...(answer === null ? { action: 'not-now' as const } : { action: 'answer' as const, ...answer }) });
+          return true;
+        } catch (e) {
+          fail(e as Error);
+          return false;
+        }
+      }
+    : null;
+  // A job's thread is its session's own chat, full screen (board 16): picking a job opens it, where the phone lists it.
+  const openJob = (job: string | null) => {
+    if (job && onOpenSession && listed.has(job)) {
+      markSeen(job);
+      onOpenSession(job);
+      return;
+    }
+    setJobFilter(job);
+  };
+  // In a job's own chat: where its box sends (the session, or its companion), remembered per companion on this phone.
+  const targetKey = starter ? `seshboard.companionThreadTarget.${starter.key}` : null;
+  const [threadTarget, setThreadTargetState] = useState<PhoneThreadTarget>('session');
+  useEffect(() => {
+    try {
+      setThreadTargetState(targetKey && localStorage.getItem(targetKey) === 'companion' ? 'companion' : 'session');
+    } catch {
+      setThreadTargetState('session');
+    }
+  }, [targetKey]);
+  const setThreadTarget = (target: PhoneThreadTarget) => {
+    setThreadTargetState(target);
+    try {
+      if (targetKey) localStorage.setItem(targetKey, target);
+    } catch {
+      // Storage off: for now only.
+    }
+  };
+  const jobThread = Boolean(starter) && !session?.readOnly;
+  // The message this job started from, for its "Started by" line (board 16); null for an older job.
+  const startedFrom = starter ? ((starter.startedSessions ?? []).find((s) => s.id === sessionId)?.startedFrom ?? null) : null;
+  // Opened from a job's "Started by" line: the message to go to, once.
+  const [startJump] = useState(() => {
+    const key = START_JUMPS.get(sessionId) ?? null;
+    START_JUMPS.delete(sessionId);
+    return key;
+  });
+  const [replyFocus, setReplyFocus] = useState(0);
+  /** Starts a reply to an item (a swipe, or Reply under it): the strip over the box, and the box takes focus. */
+  const startReply = (key: string) => {
+    if (!chat) return;
+    const item = chat.items.find((i) => i.key === key);
+    const job = chat.tags.get(key) ?? null;
+    const target = item ? phoneReplyTarget(item, job ? { sessionId: job, title: chat.titles.get(job) ?? 'A session' } : null) : null;
+    if (!target) return;
+    setReplyDraft(target);
+    setReplyFocus((n) => n + 1);
+  };
+  const replyChat: ReplyChat | null =
+    chat && ownCompanion
+      ? {
+          companion: ownCompanion,
+          tags: chat.tags,
+          starts: chat.starts,
+          answers: chat.answers,
+          titles: chat.titles,
+          relays,
+          filter: jobFilter,
+          onFilter: openJob,
+          jobs: chat.jobs,
+          seen: seen ?? {},
+          counts: chat.counts,
+          timeOf: chat.timeOf,
+          onReply: (key) => startReply(key),
+          onJobReply: session?.readOnly
+            ? null
+            : (job) => {
+                setReplyDraft(phoneJobReplyDraft({ sessionId: job, title: chat.titles.get(job) ?? 'A session' }, chat.jobs.find((j) => j.id === job)?.lane ?? 0));
+                setReplyFocus((n) => n + 1);
+              },
+        }
+      : null;
   const fail = (e: Error) => !lostConnection(e) && setError(e.message);
   // A run's parent goes to Archived with its sub-sessions, as on the computer.
   const treeRun = takesPipelines ? runs.parent : null;
   const treeSteps = treeRun ? new Set(treeRun.steps.flatMap((s) => (s.sessionId ? [s.sessionId] : []))).size : 0;
   const setArchived = (archived: boolean) => (treeRun ? client!.call('runs.archive', { runId: treeRun.run.id, archived }) : client!.call('session.setFlags', { sessionId, archived }));
+  const companionItems: MenuItem[] = ownCompanion
+    ? [
+        { label: `Rename ${ownCompanion.name}…`, disabled: !client, hook: 'companion-rename', onSelect: () => setCompanionSheet('rename') },
+        {
+          label: ownCompanion.paused ? 'Resume' : 'Pause',
+          hint: ownCompanion.paused ? undefined : 'Starts no sessions',
+          disabled: !client,
+          hook: 'companion-pause',
+          onSelect: () =>
+            void client
+              ?.call('companion.pause', { id: ownCompanion.id, paused: !ownCompanion.paused })
+              .then(() => toast(ownCompanion.paused ? `${ownCompanion.name} is back` : `${ownCompanion.name} is paused`))
+              .catch(fail),
+        },
+        {
+          label: 'Notes',
+          disabled: !client,
+          hook: 'companion-notes',
+          onSelect: () => {
+            setCompanionSheet({ notes: null });
+            void client?.call('companion.notes', { id: ownCompanion.id }).then(({ text }) => setCompanionSheet({ notes: text }), (e: Error) => (setCompanionSheet(null), fail(e)));
+          },
+        },
+        { kind: 'separator' },
+      ]
+    : [];
   const others: MenuItem[] = [
+    ...companionItems,
     ...(working ? [{ label: 'Stop', onSelect: () => void client?.call('session.interrupt', { sessionId }).catch(fail) }] : []),
     { label: 'Mark as read', disabled: !client || !unread, onSelect: () => void client?.call('session.markRead', { sessionId }).catch(fail) },
     ...(takesPipelines && session && !runs.step ? [{ label: 'Run pipeline…', disabled: !client, onSelect: () => setPipelineSheet(true) }] : []),
@@ -258,6 +566,7 @@ export function SessionView({
   const menu: MenuItem[] = [...others, archiveItem];
   const open = prompts[0];
   const card = showsCatchUp(catchUp, working || background, Boolean(open)) ? catchUp : null;
+  const shown = catchUpView(card, catchUpFirst, catchUpOpen);
   const files = changes?.files.length ?? 0;
   const send = (text: string, images: RemoteImage[] = [], files: RemoteFile[] = [], mode: SendMode = 'queue') => client!.call('session.send', { sessionId, text, mode, images, ...(files.length ? { files } : {}) }).then(() => setUnfolded(true));
   const askToFix = (path: string | null) => {
@@ -305,10 +614,23 @@ export function SessionView({
       throw e;
     }
   };
-  // Claude Code's chips: another provider's session (Copilot) has its own models and modes, which the phone doesn't offer.
+  // Claude Code's chips; another provider's session has its own, once its models are in.
   const claudeChips = Boolean(running && options && session && !session.provider);
+  const providerChoices: ProviderChoices | null =
+    // Signed out or not installed: its own message is New session's, so a running session shows no chips. A computer from before `providers.effort` sends no per-model efforts: no effort chip (its `session.effort` is there for every running session, so it says nothing).
+    running && options && session?.provider && providerProfile && providerModels?.profileId === providerProfile.id && !providerModels.problem
+      ? { name: providerProfile.provider.name, models: providerModels.models, hidden: providerModels.hidden, modes: providerProfile.provider.modes, levels: providerEffortLevels(providerProfile.provider, [...providerModels.models, ...providerModels.hidden], session.model, options.efforts, features.includes(REMOTE_FEATURE_PROVIDER_EFFORT)) }
+      : null;
+  const setModel = (model: string | null) => void client?.call('session.setModel', { sessionId, model }).catch(fail);
+  const setEffort = (effort: Effort | null) => void client?.call('session.setEffort', { sessionId, effort }).catch(fail);
+  const setMode = (mode: RemotePermissionMode) => void client?.call('session.setPermissionMode', { sessionId, mode }).catch(fail);
   const canAsk = sessionCan(options, session?.provider, 'ask');
-  const modelAndMode = claudeChips && options && session ? `${autoFace(session.auto) ?? modelLabel(options.models, session.model)} · ${MODE_SHORT[session.permissionMode!]}` : null;
+  const modelAndMode =
+    claudeChips && options && session
+      ? `${autoFace(session.auto) ?? modelLabel(options.models, session.model)} · ${MODE_SHORT[session.permissionMode!]}`
+      : providerChoices && session
+        ? `${[...providerChoices.models, ...providerChoices.hidden].find((m) => m.value === session.model)?.displayName ?? session.model ?? 'Default model'} · ${providerChoices.modes.find((m) => m.value === session.permissionMode)?.label ?? MODE_SHORT[session.permissionMode!]}`
+        : null;
   const reply = lastReply(messages);
   const copyReply = () => {
     if (!reply) return;
@@ -423,8 +745,28 @@ export function SessionView({
           )}
           {overview && <OrchestratorBar groups={overview} onOpen={() => setOverviewSheet(true)} />}
           {startedBy && startedByTitle && onOpenSession && <BackToOrchestrator title={startedByTitle} onOpen={() => onOpenSession(startedBy.sessionId)} />}
+          {session?.agentLinks?.length && onOpenSession ? <AgentLinksBar links={session.agentLinks} canOpen={(id) => listed.has(id)} onOpen={onOpenSession} /> : null}
+          {ownCompanion && activity && <CompanionActivityBar line={ownCompanion.suggestions?.length ? `${activity.line} · ${ownCompanion.suggestions.length} ${ownCompanion.suggestions.length === 1 ? 'suggestion' : 'suggestions'}` : activity.line} waiting={activity.ownAsks || activity.needs.some((r) => r.state === 'waiting')} onOpen={() => setCompanionSheet('activity')} />}
+          {suggestionCards && companionSheet !== 'activity' && <div className="border-b border-border bg-sidebar px-3 py-2 sm:px-6"><div className="mx-auto w-full max-w-3xl">{suggestionCards}</div></div>}
+          {cardStrip && companionSheet !== 'activity' && <div className="max-h-[45vh] overflow-y-auto border-b border-border bg-sidebar px-3 py-2 sm:px-6"><div className="mx-auto w-full max-w-3xl">{cardStrip}</div></div>}
+          {starter && (
+            <StartedByCompanion
+              name={starter.name}
+              from={startedFrom}
+              onOpen={
+                starter.sessionId && onOpenSession
+                  ? () => {
+                      // Its chat opens at the message the job started from.
+                      if (startedFrom) START_JUMPS.set(starter.sessionId!, startedFrom.key);
+                      onOpenSession(starter.sessionId!);
+                    }
+                  : null
+              }
+            />
+          )}
           <Transcript
             messages={messages}
+            chat={replyChat}
             results={results}
             streaming={streaming}
             working={working}
@@ -432,10 +774,16 @@ export function SessionView({
             retry={retry}
             hasMore={hasMore}
             onOlder={() => void loadOlder()}
-            folded={Boolean(card) && !unfolded}
+            folded={shown.folds && !unfolded}
             onUnfold={() => setUnfolded(true)}
             onQuote={quote}
-            header={card && <CatchUpCard card={card} prompt={asked} now={now} wide={wide} committed={committed === card.turnId} onChanges={() => (panelFits ? showPanel(true) : setSheet('changes'))} onCommit={() => (panelFits ? showPanel(true) : setSheet('commit'))} canCommit={Boolean(client) && files > 0} />}
+            asks={companionAsks}
+            companions={companionList}
+            onOpenSession={onOpenSession ?? null}
+            startJump={startJump}
+            strip={shown.strip && card && <CatchUpStrip card={card} now={now} committed={committed === card.turnId} open={catchUpOpen} onToggle={() => setCatchUpOpen(!catchUpOpen)} />}
+            toTop={shown.card && !catchUpFirst}
+            header={shown.card && card && <CatchUpCard card={card} prompt={asked} now={now} wide={wide} committed={committed === card.turnId} onChanges={() => (panelFits ? showPanel(true) : setSheet('changes'))} onCommit={() => (panelFits ? showPanel(true) : setSheet('commit'))} canCommit={Boolean(client) && files > 0} />}
           />
           {error && (
             <div className="px-3 pt-2 sm:px-6">
@@ -460,6 +808,10 @@ export function SessionView({
           )}
           {tasks.length > 0 && <BackgroundTasks tasks={tasks} onStop={client ? stopTask : null} />}
           <DockedPrompt prompts={prompts} client={client} sessionTitle={session?.title} onGone={onRefresh} hints={wide} typing={typing && !fine} agent={agentName(session?.provider)} />
+          {/* A companion's job tray, just above the message box (under the prompts and Up next), in its column. */}
+          {chat && (chat.jobs.length > 0 || questions.length > 0) && <PhoneTrayRow counts={tray.counts} news={trayNews.states} onOpen={setTraySheet} wide={wide} />}
+          {/* A job's own chat: the box sends to the session, or to its companion (board 16). */}
+          {jobThread && starter && <PhoneSendTo name={starter.name} value={threadTarget} onChange={setThreadTarget} />}
           {session?.readOnly ? (
             <ReadOnlyNote provider={(session.provider && PROVIDER_NAMES[session.provider]) || "its provider's"} command={session.readOnly.resumeCommand} />
           ) : (
@@ -470,34 +822,34 @@ export function SessionView({
               features={features}
               wide={wide}
               modelMode={
-                claudeChips && options && session ? (
-                  <ModelModeChip
-                    options={options}
-                    session={session}
-                    disabled={!client}
-                    onModel={(model) => void client?.call('session.setModel', { sessionId, model }).catch(fail)}
-                    onEffort={(effort) => void client?.call('session.setEffort', { sessionId, effort }).catch(fail)}
-                    onMode={(mode) => void client?.call('session.setPermissionMode', { sessionId, mode }).catch(fail)}
-                  />
-                ) : null
+                (claudeChips || providerChoices) && options && session ? <ModelModeChip options={options} session={session} {...(providerChoices ? { provider: providerChoices } : {})} disabled={!client} onModel={setModel} onEffort={setEffort} onMode={setMode} /> : null
               }
               chips={
                 claudeChips && options && session ? (
                   <>
-                    <ModelChip options={options} value={session.model} auto={session.auto} placement="above" disabled={!client} onPick={(model) => void client?.call('session.setModel', { sessionId, model }).catch(fail)} />
+                    <ModelChip options={options} value={session.model} auto={session.auto} placement="above" disabled={!client} onPick={setModel} />
                     {/* Only from a Seshboard that sends the effort, and for a model that takes one. */}
-                    {session.effort !== undefined && takesEffort(options.models, session.model) && (
-                      <EffortChip options={options} value={session.effort} placement="above" disabled={!client} onPick={(effort) => void client?.call('session.setEffort', { sessionId, effort }).catch(fail)} />
-                    )}
-                    <ModeChip options={options} value={session.permissionMode!} placement="above" disabled={!client} onPick={(mode) => void client?.call('session.setPermissionMode', { sessionId, mode }).catch(fail)} />
+                    {session.effort !== undefined && takesEffort(options.models, session.model) && <EffortChip options={options} value={session.effort} placement="above" disabled={!client} onPick={setEffort} />}
+                    <ModeChip options={options} value={session.permissionMode!} placement="above" disabled={!client} onPick={setMode} />
                   </>
+                ) : providerChoices && options && session ? (
+                  <ProviderSessionChips options={options} provider={providerChoices} session={session} placement="above" disabled={!client} onModel={setModel} onEffort={setEffort} onMode={setMode} />
                 ) : null
               }
               disabled={!client}
               working={working}
+              elsewhere={jobThread && threadTarget === 'companion'}
               answering={Boolean(open)}
-              reply={session?.provider ? null : (session?.suggestion ?? null)}
-              idle={idlePlaceholder}
+              reply={session?.suggestion ?? null}
+              idle={replyDraft?.to.job ? `Reply about ${replyDraft.to.job.title}` : jobFilter && chat ? `Reply about ${chat.titles.get(jobFilter) ?? 'this job'}` : jobThread && starter ? (threadTarget === 'session' ? 'Message the session' : `Ask ${starter.name} about this job`) : idlePlaceholder}
+              who={ownCompanion?.name ?? 'Claude'}
+              focus={replyFocus}
+              top={
+                replyDraft && ownCompanion ? (
+                  <PhoneReplyStrip draft={replyDraft} companion={ownCompanion} onCancel={() => setReplyDraft(null)} />
+                ) : null
+              }
+              onCancelTop={replyDraft ? () => setReplyDraft(null) : undefined}
               onStop={stop}
               onSend={async (text, images, files, mode) => {
                 // With a prompt open, what you type is the answer: no, and do this instead (as on the computer).
@@ -508,15 +860,84 @@ export function SessionView({
                   if (result === 'failed') throw new Error("The answer didn't reach your computer.");
                   return;
                 }
+                // A job's own chat (board 16): to the session (a relay its companion reads with its next turn), or to
+                // the companion about this job.
+                if (jobThread && starter) {
+                  const out = phoneThreadSend(threadTarget, text, { sessionId, title: session?.title ?? 'A session' }, features.includes(REMOTE_FEATURE_THREAD_RELAY), images.length + files.length > 0);
+                  if (out.kind === 'relay') {
+                    await client!.call('companion.relay', { id: starter.id, sessionId, text: out.text });
+                    return;
+                  }
+                  if (out.kind === 'companion') {
+                    if (!starter.sessionId) throw new Error(`${starter.name} has no chat yet.`);
+                    await client!.call('session.send', { sessionId: starter.sessionId, text: out.prompt, mode: 'queue', images, ...(files.length ? { files } : {}) });
+                    return;
+                  }
+                }
+                // A reply in a companion's chat: to the companion, with its quote.
+                if (replyDraft && ownCompanion) {
+                  await send(phoneReplySend(replyDraft, text).prompt, images, files, mode);
+                  setReplyDraft(null);
+                  return;
+                }
+                // In a job's thread: about that job, quoting nothing (board 14).
+                if (jobFilter && ownCompanion) {
+                  const job = { sessionId: jobFilter, title: chat?.titles.get(jobFilter) ?? 'A session' };
+                  await send(phoneThreadMessage(text, job, false), images, files, mode);
+                  return;
+                }
                 await send(text, images, files, mode);
               }}
               onError={setError}
               onFocusChange={setTyping}
             />
           )}
+          {jobThread && starter && (
+            <p className="px-4 pb-1 text-meta text-muted" data-job-thread-sees>
+              {starter.name} sees what you send here
+            </p>
+          )}
         </div>
         {runSheet && runState && <RunSheet state={runState} client={client} canOpen={(id) => listed.has(id) && id !== sessionId} onOpenStep={(id) => onOpenSession?.(id)} onClose={() => setRunSheet(false)} />}
         {overviewSheet && overview && <OrchestratorSheet groups={overview} canOpen={(id) => listed.has(id) && id !== sessionId && Boolean(onOpenSession)} onOpenSession={(id) => onOpenSession?.(id)} onClose={() => setOverviewSheet(false)} />}
+        {companionSheet === 'activity' && ownCompanion && activity && (
+          <CompanionActivitySheet
+            name={ownCompanion.name}
+            activity={activity}
+            tokens={activityTokens}
+            ownKey={ownCompanion.sessionKey}
+            onOpen={(key) => {
+              setCompanionSheet(null);
+              if (unkey(key) !== sessionId) onOpenSession?.(unkey(key));
+            }}
+            onClose={() => setCompanionSheet(null)}
+            suggestions={
+              <>
+                {suggestionCards}
+                {cardsOn && client && <PhoneDuties client={client} companionId={ownCompanion.id} />}
+              </>
+            }
+          />
+        )}
+        {traySheet && ownCompanion && chat && (
+          <PhoneTraySheet
+            state={traySheet}
+            jobs={chat.jobs}
+            questions={questions}
+            companion={ownCompanion}
+            news={trayNews.jobs}
+            onOpenJob={(job) => {
+              setTraySheet(null);
+              openJob(job);
+            }}
+            onAnswer={answerQuestion}
+            started={ownCompanion.startedSessions}
+            ownAnswers={features.includes(REMOTE_FEATURE_COMPANION_OWN_ANSWER)}
+            onClose={() => setTraySheet(null)}
+          />
+        )}
+        {companionSheet === 'rename' && ownCompanion && client && <RenameCompanionSheet name={ownCompanion.name} onSave={(name) => client.call('companion.rename', { id: ownCompanion.id, name }).then(() => undefined)} onClose={() => setCompanionSheet(null)} />}
+        {companionSheet && typeof companionSheet === 'object' && ownCompanion && <CompanionNotesSheet name={ownCompanion.name} text={companionSheet.notes} read={async (path) => (await client!.call('companion.notes', { id: ownCompanion.id, path })).text} onClose={() => setCompanionSheet(null)} />}
         {pipelineSheet && session && <RunPipelineSheet client={client} projectId={session.projectId} sessionId={sessionId} onClose={() => setPipelineSheet(false)} />}
         {ask.open && !panelFits && <AskSheet client={client} sessionId={sessionId} state={ask} working={working} onQuote={quote} onClose={() => closeAsk(sessionId)} />}
         {askPanel && <AskPanel client={client} sessionId={sessionId} state={ask} working={working} onQuote={quote} onClose={() => closeAsk(sessionId)} />}
@@ -568,10 +989,21 @@ function Transcript({
   hasMore,
   onOlder,
   header,
+  strip = null,
+  toTop = false,
   folded,
   onUnfold,
   onQuote,
+  asks,
+  companions,
+  onOpenSession,
+  startJump = null,
+  chat = null,
 }: {
+  /** The message (its uuid) to go to once it is loaded: a job's "Started by" line opened this chat (board 16). */
+  startJump?: string | null;
+  /** A companion's own chat: its jobs, quotes, filter and replies (#424, board 10). */
+  chat?: ReplyChat | null;
   messages: RemoteMessage[];
   results: ReturnType<typeof resultsByCall>;
   streaming: Streaming;
@@ -584,13 +1016,99 @@ function Transcript({
   onOlder: () => void;
   /** The catch-up, over the conversation. */
   header: ReactNode;
+  /** The catch-up's one line, fixed over the conversation (Show catch-up first off). */
+  strip?: ReactNode;
+  /** Back to the top when it turns true: the strip opened the card there. */
+  toTop?: boolean;
   /** The conversation folds under the catch-up until you ask for it. */
   folded: boolean;
   onUnfold: () => void;
   /** Quote: a reply, or what you selected, into the message box. */
   onQuote: (text: string) => void;
+  /** Your `@Nova …` questions from this session, put in where you asked them. */
+  asks: readonly RemoteCompanionAsk[];
+  companions: readonly ListedCompanion[];
+  onOpenSession: ((sessionId: string) => void) | null;
 }) {
   const items = useMemo(() => transcriptItems(messages), [messages]);
+  /** What Seshboard stopped in this session, one card per reason, under the run that has the call. */
+  const blocked = useMemo(() => blockedNotices(messages), [messages]);
+  const asked = useMemo(() => withCompanionAsks(items, asks, new Map(messages.map((m) => [m.uuid, m.timestamp]))), [items, asks, messages]);
+  // A companion's chat: its replies sent straight to a session put in by time, then the job filter.
+  const rows = useMemo<Array<(typeof asked)[number] | { kind: 'relay'; key: string; relay: RemoteCompanionRelay }>>(() => {
+    if (!chat) return asked;
+    const times = new Map(messages.map((m) => [m.uuid, m.timestamp]));
+    const relays = [...chat.relays].sort((a, b) => a.at - b.at);
+    const merged: Array<(typeof asked)[number] | { kind: 'relay'; key: string; relay: RemoteCompanionRelay }> = [];
+    let next = 0;
+    for (const row of asked) {
+      const at = row.kind === 'item' ? (times.get(row.key.split(':')[0]!) ?? null) : row.ask.at;
+      while (next < relays.length && at !== null && relays[next]!.at < at) merged.push({ kind: 'relay', key: `relay:${relays[next]!.id}`, relay: relays[next++]! });
+      merged.push(row);
+    }
+    while (next < relays.length) merged.push({ kind: 'relay', key: `relay:${relays[next]!.id}`, relay: relays[next++]! });
+    const job = chat.filter;
+    if (!job) return merged;
+    const start = chat.starts.get(job);
+    return merged.filter((row) => (row.kind === 'relay' ? row.relay.sessionId === job : row.kind === 'item' ? chat.tags.get(row.key) === job || row.key === start : false));
+  }, [asked, chat, messages]);
+  // The overview (board 14): the rows about no job, each job as a card where it started, an echo for what's unseen.
+  const overview = useMemo(() => {
+    if (!chat || chat.filter) return null;
+    const jobOf = (row: (typeof rows)[number]) => (row.kind === 'relay' ? row.relay.sessionId : row.kind === 'item' ? (chat.tags.get(row.key) ?? null) : null);
+    const facts = (row: (typeof rows)[number]) =>
+      row.kind === 'item' ? phoneItemFacts(row.item, chat.timeOf(row.key)) : row.kind === 'relay' ? { at: row.relay.at, message: true, report: null, line: row.relay.text.split('\n')[0] ?? null, alsoPosted: false, relay: true } : { at: row.ask.at, message: false, report: null, line: null, alsoPosted: false };
+    // The jobs a message of the companion's is about, for the job chips in its header (board 17).
+    const named = chat.jobs.map((j) => ({ id: j.id, title: j.title }));
+    const aboutOf = (row: (typeof rows)[number], job: string | null) => [...new Set([...(job ? [job] : []), ...(row.kind === 'item' && row.item.kind === 'text' ? phoneJobsMentioned(row.item.text, named) : [])])];
+    return phoneOverview(rows, jobOf, chat.starts, facts, chat.seen, aboutOf);
+  }, [rows, chat]);
+  const jobById = useMemo(() => new Map((chat?.jobs ?? []).map((j) => [j.id, j])), [chat]);
+  // The job in each of the companion's messages' headers (board 17): one header per run about the same jobs.
+  const headers = useMemo(() => (overview ? phoneMessageHeaders(overview, (row) => row.kind === 'item' && row.item.kind === 'text') : new Map<string, { jobs: readonly string[]; first: boolean }>()), [overview]);
+  // A quote jumps to what it quotes and flashes it: All first when the filter hides it, earlier pages when it isn't loaded.
+  const [flash, setFlash] = useState<string | null>(null);
+  const jumping = useRef<string | null>(null);
+  const tryJump = () => {
+    const key = jumping.current;
+    if (!key) return;
+    if (folded) return onUnfold();
+    const el = scroller.current?.querySelector(`[data-remote-item="${CSS.escape(key)}"]`);
+    if (el) {
+      jumping.current = null;
+      atEnd.current = false;
+      el.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+      setFlash(null);
+      requestAnimationFrame(() => setFlash(key));
+      return;
+    }
+    if (chat?.filter && items.some((i) => i.key === key)) return chat.onFilter(null);
+    if (hasMore) return onOlder();
+    jumping.current = null;
+    toast('That message is no longer in this chat');
+  };
+  useEffect(tryJump, [rows, hasMore, folded]);
+  useEffect(() => {
+    if (!flash) return;
+    const timer = setTimeout(() => setFlash(null), 1_200);
+    return () => clearTimeout(timer);
+  }, [flash]);
+  const jump = (key: string) => {
+    jumping.current = key;
+    tryJump();
+  };
+  // Opened from a job's "Started by" line: to the message it started from, once it is loaded.
+  const startJumped = useRef(false);
+  useEffect(() => {
+    if (!startJump || startJumped.current || !items.length) return;
+    const key = phoneKeyOf(items, startJump);
+    if (!key) return;
+    startJumped.current = true;
+    jump(key);
+  }, [startJump, items]);
+  const lastKey = items.at(-1)?.key;
+  const companionOf = (sessionId: string) => companions.find((c) => c.sessionId === sessionId) ?? null;
+  const openChat = (c: ListedCompanion | null) => (c?.sessionId && onOpenSession ? () => onOpenSession(c.sessionId!) : null);
   const since = useMemo(() => turnStart(messages), [messages]);
   // When each finished turn ended and how long it took, under its last reply.
   const ends = useMemo(() => turnEnds(messages, working), [messages, working]);
@@ -641,6 +1159,13 @@ function Transcript({
     observer.observe(inner);
     return () => observer.disconnect();
   }, []);
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!toTop || !el) return;
+    atEnd.current = false;
+    el.scrollTop = 0;
+    setAway(el.scrollHeight - el.clientHeight >= 80);
+  }, [toTop]);
   const toEnd = () => {
     const el = scroller.current;
     if (!el) return;
@@ -649,83 +1174,134 @@ function Transcript({
     else el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
   };
   return (
-    <div className="relative min-h-0 flex-1">
-      <div
-        ref={scroller}
-        onScroll={(event) => {
-          const el = event.currentTarget;
-          atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-          setAway(!atEnd.current);
-          if (atEnd.current) setMissed(false);
-        }}
-        className="h-full overflow-y-auto overscroll-contain px-4 py-3 sm:px-6"
-      >
-        <div ref={content} className="mx-auto w-full max-w-3xl">
-          {header && <div className="pb-4">{header}</div>}
-          {folded ? (
-            <div className="flex justify-center">
-              <button type="button" onClick={onUnfold} aria-label={`Show the conversation, ${items.length} ${items.length === 1 ? 'message' : 'messages'}`} className="flex min-h-10 items-center gap-1.5 rounded-full border border-border bg-card px-4 text-ui text-text hover:bg-border/45 active:bg-selected pointer-fine:min-h-8" data-remote-unfold>
-                <ChevronDown className="size-4 text-muted" aria-hidden />
-                Show the conversation · <span className="tabular-nums">{items.length}</span>
-              </button>
-            </div>
-          ) : (
-            <>
-              {hasMore && (
-                <div className="pb-3 text-center">
-                  <Button variant="quiet" size="md" onClick={onOlder}>
-                    Show earlier messages
-                  </Button>
-                </div>
-              )}
-              <div className="flex flex-col gap-4">
-                {items.map((item, index) => {
-                  const end = item.kind === 'text' ? ends.get(item.key) : undefined;
-                  return (
-                    <Fragment key={item.key}>
-                      <ItemView item={item} results={results} live={working && index === items.length - 1} onRead={end ? () => setReading(item.key) : undefined} onQuote={onQuote} />
-                      {end && (
-                        <p className="-mt-3 text-meta whitespace-nowrap text-faint tabular-nums" data-turn-meta>
-                          {turnLine(end)}
-                        </p>
-                      )}
-                    </Fragment>
-                  );
-                })}
-                {streaming.kind === 'text' ? (
-                  <div data-remote-streaming>
-                    <StreamingMarkdown text={streaming.text} />
-                    <span className="mt-0.5 block h-3.5 w-1.5 animate-pulse bg-accent-ink" aria-hidden />
-                  </div>
-                ) : working || streaming.kind ? (
-                  <WorkingLine streaming={streaming} since={since} retry={retry} />
-                ) : (
-                  background && <BackgroundLine text={background} />
-                )}
-              </div>
-            </>
-          )}
-        </div>
-      </div>
-      <SelectionQuote root={scroller} onQuote={onQuote} />
-      {readingEnd && (
-        <ReadSheet
-          texts={readingEnd.texts}
-          onClose={() => setReading(null)}
-          onQuote={(text) => {
-            // The sheet covers the message box: it goes, so you see the quote land.
-            setReading(null);
-            onQuote(text);
+    <>
+      {strip}
+      <div className="relative min-h-0 flex-1">
+        <div
+          ref={scroller}
+          onScroll={(event) => {
+            const el = event.currentTarget;
+            atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+            setAway(!atEnd.current);
+            if (atEnd.current) setMissed(false);
           }}
-        />
-      )}
-      {away && (
-        <Button size="md" onClick={toEnd} data-remote-jump className={`absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full shadow-md ${missed ? 'border-accent-ink!' : ''}`}>
-          <ArrowDown className="size-4" aria-hidden />
-          {missed ? 'New messages' : 'Jump to latest'}
-        </Button>
-      )}
-    </div>
+          className="h-full overflow-y-auto overscroll-contain px-4 py-3 sm:px-6"
+        >
+          <div ref={content} className="mx-auto w-full max-w-3xl">
+            {header && <div className="pb-4">{header}</div>}
+            {folded ? (
+              <div className="flex justify-center">
+                <button type="button" onClick={onUnfold} aria-label={`Show the conversation, ${items.length} ${items.length === 1 ? 'message' : 'messages'}`} className="flex min-h-10 items-center gap-1.5 rounded-full border border-border bg-card px-4 text-ui text-text hover:bg-border/45 active:bg-selected pointer-fine:min-h-8" data-remote-unfold>
+                  <ChevronDown className="size-4 text-muted" aria-hidden />
+                  Show the conversation · <span className="tabular-nums">{items.length}</span>
+                </button>
+              </div>
+            ) : (
+              <>
+                {hasMore && (
+                  <div className="pb-3 text-center">
+                    <Button variant="quiet" size="md" onClick={onOlder}>
+                      Show earlier messages
+                    </Button>
+                  </div>
+                )}
+                <div className="flex flex-col gap-4">
+                  {/* A job's thread, full screen: back to the overview. */}
+                  {chat?.filter && jobById.get(chat.filter) && <PhoneThreadHeader job={jobById.get(chat.filter)!} count={chat.counts.get(chat.filter) ?? 0} onBack={() => chat.onFilter(null)} />}
+                  {(overview ?? rows.map((row) => ({ kind: 'row' as const, row, job: null, about: [] as readonly string[] }))).map((entry) => {
+                    if (entry.kind === 'job-card' || entry.kind === 'job-echo') {
+                      const job = jobById.get(entry.job);
+                      if (!job || !chat) return null;
+                      return entry.kind === 'job-card' ? (
+                        <PhoneJobCard key={entry.key} job={job} count={entry.count} line={phoneCardLine(job, entry.latest)} lastAt={entry.lastAt} fresh={entry.fresh} onOpen={() => chat.onFilter(entry.job)} onReply={chat.onJobReply ? () => chat.onJobReply!(entry.job) : undefined} />
+                      ) : (
+                        <PhoneJobEcho key={entry.key} job={job} line={entry.line} at={entry.at} onOpen={() => chat.onFilter(entry.job)} />
+                      );
+                    }
+                    const row = entry.row;
+                    if (row.kind === 'relay') return <PhoneRelayRow key={row.key} relay={row.relay} companion={chat?.companion ?? null} onJump={jump} onOpen={onOpenSession} />;
+                    if (row.kind === 'ask') {
+                      const companion = companions.find((c) => c.id === row.ask.companionId) ?? null;
+                      return <CompanionAskView key={row.key} ask={row.ask} companion={companion} onOpen={openChat(companion)} />;
+                    }
+                    const item = row.item;
+                    const end = item.kind === 'text' ? ends.get(item.key) : undefined;
+                    const replyable = chat && !(working && item.key === lastKey) ? phoneReplyTarget(item, null) !== null : false;
+                    const answer = chat?.answers.get(item.key);
+                    const job = chat?.tags.get(item.key);
+                    const view = (
+                      <ItemView
+                        item={item}
+                        results={results}
+                        live={working && item.key === lastKey}
+                        onRead={end ? () => setReading(item.key) : undefined}
+                        onQuote={onQuote}
+                        companionOf={companionOf}
+                        onOpenSession={onOpenSession}
+                        reply={chat ? { companion: chat.companion, onReply: replyable ? () => chat.onReply(item.key) : null, onJump: jump } : null}
+                      />
+                    );
+                    return (
+                      <Fragment key={item.key}>
+                        <div className={`rounded-xl ${flash === item.key ? 'reply-flash' : ''}`} data-remote-item={item.key} data-reply-job-of={job}>
+                          {/* The job it is about, in its header (board 17). */}
+                          {chat && headers.get(item.key)?.first && <PhoneHeaderJobs name={chat.companion.name} jobs={headers.get(item.key)!.jobs.flatMap((id) => (jobById.get(id) ? [jobById.get(id)!] : []))} onOpen={(id) => chat.onFilter(id)} />}
+                          {/* The companion's answer to your reply: its name and the job, then a quote of what you wrote. */}
+                          {chat && answer && !headers.has(item.key) && (
+                            <div className="mb-1.5" data-reply-answer={answer.replyKey}>
+                              <p className="mb-1 flex min-w-0 items-center gap-1.5 text-meta">
+                                <span className="shrink-0 font-semibold text-text">{chat.companion.name}</span>
+                                {job && <span className="min-w-0 truncate rounded bg-text/6 px-1.5 text-muted">{chat.titles.get(job) ?? 'A session'}</span>}
+                              </p>
+                              <PhoneQuote to={{ key: answer.replyKey, who: 'you', job: null, excerpt: replyExcerpt(answer.reply.text) }} companion={chat.companion} onJump={jump} />
+                            </div>
+                          )}
+                          {replyable ? <SwipeToReply onReply={() => chat!.onReply(item.key)}>{view}</SwipeToReply> : view}
+                        </div>
+                        {item.kind === 'run' && blocked.map((notice) => item.steps.some((step) => step.type === 'tool_use' && step.id === notice.callId) && <BlockedCard key={notice.key} notice={notice} />)}
+                        {end && (
+                          <p className="-mt-3 text-meta whitespace-nowrap text-faint tabular-nums" data-turn-meta>
+                            {turnLine(end)}
+                          </p>
+                        )}
+                      </Fragment>
+                    );
+                  })}
+                  {streaming.kind === 'text' ? (
+                    <div data-remote-streaming>
+                      <StreamingMarkdown text={streaming.text} />
+                      <span className="mt-0.5 block h-3.5 w-1.5 animate-pulse bg-accent-ink" aria-hidden />
+                    </div>
+                  ) : working || streaming.kind ? (
+                    <WorkingLine streaming={streaming} since={since} retry={retry} />
+                  ) : (
+                    background && <BackgroundLine text={background} />
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+        <SelectionQuote root={scroller} onQuote={onQuote} />
+        {readingEnd && (
+          <ReadSheet
+            texts={readingEnd.texts}
+            onClose={() => setReading(null)}
+            onQuote={(text) => {
+              // The sheet covers the message box: it goes, so you see the quote land.
+              setReading(null);
+              onQuote(text);
+            }}
+          />
+        )}
+        {away && (
+          <Button size="md" onClick={toEnd} data-remote-jump className={`absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full shadow-md ${missed ? 'border-accent-ink!' : ''}`}>
+            <ArrowDown className="size-4" aria-hidden />
+            {missed ? 'New messages' : 'Jump to latest'}
+          </Button>
+        )}
+      </div>
+    </>
   );
 }
 
@@ -852,9 +1428,14 @@ function Composer({
   chips,
   disabled,
   working,
+  elsewhere = false,
   answering,
   reply,
   idle,
+  who = 'Claude',
+  focus = 0,
+  top = null,
+  onCancelTop,
   onStop,
   onSend,
   onError,
@@ -873,11 +1454,21 @@ function Composer({
   chips: ReactNode;
   disabled: boolean;
   working: boolean;
+  /** What you type goes to another session (a job's companion, board 16): never to this one's Up next. */
+  elsewhere?: boolean;
   answering: boolean;
-  /** Claude Code's guess at your next message after its turn ("go"): a chip over the empty box sends it. */
+  /** Claude Code's guess at your next message after its turn ("go"): a chip over the empty box sends it, and with a keyboard Tab puts it in the box. */
   reply?: string | null;
   /** What the box says while Claude waits for you: a run's parent and a step the run waits on say what writing does. */
   idle?: string | undefined;
+  /** Who the box speaks to when nothing else says: Claude, or a companion in its own chat. */
+  who?: string;
+  /** Changing it focuses the box (a reply started). */
+  focus?: number;
+  /** A strip over the box (the message you reply to, in a companion's chat). */
+  top?: ReactNode;
+  /** Escape in the box takes the strip away. */
+  onCancelTop?: () => void;
   onStop: () => void;
   onSend: (text: string, images: RemoteImage[], files: RemoteFile[], mode: SendMode) => Promise<void>;
   onError: (message: string) => void;
@@ -900,6 +1491,9 @@ function Composer({
     el.setSelectionRange(el.value.length, el.value.length);
   }, [fine]);
   useEffect(() => saveDraft(draft, text), [sessionId, text]);
+  useEffect(() => {
+    if (focus) box.current?.focus();
+  }, [focus]);
   useEffect(() => {
     if (!fill) return;
     const next = fill.quote ? withQuote(box.current?.value ?? '', fill.text) : fill.text;
@@ -935,7 +1529,7 @@ function Composer({
     }
   };
   // Only over an empty box after a turn, so it never covers or joins what you wrote.
-  const offered = reply?.trim() && !working && !answering && !disabled && !text && attachments.items.length === 0 ? reply.trim() : null;
+  const offered = offeredReply({ reply, text, attachments: attachments.items.length, working, answering, disabled });
   const sendReply = async (message: string) => {
     if (busy) return;
     setBusy(true);
@@ -955,16 +1549,18 @@ function Composer({
           onClick={() => void sendReply(offered)}
           disabled={busy}
           aria-label={`Send suggested reply: ${offered}`}
+          title={fine ? `Send "${offered}". Tab puts it in the box.` : undefined}
           className="inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-full bg-text/6 px-3 py-1.5 text-ui text-text enabled:active:bg-selected disabled:opacity-50 pointer-fine:hover:bg-selected"
           data-remote-quick-reply
         >
           <CornerDownLeft className="size-3.5 shrink-0 text-muted" aria-hidden />
-          <span className="truncate">{offered.replace(/\s+/g, ' ')}</span>
+          <span className="truncate">{replyLabel(offered)}</span>
         </button>
       </div>
     ) : null;
-  const placeholder = disabled ? 'Sending waits for the connection' : answering ? 'Or tell Claude what to do instead' : working ? 'Add to Up next' : (idle ?? 'Message Claude');
-  const sendLabel = answering ? 'Send instead' : working ? 'Add to Up next' : 'Send';
+  // With a keyboard the box also shows the reply in grey, for Tab to take; a phone's box keeps its own words.
+  const placeholder = disabled ? 'Sending waits for the connection' : answering ? `Or tell ${who} what to do instead` : working && !elsewhere ? 'Add to Up next' : ((fine ? offered : null) ?? idle ?? `Message ${who}`);
+  const sendLabel = answering ? 'Send instead' : working && !elsewhere ? 'Add to Up next' : 'Send';
   const field = (className: string) => (
     <textarea
       ref={box}
@@ -974,8 +1570,21 @@ function Composer({
       onFocus={() => onFocusChange(true)}
       onBlur={() => onFocusChange(false)}
       onKeyDown={(event) => {
+        if (event.key === 'Escape' && onCancelTop) {
+          event.preventDefault();
+          onCancelTop();
+          return;
+        }
         // A new line on a list item starts the next one: Shift+Enter with a keyboard, Return on a phone's.
         if (continueListKey(event, fine, setText)) return;
+        // Tab takes the suggested reply into the empty box, to change it before it goes.
+        if (fine && offered && takesReply({ key: event.key, shiftKey: event.shiftKey, metaKey: event.metaKey, ctrlKey: event.ctrlKey, altKey: event.altKey, isComposing: event.nativeEvent.isComposing })) {
+          event.preventDefault();
+          const value = offered;
+          setText(value);
+          requestAnimationFrame(() => box.current?.setSelectionRange(value.length, value.length));
+          return;
+        }
         // With a keyboard, Enter sends and Shift+Enter starts a new line, as on the computer; ⌥↵ steers, ⌘⇧↵ sends now.
         const mode = fine ? sendKey({ key: event.key, metaKey: event.metaKey, ctrlKey: event.ctrlKey, altKey: event.altKey, shiftKey: event.shiftKey, isComposing: event.nativeEvent.isComposing }, MAC) : null;
         if (mode) {
@@ -1006,6 +1615,7 @@ function Composer({
         data-remote-composer
       >
         {replyChip('flex min-w-0 pb-2')}
+        {top}
         <AttachmentTray state={attachments} className="pb-2" />
         <div className={`flex flex-col rounded-[24px] border bg-card px-2.5 pt-1 pb-1.5 transition-[border-color,box-shadow] focus-within:border-accent-ink focus-within:ring-4 focus-within:ring-accent/20 ${dragging ? 'border-accent-ink ring-4 ring-accent/20' : 'border-edge'}`}>
           {field('max-h-48 min-h-11 w-full resize-none bg-transparent px-1.5 py-2.5 text-body text-text outline-none [field-sizing:content] placeholder:text-faint')}
@@ -1064,6 +1674,7 @@ function Composer({
       onDrop={attachments.dropProps.onDrop}
     >
       {replyChip('mx-auto flex w-full max-w-3xl min-w-0 pb-2')}
+      {top && <div className="mx-auto w-full max-w-3xl">{top}</div>}
       <AttachmentTray state={attachments} className="mx-auto w-full max-w-3xl pb-2" />
       <div className={`mx-auto flex w-full max-w-3xl items-end gap-2 rounded-xl border bg-card p-1.5 pl-1.5 transition-[border-color,box-shadow] focus-within:border-accent-ink focus-within:ring-4 focus-within:ring-accent/20 ${dragging ? 'border-accent-ink ring-4 ring-accent/20' : 'border-edge'}`}>
         <AttachButton state={attachments} disabled={disabled || answering} title={answering ? 'Answer the prompt first' : undefined} />

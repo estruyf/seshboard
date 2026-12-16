@@ -24,7 +24,7 @@ function Row({ label, detail, children, labelId }: { label: string; detail: stri
   );
 }
 
-/** Settings › Focus: one switch, then the limit and how strict it is. */
+/** Settings › Attention: one switch, then the limit and how strict it is. */
 export function FocusSettings() {
   const prefs = usePreferences((s) => s.prefs);
   const update = usePreferences((s) => s.update);

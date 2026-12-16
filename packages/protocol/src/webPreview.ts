@@ -5,6 +5,8 @@
  * navigation) and the renderer (the address bar).
  */
 
+import { isLocalFilePage, localFilePageAddress, localFilePageParts } from './localFiles.ts';
+
 /**
  * The page's own storage, never the app's: it can't read Seshboard's, and sign-ins last between runs. One for all
  * projects, as a browser has.
@@ -19,6 +21,16 @@ export const browserProfilePartition = (profileId: string | null | undefined): s
 
 /** A browser profile's partition as main accepts it: `persist:browser-` and a lowercase UUID, nothing else. */
 const PROFILE_PARTITION = /^persist:browser-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** A canvas's partition (docs/canvases.md): one per project and canvas, from a hash the engine makes, so main needs no database. */
+export const canvasPartition = (hash: string): string => `persist:canvas-${hash}`;
+
+const CANVAS_PARTITION = /^persist:canvas-[0-9a-f]{32}$/;
+
+/** Whether this is exactly a canvas's partition. Its page stays on this computer, whatever the browser's settings. */
+export function isCanvasPartition(partition: unknown): partition is string {
+  return typeof partition === 'string' && CANVAS_PARTITION.test(partition);
+}
 
 /** Whether a page may use this partition: the Default profile's, or exactly a browser profile's. */
 export function isBrowserPartition(partition: unknown): partition is string {
@@ -55,10 +67,11 @@ export function localPreviewUrl(url: string): string | null {
 
 /**
  * `url` as the browser (Settings › General › Enable browser) loads it, or null when it may not: http(s) to any
- * host, without credentials in the address. Everything else (`file:`, `javascript:`, `data:`, an app's own scheme)
- * never loads in the page.
+ * host, without credentials in the address, and a file page main serves (`seshboard-file:`, see `localFiles.ts`), whose
+ * tag only main can make. Everything else (`file:`, `javascript:`, `data:`, an app's own scheme) never loads in the page.
  */
 export function webPageUrl(url: string): string | null {
+  if (isLocalFilePage(url)) return url;
   let parsed: URL;
   try {
     parsed = new URL(url);
@@ -116,8 +129,10 @@ export function addressBarUrl(input: string, options: { anyHost?: boolean } = {}
   return webPageUrl(`https://${text}`);
 }
 
-/** An address as the toolbar and the offers show it: no scheme, no trailing slash on the root. */
+/** An address as the toolbar and the offers show it: no scheme, no trailing slash on the root; a file page as its file's path. */
 export function shortUrl(url: string): string {
+  const file = localFilePageParts(url);
+  if (file) return file.path;
   return url.replace(/^https?:\/\//, '').replace(/^([^/?#]+)\/$/, '$1');
 }
 
@@ -127,6 +142,8 @@ export function shortUrl(url: string): string {
  * as it is (typed text, or a part from the middle).
  */
 export function copiedAddress(url: string, shown: string, start: number, end: number): string | null {
+  // A file page's path is what it shows; all of it copies as its `file:` address, never the scheme main serves it on.
+  if (isLocalFilePage(url)) return start === 0 && end >= shown.length && shown === shortUrl(url) ? localFilePageAddress(url) : null;
   if (start !== 0 || end <= start || shown !== shortUrl(url)) return null;
   if (end >= shown.length) return url;
   const scheme = /^https?:\/\//.exec(url)?.[0];

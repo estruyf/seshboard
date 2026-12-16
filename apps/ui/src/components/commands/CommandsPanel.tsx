@@ -55,7 +55,7 @@ function stateWord(run: CommandRun): string {
 }
 
 /** How long it ran: until now while it runs, until its end once Claude Code reported one. */
-const ranFor = (run: CommandRun, now: number) => (run.item.at === null ? null : run.state === 'running' ? now - run.item.at : run.endedAt !== null ? run.endedAt - run.item.at : null);
+const ranFor = (run: CommandRun, now: number) => (run.startedAt === null ? null : run.state === 'running' ? now - run.startedAt : run.endedAt !== null ? run.endedAt - run.startedAt : null);
 
 const KIB = 1024;
 const sizeText = (bytes: number) => (bytes < KIB * KIB ? `${Math.max(1, Math.round(bytes / KIB))} KB` : `${(bytes / KIB / KIB).toFixed(1)} MB`);

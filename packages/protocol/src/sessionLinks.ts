@@ -207,6 +207,9 @@ function readBrief(label: string | null, inner: string): Brief | null {
   return brief;
 }
 
+/** The note at the end of a message to a companion from a session, as `companionMessageFrom` writes it (and wrote it before). */
+const SENT_FROM = /\n*\(Sent from the session "[^"\n]*"[^\n]*\)\s*$/;
+
 /**
  * The briefs in a message (stubs or filled in), and the text without them, as you typed it. Only top-level blocks
  * fenced `switchboard-session` count; code blocks and fences inside other blocks are left alone.
@@ -225,7 +228,8 @@ export function parseBriefs(text: string): { text: string; briefs: Brief[] } {
     from = block.end;
   }
   rest += text.slice(from);
-  return { text: rest.replace(/\n{3,}/g, '\n\n').trim(), briefs };
+  // A message to a companion from a session ends in a note for the companion (`companionMessageFrom`): the Linked row says it.
+  return { text: rest.replace(SENT_FROM, '').replace(/\n{3,}/g, '\n\n').trim(), briefs };
 }
 
 /**

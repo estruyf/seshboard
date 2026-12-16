@@ -1,4 +1,5 @@
 import { startLinkedSession } from '../newSession/linkedSession.ts';
+import { worktreeEntry, worktreeGone } from '../newSession/worktreeSession.tsx';
 import { restoreFrom, trashName } from '../../lib/platform.ts';
 import { formatKeys, keysFor } from '../../lib/shortcuts.ts';
 import { useState, type ReactNode } from 'react';
@@ -13,6 +14,8 @@ import { archivesOnMiddleClick, isActive, rowStatus } from '../../state/sidebarR
 import { ConfirmDialog } from '../ConfirmDialog.tsx';
 import { archiveSessions } from '../drafts/ArchiveDraftDialog.tsx';
 import { keepUnread } from '../../state/keptUnread.ts';
+import { openCompanion, useCompanions } from '../../state/companionsStore.ts';
+import { startedBy } from '@seshboard/protocol/client';
 import { useDrafts } from '../../state/draftsStore.ts';
 import { useComputers } from '../../state/computersStore.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
@@ -35,6 +38,7 @@ import { runPipelineSubmenu } from '../pipelines/pipelineMenu.tsx';
 import { archiveTree, askDeleteTree, isTreeParent, treeSize } from '../pipelines/RunTreeDialogs.tsx';
 import { QUICK_UNDO, quickActionToast, type QuickActionMethod } from './quickActions.ts';
 import { quickActionDone } from './quickUndo.ts';
+import { rowStartOf, worktreeFolderOf } from './rowStart.ts';
 import { useLooseEnds } from '../../state/looseEndsStore.ts';
 import { leftBehind, rowLooseEnds } from '../../state/looseEndsText.ts';
 import { useLater } from '../../state/laterStore.ts';
@@ -129,6 +133,15 @@ export function useSessionMenu(order: readonly string[], onDeleted?: () => void)
     void client?.call('sessions.markViewed', { sessionId: data.id }).catch(() => {});
   };
 
+  /** The companion that started a session here: from its summary, or the companion's own list before that says so. */
+  const starterOf = (data: SessionRowData): string | null => (data.remote ? null : (data.summary?.startedByCompanion ?? startedBy(useCompanions.getState().companions, data.id)?.id ?? null));
+
+  /** Beside Mark as read or unread on a session a companion started: Open Nova. */
+  const companionEntry = (companionId: string): MenuEntry => {
+    const name = useCompanions.getState().companions.find((c) => c.id === companionId)?.name ?? 'companion';
+    return { label: `Open ${name}`, onSelect: () => void openCompanion(companionId), data: { 'data-open-companion': companionId } };
+  };
+
   const markUnread = (data: SessionRowData) => {
     keepUnread(data.id);
     useSessions.getState().patchSummary(data.id, { unread: true });
@@ -142,24 +155,30 @@ export function useSessionMenu(order: readonly string[], onDeleted?: () => void)
     then?.();
   };
 
-  /** Stop, as the session's own Stop does: Claude's turn, or a pipeline's run that goes on. */
-  const stop = async (data: SessionRowData) => {
-    if (data.remote) return stopRemote(client, data.remote);
+  /**
+   * Stop, as the session's own Stop does: Claude's turn, or a pipeline's run that goes on. Its background tasks keep
+   * running, unless `tasks` (Stop and archive: nothing may go on in a session that is put away).
+   */
+  const stop = async (data: SessionRowData, tasks = false) => {
+    if (data.remote) return stopRemote(client, data.remote, tasks);
     for (const state of treeRunsOf(usePipelines.getState().runs.values(), data.id).filter(runGoesOn)) await stopRun(state.run.id);
-    if (!isRunRowId(data.id) && isActiveHost(useHosts.getState().hosts.get(data.id))) await client?.call('session.interrupt', { sessionId: data.id });
+    if (!isRunRowId(data.id) && isActiveHost(useHosts.getState().hosts.get(data.id))) await client?.call('session.interrupt', { sessionId: data.id, ...(tasks ? { stopTasks: true } : {}) });
   };
 
   /**
    * Archive, from the menu or a quick action. A run row or a pipeline's parent goes as one tree (which asks itself when
-   * its run goes on); a session that works or waits for you asks first (Stop and archive), so nothing keeps running
-   * out of sight.
+   * its run goes on); a session that works, waits for you or still runs background tasks asks first (Stop and
+   * archive), so nothing keeps running out of sight.
    */
   const archive = (data: SessionRowData, then?: () => void) => {
     const status = rowStatus(data);
     if (!data.remote && archiveTree(data.id, true, data.title, then)) return;
-    if (status === 'running' || status === 'needs-you') return setStopping({ data, then });
+    if (status === 'running' || status === 'needs-you' || backgroundTasksOf(data)) return setStopping({ data, then });
     archiveNow(data, then);
   };
+
+  /** How many background tasks (agents, commands) a session of this computer still runs after its turn. */
+  const backgroundTasksOf = (data: SessionRowData) => (data.remote ? 0 : useHosts.getState().hosts.get(data.id)?.backgroundTasks.length ?? 0);
 
   /** Archives without asking: a finished session, or one Stop and archive has stopped. */
   const archiveNow = (data: SessionRowData, then?: () => void) => {
@@ -176,11 +195,11 @@ export function useSessionMenu(order: readonly string[], onDeleted?: () => void)
 
   const runMethod = (method: QuickActionMethod, data: SessionRowData, then?: () => void) => {
     switch (method) {
-      case 'newHere': {
-        // The session's own folder, so one in a worktree starts the new one in that worktree.
-        const folder = data.summary?.cwd;
-        if (!folder) return;
-        useProjects.getState().startIn(folder);
+      case 'newSession': {
+        // The project the row is listed under, never the session's own worktree (that is in the menu).
+        const start = rowStartOf(data, useProjects.getState());
+        if (!start) return;
+        useProjects.getState().startIn(start.folder);
         useSessions.getState().openNewSession();
         return then?.();
       }
@@ -203,7 +222,7 @@ export function useSessionMenu(order: readonly string[], onDeleted?: () => void)
   };
 
   const quickAction = (method: QuickActionMethod, data: SessionRowData) => {
-    if (method === 'stop' || method === 'newHere') return runMethod(method, data);
+    if (method === 'stop' || method === 'newSession') return runMethod(method, data);
     // Done with something left behind says what (an unsent message asks first, elsewhere).
     const queued = useLater.getState().items.some((item) => item.waitFor.kind === 'session' && item.waitFor.sessionId === data.id);
     const left = method === 'archive' ? leftBehind(rowLooseEnds(useLooseEnds.getState().byOwner.get(data.id) ?? [], { draft: false, queued })) : null;
@@ -221,10 +240,10 @@ export function useSessionMenu(order: readonly string[], onDeleted?: () => void)
   const openSessionMenu = (at: { x: number; y: number }, data: SessionRowData) => {
     // A session on another computer: only what its remote contract offers (no rename, delete or folder here).
     if (data.remote) {
-      const { computerId, computerName, offline, sessionId, projectId, projectName, runRow, treeRunId, done } = data.remote;
+      const { computerId, computerName, offline, sessionId, projectId, projectName, runRow, treeRunId, done, mine } = data.remote;
       const features = useComputers.getState().status?.computers.find((c) => c.id === computerId)?.features ?? [];
       const computer = { id: computerId, name: computerName, state: offline ? ('offline' as const) : ('connected' as const), features };
-      const session = { id: sessionId, title: data.title, pinned: data.pinned, unread: data.unread, projectId, projectName, runRow: runRow ?? false, treeRunId: treeRunId ?? null, done: done ?? null };
+      const session = { id: sessionId, title: data.title, pinned: data.pinned, unread: data.unread, projectId, projectName, runRow: runRow ?? false, treeRunId: treeRunId ?? null, done: done ?? null, mine: mine ?? false };
       setMenu({ ...at, label: `${runRow ? 'Pipeline run' : 'Session'} “${data.title}” on ${computerName}`, entries: remoteSessionEntries(client, computer, session, { open: true }) });
       return;
     }
@@ -249,6 +268,8 @@ export function useSessionMenu(order: readonly string[], onDeleted?: () => void)
     // Removing the project from here read as removing the session; that lives in the project menus.
     const projectEntries = projectIcons.entries(data.projectRoot, at, { remove: false, nested: true });
     const projectName = projects.get(data.projectRoot)?.name ?? data.projectRoot.split(/[\\/]/).filter(Boolean).at(-1) ?? data.projectRoot;
+    // Only here, not on the row's +: two agents in one worktree can overwrite each other's work, so it is a choice.
+    const worktree = worktreeFolderOf(data.summary);
     // The project's choices in one submenu, so the session's own items stay in view.
     const projectMenu: MenuEntry[] = projectEntries.length
       ? [{ label: 'Project', hint: projectName, submenu: [{ title: projectName, detail: data.projectRoot }, ...projectEntries], data: { 'data-session-project-menu': true } }]
@@ -270,6 +291,8 @@ export function useSessionMenu(order: readonly string[], onDeleted?: () => void)
           data: { 'data-session-remind': true },
         },
         { label: data.summary?.note ? 'Edit note…' : 'Note…', hint: formatKeys(keysFor('sidebar.note')), onSelect: () => openNoteEditor(data.id), disabled: !data.summary || isRunRowId(data.id), data: { 'data-session-note': true } },
+        // A session a companion started reads like any other (To review), and its menu opens the companion too.
+        ...(starterOf(data) ? [companionEntry(starterOf(data)!)] : []),
         ...(data.summary
           ? [data.unread
               ? ({ label: 'Mark as read', onSelect: () => markRead(data), data: { 'data-mark-read': true } } satisfies MenuEntry)
@@ -282,10 +305,11 @@ export function useSessionMenu(order: readonly string[], onDeleted?: () => void)
         'separator',
         { label: 'Open beside', hint: '⌥-click', onSelect: () => useSessions.getState().openBeside(data.id) },
         { label: 'Open in new window', hint: formatKeys(keysFor('session.new-window')), onSelect: () => popOut(data.id) },
+        ...(worktree ? [worktreeEntry(worktree)] : []),
         { label: 'New session linked to this one', onSelect: () => data.summary && startLinkedSession({ id: data.id, title: data.title, projectRoot: data.summary.projectRoot }), disabled: !data.summary, data: { 'data-new-linked-session': true } },
         // A run row (#179) has no conversation to be the parent of another run.
         ...(isRunRowId(data.id) || !canPipeline ? [] : [runPipelineSubmenu(pipelines, { id: data.id, projectRoot: data.projectRoot })]),
-        { label: 'Start after this one…', onSelect: () => startAfter({ id: data.id, projectRoot: data.projectRoot }), data: { 'data-start-after': true } },
+        { label: 'Start after this one…', onSelect: () => startAfter({ id: data.id, projectRoot: data.projectRoot, profileId: data.profileId }), data: { 'data-start-after': true } },
         { label: 'Open folder in editor', onSelect: () => cwd && void openIn(cwd).catch(() => {}), disabled: !cwd },
         { label: 'Copy session ID', onSelect: () => void navigator.clipboard.writeText(data.id) },
         'separator',
@@ -295,6 +319,11 @@ export function useSessionMenu(order: readonly string[], onDeleted?: () => void)
           : { label: 'Delete session…', hint: '⌘⌫', danger: true, disabled: !data.summary || !canDelete, onSelect: () => setDeleting([data]), data: { 'data-delete-session': true } },
       ],
     });
+    // A worktree whose folder is gone (removed by hand, so git still lists it) can't start one.
+    if (client && worktree)
+      void worktreeGone(client, worktree).then((gone) => {
+        if (gone) setMenu((m) => (m && m.label === `Session “${data.title}”` ? { ...m, entries: m.entries.filter((e) => !(typeof e === 'object' && 'data' in e && e.data?.['data-new-session-worktree'])) } : m));
+      });
     // The memories it wrote, once read: added under Project while the menu is still this session's.
     void client?.call('memory.bySession', { sessionId: data.id }).then(
       ({ memories }) => {
@@ -358,7 +387,7 @@ export function useSessionMenu(order: readonly string[], onDeleted?: () => void)
           onClose={() => setDeleting(null)}
         />
       )}
-      {stopping && <StopAndArchive data={stopping.data} hosted={isActiveHost(hosts.get(stopping.data.id))} stop={() => stop(stopping.data)} archive={() => archiveNow(stopping.data, stopping.then)} onClose={() => setStopping(null)} />}
+      {stopping && <StopAndArchive data={stopping.data} hosted={isActiveHost(hosts.get(stopping.data.id))} stop={() => stop(stopping.data, true)} archive={() => archiveNow(stopping.data, stopping.then)} onClose={() => setStopping(null)} />}
       {renaming && <RenameSessionDialog sessionId={renaming.id} title={renaming.title} onClose={() => setRenaming(null)} />}
       {projectIcons.overlays}
     </>
@@ -416,16 +445,19 @@ function untilStopped(sessionId: string, timeoutMs = 5_000): Promise<void> {
  */
 function StopAndArchive({ data, hosted, stop, archive, onClose }: { data: SessionRowData; hosted: boolean; stop(): Promise<void>; archive(): void; onClose(): void }) {
   const title = data.title.length > 60 ? `${data.title.slice(0, 59)}…` : data.title;
-  const state = rowStatus(data) === 'needs-you' ? 'waiting for you' : 'still working';
+  const status = rowStatus(data);
+  // Idle with background tasks: there is no turn to stop, and archiving ends the tasks itself (the engine does).
+  const working = status === 'running' || status === 'needs-you';
+  const state = status === 'needs-you' ? 'waiting for you' : working ? 'still working' : 'still running tasks in the background';
   const stoppable = hosted || !!data.remote;
   return (
     <ConfirmDialog
       title={stoppable ? 'Stop it and mark it done?' : 'Mark it done while it works?'}
-      body={stoppable ? `“${title}” is ${state}. It is stopped first, then moved to Done.` : `“${title}” is ${state} in another app. It keeps running there after you mark it done.`}
+      body={stoppable ? `“${title}” is ${state}. ${working ? 'It is stopped first, then moved to Done.' : 'They are stopped, then it is moved to Done.'}` : `“${title}” is ${state} in another app. It keeps running there after you mark it done.`}
       confirmLabel={stoppable ? 'Stop and mark done' : 'Mark done'}
       data={{ 'data-stop-archive-confirm': stoppable ? 'stop' : 'archive' }}
       onConfirm={async () => {
-        if (stoppable) {
+        if (stoppable && (working || data.remote)) {
           await stop();
           if (!data.remote) await untilStopped(data.id);
         }

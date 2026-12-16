@@ -13,7 +13,7 @@ import { PROFILE_TEXT } from '../profiles/ProfileBadge.tsx';
 import { PROVIDER_ICONS } from '../providers/ProviderMark.tsx';
 import { Button } from '../ui/Button.tsx';
 import { SegmentedControl } from '../ui/SegmentedControl.tsx';
-import { fetchUsage, useUsageFor } from '../UsageBand.tsx';
+import { fetchUsage, useUsageFor, useUsageOpen } from '../UsageBand.tsx';
 import { LimitsTab, PlanWindows } from './LimitsTab.tsx';
 import { hasPlanUsage, planWindowsOnly } from '../providers/quotaText.ts';
 import { ProviderUsagePanel } from './ProviderUsagePanel.tsx';
@@ -69,6 +69,8 @@ export function UsageView() {
   const noPeriods = (!!provider || windowsOnly) && tab === 'limits';
   const [quotaAsked, setQuotaAsked] = useState(0);
   const entry = useUsageFor(provider ? null : profileId);
+  // Vibe's plan is read only while this view (or its profile's settings) is open; the others' reads stay as they are.
+  useUsageOpen(profile?.provider === 'vibe' ? profileId : null);
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);

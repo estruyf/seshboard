@@ -2,6 +2,7 @@ import type { MainWindowRequest } from '@seshboard/protocol/bridge';
 import { otherModalOpen } from '../lib/modalGuards.ts';
 import { useOverlay } from './overlayStore.ts';
 import { openUsage } from './usageViewStore.ts';
+import { openTriggers } from './triggersViewStore.ts';
 import { openUpcoming } from './upcomingStore.ts';
 import { openActivity } from './activityStore.ts';
 import { openBrowserView } from './browserViewStore.ts';
@@ -9,6 +10,8 @@ import { PROJECT_TABS, openProject, type ProjectTab } from './projectPageStore.t
 import { useProjects } from './projectsStore.ts';
 import { goToAdjacentSession, goToNextNeedsYou } from './sessionNav.ts';
 import { useSessions, type SettingsSection } from './sessionsStore.ts';
+import { toast } from './toastStore.ts';
+import { findCompanion, openCompanionTarget } from './openCompanionTarget.ts';
 
 /**
  * Shows what a pop-out asked the main window for (`showInMain`): a pop-out has no Settings, Usage, project pages,
@@ -26,7 +29,7 @@ export function runMainRequest(request: MainWindowRequest): void {
       openProject(request.root, PROJECT_TABS.find((tab) => tab === request.tab) as ProjectTab | undefined);
       return;
     case 'new-session':
-      if (request.cwd) useProjects.getState().startIn(request.cwd, { worktree: request.worktree });
+      if (request.cwd) useProjects.getState().startIn(request.cwd, { worktree: request.worktree, current: request.current });
       useSessions.getState().setView('new');
       return;
     case 'go-to': {
@@ -44,11 +47,19 @@ export function runMainRequest(request: MainWindowRequest): void {
     case 'upcoming':
       openUpcoming({ kind: request.filter ?? undefined, scheduleId: request.scheduleId });
       return;
+    case 'triggers':
+      openTriggers();
+      return;
     case 'activity':
       openActivity(request.day);
       return;
     case 'browser':
       openBrowserView();
+      return;
+    case 'companion':
+      void findCompanion({ id: request.id, name: null, computer: request.computerId })
+        .then((target) => openCompanionTarget(target))
+        .then((why) => why && toast(why));
       return;
     case 'navigate':
       if (request.to === 'needs-you') goToNextNeedsYou();

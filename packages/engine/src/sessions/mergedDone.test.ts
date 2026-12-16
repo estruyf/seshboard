@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { mergedMoves, type MergeCandidate } from './mergedDone.ts';
+import { mergedMoves, runCandidate, type MergeCandidate, type RunToMove } from './mergedDone.ts';
 
 const MERGED_AT = 1_000;
+const NOW = 2_000;
 const repo = (state: 'open' | 'merged' | 'closed' = 'merged', mergedAt: number | null = MERGED_AT) => ({ baseBranch: 'main', pullRequests: new Map([['feat/x', { number: 12, state, mergedAt }]]) });
 const s = (id: string, over: Partial<MergeCandidate> = {}): MergeCandidate => ({ id, branch: 'feat/x', updatedAt: MERGED_AT - 100, listed: true, pinned: false, working: false, attention: false, openInApp: false, restoredAt: null, donePr: null, looseEnds: false, ...over });
 
@@ -33,8 +34,28 @@ describe('mergedMoves', () => {
     expect(mergedMoves({ baseBranch: 'main', pullRequests: new Map([['feat/x', { number: 13, state: 'merged' as const, mergedAt: MERGED_AT }]]) }, [s('a', { donePr: 12 })])).toEqual([{ sessionId: 'a', pr: 13 }]);
   });
 
-  it('moves the session a pipeline run started from, and leaves a run row of its own alone', () => {
+  it('moves the session a pipeline run started from, and a run row of its own once it is a candidate', () => {
     expect(mergedMoves(repo(), [s('parent', { branch: 'main' }), s('step')], (id) => (id === 'step' ? 'parent' : id))).toEqual([{ sessionId: 'parent', pr: 12 }]);
+    // No candidate for the run row: nothing to move.
     expect(mergedMoves(repo(), [s('step')], () => 'run-1')).toEqual([]);
+    const run = { id: 'run-1', goesOn: false, updatedAt: MERGED_AT - 50, archivedAt: null, restoredAt: null, donePr: null };
+    const owner = (id: string) => (id === 'step' ? 'run-1' : id);
+    expect(mergedMoves(repo(), [s('step'), runCandidate(run, [s('step')], false, NOW, 30)], owner)).toEqual([{ sessionId: 'run-1', pr: 12 }]);
+  });
+
+  it('leaves a run row alone while it goes on, waits, has loose ends, is in Done or reopened, or its merge is handled', () => {
+    const base: RunToMove = { id: 'run-1', goesOn: false, updatedAt: MERGED_AT - 50, archivedAt: null, restoredAt: null, donePr: null };
+    const owner = (id: string) => (id === 'step' ? 'run-1' : id);
+    const moves = (over: Partial<RunToMove>, step: Partial<MergeCandidate> = {}, loose = false) => mergedMoves(repo(), [s('step', step), runCandidate({ ...base, ...over }, [s('step', step)], loose, NOW, 30)], owner);
+    expect(moves({ goesOn: true })).toEqual([]);
+    expect(moves({}, { pinned: true })).toEqual([]);
+    expect(moves({}, { working: true })).toEqual([]);
+    expect(moves({}, { attention: true })).toEqual([]);
+    expect(moves({}, { openInApp: true })).toEqual([]);
+    expect(moves({}, {}, true)).toEqual([]);
+    expect(moves({ archivedAt: MERGED_AT - 10 })).toEqual([]);
+    expect(moves({ restoredAt: MERGED_AT + 1 })).toEqual([]);
+    expect(moves({ donePr: 12 })).toEqual([]);
+    expect(moves({ updatedAt: MERGED_AT + 1 })).toEqual([]);
   });
 });

@@ -17,8 +17,23 @@ const cell = (text: string) => text.replace(/\\/g, '\\\\').replace(/\|/g, '\\|')
 /** "In the sidebar" reads as "(in the sidebar)" after the action; names such as Esc keep their capital. */
 const lowerFirst = (text: string) => (/^(In|On|At|Once|While|When|With|From)\b/.test(text) ? text[0]!.toLowerCase() + text.slice(1) : text);
 
+/** Runs `read` as that platform (`currentPlatform` reads `window.seshboard.platform`). */
+function asPlatform<T>(platform: string, read: () => T): T {
+  const scope = globalThis as { window?: unknown };
+  const before = scope.window;
+  scope.window = { seshboard: { platform } };
+  try {
+    return read();
+  } finally {
+    if (before === undefined) delete scope.window;
+    else scope.window = before;
+  }
+}
+
 function row(def: ShortcutDef): string {
-  const keys = def.keys.map(formatKeys).join(' or ');
+  // The README reads as macOS; a shortcut with other keys on Windows and Linux (Run in background) names both.
+  const stored = (platform: string) => asPlatform(platform, () => def.keys.join('|'));
+  const keys = stored('darwin') === stored('win32') ? def.keys.map(formatKeys).join(' or ') : `${asPlatform('darwin', () => def.keys.map(formatKeys).join(' or '))} on macOS, ${asPlatform('win32', () => def.keys.map(formatKeys).join(' or '))} on Windows and Linux`;
   const more = [def.context, def.note].filter(Boolean).map((text) => lowerFirst(text!));
   return `| ${cell(keys)} | ${cell(def.action)}${more.length ? ` (${cell(more.join('; '))})` : ''} |`;
 }

@@ -92,7 +92,7 @@ Change another default on the same tab (the model, say), then open the tab again
 
 ## 7. The focus limit
 
-1. In Settings › Focus, set the focus limit to 2.
+1. In Settings › Attention, set the focus limit to 2.
 2. Ask the orchestrator for three more sessions.
 
 **Expect:** it starts sessions up to the limit. The rest show under **Queued** in the overview and in the queue (Upcoming). When a session finishes and a slot frees, a queued one starts by itself and moves under the orchestrator.

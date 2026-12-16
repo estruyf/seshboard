@@ -1,7 +1,7 @@
 import { FolderDown, GitBranchPlus, PencilLine, Search, SquarePen } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { FOCUS_LIMIT_MAX, FOCUS_LIMIT_MIN } from '@seshboard/protocol/bridge';
-import { parseGithubRepo, repoLabel, shortUrl } from '@seshboard/protocol/client';
+import { NOTIFICATION_PAUSES, parseGithubRepo, parsePauseTime, pauseLabel, pauseUntil, repoLabel, shortUrl, type NotificationPause } from '@seshboard/protocol/client';
 import { useClone } from '../../state/cloneStore.ts';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { basename, shortAge, tildify } from '../../lib/format.ts';
@@ -16,8 +16,12 @@ import { useQueue } from '../../state/useQueue.ts';
 import { describe as describeRule } from '@seshboard/protocol/client';
 import { nextRunLine } from '../../state/schedules.ts';
 import { deleteSchedule, runScheduleNow, setSchedulePaused, useSchedules } from '../../state/schedulesStore.ts';
-import { checkTriggerNow, deleteTrigger, openTriggerEditor, setTriggerPaused, useTriggers } from '../../state/triggersStore.ts';
+import { checkTriggerNow, deleteTrigger, openTriggerEditor, useTriggers } from '../../state/triggersStore.ts';
 import { checkedLine, pausedLine } from '../../state/triggers.ts';
+import { openDuplicate, openSync, openSyncCopies } from '../../state/triggersCopyStore.ts';
+import { pauseTriggers, resumeTriggers } from '../../state/triggersActions.ts';
+import { openHistory } from '../../state/triggersHistoryStore.ts';
+import { copiesOf, originOf } from '../../state/triggersDuplicate.ts';
 import { openPipelinesSettings, usePipelines } from '../../state/pipelinesStore.ts';
 import { pipelinesFor } from '../../state/pipelines.ts';
 import { runPipelineFrom } from '../pipelines/pipelineMenu.tsx';
@@ -41,6 +45,7 @@ import { openRow, useRemoteRowSplit } from '../../state/useRemoteRows.ts';
 import { GROUP_LABEL, inScope } from '../../state/sidebarRows.ts';
 import { toast } from '../../state/toastStore.ts';
 import { rememberLimit } from '../focus/focusLimit.ts';
+import { setDoNotDisturb, setDoNotDisturbUntil } from '../notifications/doNotDisturb.ts';
 import { activityByProject, latestBranches, orderProjects, tileStatus } from '../newSession/projectTiles.ts';
 import { EFFORT_LABEL, EFFORTS, MODE_DESCRIPTION } from '../newSession/route.ts';
 import { useMemoryList } from '../memory/useMemoryList.ts';
@@ -111,6 +116,7 @@ const PICK_PLACEHOLDER: Record<PickList, string> = {
   fork: 'Fork from where',
   rewind: 'Undo file changes since which message',
   'focus-limit': 'How many sessions at once',
+  dnd: 'For how long? Or type a time, like 14:30 or 45m',
   queue: 'Pick a queued prompt to start',
   memory: 'Pick a memory to share',
   prompt: 'Pick a saved prompt',
@@ -308,6 +314,9 @@ export function CommandPalette() {
         .sort((a, b) => (query.trim() ? b.score - a.score : 0))
         .slice(0, MATCH_LIMIT)
         .map(({ option, indices }, i): Row => ({ kind: 'option', key: `option:${option.value}`, ...option, current: option.current ?? false, indices, number: i < 9 ? i + 1 : null }));
+      // Do not disturb: a time or a length typed in ("14:30", "45m") is a choice of its own, first.
+      const custom = list === 'dnd' ? parsePauseTime(query, new Date()) : null;
+      if (custom !== null) rows.unshift({ kind: 'option', key: `option:at:${custom}`, value: `at:${custom}`, title: pauseLabel(custom, Date.now()) ?? query, detail: 'The time you typed', current: false, indices: [], number: null });
       return rows.length ? [{ id: list, label: PICK_PLACEHOLDER[list].replace(/^Pick (a |an )?/, ''), rows }] : [];
     }
     // The pick lists and project rows read these; the functions above are only called from here.
@@ -345,6 +354,12 @@ export function CommandPalette() {
           title: n === 1 ? '1 session' : `${n} sessions`,
           current: focusLimit === n,
         }));
+      case 'dnd': {
+        // Each choice says when it would end; while on, Turn off comes first.
+        const now = new Date();
+        const choices: Option[] = NOTIFICATION_PAUSES.map((p) => ({ value: p.id, title: p.label, detail: p.id === 'off' ? undefined : (pauseLabel(pauseUntil(p.id, now), now.getTime()) ?? undefined) }));
+        return ctx.dnd ? [{ value: 'resume', title: 'Turn off', detail: pauseLabel(usePreferences.getState().prefs.notificationsPausedUntil, now.getTime()) ?? undefined, current: true }, ...choices] : choices;
+      }
       case 'queue':
         // In queue order, each with its state: ready ones in green, waiting ones with what they wait for.
         return queue.entries.map(({ item, state, label }) => ({
@@ -376,10 +391,16 @@ export function CommandPalette() {
       case 'trigger-action': {
         const trigger = triggers.find((t) => t.id === (step?.kind === 'pick' ? step.target : undefined));
         if (!trigger) return [];
+        // The same as its ⋯ menu: Sync from… for a copy whose original is still there, Sync copies for one with copies behind.
+        const behind = copiesOf(trigger, triggers).behind.length;
         return [
           ...(trigger.paused ? [] : [{ value: 'check', title: 'Check now', detail: 'Looks for new events now' }]),
           { value: 'edit', title: 'Edit…', detail: 'Opens the trigger editor' },
-          trigger.paused ? { value: 'resume', title: 'Resume', detail: 'What is there then is marked as seen' } : { value: 'pause', title: 'Pause' },
+          trigger.paused ? { value: 'resume', title: 'Resume', detail: 'Shows Undo' } : { value: 'pause', title: 'Pause', detail: 'Shows Undo' },
+          { value: 'duplicate', title: 'Duplicate to…', detail: 'Copies it to other projects, fitted to each' },
+          ...(originOf(trigger, triggers).state === 'live' ? [{ value: 'sync', title: 'Sync from…', detail: 'Takes what changed in its original' }] : []),
+          ...(behind > 0 ? [{ value: 'sync-copies', title: 'Sync copies', detail: behind === 1 ? '1 is behind' : `${behind} are behind` }] : []),
+          { value: 'history', title: 'History…', detail: 'Its earlier versions, to restore one' },
           { value: 'delete', title: 'Delete', detail: 'Shows Undo' },
         ];
       }
@@ -476,6 +497,11 @@ export function CommandPalette() {
         rememberLimit(Number(value));
         usePreferences.getState().update({ focusLimit: Number(value) });
         return;
+      case 'dnd':
+        if (value === 'resume') setDoNotDisturb(null);
+        else if (value.startsWith('at:')) setDoNotDisturbUntil(Number(value.slice(3)));
+        else setDoNotDisturb(value as NotificationPause);
+        return;
       case 'queue': {
         const entry = queue.entries.find((e) => e.item.id === value);
         if (entry) void startQueued(entry.item);
@@ -495,7 +521,13 @@ export function CommandPalette() {
         if (!trigger) return;
         if (value === 'check') void checkTriggerNow(trigger);
         else if (value === 'edit') openTriggerEditor({ root: trigger.projectRoot, trigger });
-        else if (value === 'pause' || value === 'resume') run(value === 'pause' ? 'pause it' : 'resume it', () => setTriggerPaused(trigger, value === 'pause'));
+        // As the Triggers view does: Resume asks what it must (a switch above that is off, what came in), and both say what they did with an Undo.
+        else if (value === 'pause') run('pause it', () => pauseTriggers([trigger], { announce: true }));
+        else if (value === 'resume') run('resume it', () => resumeTriggers([trigger], { announce: true }));
+        else if (value === 'history') openHistory(trigger);
+        else if (value === 'duplicate') openDuplicate(trigger);
+        else if (value === 'sync') openSync(trigger);
+        else if (value === 'sync-copies') openSyncCopies(trigger);
         else if (value === 'delete') run('delete it', () => deleteTrigger(trigger));
         return;
       }
@@ -727,7 +759,7 @@ function Empty({ state, ctx }: { state: PaletteState; ctx: PaletteContext }) {
         : step?.kind === 'clone'
           ? typed
             ? [parseGithubRepo(typed)?.ok === false ? (parseGithubRepo(typed) as { error: string }).error : 'That isn’t a GitHub repository.', 'Paste its URL, such as https://github.com/owner/name, or type owner/name.']
-            : ['Paste a GitHub URL, or type owner/name.', 'It is cloned into the folder set in Settings › Projects, then New session starts there.']
+            : ['Paste a GitHub URL, or type owner/name.', 'It is cloned into the folder set in Settings › Projects and sessions, then New session starts there.']
         : state.mode === 'actions'
           ? [ctx.session ? 'This session’s project has no actions.' : 'Open a session to run its project actions.', '"!" lists them; ⌫ goes back.']
           : state.mode === 'goto'

@@ -1,11 +1,12 @@
 import { ViewHeader } from '../ViewHeader.tsx';
 import { openSidePanelOnStart } from '../../state/sidePanelOnStart.ts';
-import { ChevronDown, Clock, CornerDownRight, Folder, FolderGit2, GitBranch, Info, Link2, ListEnd, MessageCircleQuestion, Play, ShieldCheck, TriangleAlert } from 'lucide-react';
+import { CalendarClock, ChevronDown, Clock, CornerDownRight, Folder, FolderGit2, GitBranch, Info, Link2, ListEnd, MessageCircleQuestion, Play, ShieldCheck, TriangleAlert, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AUTO_MODEL, notWithYet, PROVIDER_NAMES, remoteOnlyBranches, PROVIDER_SHORT_NAMES, projectOf, type OptionalProvider, type SessionProvider, type ContextItem, type Effort, type GithubIssueDetail, type ProviderFeature, type GithubPrDetail, type ImageAttachment, type LaterDraft, type LaterItem, type PermissionMode, type ProjectInspection, type Schedule, type QueueWaitFor, type SlashCommand, type WorktreeStatus } from '@seshboard/protocol/client';
+import { AUTO_MODEL, menuChoices, describe as describeRule, notWithYet, PROVIDER_NAMES, remoteOnlyBranches, PROVIDER_SHORT_NAMES, projectOf, type OptionalProvider, type SessionProvider, type ContextItem, type Effort, type GithubIssueDetail, type ProviderFeature, type GithubPrDetail, type ImageAttachment, type LaterDraft, type LaterItem, type PermissionMode, type ProjectInspection, type Schedule, type QueueWaitFor, type SlashCommand, type WorktreeStatus } from '@seshboard/protocol/client';
 import { useProvider, useProviderReadiness, useProviders } from '../../state/providersStore.ts';
 import { ProviderUsage } from '../providers/ProviderUsage.tsx';
 import { hasPlanUsage } from '../providers/quotaText.ts';
+import { startAfterProfile } from '../providers/startable.ts';
 import { askWhat, offersProjectProfile, switchNoticeFor, type SwitchNoticeState } from './providerSwitch.ts';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { ChoiceMenu } from './ChoiceMenu.tsx';
@@ -18,7 +19,7 @@ import { AddProjectDialog } from '../projects/AddProjectDialog.tsx';
 import { routeHint } from './route.ts';
 import { filterBranches } from '../worktree/branchMenu.ts';
 import { fastModeFace } from '../../lib/fastMode.ts';
-import { basename } from '../../lib/format.ts';
+import { basename, tildify } from '../../lib/format.ts';
 import { findModelOption } from '../../lib/models.ts';
 import { MODE_LABEL, nextMode, randomWorktreeName } from '../../lib/modes.ts';
 import { thisComputerName } from '../../lib/platform.ts';
@@ -28,7 +29,9 @@ import { useHomeFolder } from '../../state/homeStore.ts';
 import { useHosts } from '../../state/hostsStore.ts';
 import { useKeptSessions } from '../../state/keptSessions.ts';
 import { addToQueue, removeFromQueue, setAutoStart, setWaitFor, updateQueued, useLater } from '../../state/laterStore.ts';
-import { useSchedules } from '../../state/schedulesStore.ts';
+import { useSchedules, saveEditedSchedule } from '../../state/schedulesStore.ts';
+import { scheduleChanged, scheduleEdit, timingOf, type ScheduleTiming } from '../../state/scheduleEdit.ts';
+import { goInHistory, useCanGoInHistory } from '../../state/navHistoryStore.ts';
 import { ScheduleDialog } from '../schedules/ScheduleDialog.tsx';
 import { openTriggerEditor } from '../../state/triggersStore.ts';
 import { startRun, usePipelines } from '../../state/pipelinesStore.ts';
@@ -37,7 +40,7 @@ import { rememberPipeline } from '../../state/lastPipeline.ts';
 import { RunAsChip } from './RunAsChip.tsx';
 import { RunAsSteps } from './RunAsSteps.tsx';
 import { useStartAfter } from '../../state/startAfterStore.ts';
-import { autoStartBlock, busyInProject, promptLabel, queueSession, sameDraft } from '../../state/queue.ts';
+import { autoStartBlock, busyInFolder, busyInProject, promptLabel, queueSession, sameDraft } from '../../state/queue.ts';
 import { useLinks } from '../../state/linksStore.ts';
 import { usePaletteBus } from '../../state/paletteBus.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
@@ -51,6 +54,7 @@ import { PromptChips } from '../savedPrompts/PromptChips.tsx';
 import { useSavedPrompts } from '../savedPrompts/savedPromptsStore.ts';
 import { Composer, type SentParts } from '../composer/Composer.tsx';
 import { promptWithContext } from '../composer/contextItems.ts';
+import { padTag, tagIndex } from '../composer/tags.ts';
 import { StartButton } from './StartButton.tsx';
 import { RunOnSwitch } from './RunOnSwitch.tsx';
 import { RemoteNewSession } from '../computers/RemoteNewSession.tsx';
@@ -89,12 +93,16 @@ import { useStartUnder } from '../../state/startUnderStore.ts';
 import { currentCheckoutBlocked, forkCaution, linkBanner, NO_AUTOSTART, otherRepository, prBranch, readOnlyFork, startNote, startPrompt, takenWorktreeNames, uniqueWorktreeName, worktreeNameFor } from '../github/githubStart.ts';
 import { chipItem, reasonLine } from '../github/githubText.ts';
 import { activityByProject, latestBranches, orderProjects, tileStatus } from './projectTiles.ts';
+import { tagHints, taggableProjects } from './projectTags.ts';
+import { ProjectTagsIntro } from './ProjectTagsIntro.tsx';
 import { addOrSelect } from './pathInput.ts';
 import { branchLabel, branchNote } from './trayLabels.ts';
 import { baseChoices } from './worktreeBases.ts';
 import { branchBlocked, checkoutBranchFor, ELSEWHERE_NOTE, shouldPrewarm, startNewSession } from './startSession.ts';
 import { carriedPicks, DEFAULTS_KEY, globalChoices, INITIAL_CHOICES, LAST_MODE_KEY, layeredDefaults, linkStartingChoices, newSessionChoices, providerStart, readGlobals, readLastMode, sameDefaults, toProjectDefaults, type Choices } from './choices.ts';
 import { INITIAL_QUESTION_CHOICES, isQuestionsFolder, QUESTION_DEFAULTS_KEY, QUESTION_LABEL, questionPatch, questionStartingChoices, readQuestionChoices, sessionOptions, type QuestionChoices } from '../../lib/questions.ts';
+import type { BlockedReason } from '@seshboard/protocol/bridge';
+import { BlockedError } from '../blocked/BlockedFix.tsx';
 
 /**
  * Starts a new Claude Code session. The prompt is the main thing; around it sit the project, the
@@ -129,10 +137,13 @@ function LocalNewSession() {
   const archiveAfterDays = usePreferences((s) => s.prefs.archiveAfterDays);
   const autoModel = usePreferences((s) => s.prefs.autoModel);
   const projectOrder = usePreferences((s) => s.prefs.projectOrder);
+  /** Project tags: New session opens on a quick question, and the `@` list picks the project. */
+  const projectTagsOn = usePreferences((s) => s.prefs.projectTags);
+  const projectTagsIntro = usePreferences((s) => s.prefs.projectTagsIntro === 'ask' && !s.prefs.projectTags);
   const newSessionMode = usePreferences((s) => s.prefs.newSessionMode);
   const newSessionModel = usePreferences((s) => s.prefs.newSessionModel);
   const newSessionEffort = usePreferences((s) => s.prefs.newSessionEffort);
-  /** The model and effort Settings › General sets, where the project and profile set none. */
+  /** The model and effort Settings › New sessions sets, where the project and profile set none. */
   const globals = globalChoices({ newSessionModel, newSessionEffort });
   const view = useSessions((s) => s.view);
   const [cwd, setCwd] = useState<string | null>(null);
@@ -142,7 +153,7 @@ function LocalNewSession() {
   const [fastStart, setFastStart] = useState(false);
   // Before a folder is picked, the mode is already the one Settings sets.
   const [d, setD] = useState<Choices>(() => newSessionChoices(null, newSessionMode, INITIAL_CHOICES.permissionMode, globals));
-  /** The permission mode last picked here or in the palette, for Settings › General › Permission mode › Remember last. */
+  /** The permission mode last picked here or in the palette, for Settings › New sessions › Permission mode › Remember last. */
   const [lastMode, setLastMode] = useState<PermissionMode>(INITIAL_CHOICES.permissionMode);
   const [loaded, setLoaded] = useState(false);
   const [inspection, setInspection] = useState<ProjectInspection | null>(null);
@@ -155,6 +166,8 @@ function LocalNewSession() {
   const [suggestedName, setSuggestedName] = useState(randomWorktreeName);
   const [commands, setCommands] = useState<SlashCommand[]>([]);
   const [draftPrompt, setDraftPrompt] = useState('');
+  /** The project picked with `@`: its tag is in the text while New session works in it. */
+  const [taggedRoot, setTaggedRoot] = useState<string | null>(null);
   /** The images in the message box, which go to the queue with the prompt. */
   const [draftAttachments, setDraftAttachments] = useState<ImageAttachment[]>([]);
   /** The context chips in the message box (files, folders, pasted text), which go to the queue as chips. */
@@ -221,6 +234,8 @@ function LocalNewSession() {
   /** A `seshboard://` link chose the folder (or chose to leave it empty): the remembered or preferred folder must not fill it. */
   const folderFromLink = useRef(useClone.getState().form !== null);
   const linkRequest = useLinks((s) => s.newSession);
+  const tabDraft = useLinks((s) => s.tabDraft);
+  const [linkedDraftId, setLinkedDraftId] = useState<string | null>(null);
   /** Replaces the prompt: a link's prompt, or clearing it. */
   const [preset, setPreset] = useState<{ text: string; attachments?: ImageAttachment[]; context?: ContextItem[]; seq: number } | undefined>(undefined);
   const presets = useRef(0);
@@ -251,6 +266,10 @@ function LocalNewSession() {
    * kept until Save schedule; Start ▾ offers it instead of Schedule….
    */
   const [fromSchedule, setFromSchedule] = useState<Schedule | null>(null);
+  /** The open schedule's name and timing, as Change timing… left them; Save keeps them with the prompt. */
+  const [scheduleTiming, setScheduleTiming] = useState<ScheduleTiming | null>(null);
+  /** Change timing… is open. */
+  const [timingOpen, setTimingOpen] = useState(false);
   /** The schedule dialog is open, with the draft it will run. */
   const [scheduling, setScheduling] = useState<LaterDraft | null>(null);
   const scheduleRequest = useSchedules((s) => s.request);
@@ -348,6 +367,11 @@ function LocalNewSession() {
   const noBranch = lacks('branch');
   const noPipeline = lacks('pipeline');
   const providerBlocked = runWith && readiness ? (readiness.error ?? readiness.status?.problem ?? (readiness.status ? null : `Checking ${PROVIDER_NAMES[runWith]}…`)) : null;
+  /** Only its login is missing: Sign in shows under the box, which opens once it is done. */
+  const signInTo = useMemo<BlockedReason | null>(
+    () => (runWith && profileId && readiness?.status?.needsSignIn ? { code: 'sign-in', about: { profile: profileId, agent: PROVIDER_NAMES[runWith] } } : null),
+    [runWith, profileId, readiness?.status?.needsSignIn],
+  );
   const defaultsKey = JSON.stringify(sessionDefaults);
   /** What a session here starts from: a quick question's own choices, else the project's and profile's defaults, with the mode Settings says (a link's never skips permission prompts). */
   const firstChoices = (): Choices =>
@@ -379,7 +403,8 @@ function LocalNewSession() {
         const stored = readGlobals(value);
         setQuestionChoices(readQuestionChoices(questionValue));
         setLastMode(readLastMode(lastModeValue));
-        if (!folderFromLink.current) setCwd((current) => current ?? stored.cwd);
+        // With project tags on, New session opens on a quick question (below), never on the last project.
+        if (!folderFromLink.current && !usePreferences.getState().prefs.projectTags) setCwd((current) => current ?? stored.cwd);
         setLoaded(true);
       },
       // Without the remembered choices, start from the initial ones rather than never getting going.
@@ -428,6 +453,8 @@ function LocalNewSession() {
     // New session asked for plainly (not through Schedule a session, taken below): Start is Start again.
     if (!useSchedules.getState().scheduleFirst) setScheduleFirst(false);
     if ((fromLater && !useLater.getState().request) || (fromSchedule && !useSchedules.getState().request)) leaveQueued();
+    // With project tags on, an empty New session opens without a project again. A folder asked for comes after this.
+    else if (projectTagsOn && questionsDir && !draftPrompt.trim() && !useProjects.getState().newSessionIn) setCwd(questionsDir);
   }, [focusRequest]);
   // Schedule a session: taken once, after the request above, which comes with it.
   useEffect(() => {
@@ -447,13 +474,13 @@ function LocalNewSession() {
   }, [newSessionProfile]);
 
   // The palette or Projects view asked for a folder (a session's git menu: in a new worktree).
-  /** The folder that should start on "New worktree", until its defaults are in or the user changes something. */
-  const worktreeFor = useRef<string | null>(null);
+  /** The folder that was asked for in a new worktree, or as it is, until its defaults are in or the user changes something. */
+  const workspaceFor = useRef<{ folder: string; workspace: 'worktree' | 'current' } | null>(null);
   useEffect(() => {
     if (!newSessionIn) return;
     if (fromLater || fromSchedule) leaveQueued();
-    const { newSessionWorktree, newSessionPrompt } = useProjects.getState();
-    worktreeFor.current = newSessionWorktree ? newSessionIn : null;
+    const { newSessionWorkspace, newSessionPrompt } = useProjects.getState();
+    workspaceFor.current = newSessionWorkspace ? { folder: newSessionIn, workspace: newSessionWorkspace } : null;
     setCwd(newSessionIn);
     // Home's start box: the text after the project's name is the prompt, for you to check and send.
     if (newSessionPrompt) {
@@ -464,16 +491,17 @@ function LocalNewSession() {
     useProjects.getState().startIn(null);
   }, [newSessionIn]);
   useEffect(() => {
-    // Only fills an empty field. A project filtered in the sidebar is the natural default.
-    const preferred = projectFilter && folders.includes(projectFilter) ? projectFilter : folders[0];
+    // Only fills an empty field. A project filtered in the sidebar is the natural default; with project tags on, a quick question.
+    const preferred = projectTagsOn ? questionsDir : projectFilter && folders.includes(projectFilter) ? projectFilter : folders[0];
     if (loaded && !cwd && preferred && !folderFromLink.current) setCwd((c) => c ?? preferred);
-  }, [loaded, folders, cwd, projectFilter]);
+  }, [loaded, folders, cwd, projectFilter, projectTagsOn, questionsDir]);
   // A `seshboard://new-session` link: fill in its folder and prompt. Unless it says `autostart`, nothing
   // is sent; the user reads it and presses Enter.
   useEffect(() => {
     if (!linkRequest) return;
     const link = useLinks.getState().take();
     if (!link) return;
+    setLinkedDraftId(useLinks.getState().tabDraft?.id ?? null);
     if (fromLater || fromSchedule) leaveQueued();
     // The store has already turned a project name into its folder.
     folderFromLink.current = true;
@@ -514,6 +542,11 @@ function LocalNewSession() {
     setQueueWait({ kind: 'session', sessionId: request.sessionId });
     setQueueAuto(true);
     setStartAfterId(request.sessionId);
+    // A provider session's follow-up starts with that provider (picking another still works); Claude Code's keeps the project's profile, also over a pin from before.
+    const pin = startAfterProfile(request.profileId, profiles, catalog);
+    pinnedProfile.current = pin;
+    setProfileOverride(pin);
+    setSwitched(null);
   }, [startAfterRequest]);
   // Start session from a selection: the session's project (through `startIn`, above, in a new worktree), the text as the
   // prompt with a link to the session, and the session to go under. Nothing starts until you press Start.
@@ -602,7 +635,7 @@ function LocalNewSession() {
     // Like a link, it chose the folder; its own choices must not be replaced by the project's defaults.
     folderFromLink.current = true;
     touchedFor.current = item.cwd;
-    worktreeFor.current = null;
+    workspaceFor.current = null;
     forgetPicks();
     setLinkRepo(null);
     setLinkNoFolder(false);
@@ -631,7 +664,7 @@ function LocalNewSession() {
     const { draft } = schedule;
     folderFromLink.current = true;
     touchedFor.current = draft.cwd;
-    worktreeFor.current = null;
+    workspaceFor.current = null;
     forgetPicks();
     setLinkRepo(null);
     setLinkNoFolder(false);
@@ -646,6 +679,8 @@ function LocalNewSession() {
     setPreset({ text: draft.typed ?? draft.prompt, attachments: draft.attachments, context: draft.context, seq: ++presets.current });
     setDraftPrompt(draft.typed ?? draft.prompt);
     setFromSchedule(schedule);
+    setScheduleTiming(timingOf(schedule));
+    setTimingOpen(false);
     setQueueWait(null);
     setQueueAuto(null);
     setStartAfterId(null);
@@ -661,7 +696,7 @@ function LocalNewSession() {
     // Like a link, it chose the folder; the choices made in the palette must not be replaced by the project's defaults.
     folderFromLink.current = true;
     touchedFor.current = item.root;
-    worktreeFor.current = null;
+    workspaceFor.current = null;
     forgetPicks();
     setLinkRepo(null);
     setLinkNoFolder(false);
@@ -775,6 +810,7 @@ function LocalNewSession() {
   // A queued item open here is kept on the queue, not as New session's prompt: no draft key while it is (nor while a
   // schedule is open).
   const draftKey = fromLater || fromSchedule ? undefined : newDraftKey(cwd);
+  const sharedTab = tabDraft && tabDraft.id === linkedDraftId && tabDraft.cwd === cwd && draftKey && !cloneForm ? tabDraft : null;
   const hasDraft = useDrafts((s) => draftKey !== undefined && draftKey in s.drafts);
   const onDraftLoaded = (draft: ComposerDraft) => {
     setRestored(draft.seeded ? null : draft);
@@ -799,7 +835,8 @@ function LocalNewSession() {
     if (!providerPicked.current) forgetProviderChoices();
     // What was set by hand goes over the defaults (a quick question keeps its own choices).
     const choices = question ? firstChoices() : { ...firstChoices(), ...picked.current };
-    setD(worktreeFor.current === cwd && !question ? { ...choices, workspace: 'worktree' } : choices);
+    const asked = workspaceFor.current;
+    setD(asked?.folder === cwd && !question ? { ...choices, workspace: asked.workspace } : choices);
   }, [loaded, cwd, defaultsKey, newSessionMode, newSessionModel, newSessionEffort, lastMode, autostarting, question, questionChoices]);
 
   // Inspect the folder (git? branch?), load its branches, and pre-warm Claude Code there.
@@ -996,7 +1033,7 @@ function LocalNewSession() {
     if (paletteRequest.kind === 'toggle-worktree' && canWorktree) update({ workspace: useWorktree ? 'current' : 'worktree' });
     else if (paletteRequest.kind === 'save-defaults' && unsaved) void saveAsProjectDefault();
     else if (paletteRequest.kind === 'add-to-queue' && canQueue) void parkInQueue(promptWithContext(draftPrompt, draftContext, cwd), draftAttachments, { typed: draftPrompt, context: draftContext }).catch(() => {});
-    else if (paletteRequest.kind === 'schedule' && canQueue && !question) openSchedule();
+    else if (paletteRequest.kind === 'schedule' && canQueue && !question) (fromSchedule ? setTimingOpen(true) : openSchedule());
     else if (paletteRequest.kind === 'catch-up' && canCatchUp) setCatchUpRequest((n) => n + 1);
     else if (paletteRequest.kind === 'add-project') setAddingProject(true);
   }, [paletteRequest]);
@@ -1111,7 +1148,7 @@ function LocalNewSession() {
   /** Starts the run; a failure is thrown, so the message box keeps the text and says why. */
   const runPipelineWith = async (pipelineId: string, text: string, attachments: ImageAttachment[]): Promise<void | false> => {
     if (!pipelineRoot || !text.trim()) return false;
-    const state = await startRun({ pipelineId, task: text, attachments, project: pipelineRoot, profileId, choices: runChoices() });
+    const state = await startRun({ pipelineId, task: text, attachments, project: pipelineRoot, profileId, runOn: runWith, choices: runChoices() });
     rememberPipeline(pipelineRoot, pipelineId);
     setRunAsId(null);
     useDrafts.getState().removeDraft(newDraftKey(cwd));
@@ -1126,6 +1163,28 @@ function LocalNewSession() {
       useDrafts.getState().removeDraft(newDraftKey(cwd));
       clearPrompt();
     }
+  };
+  const canGoBack = useCanGoInHistory(-1);
+  /** Leaves an open schedule: back to where Edit… was picked (Home, a project), else New session's own prompt. */
+  const closeSchedule = () => {
+    leaveQueued();
+    setTimingOpen(false);
+    if (canGoBack) goInHistory(-1);
+  };
+  /**
+   * Save (and Save and run now) on an open schedule: the box's prompt and choices with the timing, kept on the schedule.
+   * Nothing starts unless `runNow`. Unchanged, Save only closes. A failure is thrown, so the box keeps it and says why.
+   */
+  const saveOpenSchedule = async (runNow: boolean): Promise<void | false> => {
+    if (!fromSchedule || !scheduleTiming) return false;
+    const draft = laterDraft(promptWithContext(draftPrompt, draftContext, cwd), draftAttachments, { typed: draftPrompt, context: draftContext });
+    if (!draft || !draft.prompt.trim()) return false;
+    if (runNow || scheduleChanged(fromSchedule, draft, scheduleTiming)) {
+      await saveEditedSchedule(scheduleEdit(fromSchedule, draft, scheduleTiming), { runNow });
+    }
+    // Save and run now opens the run's session itself.
+    if (runNow) leaveQueued();
+    else closeSchedule();
   };
   /** The focus note's, the gate's and the palette's Add to queue: queue it and empty the box. */
   const parkInQueue = async (text: string, attachments: ImageAttachment[], parts?: SentParts) => {
@@ -1185,7 +1244,10 @@ function LocalNewSession() {
         ...(fastStart && !fromLink ? { fastMode: true } : {}),
       },
       {
-        createSession: (params) => client.call('session.create', params),
+        createSession: (params) => client.call('session.create', {
+          ...params,
+          ...(sharedTab && !fromLink && params.cwd === sharedTab.cwd ? { sharedTabDraft: sharedTab.id } : {}),
+        }),
         gate: passFocusGate,
         trust: (needed) => trustRepository(client, needed),
         addProject: (path) => client.call('projects.add', { path }).then(reloadProjects),
@@ -1302,7 +1364,7 @@ function LocalNewSession() {
               label: runWithModel ? (readiness?.models.find((m) => m.value === runWithModel)?.displayName ?? runWithModel) : 'Default model',
               // Another model starts on its own effort.
               onChange: (model) => (pickForProvider(), setProviderModel(model), setProviderEffort('')),
-              choices: [{ value: '', label: 'Default model', description: `What ${PROVIDER_NAMES[runWith]} picks` }, ...(readiness?.models ?? []).map((m) => ({ value: m.value, label: m.displayName }))],
+              choices: [{ value: '', label: 'Default model', description: `What ${PROVIDER_NAMES[runWith]} picks` }, ...menuChoices(readiness?.models ?? [], runWithModel).map((m) => ({ value: m.value, label: m.displayName }))],
             }
           : {
               value: shownModel,
@@ -1347,6 +1409,20 @@ function LocalNewSession() {
         : null;
 
   const projectName = cwd ? (project?.name ?? basename(cwd)) : null;
+  /** Project tags are on, with a quick question to fall back to, and this is New session's own prompt (not a queued item). */
+  const tagging = projectTagsOn && questionsDir !== null && !fromLater && !fromSchedule;
+  // Back on New session (another tab, a restart), the kept prompt still holds the project's tag: it is a pill again.
+  // Only a padded tag matches (`padTag`), so an `@name` typed by hand never picks the project.
+  useEffect(() => {
+    if (!tagging || taggedRoot !== null || !cwd || question || !projectName) return;
+    if (tagIndex(draftPrompt, padTag(`@${projectName}`)) >= 0) setTaggedRoot(cwd);
+  }, [tagging, taggedRoot, cwd, question, projectName, draftPrompt]);
+  const tagList = (query: string) =>
+    taggableProjects({ ordered, query, current: question ? null : cwd, nameOf: (root) => projects.get(root)?.name ?? basename(root), home }).map((root) => ({
+      root,
+      name: projects.get(root)?.name ?? basename(root),
+      detail: lastBranches.get(root) ?? tildify(root, home),
+    }));
   const savedPromptCount = useSavedPrompts(cwd && !question ? cwd : null).prompts.length;
   const clearButton = (attr: 'data-clear-link-prompt' | 'data-clear-draft') => (
     <Button variant="quiet" size="sm" onClick={clearPrompt} className="-my-1 shrink-0" {...{ [attr]: true }}>
@@ -1443,6 +1519,8 @@ function LocalNewSession() {
 
   // The picked project has a session going: say what a queued prompt would wait for, and let "Wait for…" change it.
   const busyHere = useMemo(() => (cwd ? busyInProject(rows, cwd) : []), [rows, cwd]);
+  // A folder inside a project (a worktree, most often) with a session at work in it: starting there too is worth a thought.
+  const busyFolder = useMemo(() => (cwd && !question && !useWorktree && inspection?.path === cwd && inspection.root !== cwd ? busyInFolder(rows, cwd).length : 0), [rows, cwd, question, useWorktree, inspection]);
   const queueItems = useLater((s) => s.items);
   const lastQueued = queueItems.filter((i) => i.id !== fromLater?.id).at(-1) ?? null;
   // At the focus limit, Start queues the prompt for a free slot; otherwise it waits for its project.
@@ -1530,7 +1608,7 @@ function LocalNewSession() {
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-drop-zone>
-      <ViewHeader title="New session">
+      <ViewHeader title={fromSchedule ? 'Edit schedule' : 'New session'}>
         {cwd && !question && inspection?.path === cwd && inspection.exists && (
           <div className="no-drag ml-auto flex shrink-0 items-center gap-2">
             {/* Your copy may be behind the remote: catch up before Claude starts from it. */}
@@ -1589,7 +1667,43 @@ function LocalNewSession() {
             </div>
 
             {/* At the focus limit: one line. What is going is in the context, and Start adds to the queue. */}
-            <FocusLine focus={focus} now={now} queues={queuesAtLimit} expandable={layoutMode === 'stack'} />
+            {!fromSchedule && <FocusLine focus={focus} now={now} queues={queuesAtLimit} expandable={layoutMode === 'stack'} />}
+            {sharedTab && (
+              <Notice tone={sharedTab.mode === 'control' ? 'accent' : 'info'} data-tab-draft
+                onDismiss={() => void client?.call('companion.cancelTabDraft', { id: sharedTab.id }).catch((error: Error) => useLinks.getState().fail(error.message))}>
+                Starting this session shares {sharedTab.origin} with {sharedTab.mode === 'control' ? 'full control' : 'read-only access'}. Dismiss to start without it. Queued prompts do not get access.
+              </Notice>
+            )}
+
+            {/* Edit… on a schedule: what is open, and when it runs. Save keeps both; nothing starts. */}
+            {fromSchedule && scheduleTiming && (
+              <Notice
+                tone="accent"
+                icon={<CalendarClock size={14} aria-hidden />}
+                className="shrink-0"
+                actions={
+                  <>
+                    <Button size="sm" onClick={() => setTimingOpen(true)} data-schedule-edit-timing>
+                      Change timing…
+                    </Button>
+                    <Button size="sm" variant="quiet" kbd="Esc" onClick={closeSchedule} data-schedule-edit-cancel>
+                      Cancel
+                    </Button>
+                  </>
+                }
+                data-schedule-editing={fromSchedule.id}
+              >
+                <span className="grid min-w-0 gap-px">
+                  <span className="truncate">
+                    Editing schedule · <span className="font-semibold">{scheduleTiming.name}</span>
+                  </span>
+                  <span className="truncate text-meta text-muted" data-schedule-edit-when>
+                    {describeRule(scheduleTiming.rule)}
+                    {fromSchedule.paused ? ' · Paused' : ''}
+                  </span>
+                </span>
+              </Notice>
+            )}
 
           {restored && (
             <DraftBanner
@@ -1621,7 +1735,20 @@ function LocalNewSession() {
             </div>
           )}
 
-          {!fromLater && <PromptChips root={cwd && !question ? cwd : null} draftKey={draftKey} />}
+          {!fromLater && <PromptChips root={cwd && !question ? cwd : null} draftKey={draftKey} spaced={tagging || (projectTagsIntro && !fromSchedule)} />}
+
+          {projectTagsIntro && !fromLater && !fromSchedule && <ProjectTagsIntro />}
+          {/* Project tags on: what @ and # add here, and, before a project is picked, what a message without one is. */}
+          {tagging && (
+            <p className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 px-1 text-meta text-muted" data-project-tag-hint>
+              {tagHints(!question).map((hint) => (
+                <span key={hint.text} className="flex items-center gap-1.5" data-project-tag-question={hint.sign ? undefined : true}>
+                  {hint.sign && <span className="rounded bg-text/8 px-1 font-mono text-ui text-text">{hint.sign}</span>}
+                  {hint.text}
+                </span>
+              ))}
+            </p>
+          )}
 
           {/* The message box with its route strip on top: the strip's bottom edge is the card's top border, so the
               card's top corners are square. With a folder picked, the strip and the card take its project's colour. */}
@@ -1668,17 +1795,44 @@ function LocalNewSession() {
                 </>
               ) : (
                 <>
-                  <button
-                    type="button"
-                    onClick={() => setPickerRequest((n) => n + 1)}
-                    aria-label={`Project: ${projectName}. Change project`}
-                    data-tooltip={cwd}
-                    data-route-project
-                    className="flex h-7 min-w-0 shrink items-center gap-1.5 rounded-md px-1.5 text-ui font-semibold text-text hover:bg-border/50"
+                  {/* With project tags on, the project is a pill with its × inside: back to no project, a quick question. */}
+                  <span
+                    className={`flex h-7 min-w-0 shrink items-center rounded-md ${tagging && questionsDir ? (projectColor ? '' : 'bg-text/8') : ''}`}
+                    style={tagging && questionsDir && projectColor ? { backgroundColor: `color-mix(in srgb, ${projectColor} 18%, transparent)` } : undefined}
+                    data-route-project-pill={tagging && questionsDir ? true : undefined}
                   >
-                    <ProjectIcon project={project} root={cwd} size={16} />
-                    <span className="truncate">{projectName}</span>
-                  </button>
+                    {tagging && questionsDir ? (
+                      // A tag, not a menu: the project changes with @ or the list, and the × drops it.
+                      <span className="flex h-7 min-w-0 shrink items-center gap-1.5 pr-1 pl-1.5 text-ui font-semibold text-text" data-tooltip={cwd} data-route-project>
+                        <ProjectIcon project={project} root={cwd} size={16} />
+                        <span className="truncate">{projectName}</span>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setPickerRequest((n) => n + 1)}
+                        aria-label={`Project: ${projectName}. Change project`}
+                        data-tooltip={cwd}
+                        data-route-project
+                        className="flex h-7 min-w-0 shrink items-center gap-1.5 rounded-md px-1.5 text-ui font-semibold text-text hover:bg-border/50"
+                      >
+                        <ProjectIcon project={project} root={cwd} size={16} />
+                        <span className="truncate">{projectName}</span>
+                      </button>
+                    )}
+                    {tagging && questionsDir && (
+                      <button
+                        type="button"
+                        onClick={() => changeFolder(questionsDir)}
+                        aria-label="Ask without a project"
+                        data-tooltip="Ask without a project"
+                        data-project-tag-clear
+                        className="mr-1 grid size-5 shrink-0 place-items-center rounded text-muted hover:bg-border/60 hover:text-text"
+                      >
+                        <X size={12} strokeWidth={2.25} aria-hidden />
+                      </button>
+                    )}
+                  </span>
                   <span aria-hidden className="text-faint">
                     /
                   </span>
@@ -1833,6 +1987,29 @@ function LocalNewSession() {
               ultrathink={!runWith}
               savedPrompts={{ root: cwd && !question ? cwd : null, projectName: projectName ?? 'This project' }}
               links={{ sessionId: null, root: cwd }}
+              projectTags={
+                tagging
+                  ? {
+                      list: tagList,
+                      onPick: (root) => {
+                        setTaggedRoot(root);
+                        changeFolder(root);
+                      },
+                      // Taking the tag out of the text goes back to no project.
+                      current:
+                        taggedRoot === cwd && cwd && !question && questionsDir
+                          ? {
+                              token: `@${projectName}`,
+                              root: cwd,
+                              onRemove: () => {
+                                setTaggedRoot(null);
+                                changeFolder(questionsDir);
+                              },
+                            }
+                          : undefined,
+                    }
+                  : undefined
+              }
               github={{ root: cwd && !question ? cwd : null }}
               onDraftLoaded={onDraftLoaded}
               restored={restored !== null}
@@ -1856,30 +2033,35 @@ function LocalNewSession() {
               info={runWith && !planUsage ? <ProviderUsage profileId={profileId} provider={runWith} form="footer" /> : <UsageBand profileId={profileId} footer cost={!runWith} />}
               usage={usageLines.length ? { text: usageLines.map((line) => `${line.label} ${Math.round(line.percent)}%`).join(' · '), onOpen: () => openUsage(profileId) } : null}
               above={
-                <div role="status" aria-live="polite" className="empty:hidden">
-                  {switched && switchedBack && (
-                    <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md bg-accent/10 px-2 py-1 text-meta text-text" data-provider-switch-notice>
-                      <Info size={12} className="shrink-0 text-accent-ink" aria-hidden />
-                      <span className="min-w-0 flex-1">{switched.text}</span>
-                      <button
-                        type="button"
-                        className="shrink-0 text-link hover:underline"
-                        onClick={() => {
-                          pinnedProfile.current = switched.back;
-                          setProfileOverride(switched.back);
-                          setSwitched(null);
-                        }}
-                        data-provider-switch-back
-                      >
-                        Back to {switchedBack}
-                      </button>
-                    </div>
-                  )}
-                </div>
+                <>
+                  {signInTo && <BlockedError reason={signInTo} className="mt-1.5" />}
+                  <div role="status" aria-live="polite" className="empty:hidden">
+                    {switched && switchedBack && (
+                      <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md bg-accent/10 px-2 py-1 text-meta text-text" data-provider-switch-notice>
+                        <Info size={12} className="shrink-0 text-accent-ink" aria-hidden />
+                        <span className="min-w-0 flex-1">{switched.text}</span>
+                        <button
+                          type="button"
+                          className="shrink-0 text-link hover:underline"
+                          onClick={() => {
+                            pinnedProfile.current = switched.back;
+                            setProfileOverride(switched.back);
+                            setSwitched(null);
+                          }}
+                          data-provider-switch-back
+                        >
+                          Back to {switchedBack}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </>
               }
               onCycleMode={() => update({ permissionMode: nextMode(d.permissionMode) })}
               disabledReason={!client ? 'Connecting to the engine…' : providerBlocked ? providerBlocked : cloning ? (canClone(cloneJob.plan) || cloneJob.stage === 'running' ? null : (cloneJob.problem ?? (cloneJob.plan ? planLine(cloneJob.plan, null).text : 'Paste a GitHub repository first'))) : !cwd ? 'Choose a folder first' : inspection && !inspection.exists ? (inspection.isFile ? 'That is a file, not a folder' : 'That folder no longer exists') : null}
               onSubmit={(text, attachments, requested, parts) => {
+                // Editing a schedule, Enter saves it: nothing starts.
+                if (fromSchedule) return saveOpenSchedule(false);
                 // Scheduling, Enter opens the dialog rather than starting a session; the text stays in the box.
                 if (scheduleFirst && !question && !fromLater && !runAs && !asOrchestrator) {
                   openSchedule();
@@ -1893,7 +2075,15 @@ function LocalNewSession() {
                 return create(text, attachments, parts, { skipGate: requested === true });
               }}
               // The queue starts Claude Code sessions: not with another provider yet.
-              secondary={runWith && !runWithInfo?.supports.includes('later') ? undefined : { shortcut: 'new-session.queue', onSubmit: (text, attachments, parts) => queuePrompt(text, attachments, parts) }}
+              onEscape={
+                fromSchedule
+                  ? () => {
+                      closeSchedule();
+                      return true;
+                    }
+                  : undefined
+              }
+              secondary={fromSchedule || (runWith && !runWithInfo?.supports.includes('later')) ? undefined : { shortcut: 'new-session.queue', onSubmit: (text, attachments, parts) => queuePrompt(text, attachments, parts) }}
               submitControl={(box) => (
                 <>
                   {!question && !fromSchedule && !fromLater && (
@@ -1931,7 +2121,11 @@ function LocalNewSession() {
                       provider: runWith ? { reason: notWithYet(runWith), supports: runWithInfo?.supports ?? [] } : null,
                     })}
                     onAction={(action) =>
-                      action === 'queue'
+                      action === 'save-schedule'
+                        ? box.submit()
+                        : action === 'save-run'
+                          ? box.submitWith(() => saveOpenSchedule(true))
+                          : action === 'queue'
                         ? box.submitSecondary()
                         : action === 'schedule'
                           ? openSchedule()
@@ -1971,6 +2165,13 @@ function LocalNewSession() {
             </p>
           )}
 
+          {busyFolder > 0 && (
+            <div className="flex min-w-0 shrink-0 items-center gap-1.5 px-2 text-meta text-text" data-folder-busy-note>
+              <TriangleAlert size={12} className="shrink-0 text-caution" aria-hidden />
+              {busyFolder === 1 ? 'Another session is' : `${busyFolder} other sessions are`} working in this folder. They can overwrite each other’s work.
+            </div>
+          )}
+
           {queueLine}
 
           {cwd && options.addAsProject && !isProject && inspection?.exists && (
@@ -1986,7 +2187,18 @@ function LocalNewSession() {
           </NewSessionContext>
         </div>
       </div>
-      {scheduling && <ScheduleDialog draft={scheduling} schedule={fromSchedule} onClose={() => setScheduling(null)} onSaved={onScheduled} />}
+      {scheduling && <ScheduleDialog draft={scheduling} schedule={null} onClose={() => setScheduling(null)} onSaved={onScheduled} />}
+      {timingOpen && fromSchedule && scheduleTiming && cwd && (
+        <ScheduleDialog
+          draft={laterDraft(promptWithContext(draftPrompt, draftContext, cwd), draftAttachments, { typed: draftPrompt, context: draftContext }) ?? fromSchedule.draft}
+          schedule={{ ...fromSchedule, ...scheduleTiming }}
+          onClose={() => setTimingOpen(false)}
+          onApply={(timing) => {
+            setScheduleTiming(timing);
+            setTimingOpen(false);
+          }}
+        />
+      )}
     </div>
   );
 }

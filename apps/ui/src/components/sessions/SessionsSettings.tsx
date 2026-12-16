@@ -86,7 +86,7 @@ function Heading({ title, children, action }: { title: string; children?: ReactN
   return (
     <div className="flex items-start gap-4">
       <div className="min-w-0 flex-1">
-        <h2 className="text-body font-semibold">{title}</h2>
+        <h2 className="text-body font-semibold" data-settings-heading={title}>{title}</h2>
         {children && <p className="mt-0.5 text-ui text-muted">{children}</p>}
       </div>
       {action}
@@ -110,7 +110,7 @@ function SettingRow({ label, detail, children }: { label: string; detail: string
 type Asking = { mode: 'turn-on' | 'shorter' | 'archive'; afterDays: number; due: ManagerRow[]; apply(): void };
 
 /**
- * Settings › Sessions: how long finished sessions stay in the sidebar, whether archived ones go to the Trash and when,
+ * Settings › Projects and sessions: how long finished sessions stay in the sidebar, whether archived ones go to the Trash and when,
  * Claude Code's own clean-up per profile, and every session in one table to find, unarchive and delete.
  */
 export function SessionsSettings({ scrollRef }: { scrollRef: RefObject<HTMLDivElement | null> }) {
@@ -188,7 +188,7 @@ export function SessionsSettings({ scrollRef }: { scrollRef: RefObject<HTMLDivEl
             label="Mark as read after"
             detail={
               reading.enabled
-                ? 'A session you open unread is marked read once it has been in front of you this long.'
+                ? 'A session you open unread is marked read once it has been in front of you this long. Its row stays in place until you leave it.'
                 : 'Off. A session you open unread stays so until you mark it read.'
             }
           >
@@ -380,7 +380,14 @@ function SessionOverview({ rows, now, scrollRef }: { rows: readonly ManagerRow[]
     const list = listRef.current;
     const scroller = scrollRef.current;
     if (!list || !scroller) return;
-    setScrollMargin(list.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop);
+    const measure = () => setScrollMargin(list.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop);
+    measure();
+    // The settings above the table change height by themselves (Clone from GitHub's folder, once it has loaded).
+    const page = list.closest('[data-settings-page]');
+    if (!page) return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(page);
+    return () => observer.disconnect();
   }, [scrollRef, lines.length, filters.review]);
   const virtualizer = useVirtualizer({
     count: lines.length,
@@ -730,7 +737,7 @@ function SessionOverview({ rows, now, scrollRef }: { rows: readonly ManagerRow[]
 function keepNote(row: ManagerRow): string {
   switch (row.keep) {
     case 'open-elsewhere':
-      return 'is open in another window';
+      return 'is running in another app or terminal';
     case 'queued':
       return 'has a queued prompt';
     case 'draft':

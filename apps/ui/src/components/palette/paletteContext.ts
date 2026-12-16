@@ -1,3 +1,4 @@
+import type { AttentionMode } from '@seshboard/protocol/client';
 import type { PromptScope } from '@seshboard/protocol/client';
 import type { ColorScheme, ConversationView, SidebarGroup, SidebarStyle } from '@seshboard/protocol/bridge';
 import type { SidebarState } from '../../state/sidebarWidth.ts';
@@ -9,7 +10,7 @@ import type { Way } from '../../state/tilingGeometry.ts';
 
 /** Where you are: what the main area shows. */
 /** `projects` is the list of projects; `project` one project's page. */
-export type PaletteView = 'home' | 'new-session' | 'session' | 'settings' | 'projects' | 'project' | 'usage' | 'upcoming' | 'activity' | 'browser';
+export type PaletteView = 'home' | 'new-session' | 'session' | 'settings' | 'projects' | 'project' | 'usage' | 'upcoming' | 'triggers' | 'activity' | 'browser';
 
 /** The session in the active pane, as far as the palette's commands care. */
 export interface PaletteSession {
@@ -24,7 +25,7 @@ export interface PaletteSession {
   projectRoot: string | null;
   isWorktree: boolean;
   /** Running in this app (its model, effort and mode can change); null otherwise. */
-  host: { state: HostState; contextTokens: number | null; supportsEffort: boolean; keepAwake?: boolean; supportsFastMode?: boolean; fastMode?: 'off' | 'on' | 'cooldown' } | null;
+  host: { state: HostState; contextTokens: number | null; supportsEffort: boolean; keepAwake?: boolean; supportsFastMode?: boolean; fastMode?: 'off' | 'on' | 'cooldown'; canBackground?: boolean } | null;
   /** Claude is working or waiting for you here, so it can be stopped. */
   running: boolean;
   /** What it is waiting for. */
@@ -114,12 +115,16 @@ export interface PaletteContext {
   paneWays: readonly Way[];
   /** Null while the focus limit is off. */
   focusLimit: number | null;
-  /** Settings › Notifications: notifications and sounds on or off. */
+  /** Settings › Attention: notifications and sounds on or off. */
   notifications: boolean;
+  /** Settings › Attention: the mode. */
+  attentionMode?: AttentionMode;
+  /** Do not disturb: off (null), on until a time, or on until you turn it off. */
+  dnd?: 'timed' | 'until-off' | null;
   sounds: boolean;
   /** Settings › General › Enable browser: any web page, tabs and the Browser view. */
   browser?: boolean;
-  /** Settings › General › New sessions › Allow browser previews; on unless it says false. */
+  /** Settings › New sessions › Allow browser previews; on unless it says false. */
   webPreview?: boolean;
   /** The browser's tab on screen (the Browser view's, or the session's open panel); null for none. */
   browserPage?: BrowserPageContext | null;
@@ -139,6 +144,9 @@ export interface PaletteContext {
   schedules: number;
   /** How many event triggers there are, in every project (#180). */
   triggers: number;
+  /** The switches over all triggers and over all schedules: on, or off (for a while or until turned on). */
+  triggersOn: boolean;
+  schedulesOn: boolean;
   /** How many pipelines there are, built-ins and yours (#179). */
   pipelines: number;
   /** How many of them the open session's project can run; 0 without a session. */
@@ -160,9 +168,9 @@ export interface PaletteContext {
   /** The session has a project to keep actions in. */
   canEditActions: boolean;
   colorScheme: ColorScheme;
-  /** Minimal (Settings › Theme) is on. */
+  /** Minimal (Settings › Appearance) is on. */
   minimalMode: boolean;
-  /** Code highlighting (Settings › Theme) is on. */
+  /** Code highlighting (Settings › Appearance) is on. */
   codeHighlighting: boolean;
   /** Every theme, for "Theme: <name>", and the one in use. */
   themes: Array<{ id: string; name: string }>;
@@ -189,10 +197,14 @@ export interface PaletteContext {
   reviewComments: number;
   /** VS Code is installed, so a session can continue in its Claude Code extension. */
   canContinueInVSCode: boolean;
-  /** Clone from GitHub is on (Settings › Projects): "New session from a GitHub repository…". */
+  /** Clone from GitHub is on (Settings › Projects and sessions): "New session from a GitHub repository…". */
   cloneEnabled: boolean;
   /** The previewable file Claude wrote or edited last in the open session (absolute path); null in a remote session or when there is none. */
   lastPreviewableFile: string | null;
   /** Paired computers that are connected: "New session on <name>…" and "Show only <name>". */
   computers: Array<{ id: string; name: string }>;
+  /** Companions (#424): "Go to <name>" and "Message <name>". */
+  companions: Array<{ id: string; name: string }>;
+  /** Device sync on this device: `off`, `on`, or null before the engine has said (Sync now; Set up sync… while off). */
+  sync: 'off' | 'on' | null;
 }

@@ -197,7 +197,16 @@ export function EngineDiagnostics() {
         </div>
       </Card>
 
-      <Card title="Engine log">
+      <Card
+        title="Engine log"
+        aside={
+          window.seshboard?.showLogs ? (
+            <Button variant="quiet" size="sm" icon={<FolderOpen size={12} aria-hidden />} onClick={() => window.seshboard?.showLogs()} data-diagnostics-show-logs>
+              Show log files
+            </Button>
+          ) : undefined
+        }
+      >
         <div role="log" aria-label="Engine log" tabIndex={0} className="max-h-48 overflow-y-auto px-4 py-2 font-mono text-ui select-text">
           {logs.length === 0 ? (
             <p className="text-muted">No messages since this window connected.</p>

@@ -68,10 +68,14 @@ export function sessionRowLabel(row: {
   pipeline?: string | null;
   updatedAt: number;
   now: number;
+  /** Settings › Attention: why it waits ("Question") and how long, in words ("31 minutes"; null while the time is off). */
+  attention?: { word: string; waited: string | null } | null;
 }): string {
   const parts = [row.title || 'Untitled session'];
+  // Why it waits and how long come first: "…, question, waiting 31 minutes".
+  if (row.attention) parts.push(row.attention.word.charAt(0).toLowerCase() + row.attention.word.slice(1),...(row.attention.waited ? [`waiting ${row.attention.waited}`] : []));
   if (row.project) parts.push(row.project);
-  if (row.status) parts.push(statusLabel(row.status, row.agent));
+  if (row.status && !row.attention) parts.push(statusLabel(row.status, row.agent));
   if (row.pipeline) parts.push(`pipeline at ${row.pipeline.replace(/ · /g, ', ')}`);
   if (row.reminder) parts.push(row.reminder.charAt(0).toLowerCase() + row.reminder.slice(1));
   if (row.note) parts.push(`note: ${row.note}`);

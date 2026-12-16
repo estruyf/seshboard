@@ -55,4 +55,12 @@ describe('splitMarks', () => {
     expect(hasMarks(splitMarks('/tmp is full', { commands: known, ultrathink: true }))).toBe(false);
     expect(splitMarks('', { commands: known, ultrathink: true })).toEqual([]);
   });
+  it('marks tags as pills, after the command', () => {
+    expect(splitMarks('/review in @acme now', { commands: known, ultrathink: false, tags: ['@acme'] })).toEqual([
+      { text: '/review', mark: 'command' },
+      { text: ' in ', mark: null },
+      { text: '@acme', mark: 'tag' },
+      { text: ' now', mark: null },
+    ]);
+  });
 });

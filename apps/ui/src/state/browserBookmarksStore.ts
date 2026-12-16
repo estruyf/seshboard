@@ -122,6 +122,11 @@ export function useBrowserBookmarksSync(): void {
     void load();
     const refresh = () => void load();
     window.addEventListener('focus', refresh);
-    return () => window.removeEventListener('focus', refresh);
+    // An import or a sync can bring other ones in.
+    const off = client.on('settings.imported', refresh);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      off();
+    };
   }, [connected, on]);
 }

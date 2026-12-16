@@ -8,7 +8,7 @@ import { Sheet } from './Sheet.tsx';
 import { toast } from './Toasts.tsx';
 import { Button } from './ui.tsx';
 
-/** Appearance, worded as Settings › Theme on the computer. */
+/** Appearance, worded as Settings › Appearance on the computer. */
 const MODES: readonly { value: ModeChoice; label: string }[] = [
   { value: 'system', label: 'Match System' },
   { value: 'light', label: 'Light' },

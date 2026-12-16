@@ -1,0 +1,110 @@
+---
+title: A companion's jobs
+description: Each session a companion starts is a job, with a card in its chat, a thread beside it and a place in the job tray until it is done.
+sidebar:
+  badge: New
+---
+
+import Kbd from '../../../components/Kbd.astro';
+import Screenshot from '../../../components/Screenshot.astro';
+import { Aside } from '@astrojs/starlight/components';
+import Related from '../../../components/Related.astro';
+
+Each session a [companion](/companions/overview/) starts is a **job**. You follow all its jobs from its chat: which ones work, which ones have a question, and which ones are ready to review. You don't have to open each session.
+
+<Screenshot name="companion" alt="A companion's view: its panel with Needs you, To review and Running on the left, its chat with job cards in the middle, and the job tray above the message box" eager />
+
+## Its view
+
+Click a companion's face on the [rail](/sessions/rail/), or choose **Open** in its sidebar menu. The panel on the left then shows only this companion and its jobs: **Needs you**, **To review**, **To follow up**, **Running** and **Done today**. Its chat is in the main area.
+
+Beside the chat are the same [tools](/sessions/tool-rail/) as in a session. A companion can have several projects, so **Terminal** and **Files** ask which one first. The [canvases](/canvases/overview/) of its projects are there too.
+
+While you are in this view, other notifications wait. A chip in the title bar, such as "2 waiting elsewhere", lists them, and has the choice of what to hold: **Hold everything but questions** (the default), **Hold everything** or **Hold nothing**. You get one summary when you leave.
+
+Press <Kbd keys="escape" /> or click **Leave** to go back to what was on screen before.
+
+## Job cards
+
+A job has one card in the chat, at the place where it started. The card updates in place, so you don't scroll through reports. It shows:
+
+- the project, the title and the state, such as **Running**, **Needs you** or **In review**;
+- one line from the session: what it does now, or what it did;
+- its pull request, when there is one;
+- **Open thread**.
+
+When a job reports back, one line at the bottom of the chat says so. Messages of the companion about a job have that job's name in their header.
+
+### Reply about a job
+
+Point at a card and click **Reply**, or press <Kbd shortcut="companion.reply" /> on a card that has the focus. "Reply about" and the job's name show above the message box. What you send goes to the companion, and it knows which job you mean. <Kbd keys="escape" /> cancels.
+
+### Reply to a message
+
+With the message box empty, press <Kbd shortcut="companion.reply-pick" /> to highlight a message, then <Kbd shortcut="companion.reply" />. Your reply quotes that message. On an update from a session, **To the session** sends your words straight to that session instead of to the companion.
+
+## Threads
+
+Click a job's card to open its thread beside the chat. In a narrow window it takes the chat's place. The thread is the session itself, live: its last turns (**Show earlier** has the rest), what it does now, and its question with the session's own answers. This works for a job on [another computer](/other-computers/) too, while that computer is connected.
+
+The thread's message box has a **Send to** switch:
+
+- **The session** sends your message to the session. The companion sees it as well.
+- **Ask Nova instead** asks the companion about this job.
+
+<Kbd shortcut="companion.thread-send-other" /> sends one message to the other one and leaves the switch as it is.
+
+**Open full** shows the whole session. **See**, on the line that says which message of yours started the job, takes you back to that message.
+
+## The job tray
+
+Above the message box, the tray sorts the jobs by state. Click a state to list its jobs, and a job to open its thread.
+
+| State | What is in it |
+|---|---|
+| **Needs you** | Permissions, questions and plans to approve, and the companion's own questions. |
+| **Working** | Running now, or waiting in the [queue](/new-session/queue/). |
+| **In review** | Finished, and you haven't read it yet. |
+| **To follow up** | You read it, but something is still open. Shows only when there is a job in it. |
+| **Done** | Today's finished jobs. **Earlier** has the older ones, with a search. |
+
+The tray opens on **Needs you** when something needs you, and folds when nothing does. A job has its next step on it, such as **Allow**, **Answer**, **Commit…** or **Create PR…**. Press <Kbd shortcut="companion.find-job" /> to find any job.
+
+### From review to done
+
+1. A job that finishes goes to **In review**. It stays there until you read the end of its thread or of the full session.
+2. After you read it, Seshboard checks if work is left: a question back to you, uncommitted changes, commits that aren't pushed, or a next step. If so, the job goes to **To follow up**, with that step on it.
+3. When nothing is left, the job goes to **Done**. You can also press **Done** yourself. A merged pull request moves it there too.
+
+**Review later** puts a job back in **In review**.
+
+## Questions
+
+A question from a job shows on its card, in its thread and in the tray. Answer it in any of these places. For a plain permission, the card has **Allow** and **Not now**.
+
+The companion can have questions of its own, such as "Merge this before the release?". They are in the tray under **Needs you**:
+
+- Pick one of the choices, or click the question to write your own answer. **See where it was asked** shows it in the chat.
+- **Not now** puts it aside under "questions for later". It no longer counts as needing you.
+
+When a companion's chat isn't on screen, its question shows in the corner of the window. It doesn't while [Do not disturb](/settings/notifications/#do-not-disturb) is on.
+
+## Pass on your approval
+
+An agent can't approve something for you, so a session that needs your word for a push doesn't take it from a companion. You can let the companion pass your words on:
+
+1. Tell it, for example, "commit and push to dev" about a job.
+2. A card shows the exact words and the session they go to.
+3. Press **Allow**. The session takes them as yours and shows "Nova, approved by you". When you deny it, nothing is sent.
+
+This only works for sessions the companion started. The rule **Pass on your approvals** in [What it may do](/companions/overview/#what-it-may-do) sets if it asks each time, may do it without a card, or never.
+
+For a job on another computer, the card shows on this one. The other computer takes it only when **Accept your approvals passed on from …** is on there, in **Settings › Remote**, with agents from this computer set to **Message**. It is off until you turn it on.
+
+<Aside>
+Any session that started another session can pass on your approval the same way. It always asks on a card. See [Seshboard tools in sessions](/sessions/seshboard-tools/#message-a-session).
+</Aside>
+
+## Related
+
+<Related pages={['companions/overview', 'companions/on-its-own', 'sessions/states', 'permissions', 'sessions/seshboard-tools']} />

@@ -76,7 +76,7 @@ export function ProviderReady({ profile, sessions, onDone }: { profile: ClaudePr
     let current = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const ask = () =>
-      void client.call('providers.status', { profileId: profile.id }).then(
+      void client.call('providers.status', { profileId: profile.id, open: true }).then(
         (status) => {
           if (!current) return;
           setSignedIn(status.signedIn);

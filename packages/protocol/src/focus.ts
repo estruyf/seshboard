@@ -20,7 +20,7 @@ export interface FocusRemoteRow {
   id: string;
   title: string;
   updatedAt: number;
-  remote?: { status: string | null; offline: boolean; computerName: string; projectName: string } | null;
+  remote?: { status: string | null; offline: boolean; computerName: string; projectName: string; companionChat?: { id: string } | null } | null;
 }
 
 /** Why a session counts, in the order the lists show them: what gets forgotten first. */
@@ -52,6 +52,11 @@ export interface FocusInput {
   /** Sessions on other computers as sidebar rows (`remoteRows`); left out unless `countRemote`. */
   remote?: readonly FocusRemoteRow[];
   countRemote?: boolean;
+  /**
+   * Companions' own chats (#424): talk between a companion and the sessions it started, never a new piece of work, so
+   * they count only while they need you. A turn a companion sent to one of its sessions is the same (`companionTurn`).
+   */
+  companionChats?: ReadonlySet<string>;
 }
 
 const STATE_ORDER: Record<FocusState, number> = { 'needs-you': 0, working: 1, unread: 2 };
@@ -71,12 +76,14 @@ export function focusSessions(input: FocusInput): FocusSession[] {
     if (seen === undefined || request.createdAt < seen) waitingSince.set(request.sessionId, request.createdAt);
   }
   const out: FocusSession[] = [];
-  const consider = (id: string, status: LiveSession['status'] | undefined, external: boolean, fallback: { title: string | null; projectRoot: string | null; at: number }) => {
+  const consider = (id: string, status: LiveSession['status'] | undefined, external: boolean, fallback: { title: string | null; projectRoot: string | null; at: number }, companionTurn = false) => {
     if (!status) return;
     const summary = input.sessions.get(id);
     // An idle session only counts while its last turn is unread.
     const state: FocusState | null = status === 'needs-you' ? 'needs-you' : status === 'running' ? 'working' : summary?.unread ? 'unread' : null;
     if (!state) return;
+    // A companion talking with its sessions is no new work: it counts only when it needs you.
+    if (state !== 'needs-you' && (companionTurn || input.companionChats?.has(id))) return;
     // A session waiting for you always counts: answering it is the way to free a place.
     if (state !== 'needs-you' && settled(summary, state === 'working')) return;
     // Snoozed (Remind me later): off your mind until it comes back, unless Claude works in it.
@@ -98,7 +105,7 @@ export function focusSessions(input: FocusInput): FocusSession[] {
     // Closed and failed sessions never count; the same states the status dots show.
     if (!isActiveHost(host)) continue;
     seen.add(host.sessionId);
-    consider(host.sessionId, HOST_TO_LIVE[host.state], false, { title: null, projectRoot: host.cwd.replace(/\/\.claude\/worktrees\/[^/]+.*$/, ''), at: host.startedAt });
+    consider(host.sessionId, HOST_TO_LIVE[host.state], false, { title: null, projectRoot: host.cwd.replace(/\/\.claude\/worktrees\/[^/]+.*$/, ''), at: host.startedAt }, host.companionTurn === true);
   }
   if (input.countExternal) {
     for (const entry of input.live.values()) {
@@ -115,6 +122,8 @@ export function focusSessions(input: FocusInput): FocusSession[] {
       if (!info || info.offline) continue;
       const state: FocusState | null = info.status === 'needs-you' ? 'needs-you' : info.status === 'running' ? 'working' : info.status === 'unread' ? 'unread' : null;
       if (!state) continue;
+      // A companion's chat there counts as one here does: only while it needs you.
+      if (state !== 'needs-you' && info.companionChat) continue;
       // The project's name stands in for a folder: the lists show its last part.
       out.push({ id: row.id, title: row.title, projectRoot: info.projectName, state, since: row.updatedAt, external: false, remote: { computerName: info.computerName } });
     }

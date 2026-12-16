@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { BrowserWindow, session, webContents, type WebContents } from 'electron';
 import { setFieldValue, until, waitInPage } from './pageDriver.ts';
 import type { BrowserToolRequest, BrowserToolResult } from '@seshboard/protocol/bridge';
+import type { BrowserSearchEngine } from '@seshboard/protocol/client';
 import { MOD_KEY_PROPERTY, platformModifiers } from './smokeKeys.ts';
 import { isSessionPage, runPageMenuEntry } from './webPreview.ts';
 
@@ -47,7 +48,7 @@ export interface BrowserSmokeDeps {
   /** Sets the browser on or off, as Settings would. */
   setBrowser(on: boolean): void;
   /** Sets the browser's other preferences: its card in the sidebar, previews, control by agents. */
-  setPrefs(patch: { browserIntro?: 'ask' | 'done'; webPreview?: boolean; browserControl?: boolean; colorScheme?: 'system' | 'light' | 'dark' }): void;
+  setPrefs(patch: { browserIntro?: 'ask' | 'done'; webPreview?: boolean; browserControl?: boolean; colorScheme?: 'system' | 'light' | 'dark'; browserSearch?: BrowserSearchEngine; browserSearchUrl?: string }): void;
   /** The browser tools' calls, as the engine's bridge makes them (main's `browserAgent`). */
   agent?(request: BrowserToolRequest): Promise<BrowserToolResult>;
   /** The outside addresses the preview sent to the browser (recorded, not opened, in a smoke run). */
@@ -90,7 +91,8 @@ async function site(): Promise<string> {
       response.end(raw.body);
       return;
     }
-    const body = PAGES[request.url ?? ''];
+    // "browser search": the custom search engine's results page, whatever was searched.
+    const body = request.url?.startsWith('/search?') ? '<title>Smoke search</title><h1>Results</h1>' : PAGES[request.url ?? ''];
     response.writeHead(body ? 200 : 404, { 'content-type': 'text/html' });
     response.end(body ?? 'Not found');
   });
@@ -154,13 +156,13 @@ export async function runBrowserViewStep(win: BrowserWindow, deps: BrowserSmokeD
   if (!(await waitInPage(win, `${listed}?.querySelector('img[src]')?.complete && ${listed}.querySelector('img').naturalWidth > 0`, 5_000))) return `the page's favicon is not on its tab (${String(await js(`${listed}?.innerHTML`)).slice(0, 300)})`;
   // A large icon (this one is over 30KB) is kept shrunk to a small PNG.
   if (!(await js(`${listed}.querySelector('img').src.startsWith('data:image/png') && ${listed}.querySelector('img').naturalWidth <= 40`))) return 'the large favicon was not shrunk to a small PNG';
-  // A long title is cut in its row: no row, nor the ⋯ of any, goes past the list's edge.
+  // A long title is cut in its row: no row, nor the × of any, goes past the list's edge.
   await js(`${q('[data-browser-tab-list] [data-browser-open-tab]')}.click()`);
   await setFieldValue(win, '[data-browser-view] [data-browser-address]', `${url.replace('http://', '')}long`);
   await js(`${q('[data-browser-view] [data-browser-address]')}.form.requestSubmit()`);
   const longRow = `[...document.querySelectorAll('[data-browser-tab-list] [data-browser-tab]')].find((t) => t.textContent.includes('Smoke browser long'))`;
   if (!(await waitInPage(win, longRow, 10_000))) return "the long page's title is not in the tab list";
-  const overflow = `(() => { const list = ${q('[data-browser-tab-list]')}.getBoundingClientRect(); return [...document.querySelectorAll('[data-browser-tab-list] [data-browser-tab], [data-browser-tab-list] [data-browser-tab-menu]')].some((el) => el.getBoundingClientRect().right > list.right + 1); })()`;
+  const overflow = `(() => { const list = ${q('[data-browser-tab-list]')}.getBoundingClientRect(); return [...document.querySelectorAll('[data-browser-tab-list] [data-browser-tab], [data-browser-tab-list] li > [data-browser-tab-close]')].some((el) => el.getBoundingClientRect().right > list.right + 1); })()`;
   if (await js(overflow)) return 'a long title pushes the tab rows past the edge of the list';
   // Dragged onto the top half of the short page's row, the long one goes before it; ⌥↓ on it puts it back after.
   // `listed` finds the first row with the short title, which is the long one once it moved first.
@@ -182,9 +184,14 @@ export async function runBrowserViewStep(win: BrowserWindow, deps: BrowserSmokeD
   if (!(await waitInPage(win, `${order} === 'long first'`, 3_000))) return 'dragging a tab onto another did not move it before that one';
   await js(`${longRow}.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', code: 'ArrowDown', altKey: true, bubbles: true, cancelable: true }))`);
   if (!(await waitInPage(win, `${order} === 'short first'`, 3_000))) return '⌥↓ on a tab did not move it down';
-  // Closed again, so the steps after this find the short page's tab alone.
-  await js(`${longRow}.dispatchEvent(new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true }))`);
-  if (!(await waitInPage(win, `!${longRow}`, 3_000))) return 'a middle click did not close the long tab';
+  // Closed again with its × while the short page's tab is in front, so the steps after this find that tab alone.
+  // The × closes the long tab without bringing it to the front first.
+  await js(`${short}.click()`);
+  if (!(await waitInPage(win, `${short}.getAttribute('aria-current') === 'page'`, 3_000))) return 'a click on the short tab did not bring it to the front';
+  const longClose = `${longRow}.closest('li').querySelector(':scope > [data-browser-tab-close]')`;
+  if (!(await js(`${longClose}?.getAttribute('aria-label')?.startsWith('Close ') && ${longClose}.dataset.tooltip === 'Close tab'`))) return "the tab's row has no × named Close tab";
+  await js(`${longClose}.click()`);
+  if (!(await waitInPage(win, `!${longRow} && ${short}?.getAttribute('aria-current') === 'page'`, 3_000))) return "the × did not close the long tab, or the short one left the front";
   await deps.shot('browser-view');
   // A middle click closes it; ⌘⇧T in the Browser view brings it back.
   await js(`${listed}.dispatchEvent(new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true }))`);
@@ -198,7 +205,7 @@ export async function runBrowserViewStep(win: BrowserWindow, deps: BrowserSmokeD
   if (!(await waitInPage(win, `document.activeElement?.matches('[data-settings-page="browser"] [data-new-browser-profile]')`, 3_000))) return 'Browser profiles did not open Settings › Browser at its profiles';
   await js(`${q('[data-open-settings]')}.click()`);
   if (!(await waitInPage(win, `${q('[data-browser-view]')} && ${q('[data-browser-tab-list]')}`, 3_000))) return 'closing Settings did not go back to the Browser view and its tabs';
-  return `ok: ${url} opened in a Browser tab with Copy address in its bar, its title and favicon in the list, moved by a drag and ⌥↓, closed with a middle click and reopened with ⌘⇧T, and Browser profiles opened Settings at the profiles`;
+  return `ok: ${url} opened in a Browser tab with Copy address in its bar, its title and favicon in the list, moved by a drag and ⌥↓, closed by its × without coming to the front and with a middle click and reopened with ⌘⇧T, and Browser profiles opened Settings at the profiles`;
 }
 
 /**
@@ -231,6 +238,108 @@ export async function runBrowserSuggestionsStep(win: BrowserWindow, deps: Browse
   const longRow = `[...document.querySelectorAll('[data-browser-tab-list] [data-browser-tab]')].find((t) => t.textContent.includes('Smoke browser long'))`;
   if (await waitInPage(win, longRow, 3_000)) await js(`${longRow}.dispatchEvent(new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true }))`);
   return 'ok: the open tab and a page from the history offered, ↓ and Enter opened it';
+}
+
+/**
+ * "browser history": a new tab opens two local pages; Back's right click lists the first and goes back to it; the
+ * page menu's History… lists both under Today (newest first) with a search, ⌘Y opens it too, × removes one page and
+ * Clear all history… (after its confirm) empties it. Needs "browser view" first. Clears the run's history at the end.
+ */
+export async function runBrowserHistoryStep(win: BrowserWindow, deps: BrowserSmokeDeps): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const address = '[data-browser-view] [data-browser-address]';
+  const dialog = '[data-browser-history-dialog]';
+  const rows = `[...document.querySelectorAll('${dialog} [data-browser-history-visit]')]`;
+  const texts = async () => String(await js(`${rows}.map((r) => r.textContent).join(' | ')`));
+  if (!(await js(`!!${q('[data-browser-tab-list]')}`))) await js(`${q('[data-nav="browser"]')}.click()`);
+  if (!(await waitInPage(win, q('[data-browser-tab-list] [data-browser-open-tab]'), 3_000))) return 'no Browser view (run "browser view" first)';
+  const url = await site();
+  await js(`${q('[data-browser-tab-list] [data-browser-open-tab]')}.click()`);
+  if (!(await waitInPage(win, `${q(address)} && !${q(address)}.value`, 3_000))) return 'Open tab gave no empty address bar';
+  try {
+    // Each page loaded (its title in the tab's row) before the next, so it is an entry in the tab's own history.
+    const current = `[...document.querySelectorAll('[data-browser-tab-list] [data-browser-tab]')].find((t) => t.getAttribute('aria-current') === 'page')`;
+    for (const [path, title] of [['two', 'Smoke browser two'], ['profile', 'Smoke profile']] as const) {
+      await setFieldValue(win, address, `${url}${path}`);
+      await js(`${q(address)}.form.requestSubmit()`);
+      if (!(await waitInPage(win, `${current}?.textContent.includes(${JSON.stringify(title)})`, 5_000))) return `the tab did not open /${path} (tab: ${String(await js(`${current}?.textContent`))})`;
+    }
+    if (!(await waitInPage(win, `!${q('[data-browser-view] [data-web-preview-back]')}.disabled`, 3_000))) return 'Back stayed off after a second page';
+    // Back's list: a right click shows the page behind, and picking it goes there.
+    await js(`${q('[data-browser-view] [data-web-preview-back]')}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }))`);
+    const entry = `[...document.querySelectorAll('[data-browser-nav-entry]')].find((e) => e.textContent.includes('Smoke browser two'))`;
+    if (!(await waitInPage(win, entry, 3_000))) return `Back's right click did not list the page behind (entries: ${String(await js(`[...document.querySelectorAll('[data-browser-nav-entry]')].map((e) => e.textContent).join(' | ')`))})`;
+    await js(`${entry}.click()`);
+    if (!(await waitInPage(win, `${q(address)}.value.endsWith('/two')`, 5_000))) return 'picking the page in Back\'s list did not go back to it';
+    // History… from the page menu: both pages under Today, the newest visit first.
+    await js(`${q('[data-browser-view] [data-web-preview-more]')}.click()`);
+    if (!(await waitInPage(win, q('[data-page-history]'), 3_000))) return 'the page menu has no History…';
+    await js(`${q('[data-page-history]')}.click()`);
+    if (!(await waitInPage(win, `!!${q('[data-browser-history-dialog="all"]')} && ${rows}.length >= 2`, 3_000))) return `History… did not list the pages (rows: ${await texts()})`;
+    if (!(await js(`${q(`${dialog} [data-browser-history-day]`)}?.textContent.includes('Today')`))) return 'the visits are not under Today';
+    await deps.shot('browser-history');
+    if (!(await waitInPage(win, q(dialog), 2_000))) return 'History closed during the screenshot';
+    const first = String(await js(`${rows}[0]?.textContent ?? ''`));
+    if (!first.includes('/two')) return `the newest visit is not first (rows: ${await texts()})`;
+    await setFieldValue(win, `${dialog} [data-browser-history-search]`, 'smoke profile');
+    if (!(await waitInPage(win, `${rows}.length > 0 && ${rows}.every((r) => r.textContent.includes('/profile'))`, 3_000))) return `the search did not narrow the list to the page (rows: ${await texts()})`;
+    // × removes the page from the history.
+    await js(`${rows}[0].querySelector('[data-browser-history-remove]').click()`);
+    if (!(await waitInPage(win, `${rows}.length === 0 && !!${q(`${dialog} [data-browser-history-empty]`)}`, 3_000))) return `× did not remove the page (rows: ${await texts()})`;
+    await js(`${q(`${dialog} [data-browser-history-search]`)}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+    if (!(await waitInPage(win, `!${q(dialog)}`, 3_000))) return 'Escape did not close History';
+    // ⌘Y opens it again, from the page's address bar. Ctrl+Y in a text field is redo off a Mac, so there it comes from the view.
+    const from = process.platform === 'darwin' ? q(address) : q('[data-browser-view]');
+    await js(`${from}.focus(); ${from}.dispatchEvent(new KeyboardEvent('keydown', { key: 'y', code: 'KeyY', ${MOD_KEY_PROPERTY}: true, bubbles: true, cancelable: true }))`);
+    if (!(await waitInPage(win, `!!${q(dialog)} && ${rows}.length > 0`, 3_000))) return '⌘Y did not open History';
+    if (await js(`${rows}.some((r) => r.textContent.includes('/profile'))`)) return 'the removed page came back';
+    // Clear all history…, after its confirm.
+    await js(`${q('[data-browser-history-clear-all]')}.click()`);
+    if (!(await waitInPage(win, q('[data-browser-history-confirm="all"] [data-confirm]'), 3_000))) return 'Clear all history… did not ask first';
+    await js(`${q('[data-browser-history-confirm="all"] [data-confirm]')}.click()`);
+    if (!(await waitInPage(win, `${rows}.length === 0 && !!${q(`${dialog} [data-browser-history-empty]`)}`, 3_000))) return `Clear all history did not empty it (rows: ${await texts()})`;
+    return 'ok: Back listed the page behind and went to it, History… listed the pages under Today, newest first, searched, removed one, ⌘Y opened it and Clear all emptied it';
+  } finally {
+    await js(`${q(dialog)} && document.querySelector('${dialog} [data-browser-history-search]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+    // Closed again, so later steps find the short page's tab alone.
+    const tab = `[...document.querySelectorAll('[data-browser-tab-list] [data-browser-tab]')].find((t) => t.getAttribute('aria-current') === 'page')`;
+    await js(`${tab}?.dispatchEvent(new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true }))`);
+  }
+}
+
+/**
+ * "browser search": with search off (the default), words in the address bar are refused, and the notice points to
+ * Settings › Browser. With a custom engine (the local server's `/search?q=%s`), the placeholder names it and the same
+ * words open its results. Needs "browser view" first.
+ */
+export async function runBrowserSearchStep(win: BrowserWindow, deps: BrowserSmokeDeps): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const address = '[data-browser-view] [data-browser-address]';
+  const words = 'smoke search words';
+  if (!(await js(`!!${q('[data-browser-tab-list]')}`))) await js(`${q('[data-nav="browser"]')}.click()`);
+  if (!(await waitInPage(win, q('[data-browser-tab-list] [data-browser-open-tab]'), 3_000))) return 'no Browser view (run "browser view" first)';
+  deps.setPrefs({ browserSearch: 'off', browserSearchUrl: '' });
+  await js(`${q('[data-browser-tab-list] [data-browser-open-tab]')}.click()`);
+  if (!(await waitInPage(win, `${q(address)} && !${q(address)}.value`, 3_000))) return 'Open tab gave no empty address bar';
+  try {
+    await setFieldValue(win, address, words);
+    await js(`${q(address)}.form.requestSubmit()`);
+    const refused = q('[data-web-preview-refused="not-address"]');
+    if (!(await waitInPage(win, `${refused}?.textContent.includes('Settings › Browser')`, 3_000))) return 'with search off, words were not refused with a pointer to Settings › Browser';
+    const url = await site();
+    deps.setPrefs({ browserSearch: 'custom', browserSearchUrl: `${url}search?q=%s` });
+    if (!(await waitInPage(win, `${q(address)}.placeholder.startsWith('Search 127.0.0.1')`, 3_000))) return `the placeholder did not name the engine (placeholder: ${String(await js(`${q(address)}.placeholder`))})`;
+    await setFieldValue(win, address, words);
+    await js(`${q(address)}.form.requestSubmit()`);
+    if (!(await waitInPage(win, `${q(address)}.value.endsWith('/search?q=smoke+search+words')`, 5_000))) return `the words did not open the engine's results (address: ${String(await js(`${q(address)}.value`))})`;
+    if (await js(`!!${q('[data-web-preview-refused]')}`)) return 'the refusal stayed after the search';
+    return 'ok: words refused with search off, a custom engine named in the placeholder and its results opened';
+  } finally {
+    deps.setPrefs({ browserSearch: 'off', browserSearchUrl: '' });
+    // Closed again, so later steps find the short page's tab alone.
+    const tab = `[...document.querySelectorAll('[data-browser-tab-list] [data-browser-tab]')].find((t) => t.getAttribute('aria-current') === 'page')`;
+    await js(`${tab}?.dispatchEvent(new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true }))`);
+  }
 }
 
 /**
@@ -292,15 +401,15 @@ export async function runBrowserPinStep(win: BrowserWindow, deps: BrowserSmokeDe
   if (!(await waitInPage(win, `${pin}?.getAttribute('aria-pressed') === 'true'`, 3_000))) return 'the restored pinned tab does not show its pin pressed';
   await js(`${pin}.click()`);
   if (!(await waitInPage(win, `!${pinnedRow} && ${listed}`, 3_000))) return 'Unpin tab left the pin';
-  const tabId = (await js(`${listed}.dataset.browserTab`)) as string;
   // Bookmark tab… shows the bookmark to name and file, and the tab stays in the list. Removed again for what follows.
-  await js(`${q(`[data-browser-tab-menu="${tabId}"]`)}.click()`);
+  // The tab's menu is on a right click (its row shows × in place of a ⋯).
+  await menuOn(listed);
   if (!(await waitInPage(win, q('[data-browser-tab-bookmark]'), 2_000))) return 'the tab menu has no Bookmark tab…';
   await js(`${q('[data-browser-tab-bookmark]')}.click()`);
   if (!(await waitInPage(win, `${q('[data-bookmark-dialog] [data-bookmark-name]')} && ${listed}`, 3_000))) return 'Bookmark tab… did not show the bookmark, or the tab left the list';
   await js(`${q('[data-bookmark-remove]')}.click()`);
   if (!(await waitInPage(win, `!${q('[data-bookmark-dialog]')}`, 2_000))) return 'Remove did not close the bookmark';
-  await js(`${q(`[data-browser-tab-menu="${tabId}"]`)}.click()`);
+  await menuOn(listed);
   if (!(await waitInPage(win, q('[data-browser-tab-favorite]'), 2_000))) return 'the tab menu has no Add to favourites';
   await js(`${q('[data-browser-tab-favorite]')}.click()`);
   if (!(await waitInPage(win, `${tile}?.hasAttribute('data-browser-favorite-open') && !${listed}`, 3_000))) return 'Add to favourites did not move the tab to an open tile';
@@ -377,7 +486,7 @@ export async function runSessionBrowserStep(win: BrowserWindow, deps: BrowserSmo
   await js(`${anchor}.click()`);
   const address = `${q(`[data-current-session="${id}"] [data-web-preview] [data-browser-address]`)}`;
   if (!(await waitInPage(win, `${address} && ${address}.value.includes('example.com/guidelines/buttons')`, 5_000))) return `the panel does not show the link (address: ${String(await js(`${address}?.value ?? 'no panel'`))})`;
-  if (!(await js(`!!${q(`[data-session-list] [data-session-id="${id}"] [data-session-open="browser"]`)}`))) return 'the session row has no browser mark';
+  if (!(await js(`!!${q(`[data-session-list] [data-session-id="${id}"] [data-session-open="browser"]`)}`))) return `the session row has no browser mark (${String(await js(`(() => { const r = ${q(`[data-session-list] [data-session-id="${id}"]`)}; return r ? r.outerHTML.slice(0, 1500) : 'no row'; })()`))})`;
   await deps.shot('session-browser');
 
   // One tab already has its strip, with × and +. + opens a second tab; the local page loads there.
@@ -741,7 +850,9 @@ export async function runBrowserPaletteStep(win: BrowserWindow, deps: BrowserSmo
 
   // A page whose process stops loads again by itself.
   const stopped = page;
-  stopped.forcefullyCrashRenderer();
+  // On Linux that call can leave the old process running, stuck. A kill is what a page ended for its memory gets.
+  if (process.platform === 'linux') process.kill(stopped.getOSProcessId(), 'SIGKILL');
+  else stopped.forcefullyCrashRenderer();
   const answers = async (contents: WebContents) => (await Promise.race([contents.executeJavaScript('document.title').catch(() => ''), new Promise((resolve) => setTimeout(() => resolve(''), 500))])) === 'Smoke browser two';
   let back = false;
   for (const started = Date.now(); !back && Date.now() - started < 8_000; await new Promise((resolve) => setTimeout(resolve, 200))) {
@@ -752,7 +863,12 @@ export async function runBrowserPaletteStep(win: BrowserWindow, deps: BrowserSmo
       break;
     }
   }
-  if (!back) return 'a stopped page did not load again by itself';
+  if (!back) {
+    // What there is to see: the stopped page, the other pages, and what the tab shows.
+    const pages = webContents.getAllWebContents().filter((c) => c.getType() === 'webview' && !c.isDestroyed()).map((c) => `${JSON.stringify(c.getTitle())}${c.isCrashed() ? ' (stopped)' : ''}${c.isLoading() ? ' (loading)' : ''}`);
+    const shown = (await js(`${q('[data-browser-view] [data-web-preview-crashed]')} ? 'the stopped notice' : ${q('[data-browser-view] [data-web-preview-stop]')} ? 'loading' : 'the page'`)) as string;
+    return `a stopped page did not load again by itself (the page ${stopped.isDestroyed() ? 'is gone' : stopped.isCrashed() ? 'is still stopped' : 'runs again'}, the tab shows ${shown}; pages: ${pages.join(', ') || 'none'})`;
+  }
   if (await js(`!!${q('[data-browser-view] [data-web-preview-crashed]')}`)) return 'a stopped page still shows its notice after loading again';
 
   if (!(await paletteCommand(win, 'Page developer tools'))) return 'no Page developer tools in the palette';
@@ -985,7 +1101,7 @@ export async function runBrowserOutsideLinkStep(win: BrowserWindow, deps: Browse
 /**
  * "browser link": `seshboard://open?url=…` (what LinkLane sends) opens the page in a tab of the Browser view, and the
  * same link again brings that tab forward instead of a second one. A file: address is refused, and with the browser off
- * the link says where to turn it on. Leaves the browser on, with the tab closed.
+ * the link's notice has the switch, which opens it. Leaves the browser on, with the tab closed.
  */
 export async function runBrowserLinkStep(win: BrowserWindow, deps: BrowserSmokeDeps): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
@@ -1011,15 +1127,24 @@ export async function runBrowserLinkStep(win: BrowserWindow, deps: BrowserSmokeD
   deps.openLink(`seshboard://open?url=${encodeURIComponent('file:///etc/hosts')}`);
   if (!(await waitInPage(win, `${error}?.innerText.includes('http and https')`, 3_000))) return 'a file: address showed no error';
   await dismiss();
-  deps.setBrowser(false);
-  deps.openLink(link);
-  const off = await waitInPage(win, `${error}?.innerText.includes('Turn on Allow browser')`, 3_000);
-  await dismiss();
-  deps.setBrowser(true);
-  if (!off) return 'with the browser off the link showed no error';
+  // With the browser off the notice waits with its switch, which opens the link.
   await js(`${rows}[0]?.dispatchEvent(new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true }))`);
   if (!(await waitInPage(win, `${rows}.length === 0`, 3_000))) return 'could not close the tab the link opened';
-  return 'ok: a link opened its page in the Browser view, again brought the same tab forward, refused file: and said to turn the browser on';
+  deps.setBrowser(false);
+  deps.openLink(link);
+  const toggle = q('[data-link-error="blocked"] [data-blocked-notice="links-off"] [data-blocked-switch]');
+  const off = await waitInPage(win, toggle, 3_000);
+  if (off) {
+    await deps.shot('browser-link-off');
+    await js(`${toggle}.click()`);
+  } else deps.setBrowser(true);
+  if (!off) return 'with the browser off the link showed no switch';
+  if (!(await waitInPage(win, `!${error} && ${q('[data-browser-view]')}`, 5_000))) return 'the switch did not open the link and take the notice away';
+  if (!(await waitInPage(win, q('[data-browser-tab-list]'), 1_000))) await js(`${q('[data-nav="browser"]')}?.click()`);
+  if (!(await waitInPage(win, `${rows}.length === 1`, 8_000))) return 'the switch turned the browser on without the link\'s page';
+  await js(`${rows}[0]?.dispatchEvent(new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true }))`);
+  if (!(await waitInPage(win, `${rows}.length === 0`, 3_000))) return 'could not close the tab the link opened';
+  return 'ok: a link opened its page in the Browser view, again brought the same tab forward, refused file:, and with the browser off the switch on its notice opened it';
 }
 
 /**

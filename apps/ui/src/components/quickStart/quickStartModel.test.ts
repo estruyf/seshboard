@@ -6,6 +6,12 @@ import {
   backspaceAtStart,
   changedOptions,
   EMPTY_FIELD,
+  companionPlaceholder,
+  companionSend,
+  companionsFor,
+  companionTokenLabel,
+  pickCompanion,
+  sentLine,
   escapeStep,
   firstLine,
   moveActive,
@@ -18,9 +24,15 @@ import {
   lastSession,
   quickListSection,
   firstActive,
+  pointerMoved,
   startProblem,
   tokenLabel,
   whereLabel,
+  companionReach,
+  companionStateLine,
+  orderCompanions,
+  COMPANIONS_SHOWN,
+  type QuickCompanion,
   type QuickOptions,
   type QuickRow,
 } from './quickStartModel.ts';
@@ -140,6 +152,29 @@ describe('the sections', () => {
     expect(quickActions({ canShoot: false, attached: 0 }).map((a) => a.id)).toEqual(['open-app']);
   });
 
+  it('orders the actions by use, with a tie in the usual order', () => {
+    const order = (scores: Record<string, number>) => quickActions({ canShoot: true, attached: 0, working: 1, review: 1, scores }).map((a) => a.id);
+    expect(order({})).toEqual(['screenshot', 'open-app', 'working', 'review']);
+    expect(order({ review: 3, working: 0.5 })).toEqual(['review', 'working', 'screenshot', 'open-app']);
+    // An action not on screen now (no last session) doesn't take a place.
+    expect(order({ 'last-session': 9, 'open-app': 1 })).toEqual(['open-app', 'screenshot', 'working', 'review']);
+  });
+
+  it('keeps Open Finder folder first whatever is used most, and the image actions as they are', () => {
+    const finder = { path: '/Users/me/app', shown: '~/app' };
+    expect(quickActions({ canShoot: true, attached: 0, finder, scores: { 'open-app': 5 } }).map((a) => a.id)).toEqual(['finder', 'open-app', 'screenshot']);
+    expect(quickActions({ canShoot: true, attached: 1, scores: { 'clear-images': 5 } }).map((a) => a.id)).toEqual(['screenshot', 'clear-images']);
+  });
+
+  it('puts Open Finder folder first when the shortcut was pressed over Finder', () => {
+    const finder = { path: '/Users/me/app', shown: '~/app' };
+    const actions = quickActions({ canShoot: true, attached: 0, finder });
+    expect(actions.map((a) => a.id)).toEqual(['finder', 'screenshot', 'open-app']);
+    expect(actions[0]).toMatchObject({ label: 'Open Finder folder', detail: '~/app', folder: '/Users/me/app' });
+    // With images attached, the actions are only about them.
+    expect(quickActions({ canShoot: true, attached: 1, finder }).map((a) => a.id)).not.toContain('finder');
+  });
+
   it('puts Actions first while nothing is typed', () => {
     const QUICK_ACTIONS = quickActions({ canShoot: true, attached: 0 });
     const all = quickStartSections({ actions: QUICK_ACTIONS, needsYou: [waiting], showNeedsYou: true, projects: projectsShown, filter: '', questions: true });
@@ -189,6 +224,13 @@ describe('the sections', () => {
     expect(firstActive(rows.filter((r) => r.kind !== 'project'), { typed: false, attached: true })).toBe(0);
   });
 
+  it('selects a row under the pointer only once the pointer moves, not when the panel opens under it', () => {
+    const rest = { x: 960, y: 600 };
+    expect(pointerMoved(null, rest)).toBe(false);
+    expect(pointerMoved(rest, { ...rest })).toBe(false);
+    expect(pointerMoved(rest, { x: 960, y: 601 })).toBe(true);
+  });
+
   it('moves with ↑ and ↓, staying at the ends', () => {
     expect(moveActive(3, 0, 'ArrowDown')).toBe(1);
     expect(moveActive(3, 2, 'ArrowDown')).toBe(2);
@@ -201,17 +243,17 @@ describe('the sections', () => {
 describe('the token', () => {
   it('takes the place of the query, and the field takes the task', () => {
     const picked = pickProject({ ...EMPTY_FIELD, query: 'sesh' }, '/p/seshboard');
-    expect(picked).toEqual({ project: '/p/seshboard', query: '', task: '' });
+    expect(picked).toEqual({ project: '/p/seshboard', companion: null, query: '', task: '' });
   });
 
   it('goes with ⌫ at the start, keeping the task for when a project is picked again', () => {
-    const field = { project: '/p/seshboard', query: '', task: 'Fix it' };
-    expect(backspaceAtStart(field, { start: 0, end: 0 })).toEqual({ project: null, query: '', task: 'Fix it' });
+    const field = { project: '/p/seshboard', companion: null, query: '', task: 'Fix it' };
+    expect(backspaceAtStart(field, { start: 0, end: 0 })).toEqual({ project: null, companion: null, query: '', task: 'Fix it' });
     expect(pickProject(backspaceAtStart(field, { start: 0, end: 0 })!, '/p/worklog').task).toBe('Fix it');
   });
 
   it('stays when the caret is not at the start, or text is selected', () => {
-    const field = { project: '/p/seshboard', query: '', task: 'Fix it' };
+    const field = { project: '/p/seshboard', companion: null, query: '', task: 'Fix it' };
     expect(backspaceAtStart(field, { start: 3, end: 3 })).toBeNull();
     expect(backspaceAtStart(field, { start: 0, end: 3 })).toBeNull();
     expect(backspaceAtStart(EMPTY_FIELD, { start: 0, end: 0 })).toBeNull();
@@ -275,5 +317,109 @@ describe('after a start', () => {
     expect(startProblem({ ...ok, folderExists: false })).toEqual({ message: 'seshboard’s folder is gone.', fix: 'pick-project' });
     expect(startProblem({ ...ok, signedIn: false })).toEqual({ message: 'Personal isn’t signed in to Claude Code.', fix: 'sign-in' });
     expect(startProblem({ ...ok, error: 'boom' })).toEqual({ message: 'Couldn’t start: boom', fix: null });
+  });
+});
+
+describe('companions', () => {
+  const companion = (name: string, over: Partial<QuickCompanion> = {}): QuickCompanion => ({ key: name, id: name, name, computerId: null, computerName: null, offline: false, reach: 'Seshboard', tone: 'idle', state: 'Idle', lastUsed: 0, chat: `chat-${name}`, ...over });
+  const nova = companion('Nova', { tone: 'working', state: 'Working · 2 running', lastUsed: 5 });
+  const innie = companion('Innie', { key: 'm1:Innie', computerId: 'm1', computerName: 'involv-elio', reach: null });
+  const away = companion('Away', { key: 'm2:Away', computerId: 'm2', computerName: 'old-mac', reach: null, offline: true, state: 'Offline' });
+  const waiting = { id: 's1', section: 'needs-you', title: 'Fix scroll', detail: 'Wants to run npm test' } as MenuBarRow;
+  const projects = list('recent');
+  const actions = quickActions({ canShoot: false, attached: 0 });
+
+  it('lists Actions first, then Companions, then the sessions that need you, then Projects', () => {
+    const sections = quickStartSections({ actions, companions: [innie, nova, away], needsYou: [waiting], showNeedsYou: true, projects, filter: '', questions: true });
+    expect(sections.map((s) => s.id)).toEqual(['actions', 'companions', 'needs-you', 'projects', 'more']);
+    // Working before idle, an offline computer's last; another computer's keeps its computer.
+    const rows = sections[1]!.rows.map((r) => (r.kind === 'companion' ? r.companion : null));
+    expect(rows.map((c) => c?.name)).toEqual(['Nova', 'Innie', 'Away']);
+    expect(rows[1]).toMatchObject({ computerName: 'involv-elio', offline: false });
+    expect(rows[2]).toMatchObject({ offline: true, state: 'Offline' });
+  });
+
+  it('keeps ⌘1–⌘9 on the projects', () => {
+    const rows = quickStartSections({ companions: [nova, innie], needsYou: [], showNeedsYou: true, projects, filter: '', questions: false }).flatMap((s) => s.rows);
+    expect(rows.filter((r) => r.kind === 'project').map((r) => (r.kind === 'project' ? r.number : null))).toEqual([1, 2, 3]);
+  });
+
+  it('orders needs you, then working, then the most recently used, and shows a few', () => {
+    const list = [companion('A', { lastUsed: 1 }), companion('B', { lastUsed: 9 }), companion('C', { tone: 'needs-you' }), companion('D', { tone: 'working' })];
+    expect(orderCompanions(list).map((c) => c.name)).toEqual(['C', 'D', 'B', 'A']);
+    const many = Array.from({ length: 8 }, (_, i) => companion(`C${i}`));
+    expect(quickStartSections({ companions: many, needsYou: [], showNeedsYou: true, projects: [], filter: '', questions: false })[0]!.rows).toHaveLength(COMPANIONS_SHOWN);
+  });
+
+  it('finds companions by name while typing, the ones past the cap too', () => {
+    const many = [...Array.from({ length: 6 }, (_, i) => companion(`Helper${i}`)), companion('Nova')];
+    const results = quickStartSections({ actions, companions: [...many, innie], needsYou: [], showNeedsYou: true, projects, filter: 'nova', questions: true });
+    expect(results.map((s) => s.id)).toEqual(['results']);
+    expect(results[0]!.rows[0]).toMatchObject({ kind: 'companion', companion: { name: 'Nova' } });
+    expect(results[0]!.rows.filter((r) => r.kind === 'companion')).toHaveLength(1);
+    const remote = quickStartSections({ companions: [nova, innie], needsYou: [], showNeedsYou: true, projects: [], filter: 'inn', questions: false });
+    expect(remote[0]!.rows.map((r) => r.id)).toEqual(['companion:m1:Innie']);
+  });
+
+  it('says what it reaches, short', () => {
+    const nameOf = (root: string) => root.split('/').pop()!;
+    expect(companionReach(['/dev/seshboard'], nameOf)).toBe('seshboard');
+    expect(companionReach(['/a', '/b', '/c'], nameOf)).toBe('3 projects');
+    expect(companionReach(null, nameOf)).toBe('All projects');
+    expect(companionReach([], nameOf)).toBe('No projects');
+  });
+
+  it('says how it is', () => {
+    expect(companionStateLine({ own: 'running', hasSession: true, started: ['running', 'background', null], paused: false })).toEqual({ tone: 'working', state: 'Working · 2 running' });
+    expect(companionStateLine({ own: null, hasSession: true, started: ['running'], paused: false })).toEqual({ tone: 'working', state: '1 running' });
+    expect(companionStateLine({ own: null, hasSession: true, started: ['running', 'needs-you'], paused: false })).toEqual({ tone: 'needs-you', state: 'Needs you' });
+    expect(companionStateLine({ own: 'needs-you', hasSession: true, started: [], paused: true })).toEqual({ tone: 'needs-you', state: 'Paused · Needs you' });
+    expect(companionStateLine({ own: null, hasSession: true, started: [], paused: false })).toEqual({ tone: 'idle', state: 'Idle' });
+    expect(companionStateLine({ own: 'unread', hasSession: true, started: [], paused: false })).toEqual({ tone: 'idle', state: 'New reply' });
+    expect(companionStateLine({ own: undefined, hasSession: false, started: [], paused: false })).toEqual({ tone: 'idle', state: 'Not started' });
+    expect(companionStateLine({ own: 'running', hasSession: true, started: [], paused: false, offline: true })).toEqual({ tone: 'idle', state: 'Offline' });
+  });
+
+  it('picks a companion as the token, and ⌫ at the start goes back to the list', () => {
+    const field = pickCompanion({ ...EMPTY_FIELD, query: 'nov', task: 'kept' }, 'Nova');
+    expect(field).toEqual({ project: null, companion: 'Nova', query: '', task: 'kept' });
+    // A project picked after drops the companion, and the other way round.
+    expect(pickCompanion({ ...EMPTY_FIELD, project: '/p' }, 'Nova').project).toBeNull();
+    expect(pickProject(field, '/p').companion).toBeNull();
+    expect(backspaceAtStart(field, { start: 0, end: 0 })).toEqual({ project: null, companion: null, query: '', task: 'kept' });
+    expect(backspaceAtStart(field, { start: 2, end: 2 })).toBeNull();
+    expect(escapeStep({ done: false, list: false, field })).toBe('clear-task');
+    expect(escapeStep({ done: false, list: false, field: { ...field, task: '' } })).toBe('unpick');
+  });
+
+  it('names the companion on the token and in the field', () => {
+    expect(companionPlaceholder('Nova')).toBe('Message Nova…');
+    expect(companionTokenLabel(nova)).toBe('Companion: Nova. Backspace to change.');
+    expect(companionTokenLabel(innie)).toBe('Companion: Innie on involv-elio. Backspace to change.');
+  });
+
+  it('sends, opens, or says why not', () => {
+    expect(companionSend(nova, { text: ' hi ', attachments: 0, open: false })).toEqual({ kind: 'send', text: 'hi', open: false });
+    expect(companionSend(nova, { text: 'hi', attachments: 0, open: true })).toEqual({ kind: 'send', text: 'hi', open: true });
+    // Send and open with nothing typed only opens it; Send does nothing.
+    expect(companionSend(nova, { text: '  ', attachments: 0, open: true })).toEqual({ kind: 'open' });
+    expect(companionSend(nova, { text: '', attachments: 0, open: false })).toEqual({ kind: 'none' });
+    // Pictures alone go to one here.
+    expect(companionSend(nova, { text: '', attachments: 1, open: false })).toEqual({ kind: 'send', text: '', open: false });
+    // Another computer's: text only, once it has a chat there, and only while it is online.
+    expect(companionSend(innie, { text: 'hi', attachments: 0, open: false })).toEqual({ kind: 'send', text: 'hi', open: false });
+    expect(companionSend(innie, { text: 'hi', attachments: 1, open: false })).toMatchObject({ kind: 'blocked', message: expect.stringContaining("Pictures can't go") });
+    expect(companionSend({ ...innie, chat: null }, { text: 'hi', attachments: 0, open: false })).toEqual({ kind: 'blocked', message: 'Innie has no chat on involv-elio yet.' });
+    expect(companionSend(away, { text: 'hi', attachments: 0, open: true })).toEqual({ kind: 'blocked', message: 'old-mac is offline. Message Away once it is back.' });
+  });
+
+  it('offers only the companions here while pictures are attached', () => {
+    expect(companionsFor([nova, innie, away], false).map((c) => c.name)).toEqual(['Nova', 'Innie', 'Away']);
+    expect(companionsFor([nova, innie, away], true).map((c) => c.name)).toEqual(['Nova']);
+  });
+
+  it('confirms what was sent', () => {
+    expect(sentLine('Nova', 'Look at the build\nand more', 0)).toEqual({ title: 'Sent to Nova', detail: '“Look at the build” went to its chat.' });
+    expect(sentLine('Nova', '', 2)).toEqual({ title: 'Sent to Nova', detail: 'The pictures went to its chat.' });
   });
 });

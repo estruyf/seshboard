@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
-import { CalendarClock, ChevronRight, House, ListTree, MoreHorizontal, Plus, Search, X } from 'lucide-react';
+import { CalendarClock, ChevronRight, CircleDashed, House, ListTree, MoreHorizontal, NotebookPen, Plus, Search, X } from 'lucide-react';
 import { REMOTE_FEATURE_MARK_UNREAD, REMOTE_FEATURE_PIPELINES } from '@seshboard/protocol/remote-client';
 import type { ConnectionState } from '../lib/connection.ts';
 import type { ListedPrompt, ListedRun, ListedSession, ListedSessions } from '../lib/everywhere.ts';
@@ -10,7 +10,10 @@ import { filterCounts, filterList, matchesSearch, visibleFilter, type ListFilter
 import { SLOP } from '../lib/gesture.ts';
 import { useReducedMotion } from '../lib/media.ts';
 import { age, GROUP_LABEL, groupSessions, shortHeadline, type SessionGroup } from '../lib/groups.ts';
+import { holdGroups } from '../lib/holdOrder.ts';
+import { useTouchHold } from './useTouchHold.ts';
 import { PROFILE_DOT } from '../lib/options.ts';
+import { looseEndsLabel, noteLine } from '../lib/rowNote.ts';
 import type { SwipeAction } from '../lib/swipe.ts';
 import type { Client } from './Connected.tsx';
 import { ConnectionLine } from './ConnectionStatus.tsx';
@@ -117,6 +120,8 @@ export function SessionList({
   usage,
   headerEnd,
   onPalette,
+  companions,
+  companionOf,
 }: {
   mode: ListMode;
   sessions: ListedSessions;
@@ -173,6 +178,10 @@ export function SessionList({
   headerEnd?: ReactNode;
   /** Opens the ⌘K palette (the sidebar's search). */
   onPalette?: () => void;
+  /** The companions (#424): a strip on Home on a phone, a group under the places in the drawer and the sidebar. */
+  companions?: ReactNode;
+  /** The companion a prompt's session belongs to (its chat, or one it started), by the session's key. */
+  companionOf?: (sessionKey: string) => string | null;
 }) {
   const now = useNow();
   const fab = useFab();
@@ -206,6 +215,9 @@ export function SessionList({
   const kidPrompts = mode === 'phone' && !flat ? filterList({ sessions: [...tree.children.values()].flat(), prompts: sessions.prompts }, filter, '').prompts : [];
   const shown = kidPrompts.length ? { ...filtered, prompts: [...filtered.prompts, ...kidPrompts].sort((a, b) => a.createdAt - b.createdAt) } : filtered;
   const leaving = useLeaving(sessions.prompts);
+  const listEl = useRef<HTMLElement>(null);
+  const touch = useTouchHold(listEl);
+  const onScreen = useRef<ReturnType<typeof groupSessions<ListedSession>>>([]);
   const cards = leaving.merge(shown.prompts);
   const promptOf = useMemo(() => {
     const first = new Map<string, ListedPrompt>();
@@ -362,7 +374,11 @@ export function SessionList({
     </header>
   );
 
-  const groups = groupSessions(shown.sessions);
+  // While a finger is on the list the rows keep their groups and places (#261): a row that the computer marks read
+  // doesn't move under a tap. `onScreen` is what was drawn last.
+  const fresh = groupSessions(shown.sessions);
+  const groups = touch.held ? holdGroups(onScreen.current, fresh) : fresh;
+  onScreen.current = groups;
   const recent = recentOf(groups);
   const needsYouRows = groups.find((g) => g.group === 'needs-you')?.sessions.length ?? 0;
   const empty = sessions.sessions.length === 0;
@@ -417,7 +433,9 @@ export function SessionList({
     <>
       {top}
       {offline && !empty && <p className="px-4 pt-3 text-meta text-muted">{state.kind === 'disconnected' ? 'The list from before you disconnected.' : "The list from before you lost the connection. Answering waits until you're back online."}</p>}
+      {mode === 'phone' && !flat && companions}
       {mode === 'phone' && usage && <div className="px-4 pt-3">{usage}</div>}
+      {mode !== 'phone' && !flat && companions}
       {empty && <p className="px-4 py-10 text-center text-body text-muted">{state.kind === 'disconnected' ? 'Connect to see your sessions.' : offline ? 'Waiting for your computer.' : 'No sessions yet. Start one with New session.'}</p>}
       {nothingMatches && <p className="px-4 py-10 text-center text-body text-muted">{search ? 'No session matches.' : 'Nothing here right now.'}</p>}
       {cards.length > 0 && (
@@ -431,6 +449,7 @@ export function SessionList({
                   session={byId.get(prompt.sessionId)}
                   client={computerOf(prompt.computer).client}
                   computer={tagOf(prompt.computer)}
+                  companion={companionOf?.(prompt.sessionId) ?? null}
                   now={now}
                   onOpen={() => onOpen(prompt.sessionId)}
                   onAnswered={(result) => {
@@ -563,12 +582,12 @@ export function SessionList({
         <PullToRefresh onRefresh={onRefresh} update={update} disabled={offline} onScroll={fab.onScroll} className="min-h-0 flex-1 pb-28" data-remote-list>
           {phoneTop}
           {banner}
-          <nav aria-label="Sessions" aria-busy={offline || undefined} className={`transition-opacity ${offline ? 'opacity-60' : ''}`}>
+          <nav ref={listEl} {...touch.handlers} aria-label="Sessions" aria-busy={offline || undefined} className={`transition-opacity ${offline ? 'opacity-60' : ''}`}>
             {body}
           </nav>
         </PullToRefresh>
       ) : (
-        <nav aria-label="Sessions" aria-busy={offline || undefined} className={`min-h-0 flex-1 overflow-y-auto overscroll-contain pb-3 transition-opacity ${offline ? 'opacity-60' : ''}`} data-remote-list>
+        <nav ref={listEl} {...touch.handlers} aria-label="Sessions" aria-busy={offline || undefined} className={`min-h-0 flex-1 overflow-y-auto overscroll-contain pb-3 transition-opacity ${offline ? 'opacity-60' : ''}`} data-remote-list>
           {body}
         </nav>
       )}
@@ -667,6 +686,8 @@ function SessionRow({
   const press = useLongPress(onMenu);
   const profile = session.profile;
   const needsYou = detail?.startsWith('Needs you');
+  const note = noteLine(session.note);
+  const left = looseEndsLabel(session.looseEnds);
   return (
     <div className="group relative">
       <button
@@ -686,6 +707,7 @@ function SessionRow({
             {session.runRow && <ListTree className="size-3.5 shrink-0 text-pipeline" aria-label="Pipeline run" role="img" />}
             <span className="truncate">{session.title}</span>
             <TriggerBolt value={session.trigger} />
+            {left && <CircleDashed className="size-3 shrink-0 text-muted" aria-label={`Left behind: ${left}`} role="img" data-remote-row-loose-ends />}
           </span>
           <span className="flex min-w-0 items-center gap-1.5 text-meta text-muted">
             {computer && <ComputerTag name={computer} />}
@@ -701,6 +723,12 @@ function SessionRow({
               </span>
             )}
           </span>
+          {note && (
+            <span className="flex min-w-0 items-center gap-1 text-meta text-muted" data-remote-row-note>
+              <NotebookPen className="size-3 shrink-0" aria-label="Note" role="img" />
+              <span className="truncate">{note}</span>
+            </span>
+          )}
         </span>
         <span className={`self-start pt-0.5 text-meta tabular-nums ${session.status === 'needs-you' ? 'text-warn' : session.unread ? 'text-unread' : 'text-faint'}`}>{age(session.updatedAt, now)}</span>
       </button>

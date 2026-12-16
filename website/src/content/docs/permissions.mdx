@@ -12,7 +12,7 @@ import Screenshot from '../../components/Screenshot.astro';
 import { Aside } from '@astrojs/starlight/components';
 import Related from '../../components/Related.astro';
 
-When Claude wants to run a command or edit a file, has a question for you, or has a plan ready, it waits for you. Seshboard shows a card above the message box with everything you need to decide, and marks the session <Pill tone="needs-you">Needs you</Pill> everywhere until you answer.
+When Claude wants to run a command or edit a file, has a question for you, or has a plan ready, it waits for you. Seshboard shows a card above the message box with everything you need to decide, and marks the session <Pill tone="needs-you">Needs you</Pill> everywhere until you answer. The other agents, such as Copilot and Codex, use the same cards under their own name: "Codex has a question for you".
 
 <Screenshot name="permissions" alt="A session that needs you: Waiting for you in the sidebar and the header, while Claude waits for permission to install a package. It runs in Terminal, so the message box offers Fork and send." eager />
 
@@ -20,12 +20,14 @@ When Claude wants to run a command or edit a file, has a question for you, or ha
 
 A session that needs you shows up in several places at once:
 
-- The sidebar puts it in the **Needs you** group at the top, with a pink rail and a pulsing dot. Home lists it first too.
+- The sidebar puts it under **Waiting for you** at the top, with a pink rail and a pulsing dot. Home lists it first too.
 - A notification and <Os mac="the Dock badge" windows="a dot on the taskbar button" /> tell you, also while Seshboard is in the background. In the background, <Os mac="the Dock icon bounces" windows="the taskbar button also flashes until you switch to Seshboard" />. The notification says what Claude wants: "Claude wants to use Bash", "Claude has a question" or "Claude has a plan for you". Click it to open the session.
 - Press <Kbd shortcut="session.next-needs-you" /> to go to the next session that needs you, or run *Go to next session that needs you* in the command palette. It goes to sessions that wait for you first, then finished ones you haven't read, the quickest to review first (see [Catch-up](/sessions/catch-up/#quickest-to-unblock)).
 - With the session open, *Go to the permission* or *Go to the question* in the palette scrolls to the card.
 
-The card itself has a pink frame. After a minute it says how long it has been waiting ("Waiting 2m"). A card from a subagent says "From a subagent".
+How a waiting session reaches you, with colours, banners, sounds or the <Os mac="Dock" windows="taskbar" /> badge, is set in [Settings › Attention](/settings/notifications/).
+
+The card itself has a pink frame. With colours on in Settings › Attention, it takes the colour of its state and says **Question for you** or **Needs your OK**. After a minute it says how long it has been waiting ("Waiting 2m"). A card from a subagent says "From a subagent".
 
 ## Permissions
 
@@ -34,10 +36,12 @@ The card says what Claude wants to do, such as "Claude wants to run a command", 
 | Button | Key | What it does |
 |---|---|---|
 | **Allow** | <Kbd shortcut="permission.allow" /> | Allows this once. Claude asks again next time. |
-| **Always allow …** | | Allows this and adds a rule, so Claude doesn't ask again for the same thing, such as "Always allow Bash(npm test:*) in this project". Shown when Claude Code offers a rule. |
+| **Always allow …** | | Allows this and adds a rule, so Claude doesn't ask again for the same thing, such as "Always allow Bash(npm test:*) in this project". The button is one short line: the full rule is in its tooltip, and under **Show details** after "Always allow saves:". Shown when Claude Code offers a rule. |
 | **Deny** | <Kbd shortcut="permission.deny" /> | Says no. |
 
 To say no and tell Claude what to do instead, type in the field under the buttons ("Or tell Claude what to do instead…") and press <Kbd keys="enter" />. Claude gets your text with the denial.
+
+In Auto mode, a card can say "Auto mode could not check this action. Allowing it covers this call only." Claude Code's own check didn't answer, for example behind a gateway, so it asks you instead of refusing.
 
 ## Questions
 
@@ -60,6 +64,18 @@ In Plan mode, Claude reads and plans without making changes. When it's done, the
 | **Approve, ask before edits** | | Starts, and asks before each file edit. |
 | **Keep planning** | <Kbd shortcut="permission.deny" /> | Claude goes on planning. Type what to change in the field under the buttons first, and press <Kbd keys="enter" /> to send it. |
 
+## What an MCP server asks
+
+An MCP server can need something from you in the middle of a call: a detail it can't guess, or a page to sign in on. A card then shows what it asks, under the server's name. It works in Claude Code, Copilot and Codex sessions.
+
+- **A form** has the server's fields. Fill them in and click **Accept** (<Kbd shortcut="permission.allow" />).
+- **A page** shows the site it is on, then its whole address. **Open** opens it in your browser, not in the session's.
+- **Decline** (<Kbd shortcut="permission.deny" />) says no.
+
+A form that asks for a password or another secret is never shown: the card says so, and you can only decline it.
+
+With Copilot, a command that stops to ask you something, such as a yes or no, shows a card like this too. One that asks for a password is cancelled: run it in the [terminal](/terminal-changes-git/terminal/) yourself.
+
 ## Why is Claude asking?
 
 Every card has a **Why?** button at the top. It opens a panel beside the conversation, **Why Claude asks**, that helps you decide:
@@ -71,7 +87,7 @@ Every card has a **Why?** button at the top. It opens a panel beside the convers
 
 The panel only explains: you still answer in the card. It closes when you answer, with **Why?** again, or with <Kbd shortcut="permission.deny" /> (the next <Kbd shortcut="permission.deny" /> says no). You can also run *Why is Claude asking?* from the [command palette](/command-palette/).
 
-Haiku writes **Why Claude needs it** and **What it does** when **Write catch-up summaries with Haiku** is on in [Settings](/settings/) › **Conversation**. It sees your prompt, Claude's last words, the list of tool calls and the request itself: a command, a file's path, a plan or the questions, never what an edit writes. Off, the panel shows the rest without a model. The tokens count toward the session's plan, and show in [Usage](/usage/) as **Catch-up summaries**.
+The [helper model](/new-session/auto-model/#the-helper-model) writes **Why Claude needs it** and **What it does** when **Write catch-up summaries with the helper model** is on in [Settings](/settings/) › **Conversation** (off by default). It sees your prompt, Claude's last words, the list of tool calls and the request itself: a command, a file's path, a plan or the questions, never what an edit writes. Off, the panel shows the rest without a model. The tokens count toward the session's plan, and show in [Usage](/usage/) as **Catch-up summaries**.
 
 ## Answer from the keyboard
 
@@ -96,11 +112,11 @@ The permission mode decides how often Claude asks. Change it with the mode chip 
 
 A new mode also applies to the requests that are already waiting. Switch to Accept edits or Auto mode while cards are up, and the ones the new mode allows close. Claude then makes those calls again, and they run without asking. A question from Claude and a plan to approve stay until you answer them.
 
-A new session starts in the project's own mode, else its Claude profile's, else **Global permission mode** in [Settings › General](/settings/#new-sessions). See [Model, effort and mode](/new-session/models-and-options/#permission-mode) for the order and the chips.
+A new session starts in the project's own mode, else its Claude profile's, else **Global permission mode** in [Settings › New sessions](/settings/#new-sessions). See [Model, effort and mode](/new-session/models-and-options/#permission-mode) for the order and the chips.
 
 ## Sessions from the terminal
 
-With *Show sessions from other apps* on in [Settings → Sidebar](/settings/#sidebar), Claude Code sessions running in your terminal show up in the sidebar too. When one waits for a permission, it moves to **Needs you** and a notification says "Claude is waiting for you in Terminal". Answer it in the terminal where it runs: Seshboard doesn't drive that process.
+With *Show sessions from other apps* on in [Settings › Appearance](/settings/#appearance), Claude Code sessions running in your terminal show up in the sidebar too. When one waits for a permission, it moves to **Waiting for you** and a notification says "Claude is waiting for you in Terminal". Answer it in the terminal where it runs: Seshboard doesn't drive that process.
 
 If you send a message to a session that is open in another app, Seshboard starts a **fork** instead: a new session that continues from the conversation, leaving the original untouched.
 
@@ -120,8 +136,8 @@ The VS Code setting `seshboard.prompts` turns these notifications off.
 
 ## Settings
 
-- [Settings → Sidebar](/settings/#sidebar): *Show sessions from other apps* lists terminal sessions and notifies you when one waits.
-- [Settings → VS Code](/settings/#vs-code): the companion that lets you answer from VS Code.
+- [Settings › Appearance](/settings/#appearance): *Show sessions from other apps* lists terminal sessions and notifies you when one waits.
+- [Settings › Extensions](/settings/#extensions): the companion that lets you answer from VS Code.
 - A project's [Settings tab](/projects/settings/): the permission mode new sessions start in.
 
 ## Related

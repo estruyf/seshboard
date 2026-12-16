@@ -112,6 +112,136 @@ export const REMOTE_FEATURE_COMMANDS = 'session.commands';
 export const REMOTE_FEATURE_ORCHESTRATOR = 'session.orchestrator';
 
 /**
+ * In `hello`'s `features`: `automation.get` and the calls beside it answer, so the phone lists the triggers with Pause and
+ * Resume and flips the switches over all triggers and all schedules (off for a while, or until you turn them on).
+ */
+export const REMOTE_FEATURE_AUTOMATION = 'automation';
+
+/**
+ * In `hello`'s `features`: agents across computers (#419). `agents.policy`, `sessions.find` and `session.brief` answer,
+ * and `session.create` takes `agent`, which the computer's policy for agents applies to.
+ */
+export const REMOTE_FEATURE_AGENTS = 'agents';
+
+/**
+ * In `hello`'s `features`: `session.message` and `session.reply` answer (#419), so an agent on another computer can
+ * message a session it started here and read its reply, where the policy for agents allows Message.
+ */
+export const REMOTE_FEATURE_AGENT_MESSAGES = 'agents.messages';
+
+/**
+ * In `hello`'s `features`: `links.create`, `links.update` and `links.remove` answer (#419 phase 3), so a session on
+ * another computer can be linked with one here, and `session.message` and `session.reply` take a linked session.
+ */
+export const REMOTE_FEATURE_AGENT_LINKS = 'agents.links';
+
+/**
+ * In `hello`'s `features`: `pair.back` answers (#419 phase 4), so a computer that just paired with this one can ask it
+ * to pair back, for messages and links both ways. The pairing still waits for Allow on the asking computer.
+ */
+export const REMOTE_FEATURE_PAIR_BACK = 'pair.back';
+
+/**
+ * In `hello`'s `features`: companions (#424). `sessions.list` and `sessions.changed` carry `companions`, and
+ * `companion.start`, `companion.rename`, `companion.pause` and `companion.notes` answer.
+ */
+export const REMOTE_FEATURE_COMPANIONS = 'companions';
+
+/**
+ * In `hello`'s `features`: replies in a companion's chat can go straight to one of its sessions (To the session, #424
+ * board 10): `companion.relay` and `companion.relays` answer. A computer without it takes replies to the companion only.
+ */
+export const REMOTE_FEATURE_COMPANION_RELAY = 'companion-relay';
+
+/**
+ * In `hello`'s `features`: a job's thread talks to its session (#424, board 16): `companion.relay` takes a message with
+ * no quote, kept for the companion to read with its next turn. Without it the phone sends to the session as a prompt.
+ */
+export const REMOTE_FEATURE_THREAD_RELAY = 'companion-thread-relay';
+
+/**
+ * In `hello`'s `features`: what you have seen of a companion's jobs is the computer's (#424, board 14): `companion.seen`
+ * and `companion.markSeen` answer, and `companion.seen` comes when it changes. Without it the phone keeps its own.
+ */
+export const REMOTE_FEATURE_COMPANION_SEEN = 'companion-seen';
+
+/**
+ * In `hello`'s `features`: a companion's cards in its chat (#424, board 23): its brief, proposed duties and changes,
+ * what it did on its own and drafts (`companion.cards`, `companion.cardAction`), and its duties (`companion.duties`,
+ * `companion.dutyOn`, `companion.tryDuty`, `companion.saveDuty`). `companion.cards` comes when they change.
+ */
+export const REMOTE_FEATURE_COMPANION_CARDS = 'companion-cards';
+
+/**
+ * In `hello`'s `features`: each companion in `sessions.list` and `sessions.changed` carries `startedSessions`, the
+ * sessions it started with their titles, those on other paired computers with that computer's name and their last
+ * state there, so the phone shows its panel (Needs you, Running, Done today). Without it the phone has only `started`.
+ */
+export const REMOTE_FEATURE_COMPANION_PANEL = 'companion.panel';
+
+/**
+ * In `hello`'s `features`: `sessions.list` always has each companion's own chat, however long it was idle, and Done
+ * (`sessions.archived`) never does, so it opens from the companion and takes messages. A computer without it leaves a
+ * chat idle past the archive days out of its list: reopen it (`session.setFlags` with `archived: false`) to open it.
+ */
+export const REMOTE_FEATURE_COMPANION_CHATS = 'companion.chats';
+
+/**
+ * In `hello`'s `features`: `agents.companions` answers, so an agent on another computer finds this computer's companions
+ * by name (#424, section 9), behind the Read level of this computer's policy for that device.
+ */
+export const REMOTE_FEATURE_AGENT_COMPANIONS = 'agents.companions';
+
+/**
+ * In `hello`'s `features`: companions here take work from another computer's companions (#424, message_companion).
+ * `session.message` into a companion's chat needs the policy's `companionWork` as well as the Message level, writes a
+ * companion's message as one (`writeAgentMessage` with `companion`), and `agents.companions` says each one's state and
+ * whether it takes work. A computer without it would let any agent at Message in, so a companion here doesn't hand it work.
+ */
+export const REMOTE_FEATURE_COMPANION_WORK = 'agents.companion-work';
+
+/**
+ * In `hello`'s `features`: `companion.question` takes `text`, an answer in your own words to a companion's question. A
+ * computer without it only takes one of the question's choices.
+ */
+export const REMOTE_FEATURE_COMPANION_OWN_ANSWER = 'companion-own-answer';
+
+/**
+ * In `hello`'s `features`: `session.message` takes `approval`, a relayed approval (`on_behalf_of_user`) the user allowed
+ * on the calling computer. This computer takes it only for a session that asking agent started here, at the Message
+ * level with the policy's `relayApprovals`, and writes the header itself. Without it, the calling computer refuses
+ * before its card: an older Seshboard would deliver the text as an agent's.
+ */
+export const REMOTE_FEATURE_AGENT_RELAY = 'agents.relay-approval';
+
+/**
+ * In `hello`'s `features`: `session.brief` lets an agent on the calling computer read a session it started itself here
+ * at the Start level (this computer's record of who started it, `remote_session_origins`). A computer without it needs
+ * Read for that too, so the calling computer says so when one refuses.
+ */
+export const REMOTE_FEATURE_AGENT_READ_STARTED = 'agents.read-started';
+
+/**
+ * In `hello`'s `features`: `agents.policy` takes `engineKey` (#419 follow-up), and answers which of its paired
+ * devices the calling computer is (`deviceId`) and what its own agents may do there (`out`), so Settings › Remote
+ * shows each computer once, with both directions.
+ */
+export const REMOTE_FEATURE_AGENTS_PEER = 'agents.peer';
+
+/**
+ * In `hello`'s `features`: `providers.ready` sends each model's own effort levels (`efforts`) and the models the
+ * profile's menu hides (`hidden`), so a phone can offer a provider's effort chip with the right levels.
+ */
+export const REMOTE_FEATURE_PROVIDER_EFFORT = 'providers.effort';
+
+/**
+ * In `hello`'s `features`: an agent's Run pipeline approval card reaches the phone as a prompt with its `choices` (the
+ * tool the steps run with), and `session.respond`'s `updatedInput.choices` answers them. Other approval cards stay on the
+ * computer. A phone from before gets no approval card at all: it can't show the picker.
+ */
+export const REMOTE_FEATURE_APPROVAL_CHOICES = 'approval.choices';
+
+/**
  * The most text of a file `files.read` sends (1 MB) and the largest image `files.image` sends (2.5 MB, 3.4 MB as
  * base64), so an answer stays under the channel's 4 MB line. A bigger text file comes with its size and no content.
  */

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { remoteContract, RemoteOrchestrator, RemotePrompt, RemoteRunState, RemoteSession, type ComputerMethod } from '@seshboard/protocol';
+import { remoteContract, RemoteCompanion, RemoteOrchestrator, RemotePrompt, RemoteRunState, RemoteSession, type ComputerMethod } from '@seshboard/protocol';
 
 /**
  * What another computer sends, checked against the remote contract before a window sees it. That computer may run
@@ -9,7 +9,7 @@ import { remoteContract, RemoteOrchestrator, RemotePrompt, RemoteRunState, Remot
  */
 export type CheckedData = { ok: true; value: unknown; dropped: number } | { ok: false; issue: string };
 
-const ListShape = z.object({ sessions: z.array(z.unknown()), prompts: z.array(z.unknown()), runs: z.array(z.unknown()).optional(), orchestrators: z.array(z.unknown()).optional() });
+const ListShape = z.object({ sessions: z.array(z.unknown()), prompts: z.array(z.unknown()), runs: z.array(z.unknown()).optional(), orchestrators: z.array(z.unknown()).optional(), companions: z.array(z.unknown()).optional() });
 
 function keep<T>(schema: z.ZodType<T>, items: readonly unknown[]): T[] {
   return items.flatMap((item) => {
@@ -18,13 +18,44 @@ function keep<T>(schema: z.ZodType<T>, items: readonly unknown[]): T[] {
   });
 }
 
+/** What a companion's entry may lose and still be listed: its look and its panel, which a newer computer may send in a shape this version doesn't know. */
+const COMPANION_EXTRAS = { appearance: undefined, body: undefined, color: undefined, suggestions: undefined, startedSessions: undefined };
+
+/**
+ * The companions this version can read. One whose look or panel it can't read (a newer computer's new body, say) is
+ * kept without them: its chat belongs in the Companions section, not the session groups (#424).
+ */
+function keepCompanions(items: readonly unknown[]): RemoteCompanion[] {
+  return items.flatMap((item) => {
+    const parsed = RemoteCompanion.safeParse(item);
+    if (parsed.success) return [parsed.data];
+    if (typeof item !== 'object' || item === null) return [];
+    const plain = RemoteCompanion.safeParse({ ...item, ...COMPANION_EXTRAS });
+    return plain.success ? [plain.data] : [];
+  });
+}
+
 /** A session list (`sessions.list`, `sessions.changed`), without the entries this version can't read. */
 export function checkSessions(value: unknown): CheckedData {
   const shape = ListShape.safeParse(value);
   if (!shape.success) return { ok: false, issue: issueOf(shape.error) };
-  const { sessions, prompts, runs, orchestrators } = shape.data;
-  const list = { sessions: keep(RemoteSession, sessions), prompts: keep(RemotePrompt, prompts), ...(runs ? { runs: keep(RemoteRunState, runs) } : {}), ...(orchestrators ? { orchestrators: keep(RemoteOrchestrator, orchestrators) } : {}) };
-  const dropped = sessions.length - list.sessions.length + prompts.length - list.prompts.length + (runs ? runs.length - list.runs!.length : 0) + (orchestrators ? orchestrators.length - list.orchestrators!.length : 0);
+  const { sessions, prompts, runs, orchestrators, companions } = shape.data;
+  // Every part the windows read must be passed on here: one left out never reaches them (the companions were, before #424's fix).
+  const list = {
+    sessions: keep(RemoteSession, sessions),
+    prompts: keep(RemotePrompt, prompts),
+    ...(runs ? { runs: keep(RemoteRunState, runs) } : {}),
+    ...(orchestrators ? { orchestrators: keep(RemoteOrchestrator, orchestrators) } : {}),
+    ...(companions ? { companions: keepCompanions(companions) } : {}),
+  };
+  const dropped =
+    sessions.length -
+    list.sessions.length +
+    prompts.length -
+    list.prompts.length +
+    (runs ? runs.length - list.runs!.length : 0) +
+    (orchestrators ? orchestrators.length - list.orchestrators!.length : 0) +
+    (companions ? companions.length - list.companions!.length : 0);
   return { ok: true, value: list, dropped };
 }
 

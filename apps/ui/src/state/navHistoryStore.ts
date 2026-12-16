@@ -9,6 +9,9 @@ import { useProjects } from './projectsStore.ts';
 import { useSessions } from './sessionsStore.ts';
 import { leafIds, removeLeaves } from './tiling.ts';
 import { openUsage, useUsageView } from './usageViewStore.ts';
+import { openCanvasView, useCanvasView } from './canvasViewStore.ts';
+import { companionViewHistory, useCompanionView } from './companionViewStore.ts';
+import { openThreadOf, useCompanionThread } from './companionThreadStore.ts';
 
 export const useNavHistory = create<{ history: NavHistory }>()(() => ({ history: emptyHistory }));
 
@@ -16,8 +19,11 @@ export const useNavHistory = create<{ history: NavHistory }>()(() => ({ history:
 function currentPlace(): NavPlace {
   const s = useSessions.getState();
   switch (s.view) {
-    case 'session':
-      return { view: 'session', layout: s.layout, active: s.selectedId };
+    case 'session': {
+      const companion = useCompanionView.getState().id;
+      const thread = openThreadOf(s.selectedId);
+      return { view: 'session', layout: s.layout, active: s.selectedId, ...(companion ? { companion } : {}), ...(thread ? { thread } : {}) };
+    }
     case 'settings':
       return { view: 'settings', section: s.settingsSection, from: s.settingsFrom };
     case 'project': {
@@ -26,6 +32,10 @@ function currentPlace(): NavPlace {
     }
     case 'usage':
       return { view: 'usage', profileId: useUsageView.getState().profileId };
+    case 'canvas': {
+      const { id } = useCanvasView.getState();
+      return id ? { view: 'canvas', id } : { view: 'session', layout: s.layout, active: s.selectedId };
+    }
     case 'remote': {
       const { pageId } = useComputers.getState();
       return pageId ? { view: 'remote', computerId: pageId } : { view: 'session', layout: s.layout, active: s.selectedId };
@@ -55,12 +65,21 @@ function usable(place: NavPlace): boolean {
 let restoring = false;
 
 function show(place: NavPlace) {
+  // Any other place is outside a companion's view.
+  if (place.view !== 'session') companionViewHistory.quietly(() => companionViewHistory.apply(null, null));
   switch (place.view) {
     case 'session': {
       // Panes whose sessions are gone are left out; the others keep their places.
       const layout = removeLeaves(place.layout, leafIds(place.layout).filter((id) => !sessionExists(id)));
       const active = place.active && layout && leafIds(layout).includes(place.active) ? place.active : (leafIds(layout)[0] ?? null);
-      useSessions.setState({ view: 'session', layout, paneIds: leafIds(layout), selectedId: active });
+      // A companion's view comes back with its place, or goes when the place had none.
+      const was = companionViewHistory.screen();
+      companionViewHistory.quietly(() => {
+        useSessions.setState({ view: 'session', layout, paneIds: leafIds(layout), selectedId: active });
+        companionViewHistory.apply(place.companion ?? null, was);
+      });
+      // The job's thread beside a companion's chat comes back with its place, or closes.
+      if (active) useCompanionThread.getState().setThread(active, place.thread ?? null);
       break;
     }
     case 'settings':
@@ -76,6 +95,9 @@ function show(place: NavPlace) {
       break;
     case 'remote':
       useComputers.getState().openPage(place.computerId);
+      break;
+    case 'canvas':
+      openCanvasView(place.id);
       break;
     default:
       useSessions.getState().setView(place.view);
@@ -129,7 +151,16 @@ export function startRecording(): () => void {
   const stopUsage = useUsageView.subscribe(note);
   // So is the computer page on screen.
   const stopComputers = useComputers.subscribe(note);
+  // And the canvas on screen.
+  const stopCanvas = useCanvasView.subscribe(note);
+  // And whether a companion's view is on.
+  const stopCompanionView = useCompanionView.subscribe(note);
+  // And the job thread open beside a companion's chat.
+  const stopThread = useCompanionThread.subscribe(note);
   return () => {
+    stopThread();
+    stopCompanionView();
+    stopCanvas();
     stopSessions();
     stopProject();
     stopUsage();

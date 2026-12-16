@@ -1,7 +1,9 @@
 import { AppWindow, Archive, Check, Clock, Ellipsis, GitBranch, Globe, SquareTerminal, Bell, CircleDashed, Inbox, ListEnd, NotebookPen, ListTree, PencilLine, Pin, PinOff, Repeat, RotateCcw, Search, Settings, Trash2, TriangleAlert, UserRound, Zap } from 'lucide-react';
-import type { SidebarStyle } from '@seshboard/protocol/bridge';
-import { isOtherProviderSession, PROVIDER_NAMES, providerOf, runOfParent as protocolRunOfParent, type CatchUp, type RunView } from '@seshboard/protocol/client';
+import { CanvasList } from '../canvas/CanvasList.tsx';
+import type { SidebarSort, SidebarStyle } from '@seshboard/protocol/bridge';
+import { isOtherProviderSession, startedBy as companionStarter, PROVIDER_NAMES, providerOf, runOfParent as protocolRunOfParent, type CatchUp, type RunView } from '@seshboard/protocol/client';
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { basename, shortAge } from '../../lib/format.ts';
 import { openUnsentList } from '../drafts/UnsentList.tsx';
 import { useDraftPreview, useUnsentCount } from '../drafts/useUnsent.ts';
@@ -44,35 +46,48 @@ import { useTriggers } from '../../state/triggersStore.ts';
 import { useMinimal, usePreferences } from '../../state/preferencesStore.ts';
 import { useLimits } from '../../state/limitsStore.ts';
 import { rowLimitLabel, stoppedBy } from '../../lib/usageLimit.ts';
-import { useSidebar } from '../../state/sidebarStore.ts';
+import { useShownSidebar, useSidebar } from '../../state/sidebarStore.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
 import { openSessionManager } from '../../state/sessionManagerStore.ts';
-import { archivedPlacement, archivedRevealTop, buildListRows, buildSessionList, GROUP_LABEL, doneReason, doneReasonLabel, headerSummary, inScope, isActive, rowStatus, sessionsByHeader, triageOrder, waitingLabel, type HeaderKey, type RowStatus, type SidebarListRow } from '../../state/sidebarRows.ts';
+import { archivedPlacement, archivedRevealTop, buildListRows, buildSessionList, groupLabel, doneReason, doneReasonLabel, headerSummary, inScope, isActive, rowStatus, sessionsByHeader, triageOrder, waitingLabel, type HeaderKey, type RowStatus, type SidebarListRow } from '../../state/sidebarRows.ts';
 import { NO_PICKS, pickGroup, rangePick, stepPick, togglePick, visiblePicks, type Picks } from '../../state/sessionPicks.ts';
 import type { MenuEntry } from '../Menu.tsx';
 import { PROFILE_DOT } from '../profiles/ProfileBadge.tsx';
-import { RAIL_TONE, railShape } from './rail.ts';
+import { laneBarShape, RAIL_TONE, railShape } from './rail.ts';
 import { useRowProfile } from '../../state/profilesStore.ts';
 import { usePopouts } from '../../state/popoutsStore.ts';
 import { ProjectIcon } from '../ProjectIcon.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Kbd } from '../ui/Kbd.tsx';
 import { SectionHeader } from '../ui/SectionHeader.tsx';
+import { CompanionPanel } from '../companions/CompanionPanel.tsx';
 import { inWorktree } from '../worktree/branchMenu.ts';
 import { ProjectFilter, useProjectIconEntries, type RemoteProjectSummary, type SourceSummary } from './ProjectMenu.tsx';
 import { Menu } from '../Menu.tsx';
 import { ProjectGroupRow, ProjectSummaryLine, StateDot } from './ProjectGroupRow.tsx';
 import { SidebarViewButton } from './SidebarViewButton.tsx';
-import { groupedByProject } from './sidebarView.ts';
+import { groupedByComputer, groupedByProject } from './sidebarView.ts';
+import { ComputerGroupRow } from './ComputerGroupRow.tsx';
+import { buildComputerRows } from '../../state/sidebarComputerRows.ts';
 import { thisComputerName } from '../../lib/platform.ts';
 import { agentNameOf, minimalRowTooltip, rowLeading, sessionRowLabel } from './rowLabel.ts';
+import { useSync } from '../../state/syncStore.ts';
+import { SyncFooterState } from '../sync/SyncNotices.tsx';
 import { StarOnGithub } from './StarOnGithub.tsx';
 import { BrowserIntro } from './BrowserIntro.tsx';
+import { CompanionsIntro } from './CompanionsIntro.tsx';
 import { useDeviceAnnouncement } from '../remote/ConnectedDevices.tsx';
 import { ComputerChip, useComputerTint } from '../computers/ComputerChip.tsx';
 import { useComputers } from '../../state/computersStore.ts';
-import { filterBySource, markFromOthers, offlineLine, THIS_COMPUTER } from '../../state/remoteRows.ts';
+import { filterBySource, isRemoteCompanionChat, markFromOthers, offlineLine, THIS_COMPUTER } from '../../state/remoteRows.ts';
 import { openRow, useRemoteRowSplit, useRemoteTreeRuns, useShownRowId } from '../../state/useRemoteRows.ts';
+import { ATTENTION_LABEL, waitedText, waitedWords, type AttentionState } from '@seshboard/protocol/client';
+import { oldestRequest, waitingFor as waitOfRow } from '../../state/attention.ts';
+import { waitingDetail, type WaitingRequest } from '../../state/sidebarOrder.ts';
+import { remoteRowId } from '../../state/remoteSelection.ts';
+import type { WaitingOrder } from '../../state/sidebarRows.ts';
+import { useHeldRead } from '../../state/heldRead.ts';
+import { STATE_FILL, STATE_RING, STATE_TEXT, STATE_TINT, StateSquare } from '../attention/AttentionLook.tsx';
 import { StatusIcon } from './StatusIcon.tsx';
 import { ProviderMark } from '../providers/ProviderMark.tsx';
 import { ARCHIVE, useSessionMenu, type FlagChange } from './useSessionMenu.tsx';
@@ -80,11 +95,16 @@ import { formatKeys, keysFor, matches, modKey } from '../../lib/shortcuts.ts';
 import { useQueueMenu } from '../queue/queueMenu.tsx';
 import { useQueueDrag } from '../queue/useQueueDrag.ts';
 import { QueueRow } from './QueueRow.tsx';
+import { CompanionsSection } from '../companions/CompanionsSection.tsx';
+import { isCompanionSession } from '../../state/companions.ts';
+import { useCompanions } from '../../state/companionsStore.ts';
+import { CompanionAvatar } from '../companions/CompanionAvatar.tsx';
 import { reducedMotion, tween } from './archivedMotion.ts';
 import { usePipelines, runOfParent } from '../../state/pipelinesStore.ts';
 import { runIsActive } from '../../state/pipelines.ts';
 import { parentRunLine, pipelinesRunning, runRowLine, sidebarForest, treeNeedsYouLine } from '../../state/pipelineTree.ts';
 import { orchestratorInfo, orchestratorRowLine, startedBy } from '../../state/orchestrator.ts';
+import { subSessionsWord } from '../../state/subSessions.ts';
 import { useOrchestrators } from '../../state/orchestratorStore.ts';
 import { OrchestratorIcon } from '../orchestrator/OrchestratorOverview.tsx';
 import { usePipelineTree } from '../../state/pipelineTreeStore.ts';
@@ -121,7 +141,7 @@ const rowHeight = (row: SidebarListRow, style: SidebarStyle) =>
         ? HIDDEN_ROW_HEIGHT
         : row.kind === 'group' || row.kind === 'queue-header'
           ? GROUP_HEADER_HEIGHT - (row.first ? 6 : 0)
-          : row.kind === 'project'
+          : row.kind === 'project' || row.kind === 'computer'
             ? PROJECT_ROW_HEIGHT - (row.first ? 4 : 0)
             : row.kind === 'project-summary' || row.kind === 'queue-label'
               ? PROJECT_LINE_HEIGHT
@@ -144,12 +164,12 @@ const pickButton = 'min-w-0 px-1.5!';
  * Needs you can close: the chevron sits in the gutter, pointing down while open, a closed header
  * says what matters inside ("2 unread"), ⌥-click opens or closes them all, and ← → close and open the focused one.
  */
-function GroupHeader({ row, selectAll, onToggle }: { row: Extract<SidebarListRow, { kind: 'group' | 'queue-header' }>; selectAll: ReactNode; onToggle(section: SectionKey, all: boolean): void }) {
+function GroupHeader({ row, sort, selectAll, onToggle }: { row: Extract<SidebarListRow, { kind: 'group' | 'queue-header' }>; sort: SidebarSort; selectAll: ReactNode; onToggle(section: SectionKey, all: boolean): void }) {
   const section = sectionOfHeader(row);
   const status = row.kind === 'group' && (row.group === 'needs-you' || row.group === 'working') ? row.group : row.kind === 'group' && row.group === 'still-working' ? 'working' : null;
   const summary = headerSummary(row);
   const queue = row.kind === 'queue-header';
-  const label = queue ? 'Queue' : GROUP_LABEL[row.group];
+  const label = queue ? 'Queue' : groupLabel(row.group, sort);
   // Minimal mode: no colours and no count badges in the headers; the count is plain text after the name.
   const minimal = useMinimal();
   return (
@@ -187,6 +207,12 @@ function GroupHeader({ row, selectAll, onToggle }: { row: Extract<SidebarListRow
         {queue && <ListEnd size={12} className="shrink-0" aria-hidden />}
         {label}
         {minimal && row.count > 0 && <span className="font-normal tracking-normal text-faint tabular-nums">{row.count}</span>}
+        {/* Waiting for you: how long the sessions waited, added up (Settings › Attention). */}
+        {row.kind === 'group' && row.waitedMs !== undefined && (
+          <span className="ml-auto pl-2 font-medium tracking-normal normal-case tabular-nums" data-waiting-total={row.waitedMs} aria-label={`${waitedWords(row.waitedMs)} in total`}>
+            {waitedText(row.waitedMs)} in total
+          </span>
+        )}
       </SectionHeader>
     </div>
   );
@@ -233,7 +259,7 @@ function ArchivedHeader({ count, open, onToggle, onMenu, action }: { count: numb
   );
 }
 
-/** The Done header's menu: every session in Settings › Sessions (showing Done), or the settings for Done. */
+/** The Done header's menu: every session in Settings › Projects and sessions (showing Done), or the settings for Done. */
 const archivedMenu = (at: { x: number; y: number }): { x: number; y: number; entries: MenuEntry[]; label: string } => ({
   ...at,
   label: 'Done',
@@ -275,6 +301,17 @@ function PickBox({ on, size, onToggle }: { on: boolean; size: number; onToggle()
   );
 }
 
+/**
+ * A waiting row's look (Settings › Attention): its state, whether it shows in the state's colour, how long it waited
+ * (null while the time is off) and its detail.
+ */
+export interface RowAttention {
+  state: AttentionState;
+  colour: boolean;
+  ms: number | null;
+  detail: string | null;
+}
+
 /** Re-renders relative ages (and the archive cut-off) once a minute. */
 function useNow(intervalMs = 60_000): number {
   const [now, setNow] = useState(Date.now());
@@ -308,7 +345,16 @@ export const SessionRow = memo(function SessionRow({
   onMenu,
   onMiddleClick,
   onQuickAction,
+  attention = null,
+  endBar,
+  extraLine,
 }: {
+  /** A bar at the row's right edge in this fill (a companion job's lane colour, `lane-fill`), the rail's mirror. */
+  endBar?: string;
+  /** A line of its own under the row's lines, inside the row (a companion job's "Follow-up · Uncommitted changes"). `label` is its words for the row's name. */
+  extraLine?: { content: ReactNode; label: string };
+  /** Settings › Attention: why it waits, how long (null while the time is off), and the detail for its second line. */
+  attention?: RowAttention | null;
   data: SessionRowData;
   selected: boolean;
   /** Shown in another (inactive) pane. */
@@ -342,7 +388,7 @@ export const SessionRow = memo(function SessionRow({
   onTogglePick(id: string): void;
   onMenu(at: { x: number; y: number }, data: SessionRowData): void;
   onMiddleClick(data: SessionRowData): void;
-  /** Quick actions on hover (Settings › Sidebar): without it, the row has no buttons. */
+  /** Quick actions on hover (Settings › Appearance): without it, the row has no buttons. */
   onQuickAction?(method: QuickActionMethod, data: SessionRowData): void;
 }) {
   if (RENDER_COUNTS) countRender('SessionRow');
@@ -359,6 +405,17 @@ export const SessionRow = memo(function SessionRow({
   // With a project filter on, every row is in that project: the name would only repeat.
   const filtered = useProjects((s) => s.filter !== null) || inProject;
   const status = rowStatus(data);
+  // The companion that started it, when one did: its face on the row, in Waiting for you and To review too.
+  // Its summary says so once indexed; the companion's own list does from the start, as "Started by" over the session.
+  const starterCompanion = useCompanions((s) => {
+    if (remote) return null;
+    const id = data.summary?.startedByCompanion;
+    return (id ? s.companions.find((c) => c.id === id) : null) ?? companionStarter(s.companions, data.id);
+  });
+  // Settings › Attention: why it waits, in its colours (not in Done).
+  const att = archived ? null : attention;
+  // Its colours only while its state's colour is on; off, the row looks as it always did, with the timer.
+  const look = att?.colour ? att : null;
   // Whose session it is: from its transcript, or while it starts (not indexed yet) from what runs it. A session on
   // another computer has neither.
   const hostProvider = useHosts((s) => s.hosts.get(data.id)?.provider ?? null);
@@ -379,14 +436,16 @@ export const SessionRow = memo(function SessionRow({
   const runShown = run && (runRow || expanded !== undefined || runIsActive(run)) ? run : null;
   // An orchestrator (docs/orchestrator.md) says so on its second line, with how many sessions it started.
   const orchestrated = useOrchestrators((s) => (remote ? null : orchestratorInfo(s.orchestrators, data.id)));
-  // Quick actions on hover (Settings › Sidebar): small buttons take the age's place while the pointer is on the row, or
+  // Quick actions on hover (Settings › Appearance): small buttons take the age's place while the pointer is on the row, or
   // once Tab moves into them, and the lines make room for them only then, so titles don't jump. None while picking.
   const quickOn = usePreferences((s) => s.prefs.quickActions);
   const quickShow = usePreferences((s) => s.prefs.quickActionsShow);
   const hosted = useHosts((s) => isActiveHost(s.hosts.get(data.id)));
+  // Where its + starts, as one object that only changes with the projects.
+  const places = useProjects(useShallow((s) => ({ projects: s.projects, questionsDir: s.questionsDir, questionsDirs: s.questionsDirs })));
   const actions = useMemo(
-    () => (onQuickAction && !picking && !remote?.offline ? quickActionsFor(quickRowOf(data, archived, { hosted, runs: runs.values() }), { quickActions: quickOn, quickActionsShow: quickShow }) : []),
-    [onQuickAction, picking, remote, data, archived, hosted, runs, quickOn, quickShow],
+    () => (onQuickAction && !picking && !remote?.offline ? quickActionsFor(quickRowOf(data, archived, { hosted, runs: runs.values(), places }), { quickActions: quickOn, quickActionsShow: quickShow }) : []),
+    [onQuickAction, picking, remote, data, archived, hosted, runs, places, quickOn, quickShow],
   );
   const hideForActions = actions.length ? 'group-hover/row:hidden group-has-[:focus-visible]/row:hidden' : '';
   /** A schedule started it (#173): the repeat icon before its second line. */
@@ -395,6 +454,7 @@ export const SessionRow = memo(function SessionRow({
   const localTrigger = useTriggers((s) => (remote ? null : (s.bySession.get(data.id)?.triggerName ?? null)));
   // Another computer says which of its triggers started it.
   const triggered = remote ? (remote.trigger ?? null) : localTrigger;
+  const starter = remote ? (remote.mine ? 'Me' : (remote.startedBy ?? null)) : (data.summary?.startedBy ?? null);
   // A usage limit stopped it: it waits for the limit (or for you to resume), which its second line and tooltip say.
   const limit = useLimits((s) => stoppedBy(s.state, data.id, data.profileId));
   const limitText = limit && status !== 'running' && status !== 'needs-you' ? rowLimitLabel(limit, now) : null;
@@ -402,6 +462,8 @@ export const SessionRow = memo(function SessionRow({
   const liveCwd = data.live?.cwd && !data.isWorktree && !inWorktree(data.live.cwd) ? data.live.cwd : null;
   const liveBranch = useCheckoutBranches((s) => (liveCwd && s.byCwd.has(liveCwd) ? (s.byCwd.get(liveCwd) ?? 'detached') : null));
   const branch = liveBranch ?? data.branch;
+  // New settings from a sync reached it: it restarts after its turn, or it can be restarted (its banner says how).
+  const syncMark = useSync((st) => (st.afterTurn.has(data.id) ? 'restarts after this turn' : st.notices.has(data.id) ? 'new settings' : null));
   // A reminder that came due (Remind me later): in the unread colour, with a bell, until you open it.
   const reminderText = !archived && !remote && data.summary?.remindAt != null && data.summary.remindedAt != null ? reminderLabel(data.summary.remindAt, data.summary.remindedAt) : null;
   const emphasised = status === 'needs-you' || status === 'running' || status === 'unread' || reminderText !== null;
@@ -414,7 +476,14 @@ export const SessionRow = memo(function SessionRow({
   const doneText = done ? doneReasonLabel(done) : null;
   // What's left, in your words: under the title, but not in Done, where it is kept and hidden.
   const note = archived || remote ? null : (data.summary?.note ?? null);
-  const age = <span className={`shrink-0 text-meta tabular-nums ${ageTone} ${hideForActions}`}>{shortAge(status === 'running' && data.workingSince != null ? data.workingSince : data.updatedAt, now)}</span>;
+  const age =
+    att && att.ms !== null ? (
+      <span className={`shrink-0 text-meta tabular-nums ${look ? `font-semibold ${STATE_TEXT[look.state]}` : ageTone} ${hideForActions}`} data-row-wait={att.ms}>
+        {waitedText(att.ms)}
+      </span>
+    ) : (
+      <span className={`shrink-0 text-meta tabular-nums ${ageTone} ${hideForActions}`}>{shortAge(status === 'running' && data.workingSince != null ? data.workingSince : data.updatedAt, now)}</span>
+    );
   // The line at the row's left edge. With more than one Claude profile it is the profile's colour, on
   // every row, so you see whose account a session uses at a glance; the status then shows in the age's
   // colour, the bold title and the group. With one profile it is the status (needs you, working, unread).
@@ -424,7 +493,9 @@ export const SessionRow = memo(function SessionRow({
   // Minimal mode has no rail: the mark before the title says the state by its shape.
   const minimal = useMinimal();
   const profileRail = profile && !minimal ? PROFILE_DOT[profile.color] : null;
-  const railTone = minimal ? null : (profileRail ?? statusRail);
+  // A waiting state's bar is in its ink (Settings › Attention); a profile's colour still wins, as for the status.
+  const stateRail = look && !inProject ? STATE_FILL[look.state] : null;
+  const railTone = minimal ? null : (profileRail ?? stateRail ?? statusRail);
   const rail = railTone && (
     <span
       className={`${railShape(!picked && (selected || beside))} ${railTone} ${archived && !selected ? 'opacity-50' : ''}`}
@@ -432,10 +503,29 @@ export const SessionRow = memo(function SessionRow({
       aria-hidden
     />
   );
+  // The rail's mirror at the right edge: on the fill while the row is selected, a short bar of its own otherwise.
+  const end = endBar && <span aria-hidden className={`pointer-events-none z-[1] ${laneBarShape(!picked && (selected || beside))} ${endBar}`} data-lane-bar />;
+  // A line under the others, inside the row, so its hover, selection and click are the row's. Compact and minimal rows
+  // wrap onto it.
+  const extra = (indent: string) => extraLine && <span className={`min-w-0 basis-full truncate text-meta leading-4 text-muted ${indent}`} data-row-extra-line>{extraLine.content}</span>;
   const pin = data.pinned && <Pin size={11} className="shrink-0 text-faint" aria-hidden />;
+  // A companion started it (#424): its head says so, wherever the row is listed.
+  const companionMark = starterCompanion && (
+    <span className="flex shrink-0" role="img" aria-label={`Started by ${starterCompanion.name}`} data-row-companion={starterCompanion.id}>
+      <CompanionAvatar companion={starterCompanion} state="default" size={16} labelled={false} />
+    </span>
+  );
   // With quick actions the steps toggle is the toolbar's last button, in the chevron's place, so a click aimed at the
   // chevron never lands on Done. The chevron only shows while the pointer is elsewhere.
   const tree = expanded !== undefined && onToggleTree ? { open: expanded, count: childCount, onToggle: () => onToggleTree(data.id) } : undefined;
+  // A parent of sub-sessions (the Claude app's, start_session's) says how many it holds, before its state.
+  const subCount =
+    tree && tree.count > 0 ? (
+      <span className="flex shrink-0 items-center gap-1" data-row-sub-sessions={tree.count}>
+        <ListTree size={11} className="shrink-0 text-pipeline" aria-hidden />
+        {subSessionsWord(tree.count)} ·
+      </span>
+    ) : null;
   const treeInActions = actions.length > 0 && tree !== undefined;
   const buttons = actions.length + (treeInActions ? 1 : 0);
   const chevron = tree && <TreeChevron open={tree.open} count={tree.count} noun={orchestrated ? 'session' : 'step'} className={hideForActions} onToggle={tree.onToggle} />;
@@ -475,6 +565,8 @@ export const SessionRow = memo(function SessionRow({
   const icon = (size: number) =>
     picking ? (
       <PickBox on={picked} size={size} onToggle={() => onTogglePick(data.id)} />
+    ) : look ? (
+      <StateSquare state={look.state} size={22} />
     ) : inProject ? (
       dot(size)
     ) : (
@@ -503,7 +595,10 @@ export const SessionRow = memo(function SessionRow({
     'data-done-reason': done?.kind,
     'data-picked': picked || undefined,
     'data-has-draft': draft !== null || undefined,
-    'aria-label': [sessionRowLabel({ title: data.title, project: projectName, status, pinned: data.pinned, archived: doneText, note, left: leftLines, reminder: reminderText, picked, beside, ownWindow, draft: draft !== null, agent, pipeline: runShown ? (runRow ? runRowLine(runShown, null) : parentRunLine(runShown, null)) : null, updatedAt: data.updatedAt, now }), scheduled ? 'from a schedule' : null, data.summary && isOtherProviderSession(data.summary) ? `${PROVIDER_NAMES[providerOf(data.summary)]} session` : null, triggered !== null ? `started by ${triggered || 'a trigger'}` : null, limitText, ...opened.map((kind) => `${kind} open`)].filter(Boolean).join(', '),
+    'data-attention': att?.state,
+    // A session a companion started (#424): it turns unread to review like any other, without a notification of its own.
+    'data-companion-started': data.summary?.startedByCompanion ? true : undefined,
+    'aria-label': [sessionRowLabel({ attention: att ? { word: ATTENTION_LABEL[att.state], waited: att.ms === null ? null : waitedWords(att.ms) } : null, title: data.title, project: projectName, status, pinned: data.pinned, archived: doneText, note, left: leftLines, reminder: reminderText, picked, beside, ownWindow, draft: draft !== null, agent, pipeline: runShown ? (runRow ? runRowLine(runShown, null) : parentRunLine(runShown, null)) : null, updatedAt: data.updatedAt, now }), scheduled ? 'from a schedule' : null, data.summary && isOtherProviderSession(data.summary) ? `${PROVIDER_NAMES[providerOf(data.summary)]} session` : null, triggered !== null ? `started by ${triggered || 'a trigger'}` : null, starterCompanion ? `started by ${starterCompanion.name}` : null, limitText, extraLine?.label, ...opened.map((kind) => `${kind} open`)].filter(Boolean).join(', '),
     onClick: (e: MouseEvent) => onClick(e, data),
     // A middle-click archives a finished session, as closing a tab would.
     onAuxClick: (e: MouseEvent) => {
@@ -537,6 +632,7 @@ export const SessionRow = memo(function SessionRow({
       style === 'compact' ? branch : null,
       style === 'compact' ? waitingFor : null,
       limitText,
+      starterCompanion ? `Started by ${starterCompanion.name}. ${starterCompanion.name} follows it.` : null,
       profile ? `Profile: ${profile.name}` : null,
       data.summary?.cwd,
       remote && !away ? `On ${remote.computerName}` : null,
@@ -552,7 +648,10 @@ export const SessionRow = memo(function SessionRow({
   // tinted block the list draws behind them, so they need no fill of their own.
   const surface = picked
     ? ''
-    : selected
+    : look && !minimal
+      ? // A waiting row keeps its state's tint; selected, a ring in its ink says so.
+        `${STATE_TINT[look.state]} ${selected ? `ring-[1.5px] ring-inset ${STATE_RING[look.state]}` : beside ? 'ring-1 ring-inset ring-border' : ''}`
+      : selected
       ? 'bg-selected'
       : beside
         ? 'bg-border/45 ring-1 ring-inset ring-border'
@@ -578,7 +677,7 @@ export const SessionRow = memo(function SessionRow({
     // branch, computer and what is open move to the tooltip.
     const tooltip = minimalRowTooltip({
       title: data.title,
-      waitingFor,
+      waitingFor: look ? [ATTENTION_LABEL[look.state], look.detail].filter(Boolean).join(' · ') : waitingFor,
       project: inProject ? null : projectName,
       branch,
       computer: remote ? (away ?? remote.computerName) : null,
@@ -594,16 +693,18 @@ export const SessionRow = memo(function SessionRow({
     const tone = status === 'needs-you' ? 'font-semibold text-text' : selected ? 'text-text' : archived ? 'text-muted' : 'text-text/85';
     return withActions(
       // Tight on the left: the mark sits near the row's edge and the title right after it.
-      <button {...common} data-tooltip={tooltip} data-row-minimal style={roomStyle} className={`relative flex h-8 w-full items-center gap-1.5 rounded-md pr-2.5 pl-1.5 text-left text-meta ${surface} ${dim} ${room}`}>
-        {picking ? icon(14) : rowLeading(runRow ? 'run' : 'session', { minimal }) === 'state' ? <StatusIcon status={status} agent={agent} variant="minimal" /> : icon(14)}
+      <button {...common} data-tooltip={tooltip} data-row-minimal style={roomStyle} className={`relative flex w-full items-center gap-1.5 rounded-md pr-2.5 pl-1.5 text-left text-meta ${extraLine ? 'min-h-8 flex-wrap gap-y-0 py-1.5' : 'h-8'} ${surface} ${dim} ${room}`}>
+        {end}
+        {picking ? icon(14) : rowLeading(runRow ? 'run' : 'session', { minimal }) === 'state' ? <StatusIcon status={status} agent={agent} variant="minimal" tone={look ? STATE_TEXT[look.state] : undefined} label={look ? ATTENTION_LABEL[look.state] : undefined} /> : icon(14)}
         <span className={`min-w-0 flex-1 truncate text-body ${tone}`} data-row-title>
           {data.title}
         </span>
         {pin}
         {pen}
         {warning}
-        <span className={`shrink-0 text-meta text-faint tabular-nums ${hideForActions}`}>{shortAge(status === 'running' && data.workingSince != null ? data.workingSince : data.updatedAt, now)}</span>
+        {att && att.ms !== null ? age : <span className={`shrink-0 text-meta text-faint tabular-nums ${hideForActions}`}>{shortAge(status === 'running' && data.workingSince != null ? data.workingSince : data.updatedAt, now)}</span>}
         {chevron}
+        {extra('pl-5')}
       </button>,
     );
   }
@@ -611,10 +712,12 @@ export const SessionRow = memo(function SessionRow({
   if (style === 'compact') {
     return withActions(
       // One line: the state dot, the title and the age. The branch, what it waits for and its computer are in the tooltip.
-      <button {...common} style={roomStyle} className={`relative flex h-8 w-full items-center gap-2 rounded-md px-2.5 text-left text-meta ${surface} ${dim} ${room}`}>
+      <button {...common} style={roomStyle} className={`relative flex w-full items-center gap-2 rounded-md px-2.5 text-left text-meta ${extraLine ? 'min-h-8 flex-wrap gap-y-0 py-1.5' : 'h-8'} ${surface} ${dim} ${room}`}>
         {rail}
-        {picking ? icon(16) : dot(inProject ? 18 : 16)}
+        {end}
+        {picking ? icon(16) : look ? <StateSquare state={look.state} size={16} /> : dot(inProject ? 18 : 16)}
         <span className={`min-w-0 flex-1 truncate text-body ${titleTone}`}>{data.title}</span>
+        {companionMark}
         {pin}
         {windowMark}
         {pen}
@@ -624,6 +727,7 @@ export const SessionRow = memo(function SessionRow({
         {status === 'error' && <span className={`flex shrink-0 ${hideForActions}`}><StatusIcon status={status} agent={agent} /></span>}
         {age}
         {chevron}
+        {extra('pl-6')}
       </button>,
     );
   }
@@ -649,9 +753,16 @@ export const SessionRow = memo(function SessionRow({
       </span>
       <span className="flex h-4 min-w-0 items-center gap-1.5 text-meta text-faint">
         <ProviderMark session={whose} />
+        {companionMark}
         {triggered !== null && <Zap size={11} className="shrink-0 text-trigger" aria-label={`Started by ${triggered || 'a trigger'}`} role="img" data-row-triggered />}
         {scheduled && <Repeat size={11} className="shrink-0" aria-label="From a schedule" role="img" data-row-scheduled />}
-        {reminderText && status !== 'needs-you' ? (
+        {look ? (
+          // Why it waits, in its ink: "Question · Push to #2502, or open a new PR?".
+          <span className={`min-w-0 flex-1 truncate ${STATE_TEXT[look.state]}`} data-row-attention={look.state}>
+            <span className="font-semibold">{ATTENTION_LABEL[look.state]}</span>
+            {look.detail && ` · ${look.detail}`}
+          </span>
+        ) : reminderText && status !== 'needs-you' ? (
           <span className="flex min-w-0 flex-1 items-center gap-1 text-unread" data-row-reminder>
             <Bell size={11} className="shrink-0" aria-hidden />
             <span className="min-w-0 truncate">{[reminderText, note].filter(Boolean).join(' · ')}</span>
@@ -664,9 +775,21 @@ export const SessionRow = memo(function SessionRow({
             <span className="min-w-0 truncate">{note}</span>
           </span>
         ) : reviewText ? (
-          <span className="min-w-0 flex-1 truncate" data-row-review={review}>
-            {!filtered && `${projectName} · `}
-            <span className={status === 'needs-you' ? 'font-medium text-warn' : ''}>{reviewText}</span>
+          <span className="flex min-w-0 flex-1 items-center gap-1" data-row-review={review}>
+            {subCount}
+            <span className="min-w-0 truncate">
+              {!filtered && `${projectName} · `}
+              <span className={status === 'needs-you' ? 'font-medium text-warn' : ''}>{reviewText}</span>
+              {/* Who started it from afar stays on this line too (#419: a session another computer started). */}
+              {starter && !remote?.fromOthers && (
+                <>
+                  {' · '}
+                  <span className="text-remote" data-row-started-by={remote?.mine ? 'me' : 'other'}>
+                    {starter}
+                  </span>
+                </>
+              )}
+            </span>
           </span>
         ) : waitingFor ? (
           <span className="min-w-0 flex-1 truncate font-medium text-warn">{waitingFor}</span>
@@ -694,6 +817,7 @@ export const SessionRow = memo(function SessionRow({
           </span>
         ) : (
           <>
+            {subCount}
             {/* In Done, why comes first, before the branch. */}
             {doneText && status !== 'unread' && (
               <span className="shrink-0" data-row-done={done?.kind}>
@@ -704,14 +828,16 @@ export const SessionRow = memo(function SessionRow({
             {/* Finished with something you haven't read: say so where the branch would be. */}
             <span className="min-w-0 flex-1 truncate">
               {(status === 'unread' ? ['Finished, unread', filtered ? null : projectName].filter(Boolean) : place).join(' · ')}
-              {/* Another person's session on a shared computer: whose it is, or that a search found it among the hidden. */}
+              {syncMark && <span data-row-sync-restart={syncMark}>{` · ${syncMark}`}</span>}
+              {/* Whose it is: Me for mine on another computer, else who started it there, or that a search found it
+                  among the hidden. Here, only a session a paired device started from afar names it. */}
               {remote?.fromOthers ? (
                 <span data-row-from-others> (from others on {remote.computerName})</span>
-              ) : remote?.startedBy ? (
+              ) : starter ? (
                 <>
                   {' · '}
-                  <span className="text-remote" data-row-started-by>
-                    {remote.startedBy}
+                  <span className="text-remote" data-row-started-by={remote?.mine ? 'me' : 'other'}>
+                    {starter}
                   </span>
                 </>
               ) : null}
@@ -726,8 +852,9 @@ export const SessionRow = memo(function SessionRow({
         ))}
         {/* The rail and the age's colour already say needs you, working and unread; the icon is for the rest. With no
             status its empty slot gives way to the terminal and browser marks, so they end under the age. */}
-        {!statusRail && (status || opened.length === 0) && <StatusIcon status={status} agent={agent} />}
+        {!statusRail && !look && (status || opened.length === 0) && <StatusIcon status={status} agent={agent} />}
       </span>
+      {extra('')}
     </span>
   );
 
@@ -735,9 +862,10 @@ export const SessionRow = memo(function SessionRow({
     <button
       {...common}
       style={roomStyle}
-      className={`relative flex w-full items-center gap-2.5 rounded-lg pr-2.5 pl-3 text-left ${style === 'large' ? 'h-12' : 'h-11'} ${surface} ${dim} ${room}`}
+      className={`relative flex w-full items-center gap-2.5 rounded-lg pr-2.5 pl-3 text-left ${extraLine ? `py-1.5 ${style === 'large' ? 'min-h-12' : 'min-h-11'}` : style === 'large' ? 'h-12' : 'h-11'} ${surface} ${dim} ${room}`}
     >
       {rail}
+      {end}
       {/* The project's icon tells rows from different projects apart inside a status group. */}
       {icon(style === 'large' ? 24 : 18)}
       {lines}
@@ -810,25 +938,36 @@ export function Sidebar() {
   const archiveAfterDays = usePreferences((s) => s.prefs.archiveAfterDays);
   const updatePrefs = usePreferences((s) => s.update);
   const sort = usePreferences((s) => s.prefs.sidebarSort);
-  // The View button: grouped by state or by project (with All projects only), and whether Done shows.
+  // The View button: grouped by state, by project (with All projects only) or by computer, and whether Done shows.
   const grouping = usePreferences((s) => s.prefs.sidebarGroup);
   const showDone = usePreferences((s) => s.prefs.sidebarShowDone);
   const byProject = groupedByProject(grouping, projectFilter);
+  const byComputer = groupedByComputer(grouping);
   const folded = useSidebarFolds((s) => s.folded);
   const projectMap = useProjects((s) => s.projects);
   const catchUps = useCatchUp((s) => s.cards);
   const quick = useMemo(() => quickInfoOf(catchUps), [catchUps]);
-  const width = useSidebar((s) => s.width);
+  const savedWidth = useSidebar((s) => s.width);
+  // Drawn at the open width while the frame eases open or closed, so it slides rather than reflows. In a small window the
+  // frame is fitted narrower: the panel takes that width, or its rows would be cut at the frame's edge (the selected row
+  // a grey strip beside the view, the counts gone).
+  const fitted = useShownSidebar();
+  const width = fitted.state === 'open' ? fitted.width : savedWidth;
   // Unsent messages: a pen (and the draft's start) on their rows, the count in the footer (New session's pen is on the nav rail).
   // Only the count: each row selects the start of its own draft (`useDraftPreview`), so a keystroke re-renders one row.
   const unsentCount = useUnsentCount();
 
   const kept = useKeptSessions();
-  const all = useMemo(() => markKept(baseRows, kept).filter((row) => inScope(row, scope)), [baseRows, kept, scope]);
+  // A companion's own sessions show in the Companions section above the list, not in it (#424).
+  const companions = useCompanions((s) => s.companions);
+  const all = useMemo(() => markKept(baseRows, kept).filter((row) => inScope(row, scope) && !isCompanionSession(row.projectRoot, companions)), [baseRows, kept, scope, companions]);
   // Other computers' sessions sit in the same groups; the Computers filter can leave out any computer, this one too.
   // A computer set to Mine leaves out the others' sessions there (its chip's menu counts them); a search still finds
   // them, marked as theirs.
-  const { shown: remoteRows, hidden: othersRows } = useRemoteRowSplit();
+  // Another computer's companion chats are in the Companions section too, as this computer's are.
+  const remoteSplit = useRemoteRowSplit();
+  const remoteRows = useMemo(() => remoteSplit.shown.filter((row) => !isRemoteCompanionChat(row)), [remoteSplit.shown]);
+  const othersRows = useMemo(() => remoteSplit.hidden.filter((row) => !isRemoteCompanionChat(row)), [remoteSplit.hidden]);
   const hidden = useComputers((s) => s.hidden);
   const searchingOthers = search.trim() !== '' && othersRows.length > 0;
   const merged = useMemo(
@@ -846,6 +985,8 @@ export function Sidebar() {
   const started = useMemo(() => startedBy(orchestrators, startedChildren), [orchestrators, startedChildren]);
   const forest = useMemo(() => sidebarForest(merged, runs.values(), now, archiveAfterDays, kept, remoteRuns, started), [merged, runs, now, archiveAfterDays, kept, remoteRuns, started]);
   const openParents = usePipelineTree((s) => s.open);
+  // Sessions read while open keep their section (`heldRead.ts`): the list regroups when one is released.
+  const heldRead = useHeldRead((s) => s.ids);
   const { active, archived, snoozed } = useMemo(
     () => buildSessionList(forest.roots, { search, project: projectFilter, now, archiveAfterDays, children: forest.children }),
     [forest, search, projectFilter, now, archiveAfterDays],
@@ -889,9 +1030,53 @@ export function Sidebar() {
   // The row of what the main area shows: a local session, or one on another computer.
   const shownId = useShownRowId();
   const listSelected = shownId;
+  // Settings › Attention: what each session waits on (this computer's prompts and other computers'), and since when.
+  const attentionShowWaiting = usePreferences((s) => s.prefs.attention.showWaiting);
+  const attentionTable = usePreferences((s) => s.prefs.attention.byState);
+  const ownPrompts = useHosts((s) => s.permissions);
+  const computerLists = useComputers((s) => s.lists);
+  const hostErrors = useHosts((s) => s.hosts);
+  const waitRequests = useMemo<WaitingRequest[]>(
+    () => [...ownPrompts.values(), ...[...computerLists].flatMap(([computerId, list]) => list.prompts.map((p) => ({ ...p, sessionId: remoteRowId({ computerId, sessionId: p.sessionId }) })))],
+    [ownPrompts, computerLists],
+  );
+  const waitingOrder = useMemo<WaitingOrder>(() => ({ sinceOf: (row) => waitOfRow(row, waitRequests, now)?.since ?? null, showWaiting: attentionShowWaiting }), [waitRequests, now, attentionShowWaiting]);
+  /** A row's attention for its look: the state, the wait (while the time shows) and its second line's detail. */
+  const attentionOfRow = (data: SessionRowData): RowAttention | null => {
+    const wait = waitOfRow(data, waitRequests, now);
+    const colour = !!wait && attentionTable[wait.state].colour;
+    // Neither the colour nor the time: the row as it always was.
+    if (!wait || (!colour && !attentionShowWaiting)) return null;
+    const files = catchUps.get(data.id)?.signals.diff?.files ?? null;
+    const detail =
+      wait.state === 'question' || wait.state === 'permission'
+        ? waitingDetail(oldestRequest(data.id, waitRequests))
+        : wait.state === 'review'
+          ? files
+            ? `${files} ${files === 1 ? 'file' : 'files'} changed`
+            : null
+          : (hostErrors.get(data.id)?.error?.split('\n')[0]?.trim() || null);
+    return { state: wait.state, colour, ms: attentionShowWaiting ? wait.ms : null, detail };
+  };
   const rows = useMemo(
     () =>
-      byProject
+      byComputer
+        ? buildComputerRows(active, archived, {
+            thisName: thisComputerName(),
+            thisHidden: hidden.has(THIS_COMPUTER),
+            computers: (computers ?? []).map((c) => ({ id: c.id, name: c.name, offline: c.state !== 'connected' })).filter((c) => !hidden.has(c.id)),
+            folded,
+            searching,
+            selectedId: listSelected,
+            sort,
+            quick,
+            children: forest.children,
+            openParents,
+            queue: queueEntries,
+            archivedOpen: archivedAt === 'list',
+            ...(searching ? { snoozed } : {}),
+          })
+        : byProject
         ? buildProjectRows(active, archived, {
             nameOf: (root) => projectMap.get(root)?.name ?? basename(root),
             folded,
@@ -917,18 +1102,19 @@ export function Sidebar() {
         openParents,
         // Snoozed sessions are out of the list; a search still finds them, under Snoozed.
         ...(searching ? { snoozed } : {}),
+        waiting: waitingOrder,
       }),
-    [active, archived, archivedAt, now, queueEntries, queueReady, closed, listSelected, sort, quick, forest, openParents, searching, snoozed, byProject, projectMap, folded],
+    [active, archived, archivedAt, now, queueEntries, queueReady, closed, listSelected, sort, quick, forest, openParents, searching, snoozed, byProject, byComputer, computers, hidden, projectMap, folded, waitingOrder, heldRead],
   );
-  // The projects on screen, for ⌥-click and Collapse all projects.
-  const projectKeys = useMemo(() => rows.flatMap((row) => (row.kind === 'project' ? [row.key] : [])), [rows]);
+  // The projects (or computers) on screen, for ⌥-click and Collapse all.
+  const projectKeys = useMemo(() => rows.flatMap((row) => (row.kind === 'project' || row.kind === 'computer' ? [row.key] : [])), [rows]);
   const toggleProject = useCallback((key: string, all: boolean) => (all ? useSidebarFolds.getState().toggleAll(key, projectKeys) : useSidebarFolds.getState().toggle(key)), [projectKeys]);
   // The project menu (⋯ on a project's header, or a right-click on it): the one the project filter offers.
   const projectIcons = useProjectIconEntries();
   const [projectMenu, setProjectMenu] = useState<{ root: string; x: number; y: number } | null>(null);
   // ⌥⌘[: Collapse all projects, or Expand all projects when they are all folded.
-  const foldKeys = useRef({ byProject, projectKeys, folded });
-  foldKeys.current = { byProject, projectKeys, folded };
+  const foldKeys = useRef({ byProject: byProject || byComputer, projectKeys, folded });
+  foldKeys.current = { byProject: byProject || byComputer, projectKeys, folded };
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (event.defaultPrevented || !matches(event, 'sidebar.fold-projects')) return;
@@ -1106,7 +1292,7 @@ export function Sidebar() {
   const focusRow = (id: string) =>
     requestAnimationFrame(() => scrollRef.current?.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true }));
   const focusProject = (key: string) => {
-    virtualizer.scrollToIndex(rows.findIndex((r) => r.kind === 'project' && r.key === key), { align: 'auto' });
+    virtualizer.scrollToIndex(rows.findIndex((r) => (r.kind === 'project' || r.kind === 'computer') && r.key === key), { align: 'auto' });
     requestAnimationFrame(() => scrollRef.current?.querySelector<HTMLElement>(`[data-sidebar-project="${CSS.escape(key)}"]`)?.focus({ preventScroll: true }));
   };
 
@@ -1197,7 +1383,7 @@ export function Sidebar() {
         scrollRef.current?.querySelector<HTMLElement>('[data-row-wrap]:hover > [data-session-id]')?.dataset.sessionId;
       const listed = rows.find((r) => r.kind === 'session' && r.data.id === id);
       if (listed?.kind !== 'session') return;
-      const action = quickActionForKey(quickKey, quickRowOf(listed.data, listed.archived, { hosted: isActiveHost(useHosts.getState().hosts.get(listed.data.id)), runs: runs.values() }));
+      const action = quickActionForKey(quickKey, quickRowOf(listed.data, listed.archived, { hosted: isActiveHost(useHosts.getState().hosts.get(listed.data.id)), runs: runs.values(), places: useProjects.getState() }));
       if (!action) return;
       event.preventDefault();
       menus.quickAction(action.method, listed.data);
@@ -1281,7 +1467,7 @@ export function Sidebar() {
     }
     setPicks(NO_PICKS);
     // Grouped by project, ↑ ↓ go through the projects' headers too: a header takes focus, a session opens.
-    const ids = rows.flatMap((r, index) => (r.kind === 'session' ? [{ id: r.data.id, index, project: false }] : r.kind === 'project' ? [{ id: r.key, index, project: true }] : []));
+    const ids = rows.flatMap((r, index) => (r.kind === 'session' ? [{ id: r.data.id, index, project: false }] : r.kind === 'project' || r.kind === 'computer' ? [{ id: r.key, index, project: true }] : []));
     if (ids.length === 0) return;
     const onProject = target.closest<HTMLElement>('[data-sidebar-project]')?.dataset.sidebarProject;
     const current = onProject !== undefined ? ids.findIndex((r) => r.project && r.id === onProject) : ids.findIndex((r) => !r.project && r.id === listSelected);
@@ -1382,7 +1568,7 @@ export function Sidebar() {
   const setSlot = usePanelSlot((s) => s.setSlot);
 
   return (
-    // Drawn at the open width even while the frame around it eases narrower or wider, so it slides rather than reflows.
+    // `width`: the open width while the frame eases, the fitted one in a small window (see above).
     <aside aria-label="Sidebar" className="relative flex h-full shrink-0 flex-col bg-sidebar forced-colors:border-r" style={{ width }} data-sidebar-open>
       {/* The panel's header: the list's name and, for the sessions, the project, the order and the filter. */}
       <div className={`h-10 shrink-0 items-center gap-0.5 px-2 ${otherList ? 'hidden' : 'flex'}`} data-panel-header>
@@ -1443,6 +1629,7 @@ export function Sidebar() {
         aria-hidden={notSessions || undefined}
         data-sidebar-sessions={notSessions ? 'hidden' : 'shown'}
       >
+      <CompanionsSection />
       {noProjects && (
         <div className="mx-3 mb-2 grid justify-items-start gap-1 rounded-lg border border-dashed border-border px-3 py-2.5 text-ui" data-sidebar-onboarding>
           <p className="font-medium text-text">Add a project</p>
@@ -1509,7 +1696,9 @@ export function Sidebar() {
                       style={{ bottom: block.bottom ? SESSION_ROW_GAP[sidebarStyle] : 0 }}
                     />
                   )}
-                  {row.kind === 'project' ? (
+                  {row.kind === 'computer' ? (
+                    <ComputerGroupRow row={row} tabbable={row.key === projectTabStop} onToggle={toggleProject} />
+                  ) : row.kind === 'project' ? (
                     <ProjectGroupRow row={row} tabbable={row.key === projectTabStop} onToggle={toggleProject} onMenu={row.remote ? null : (root, at) => setProjectMenu({ root, ...at })} />
                   ) : row.kind === 'project-summary' ? (
                     <ProjectSummaryLine row={row} />
@@ -1519,7 +1708,7 @@ export function Sidebar() {
                       Queued
                     </p>
                   ) : row.kind === 'group' || row.kind === 'queue-header' ? (
-                    <GroupHeader row={row} selectAll={row.kind === 'group' ? selectAll(row.group) : null} onToggle={toggleSection} />
+                    <GroupHeader row={row} sort={sort} selectAll={row.kind === 'group' ? selectAll(row.group) : null} onToggle={toggleSection} />
                   ) : row.kind === 'hidden' ? (
                     <p className="flex h-full items-start justify-end px-3 text-meta text-faint" data-section-hidden={row.group}>
                       +{row.count} hidden
@@ -1569,6 +1758,7 @@ export function Sidebar() {
                       now={now}
                       tabbable={row.data.id === tabStopId}
                       waitingFor={waitingFor(row.data)}
+                      attention={row.project === undefined ? attentionOfRow(row.data) : null}
                       review={reviewOf(catchUps.get(row.data.id))}
                       outside={(catchUps.get(row.data.id)?.signals.outOfScope.length ?? 0) > 0}
                       inProject={row.project !== undefined}
@@ -1642,6 +1832,9 @@ export function Sidebar() {
       </div>
       {showTabs && <BrowserTabList />}
       {viewList && <div ref={setSlot} className="flex min-h-0 flex-1 flex-col" data-panel-view={list} data-panel-projects={list === 'projects' || undefined} />}
+      {list === 'canvases' && <CanvasList />}
+      {/* A companion's view (#424): only its world. */}
+      {list === 'companion' && <CompanionPanel />}
       {list === 'running' && (
         <div className="flex min-h-0 flex-1 flex-col" data-panel-running>
           <div className="flex h-10 shrink-0 items-center px-2">
@@ -1665,12 +1858,13 @@ export function Sidebar() {
       )}
 
       <BrowserIntro />
+      <CompanionsIntro />
       <StarOnGithub sessions={all.length} />
       </div>
 
       <footer className="flex h-10 shrink-0 items-center gap-2 px-3 text-meta text-muted">
         <div className={showTabs ? 'hidden' : 'contents'}>
-        {/* The count opens every session, in Settings › Sessions. */}
+        {/* The count opens every session, in Settings › Projects and sessions. */}
         <button type="button" onClick={() => openSessionManager()} className="min-w-0 flex-1 truncate rounded text-left hover:text-text" data-tooltip="Manage sessions" data-footer-sessions>
           {all.length} {all.length === 1 ? 'session' : 'sessions'}{liveCount > 0 && ` · ${liveCount} running`}
           {running && <span data-footer-pipelines>{` · ${running}`}</span>}
@@ -1678,6 +1872,7 @@ export function Sidebar() {
           {waiting > 0 && <span className={minimal ? 'text-text' : 'text-warn'}>{` · ${waiting} waiting`}</span>}
           {!complete && loaded && ' · scanning…'}
         </button>
+        <SyncFooterState />
         {/* Minimal mode: no count pill here; catch-up stays in the palette. */}
         {openCount > 0 && !minimal && (
           <Pill

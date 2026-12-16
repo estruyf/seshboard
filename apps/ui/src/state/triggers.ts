@@ -1,5 +1,11 @@
 import {
+  ACTIVE_HOURS_PROBLEM,
   DEFAULT_STATE_LABELS,
+  describeHours,
+  formatNext,
+  hoursChangeAt,
+  inActiveHours,
+  type ActiveHours,
   defaultTriggerName,
   effectiveMaxAtOnce,
   eventRef,
@@ -10,12 +16,14 @@ import {
   triggerSessionTitle,
   type Effort,
   type PermissionMode,
+  type TriggerAfterPause,
   type PipelineRunStatus,
   type ProjectDefaults,
   type StateLabels,
   type Trigger,
   type TriggerEvent,
   type TriggerSave,
+  type TriggerSettings,
   type TriggerSource,
   type TriggerStart,
   type WorktreeBase,
@@ -50,6 +58,43 @@ export const TRIGGER_SOURCES = [
 
 /** The limits a new trigger starts with; Limits stays folded while both are at these. */
 export const LIMIT_DEFAULTS = { atOnce: 3, waiting: 10 } as const;
+
+/** What a new trigger starts with before Triggers settings say otherwise (the engine's defaults). */
+export const NEW_TRIGGER_DEFAULTS: TriggerSettings['newTriggers'] = { waiting: 'none', maxWaiting: LIMIT_DEFAULTS.waiting, intervalMinutes: 5, profileId: null, model: null, workspace: 'worktree', stateLabels: false, doneWhenFinished: false };
+
+/**
+ * What happens to events that don't fit under a trigger's limit, as the three choices say it (the editor's Waiting list,
+ * Triggers settings' New triggers): `none` looks again at the next check, `list` keeps a waiting list of up to N, `skip`
+ * (a list of 0) only starts what fits right now.
+ */
+export type WaitingChoice = 'none' | 'list' | 'skip';
+export const WAITING_CHOICES: ReadonlyArray<{ value: WaitingChoice; label: string }> = [
+  { value: 'none', label: 'No waiting list: look again at the next check' },
+  { value: 'list', label: 'Keep a waiting list' },
+  { value: 'skip', label: "Skip what doesn't fit" },
+];
+
+export const waitingChoice = (waiting: 'list' | 'none', maxWaiting: number): WaitingChoice => (waiting === 'none' ? 'none' : maxWaiting === 0 ? 'skip' : 'list');
+
+/** The fields a choice sets; a list of up to 0 is the skip choice, so Keep a waiting list needs at least 1. */
+export function waitingFields(choice: WaitingChoice, maxWaiting: number): { waiting: 'list' | 'none'; maxWaiting: number } {
+  if (choice === 'none') return { waiting: 'none', maxWaiting };
+  if (choice === 'skip') return { waiting: 'list', maxWaiting: 0 };
+  return { waiting: 'list', maxWaiting: maxWaiting > 0 ? maxWaiting : LIMIT_DEFAULTS.waiting };
+}
+
+/** Which trigger goes first when something is short (the cap over all triggers, starts per day, the usage guard). */
+export type TriggerPriority = Trigger['priority'];
+export const PRIORITIES: ReadonlyArray<{ value: TriggerPriority; label: string }> = [
+  { value: 'high', label: 'High' },
+  { value: 'normal', label: 'Normal' },
+  { value: 'low', label: 'Low' },
+];
+export const PRIORITY_NAME: Record<TriggerPriority, string> = { high: 'High', normal: 'Normal', low: 'Low' };
+/** A trigger's priority; Normal for one from an engine that doesn't send it yet. */
+export const priorityOf = (trigger: Partial<Pick<Trigger, 'priority'>>): TriggerPriority => trigger.priority ?? 'normal';
+/** 0 for High, 1 for Normal, 2 for Low: what sorts first. */
+export const priorityRank = (priority: string): number => PRIORITIES.findIndex((p) => p.value === priority);
 
 /** What the editor holds while you change it. */
 export interface TriggerForm {
@@ -88,10 +133,26 @@ export interface TriggerForm {
   workspace: 'current' | 'worktree';
   baseRef: WorktreeBase;
   maxAtOnce: number;
+  /** What happens to events that don't fit under `maxAtOnce`: they wait (up to `maxWaiting`, 0 skips them), or are found again at the next check. */
+  waiting: 'list' | 'none';
   maxWaiting: number;
+  priority: TriggerPriority;
+  /** What happens with what came in while it was off: Triggers settings' choice (`default`), or its own. */
+  afterPause: TriggerAfterPause;
+  /** Its own window of the week; null: Triggers settings' active hours, or any time. */
+  activeHours: ActiveHours | null;
   intervalMinutes: number;
   paused: boolean;
+  /** Watch only: a dry run that records what it would start and starts nothing. */
+  watchOnly: boolean;
 }
+
+/** The editor's After a pause, time off or quiet hours, in its order: the default first, which a new trigger starts on. */
+export const AFTER_PAUSE_CHOICES: ReadonlyArray<{ value: TriggerAfterPause; label: string; detail: string }> = [
+  { value: 'default', label: 'Use the default', detail: '' },
+  { value: 'start', label: 'Start what came in', detail: 'Oldest first, within its limits, whatever the turn-on asks. Each item is looked at again before it starts.' },
+  { value: 'skip', label: 'Skip it', detail: 'What came in is marked as seen, whatever the turn-on asks. Only what comes in after starts.' },
+];
 
 /** The sources a trigger can be saved with. */
 export type TriggerKind = TriggerSource['kind'];
@@ -125,7 +186,12 @@ const safeMode = (mode: PermissionMode | null | undefined): PermissionMode => (m
  * with, and a worktree when the project sets nothing, so more than one can run. `from` is New session's prompt and
  * choices (Start ▾ › Start when…).
  */
-export function newTriggerForm(projectRoot: string, defaults: ProjectDefaults | null | undefined, from: Partial<Pick<TriggerForm, 'prompt' | 'profileId' | 'model' | 'effort' | 'permissionMode' | 'workspace' | 'baseRef' | 'start' | 'pipelineId'>> = {}): TriggerForm {
+export function newTriggerForm(
+  projectRoot: string,
+  defaults: ProjectDefaults | null | undefined,
+  from: Partial<Pick<TriggerForm, 'prompt' | 'profileId' | 'model' | 'effort' | 'permissionMode' | 'workspace' | 'baseRef' | 'start' | 'pipelineId'>> = {},
+  fresh: TriggerSettings['newTriggers'] = NEW_TRIGGER_DEFAULTS,
+): TriggerForm {
   const start = from.start ?? 'session';
   return {
     id: null,
@@ -140,24 +206,30 @@ export function newTriggerForm(projectRoot: string, defaults: ProjectDefaults | 
     assignee: '@me',
     collaboratorsOnly: true,
     // Off, so What happens on GitHub? starts folded: the trigger changes nothing on the issue until you say so.
-    stateLabels: { on: false, ...DEFAULT_STATE_LABELS },
+    stateLabels: { on: fresh.stateLabels, ...DEFAULT_STATE_LABELS },
     assignOnPickUp: false,
     prompt: from.prompt?.trim() || defaultPrompt('issues', start),
     start,
     pipelineId: from.pipelineId ?? null,
     unattended: false,
     autoPush: false,
-    doneWhenFinished: false,
-    profileId: from.profileId ?? null,
-    model: from.model ?? defaults?.model ?? null,
+    doneWhenFinished: fresh.doneWhenFinished,
+    profileId: from.profileId ?? fresh.profileId,
+    model: from.model ?? fresh.model ?? defaults?.model ?? null,
     effort: from.effort ?? defaults?.effort ?? null,
     permissionMode: safeMode(from.permissionMode ?? defaults?.permissionMode),
-    workspace: from.workspace ?? defaults?.workspace ?? 'worktree',
+    // Triggers settings' workspace wins once it is changed from the worktree; until then the project's own default does.
+    workspace: from.workspace ?? (fresh.workspace !== 'worktree' ? fresh.workspace : (defaults?.workspace ?? 'worktree')),
     baseRef: from.baseRef ?? defaults?.baseRef ?? 'fresh',
     maxAtOnce: LIMIT_DEFAULTS.atOnce,
-    maxWaiting: LIMIT_DEFAULTS.waiting,
-    intervalMinutes: 5,
+    waiting: fresh.waiting,
+    maxWaiting: fresh.maxWaiting,
+    priority: 'normal',
+    afterPause: 'default',
+    activeHours: null,
+    intervalMinutes: fresh.intervalMinutes,
     paused: false,
+    watchOnly: false,
   };
 }
 
@@ -196,10 +268,24 @@ export function triggerForm(trigger: Trigger): TriggerForm {
     workspace: trigger.draft.workspace,
     baseRef: trigger.draft.baseRef,
     maxAtOnce: trigger.maxAtOnce,
+    waiting: trigger.waiting ?? 'list',
     maxWaiting: trigger.maxWaiting,
+    priority: priorityOf(trigger),
+    afterPause: trigger.afterPause ?? 'default',
+    activeHours: trigger.activeHours ?? null,
     intervalMinutes: trigger.intervalMinutes,
     paused: trigger.paused,
+    watchOnly: trigger.watchOnly ?? false,
   };
+}
+
+/**
+ * The form for a whole trigger an agent drafted (or Open in editor): its fields, as `id` says (null: a new trigger). A new
+ * trigger always starts with Triggers settings' waiting list, whatever the draft says; a changed one keeps its own.
+ */
+export function formFromDraft(draft: Trigger, id: string | null, fresh: TriggerSettings['newTriggers'] = NEW_TRIGGER_DEFAULTS): TriggerForm {
+  const form = { ...triggerForm(draft), id };
+  return id === null ? { ...form, waiting: fresh.waiting, maxWaiting: fresh.maxWaiting } : form;
 }
 
 /** The source a form describes. */
@@ -245,7 +331,7 @@ export function formProblem(form: TriggerForm): string | null {
   if (form.kind === 'issues' && form.which !== 'label' && !form.assignee.trim()) return 'Pick who the issues are assigned to.';
   if (form.kind === 'reviews' && form.which !== 'label' && !form.assignee.trim()) return 'Pick whose review the pull requests ask for.';
   if (stateLabelsUnnamed(form)) return 'Give every state label a name.';
-  return triggerProblem({ name: form.name, prompt: form.prompt, source: formSource(form), draft: { permissionMode: form.permissionMode }, start: formStart(form) });
+  return triggerProblem({ name: form.name, prompt: form.prompt, source: formSource(form), draft: { permissionMode: form.permissionMode }, start: formStart(form), activeHours: form.activeHours });
 }
 
 /** Whether state labels are on with one of the source's labels left without a name. */
@@ -267,13 +353,18 @@ export function formToSave(form: TriggerForm): TriggerSave {
     start: formStart(form),
     draft: { profileId: form.profileId, model: form.model, effort: form.effort, permissionMode: safeMode(form.permissionMode) as Exclude<PermissionMode, 'bypassPermissions'>, workspace: form.workspace, baseRef: form.baseRef },
     maxAtOnce: form.start === 'session' && form.workspace === 'current' ? 1 : clamp(form.maxAtOnce, TRIGGER_LIMITS.atOnce),
+    waiting: form.waiting,
     maxWaiting: clamp(form.maxWaiting, TRIGGER_LIMITS.waiting),
+    priority: form.priority,
+    afterPause: form.afterPause,
+    activeHours: form.activeHours,
     intervalMinutes: clamp(form.intervalMinutes, TRIGGER_LIMITS.interval),
     // State labels are for issues and reviews; Assign to me for a label alone, since with an assignee every issue has one.
     stateLabels: hasStateLabels(form.kind) ? form.stateLabels : { ...form.stateLabels, on: false },
     assignOnPickUp: issues && form.which === 'label' && form.assignOnPickUp,
     doneWhenFinished: form.doneWhenFinished,
     paused: form.paused,
+    watchOnly: form.watchOnly,
   };
 }
 
@@ -339,15 +430,17 @@ export function triggerSummary(
 }
 
 /** The editor's sections, in order: issues and reviews triggers can do something on GitHub, CI's can't. */
-export type TriggerSection = 'when' | 'which' | 'github' | 'start' | 'limits';
-export const triggerSections = (kind: TriggerForm['kind']): TriggerSection[] => (hasStateLabels(kind) ? ['when', 'which', 'github', 'start', 'limits'] : ['when', 'which', 'start', 'limits']);
+export type TriggerSection = 'when' | 'which' | 'github' | 'start' | 'hours' | 'limits';
+export const triggerSections = (kind: TriggerForm['kind']): TriggerSection[] => (hasStateLabels(kind) ? ['when', 'which', 'github', 'start', 'hours', 'limits'] : ['when', 'which', 'start', 'hours', 'limits']);
 
-/** A section's number, by its place: CI's are 1 to 4. */
+/** A section's number, by its place: CI's are 1 to 5. */
 export const sectionNumber = (kind: TriggerForm['kind'], section: TriggerSection) => triggerSections(kind).indexOf(section) + 1;
 
 /** Which section the form's problem (`formProblem`) is in, or `name` for the title; null when there is none. */
 export function problemSection(form: TriggerForm): TriggerSection | 'name' | null {
-  if (!formProblem(form)) return null;
+  const problem = formProblem(form);
+  if (!problem) return null;
+  if (problem === ACTIVE_HOURS_PROBLEM) return 'hours';
   const issues = form.kind === 'issues';
   const filtered = issues || form.kind === 'reviews';
   if (filtered && ((form.which !== 'assignee' && !form.label.trim()) || (form.which !== 'label' && !form.assignee.trim()))) return 'which';
@@ -357,10 +450,11 @@ export function problemSection(form: TriggerForm): TriggerSection | 'name' | nul
   return startProblem || form.name.trim() ? 'start' : 'name';
 }
 
-/** Whether a section may show as one line: GitHub with nothing to do on the issue or pull request, Limits at their defaults. */
+/** Whether a section may show as one line: GitHub with nothing to do on the issue or pull request, When may it run? on Any time, Limits at their defaults (After a pause on Use the default too). */
 export function foldable(form: TriggerForm, section: TriggerSection): boolean {
   if (section === 'github') return hasStateLabels(form.kind) && !form.stateLabels.on && !(form.kind === 'issues' && form.which === 'label' && form.assignOnPickUp);
-  if (section === 'limits') return formToSave(form).maxAtOnce === LIMIT_DEFAULTS.atOnce && form.maxWaiting === LIMIT_DEFAULTS.waiting;
+  if (section === 'hours') return form.activeHours === null;
+  if (section === 'limits') return formToSave(form).maxAtOnce === LIMIT_DEFAULTS.atOnce && form.waiting === 'none' && form.priority === 'normal' && form.afterPause === 'default';
   return false;
 }
 
@@ -377,13 +471,30 @@ export function keptFolds(folded: ReadonlySet<TriggerSection>, form: TriggerForm
   return kept.length === folded.size ? folded : new Set(kept);
 }
 
-/** A folded Limits' line: "3 sessions at once, up to 10 events waiting". */
-export function limitsLine(form: Pick<TriggerForm, 'start' | 'workspace' | 'maxAtOnce' | 'maxWaiting'>): string {
+/**
+ * A folded Limits' line: "3 sessions at once, no waiting list", with "high priority" when it isn't Normal, and its own
+ * choice after a pause when it has one.
+ */
+export function limitsLine(form: Pick<TriggerForm, 'start' | 'workspace' | 'maxAtOnce' | 'waiting' | 'maxWaiting'> & { priority?: TriggerPriority; afterPause?: TriggerAfterPause }): string {
   const pipeline = form.start === 'pipeline';
   const atOnce = !pipeline && form.workspace === 'current' ? 1 : form.maxAtOnce;
   const unit = pipeline ? (atOnce === 1 ? 'run' : 'runs') : atOnce === 1 ? 'session' : 'sessions';
-  return `${atOnce} ${unit} at once, up to ${form.maxWaiting} ${form.maxWaiting === 1 ? 'event' : 'events'} waiting`;
+  const rest = form.waiting === 'none' ? 'no waiting list' : form.maxWaiting === 0 ? "skips what doesn't fit" : `up to ${form.maxWaiting} ${form.maxWaiting === 1 ? 'event' : 'events'} waiting`;
+  const after = form.afterPause === 'skip' ? ', skips what came in after a pause' : form.afterPause === 'start' ? ', starts what came in after a pause' : '';
+  return `${atOnce} ${unit} at once, ${rest}${form.priority && form.priority !== 'normal' ? `, ${PRIORITY_NAME[form.priority].toLowerCase()} priority` : ''}${after}`;
 }
+
+/** Whether a trigger's own hours let it run now, and when that changes: "Active now, quiet from today 18:00". */
+export function hoursStatus(hours: ActiveHours, now: number): string {
+  const change = hoursChangeAt(hours, now);
+  const when = change === null ? null : formatNext(change, now).replace(/^(Today|Tomorrow)/, (word) => word.toLowerCase());
+  // A window has a day, so one that never changes is open all the time.
+  if (inActiveHours(hours, now)) return when ? `Active now, quiet from ${when}.` : 'Active now, all the time.';
+  return `Quiet now, active from ${when}.`;
+}
+
+/** A folded When may it run?: Triggers settings' hours, which a trigger without its own follows, or any time. */
+export const hoursLine = (settings: ActiveHours | null): string => (settings ? `Same as Triggers settings: ${describeHours(settings)}` : 'Any time');
 
 /** The footer's line: what the first check does. */
 export const firstCheckLine = (kind: TriggerKind) =>
@@ -438,20 +549,22 @@ export function cardEvents(events: readonly TriggerEvent[]): TriggerEvent[] {
   return [...events].sort((a, b) => rank(a) - rank(b) || (a.status === 'waiting' && b.status === 'waiting' ? a.createdAt - b.createdAt : b.createdAt - a.createdAt));
 }
 
-/** How many of a trigger's sessions are busy, and how many events wait. */
+/** How many of a trigger's sessions are busy, how many events wait, and how many failed to start. */
 export function triggerCounts(trigger: Pick<Trigger, 'maxAtOnce' | 'draft'>, events: readonly TriggerEvent[], busy: (event: TriggerEvent) => boolean) {
   return {
     busy: events.filter(busy).length,
     max: effectiveMaxAtOnce(trigger),
     waiting: events.filter((e) => e.status === 'waiting').length,
     skipped: events.filter((e) => e.status === 'skipped').length,
+    failed: events.filter((e) => e.status === 'failed').length,
   };
 }
 
-/** The pill after a trigger's name: "2 of 3 busy", "1 waiting", "Paused", or nothing. */
-export function statusPill(trigger: Pick<Trigger, 'paused'>, counts: { busy: number; max: number; waiting: number }): { text: string; tone: 'working' | 'muted' | 'caution' } | null {
+/** The pill after a trigger's name: "2 of 3 busy", "1 failed to start", "1 waiting", "Paused", or nothing. */
+export function statusPill(trigger: Pick<Trigger, 'paused'>, counts: { busy: number; max: number; waiting: number; failed?: number }): { text: string; tone: 'working' | 'muted' | 'caution' } | null {
   if (trigger.paused) return { text: 'Paused', tone: 'caution' };
   if (counts.busy > 0) return { text: `${counts.busy} of ${counts.max} busy`, tone: 'working' };
+  if (counts.failed) return { text: `${counts.failed} failed to start`, tone: 'caution' };
   if (counts.waiting > 0) return { text: `${counts.waiting} waiting`, tone: 'muted' };
   return null;
 }
@@ -464,19 +577,30 @@ export function pausedLine(trigger: Pick<Trigger, 'paused' | 'pausedReason' | 'f
   return trigger.failures >= 5 ? `Paused after ${trigger.failures} failed checks: ${reason}.` : /^imported/i.test(reason) ? `${reason}.` : `Paused: ${reason}.`;
 }
 
+/**
+ * Why a waiting event waits when a limit over all triggers holds it ("waits: 6 at once across all triggers", "waits: day
+ * limit reached", "waits: usage above 80%", "waits: outside active hours"); null when it only waits for its own trigger's slot.
+ */
+export const waitReason = (event: Pick<TriggerEvent, 'status' | 'reason'>): string | null => (event.status === 'waiting' && event.reason?.startsWith('waits:') ? event.reason.trim() : null);
+
 /** The second line of an event row: what it is, and where it stands. */
 export function eventDetail(event: TriggerEvent, now: number, extra: { position?: number; of?: number } = {}): string {
   const at = clock(event.startedAt ?? event.createdAt, now);
   const what = event.kind === 'ci' ? [eventRef(event), event.fields.commit ? `commit ${event.fields.commit}` : null, at] : [event.kind === 'pr' ? 'review' : 'issue'];
   switch (event.status) {
     case 'waiting':
-      return [...what.slice(0, event.kind === 'ci' ? 2 : 1), `waiting for a slot${extra.position ? ` · ${extra.position} of ${extra.of}` : ''}`].filter(Boolean).join(' · ');
+      return [...what.slice(0, event.kind === 'ci' ? 2 : 1), waitReason(event) ?? 'waiting for a slot', extra.position ? `${extra.position} of ${extra.of}` : null].filter(Boolean).join(' · ');
     case 'queued':
       return [...what, `in the queue: ${event.reason ?? 'a limit holds it'}`].filter(Boolean).join(' · ');
     case 'skipped':
       return `skipped: ${event.reason ?? 'no reason'}`;
     case 'replaced':
       return `replaced: ${event.reason ?? 'a newer failure took its place'}`;
+    case 'watched':
+      return `would start · ${at}`;
+    case 'failed':
+      // "couldn't start, tries again at the next check (1 of 3): …" or "couldn't start after 3 tries: …".
+      return event.reason ?? "couldn't start";
     case 'started':
       return event.kind === 'ci' ? what.filter(Boolean).join(' · ') : event.kind === 'pr' ? `review · started ${at}` : `issue · picked up ${at}`;
   }
@@ -495,7 +619,7 @@ export function speakEvent(event: TriggerEvent, state: EventSessionState | null,
         : `${event.fields.workflow || 'CI'} failed on ${event.fields.branch || 'the branch'}, run ${event.fields.number || event.fields.run || ''}`;
   const where =
     event.status === 'waiting'
-      ? `waiting for a slot${extra.position ? `, ${extra.position} of ${extra.of}` : ''}`
+      ? `${waitReason(event)?.replace(/^waits: /, 'waiting, ') ?? 'waiting for a slot'}${extra.position ? `, ${extra.position} of ${extra.of}` : ''}`
       : event.status === 'started'
         ? state === 'working'
           ? 'working'
@@ -504,6 +628,8 @@ export function speakEvent(event: TriggerEvent, state: EventSessionState | null,
             : 'finished'
         : event.status === 'queued'
           ? 'in the queue'
+          : event.status === 'watched'
+            ? 'would start'
           : `${event.status}, ${event.reason ?? ''}`.replace(/, $/, '');
   return `${what}, ${where}`;
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_PREFERENCES, DEFAULT_SOUNDS, FILE_LINK_CLICK_REVISION, mergePreferences, resolveSound, sanitizePreferences, type SoundList, type SoundPrefs } from './bridge.ts';
+import { sanitizeHelperModel } from './autoModel.ts';
+import { asksSkimMarks, DEFAULT_PREFERENCES, NAV_RAIL_ITEMS, NEW_USER_PREFERENCES, DEFAULT_SOUNDS, FILE_LINK_CLICK_REVISION, mergePreferences, preferencesFromDisk, resolveSound, sanitizePreferences, type SoundList, type SoundPrefs } from './bridge.ts';
 
 describe('contextWarning preference', () => {
   it('warns about a large context from 60%, and asks on quitting only once until turned on', () => {
@@ -51,7 +52,7 @@ describe('sidebarCollapsed preference (removed)', () => {
 
 describe('nav rail preferences', () => {
   it('shows every item in the default order by default', () => {
-    expect(DEFAULT_PREFERENCES.navRailOrder).toEqual(['home', 'sessions', 'upcoming', 'activity', 'browser', 'projects', 'computers', 'running']);
+    expect(DEFAULT_PREFERENCES.navRailOrder).toEqual(['home', 'sessions', 'upcoming', 'triggers', 'activity', 'canvases', 'browser', 'projects', 'computers', 'running']);
     expect(DEFAULT_PREFERENCES.navRailHidden).toEqual([]);
   });
 
@@ -62,12 +63,17 @@ describe('nav rail preferences', () => {
 
   it("keeps the rail's order with every item once, a missing one at its own place", () => {
     expect(sanitizePreferences({ navRailOrder: ['browser', 'home', 'sessions', 'upcoming', 'activity', 'projects', 'computers', 'running'] })).toEqual({
-      navRailOrder: ['browser', 'home', 'sessions', 'upcoming', 'activity', 'projects', 'computers', 'running'],
+      // Triggers and Canvases, which came later, go right after Upcoming and Activity.
+      navRailOrder: ['browser', 'home', 'sessions', 'upcoming', 'triggers', 'activity', 'canvases', 'projects', 'computers', 'running'],
     });
     expect(sanitizePreferences({ navRailOrder: ['activity', 'home', 'new', 'settings', 'activity'] })).toEqual({
-      navRailOrder: ['activity', 'sessions', 'upcoming', 'home', 'browser', 'projects', 'computers', 'running'],
+      navRailOrder: ['activity', 'canvases', 'sessions', 'upcoming', 'triggers', 'home', 'browser', 'projects', 'computers', 'running'],
     });
     expect(sanitizePreferences({ navRailOrder: 'home' })).toEqual({});
+    // A canvas of yours keeps its place among the items; anything else that is not an item is left out.
+    expect(sanitizePreferences({ navRailOrder: ['~fm', 'home', 'sessions', 'upcoming', 'triggers', 'activity', 'canvases', 'browser', 'projects', 'computers', 'running', 'fm', '~fm', '~BAD'] }).navRailOrder).toEqual(['~fm', 'home', 'sessions', 'upcoming', 'triggers', 'activity', 'canvases', 'browser', 'projects', 'computers', 'running']);
+    // Triggers, which came later, goes right after Upcoming, wherever you moved that.
+    expect(sanitizePreferences({ navRailOrder: ['upcoming', 'home', 'sessions', 'activity', 'canvases', 'browser', 'projects', 'computers', 'running'] }).navRailOrder).toEqual(['upcoming', 'triggers', 'home', 'sessions', 'activity', 'canvases', 'browser', 'projects', 'computers', 'running']);
   });
 });
 
@@ -173,6 +179,28 @@ describe('minimal mode, code highlighting and project colours', () => {
     const old = { colorScheme: 'dark', themeId: 'nord' };
     const prefs = { ...DEFAULT_PREFERENCES, ...sanitizePreferences(old) };
     expect([prefs.minimalMode, prefs.codeHighlighting, prefs.projectColors]).toEqual([false, true, true]);
+  });
+});
+
+describe('companions on the nav rail', () => {
+  it('keeps the place of a pinned companion and drops anything that is not one', () => {
+    const order = sanitizePreferences({ navRailOrder: ['home', '@0b6f4c1e-2f3a-4c55-9d1e-7a8b9c0d1e2f', ...NAV_RAIL_ITEMS.slice(1), '@bad id', '@'] }).navRailOrder!;
+    expect(order.slice(0, 3)).toEqual(['home', '@0b6f4c1e-2f3a-4c55-9d1e-7a8b9c0d1e2f', 'sessions']);
+    expect(order).not.toContain('@bad id');
+    expect(order).not.toContain('@');
+  });
+});
+
+describe('companion animations', () => {
+  it('are Lively by default, also in a file saved before they existed', () => {
+    expect(DEFAULT_PREFERENCES.companionAnimations).toBe('lively');
+    expect({ ...DEFAULT_PREFERENCES, ...sanitizePreferences({ colorScheme: 'dark' }) }.companionAnimations).toBe('lively');
+  });
+
+  it('keep Lively, Calm and Off, and drop anything else', () => {
+    for (const value of ['lively', 'calm', 'off'] as const) expect(sanitizePreferences({ companionAnimations: value })).toEqual({ companionAnimations: value });
+    expect(sanitizePreferences({ companionAnimations: 'wild' })).toEqual({});
+    expect(sanitizePreferences({ companionAnimations: true })).toEqual({});
   });
 });
 
@@ -300,10 +328,10 @@ describe('githubStar preference', () => {
 describe('notification and sound preferences', () => {
   const sounds = (extra: Partial<SoundPrefs> = {}): SoundPrefs => ({ ...DEFAULT_SOUNDS, ...extra });
 
-  it('notifies and stays quiet on a fresh install, with a different sound for each moment', () => {
+  it('notifies and plays sounds on a fresh install, a question with a needed OK\'s sound and a different one for each other moment', () => {
     const fresh = { ...DEFAULT_PREFERENCES, ...sanitizePreferences(undefined) };
     expect(fresh.notifications).toEqual({ enabled: true, reminders: true, badgeReminders: false });
-    expect(fresh.sounds).toEqual({ enabled: false, byEvent: { needsYou: 'Ping', finished: 'Glass', error: 'Basso', actionEnded: 'Pop' }, volume: 0.5, revision: 2 });
+    expect(fresh.sounds).toEqual({ enabled: true, byEvent: { question: 'Ping', needsYou: 'Ping', finished: 'Glass', error: 'Basso', actionEnded: 'Pop' }, volume: 0.5, projectActions: true, revision: 2 });
     expect(new Set(Object.values(fresh.sounds.byEvent)).size).toBe(4);
   });
 
@@ -317,12 +345,14 @@ describe('notification and sound preferences', () => {
 
     it('keep sounds someone picked', () => {
       const picked = { needsYou: 'Ping', finished: 'Hero', error: 'Glass', actionEnded: 'Glass' };
-      expect(saved(picked)?.byEvent).toEqual(picked);
+      // A question keeps the sound it played with them: Needs you's.
+      expect(saved(picked)?.byEvent).toEqual({ question: 'Ping', ...picked });
+      expect(saved({ ...picked, question: 'Hero' })?.byEvent.question).toBe('Hero');
     });
 
     it('happens once: the same sounds picked after it stay', () => {
       const glass = { needsYou: 'Ping', finished: 'Glass', error: 'Glass', actionEnded: 'Glass' };
-      expect(saved(glass, { revision: 2 })?.byEvent).toEqual(glass);
+      expect(saved(glass, { revision: 2 })?.byEvent).toEqual({ question: 'Ping', ...glass });
     });
   });
 
@@ -341,18 +371,18 @@ describe('notification and sound preferences', () => {
 
     it('plays Needs input for Needs you, and Session complete for the three other moments', () => {
       expect(old({ sounds: true, soundComplete: 'Hero', soundNeedsInput: 'Tink' }).sounds).toEqual(
-        sounds({ enabled: true, byEvent: { needsYou: 'Tink', finished: 'Hero', error: 'Hero', actionEnded: 'Hero' } }),
+        sounds({ enabled: true, byEvent: { question: 'Tink', needsYou: 'Tink', finished: 'Hero', error: 'Hero', actionEnded: 'Hero' } }),
       );
     });
 
     it('gives each moment its own sound when the old ones were never changed', () => {
-      expect(old({}).sounds?.byEvent).toEqual({ needsYou: 'Ping', finished: 'Glass', error: 'Basso', actionEnded: 'Pop' });
+      expect(old({}).sounds?.byEvent).toEqual({ question: 'Ping', needsYou: 'Ping', finished: 'Glass', error: 'Basso', actionEnded: 'Pop' });
     });
 
     it('keeps None (null) as none for every moment it played for, in every combination', () => {
-      expect(old({ soundComplete: null, soundNeedsInput: null }).sounds?.byEvent).toEqual({ needsYou: 'none', finished: 'none', error: 'none', actionEnded: 'none' });
-      expect(old({ soundComplete: null }).sounds?.byEvent).toEqual({ needsYou: 'Ping', finished: 'none', error: 'none', actionEnded: 'none' });
-      expect(old({ soundNeedsInput: null }).sounds?.byEvent).toEqual({ ...{ needsYou: 'Ping', finished: 'Glass', error: 'Basso', actionEnded: 'Pop' }, needsYou: 'none' });
+      expect(old({ soundComplete: null, soundNeedsInput: null }).sounds?.byEvent).toEqual({ question: 'none', needsYou: 'none', finished: 'none', error: 'none', actionEnded: 'none' });
+      expect(old({ soundComplete: null }).sounds?.byEvent).toEqual({ question: 'Ping', needsYou: 'Ping', finished: 'none', error: 'none', actionEnded: 'none' });
+      expect(old({ soundNeedsInput: null }).sounds?.byEvent).toEqual({ ...{ needsYou: 'Ping', finished: 'Glass', error: 'Basso', actionEnded: 'Pop' }, question: 'none', needsYou: 'none' });
     });
 
     it('keeps the volume', () => {
@@ -363,7 +393,7 @@ describe('notification and sound preferences', () => {
 
     it('moves a file that has only some of the old settings', () => {
       expect(sanitizePreferences({ sounds: true }).sounds).toEqual(sounds({ enabled: true }));
-      expect(sanitizePreferences({ soundVolume: 0.8 }).sounds).toEqual(sounds({ volume: 0.8 }));
+      expect(sanitizePreferences({ soundVolume: 0.8 }).sounds).toEqual(sounds({ volume: 0.8, enabled: false }));
     });
   });
 
@@ -403,11 +433,75 @@ describe('notification and sound preferences', () => {
   });
 
   it('plays a missing sound as the fallback, and none as none', () => {
-    const list: SoundList = { sounds: ['chimes', 'Windows Ding'], fallback: { needsYou: 'Windows Ding', finished: 'chimes', error: 'chimes', actionEnded: 'chimes' } };
+    const list: SoundList = { sounds: ['chimes', 'Windows Ding'], fallback: { question: 'chimes', needsYou: 'Windows Ding', finished: 'chimes', error: 'chimes', actionEnded: 'chimes' } };
     expect(resolveSound('Windows Ding', list, 'finished')).toBe('Windows Ding');
     expect(resolveSound('Glass', list, 'finished')).toBe('chimes');
     expect(resolveSound('Ping', list, 'needsYou')).toBe('Windows Ding');
     expect(resolveSound('none', list, 'finished')).toBeNull();
-    expect(resolveSound('Glass', { sounds: [], fallback: { needsYou: null, finished: null, error: null, actionEnded: null } }, 'finished')).toBeNull();
+    expect(resolveSound('Glass', { sounds: [], fallback: { question: null, needsYou: null, finished: null, error: null, actionEnded: null } }, 'finished')).toBeNull();
+  });
+});
+
+describe('setupCompletedAt preference', () => {
+  it('is null on a fresh install, so the first launch setup opens', () => {
+    expect(preferencesFromDisk(undefined).setupCompletedAt).toBeUndefined();
+    expect(preferencesFromDisk({}).setupCompletedAt).toBeUndefined();
+    expect({ ...DEFAULT_PREFERENCES, ...preferencesFromDisk(null) }.setupCompletedAt).toBeNull();
+  });
+
+  it('is 0 for preferences saved before the setup existed, so they never see it uninvited', () => {
+    expect(preferencesFromDisk({ minimalMode: false }).setupCompletedAt).toBe(0);
+  });
+
+  it('keeps a time, and null while the setup is not finished', () => {
+    expect(preferencesFromDisk({ minimalMode: true, setupCompletedAt: 1_700_000_000_000 }).setupCompletedAt).toBe(1_700_000_000_000);
+    expect(preferencesFromDisk({ minimalMode: true, setupCompletedAt: null }).setupCompletedAt).toBeNull();
+    expect(preferencesFromDisk({ setupCompletedAt: 0 }).setupCompletedAt).toBe(0);
+  });
+
+  it('falls back by the same rule for a wrong value', () => {
+    expect(preferencesFromDisk({ minimalMode: true, setupCompletedAt: 'soon' }).setupCompletedAt).toBe(0);
+    expect(preferencesFromDisk({ minimalMode: true, setupCompletedAt: -5 }).setupCompletedAt).toBe(0);
+    expect(preferencesFromDisk({ setupCompletedAt: 'soon' }).setupCompletedAt).toBeUndefined();
+  });
+
+  it('a change leaves it alone', () => {
+    expect(sanitizePreferences({ minimalMode: true })).toEqual({ minimalMode: true });
+    expect(sanitizePreferences(mergePreferences({ ...DEFAULT_PREFERENCES }, { minimalMode: true })).setupCompletedAt).toBeNull();
+    expect(sanitizePreferences({ setupCompletedAt: 'soon' })).toEqual({});
+  });
+});
+
+describe('the helper model preference', () => {
+  const picked = { profileId: 'copilot-1', model: 'gpt-6-luna' };
+  it('sanitizeHelperModel keeps a profile and a model, and turns anything else into Haiku (null)', () => {
+    expect(sanitizeHelperModel(picked)).toEqual(picked);
+    expect(sanitizeHelperModel({ ...picked, extra: 1 })).toEqual(picked);
+    for (const bad of [null, undefined, 'copilot', 3, [], {}, { profileId: '', model: 'm' }, { profileId: 'p', model: '' }, { profileId: 'p' }, { profileId: 1, model: 'm' }]) expect(sanitizeHelperModel(bad)).toBeNull();
+  });
+  it('sanitizePreferences keeps a saved choice, resets a broken one to null and leaves an absent one out', () => {
+    expect(sanitizePreferences({ helperModel: picked })).toEqual({ helperModel: picked });
+    expect(sanitizePreferences({ helperModel: { profileId: 'p' } })).toEqual({ helperModel: null });
+    expect(sanitizePreferences({})).toEqual({});
+    expect(DEFAULT_PREFERENCES.helperModel).toBeNull();
+  });
+});
+
+describe('catch-up and Skim, off by default', () => {
+  it('a fresh install has no catch-up summaries and the conversation in full', () => {
+    const fresh = { ...DEFAULT_PREFERENCES, ...NEW_USER_PREFERENCES, ...preferencesFromDisk(undefined) };
+    expect(fresh).toMatchObject({ catchUpSummaries: false, conversationView: 'full', skimMarks: true });
+  });
+
+  it('what was saved stays, on as well as off', () => {
+    for (const saved of [{ catchUpSummaries: true, conversationView: 'skim' }, { catchUpSummaries: false, conversationView: 'full' }]) {
+      expect({ ...DEFAULT_PREFERENCES, ...preferencesFromDisk({ minimalMode: false, ...saved }) }).toMatchObject(saved);
+    }
+  });
+
+  it('asks for the keep line only in Skim, with the switch on', () => {
+    expect(asksSkimMarks({ conversationView: 'skim', skimMarks: true })).toBe(true);
+    expect(asksSkimMarks({ conversationView: 'skim', skimMarks: false })).toBe(false);
+    expect(asksSkimMarks({ conversationView: 'full', skimMarks: true })).toBe(false);
   });
 });

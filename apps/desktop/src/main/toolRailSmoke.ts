@@ -1,5 +1,5 @@
 import type { BrowserWindow } from 'electron';
-import { waitInPage } from './pageDriver.ts';
+import { settle, waitInPage } from './pageDriver.ts';
 
 // The smoke steps for the rail of tools at a session's right edge. They open and close panels in the session on screen
 // and change nothing else.
@@ -161,6 +161,15 @@ export async function runPanelLauncherStep(win: BrowserWindow, shot: (name: stri
   // Its left edge resizes it, as every panel's does: ← widens it by one step, → narrows it back.
   const resize = q('[data-panel-launcher-panel] [data-panel-resize]');
   if (!(await js(`!!${resize}`))) return 'the empty side panel has no edge to drag';
+  // An earlier step can leave a stored width wider than the room lets the panel be (it shows at most half the session
+  // area), so ← would change the stored width and not what is on screen: narrow it with → until the screen shows it.
+  await js(`${resize}.focus()`);
+  for (let i = 0; i < 12 && (await js(`Number(${resize}.getAttribute('aria-valuenow')) > ${panel}.getBoundingClientRect().width - 10`)); i++) {
+    const stored = await js(`${resize}.getAttribute('aria-valuenow')`);
+    await js(`${resize}.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))`);
+    await waitInPage(win, `${resize}.getAttribute('aria-valuenow') !== ${JSON.stringify(stored)}`, 1_000);
+  }
+  await settle(win);
   const before = (await js(`${panel}.getBoundingClientRect().width`)) as number;
   await js(`${resize}.focus(); ${resize}.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))`);
   if (!(await waitInPage(win, `${panel}.getBoundingClientRect().width > ${before} + 10`, 3_000))) return '← on the edge did not widen the empty side panel';
@@ -208,10 +217,14 @@ export async function runPanelLauncherStep(win: BrowserWindow, shot: (name: stri
   const sheet = await waitInPage(win, `!!${q('[data-narrow-panel]')} && !!${panel} && Math.abs(${panel}.getBoundingClientRect().width - ${q('[data-narrow-panel]')}.getBoundingClientRect().width) <= 1`, 3_000);
   const narrow = sheet ? await centred('in the narrow sheet') : null;
   if (sheet) await shot('side-panel-launcher-narrow');
+  // In the sheet, Side, Half and Full mean nothing: ‹ Conversation takes their place, so the way back is in the panel.
+  const sheetBack = sheet ? await waitInPage(win, `!!${panel}.querySelector('[data-panel-conversation="sheet"]') && !${panel}.querySelector('[data-panel-size]')`, 3_000) : true;
   win.setBounds(bounds);
   if (!(await waitInPage(win, `!${q('[data-narrow-panel]')} && !!${panel}`, 3_000))) return 'widening the window again did not bring the empty side panel back beside the conversation';
   if (!sheet) return 'in a narrow window the empty side panel is not a sheet over the conversation';
   if (narrow) return narrow;
+  if (!sheetBack) return 'the narrow sheet shows Side, Half and Full instead of ‹ Conversation';
+  if (!(await waitInPage(win, `!!${panel}.querySelector('[data-panel-size]') && !${panel}.querySelector('[data-panel-conversation="sheet"]')`, 3_000))) return 'beside the conversation again, the empty side panel has no Side, Half and Full';
   await js(`${launcher}.querySelector('[data-panel-launcher-item]').focus()`);
   // Esc closes the empty panel; then open it again for the pick.
   await js(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);

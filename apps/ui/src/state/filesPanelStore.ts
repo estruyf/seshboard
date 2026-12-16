@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type { TouchedFiles } from '../components/files/touchedFiles.ts';
 import { useRightPanel } from './rightPanelStore.ts';
+import { readShowIgnored, writeShowIgnored } from './showIgnored.ts';
 
 /** What the Files panel shows: the tree and the viewer, or Search in files. */
 export type FilesMode = 'files' | 'search';
@@ -114,6 +115,8 @@ interface FilesPanelState {
   treeWidth: number;
   /** The tree is hidden (at Full, its toggle). */
   treeHidden: boolean;
+  /** The tree shows the files git ignores (and dotfiles outside git). On unless the user turned it off. */
+  showIgnored: boolean;
   get(sessionId: string): SessionFiles;
   setOpen(sessionId: string, open: boolean): void;
   setFull(sessionId: string, full: boolean): void;
@@ -129,6 +132,7 @@ interface FilesPanelState {
   command(sessionId: string, kind: 'find' | 'goto' | 'search'): void;
   setTreeWidth(width: number): void;
   setTreeHidden(hidden: boolean): void;
+  setShowIgnored(show: boolean): void;
 }
 
 export const useFilesPanel = create<FilesPanelState>()((set, get) => {
@@ -149,6 +153,7 @@ export const useFilesPanel = create<FilesPanelState>()((set, get) => {
       }),
     treeWidth: clampTreeWidth(Number(read(TREE_WIDTH_KEY) ?? TREE_DEFAULT_WIDTH)),
     treeHidden: read(TREE_HIDDEN_KEY) === 'on',
+    showIgnored: readShowIgnored(),
     get: (sessionId) => get().sessions.get(sessionId) ?? restoredOnce(sessionId),
     setOpen: (sessionId, open) => {
       update(sessionId, (f) => ({ ...f, open, full: open ? f.full : false }));
@@ -192,6 +197,10 @@ export const useFilesPanel = create<FilesPanelState>()((set, get) => {
     setTreeHidden: (treeHidden) => {
       write(TREE_HIDDEN_KEY, treeHidden ? 'on' : 'off');
       set({ treeHidden });
+    },
+    setShowIgnored: (showIgnored) => {
+      writeShowIgnored(showIgnored);
+      set({ showIgnored });
     },
   };
 });

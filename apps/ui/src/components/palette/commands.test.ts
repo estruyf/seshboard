@@ -43,6 +43,8 @@ function context(over: Partial<PaletteContext> = {}): PaletteContext {
     queue: { count: 0, readyCount: 0, firstReady: null },
     schedules: 0,
     triggers: 0,
+    triggersOn: true,
+    schedulesOn: true,
     pipelines: 0,
     sessionPipelines: 0,
     orchestratorId: null,
@@ -79,6 +81,8 @@ function context(over: Partial<PaletteContext> = {}): PaletteContext {
     reviewComments: 0,
     canContinueInVSCode: false,
     computers: [],
+    companions: [],
+    sync: null,
     ...over,
   };
 }
@@ -121,6 +125,15 @@ describe('when(): always', () => {
     expect(ids(context({ catchUpFolded: true }))).toContain('catch-up-folded-off');
     expect(ids(context({ catchUpFolded: null }))).not.toContain('catch-up-folded-on');
     expect(ids(context({ catchUpFolded: null }))).not.toContain('catch-up-folded-off');
+  });
+
+  it('offers Do not disturb for an hour while off, and more time or Turn off while on', () => {
+    expect(ids(context())).toEqual(expect.arrayContaining(['dnd-hour', 'dnd-for']));
+    expect(ids(context())).not.toContain('dnd-off');
+    expect(ids(context({ dnd: 'timed' }))).toEqual(expect.arrayContaining(['dnd-off', 'dnd-add', 'dnd-for']));
+    expect(ids(context({ dnd: 'timed' }))).not.toContain('dnd-hour');
+    // Until you turn it off: nothing to add to.
+    expect(ids(context({ dnd: 'until-off' }))).not.toContain('dnd-add');
   });
 
   it('turns notifications and sounds on or off', () => {
@@ -337,6 +350,12 @@ describe('when(): a session is open', () => {
     expect(api.sessionRequest).toHaveBeenCalledWith('ask');
   });
 
+  it('offers to run in the background only while Claude Code runs a command or an agent', () => {
+    const host = { state: 'running' as const, contextTokens: 10, supportsEffort: true };
+    expect(ids(inSession({ running: true, host }))).not.toContain('background');
+    expect(ids(inSession({ running: true, host: { ...host, canBackground: true } }))).toContain('background');
+  });
+
   it('stops Claude only while it runs here, and goes to what it waits for', () => {
     expect(ids(inSession({ running: true }))).not.toContain('stop');
     const running = inSession({ running: true, host: { state: 'running', contextTokens: 10, supportsEffort: true } });
@@ -453,7 +472,7 @@ describe('when(): New session and Settings', () => {
   it('jumps to every other Settings page while Settings is open', () => {
     expect(groupIds(context(), 'settings')).toEqual([]);
     const pages = groupIds(context({ view: 'settings', settingsSection: 'theme' }), 'settings');
-    expect(pages).toEqual(expect.arrayContaining(['settings-general', 'settings-sidebar', 'settings-profiles', 'settings-focus', 'settings-backup', 'settings-diagnostics']));
+    expect(pages).toEqual(expect.arrayContaining(['settings-overview', 'settings-general', 'settings-profiles', 'settings-notifications', 'settings-sync', 'settings-diagnostics']));
     expect(pages).not.toContain('settings-theme');
   });
 });
@@ -607,6 +626,16 @@ describe('project pages and worktrees', () => {
     byId(ctx, 'triggers-here')!.run!(api, ctx);
     expect(api.openProject).toHaveBeenCalledWith('/work/app', 'triggers');
     expect(ids(context({ projects: [] }))).not.toContain('triggers-page');
+  });
+});
+
+describe('device sync', () => {
+  it('offers Sync now while sync is on, and Set up sync… only while it is off', () => {
+    expect(ids(context({ sync: 'on' }))).toContain('sync-now');
+    expect(ids(context({ sync: 'on' }))).not.toContain('sync-setup');
+    expect(ids(context({ sync: 'off' }))).toContain('sync-setup');
+    expect(ids(context({ sync: 'off' }))).not.toContain('sync-now');
+    expect(ids(context({ sync: null }))).not.toContain('sync-now');
   });
 });
 

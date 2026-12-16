@@ -4,7 +4,7 @@ import { fileIconId } from '../../lib/fileIcons.ts';
 import { useFileIcons, wantFileIcon } from '../../state/fileIconStore.ts';
 
 /**
- * A file's or folder's icon from the VS Code icon theme of Settings › Theme › File icons. Takes its 16px while the
+ * A file's or folder's icon from the VS Code icon theme of Settings › Appearance › File icons. Takes its 16px while the
  * icon loads, so the name doesn't move when it arrives.
  */
 export function FileIcon({ theme, path, dir, open, light }: { theme: FileIconTheme; path: string; dir: boolean; open: boolean; light: boolean }) {

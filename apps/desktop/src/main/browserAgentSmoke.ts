@@ -1,7 +1,11 @@
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
 import type { BrowserWindow } from 'electron';
-import { BROWSER_SCRIPTS_ENV, type BrowserToolRequest, type BrowserToolResult } from '@seshboard/protocol/bridge';
+import { BLOCKED, BROWSER_TOOLS, blockedResult, toCallToolResult, type BrowserToolRequest, type BrowserToolResult } from '@seshboard/protocol/bridge';
+import { isLocalFilePage } from '@seshboard/protocol/client';
 import { waitInPage } from './pageDriver.ts';
 
 // The smoke step for the browser tools: main's side of them, called as the engine would, on a small page served on this
@@ -89,9 +93,19 @@ export async function runBrowserAgentStep(win: BrowserWindow, deps: BrowserAgent
     const logged = await run('console');
     if (!logged.text.includes('[error] smoke: something broke')) return `console: ${logged.text}`;
     const gone = await run('click', { ref: 'e999' });
-    if (!gone.error || !gone.text.includes('new browser_snapshot')) return `a gone ref: ${gone.text}`;
+    if (!gone.error || !gone.text.includes('new snapshot')) return `a gone ref: ${gone.text}`;
+    // The session's History starts on this session's pages, the agent's open marked as the agent's.
+    const page = `document.querySelector('[data-current-session="${sessionId}"] [data-web-preview-more]')`;
+    await js(`${page}?.click()`);
+    if (!(await waitInPage(win, "!!document.querySelector('[data-page-history]')", 3_000))) return 'the session\'s page menu has no History…';
+    await js("document.querySelector('[data-page-history]').click()");
+    const agentRow = `[...document.querySelectorAll('[data-browser-history-dialog="${sessionId}"] [data-browser-history-visit]')].find((r) => r.textContent.includes('Smoke form') && r.querySelector('[data-browser-history-agent]'))`;
+    const listed = await waitInPage(win, agentRow, 3_000);
+    const rowsText = String(await js("[...document.querySelectorAll('[data-browser-history-visit]')].map((r) => r.textContent).join(' | ')"));
+    await js("document.querySelector('[data-browser-history-search]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))");
+    if (!listed) return `the session's History did not list the agent's page as the agent's (rows: ${rowsText})`;
     await deps.shot('browser-agent');
-    return `ok: opened ${url} in the session's tab, a snapshot with refs, typed and clicked (the page said Hello Ada), clicked a button in a hidden layer, a ${Math.round((shot.image.data.length * 3) / 4 / 1024)} KB picture, the console's error, a gone ref refused`;
+    return `ok: opened ${url} in the session's tab, listed in the session's History as the agent's, a snapshot with refs, typed and clicked (the page said Hello Ada), clicked a button in a hidden layer, a ${Math.round((shot.image.data.length * 3) / 4 / 1024)} KB picture, the console's error, a gone ref refused`;
   } finally {
     server.close();
     deps.setPrefs(before);
@@ -99,8 +113,59 @@ export async function runBrowserAgentStep(win: BrowserWindow, deps: BrowserAgent
 }
 
 /**
+ * Files in the browser: `open` with a path loads an HTML file on this computer in the session's tab, its script beside
+ * it loads (a relative address in its folder) and can use storage, a file above its folder is refused, and a path with
+ * no file says so. `dir` is a throwaway folder (in the smoke profile).
+ */
+export async function runBrowserFileStep(win: BrowserWindow, deps: BrowserAgentSmokeDeps, dir: string): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const before = deps.prefs();
+  const site = join(dir, 'smoke files', 'site');
+  mkdirSync(site, { recursive: true });
+  writeFileSync(join(dir, 'smoke files', 'secret.txt'), 'secret');
+  writeFileSync(join(site, 'index.html'), '<!doctype html><title>Smoke file</title><h1 id="h">Waiting</h1><p id="p">Outside: ?</p><script src="app.js"></script>');
+  writeFileSync(
+    join(site, 'app.js'),
+    "localStorage.setItem('smoke', 'kept'); document.getElementById('h').textContent = 'Script ran, ' + localStorage.getItem('smoke');" +
+      " fetch('../secret.txt').then((r) => r.status, () => 'refused').then((s) => { document.getElementById('p').textContent = 'Outside: ' + s; });",
+  );
+  try {
+    deps.setPrefs({ browserEnabled: true, browserControl: true });
+    if (!(await js("!!document.querySelector('[data-current-session]')"))) {
+      await js("document.querySelector('[data-go-home]')?.click()");
+      await waitInPage(win, "!!document.querySelector('[data-session-list] [data-session-id]')", 3_000);
+      await js("document.querySelector('[data-session-list] [data-session-id]')?.click()");
+      await waitInPage(win, "!!document.querySelector('[data-current-session]')", 5_000);
+    }
+    const sessionId = (await js("document.querySelector('[data-current-session]')?.dataset.currentSession ?? null")) as string | null;
+    if (!sessionId) return 'no session on screen';
+    const run = (tool: BrowserToolRequest['tool'], args: Record<string, unknown> = {}) => deps.run({ sessionId, tool, args });
+
+    const file = join(site, 'index.html');
+    const opened = await run('open', { url: file });
+    if (opened.error || !opened.text.includes('Smoke file') || !opened.text.includes(file)) return `open: ${opened.text}`;
+    const where = await run('where');
+    if (!isLocalFilePage(where.url)) return `where: ${where.url}`;
+    let snapshot = await run('snapshot');
+    for (let i = 0; i < 20 && !/Outside: (404|refused)/.test(snapshot.text); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      snapshot = await run('snapshot');
+    }
+    if (!snapshot.text.includes('heading 1: Script ran, kept')) return `the script beside the page:
+${snapshot.text}`;
+    if (!/Outside: (404|refused)/.test(snapshot.text)) return `a file above the folder:
+${snapshot.text}`;
+    const missing = await run('open', { url: join(site, 'missing.html') });
+    if (!missing.error || !missing.text.includes('There is no file')) return `a missing file: ${missing.text}`;
+    return 'ok: opened an HTML file by its path in the session’s tab, its script beside it ran and used storage, a file above its folder was refused, a missing file said so';
+  } finally {
+    deps.setPrefs(before);
+  }
+}
+
+/**
  * Browser server: the `browser` MCP server agents start runs as this app (Node mode), lists its tools (evaluate and
- * network only when started with scripts on), and answers a call with a clear error when it has no Seshboard to reach
+ * network too, whatever Allow scripts in pages says), and answers a call with a clear error when it has no Seshboard to reach
  * (started outside a session).
  */
 export async function runBrowserServerStep(server: { command: string; args: string[]; env: Record<string, string> }): Promise<string> {
@@ -134,8 +199,7 @@ export async function runBrowserServerStep(server: { command: string; args: stri
     const init = await ask('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'smoke', version: '1' } });
     if ((init?.serverInfo as { name?: string } | undefined)?.name !== 'seshboard-browser') return `the server did not start (${JSON.stringify(init ?? null)})`;
     const tools = ((await ask('tools/list', {}))?.tools as Array<{ name: string }> | undefined)?.map((t) => t.name) ?? [];
-    const expected = server.env[BROWSER_SCRIPTS_ENV] === '1' ? 'open,snapshot,read,click,type,press,screenshot,console,evaluate,network' : 'open,snapshot,read,click,type,press,screenshot,console';
-    if (tools.join() !== expected) return `the server lists ${JSON.stringify(tools)}`;
+    if (tools.join() !== BROWSER_TOOLS.join()) return `the server lists ${JSON.stringify(tools)}`;
     const call = await ask('tools/call', { name: 'snapshot', arguments: {} });
     const text = (call?.content as Array<{ text: string }> | undefined)?.[0]?.text ?? '';
     if (call?.isError !== true || !text.includes('not reachable')) return `outside a session, a call answered ${JSON.stringify(call ?? null)}`;
@@ -198,11 +262,11 @@ export async function runBrowserScriptsStep(win: BrowserWindow, deps: BrowserAge
 
     const opened = await run('open', { url });
     if (opened.error || !opened.text.includes('Smoke long')) return `open: ${opened.text}`;
-    // Off: refused, with where to turn it on.
+    // Off: refused, with the code the conversation's card reads.
     const off = await run('evaluate', { script: 'document.title' });
-    if (!off.error || !off.text.includes('Allow scripts in pages')) return `evaluate with scripts off: ${off.text}`;
+    if (!off.error || off.blocked !== 'scripts-off') return `evaluate with scripts off: ${off.text}`;
     const offNetwork = await run('network');
-    if (!offNetwork.error) return `network with scripts off: ${offNetwork.text}`;
+    if (!offNetwork.error || offNetwork.blocked !== 'scripts-off') return `network with scripts off: ${offNetwork.text}`;
 
     // read needs no scripts: the long page in parts.
     const first = await run('read');
@@ -256,5 +320,160 @@ export async function runBrowserScriptsStep(win: BrowserWindow, deps: BrowserAge
   } finally {
     server.close();
     deps.setPrefs(before);
+  }
+}
+
+/**
+ * A page that needs a page's clocks to go on: the button's click waits for animation frames and the end of a
+ * transition, as a dialog does that fades out before its page loads. A hidden page gets neither, unless an agent works
+ * in it (`agentPages.ts`).
+ */
+const CLOCKS_PAGE = `<!doctype html><title>Smoke dialog</title>
+<div id="box" style="opacity: 1; transition: opacity 120ms"><h1>Load scripts?</h1><button id="go">Load scripts</button></div>
+<p id="out">Waiting</p>
+<script>
+document.getElementById('go').onclick = () => {
+  const box = document.getElementById('box');
+  box.addEventListener('transitionend', () => { document.getElementById('out').textContent = 'Went on'; }, { once: true });
+  requestAnimationFrame(() => requestAnimationFrame(() => { box.style.opacity = '0.2'; }));
+};
+</script>`;
+
+export interface BlockedSmokeDeps extends BrowserAgentSmokeDeps {
+  /** The stand-in session, `idle` or `closed` (the engine's `smokeQueueHost`). No agent runs behind it. */
+  host(sessionId: string, state: 'idle' | 'closed'): void;
+  /** Messages in its conversation, as its agent would have written them (the engine's `smokeLive`). */
+  live(sessionId: string, messages: Array<{ type: 'user' | 'assistant'; uuid: string; content: unknown; timestamp: string }>): void;
+  /** What you sent the stand-in, which the engine keeps in a file instead of sending it. */
+  sent(sessionId: string): string[];
+  /** The session the next steps work in, opened again at the end. */
+  home(): Promise<void>;
+}
+
+/**
+ * The blocked cards (docs/browser.md, When Seshboard stops the agent), in a stand-in session whose calls were really
+ * refused: `evaluate` with scripts off, `screenshot` while the session isn't on screen, and one with the browser off.
+ * One card per reason under its last call; its switch changes the setting at once and folds it to a line with the time,
+ * Try again tells the agent, off again opens the card again, and Show browser opens the panel. Before that, a page goes
+ * on after a click while it is hidden.
+ */
+export async function runBrowserBlockedStep(win: BrowserWindow, deps: BlockedSmokeDeps): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const before = deps.prefs();
+  const sessionId = `smoke-blocked-${randomUUID()}`;
+  const server = createServer((_request, response) => {
+    response.setHeader('content-type', 'text/html');
+    response.end(CLOCKS_PAGE);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+  const run = (tool: BrowserToolRequest['tool'], args: Record<string, unknown> = {}) => deps.run({ sessionId, tool, args });
+  const write = (type: 'user' | 'assistant', content: unknown) => deps.live(sessionId, [{ type, uuid: randomUUID(), content, timestamp: new Date().toISOString() }]);
+  /** The call and its answer in the conversation, as the `browser` server hands it to the agent. */
+  const record = (tool: BrowserToolRequest['tool'], args: Record<string, unknown>, result: BrowserToolResult) => {
+    const id = `toolu_${randomUUID()}`;
+    const answer = toCallToolResult(result);
+    write('assistant', [{ type: 'tool_use', id, name: `mcp__browser__${tool}`, input: args }]);
+    write('user', [{ type: 'tool_result', tool_use_id: id, content: answer.content, ...(answer.isError ? { is_error: true } : {}) }]);
+  };
+  const pane = `[data-current-session="${sessionId}"]`;
+  const row = `document.querySelector('[data-session-list] [data-session-id="${sessionId}"]')`;
+  const cards = (code: string, state = '') => `document.querySelectorAll('${pane} [data-blocked-card="${code}"]${state && `[data-blocked-state="${state}"]`}')`;
+  const inCard = (code: string, selector: string) => `document.querySelector('${pane} [data-blocked-card="${code}"] ${selector}')`;
+  const show = async () => {
+    await js("document.querySelector('[data-session-list]').scrollTop = 0");
+    await waitInPage(win, `!!${row}`, 5_000);
+    await js(`${row}?.click()`);
+    return waitInPage(win, `!!document.querySelector('${pane} textarea[data-composer]')`, 5_000);
+  };
+  const wasSent = async (text: string) => {
+    const until = performance.now() + 3_000;
+    while (!deps.sent(sessionId).includes(text) && performance.now() < until) await new Promise((resolve) => setTimeout(resolve, 50));
+    return deps.sent(sessionId).filter((t) => t === text).length;
+  };
+  try {
+    deps.setPrefs({ browserEnabled: true, browserControl: true, browserScripts: false });
+    deps.host(sessionId, 'idle');
+    if (!(await show())) return 'the stand-in session did not open';
+    const opened = await run('open', { url });
+    if (opened.error || !opened.text.includes('Smoke dialog')) return `open: ${opened.text}`;
+
+    // Off screen, on Home: the click's animation frames and transition still run.
+    await js("document.querySelector('[data-go-home]').click()");
+    if (!(await waitInPage(win, "!document.querySelector('[data-current-session]')", 3_000))) return 'Home did not open';
+    const button = (await run('snapshot')).text.match(/button "Load scripts" \[ref=(e\d+)\]/)?.[1];
+    if (!button) return 'no button in the hidden page\'s snapshot';
+    const clicked = await run('click', { ref: button });
+    if (clicked.error) return `the click in the hidden page: ${clicked.text}`;
+    let after = await run('snapshot');
+    for (const until = performance.now() + 4_000; !after.text.includes('text: Went on') && performance.now() < until; after = await run('snapshot')) await new Promise((resolve) => setTimeout(resolve, 100));
+    if (!after.text.includes('text: Went on')) return `the hidden page did not go on after the click:\n${after.text}`;
+    // A picture does need it on screen.
+    const shot = await run('screenshot');
+    if (!shot.error || shot.blocked !== 'browser-hidden') return `a picture of the hidden page: ${shot.text}`;
+
+    write('user', 'Check the tenant in the browser.');
+    for (const script of ['document.title', 'await fetch("/_api/web")']) {
+      const off = await run('evaluate', { script });
+      if (off.blocked !== 'scripts-off') return `evaluate with scripts off: ${off.text}`;
+      record('evaluate', { script }, off);
+    }
+    record('screenshot', {}, shot);
+    write('assistant', [{ type: 'text', text: 'I can’t go on yet: scripts are off, and the panel is not on screen.' }]);
+    if (!(await show())) return 'the stand-in session did not open again';
+    if (!(await waitInPage(win, `${cards('scripts-off', 'open')}.length === 1 && ${cards('browser-hidden', 'open')}.length === 1`, 5_000)))
+      return `the cards: ${JSON.stringify(await js(`[...document.querySelectorAll('${pane} [data-blocked-card]')].map((c) => c.dataset.blockedCard + ' ' + c.dataset.blockedState)`))}`;
+    const wanted = (await js(`${inCard('scripts-off', '[data-blocked-wanted]')}.innerText`)) as string;
+    if (!wanted.includes('/_api/web')) return `the card is not at the last call it stopped: "${wanted}"`;
+    const text = (await js(`document.querySelector('${pane}').innerText`)) as string;
+    if (text.includes('[seshboard:')) return 'the marker shows in the conversation';
+    if (!text.includes('read tokens and change data as you')) return 'the card does not carry the setting\'s warning';
+    await deps.shot('browser-blocked');
+
+    // The switch: the setting changes at once, the card folds with the time, and the same session can run scripts.
+    await js(`${inCard('scripts-off', '[data-blocked-switch]')}.click()`);
+    if (!(await waitInPage(win, `${cards('scripts-off', 'fixed')}.length === 1`, 3_000)) || !deps.prefs().browserScripts) return 'the switch did not turn scripts on';
+    const line = (await js(`${inCard('scripts-off', '[data-blocked-line]')}.innerText`)) as string;
+    if (!/^Scripts in pages turned on · \d/.test(line)) return `the folded card says "${line}"`;
+    const now = await run('evaluate', { script: 'document.title' });
+    if (now.error || !now.text.includes('Smoke dialog')) return `evaluate after the switch: ${now.text}`;
+    if (!(await waitInPage(win, `document.activeElement === ${inCard('scripts-off', '[data-blocked-retry]')}`, 2_000))) return 'the keyboard did not go on to Try again';
+    await js(`${inCard('scripts-off', '[data-blocked-retry]')}.click()`);
+    if ((await wasSent(BLOCKED['scripts-off'].retry)) !== 1) return `Try again did not tell the agent once: ${JSON.stringify(deps.sent(sessionId))}`;
+    if (!(await waitInPage(win, `!${inCard('scripts-off', '[data-blocked-retry]')}`, 3_000))) return 'Try again stayed';
+    await deps.shot('browser-blocked-fixed');
+    // Off again from the same card, and from Settings' side: the card follows the setting.
+    await js(`${inCard('scripts-off', 'button[data-blocked-line]')}.click()`);
+    if (!(await waitInPage(win, `!!${inCard('scripts-off', '[data-blocked-switch]')}`, 2_000))) return 'the line did not open on the switch';
+    await js(`${inCard('scripts-off', '[data-blocked-switch]')}.click()`);
+    if (!(await waitInPage(win, `${cards('scripts-off', 'open')}.length === 1`, 3_000)) || deps.prefs().browserScripts) return 'the card did not turn scripts off again';
+    deps.setPrefs({ browserScripts: true });
+    if (!(await waitInPage(win, `${cards('scripts-off', 'fixed')}.length === 1`, 3_000))) return 'the card did not follow the setting turned on elsewhere';
+
+    // Show browser, with the panel hidden (Escape keeps its tabs): it opens, the agent hears it, and the picture works.
+    await js(`document.querySelector('${pane} [data-web-preview]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+    if (!(await waitInPage(win, `!document.querySelector('${pane} [data-web-preview]')`, 3_000))) return 'the panel did not hide';
+    await js(`${inCard('browser-hidden', '[data-blocked-show-browser]')}.click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('${pane} [data-web-preview]') && ${cards('browser-hidden', 'fixed')}.length === 1`, 5_000))) return 'Show browser did not open the panel';
+    if ((await wasSent(BLOCKED['browser-hidden'].retry)) !== 1) return 'Show browser did not tell the agent once';
+    const picture = await run('screenshot');
+    if (picture.error || !picture.image) return `the picture after Show browser: ${picture.text}`;
+
+    // The browser itself off: its card turns on both settings it needs.
+    deps.setPrefs({ browserEnabled: false, browserControl: false });
+    const off = await run('snapshot');
+    if (off.blocked !== 'browser-off' || off.text !== blockedResult('browser-off').text) return `a call with the browser off: ${off.text}`;
+    record('snapshot', {}, off);
+    if (!(await waitInPage(win, `${cards('browser-off', 'open')}.length === 1`, 5_000))) return 'no card with the browser off';
+    await js(`${inCard('browser-off', '')}.scrollIntoView({ block: 'center' })`);
+    await deps.shot('browser-blocked-off');
+    await js(`${inCard('browser-off', '[data-blocked-switch]')}.click()`);
+    if (!(await waitInPage(win, `${cards('browser-off', 'fixed')}.length === 1`, 3_000)) || !deps.prefs().browserEnabled || !deps.prefs().browserControl) return 'the switch did not turn the browser on';
+    return 'ok: a hidden page went on after a click, one card per reason at its last call, the switch turned scripts on at once and off again, Try again and Show browser told the agent once each, and the browser\'s switch turned it on';
+  } finally {
+    server.close();
+    deps.host(sessionId, 'closed');
+    deps.setPrefs(before);
+    await deps.home();
   }
 }

@@ -2,7 +2,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, unlin
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { SessionsChanged, TranscriptFileCheck, TranscriptMessage, TranscriptProfileCheck, TranscriptUpdate } from '@seshboard/protocol';
+import type { CardKind, SessionsChanged, TranscriptFileCheck, TranscriptMessage, TranscriptProfileCheck, TranscriptUpdate } from '@seshboard/protocol';
 import { createProjectResolver } from '../claude/projectResolver.ts';
 import type { RawSessionInfo, SessionSource } from '../claude/sessionSource.ts';
 import type { RawSessionMessage } from '../claude/transcript.ts';
@@ -10,6 +10,7 @@ import { openCacheDatabase } from '../db/database.ts';
 import { coalesce } from '../util/coalesce.ts';
 import { removeDir } from '../util/removeDir.ts';
 import { SessionIndex } from './sessionIndex.ts';
+import { companionNewsOf, CompanionStore, companionStarterOf } from '../companions/companionStore.ts';
 import { MultiProfileSource } from '../profiles/profileSources.ts';
 import { diagnoseTranscript, transcriptFindings } from './transcriptDiagnosis.ts';
 import { diffTranscript, TranscriptHub, withNotices } from './transcriptHub.ts';
@@ -59,7 +60,7 @@ function fakeSource(initial: RawSessionInfo[]) {
   return { source, infos, messages };
 }
 
-function setup(infos: RawSessionInfo[], db = openCacheDatabase(join(tempDir(), 'cache.sqlite')), activityDelayMs?: number) {
+function setup(infos: RawSessionInfo[], db = openCacheDatabase(join(tempDir(), 'cache.sqlite')), activityDelayMs?: number, startedByCompanion?: (id: string) => string | null, companionNews?: ReturnType<typeof companionNewsOf>) {
   const projectsDir = join(tempDir(), 'projects');
   mkdirSync(join(projectsDir, '-repo'), { recursive: true });
   const fake = fakeSource(infos);
@@ -75,6 +76,8 @@ function setup(infos: RawSessionInfo[], db = openCacheDatabase(join(tempDir(), '
     onChange: (c) => changes.push(c),
     onTranscriptChanged: (id) => transcriptChanges.push(id),
     ...(activityDelayMs !== undefined ? { activityDelayMs } : {}),
+    ...(startedByCompanion ? { startedByCompanion } : {}),
+    ...(companionNews ? { companionNews } : {}),
   });
   cleanups.push(() => {
     if (db.db.isOpen) db.close();
@@ -112,6 +115,15 @@ describe('SessionIndex', () => {
     writeFileSync(join(projectsDir, '-repo', `${ID_A}.jsonl`), `${JSON.stringify(user)}\n`);
     await index.refresh();
     expect(index.get(ID_A)).toMatchObject({ cwd: '/work/app', projectRoot: '/work/app', origin: 'sdk' });
+  });
+
+  it('puts a fork under the session it came from, unless something else set its parent', async () => {
+    const { index, projectsDir } = setup([info(ID_A), info(ID_B)]);
+    writeFileSync(join(projectsDir, '-repo', `${ID_A}.jsonl`), '{"entrypoint":"cli","cwd":"/work/app"}\n');
+    writeFileSync(join(projectsDir, '-repo', `${ID_B}.jsonl`), `${JSON.stringify({ entrypoint: 'cli', cwd: '/work/app', forkedFrom: { sessionId: ID_A, messageUuid: 'm1' } })}\n`);
+    await index.refresh();
+    expect(index.get(ID_B)).toMatchObject({ forkedFrom: ID_A, parentId: ID_A });
+    expect(index.get(ID_A)).toMatchObject({ forkedFrom: null, parentId: null });
   });
 
   it('only emits what changed on later refreshes', async () => {
@@ -164,6 +176,90 @@ describe('SessionIndex', () => {
     expect(again.index.get(ID_B)!.archivedAt).toBeGreaterThan(0);
   });
 
+  it('marks a finished session a companion started unread (To review), and Mark as unread works on it', async () => {
+    const db = openCacheDatabase(join(tempDir(), 'cache.sqlite'));
+    const t = setup([info(ID_A, { lastModified: 9_000 }), info(ID_B, { lastModified: 9_000 })], db, undefined, companionStarterOf(db.db));
+    const store = new CompanionStore(db.db);
+    store.addSession('nova', { sessionId: ID_A, projectRoot: '/work/app', title: 'Widen settings pages' });
+    store.addSession('nova', { sessionId: ID_B, projectRoot: '/companions/nova', title: 'Nova', kind: 'own' });
+    await t.index.refresh();
+    // Its finished turn waits for a review like any session's; its summary names the companion that started it.
+    expect(t.index.get(ID_A)).toMatchObject({ unread: true, startedByCompanion: 'nova' });
+    expect(t.index.get(ID_B)).toMatchObject({ unread: true, startedByCompanion: null });
+    t.index.markViewed(ID_A);
+    expect(t.index.get(ID_A)).toMatchObject({ unread: false });
+    // Review later (Mark as unread) puts it back.
+    t.index.markUnviewed(ID_A);
+    expect(t.index.get(ID_A)).toMatchObject({ unread: true });
+  });
+
+  describe('a companion’s chat with a card it put there on its own', () => {
+    /** Nova with her chat (ID_A, quiet since before the baseline), and a card of `kind` in it at `at`. */
+    function nova(db = openCacheDatabase(join(tempDir(), 'cache.sqlite'))) {
+      const store = new CompanionStore(db.db);
+      if (!store.get('nova')) {
+        store.add('nova', { name: 'Nova', projects: null, reach: 'projects', folders: [], profileId: null, model: null, effort: null, instructions: '', persona: '', appearance: 'face', body: 'blob', color: 'violet', voice: 'calm' } as never);
+        store.setSession('nova', ID_A);
+      }
+      const t = setup([info(ID_A, { lastModified: 100 }), info(ID_B, { lastModified: 100 })], db, undefined, undefined, companionNewsOf(db.db));
+      const post = (kind: CardKind, at = Date.now() + 1, id = `${kind}-${at}`) => (store.addCard({ id, companionId: 'nova', at, kind, icon: 'info', title: kind, line: '', items: [], footer: null, actions: [{ kind: 'later', label: 'Later' }], state: 'open', ref: null, tokens: null }), t.index.republish(ID_A), id);
+      return { t, db, store, post };
+    }
+    const chat = (t: ReturnType<typeof setup>) => {
+      const s = t.index.get(ID_A)!;
+      return { unread: s.unread, news: s.companionNews, cardOnly: s.unreadCardOnly };
+    };
+
+    it.each(['brief', 'event', 'did', 'draft', 'notice'] as const)('is unread for a %s, and read once you looked', async (kind) => {
+      const { t, post } = nova();
+      await t.index.refresh();
+      expect(chat(t)).toEqual({ unread: false, news: undefined, cardOnly: undefined });
+      post(kind, Date.now() - 1);
+      expect(chat(t)).toEqual({ unread: true, news: 'new', cardOnly: true });
+      // The windows hear it, and no other session changes.
+      expect(t.changes.at(-1)!.upserted).toMatchObject([{ id: ID_A, unread: true }]);
+      t.index.markViewed(ID_B);
+      expect(chat(t).unread).toBe(true);
+      t.index.markViewed(ID_A);
+      expect(chat(t)).toEqual({ unread: false, news: undefined, cardOnly: undefined });
+      expect(t.index.get(ID_B)!.unread).toBe(false);
+    });
+
+    it.each(['proposal', 'change'] as const)('asks you to decide on a %s', async (kind) => {
+      const { t, post } = nova();
+      await t.index.refresh();
+      post('brief');
+      post(kind);
+      expect(chat(t)).toMatchObject({ unread: true, news: 'decision' });
+    });
+
+    it('stays read for a skipped brief’s line, and for a card you put away', async () => {
+      const { t, store, post } = nova();
+      await t.index.refresh();
+      post('skipped');
+      expect(chat(t).unread).toBe(false);
+      const id = post('event');
+      expect(chat(t).unread).toBe(true);
+      store.updateCard(id, 'done');
+      t.index.republish(ID_A);
+      expect(chat(t).unread).toBe(false);
+    });
+
+    it('is still unread after a restart, until you read it', async () => {
+      const first = nova();
+      await first.t.index.refresh();
+      first.t.index.markViewed(ID_A);
+      first.post('brief', Date.now() + 1);
+      first.t.index.stop();
+      const again = nova(first.db);
+      expect(chat(again.t)).toMatchObject({ unread: true, news: 'new' });
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      again.t.index.markViewed(ID_A);
+      again.t.index.stop();
+      expect(chat(nova(first.db).t).unread).toBe(false);
+    });
+  });
+
   it('keeps a note on a session, through Done and a restart, until you clear it', async () => {
     const db = openCacheDatabase(join(tempDir(), 'cache.sqlite'));
     const t = setup([info(ID_A)], db);
@@ -188,12 +284,37 @@ describe('SessionIndex', () => {
     const before = t.changes.length;
     t.index.markMerged([{ sessionId: ID_A, pr: 12 }, { sessionId: ID_B, pr: 13 }]);
     expect(t.changes).toHaveLength(before + 1);
-    expect(t.index.get(ID_A)).toMatchObject({ donePr: 12, restoredAt: null });
+    expect(t.index.get(ID_A)).toMatchObject({ donePr: 12, mergedPr: 12, restoredAt: null });
     expect(t.index.get(ID_A)!.archivedAt).toBeGreaterThan(0);
     t.index.setFlags(ID_A, { archived: false });
-    expect(t.index.get(ID_A)).toMatchObject({ donePr: 12, archivedAt: null });
+    expect(t.index.get(ID_A)).toMatchObject({ donePr: 12, mergedPr: null, archivedAt: null });
     t.index.stop();
-    expect(setup([], db).index.get(ID_B)).toMatchObject({ donePr: 13 });
+    expect(setup([], db).index.get(ID_B)).toMatchObject({ donePr: 13, mergedPr: 13 });
+  });
+
+  it('drops the Merged label after a reopen and when it is marked done by hand, but keeps the merge handled', async () => {
+    const db = openCacheDatabase(join(tempDir(), 'cache.sqlite'));
+    const t = setup([info(ID_A)], db);
+    await t.index.refresh();
+    t.index.markMerged([{ sessionId: ID_A, pr: 12 }], 1000);
+    t.index.setFlags(ID_A, { archived: false });
+    t.index.setFlags(ID_A, { archived: true });
+    expect(t.index.get(ID_A)).toMatchObject({ donePr: 12, mergedPr: null });
+    expect(t.index.get(ID_A)!.archivedAt).toBeGreaterThan(1000);
+    t.index.stop();
+    expect(setup([], db).index.get(ID_A)).toMatchObject({ donePr: 12, mergedPr: null });
+  });
+
+  it('keeps the Merged label when Done is set again on a session the merge already moved there', async () => {
+    const db = openCacheDatabase(join(tempDir(), 'cache.sqlite'));
+    const t = setup([info(ID_A), info(ID_B)], db);
+    await t.index.refresh();
+    t.index.markMerged([{ sessionId: ID_A, pr: 12 }, { sessionId: ID_B, pr: 13 }], Date.now() + 1000);
+    const at = t.index.get(ID_A)!.archivedAt;
+    t.index.setFlags(ID_A, { archived: true });
+    t.index.setArchivedMany([ID_B], true);
+    expect(t.index.get(ID_A)).toMatchObject({ archivedAt: at, mergedPr: 12 });
+    expect(t.index.get(ID_B)).toMatchObject({ mergedPr: 13 });
   });
 
   it('snoozes sessions, brings them back when due, and takes the reminder away on Done', async () => {
@@ -357,16 +478,135 @@ describe('SessionIndex', () => {
     expect(t.index.get(ID_A)!.updatedAt).toBe(start + 1_000);
   });
 
-  it('reads a session with files in two folders the SDK way, and keeps the first folder\u2019s file', async () => {
+  it('reads a session with files in two folders from the one with the newest conversation', async () => {
     const t = setup([info(ID_A), info(ID_B)]);
+    const message = (at: string) => `${JSON.stringify({ type: 'user', timestamp: at })}\n`;
+    const bookkeeping = `${JSON.stringify({ type: 'last-prompt', sessionId: ID_A })}\n${JSON.stringify({ type: 'custom-title', customTitle: 'Moved', sessionId: ID_A })}\n`;
     mkdirSync(join(t.projectsDir, '-other'));
-    writeFileSync(join(t.projectsDir, '-other', `${ID_A}.jsonl`), '{"type":"user"}\n');
-    writeFileSync(join(t.projectsDir, '-repo', `${ID_A}.jsonl`), '{"type":"user"}\n');
+    mkdirSync(join(t.projectsDir, '-third'));
+    // The folder the session moved to holds only bookkeeping lines: the conversation stays in the file it started in.
+    writeFileSync(join(t.projectsDir, '-other', `${ID_A}.jsonl`), bookkeeping);
+    writeFileSync(join(t.projectsDir, '-repo', `${ID_A}.jsonl`), message('2026-12-01T10:00:00Z') + bookkeeping);
+    writeFileSync(join(t.projectsDir, '-third', `${ID_A}.jsonl`), message('2026-11-01T10:00:00Z'));
     writeFileSync(join(t.projectsDir, '-repo', `${ID_B}.jsonl`), '{"type":"user"}\n');
     await t.index.refresh();
-    expect(t.index.pathFor(ID_A)).toBe(join(t.projectsDir, '-other', `${ID_A}.jsonl`));
-    expect(t.index.transcriptFile(ID_A)).toBeNull();
-    expect(t.index.transcriptFile(ID_B)).toBe(join(t.projectsDir, '-repo', `${ID_B}.jsonl`));
+    expect(t.index.pathFor(ID_A)).toBe(join(t.projectsDir, '-repo', `${ID_A}.jsonl`));
+    expect(t.index.pathFor(ID_B)).toBe(join(t.projectsDir, '-repo', `${ID_B}.jsonl`));
+  });
+
+  it('stays on the file with the conversation when the session\u2019s other file is written or removed', async () => {
+    const { index, changes, transcriptChanges, projectsDir, infos } = setup([]);
+    index.start();
+    await until(() => changes.length === 1);
+    infos.set(ID_A, info(ID_A));
+    const real = join(projectsDir, '-repo', `${ID_A}.jsonl`);
+    await writeUntilSeen(real, () => index.snapshot().sessions.length === 1);
+    appendFileSync(real, `${JSON.stringify({ type: 'user', timestamp: '2026-12-01T10:00:00Z' })}\n`);
+    expect(index.pathFor(ID_A)).toBe(real);
+    mkdirSync(join(projectsDir, '-other'));
+    const stub = join(projectsDir, '-other', `${ID_A}.jsonl`);
+    const seen = transcriptChanges.length;
+    writeFileSync(stub, `${JSON.stringify({ type: 'last-prompt', sessionId: ID_A })}\n`);
+    await until(() => transcriptChanges.length > seen);
+    expect(index.pathFor(ID_A)).toBe(real);
+    const before = transcriptChanges.length;
+    unlinkSync(stub);
+    await until(() => transcriptChanges.length > before);
+    expect(index.snapshot().sessions.map((s) => s.id)).toEqual([ID_A]);
+    expect(index.pathFor(ID_A)).toBe(real);
+  });
+
+  it('keeps the conversation file when its last record is too big to find a message in', async () => {
+    const t = setup([info(ID_A)]);
+    mkdirSync(join(t.projectsDir, '-other'));
+    writeFileSync(join(t.projectsDir, '-other', `${ID_A}.jsonl`), `${JSON.stringify({ type: 'last-prompt', sessionId: ID_A })}\n`);
+    // A pasted screenshot as the last record: over the 1 MB that readLastActivity reads from the end.
+    const real = join(t.projectsDir, '-repo', `${ID_A}.jsonl`);
+    writeFileSync(real, `${JSON.stringify({ type: 'user', timestamp: '2026-12-01T10:00:00Z', image: 'x'.repeat(1_200_000) })}\n`);
+    await t.index.refresh();
+    expect(t.index.pathFor(ID_A)).toBe(real);
+  });
+
+  it('keeps a short conversation over a bigger file of bookkeeping lines only', async () => {
+    const t = setup([info(ID_A)]);
+    mkdirSync(join(t.projectsDir, '-other'));
+    const stub = join(t.projectsDir, '-other', `${ID_A}.jsonl`);
+    writeFileSync(stub, `${JSON.stringify({ type: 'cost-state', sessionId: ID_A, totalCostUSD: 1.5 })}\n`.repeat(50));
+    const real = join(t.projectsDir, '-repo', `${ID_A}.jsonl`);
+    writeFileSync(real, `${JSON.stringify({ type: 'user', timestamp: '2026-12-01T10:00:00Z' })}\n`);
+    await t.index.refresh();
+    expect(t.index.pathFor(ID_A)).toBe(real);
+  });
+
+  it('moves to the conversation file when it is written together with the session\u2019s other file', async () => {
+    const { index, changes, projectsDir, infos } = setup([]);
+    index.start();
+    await until(() => changes.length === 1);
+    infos.set(ID_A, info(ID_A));
+    mkdirSync(join(projectsDir, '-other'));
+    const stub = join(projectsDir, '-other', `${ID_A}.jsonl`);
+    await writeUntilSeen(stub, () => index.snapshot().sessions.length === 1);
+    expect(index.pathFor(ID_A)).toBe(stub);
+    // The conversation file gets its messages, and Claude Code appends its bookkeeping to the other file right after.
+    const real = join(projectsDir, '-repo', `${ID_A}.jsonl`);
+    writeFileSync(real, `${JSON.stringify({ type: 'user', timestamp: '2026-12-01T10:00:00Z' })}\n`.repeat(20));
+    appendFileSync(stub, `${JSON.stringify({ type: 'last-prompt', sessionId: ID_A })}\n`);
+    await until(() => index.pathFor(ID_A) === real);
+  });
+
+  it('keeps a session whose conversation file is removed while another folder still has a file of it', async () => {
+    const { index, changes, transcriptChanges, projectsDir, infos } = setup([]);
+    index.start();
+    await until(() => changes.length === 1);
+    infos.set(ID_A, info(ID_A));
+    const real = join(projectsDir, '-repo', `${ID_A}.jsonl`);
+    await writeUntilSeen(real, () => index.snapshot().sessions.length === 1);
+    appendFileSync(real, `${JSON.stringify({ type: 'user', timestamp: '2026-12-01T10:00:00Z' })}\n`);
+    mkdirSync(join(projectsDir, '-other'));
+    const stub = join(projectsDir, '-other', `${ID_A}.jsonl`);
+    const beforeStub = transcriptChanges.length;
+    writeFileSync(stub, `${JSON.stringify({ type: 'last-prompt', sessionId: ID_A })}\n`);
+    // The stub's own update runs first, so the removal finds it only by looking in the other folders.
+    await until(() => transcriptChanges.length > beforeStub);
+    expect(index.pathFor(ID_A)).toBe(real);
+    const seen = transcriptChanges.length;
+    unlinkSync(real);
+    await until(() => transcriptChanges.length > seen && index.pathFor(ID_A) === stub);
+    expect(index.snapshot().sessions.map((s) => s.id)).toEqual([ID_A]);
+  });
+
+  it('does not bring back a deleted session from a file another folder still has', async () => {
+    const { index, changes, transcriptChanges, projectsDir, infos } = setup([]);
+    index.start();
+    await until(() => changes.length === 1);
+    infos.set(ID_A, info(ID_A));
+    const real = join(projectsDir, '-repo', `${ID_A}.jsonl`);
+    await writeUntilSeen(real, () => index.snapshot().sessions.length === 1);
+    mkdirSync(join(projectsDir, '-other'));
+    const beforeStub = transcriptChanges.length;
+    writeFileSync(join(projectsDir, '-other', `${ID_A}.jsonl`), `${JSON.stringify({ type: 'last-prompt', sessionId: ID_A })}\n`);
+    await until(() => transcriptChanges.length > beforeStub);
+    // Deleting forgets the session; the file in the other folder stays (another profile's, say).
+    index.forget(ID_A);
+    const seen = transcriptChanges.length;
+    unlinkSync(real);
+    await until(() => transcriptChanges.length > seen);
+    expect(index.snapshot().sessions).toEqual([]);
+  });
+
+  it('reads the fork a session came from again when it moves to the file with its conversation', async () => {
+    const t = setup([info(ID_A)]);
+    mkdirSync(join(t.projectsDir, '-other'));
+    const stub = join(t.projectsDir, '-other', `${ID_A}.jsonl`);
+    writeFileSync(stub, `${JSON.stringify({ type: 'last-prompt', sessionId: ID_A })}\n`);
+    await t.index.refresh();
+    expect(t.index.get(ID_A)).toMatchObject({ forkedFrom: null });
+    // The conversation file shows up later in a folder the scan sees: a fork of ID_B, with its messages.
+    const real = join(t.projectsDir, '-repo', `${ID_A}.jsonl`);
+    writeFileSync(real, `${JSON.stringify({ type: 'user', cwd: '/work/app', timestamp: '2026-12-01T10:00:00Z', forkedFrom: { sessionId: ID_B, messageUuid: 'm1' } })}\n`);
+    await t.index.refresh();
+    expect(t.index.pathFor(ID_A)).toBe(real);
+    expect(t.index.get(ID_A)).toMatchObject({ forkedFrom: ID_B });
   });
 
   it('follows transcript writes and deletions through the file watcher', async () => {
@@ -496,6 +736,15 @@ describe('diffTranscript', () => {
     expect(diffTranscript(['a', 'p'], t('a'), new Set(['x']))).toEqual({ mode: 'splice', at: 1, messages: [] });
     const live = new Map(t('r').map((m) => [m.uuid, m]));
     expect(diffTranscript(['a', 'p', 'r'], t('a', 's', 'p'), new Set(['p', 'r']), (uuid) => live.get(uuid))).toEqual({ mode: 'splice', at: 1, messages: t('s', 'p', 'r') });
+  });
+
+  it('waits when the file lacks a live message in the middle, as Codex\'s thread read while a tool runs', () => {
+    // Live: the prompt, a long command's card, and a quick one that ended. Read mid-turn: the long one isn't there yet.
+    expect(diffTranscript(['u', 'long', 'quick', 'quick~result'], t('u', 'quick', 'quick~result'), new Set(['long', 'quick', 'quick~result']))).toBeNull();
+    // A message missing that didn't come live is a change.
+    expect(diffTranscript(['u', 'long', 'quick'], t('u', 'quick'), new Set(['quick']))).toEqual({ mode: 'splice', at: 1, messages: t('quick') });
+    // The file in another order is a change too.
+    expect(diffTranscript(['u', 'a', 'b'], t('u', 'b', 'a'), new Set(['a', 'b']))).toMatchObject({ mode: 'splice', at: 1 });
   });
 });
 
@@ -782,6 +1031,54 @@ describe('withNotices', () => {
 describe('TranscriptHub notices and retractions', () => {
   const at = (uuid: string, time: number): RawSessionMessage => ({ type: 'assistant', uuid, parent_tool_use_id: null, timestamp: new Date(time).toISOString(), message: { content: uuid } });
   const notice = (time: number): RawSessionMessage => ({ type: 'system', uuid: 'refusal', parent_tool_use_id: null, timestamp: new Date(time).toISOString(), message: { content: 'Claude switched this session to Sonnet after a refusal' } });
+
+  it('sends the list again when a live message takes the place of one the window shows (a whole plan for its summary)', async () => {
+    const { source, messages } = fakeSource([]);
+    const summary: RawSessionMessage = { ...at('p', 2000), message: { content: 'summary' } };
+    messages.set(ID_A, [at('1', 1000), summary]);
+    const hub = new TranscriptHub(source, () => {});
+    const updates: TranscriptUpdate[] = [];
+    hub.watch(ID_A, (u) => updates.push(u));
+    await until(() => updates.length === 1);
+    const whole: RawSessionMessage = { ...at('p', 2000), message: { content: 'whole plan' }, replaces: true };
+    // The provider keeps it as a note, which its reads put in that place.
+    messages.set(ID_A, [at('1', 1000), whole]);
+    hub.pushLive(ID_A, [whole]);
+    await until(() => updates.length === 2);
+    expect(updates[1]).toMatchObject({ mode: 'replace' });
+    expect(uuids(updates[1]!.messages)).toEqual(['1', 'p']);
+    expect(JSON.stringify(updates[1]!.messages[1])).toContain('whole plan');
+    // Nothing to replace: a plain live message is appended as before.
+    hub.pushLive(ID_A, [at('3', 3000)]);
+    expect(updates[2]).toMatchObject({ mode: 'append' });
+    hub.stop();
+  });
+
+  it('replaces a notice that comes again under its uuid, in the open window too, and reads the file for none of it', async () => {
+    const { source, messages } = fakeSource([]);
+    messages.set(ID_A, [at('1', 1000)]);
+    let reads = 0;
+    const counting = { ...source, messages: (...args: Parameters<typeof source.messages>) => (reads++, source.messages(...args)) } as typeof source;
+    const hub = new TranscriptHub(counting, () => {});
+    const updates: TranscriptUpdate[] = [];
+    hub.watch(ID_A, (u) => updates.push(u));
+    await until(() => updates.length === 1);
+    hub.notice(ID_A, notice(1500));
+    expect(updates).toHaveLength(2);
+    const readsBefore = reads;
+    // The text changes: the window gets that one line in place, with no read.
+    hub.notice(ID_A, { ...notice(1600), message: { content: 'Later text' } });
+    expect(updates).toHaveLength(3);
+    expect(updates[2]).toMatchObject({ mode: 'splice', at: 1 });
+    expect(JSON.stringify(updates[2]!.messages)).toContain('Later text');
+    // The same text again: nothing at all.
+    hub.notice(ID_A, { ...notice(1700), message: { content: 'Later text' } });
+    await new Promise((r) => setTimeout(r, 150));
+    expect(updates).toHaveLength(3);
+    expect(reads).toBe(readsBefore);
+    expect(JSON.stringify(await hub.read(ID_A))).toContain('Later text');
+    hub.stop();
+  });
 
   it('keeps a notice in place across file reloads, a reopened session and a plain read', async () => {
     const { source, messages } = fakeSource([]);

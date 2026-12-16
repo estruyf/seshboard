@@ -3,9 +3,50 @@ import { dirname, join } from 'node:path';
 import { isSameOrInside, joinPath, type WorktreeBranchBase } from '@seshboard/protocol';
 import { git, GitError } from './gitChanges.ts';
 import { firstUsefulLine } from './pullRequest.ts';
+import { isGitLockError, withRepoLock } from './repoLock.ts';
 
 /** git (or a check before it) refused to make the worktree: what to say, in one line. */
 export class WorktreeFromError extends Error {}
+
+/**
+ * How long `git worktree add` may take. It checks out every file of the branch, which in a large repository with
+ * other worktrees being made can take well past git's usual 20 seconds.
+ */
+export const WORKTREE_ADD_MS = 120_000;
+
+/** How long to wait before trying a change again that met another git's lock file. */
+export const LOCK_RETRY_MS = 1_000;
+
+/**
+ * What git said, in one line for the session and the trigger's event: that it ran out of time when it did (git itself
+ * never prints that, and it goes first so a long reason can't cut it off), then its first useful line (an error, not a
+ * hint).
+ */
+export function gitSaid(message: string): string {
+  const stopped = message.split('\n').map((l) => l.trim()).find((l) => / took longer than | was stopped/.test(l));
+  const first = firstUsefulLine(message);
+  return [stopped ?? null, first && first !== stopped ? first : null].filter(Boolean).join(' ') || message.trim();
+}
+
+/**
+ * Runs a git command that changes the repository at `root`: after the others queued for it (`withRepoLock`), and once
+ * more after a moment when another git held a lock file. Refuses with WorktreeFromError, saying what git said.
+ */
+async function changeRepo(root: string, args: string[], options: { env: Record<string, string>; timeout: number }): Promise<string> {
+  const once = () => withRepoLock(root, () => git(root, args, options));
+  try {
+    try {
+      return await once();
+    } catch (error) {
+      if (!(error instanceof GitError) || !isGitLockError(error.message)) throw error;
+      await new Promise((r) => setTimeout(r, LOCK_RETRY_MS));
+      return await once();
+    }
+  } catch (error) {
+    const message = error instanceof GitError ? error.message : String(error);
+    throw new WorktreeFromError(gitSaid(message));
+  }
+}
 
 /** Where a worktree named `name` goes: the place Claude Code's `--worktree` uses, so Seshboard treats it like one. */
 export const worktreePath = (root: string, name: string) => joinPath(root, `.claude/worktrees/${name}`);
@@ -41,43 +82,47 @@ async function checkedOutAt(root: string, branch: string): Promise<string | null
  *   With `remote`, or when only the remote has the branch, it starts from the remote's copy, fetched first.
  *
  * Refuses (WorktreeFromError, git's first useful line) when the folder is taken, the branch is checked out somewhere
- * else (unless `ifTaken` is `ownBranch`: a pull request then gets `review-<n>-<name>`), or git says no. Nothing is pushed.
+ * else or its local copy can't move to the pull request's latest commit (unless `ifTaken` is `ownBranch`: a pull
+ * request then gets `review-<n>-<name>`), or git says no. Nothing is pushed.
  */
 export async function makeWorktreeFrom(root: string, name: string, base: WorktreeBranchBase & { fork?: boolean }, options: WorktreeOptions & { remote?: string } = {}): Promise<{ path: string; branch: string }> {
   const path = worktreePath(root, name);
   if (existsSync(path)) throw new WorktreeFromError(`There is a worktree named ${name} already. Give this one another name.`);
   const env = { ...options.env, GIT_TERMINAL_PROMPT: '0' };
   const remote = options.remote ?? 'origin';
-  const run = async (args: string[], timeout = 20_000) => {
-    try {
-      return await git(root, args, { env, timeout });
-    } catch (error) {
-      const message = error instanceof GitError ? error.message : String(error);
-      throw new WorktreeFromError(firstUsefulLine(message) || message);
-    }
-  };
+  const run = (args: string[], timeout = 20_000) => changeRepo(root, args, { env, timeout });
   const exists = (ref: string) => git(root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { allowExitCodes: [1, 128] }).then((out) => out.trim() !== '', () => false);
 
   if (base.pullRequest) {
-    const elsewhere = await checkedOutAt(root, base.branch);
-    if (elsewhere && base.ifTaken === 'ownBranch') {
-      // Git checks a branch out in one folder at a time. A branch of its own at the pull request's latest commit, made
-      // by the fetch, tracking nothing: the other folder is left as it is.
+    // A branch of its own at the pull request's latest commit, made by the fetch, tracking nothing: the local branch
+    // and any folder it is checked out in are left as they are.
+    const ownBranch = async () => {
       const own = `review-${base.pullRequest}-${name}`;
       await run(['fetch', '--quiet', remote, `pull/${base.pullRequest}/head:refs/heads/${own}`], 120_000);
-      await run(['worktree', 'add', '--quiet', path, own]);
+      await run(['worktree', 'add', '--quiet', path, own], WORKTREE_ADD_MS);
       await copyIncluded(root, path);
       return { path, branch: own };
-    }
+    };
+    const elsewhere = await checkedOutAt(root, base.branch);
+    // Git checks a branch out in one folder at a time.
+    if (elsewhere && base.ifTaken === 'ownBranch') return ownBranch();
     if (elsewhere) throw new WorktreeFromError(`${base.branch} is checked out in ${elsewhere}. Work on it there, or switch that folder to another branch first.`);
-    // Without `+`: a local branch with commits the pull request doesn't have is never overwritten.
-    await run(['fetch', '--quiet', remote, `pull/${base.pullRequest}/head:${base.branch}`], 120_000);
-    await run(['worktree', 'add', '--quiet', path, base.branch]);
+    const hadBranch = await exists(`refs/heads/${base.branch}`);
+    try {
+      // Without `+`: a local branch with commits the pull request doesn't have is never overwritten.
+      await run(['fetch', '--quiet', remote, `pull/${base.pullRequest}/head:${base.branch}`], 120_000);
+    } catch (error) {
+      // The local branch is behind a rebased or force-pushed pull request (or has commits of its own), so git refuses
+      // to move it: a review then works on a branch of its own, as when the branch is taken.
+      if (hadBranch && base.ifTaken === 'ownBranch') return ownBranch();
+      throw error;
+    }
+    await run(['worktree', 'add', '--quiet', path, base.branch], WORKTREE_ADD_MS);
     await copyIncluded(root, path);
     if (!base.fork) {
       // Track the branch on the remote, so pushing goes back to the pull request. A branch that isn't there is fine.
-      const fetched = await git(root, ['fetch', '--quiet', remote, `refs/heads/${base.branch}:refs/remotes/${remote}/${base.branch}`], { env, timeout: 60_000 }).then(() => true, () => false);
-      if (fetched) await git(root, ['branch', `--set-upstream-to=${remote}/${base.branch}`, base.branch]).catch(() => '');
+      const fetched = await run(['fetch', '--quiet', remote, `refs/heads/${base.branch}:refs/remotes/${remote}/${base.branch}`], 60_000).then(() => true, () => false);
+      if (fetched) await run(['branch', `--set-upstream-to=${remote}/${base.branch}`, base.branch]).catch(() => '');
     }
     return { path, branch: base.branch };
   }
@@ -88,12 +133,12 @@ export async function makeWorktreeFrom(root: string, name: string, base: Worktre
     const at = base.remote ?? remote;
     from = `refs/remotes/${at}/${base.branch}`;
     if (options.fetchBranch) await options.fetchBranch(at, base.branch).catch(() => {});
-    else await git(root, ['fetch', '--quiet', '--no-tags', at, `+refs/heads/${base.branch}:${from}`], { env, timeout: 120_000 }).catch(() => '');
+    else await run(['fetch', '--quiet', '--no-tags', at, `+refs/heads/${base.branch}:${from}`], 120_000).catch(() => '');
     if (!(await exists(from))) throw new WorktreeFromError(base.remote ? `There is no branch ${base.branch} on ${at}.` : `There is no branch ${base.branch} here or on ${at}.`);
   }
   const branch = `worktree-${name}`;
   // --no-track: a worktree started from origin/dev must never push to dev itself.
-  await run(['worktree', 'add', '--quiet', '--no-track', '-b', branch, path, from]);
+  await run(['worktree', 'add', '--quiet', '--no-track', '-b', branch, path, from], WORKTREE_ADD_MS);
   await copyIncluded(root, path);
   return { path, branch };
 }
@@ -114,12 +159,7 @@ export async function makeWorktree(root: string, name: string, baseRef: 'fresh' 
   const path = worktreePath(root, name);
   if (existsSync(path)) throw new WorktreeFromError(`There is a worktree named ${name} already. Give this one another name.`);
   const branch = `worktree-${name}`;
-  try {
-    await git(root, ['worktree', 'add', '--quiet', '--no-track', '-b', branch, path, 'HEAD'], { env: { ...options.env, GIT_TERMINAL_PROMPT: '0' }, timeout: 20_000 });
-  } catch (error) {
-    const message = error instanceof GitError ? error.message : String(error);
-    throw new WorktreeFromError(firstUsefulLine(message) || message);
-  }
+  await changeRepo(root, ['worktree', 'add', '--quiet', '--no-track', '-b', branch, path, 'HEAD'], { env: { ...options.env, GIT_TERMINAL_PROMPT: '0' }, timeout: WORKTREE_ADD_MS });
   await copyIncluded(root, path);
   return { path, branch };
 }

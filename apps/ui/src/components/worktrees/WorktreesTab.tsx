@@ -17,6 +17,7 @@ import { toast } from '../../state/toastStore.ts';
 import { loadWorktrees, requestSizes, useAllSessionRows, useWorktreeRows, useWorktreeSizes } from '../../state/worktreesStore.ts';
 import { ConfirmDialog } from '../ConfirmDialog.tsx';
 import { Menu, type MenuEntry } from '../Menu.tsx';
+import { startInWorktree } from '../newSession/worktreeSession.tsx';
 import { useOpenIn } from '../OpenInButton.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Checkbox } from '../ui/Checkbox.tsx';
@@ -257,10 +258,7 @@ export function WorktreesTab({ root, name, scrollRef }: { root: string; name: st
         label: 'New session in this worktree',
         icon: <SquarePen size={13} />,
         disabled: entry.missing,
-        onSelect: () => {
-          useProjects.getState().startIn(entry.path);
-          useSessions.getState().openNewSession();
-        },
+        onSelect: () => startInWorktree(entry.path),
       },
       { label: 'Open in editor', icon: <FolderOpen size={13} />, disabled: entry.missing, onSelect: () => void openIn(entry.path).catch(fail('open the editor')) },
       { label: `Reveal in ${fileManagerName()}`, icon: <Search size={13} />, disabled: entry.missing || !client, onSelect: () => client && void revealInFileManager(client, entry.path).catch(fail(`show the folder in ${fileManagerName()}`)) },

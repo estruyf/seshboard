@@ -1,10 +1,12 @@
-import { Check, Copy } from 'lucide-react';
+import { Check, CircleAlert, Copy } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { CLAUDE_UPDATE_COPY, claudeUpdateStatusText, INSTALL_METHOD_LABEL, newer as isNewer, providerUpdateCopy, type ToolUpdateCopy, type ToolUpdateState } from '../../lib/claudeUpdate.ts';
 import { lastChecked } from '../../lib/updates.ts';
 import { useClaudeUpdate } from '../../state/claudeUpdateStore.ts';
 import { useProviderUpdates } from '../../state/providerUpdateStore.ts';
+import { tooOldNotice, type SessionProvider } from '@seshboard/protocol/client';
 import { Button } from '../ui/Button.tsx';
+import { Notice } from '../ui/Notice.tsx';
 import { Toggle } from '../ui/Toggle.tsx';
 
 
@@ -58,6 +60,8 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 interface ToolUpdatesProps {
   state: ToolUpdateState;
   copy: ToolUpdateCopy;
+  /** Whose CLI it is, for the version Seshboard needs. */
+  agent: SessionProvider;
   /** The prefix of its `data-` hooks: `claude` gives `data-claude-updates`, `data-claude-update-run` and the rest. */
   hook: string;
   refused: string | null;
@@ -71,12 +75,13 @@ interface ToolUpdatesProps {
 }
 
 /** Settings → About: a CLI that Seshboard runs, whether a newer one is out, and updating it. */
-function ToolUpdates({ state, copy, hook, refused, check, update, dismiss, setEnabled, install, now }: ToolUpdatesProps) {
+function ToolUpdates({ state, copy, agent, hook, refused, check, update, dismiss, setEnabled, install, now }: ToolUpdatesProps) {
   const data = (name: string, value: string | boolean = '') => ({ [`data-${hook}-${name}`]: value });
   const busy = state.status === 'checking' || state.status === 'updating';
   const newer = state.latestVersion !== null && state.installedVersion !== null && isNewer(state.latestVersion, state.installedVersion) && (state.status === 'available' || state.status === 'error');
   const showManual = newer && !state.canUpdate && state.command;
   const failed = state.status === 'error';
+  const tooOld = tooOldNotice(agent, state.installedVersion);
 
   return (
     <div className="grid gap-3 border-t border-border pt-5" {...data('updates')} {...data('update-status', state.status)} {...data('update-quiet', String(state.quiet))}>
@@ -86,6 +91,12 @@ function ToolUpdates({ state, copy, hook, refused, check, update, dismiss, setEn
           <p role="status" className={`mt-0.5 text-ui ${failed ? 'text-error' : 'text-muted'}`} {...data('update-text')}>
             {claudeUpdateStatusText(state, copy)}
           </p>
+          {tooOld && (
+            <Notice tone="warn" icon={<CircleAlert size={14} aria-hidden />} className="mt-2" {...data('too-old')}>
+              {tooOld}
+              {newer && state.canUpdate ? ' Update it here.' : showManual ? ' Update it with the command below.' : ' Check for updates, then update it.'}
+            </Notice>
+          )}
           {state.quiet && state.status === 'available' && <p className="mt-0.5 text-[11.5px] text-muted">{copy.name}’s own updates are turned off, so Seshboard doesn’t show a notice for it.</p>}
           {state.status !== 'missing' && <p className="mt-0.5 text-[11.5px] text-muted">{lastChecked(state.checkedAt, now)}</p>}
         </div>
@@ -156,7 +167,7 @@ function ToolUpdates({ state, copy, hook, refused, check, update, dismiss, setEn
 export function ClaudeCodeUpdates({ now }: { now: number }) {
   const { state, refused, check, update, dismiss, setEnabled, showInstall } = useClaudeUpdate();
   if (!state) return null;
-  return <ToolUpdates state={state} copy={CLAUDE_UPDATE_COPY} hook="claude" refused={refused} check={check} update={update} dismiss={dismiss} setEnabled={setEnabled} install={() => showInstall(true)} now={now} />;
+  return <ToolUpdates state={state} copy={CLAUDE_UPDATE_COPY} agent="claude" hook="claude" refused={refused} check={check} update={update} dismiss={dismiss} setEnabled={setEnabled} install={() => showInstall(true)} now={now} />;
 }
 
 /** Settings → About: the CLI of each other provider with a profile (GitHub Copilot CLI), as Claude Code's. */
@@ -167,6 +178,7 @@ export function ProviderUpdates({ now }: { now: number }) {
       key={state.provider}
       state={state}
       copy={providerUpdateCopy(state)}
+      agent={state.provider}
       hook={state.provider}
       refused={refused[state.provider] ?? null}
       check={() => check(state.provider)}

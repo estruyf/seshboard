@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { TextQuote } from 'lucide-react';
-import { quotedText, quotePillPlace, type Box } from '../lib/quote.ts';
+import { quoteDockPlace, quotedText, quotePillPlace, type Box } from '../lib/quote.ts';
 
 /** A message whose text can be quoted: Claude's replies and your messages, in the conversation and in Read. */
 export const QUOTE_SOURCE = '[data-quote-source]';
@@ -10,8 +10,9 @@ export const QUOTE_SOURCE = '[data-quote-source]';
 const SETTLE_MS = 200;
 
 /**
- * Quote over selected text, as on the computer: a pill under the selection (the phone's own menu, which no page can
- * add to, shows above it) that puts what you selected in the message box as a quote. Only for a selection inside one
+ * Quote over selected text, as on the computer: a pill that puts what you selected in the message box as a quote. With
+ * a mouse it sits under the selection. On a touch screen it docks at the bottom of the conversation: the phone's own
+ * menu (Copy, Look Up), which no page can add to, shows above or under the selection, so it would cover a pill there. Only for a selection inside one
  * message in `root`. The text is kept when the pill shows, so a tap that clears the selection still quotes it.
  */
 export function SelectionQuote({ root, onQuote }: { root: RefObject<HTMLElement | null>; onQuote: (text: string) => void }) {
@@ -56,8 +57,22 @@ export function SelectionQuote({ root, onQuote }: { root: RefObject<HTMLElement 
   // Placed once it can be measured; until then it is laid out but not shown.
   useLayoutEffect(() => {
     const el = pill.current;
-    setPlace(at && el ? quotePillPlace(at.first, at.last, { width: el.offsetWidth, height: el.offsetHeight }, { width: window.innerWidth, height: window.innerHeight }) : null);
-  }, [at]);
+    if (!at || !el) return setPlace(null);
+    const size = { width: el.offsetWidth, height: el.offsetHeight };
+    const screen = { width: window.innerWidth, height: window.innerHeight };
+    const box = root.current?.getBoundingClientRect();
+    if (!window.matchMedia('(pointer: coarse)').matches || !box) return setPlace(quotePillPlace(at.first, at.last, size, screen));
+    // The part of the conversation on screen: Read's body runs on past the bottom, and the keyboard can cover the end.
+    const viewport = window.visualViewport;
+    const visibleTop = viewport?.offsetTop ?? 0;
+    const top = Math.max(visibleTop, box.top);
+    let bottom = Math.min(visibleTop + (viewport?.height ?? screen.height), box.bottom);
+    // Jump to latest sits at the bottom of the conversation too: the pill docks above it.
+    const jump = root.current?.parentElement?.querySelector(':scope > [data-remote-jump]')?.getBoundingClientRect();
+    if (jump && jump.top < bottom && jump.bottom > top) bottom = jump.top;
+    const left = Math.max(0, box.left);
+    setPlace(quoteDockPlace(at.last, size, { left, top, width: Math.min(screen.width, box.right) - left, height: bottom - top }));
+  }, [at, root]);
 
   if (!at) return null;
   return createPortal(

@@ -1,6 +1,6 @@
 ---
 title: Tabs and pages
-description: The browser's toolbar, address bar and tabs, finding text in a page, zoom, sound, downloads and clearing a site's data.
+description: The browser's toolbar, address bar, search, history and tabs, files on this computer, finding text in a page, zoom, downloads and clearing a site's data.
 sidebar:
   badge: New
 ---
@@ -16,7 +16,7 @@ Each page in the [browser](/browser/overview/) has the same toolbar, whether it 
 
 From left to right:
 
-- **Back** and **Forward** go through the pages you visited. A narrow panel hides Forward; <Kbd shortcut="browser.forward" /> and your mouse's forward button still work.
+- **Back** and **Forward** go through the pages you visited. Hold one, or right-click it, for a list of that tab's pages. A narrow panel hides Forward; <Kbd shortcut="browser.forward" /> and your mouse's forward button still work.
 - **Reload** loads the page again, and turns into **Stop loading** while a page loads, a new tab's first page too. A short line runs along the bottom of the toolbar while it loads. Shift-click **Reload** for a hard reload (see [Reload a page](#reload-a-page)).
 - **The address bar**, with the link icon at its start (see below).
 - **Start session**, on a page a [site action](#start-a-session-from-a-page) is for, such as a GitHub pull request or issue.
@@ -26,17 +26,23 @@ From left to right:
 - **The zoom**, such as `125%`, while the page is zoomed. Click it for 100%.
 - **Pick an element**, in a session's panel only. See [Send a page to the message](/browser/in-a-session/#send-a-page-to-the-message).
 - **Open in browser** opens the page in your usual browser.
-- **⋯** (**More for this page**) has the rest: **Pin tab**, **Bookmark this page…**, **Open in browser**, **Rename tab…**, **Copy address**, **Hard reload**, **Find in page**, **Zoom in**, **Zoom out**, **Actual size**, **Mute tab**, **Developer tools**, **Clear data for this site…** and **Clear all browsing data…**. In a session it also has **Open browser in new window**.
+- **⋯** (**More for this page**) has the rest: **Pin tab**, **Bookmark this page…**, **Open in browser**, **Rename tab…**, **Copy address**, **History…**, **Hard reload**, **Find in page**, **Zoom in**, **Zoom out**, **Actual size**, **Mute tab**, **Developer tools**, **Clear data for this site…** and **Clear all browsing data…**. In a session it also has **Open browser in new window**.
 
 In a narrow panel, Pin, the star and Open in browser move into **⋯**, so the address keeps room to type.
 
 ## The address bar
 
-Click it or press <Kbd shortcut="browser.address" />, then type an address, such as `github.com/org/repo/pull/12`, and press <Kbd keys="enter" />. You don't need `https://`. A port on its own, such as `5173`, opens `localhost:5173`. The address bar doesn't search: text with a space, or without a dot, is not an address.
+Click it or press <Kbd shortcut="browser.address" />, then type an address, such as `github.com/org/repo/pull/12`, and press <Kbd keys="enter" />. You don't need `https://`. A port on its own, such as `5173`, opens `localhost:5173`. A path opens [a file on this computer](#files-on-this-computer).
 
 - **Suggestions.** As you type, a list shows your open tabs (**Switch to tab**), your favourites and pages you opened before, matched on the address or the title. Pick one with <Kbd keys="arrowup|arrowdown" /> and <Kbd keys="enter" />, or click it. <Kbd keys="enter" /> opens the first suggestion when what you typed is the start of its address. <Kbd keys="escape" /> closes the list, and a second <Kbd keys="escape" /> puts the address back.
 - **Reload.** <Kbd keys="enter" /> on an address you didn't change loads the page again.
 - **Copy the address.** The link icon at the start of the bar copies the page's address in one click. The bar shows the address without `https://`, but copying from it takes the full address, so it pastes as a link in other apps. **Copy address** in a tab's menu and *Copy page address* in the palette do the same.
+
+### Search
+
+The address bar can search too. It is off until you pick a search engine in [Settings › Browser](/settings/#browser), under **Search from the address bar**: **DuckDuckGo**, **Google**, **Bing**, **Brave Search**, **Ecosia**, **Kagi** or **Custom…**. For a custom one, type its **Search address** with `%s` where your words go.
+
+With an engine picked, text that is not an address searches. The empty bar says so, such as "Search DuckDuckGo or type an address". With **Off**, nothing you type goes to a search engine.
 
 ## Reload a page
 
@@ -44,6 +50,29 @@ Click it or press <Kbd shortcut="browser.address" />, then type an address, such
 - **Hard reload:** <Kbd shortcut="browser.hard-reload" />, Shift-click on **Reload**, **Hard reload** in **⋯** or in the page's right-click menu, or *Hard reload page* in the palette. It loads the page without the cache, so changed scripts and styles come back fresh.
 
 When a page can't load, the tab says **Couldn't open this page**, with **Try again** and **Open in browser**. A page that stops loads again by itself, or shows **This page stopped** with **Reload**.
+
+## History
+
+**History…** in **⋯** lists the pages you opened. <Kbd shortcut="browser.history" /> and *Browser history* in the palette open it too.
+
+- Pages are grouped by day, newest first, with the time, the session they were opened in, and **Agent** on a page an agent opened.
+- Type in **Search history** to find one by its title or address. <Kbd keys="enter" /> opens the first. A click opens a page in the tab you are on.
+- From a session's browser, the list starts on **This session**. **All** shows the rest.
+- The **×** on a page takes it out of the history. **Clear day** does that for one day, and **Clear all history…** for everything (**Clear this session's history…** on This session). Your logins and site data stay.
+
+Seshboard keeps 90 days of history, at most 5,000 pages, on this computer only.
+
+For the pages of the tab you are on, hold or right-click **Back** or **Forward**.
+
+## Files on this computer
+
+The browser opens files from your computer as pages, such as a report or a page the agent just wrote:
+
+- Type its path or a `file:` address in the address bar.
+- Choose **Open in Seshboard browser** in the menu of a link to a page or a picture, or in the toolbar of an HTML file's [preview](/sessions/file-preview/).
+- Ask the agent: it can open a file by its path, without asking you for a site.
+
+The page works as on a web server: its scripts run, and it loads the files next to it. It reaches only its own folder and the folders below. A folder opens its `index.html`. **Reload** shows the latest version of the file. **Open in browser** opens the file in your usual browser.
 
 ## Tabs
 
@@ -53,11 +82,11 @@ In a session, the tabs are a strip under the toolbar. In the Browser view, they 
 - **Pin a tab** to keep it after a restart: **Pin tab** in the toolbar or the tab's menu. Pinned tabs stay before the others, above a line in the Browser view's list.
 - **Rename a tab:** double-click it, or choose **Rename tab…** in its menu. Leave the name empty to use the page's title again. A pinned tab keeps its name after a restart.
 - **Move a tab:** drag it, or press <Kbd shortcut="browser.move-tab" /> on it. Pinned tabs stay before the others.
-- **Close a tab:** its **×**, a middle click, or <Kbd shortcut="browser.close-tab" />. A pinned tab asks first: the tab says **Close pinned tab?**, and a second middle click or **×** closes it, so one slip doesn't lose it.
+- **Close a tab:** its **×** (also in the Browser view's list), a middle click, or <Kbd shortcut="browser.close-tab" />. A pinned tab asks first: the tab says **Close pinned tab?**, and a second middle click or **×** closes it, so one slip doesn't lose it.
 - **Reopen a closed tab:** <Kbd shortcut="browser.reopen-tab" /> (in the Browser view, or while a page has the focus), *Reopen closed tab* in the palette, or **Recently closed** on a new tab.
 - **Go to a tab:** *Go to tab…* in the palette lists the tabs of the Browser view and of every session.
 
-Right-click a tab (or click its **⋯** in the Browser view's list) for its menu: **Add to favourites**, **Bookmark tab…**, **Pin tab**, **Rename tab…**, **Mute tab**, **Copy address**, **Open in browser** and **Close tab**. With browser profiles, it also has **Open in other profile** and **Reset profile…**.
+Right-click a tab (or press <Kbd keys="shift+f10" /> on it) for its menu: **Add to favourites**, **Bookmark tab…**, **Pin tab**, **Rename tab…**, **Mute tab**, **Copy address**, **Open in browser** and **Close tab**. With browser profiles, it also has **Open in other profile** and **Reset profile…**.
 
 ## Find in a page
 
@@ -111,7 +140,7 @@ A file a page downloads goes to your Downloads folder. A toast shows while it do
 - **Clear all browsing data…** forgets the data of every site, in every profile. It asks first.
 
 <Aside>
-To forget only part of a profile's data, such as its history, use **Reset profile…**. See [Browser profiles](/browser/profiles/#reset-or-delete-a-profile).
+To forget only part of a profile's data, such as its cache, use **Reset profile…**. See [Browser profiles](/browser/profiles/#reset-or-delete-a-profile).
 </Aside>
 
 ## Related

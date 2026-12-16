@@ -28,7 +28,7 @@ export const FINISHED_SHOWN = 5;
 /** What a waiting session wants, in a few words: "Wants to run npm test", "Has a question". */
 export function wantsLabel(request: PermissionRequest | null): string {
   if (!request) return 'Waiting for you';
-  if (request.toolName === 'AskUserQuestion') return 'Has a question';
+  if (request.toolName === 'AskUserQuestion' || request.elicitation) return 'Has a question';
   if (request.toolName === 'ExitPlanMode') return 'Has a plan for you';
   const command = request.input && typeof request.input === 'object' && !Array.isArray(request.input) ? (request.input as Record<string, unknown>).command : undefined;
   if (request.toolName === 'Bash' && typeof command === 'string' && command.trim()) return `Wants to run ${command.trim().split('\n')[0]}`;
@@ -39,8 +39,8 @@ export function wantsLabel(request: PermissionRequest | null): string {
   return `Wants to use ${request.toolName}`;
 }
 
-/** Only a plain permission can be allowed from the panel: questions and plans need their answers in the session. */
-export const canAllow = (request: PermissionRequest | null): boolean => !!request && request.toolName !== 'AskUserQuestion' && request.toolName !== 'ExitPlanMode' && !request.approval;
+/** Only a plain permission can be allowed from the panel: questions, plans and MCP servers' forms need their answers in the session. */
+export const canAllow = (request: PermissionRequest | null): boolean => !!request && request.toolName !== 'AskUserQuestion' && request.toolName !== 'ExitPlanMode' && !request.approval && !request.elicitation;
 
 /**
  * The panel's rows from the sidebar's rows (this computer's sessions, as the sidebar lists them), the open prompts and

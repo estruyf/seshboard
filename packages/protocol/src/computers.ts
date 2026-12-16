@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { COMPUTER_COLORS, COMPUTER_METHODS, COMPUTER_NAME_MAX, COMPUTER_NOTIFY } from './computerConstants.ts';
 import { RemoteAppUpdate } from './remote.ts';
+import { AGENT_LEVELS } from './agentPolicy.ts';
 
 /**
  * Other computers: this Seshboard pairs with Remote on another computer, as a phone does, and shows that
@@ -42,6 +43,8 @@ export const Computer = z.object({
   color: ComputerColorSchema,
   /** Which of its notifications show here. */
   notify: ComputerNotifySchema,
+  /** What agents here may do there (#419), Start when left out; that computer's own policy may allow less. */
+  agents: z.enum(AGENT_LEVELS).optional(),
   /**
    * The sessions that are mine there, the most recent last: started there from this computer (New session, Run on) or
    * acted on from here (a message, an answer, a resume). `isMine` reads it, for the sidebar's Mine filter and Only mine.
@@ -60,6 +63,12 @@ export const Computer = z.object({
   features: z.array(z.string()),
   /** Seshboard's updater there (`REMOTE_FEATURE_UPDATE`), while connected; null before it said, or from an older version. */
   update: RemoteAppUpdate.nullable().default(null),
+  /**
+   * What it said about agents (#419, `REMOTE_FEATURE_AGENTS_PEER`), kept while it is away: which of this computer's
+   * paired devices it is (`deviceId`, null when it doesn't reach this one), what it lets agents here do there (`in`),
+   * and what its own agents may do here by its setting (`out`, null when it doesn't reach this one). Null before it said.
+   */
+  peer: z.object({ deviceId: z.string().nullable(), in: z.enum(AGENT_LEVELS), out: z.enum(AGENT_LEVELS).nullable() }).nullable().optional(),
   /** When it was last connected, while it is not ("Last seen 2h ago"); null while connected, or not since this app started. */
   lastSeen: z.number().nullable(),
   /**

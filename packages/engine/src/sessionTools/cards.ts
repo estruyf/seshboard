@@ -1,4 +1,4 @@
-import { describe as describeRule, effectiveMaxAtOnce, type ApprovalCard, type PipelineSave, type PipelineStep, type ProjectAction, type ScheduleRule, type TriggerSave } from '@seshboard/protocol';
+import { describe as describeRule, describeHours, effectiveMaxAtOnce, type ApprovalCard, type PipelineSave, type PipelineStep, type ProjectAction, type ScheduleRule, type Trigger, type TriggerSave, type TriggerSettings, joinWords, PROVIDER_NAMES } from '@seshboard/protocol';
 
 /*
  * What an approval card shows for each kind of save or start (docs/seshboard-tools.md): a short preview, every prompt
@@ -67,12 +67,33 @@ export function applyPipelineOptions<P extends PipelineSave>(pipeline: P, option
 }
 
 /** The card for run_pipeline. */
-export function runCard(pipeline: { name: string; steps: PipelineStep[]; autoPush: boolean }, task: string | null, under: string | null): { title: string; description: string; card: ApprovalCard } {
+export const RUN_TOOL_KEY = 'runOn';
+
+/**
+ * The card for run_pipeline. An agent's run never moves to another provider by itself: each step runs with the tool it
+ * names, else Claude Code. With `tools` (Claude Code first, then each provider profile that runs pipelines) the card
+ * has a picker, set to Claude Code, that puts the steps naming no tool on another one; its answer is `runOn`.
+ */
+export function runCard(pipeline: { name: string; steps: PipelineStep[]; autoPush: boolean }, task: string | null, under: string | null, tools: ReadonlyArray<{ value: string; label: string }> = []): { title: string; description: string; card: ApprovalCard } {
   const { lines, blocks } = pipelineBody(pipeline);
+  const named = [...new Set(pipeline.steps.filter((s) => s.kind === 'claude').map((s) => (s.provider ? PROVIDER_NAMES[s.provider] : PROVIDER_NAMES.claude)))];
+  const picker = tools.length > 1;
+  const where = under ? 'Its steps go under this session and work in its folder.' : 'It runs as a run row of its own, in a new worktree.';
   return {
     title: `wants to run a pipeline: "${pipeline.name}"`,
-    description: under ? `Its steps go under this session and work in its folder.` : 'It runs as a run row of its own, in a new worktree.',
-    card: { kind: 'run', allowLabel: 'Run', lines: [line('Runs', under ? 'under this session' : 'as a run row'), ...lines], blocks: [...(task ? [{ label: 'Task', text: task }] : []), ...blocks], options: [], editor: null, draft: null },
+    // Without a picker the description says the tool (a phone from before has no picker); with one, the picker does.
+    description: `${where}${named.length && !picker ? ` Steps run with ${joinWords(named)}.` : ''}`,
+    card: {
+      kind: 'run',
+      allowLabel: 'Run',
+      // The picker stands in for the line: a step that names a tool keeps it, and its own line says which.
+      lines: [line('Runs', under ? 'under this session' : 'as a run row'), ...(named.length && !picker ? [line('Steps run with', joinWords(named))] : []), ...lines],
+      blocks: [...(task ? [{ label: 'Task', text: task }] : []), ...blocks],
+      options: [],
+      ...(picker ? { choices: [{ key: RUN_TOOL_KEY, label: 'Steps run with', value: tools[0]!.value, options: tools.map((t) => ({ value: t.value, label: t.label, detail: null })) }] } : {}),
+      editor: null,
+      draft: null,
+    },
   };
 }
 
@@ -93,8 +114,59 @@ export function sourceWords(source: TriggerSave['source']): string {
   return parts.join(' ');
 }
 
-/** The card for save_trigger. `pipelineName`: the pipeline it starts, by name. `isNew`: it is saved paused unless ticked. */
-export function triggerCard(trigger: TriggerSave, projectName: string, pipelineName: string | null, isNew: boolean): { title: string; description: string; card: ApprovalCard } {
+/**
+ * What a resumed trigger does with what came in while it was paused, for set_paused's card: its own `afterPause`, else
+ * Triggers settings' `whenOnAgain` (Ask starts: nobody answers a dialog here).
+ */
+export function afterResumeWords(afterPause: Trigger['afterPause'], whenOnAgain: TriggerSettings['whenOnAgain']): string {
+  if (afterPause === 'start') return 'What came in while it was paused starts, oldest first: the trigger is set to start it.';
+  if (afterPause === 'skip') return 'What came in while it was paused is marked as seen and doesn’t start: the trigger is set to skip it.';
+  return whenOnAgain === 'skip' ? 'What came in while it was paused is marked as seen and doesn’t start, as Triggers settings say.' : 'What came in while it was paused starts, oldest first, as Triggers settings say.';
+}
+
+/** A trigger's priority, in a few words for a card. */
+const PRIORITY_WORDS: Record<Trigger['priority'], string> = {
+  high: 'High: goes first when slots or starts are short',
+  normal: 'Normal',
+  low: 'Low: goes last when slots or starts are short',
+};
+
+/** What a trigger's `afterPause` does, in a few words for a card. */
+const AFTER_PAUSE_WORDS: Record<Trigger['afterPause'], string> = {
+  start: 'starts what came in meanwhile',
+  skip: 'skips what came in meanwhile',
+  default: 'does what the turn-on or Triggers settings say',
+};
+
+/** The risky parts of a trigger a card asks about, and whether the trigger has each on. */
+function riskyParts(trigger: Pick<TriggerSave, 'start' | 'stateLabels' | 'assignOnPickUp' | 'source'> | null): Record<'unattended' | 'autoPush' | 'stateLabels' | 'assign' | 'anyone', boolean> {
+  const start = trigger?.start;
+  return {
+    unattended: start?.kind === 'pipeline' && start.unattended === true,
+    autoPush: start?.kind === 'pipeline' && start.autoPush === true,
+    stateLabels: trigger?.stateLabels?.on === true,
+    assign: trigger?.assignOnPickUp === true,
+    anyone: !!trigger && trigger.source.kind !== 'ci' && trigger.source.collaboratorsOnly === false,
+  };
+}
+
+/** Active hours to compare: the same days in another order (or twice) are the same hours. */
+const hoursKey = (hours: Trigger['activeHours'] | undefined) => (hours ? `${[...new Set(hours.days)].sort().join(',')} ${hours.from}-${hours.to}` : '');
+
+/**
+ * The card for save_trigger. `pipelineName`: the pipeline it starts, by name. `isNew`: it is saved paused unless
+ * ticked. `before`: the trigger as it is saved now, for a change: a change of its `afterPause` shows (also back to the
+ * default), and a risky part it already has on isn't asked about again.
+ */
+export function triggerCard(
+  trigger: TriggerSave,
+  projectName: string,
+  pipelineName: string | null,
+  isNew: boolean,
+  before: Trigger | null = null,
+  /** The trigger a copy's link names, by its name and project; null when there is none. */
+  original: { name: string; projectName: string } | null = null,
+): { title: string; description: string; card: ApprovalCard } {
   const draft = trigger.draft ?? {};
   const start = trigger.start ?? { kind: 'session' as const };
   const starts =
@@ -108,13 +180,36 @@ export function triggerCard(trigger: TriggerSave, projectName: string, pipelineN
     line('Checks', `every ${trigger.intervalMinutes ?? 5} minutes, ${atOnce} at most at once`),
     line('Project', projectName),
   ];
+  // A new one's priority when it isn't Normal, or a change of a saved one's (back to Normal too).
+  const priorityBefore = before?.priority ?? null;
+  const priority = trigger.priority ?? priorityBefore ?? 'normal';
+  if (priorityBefore === null ? priority !== 'normal' : priority !== priorityBefore) lines.push(line('Priority', PRIORITY_WORDS[priority]));
+  // Where a copy came from, when a save sets it or changes it (a copy's link is Sync from…'s; an agent rarely means to).
+  const copiedBefore = before?.copiedFrom?.triggerId ?? null;
+  const copied = trigger.copiedFrom === undefined ? copiedBefore : (trigger.copiedFrom?.triggerId ?? null);
+  if (copied !== copiedBefore) lines.push(line('Copy of', copied === null ? 'no longer a copy of another trigger' : original ? `“${original.name}” in ${original.projectName}` : 'another trigger'));
+  // A new one's own choice, or a change of a saved one's (back to the default too).
+  const afterPauseBefore = before?.afterPause ?? null;
+  const afterPause = trigger.afterPause ?? afterPauseBefore ?? 'default';
+  if (afterPauseBefore === null ? afterPause !== 'default' : afterPause !== afterPauseBefore) lines.push(line('After a pause', AFTER_PAUSE_WORDS[afterPause]));
+  // Watch only on a new one, or a change of a saved one's. Left out of a change, it stays.
+  const watchBefore = before?.watchOnly ?? false;
+  const watchOnly = trigger.watchOnly ?? watchBefore;
+  if (watchOnly !== watchBefore) lines.push(line('Mode', watchOnly ? 'Watch only: records what it would start, starts nothing' : 'Runs for real: what comes in from now on starts'));
+  // A new one's own hours, or a change of a saved one's (back to none too). Left out of a change, they stay.
+  const hoursBefore = before?.activeHours ?? null;
+  const hours = trigger.activeHours === undefined ? hoursBefore : trigger.activeHours;
+  if (hoursKey(hours) !== hoursKey(hoursBefore)) lines.push(line('Active', hours ? describeHours(hours) : 'any time, or as Triggers settings say'));
+  const wants = riskyParts(trigger);
+  const had = riskyParts(before);
+  const ask = (key: keyof typeof wants) => wants[key] && !had[key];
   const options: Option[] = [];
   if (isNew) options.push(option('watch', 'Start watching now', 'Unticked, it is saved paused. Resume it on the Triggers tab.'));
-  if (start.kind === 'pipeline' && start.unattended) options.push(option('unattended', 'Run without stopping for me', 'Plans are approved and questions answered for you.'));
-  if (start.kind === 'pipeline' && start.autoPush) options.push(option('autoPush', 'Open the pull request without me'));
-  if (trigger.stateLabels?.on) options.push(option('stateLabels', 'Keep state labels on GitHub', 'It adds and changes labels on the issue or pull request.'));
-  if (trigger.assignOnPickUp) options.push(option('assign', 'Assign the issue to me when it starts'));
-  if (trigger.source.kind !== 'ci' && trigger.source.collaboratorsOnly === false) options.push(option('anyone', 'Take issues and pull requests from anyone', 'Unticked, only from the repository’s collaborators.'));
+  if (ask('unattended')) options.push(option('unattended', 'Run without stopping for me', 'Plans are approved and questions answered for you.'));
+  if (ask('autoPush')) options.push(option('autoPush', 'Open the pull request without me'));
+  if (ask('stateLabels')) options.push(option('stateLabels', 'Keep state labels on GitHub', 'It adds and changes labels on the issue or pull request.'));
+  if (ask('assign')) options.push(option('assign', 'Assign the issue to me when it starts'));
+  if (ask('anyone')) options.push(option('anyone', 'Take issues and pull requests from anyone', 'Unticked, only from the repository’s collaborators.'));
   return {
     title: `wants to ${isNew ? 'save' : 'change'} a trigger: "${trigger.name}"`,
     description: isNew ? 'A new trigger is saved paused unless you tick Start watching now.' : 'It keeps whether it is paused.',
@@ -122,16 +217,18 @@ export function triggerCard(trigger: TriggerSave, projectName: string, pipelineN
   };
 }
 
-/** Applies the ticks of a trigger card. */
-export function applyTriggerOptions(trigger: TriggerSave, options: Record<string, boolean>, isNew: boolean): TriggerSave {
-  const start = trigger.start?.kind === 'pipeline' ? { ...trigger.start, unattended: trigger.start.unattended === true && options.unattended === true, autoPush: trigger.start.autoPush === true && options.autoPush === true } : trigger.start;
-  const source = trigger.source.kind !== 'ci' && trigger.source.collaboratorsOnly === false ? { ...trigger.source, collaboratorsOnly: options.anyone !== true } : trigger.source;
+/** Applies the ticks of a trigger card. A risky part the trigger already had on (`before`) stays on without one. */
+export function applyTriggerOptions(trigger: TriggerSave, options: Record<string, boolean>, isNew: boolean, before: Trigger | null = null): TriggerSave {
+  const had = riskyParts(before);
+  const on = (key: keyof typeof had) => had[key] || options[key] === true;
+  const start = trigger.start?.kind === 'pipeline' ? { ...trigger.start, unattended: trigger.start.unattended === true && on('unattended'), autoPush: trigger.start.autoPush === true && on('autoPush') } : trigger.start;
+  const source = trigger.source.kind !== 'ci' && trigger.source.collaboratorsOnly === false ? { ...trigger.source, collaboratorsOnly: !on('anyone') } : trigger.source;
   return {
     ...trigger,
     ...(start ? { start } : {}),
     source,
-    stateLabels: trigger.stateLabels ? { ...trigger.stateLabels, on: trigger.stateLabels.on === true && options.stateLabels === true } : trigger.stateLabels,
-    assignOnPickUp: trigger.assignOnPickUp === true && options.assign === true,
+    stateLabels: trigger.stateLabels ? { ...trigger.stateLabels, on: trigger.stateLabels.on === true && on('stateLabels') } : trigger.stateLabels,
+    assignOnPickUp: trigger.assignOnPickUp === true && on('assign'),
     ...(isNew ? { paused: options.watch !== true } : {}),
   } as TriggerSave;
 }
@@ -176,7 +273,33 @@ export function actionCard(action: ProjectAction, projectName: string, shared: b
   };
 }
 
-/** A card with only lines and blocks: pause, delete, run now, start later and the rest. */
-export function simpleCard(kind: ApprovalCard['kind'], allowLabel: string, lines: Array<[string, string | null]>, blocks: Block[] = []): ApprovalCard {
-  return { kind, allowLabel, lines: lines.map(([text, detail]) => line(text, detail)), blocks, options: [], editor: null, draft: null };
+/** A card with only lines and blocks: pause, delete, run now, start later and the rest. A line's third value indents it. */
+export function simpleCard(kind: ApprovalCard['kind'], allowLabel: string, lines: Array<[string, string | null] | [string, string | null, number]>, blocks: Block[] = []): ApprovalCard {
+  return { kind, allowLabel, lines: lines.map(([text, detail, depth]) => line(text, detail, depth ?? 0)), blocks, options: [], editor: null, draft: null };
+}
+
+/** How many of a canvas's own settings a card lists before it sums up the rest. */
+export const SETTINGS_SHOWN = 8;
+
+/** One setting's value in words: a string as it is, anything else as compact JSON. */
+function settingValue(value: unknown): string {
+  if (typeof value === 'string') return value || '""';
+  if (value === undefined) return 'null';
+  return JSON.stringify(value) ?? String(value);
+}
+
+/**
+ * A canvas's own settings (its `values`) as card lines: a heading line, then one indented `key: value` line each, so a
+ * narrow card reads them as rows instead of one long line of JSON. Past `max`, one line says how many more there are.
+ */
+export function settingsLines(values: Record<string, unknown>, max = SETTINGS_SHOWN): Array<[string, string | null, number]> {
+  const entries = Object.entries(values);
+  if (!entries.length) return [];
+  const shown = entries.length > max ? entries.slice(0, max - 1) : entries;
+  const rest = entries.length - shown.length;
+  return [
+    ['Its own settings', `${entries.length} ${entries.length === 1 ? 'setting' : 'settings'}`, 0],
+    ...shown.map(([key, value]): [string, string | null, number] => [key, settingValue(value), 1]),
+    ...(rest > 0 ? ([[`and ${rest} more`, null, 1]] as Array<[string, string | null, number]>) : []),
+  ];
 }

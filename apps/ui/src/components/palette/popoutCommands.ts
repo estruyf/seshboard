@@ -38,6 +38,8 @@ const PLANS: Record<string, Plan> = {
   'next-session': navigate('next'),
   'previous-session': navigate('previous'),
   'next-needs-you': navigate('needs-you'),
+  // Opening the session that waited longest is the main window's list's job; a pop-out shows one session.
+  'next-waiting': 'hide',
   search: search(false),
   'search-memory': search(true),
 
@@ -58,6 +60,14 @@ const PLANS: Record<string, Plan> = {
   'install-shell-command': 'hide',
   'export-settings': 'hide',
   'import-settings': 'hide',
+  // Sync now works from any window; its setup is a dialog of the main window's Settings.
+  'sync-now': 'here',
+  'sync-setup': 'hide',
+  'setup-again': 'hide',
+  // Companions live in the main window's sidebar; their dialog and session open there.
+  'new-companion': 'hide',
+  // The dialog lives in the main window only.
+  'whats-new': 'hide',
   'memory-import-export': 'hide',
   'memory-paste': 'hide',
   'memory-copy-app': 'hide',
@@ -69,6 +79,13 @@ const PLANS: Record<string, Plan> = {
   // Triggers: the editor is a dialog of the main window.
   'trigger-new': 'hide',
   triggers: 'hide',
+  // The switches: the turn-on dialogs are the main window's, so turning on is there; turning off works anywhere.
+  'triggers-all-on': 'hide',
+  'schedules-all-on': 'hide',
+  'triggers-all-off': 'here',
+  'triggers-all-off-hour': 'here',
+  'schedules-all-off': 'here',
+  'automation-all-off': 'here',
   // Pipelines: Settings › Pipelines opens on the one picked, in the main window's state.
   pipelines: 'hide',
   'open-in-new-window': 'hide',
@@ -77,6 +94,7 @@ const PLANS: Record<string, Plan> = {
   settings: 'main',
   'open-usage': 'main',
   upcoming: 'main',
+  'triggers-view': 'main',
   activity: 'main',
   'queue-view': 'main',
   'schedules-view': 'main',
@@ -103,6 +121,14 @@ const PLANS: Record<string, Plan> = {
   'focus-on': 'here',
   'focus-off': 'here',
   'focus-set': 'here',
+  'dnd-hour': 'here',
+  'dnd-for': 'here',
+  'attention-all': 'here',
+  'attention-push': 'here',
+  'attention-quiet': 'here',
+  'attention-pull': 'here',
+  'dnd-add': 'here',
+  'dnd-off': 'here',
   'notifications-off': 'here',
   'notifications-on': 'here',
   'sounds-on': 'here',
@@ -111,6 +137,7 @@ const PLANS: Record<string, Plan> = {
   'catch-up-folded-off': 'here',
   'use-saved-prompt': 'here',
   'new-saved-prompt': 'here',
+  'create-canvas': 'here',
 
   // This session.
   'show-catch-up': 'here',
@@ -147,6 +174,7 @@ const PLANS: Record<string, Plan> = {
   'preview-last-file': 'here',
   'copy-session-id': 'here',
   'check-transcript': 'here',
+  'link-session': 'here',
   'toggle-terminal': 'here',
   'new-terminal-tab': 'here',
   'show-side-panel': 'here',
@@ -171,6 +199,7 @@ const PLANS: Record<string, Plan> = {
   'browser-open-bookmark': 'here',
   'browser-address': 'here',
   'browser-find': 'here',
+  'browser-history': 'here',
   'browser-back': 'here',
   'browser-forward': 'here',
   'browser-stop': 'here',
@@ -207,6 +236,7 @@ const PLANS: Record<string, Plan> = {
   'continue-in-vscode': 'here',
   'close-session': 'here',
   'delete-session': 'here',
+  background: 'here',
   stop: 'here',
   retry: 'here',
   'go-to-waiting': 'here',
@@ -263,6 +293,9 @@ const PREFIX_PLANS: ReadonlyArray<readonly [string, Plan]> = [
   ['project:', 'main'],
   ['new-session-on:', 'hide'],
   ['show-only:', 'hide'],
+  ['go-to-companion:', 'hide'],
+  ['message-companion:', 'hide'],
+  ['show-computer:', 'hide'],
 ];
 
 /** The plan of a command, or null when nobody has decided on it yet. */

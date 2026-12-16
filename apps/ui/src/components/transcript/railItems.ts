@@ -3,7 +3,7 @@ import { isValidElement, type ReactNode } from 'react';
 /** What a rail item draws, as `sameRailItems` compares it (the rail's `RailItem`, without importing the view). */
 export type RailLike =
   | 'divider'
-  | { id: string; icon: ReactNode; label: string; ariaLabel: string; kbd?: string; count?: number; dot?: boolean; state: string; data: Record<string, boolean>; onClick(): void };
+  | { id: string; icon: ReactNode; label: string; ariaLabel: string; kbd?: string; count?: number; badge?: string | null; dot?: boolean; state: string; data: Record<string, boolean>; onClick(): void };
 
 /** The same icon: the same node, or an element of the same type with the same props (`<AppIcon editor={…} />`). */
 function sameIcon(a: ReactNode, b: ReactNode): boolean {
@@ -31,6 +31,7 @@ export function sameRailItems(a: readonly RailLike[], b: readonly RailLike[]): b
       x.ariaLabel === y.ariaLabel &&
       x.kbd === y.kbd &&
       x.count === y.count &&
+      x.badge === y.badge &&
       x.dot === y.dot &&
       x.state === y.state &&
       x.onClick === y.onClick &&

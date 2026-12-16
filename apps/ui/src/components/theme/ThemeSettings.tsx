@@ -113,10 +113,10 @@ function ThemeCard({ entry, selected, mode, onMenu }: { entry: ThemeEntry; selec
 }
 
 /**
- * A card at the top of Settings › Theme: a window in miniature in that choice's colours (three lines in the sidebar and
+ * A card at the top of Settings › Appearance: a window in miniature in that choice's colours (three lines in the sidebar and
  * a button), its name and a line on what it is.
  */
-function AppearanceCard({ value, title, detail, tokens, lines, selected, onPick }: { value: AppearanceChoice; title: string; detail: string; tokens: ThemeTokens; lines: [string, string, string]; selected: boolean; onPick(value: AppearanceChoice): void }) {
+export function AppearanceCard({ value, title, detail, tokens, lines, selected, onPick }: { value: AppearanceChoice; title: string; detail: string; tokens: ThemeTokens; lines: [string, string, string]; selected: boolean; onPick(value: AppearanceChoice): void }) {
   // Values are validated colours (see parseColor), so they are safe in a style attribute, as in ThemePreview.
   return (
     <button
@@ -174,7 +174,7 @@ function AppearanceCards({ choice, colorTheme, mode, onPick }: { choice: Appeara
 }
 
 /**
- * Settings › Theme: Appearance (Minimal mode, the three theme cards, light or dark), Seshboard's colour themes while
+ * Settings › Appearance: Appearance (Minimal mode, the three theme cards, light or dark), Seshboard's colour themes while
  * Seshboard is picked, Code highlighting, Project colours and File icons, then the app icon.
  */
 export function ThemeSettings() {
@@ -250,7 +250,7 @@ export function ThemeSettings() {
         <Toggle label="Minimal mode" detail={MINIMAL_MODE_DETAIL} checked={minimalMode} attr="data-minimal-mode" onChange={(minimalMode) => update({ minimalMode })} />
         <div className="grid gap-3">
           <div>
-            <h3 className="text-ui font-semibold text-text">Theme</h3>
+            <h3 className="text-ui font-semibold text-text" data-settings-heading="Theme">Theme</h3>
             <p className="text-meta text-muted">The colours. Minimal mode works with any of them.</p>
           </div>
           <AppearanceCards choice={choice} colorTheme={colorTheme} mode={mode} onPick={(pick) => update(appearancePatch(pick, { colorThemeId }))} />

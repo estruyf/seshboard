@@ -1,0 +1,103 @@
+---
+title: Canvases
+description: A canvas is a small web app inside Seshboard, such as a dashboard or an editor, for one project or all of them. You can start work from it.
+sidebar:
+  badge: New
+---
+
+import Os from '../../../components/Os.astro';
+import Screenshot from '../../../components/Screenshot.astro';
+import { Aside } from '@astrojs/starlight/components';
+import Related from '../../../components/Related.astro';
+
+A canvas is a small web app that runs inside Seshboard: a list of pull requests that wait for you, a board, an editor for your blog posts. It can read your sessions, put text in a message box and start sessions after you say yes. The agent beside it can use it too.
+
+You don't have to write one yourself. Type `/create-canvas`, say what it should do, and an agent builds it. See [Build a canvas](/canvases/build/).
+
+<Screenshot name="canvas" alt="A canvas open across the main area, with the message box for its project beside it on the right" eager />
+
+## Two kinds
+
+| | A project's canvas | Your own canvas |
+|---|---|---|
+| **Where it is** | `.seshboard/canvases/` in the repository | `~/.seshboard/canvases/` on your computer |
+| **Who has it** | Everyone on the project, once it is committed. It follows the branch. | Only you |
+| **Where it opens** | In the side panel of the project's sessions | From **Canvases** on the activity bar, across the main area |
+| **What it works on** | That project | Any project, the ones you pick, or none |
+
+## Open a canvas
+
+**A project's canvas** has an icon on the [rail of tools](/sessions/tool-rail/) in every session of that project. Click it to open it in the side panel. Right-click the rail to show or hide each of the project's canvases. To turn one off for the project, use its switch under **Canvases** in the [project's settings](/projects/settings/).
+
+**Your own canvases** are behind **Canvases** on the activity bar, the [rail](/sessions/rail/) on the left of the window. It shows once you have a canvas. It lists them in the panel, with a green dot for one that runs and a shield for one that waits for your trust. Click one to open it. Right-click it and choose **Show on activity bar** to give it a button of its own.
+
+When one of your canvases works on several projects, pick the project in its header.
+
+## Trust it first
+
+The first time you open a canvas, Seshboard asks **Run this canvas?**. A canvas is code. It runs on your computer with your rights, like a script you start in a terminal. Press **Trust and run** only when you know where it comes from.
+
+Seshboard asks again when its code changes. Trust in a project's canvas counts for all the worktrees of that project.
+
+<Aside type="caution">
+A repository you clone can have canvases in it. None of them runs until you trust it.
+</Aside>
+
+## The message box beside it
+
+Beside one of your own canvases is a message box for its project. Nothing runs until you send. Your first message starts a normal session, which then shows there and in the sidebar. The picker on top switches between the sessions this canvas started, its [companions](/companions/overview/) and a new session.
+
+Drag the left edge to resize it, or hide it with the button in its header.
+
+A canvas can fill this box for you, for example with a file you selected or a pull request from its list. It never sends. You read the message and send it yourself. When a canvas wants to start several sessions at once, a dialog lists them first and you press **Start**.
+
+A project's canvas uses the message box of the session it is open in.
+
+## Its menu
+
+The ⋯ menu in a canvas's header has:
+
+| Choice | What it does |
+|---|---|
+| **Change with an agent…** | Lets an agent change the canvas. See [Change it](/canvases/build/#change-it). |
+| **Restart with its latest code** | Stops it and runs it again. |
+| **Reload the page** | Loads the page again without a restart. |
+| <Os mac="Show in Finder" windows="Show in File Explorer" /> | Opens its folder. |
+| **Show the log** | Shows what the canvas wrote: what it did and what failed. |
+| **Promote to my canvases** | For a project's canvas: copies it to yours. |
+| **Stop** | Stops it. |
+
+**Promote to my canvases** makes a copy that works on that project and asks for trust before it runs. The project keeps its own.
+
+## When it stops
+
+A canvas uses memory while it runs, so Seshboard stops it after nobody has used it for 5 minutes. It starts again when you open it. You can also press **Stop**.
+
+Change the time in **Settings › Canvases**, for all canvases or for one. **Never** keeps a canvas running, and starts it with Seshboard when it doesn't need you to pick a project.
+
+When a canvas doesn't start, its panel shows the error and the log, with **Try again**. **Change with an agent…** gives both to the agent.
+
+## Settings
+
+**Settings › Canvases** has the folder your canvases are in, the idle time, and each of your canvases with a switch, **Trust** and **Stop when idle**.
+
+<Screenshot name="settings-canvases" alt="Settings, Canvases: the canvases folder, the idle time, and a list of canvases with their switches and Settings buttons" width={760} />
+
+**Settings…** on a canvas, or **Configure** in its header, changes how it works:
+
+- **Works on:** whichever project you open it on, no project, or the projects you pick.
+- **Companions:** the companions it can hand work to. Their chats show in the message box beside it.
+- **Agent**, **Model**, **Effort**, **Works in** and **Permission mode** for the sessions it starts. Bypass permissions isn't offered.
+- **Instructions for its sessions:** sent along with each first message.
+- **Icon:** its own, or one from the list.
+- The canvas's own settings, when it has any. They show after it has run once.
+
+Your canvases are part of [sync](/settings/backup/). Each computer asks for trust itself. When the same canvas changed on two computers, you choose: **Keep this one**, **Use the other one**, **Keep both** or **Ask the agent to merge**.
+
+## For the agent
+
+Every agent Seshboard runs can work with the canvases of its session: list them, open one, use what it offers and read its log. Ask for it in your own words, such as "open the release board and tick off the ones that are merged". An agent can't run a canvas you haven't trusted. A read-only session doesn't have these tools.
+
+## Related
+
+<Related pages={['canvases/build', 'sessions/tool-rail', 'sessions/rail', 'companions/overview', 'projects/settings', 'sessions/seshboard-tools']} />

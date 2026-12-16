@@ -1,25 +1,30 @@
-import { Check, ChevronRight, Copy, FolderOpen, LogIn, Plus, X } from 'lucide-react';
+import { Check, ChevronRight, CircleAlert, Copy, FolderOpen, LogIn, Plus, X } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { expandHome, isAbsolutePath, PROFILE_COLORS, PROVIDER_NAMES, PROVIDER_SHORT_NAMES, separatorOf, type ClaudeProfile, type ProfileColor, type ProjectDefaults, type SessionProvider } from '@seshboard/protocol/client';
+import { expandHome, isAbsolutePath, PROFILE_COLORS, PROVIDER_NAMES, PROVIDER_SHORT_NAMES, separatorOf, tooOldNotice, type ClaudeProfile, type ProfileColor, type ProjectDefaults, type SessionProvider } from '@seshboard/protocol/client';
 import type { EngineClient } from '../../engine/connection.ts';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { tildify } from '../../lib/format.ts';
+import { useClaudeUpdate } from '../../state/claudeUpdateStore.ts';
 import { useHomeFolder } from '../../state/homeStore.ts';
+import { useSessions } from '../../state/sessionsStore.ts';
 import { useProfiles } from '../../state/profilesStore.ts';
 import { useProviderCanStart, useProviderDetections, useProviders } from '../../state/providersStore.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
 import { thisComputerName } from '../../lib/platform.ts';
-import { openTerminal, useTerminals } from '../../state/terminalsStore.ts';
+import { openTerminal } from '../../state/terminalsStore.ts';
 import { ConfirmDialog } from '../ConfirmDialog.tsx';
 import { describeDefaults, ProjectDefaultsEditor, useProviderChoices } from '../projects/ProjectDefaultsEditor.tsx';
 import { APP_TERMINAL } from '../terminal/appTerminal.ts';
+import { signInProvider } from './signInProvider.ts';
 import { Button } from '../ui/Button.tsx';
 import { Checkbox } from '../ui/Checkbox.tsx';
+import { Notice } from '../ui/Notice.tsx';
 import { Radio, RadioGroup, RadioMark } from '../ui/Radio.tsx';
 import { PROVIDER_ICONS } from '../providers/ProviderMark.tsx';
 import { ProviderOffer, ProviderReady } from './ProviderSetup.tsx';
 import { offersToMake, suggestedName } from './providerOffer.ts';
 import { PROFILE_DOT } from './ProfileBadge.tsx';
+import { ProviderModelMenu } from './ProviderModelMenu.tsx';
 
 export const field = 'field h-7 min-w-0 px-2 text-ui outline-none';
 
@@ -39,17 +44,34 @@ export const loginCommand = (profile: Pick<ClaudeProfile, 'configDir' | 'builtin
  * Starts Claude Code with a profile's folder in the window's own terminal, which docks next to Settings, so you sign
  * in there. The engine sets the folder, so nothing is typed or quoted for the shell.
  */
-const signInHere = (client: EngineClient, profileId: string) => openTerminal(client, APP_TERMINAL, null, 'claude', false, profileId);
+export const signInHere = (client: EngineClient, profileId: string) => openTerminal(client, APP_TERMINAL, null, 'claude', false, profileId);
 
-/**
- * Signs a provider profile in with its own CLI (`copilot login`), in the window's own terminal, with the profile's
- * folder: Seshboard never sees the credential.
- */
-async function signInProvider(client: EngineClient, profileId: string): Promise<void> {
-  const info = await client.call('providers.signIn', { profileId });
-  const terminals = useTerminals.getState();
-  terminals.togglePanel(APP_TERMINAL, true);
-  terminals.setActive(APP_TERMINAL, info.id);
+/** An agent's CLI is older than Seshboard needs: says so, and where to update it (Settings › About has the update). */
+function OldCliNotice({ agent, version, onCheckAgain }: { agent: SessionProvider; version: string | null | undefined; onCheckAgain?(): void }) {
+  const openSettings = useSessions((s) => s.openSettings);
+  const notice = tooOldNotice(agent, version);
+  if (!notice) return null;
+  return (
+    <Notice
+      tone="warn"
+      icon={<CircleAlert size={14} aria-hidden />}
+      data-profile-too-old={agent}
+      actions={
+        <>
+          {onCheckAgain && (
+            <Button variant="quiet" size="sm" onClick={onCheckAgain}>
+              Check again
+            </Button>
+          )}
+          <Button variant="secondary" size="sm" onClick={() => openSettings('about')} data-profile-update>
+            Update in About
+          </Button>
+        </>
+      }
+    >
+      {notice}
+    </Notice>
+  );
 }
 
 /**
@@ -68,7 +90,8 @@ function ProviderAccount({ profile }: { profile: ClaudeProfile }) {
     if (!client) return;
     let current = true;
     setStatus(null);
-    void client.call('providers.status', { profileId: profile.id }).then(
+    // `open`: Settings shows the profile, so Vibe's plan is read now.
+    void client.call('providers.status', { profileId: profile.id, open: true }).then(
       (s) => current && setStatus({ account: s.account, problem: s.problem, binary: s.binary, version: s.version }),
       (e: Error) => current && setStatus({ account: null, problem: e.message, binary: null, version: null }),
     );
@@ -91,6 +114,8 @@ function ProviderAccount({ profile }: { profile: ClaudeProfile }) {
       </p>
     );
   }
+  // Before a plain problem: an old CLI needs updating, not signing in.
+  if (tooOldNotice(profile.provider, status.version)) return <OldCliNotice agent={profile.provider} version={status.version} onCheckAgain={() => setVersion((v) => v + 1)} />;
   if (!status.problem) {
     return (
       <p className="text-ui text-muted" data-profile-account={profile.id}>
@@ -165,7 +190,7 @@ export function ColorPicker({ value, onChange }: { value: ProfileColor; onChange
  * A command to run in Terminal, with a copy button. Long config paths wrap anywhere rather than
  * widening the page; `block` puts it on its own line.
  */
-function CopyCommand({ command, block = false }: { command: string; block?: boolean }) {
+export function CopyCommand({ command, block = false }: { command: string; block?: boolean }) {
   const [copied, setCopied] = useState(false);
   return (
     <span className={`${block ? 'flex w-full' : 'inline-flex max-w-full align-middle'} items-start gap-1.5 rounded-md bg-sidebar px-1.5 py-0.5`}>
@@ -197,7 +222,7 @@ function ProfileDefaultsSection({ profile, onError }: { profile: ClaudeProfile; 
   const defaults = useMemo<ProjectDefaults>(() => ({ ...profile.defaults, branch: null, defaultBranch: null }), [profile.defaults]);
   // Without a repository the editor offers no branch to start a worktree from.
   const save = ({ branch: _branch, defaultBranch: _defaultBranch, baseRef, ...next }: ProjectDefaults) =>
-    void client?.call('profiles.setDefaults', { id: profile.id, defaults: { ...next, baseRef: baseRef === 'fresh' || baseRef === 'head' ? baseRef : null } }).catch((e: Error) => onError(e.message));
+    void client?.call('profiles.setDefaults', { id: profile.id, defaults: { ...next, baseRef: baseRef === 'fresh' || baseRef === 'head' ? baseRef : null, modelMenu: profile.defaults.modelMenu ?? null } }).catch((e: Error) => onError(e.message));
   return (
     <div className="grid min-w-0 gap-2.5 border-t border-border pt-2" data-profile-defaults={profile.id}>
       <button
@@ -221,6 +246,13 @@ function ProfileDefaultsSection({ profile, onError }: { profile: ClaudeProfile; 
       )}
     </div>
   );
+}
+
+/** The Claude Code found is older than Seshboard needs: shown on the built-in profile, as every Claude profile runs that one CLI. */
+function ClaudeOldCli() {
+  const version = useClaudeUpdate((s) => s.state?.installedVersion);
+  const check = useClaudeUpdate((s) => s.check);
+  return <OldCliNotice agent="claude" version={version} onCheckAgain={check} />;
 }
 
 function ProfileRow({ profile, home, onRemove }: { profile: ClaudeProfile; home: string | null; onRemove(): void }) {
@@ -289,6 +321,7 @@ function ProfileRow({ profile, home, onRemove }: { profile: ClaudeProfile; home:
         {profile.builtin && <span> · Claude Code’s own folder</span>}
         {!profile.exists && <span className="text-warn"> · folder not found</span>}
       </p>
+      {profile.provider === 'claude' && profile.builtin && <ClaudeOldCli />}
       {profile.provider !== 'claude' ? (
         <ProviderAccount profile={profile} />
       ) : profile.account ? (
@@ -320,6 +353,7 @@ function ProfileRow({ profile, home, onRemove }: { profile: ClaudeProfile; home:
         </div>
       )}
       {canStart && <ProfileDefaultsSection profile={profile} onError={setError} />}
+      {canStart && profile.provider !== 'claude' && <ProviderModelMenu profile={profile} onError={setError} />}
       {error && (
         <p role="alert" className="text-ui text-error">
           {error}

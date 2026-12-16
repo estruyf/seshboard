@@ -1,4 +1,4 @@
-import type { Pipeline } from '@seshboard/protocol/client';
+import { otherProviderOf, type Pipeline } from '@seshboard/protocol/client';
 import { ListTree } from 'lucide-react';
 import { pipelinesFor } from '../../state/pipelines.ts';
 import { openPipelinesSettings, runPipeline } from '../../state/pipelinesStore.ts';
@@ -43,7 +43,9 @@ export async function runPipelineFrom(pipeline: Pick<Pipeline, 'id' | 'name'>, s
   starting.add(key);
   const pending = toast(`Starting ${pipeline.name}…`, { durationMs: 120_000, data: { 'data-pipeline-starting-toast': true } });
   try {
-    const state = await runPipeline({ pipelineId: pipeline.id, parentSessionId: sessionId });
+    // A Copilot session's menu puts the run on Copilot; a Claude Code session's leaves the steps as they are.
+    const runOn = otherProviderOf(useSessions.getState().sessions.get(sessionId) ?? {});
+    const state = await runPipeline({ pipelineId: pipeline.id, parentSessionId: sessionId, runOn });
     useToasts.getState().dismiss(pending);
     if (!state) return;
     const onScreen = useSessions.getState().selectedId === sessionId;

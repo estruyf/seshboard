@@ -19,6 +19,9 @@ export function FileLinksProvider({ cwd, children }: { cwd: string | null; child
 /** How long a path has to stay the same before it's looked up: while Claude writes, it grows a letter at a time. */
 const SETTLE_MS = 250;
 
+/** When a path that isn't there yet is asked again while it shows: Claude often names a file a moment before it writes it. */
+const RECHECK_MS = [3_000, 10_000, 30_000];
+
 /** The absolute path of the file `ref` names, or null while unknown or when there is none. */
 function useResolvedPath(ref: FileRef | null): string | null {
   const resolver = useContext(FileLinkContext);
@@ -28,9 +31,22 @@ function useResolvedPath(ref: FileRef | null): string | null {
   useEffect(() => {
     const known = resolver && path ? resolver.peek(path) : null;
     setResolved(known ?? null);
-    if (!resolver || !path || known !== undefined) return;
+    if (!resolver || !path || (known !== undefined && known !== null)) return;
     let cancelled = false;
-    const timer = setTimeout(() => void resolver.resolve(path).then((result) => !cancelled && setResolved(result)), SETTLE_MS);
+    let timer: ReturnType<typeof setTimeout>;
+    // A missing file is asked again a few times, so a link appears once the file is written, without reopening the session.
+    const ask = (attempt: number) => {
+      timer = setTimeout(
+        () =>
+          void resolver.resolve(path).then((result) => {
+            if (cancelled) return;
+            setResolved(result);
+            if (result === null && attempt < RECHECK_MS.length) ask(attempt + 1);
+          }),
+        attempt === 0 ? SETTLE_MS : RECHECK_MS[attempt - 1],
+      );
+    };
+    ask(known === null ? 1 : 0);
     return () => {
       cancelled = true;
       clearTimeout(timer);

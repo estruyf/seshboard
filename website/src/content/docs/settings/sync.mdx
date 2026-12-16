@@ -1,0 +1,196 @@
+---
+title: Sync your setup across devices
+description: Keep settings, instructions, skills, memory and canvases the same on every computer, through a private Git repo of your own.
+sidebar:
+  label: Sync
+  badge: New
+---
+
+import Kbd from '../../../components/Kbd.astro';
+import Os from '../../../components/Os.astro';
+import Related from '../../../components/Related.astro';
+import Screenshot from '../../../components/Screenshot.astro';
+import { Aside, Steps } from '@astrojs/starlight/components';
+
+Sync keeps your setup the same on every computer: Seshboard's own settings, your canvases, and the settings, instructions, skills and memory of Claude Code, Codex and GitHub Copilot. Your data goes to a Git repo you pick, with your own Git login. Seshboard has no server.
+
+It also works with one computer, as [a backup that keeps itself up to date](#use-it-as-a-backup).
+
+<Screenshot name="settings-sync" alt="Settings on Sync and backup with sync on: the status line with the repo and Sync now, the list with Overview, Projects, Devices and Activity, and the Backup section under it" eager />
+
+## Open it
+
+- Press <Kbd shortcut="settings" /> and choose **Sync and backup**.
+- In the command palette (<Kbd shortcut="palette.commands" />), run *Set up sync…*. Once sync is on, it has *Sync now*.
+
+## What syncs
+
+You pick this when you set it up, and can change it later. Each group has a check box, and so does each line in it. A tool shows only when you have a profile of it.
+
+| Group | What's in it |
+|---|---|
+| **Seshboard settings** | Preferences, themes, app choices, project defaults, actions and their order, schedules, triggers, pipelines, saved prompts, the queue, browser profiles, bookmarks and favourites |
+| **Your canvases** | Their code and settings. See [Canvases](/canvases/overview/) |
+| **Personal memory**, **Project memory** | Your [personal memory](/memory/personal-memory/), and the memory of each project |
+| **Claude Code** | `settings.json`, `CLAUDE.md` and rules, skills, agents, commands, plugin marketplaces |
+| **Codex** | `config.toml`, `AGENTS.md` and rules, skills and agents, hooks, memories |
+| **GitHub Copilot** | `settings.json`, MCP servers without their tokens, instructions, agents and skills, hooks |
+
+Some of it needs a step on each device:
+
+- **Shell actions** ask for your approval again on each device.
+- **Triggers** come in paused. Check one, then resume it.
+- **Canvases** ask you to trust their code on each device. **On**, **Stop when idle** and the data a canvas keeps stay on the device.
+- **Plugins** sync as the list of marketplaces. Each device installs the code itself.
+- **The queue:** an item from another device doesn't start by itself.
+
+<Aside type="caution" title="Schedules run on every device">
+A schedule that is on runs on each device that has it, and pausing it pauses it on all of them. To run your schedules on one computer only, [turn schedules off](/new-session/schedules/) on the others, or untick **Schedules** there under **What to sync…**.
+</Aside>
+
+### What never syncs
+
+- Logins, and the files that hold them, such as `~/.claude.json` and Codex's `auth.json`.
+- Transcripts. Your sessions stay on the computer they ran on.
+- Tokens in settings. Seshboard takes them out before anything is sent and keeps them in this device's <Os mac="keychain" windows="credential store" />. Each device adds its own.
+- The commands you approved, and the projects you trusted.
+- `MEMORY.md`. Each device writes its own from the memories it has.
+- [Companions](/companions/overview/), and the update channel.
+- Antigravity and Mistral Vibe profiles. Nothing they keep can sync yet.
+
+Files that aren't text, files over 256 KB and skills over 2 MB stay on the device. So do schedules, triggers and other entries for a folder that isn't in a synced project.
+
+## Set it up
+
+First make an empty, private repo on GitHub or another Git host. Your computer must be able to push to it, with an SSH key, `gh` or Git's credential helper. Seshboard never stores a token for it.
+
+<Steps>
+
+1. Click **Set up sync…**.
+2. **Where:** paste the address in **Private Git repo**, such as `git@github.com:you/agent-sync.git`. Seshboard checks it while you type. A repo with other files in it can't be used.
+3. **This device:** name this device, and pick the **Profiles to sync**. **Sync as** is the name a profile has on every device: profiles with the same name sync with each other, so give your work profile the same one everywhere.
+4. **What:** untick what you don't want to sync.
+5. **Projects:** this step shows only when a project needs a choice. See [How projects match](#how-projects-match).
+6. **Protect:** turn on **Encrypt sync data** if you want it. A public repo needs it. See [Encryption](#encryption).
+7. **Review:** check your choices, with **Change** next to each, and click **Start syncing**.
+
+</Steps>
+
+Seshboard keeps a clone of the repo in `~/.seshboard/sync`. It syncs a few seconds after each change, when it starts, when the computer wakes up, every 5 minutes, and before a session starts. **Sync now** syncs at once.
+
+## Join from another device
+
+On your second computer, set up sync with the same repo. Seshboard sees that it has sync data, and the dialog becomes **Join sync**.
+
+<Steps>
+
+1. **Where and unlock:** paste the repo's address, type the passphrase if the data is encrypted (or click **Use the recovery key**), and name this device.
+2. **Profiles and first sync:** match the profiles, look at how many items are **Different**, **New**, **Only here** and the **Same**, and pick what happens with them:
+   - **Merge**: the newest version of each item wins. Things only on this device are kept and synced.
+   - **Replace with synced**: this device's setup goes to a backup first, then it matches the sync.
+3. Click **Join**.
+4. **Projects:** for a synced project that isn't on this device, click **Clone here**, **Locate…** or **Ignore**. **Clone here** needs a GitHub repository and [Clone from GitHub](/projects/clone-from-github/) on.
+5. Click **Done**.
+
+</Steps>
+
+## How projects match
+
+The same project can be in another folder on each device. Seshboard matches projects by their Git remote: `origin` first, then `upstream`, so a fork matches too. Worktrees count as their main repository.
+
+- **Two clones of one repository:** pick the folder that syncs.
+- **No remote:** choose **Keep on this device**, or **Sync, link by hand** and link the folder yourself on the other device.
+- **Locate…** refuses a folder that belongs to another repository.
+
+Only projects you added to Seshboard sync. Project memory goes to the project's own folder on each device, so it doesn't matter that the paths differ.
+
+## Encryption
+
+Encryption is optional for a private repo and required for a public one. With **Encrypt sync data** on, the repo holds only encrypted files with random names.
+
+<Steps>
+
+1. Choose a **Passphrase** of at least 8 characters, and type it again.
+2. Click **Make the recovery key**. It shows once: **Copy** it, or use **Save as .txt…**.
+3. Tick **I saved the recovery key somewhere safe**.
+
+</Steps>
+
+Each new device needs the passphrase or the recovery key once. After that it opens the data by itself.
+
+- **Change passphrase…** sets a new one. Your devices stay unlocked, and the recovery key stays the same.
+- **Recovery key…** makes a new one, because the old one can't be shown again. The old one then stops working.
+- **Unlock…** shows when this device can't open the data.
+
+<Aside type="caution">
+If you lose both the passphrase and the recovery key, nobody can open the data in the repo. You can't turn encryption on or off later either: set up a new sync instead.
+</Aside>
+
+## Files that are held back
+
+A file that looks like it has a secret in it doesn't leave this device. It shows under **Overview** as an item that *stays on this device*, with each file and line that looks like a secret. Click one to open it in your editor.
+
+- Take the secret out, and the file syncs.
+- If it's a false alarm, click **Include in sync…**. The file syncs as it is until you change it.
+
+When a setting came in without its token, the list says the setting needs its token on this device.
+
+## When two devices change the same thing
+
+- **JSON settings**, such as Claude Code's `settings.json`, merge key by key, so both changes stay.
+- **Anything else**, such as `CLAUDE.md`, a skill or Codex's `config.toml`: the newer version wins. The other one goes to the history.
+- **An edit wins over a delete.** A file you deleted on another device goes to the <Os mac="Trash" windows="Recycle Bin" /> here.
+
+**Activity** says what happened, such as *Kept MacBook Air's newer CLAUDE.md. Yours is in history.* Click **Restore mine** to bring your version back. Sync keeps the 20 newest versions of each item.
+
+### A canvas that changed on two devices
+
+Code can't merge by itself, so Seshboard asks. In **Settings › Canvases**, and in the canvas, a notice says it changed on the other device and here. This computer runs its own version until you choose:
+
+- **Keep this one**, or **Use the other one**.
+- **Keep both**: the other one becomes a canvas of its own.
+- **Ask the agent to merge**: an agent gets both versions. Click **Keep this one** when it's done.
+
+Project canvases, in `.seshboard/canvases`, don't sync this way. They travel with the project's own repository.
+
+## The Sync page
+
+With sync on, the page starts with a status line and **Sync now**. The list on the left has four parts:
+
+- **Overview**: what needs a fix on this device, and the settings of sync: **What to sync…**, **Profiles…**, the passphrase and the recovery key, and **Turn off sync…**.
+- **Projects**: which ones match, and which need a folder. **Show only to fix** narrows the list.
+- **Devices**: each device with its system, its profiles, its Seshboard version and when it last synced. **Rename** this one, or pick **Remove from the device list…** in another's **⋯** menu. What it synced stays, and the device comes back when it syncs again.
+- **Activity**: the last 30 things sync did.
+
+### In the rest of Seshboard
+
+- **The sidebar's footer** shows how sync is doing: **Synced**, **Syncing…**, **Offline**, a number **to fix**, **Sync locked**, **Update to sync** or **Sync paused**. Hover it to see why, and click it to open the page.
+- **Home** has a card, **Sync needs you**, when something needs a fix. You also get one notification for each.
+
+### Restart a session for new settings
+
+A running session keeps the settings it started with. When new ones come in from another device, a banner above its message box says which, and has **Restart session** and **Later**. While the agent works, the button is **Restart after this turn**. The conversation stays.
+
+New memory never asks for a restart. A Copilot session asks only for its settings, MCP servers and hooks. To restart all the sessions that aren't working, click **Restart idle sessions** on the Sync page.
+
+## Signed commits
+
+Sync commits to the repo as your own Git does. If you sign your commits, sync signs them too, with the same key. If you don't, they are unsigned.
+
+When the repo only takes signed commits and refuses one, sync pauses and the page shows **Commit signing**. Turn on signing in Git, and add your key to your Git host as a signing key. The waiting commits are then signed and sent with the next sync.
+
+Seshboard reads your general Git settings. Signing that you set only for one folder, with `includeIf`, doesn't count.
+
+## Use it as a backup
+
+You don't need a second computer. Set up sync on one, and every change goes to your repo. Each one is a commit, so the Git history has the earlier versions.
+
+After a reset or on a new computer, set up sync with the same repo and choose **Replace with synced**. For a backup in a file, see [Back up and move your settings](/settings/backup/).
+
+## Turn it off
+
+Click **Turn off sync…** on the page's **Overview**. This device stops syncing, and everything on it stays as it is. The repo and your other devices keep everything too. You can join again later.
+
+## Related
+
+<Related pages={['settings/backup', 'memory/personal-memory', 'canvases/overview', 'other-computers', 'settings/claude-profiles']} />

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { SessionOrigin } from '@seshboard/protocol';
 import type { RawSessionInfo, SessionSource } from '../../claude/sessionSource.ts';
 import type { RawSessionMessage } from '../../claude/transcript.ts';
+import { CopilotEventLog } from './copilotEventLog.ts';
 import { ACTIVITY_EVENTS, copilotMessages, parseEvents, userText, type CopilotEvent } from './copilotEvents.ts';
 import { parseWorkspaceYaml } from './workspaceYaml.ts';
 
@@ -86,23 +87,25 @@ function hookCwd(events: CopilotEvent[]): string | undefined {
 export interface CopilotSourceOptions {
   /**
    * Reads a session's events through Copilot's own API (`sessions.readPersistedEvents`), which doesn't resume it. Null
-   * when it can't right now (its runtime isn't running): the file is read instead.
+   * when it can't right now (its runtime isn't running). The transcript reads the file first (`transcriptEvents`).
    */
   readEvents?(sessionId: string): Promise<CopilotEvent[] | null>;
 }
 
 /**
  * Reads GitHub Copilot CLI's sessions, read-only, from `<COPILOT_HOME>/session-state/<id>/`: `workspace.yaml` for the
- * title, folder and branch, `events.jsonl` for the conversation. A conversation is read through Copilot's own API when
- * its runtime runs (`readEvents`), so a change to Copilot's file needs no change here; the file is read otherwise, and
- * for the list (the SDK lists sessions without their titles). Both files are undocumented: a field that's missing or
+ * title, folder and branch, `events.jsonl` for the conversation. The conversation is read from the file, only the
+ * events it is made of and only what was appended since the last read (`CopilotEventLog`): Copilot's own API
+ * (`readEvents`) returns every event whole, in pages of 1 MiB, which took seconds for a long session. The API is
+ * still used when there is no file, and for a fork's boundary (`events`). Both files are undocumented: a field that's missing or
  * changed leaves the session with less, never an error. Only sessions with an `events.jsonl` and a prompt are listed
  * (the Copilot desktop app keeps others there too).
  */
-export function copilotSessionSource(sessionsDir: string, options: CopilotSourceOptions = {}): SessionSource & { eventsPath(sessionId: string): string; events(sessionId: string): Promise<CopilotEvent[]> } {
+export function copilotSessionSource(sessionsDir: string, options: CopilotSourceOptions = {}): SessionSource & { eventsPath(sessionId: string): string; events(sessionId: string): Promise<CopilotEvent[]>; transcriptEvents(sessionId: string): Promise<CopilotEvent[]> } {
   // Reading heads and tails is the cost of a scan: kept per session until its events change.
   const cache = new Map<string, { mtime: number; size: number; yamlMtime: number; info: RawSessionInfo }>();
   const eventsPath = (id: string) => join(sessionsDir, id, EVENTS_FILE);
+  const log = new CopilotEventLog();
 
   const info = async (sessionId: string): Promise<RawSessionInfo | undefined> => {
     if (!SESSION_ID.test(sessionId)) return undefined;
@@ -173,9 +176,22 @@ export function copilotSessionSource(sessionsDir: string, options: CopilotSource
     return parseEvents(text);
   };
 
+  /** The events a transcript is made of: from the file, else through Copilot. */
+  const transcriptEvents = async (sessionId: string): Promise<CopilotEvent[]> => {
+    if (!SESSION_ID.test(sessionId)) return [];
+    try {
+      return await log.read(eventsPath(sessionId));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      log.forget(eventsPath(sessionId));
+      return (await options.readEvents?.(sessionId).catch(() => null)) ?? [];
+    }
+  };
+
   return {
     eventsPath,
     events,
+    transcriptEvents,
     async list() {
       let names: string[];
       try {
@@ -190,7 +206,7 @@ export function copilotSessionSource(sessionsDir: string, options: CopilotSource
     },
     info,
     async messages(sessionId: string): Promise<RawSessionMessage[]> {
-      return copilotMessages(await events(sessionId));
+      return copilotMessages(await transcriptEvents(sessionId));
     },
   };
 }

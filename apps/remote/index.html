@@ -20,6 +20,8 @@
     <title>Seshboard Remote</title>
   </head>
   <body>
+    <!-- Removes the blur iOS 27 puts over the top of Home Screen apps (src/lib/noTopBlur.ts). Keep it outside #root. -->
+    <no-ios-top-blur></no-ios-top-blur>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

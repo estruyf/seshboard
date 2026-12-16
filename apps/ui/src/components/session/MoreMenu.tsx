@@ -1,6 +1,5 @@
-import { Blocks, Bot, Check, Code, Coffee, Copy, Ellipsis, Minimize2, NotebookPen, Pencil, Play, ScrollText, Square, Stethoscope } from 'lucide-react';
-import { claudeOnlyLine, PROVIDER_SHORT_NAMES, type OptionalProvider, type ProviderFeature } from '@seshboard/protocol/client';
-import { useRef, useState } from 'react';
+import { Bot, Code, Coffee, Ellipsis, Link2, NotebookPen, Pencil, Play, ScrollText, Square, Stethoscope } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { useHosts } from '../../state/hostsStore.ts';
 import { usePaletteBus } from '../../state/paletteBus.ts';
@@ -13,7 +12,6 @@ import type { ActionsMenu } from '../actions/useActionsMenu.tsx';
 import { Menu, useMenu, type MenuEntry } from '../Menu.tsx';
 import { AppIcon } from '../AppIcon.tsx';
 import { ClaudeIcon } from '../providers/ClaudeIcon.tsx';
-import { PROVIDER_ICONS } from '../providers/ProviderMark.tsx';
 import { useOpenInEntries } from '../OpenInButton.tsx';
 import { ProfileDot } from '../profiles/ProfileBadge.tsx';
 import { sessionMemoryEntries, useSessionMemories } from '../memory/sessionMemories.tsx';
@@ -23,77 +21,11 @@ import { usePipelines } from '../../state/pipelinesStore.ts';
 import { runPipelineSubmenu } from '../pipelines/pipelineMenu.tsx';
 import { Button } from '../ui/Button.tsx';
 import { keepAwakeUntilDoneDetail } from '../general/keepAwake.ts';
+import { worktreeEntry, worktreeGone } from '../newSession/worktreeSession.tsx';
+import { worktreeFolderOf } from '../sidebar/rowStart.ts';
+import { providerEntries, type ProviderMenu } from './providerMenu.tsx';
 
 const MENU_WIDTH = 260;
-
-export interface ProviderMenu {
-  id: OptionalProvider;
-  supports: readonly ProviderFeature[];
-  /** Null while it can't compact (not running here). */
-  onCompact: (() => void) | null;
-  onTools: (() => void) | null;
-  /** The last reply's text; null when there is none. */
-  lastReply: string | null;
-  /** Null while Seshboard runs it: it can't run in two places. */
-  onOpenCli: (() => void) | null;
-  onArchive: () => void;
-  /** Rename… (its provider renames it too); null leaves it out. */
-  onRename?: (() => void) | null;
-  /** The Agents panel, with how many its subagents are and how many still run; null leaves it out. */
-  onAgents?: (() => void) | null;
-  agents?: { total: number; running: number };
-}
-
-/**
- * The ⋯ menu of another provider's session: Open in (the editors, terminals and Finder, with its CLI in the terminal
- * panel where Claude Code's sits), then Compact, Tools, Copy the last reply, Rename (when it can), its Agents and Done.
- * Without a folder to open, its CLI stays in the list as Open in its CLI.
- */
-export function providerEntries(provider: ProviderMenu, openIn: readonly MenuEntry[] = []): MenuEntry[] {
-  const short = PROVIDER_SHORT_NAMES[provider.id];
-  const line = claudeOnlyLine(provider.supports);
-  const CliIcon = PROVIDER_ICONS[provider.id];
-  const cli: MenuEntry = {
-    label: openIn.length ? `${short} CLI` : `Open in ${short} CLI`,
-    icon: <CliIcon size={13} />,
-    hint: 'Terminal',
-    disabled: !provider.onOpenCli,
-    onSelect: () => provider.onOpenCli?.(),
-    data: { 'data-open-provider-cli': provider.id, ...(provider.onOpenCli ? {} : { 'data-tooltip': `Stop it here first: ${short} can't run it in two places` }) },
-  };
-  // As in a Claude Code session: its CLI with the apps under Open in, before Copy path.
-  const copyPath = openIn.findIndex((e) => typeof e === 'object' && 'data' in e && e.data?.['data-copy-path']);
-  const top = openIn.length ? [...openIn.slice(0, copyPath < 0 ? openIn.length : copyPath), cli, ...(copyPath < 0 ? [] : openIn.slice(copyPath)), 'separator' as const] : [];
-  return [
-    ...top,
-    { label: 'Compact', icon: <Minimize2 size={13} />, disabled: !provider.onCompact, onSelect: () => provider.onCompact?.(), data: { 'data-provider-compact': true, ...(provider.onCompact ? {} : { 'data-tooltip': `Only while ${short} runs it here` }) } },
-    { label: 'Tools', icon: <Blocks size={13} />, disabled: !provider.onTools, onSelect: () => provider.onTools?.(), data: { 'data-provider-tools': true } },
-    {
-      label: 'Copy the last reply',
-      icon: <Copy size={13} />,
-      disabled: !provider.lastReply,
-      onSelect: () => void (provider.lastReply && navigator.clipboard.writeText(provider.lastReply).then(() => toast('Copied the last reply'), () => {})),
-      data: { 'data-copy-last-reply': true },
-    },
-    ...(provider.onRename ? [{ label: 'Rename…', icon: <Pencil size={13} />, onSelect: provider.onRename, data: { 'data-rename-session': true } } satisfies MenuEntry] : []),
-    ...(provider.onAgents && provider.agents
-      ? [
-          {
-            label: 'Agents',
-            icon: <Bot size={13} />,
-            hint: provider.agents.running ? `${provider.agents.running} running` : provider.agents.total ? `${provider.agents.total} finished` : 'None',
-            disabled: provider.agents.total === 0,
-            onSelect: provider.onAgents,
-            data: { 'data-agents-button': true },
-          } satisfies MenuEntry,
-        ]
-      : []),
-    ...(openIn.length ? [] : [cli]),
-    { label: 'Done', icon: <Check size={13} />, onSelect: provider.onArchive, data: { 'data-archive-session': true } },
-    // Plain text, not a disabled item: screen readers don't land on it as an action.
-    ...(line ? (['separator', { note: line, tone: 'faint' }] as MenuEntry[]) : []),
-  ];
-}
 
 /**
  * The session header's "⋯" menu: opening the folder in an editor, terminal or Finder (⌘O opens the
@@ -115,6 +47,7 @@ export function MoreMenu({
   title,
   onStop,
   provider = null,
+  readOnly = false,
   extra = [],
 }: {
   sessionId: string;
@@ -138,6 +71,8 @@ export function MoreMenu({
    * Code's actions it doesn't have yet (from `supports`, so the line shrinks as they come).
    */
   provider?: ProviderMenu | null;
+  /** Another provider's session Seshboard can't run (no driver): Start after and Link would queue or message on Claude Code, so they stay out. */
+  readOnly?: boolean;
   /** Minimal mode: the header's other buttons, first in the menu (Open in new window). */
   extra?: MenuEntry[];
 }) {
@@ -154,6 +89,19 @@ export function MoreMenu({
   const client = connection.status === 'connected' ? connection.client : null;
 
   const memories = useSessionMemories(sessionId, !!menu.at);
+  // New session in this worktree: while its folder is there, asked each time the menu opens.
+  const worktree = useSessions((s) => worktreeFolderOf(s.sessions.get(sessionId)));
+  const [goneWorktree, setGoneWorktree] = useState<string | null>(null);
+  const menuOpen = menu.at !== null;
+  useEffect(() => {
+    if (!client || !worktree || !menuOpen) return;
+    let cancelled = false;
+    void worktreeGone(client, worktree).then((gone) => !cancelled && setGoneWorktree(gone ? worktree : null));
+    return () => {
+      cancelled = true;
+    };
+  }, [client, worktree, menuOpen]);
+  const worktreeEntries = worktree && worktree !== goneWorktree ? [worktreeEntry(worktree, true)] : [];
   const openIn = useOpenInEntries(cwd);
   const vscode = useHosts((s) => s.editors.find((e) => e.id === 'vscode'));
   const hasVSCode = vscode !== undefined;
@@ -166,6 +114,41 @@ export function MoreMenu({
     const host = s.hosts.get(sessionId);
     return !host || host.state === 'closed' || host.state === 'error' ? null : host.keepAwake === true;
   });
+
+  // Shared with another provider's session: the engine does these for any session.
+  const note: MenuEntry = {
+    label: 'Note…',
+    icon: <NotebookPen size={13} />,
+    disabled: title === null,
+    onSelect: () => openNoteEditor(sessionId),
+    data: { 'data-session-note': true },
+  };
+  const startAfterEntry: MenuEntry = {
+    label: 'Start after this one…',
+    icon: <Play size={12} />,
+    disabled: !projectRoot,
+    onSelect: () => projectRoot && startAfter({ id: sessionId, projectRoot, profileId }),
+    data: { 'data-start-after': true, 'data-tooltip': 'Queue a prompt that starts by itself once this session finishes' },
+  };
+  const linkEntry: MenuEntry = {
+    label: 'Link with a session…',
+    icon: <Link2 size={13} />,
+    disabled: !client || title === null,
+    onSelect: () => usePaletteBus.getState().showDialog({ kind: 'link-session', sessionId }),
+    data: { 'data-link-session': true, 'data-tooltip': "Let this session's agent and another session's message each other and wait for replies" },
+  };
+  const keepAwakeEntry: MenuEntry = {
+    label: 'Keep awake until done',
+    icon: <Coffee size={13} />,
+    checkbox: true,
+    checked: awake === true,
+    disabled: !client || awake === null,
+    onSelect: () =>
+      void client
+        ?.call('session.keepAwake', { sessionId, on: !awake })
+        .catch((error: Error) => toast(`Couldn't change Keep awake: ${error.message}`)),
+    data: { 'data-keep-awake-session': true, 'data-tooltip': awake === null ? 'Only while the session runs in Seshboard' : keepAwakeUntilDoneDetail() },
+  };
 
   // Claude Code's own terminal interface on this session, in the terminal panel: with the editors under "Open in", before Copy path.
   const claudeTui: MenuEntry = {
@@ -217,13 +200,7 @@ export function MoreMenu({
       onSelect: () => setRenaming(true),
       data: { 'data-rename-session': true },
     },
-    {
-      label: 'Note…',
-      icon: <NotebookPen size={13} />,
-      disabled: title === null,
-      onSelect: () => openNoteEditor(sessionId),
-      data: { 'data-session-note': true },
-    },
+    note,
     ...(onAgents
       ? [
           {
@@ -250,25 +227,9 @@ export function MoreMenu({
       : []),
     // A pipeline with this session as the parent (#179).
     runPipelineSubmenu(pipelines, { id: sessionId, projectRoot }),
-    {
-      label: 'Start after this one…',
-      icon: <Play size={12} />,
-      disabled: !projectRoot,
-      onSelect: () => projectRoot && startAfter({ id: sessionId, projectRoot }),
-      data: { 'data-start-after': true, 'data-tooltip': 'Queue a prompt that starts by itself once this session finishes' },
-    },
-    {
-      label: 'Keep awake until done',
-      icon: <Coffee size={13} />,
-      checkbox: true,
-      checked: awake === true,
-      disabled: !client || awake === null,
-      onSelect: () =>
-        void client
-          ?.call('session.keepAwake', { sessionId, on: !awake })
-          .catch((error: Error) => toast(`Couldn't change Keep awake: ${error.message}`)),
-      data: { 'data-keep-awake-session': true, 'data-tooltip': awake === null ? 'Only while the session runs in Seshboard' : keepAwakeUntilDoneDetail() },
-    },
+    ...worktreeEntries,
+    ...(readOnly ? [] : [startAfterEntry, linkEntry]),
+    keepAwakeEntry,
     {
       label: 'Check transcript…',
       icon: <Stethoscope size={13} />,
@@ -286,9 +247,9 @@ export function MoreMenu({
     },
   );
 
-  const listed = provider ? providerEntries({ ...provider, onRename: provider.supports.includes('rename') && title !== null ? () => setRenaming(true) : null, onAgents, agents }, openIn.entries) : entries;
+  const listed = provider ? providerEntries({ ...provider, onRename: provider.supports.includes('rename') && title !== null ? () => setRenaming(true) : null, onAgents, agents, note, shared: [...worktreeEntries, startAfterEntry, linkEntry, keepAwakeEntry] }, openIn.entries) : entries;
   const shownEntries: MenuEntry[] = extra.length ? [...extra, 'separator', ...listed] : listed;
-  const label = provider ? 'More: open in, compact, tools, copy, done' : `More: open in, project actions, agents${running ? ` (${running} running)` : ''}, stop session`;
+  const label = provider ? 'More: open in, compact, tools, copy, note, start after, link, keep awake, done' : `More: open in, project actions, agents${running ? ` (${running} running)` : ''}, stop session`;
   const error = actions.error ?? openIn.error;
   return (
     <div className="no-drag relative flex shrink-0 items-center" data-actions-bar>

@@ -1,0 +1,274 @@
+# Companions
+
+A companion is an agent you name, that stays in Seshboard and works across your projects. You message it from the app, the phone or another session. It starts sessions for you, follows them, remembers what it learnt, and looks for work while you are away. Inspired by OpenAI's [Dots](https://openai.com/index/introducing-dots/) (an always-on agent in ChatGPT), built from parts Seshboard already has.
+
+```
+Sidebar
+  ★ Nova            XYZ, seshboard          2 working · 1 question
+  ★ Atlas           A                       idle
+  Projects
+    XYZ
+      Fix login on Windows   (started by Nova)
+      ...
+```
+
+Status: built, and released in 1.6.0. This document is the design it was built from, so some details read as a plan. What people see is on the website under [Companions](https://seshboard.app/companions/overview/).
+
+## Why
+
+Today every piece of work starts with you: you open a session, write the prompt, watch it, and carry what one session learnt to the next. The orchestrator helps for one job in one project, and you close it when the job is done. Nothing stays between jobs, nothing spans projects, and nothing looks for work by itself.
+
+## A companion is not an orchestrator
+
+Both stay separate features. They share code (the bridge, `createSession`, the queue), not a concept.
+
+| | Orchestrator | Companion |
+|---|---|---|
+| Lifetime | One job, then you close it | Always there |
+| Who starts work | You, with one goal | You, or the companion after a background look |
+| Scope | One project | One or more projects |
+| Memory | The session's transcript | Its own notes, kept across jobs |
+| Name | A session title | A name you give it, used as an address |
+| Where | Run as › Orchestrator in New session | Its own section at the top of the sidebar, and Settings › Companions |
+
+A companion starts an orchestrator for a large job: Nova sees five related fixes in XYZ, starts an orchestrator there and follows it to the end.
+
+## The parts
+
+### 1. A companion
+
+| Field | What it is |
+|---|---|
+| Name | Given by you. Setup suggests one from a short built-in list (Nova, Atlas, Juno…). Unique per computer, up to 24 characters, no `@` or spaces. Rename in its menu. |
+| Projects | All, or the ones you pick. One project is a valid setup. Two companions may share a project. |
+| Reach | Its projects (the default), Its projects and these folders, or Anywhere on this computer. See [Reach](#reach). |
+| Profile | The Claude Code or provider profile it runs with. Work and personal stay apart this way. |
+| Model and effort | Its own defaults. Sessions it starts use each project's defaults. |
+| Notes | A Markdown file in `~/.seshboard/companions/<id>/notes.md`. It reads them at each start and updates them after each task. You read and edit them too. |
+| Instructions | Your own text for how it works (up to 16,000 characters), as Orchestrator instructions are per project. |
+| Background look | Off, or a schedule (see 5). |
+
+You can have several companions. Each gets its own pinned row, notes and history.
+
+### 2. Its session
+
+- **One long-lived session per companion**, in its own folder (`~/.seshboard/companions/<id>/`), not in a project. When the context fills, Seshboard compacts it or continues in a fresh session with the notes and a brief (as `hand_off` does). The row stays the same.
+- **Its role** is a `COMPANION_PROMPT` after the agent's system prompt: who it is (its name), which projects it reaches, that it delegates work to sessions and keeps its notes, then your instructions.
+- **Its tools** come from the same MCP script as the orchestrator's (`apps/desktop/src/orchestratorMcp/`), in a new `companion` role. See 4.
+- **Sessions it starts** sit under their project, with "Started by Nova" in their header and a link back. The companion's row lists them too.
+
+### 3. Its name is an address
+
+- **In the app:** `@Nova` at the start of a message in any session's composer sends the message to Nova, with that session as context. The session's own agent gets nothing.
+- **From other agents:** `find_sessions` and `list_computers` return companions as targets for `message_session` (from #419). Any session asks Nova for help by name, behind the same card as a first message.
+- **On the phone:** each companion is a chat at the top of the remote app.
+- **In notifications:** "Nova: the Windows build passes." `notify_me` from a companion carries its name.
+- **Later:** Slack or Teams, through the same channel as the remote app.
+
+### 4. Tools in the `companion` role
+
+| Tool | Card | Change |
+|---|---|---|
+| `start_session` | Yes, until you allow it per project | Takes `project` (one of its projects), and `computer` as today |
+| `start_orchestrator` | Yes | New: an orchestrator in one of its projects, with a goal |
+| `list_sessions`, `read_session`, `find_sessions` | No | Across its projects, not one |
+| `message_session`, `wait_for_session` | First time per target | From #419 |
+| `message_session` with `on_behalf_of_user` | Each time, unless Pass on your approvals is Allow | Passes on a decision you told it, as your own words (see below) |
+| `read_notes`, `write_notes` | No | Its own notes file only |
+| `notify_me` | No | With its name, same limits as today |
+| `usage`, `start_later` | As today | As today |
+| The automation tools (pipelines, triggers, schedules, actions) | As today | Take `project` |
+
+Every start goes through `createSession`, behind the focus and usage limits. A session it starts uses that project's mode, model, worktree base and instructions. A companion never picks a mode that skips permission prompts.
+
+### 5. Background look (opt-in)
+
+What makes a companion more than a chat: while you are away, it looks for work and suggests it.
+
+- **When:** on a schedule you set (every hour, at 8:00 on weekdays), never by itself.
+- **What it reads:** its projects' recent sessions, git state, open pull requests and their checks, triggers' recent events, failing project actions. Through the read-only tools only.
+- **What it may do:** write suggestions to its Activity feed and its notes, and `notify_me` for something urgent. A read-only PreToolUse hook (a check that runs before each tool call) refuses anything else: no starts, no edits, no messages.
+- **What you do:** each suggestion has Start, Not now and Never for this. Start sends it to the companion as a task. Your choices go into its notes, so it learns what you want.
+- **Cost:** each look is one turn. The Activity feed shows its tokens, and Usage counts them under the companion.
+
+#### What is new in its chat
+
+A card a companion puts in its chat on its own (its brief, an event, a duty's result, a draft, a notice) comes from a run of its own, so the chat's transcript never changes for it. `SessionIndex` therefore counts the newest card that still stands (`companionNewsOf`) next to the last turn: later than your last look (`viewedAt`), the chat is unread, and the sidebar, the rail and the phone show it as a new reply. The line of a skipped brief is no news.
+
+- **Needs you** (`companionAsks`): an open question (`ask_user`), until you answer it or pick Not now; or a proposed duty or a change to one, until you have seen it. The buttons on a brief, an event or a draft are offers: those cards are only new.
+- **No notification:** `unreadCardOnly` keeps such a chat out of the Dock's badge and the nudges.
+- **On another computer:** its list says when each companion last put a card (`newsAt`) and whether it asks (`asks`). `RemoteReadState` keeps the chat unread here until you read it here. A computer from before 1.6.0 final sends neither, so its cards mark nothing.
+
+#### Limits
+
+How it works for you (Settings › Companions) has three limits for the brief, events and duties: quiet hours, wake-ups a day and tokens a day (`WorkLimits` in `packages/protocol/src/companionWork.ts`). Each has a box, and each is off by default (`null`, `DEFAULT_LIMITS`), so a new companion runs without limits while you watch "used today" and learn what it uses. Ticking a box turns the limit on at its last value, or at the suggested one the first time (`SUGGESTED_LIMITS`: 20:00 to 07:00, 6 wake-ups, 200k tokens).
+
+- `workHold` is the one check, for the brief, events and duties: a limit that is `null` never holds a run, and there is no hidden default behind it. `readWork` reads a limit that isn't a number as off.
+- The "token limit used up" notice comes from `TOKENS_REASON`, so it never shows while the token limit is off.
+- Upgrading (migration v112): edits aren't recorded, so only a companion whose three limits are all still the old defaults (quiet hours 20:00 to 07:00 without weekends, 6 wake-ups, 200k tokens) moves to no limits. Any other value is one the user chose and stays. A companion never saved reads from its look with the new defaults.
+
+### 6. Rules
+
+The approval card stays the gate. Rules only lower the number of cards.
+
+- **Per companion, per project:** Ask (default), Allow or Block for starting sessions, starting orchestrators, messaging sessions, passing on your approvals and each automation tool. No preset sets Pass on your approvals, and a preset leaves its rule as it is (`NOT_IN_PRESETS`).
+- **Built-in, never changed:** no bypass mode, no deletes outside the Trash guard, no tool from the background look that writes.
+- **Shown in Settings › Companions › Nova › Rules** as one list, with when each rule last applied.
+
+### Reach
+
+Where a companion's own chat may work, set per companion in New companion's Where step and in Settings › Companions (`companions.reach`, `CompanionReach`, one `CompanionReachField` for both). Its rules apply either way, and the cross-computer agent policy (`agentPolicy.ts`) is a separate setting that reach doesn't change.
+
+| | Its projects (the default) | Its projects and these folders | Anywhere on this computer |
+|---|---|---|---|
+| File tools (Read, Edit, Write, Grep, Glob, LS, notebooks) | Only in its projects and its own folder. Another path asks on a card that offers its folder, or is refused when there is none to offer (`OUT_OF_SCOPE_REASON`) | The same, with its folders counted like projects | Any folder. The chat's permission mode decides |
+| Shell, Run shell commands on Ask or Block | Asks on a card for each command, or refuses it | The same | The same |
+| Shell, Run shell commands on Allow | The chat's mode decides, but a command that reaches outside its projects still asks (`shellReachesOutside`: absolute, `~` or `..` paths, `cd`, `git -C`, `gh` on another repository or across repositories) | The same, with its folders counted like projects, and `gh` on a folder's GitHub repository counted as its own | The chat's mode decides, wherever the command reaches |
+| Seshboard tools (`start_session`, `start_orchestrator`, `find_sessions`, `read_session`, the automation tools) | Its projects | Its projects. A folder is never a project | Any project in Seshboard, its own first. Never a folder that is no project |
+| Its role text | Work only in its projects | Its projects, then "Folders you also reach", which its tools never take | Its reach is Anywhere, within its rules. Its tools take any Seshboard project, never another folder |
+
+#### Its folders
+
+- **Stored** per companion in `companions.folders_json` (v95), each normalised (`normaliseFolder`: resolved, no trailing separator). They stay when you switch to another reach, but count only under Its projects and these folders. The root of a disk, the home folder and any folder above it are refused (`holdsEverything`): that is Anywhere. At most 50.
+- **Checked like projects:** the scope guard gets them as roots, after `..` is resolved. Symlinks are not followed, as for projects: a link inside a folder that points outside is not caught, for either.
+- **`gh`:** a folder that is a git repository counts for its GitHub remotes (`reposOf`, read from its git config as for projects), so `gh -R owner/name` on it doesn't ask.
+- **Edited** in New companion and in Settings › Companions › Reach: Add folder… (a folder picker), × to remove, paths shown with `~`. In Settings, Reach is its own section, after Background look and above Rules, and applies at once (`companions.setReach`), as they do. Anywhere asks first in a dialog. The General fields (name, projects, look, model, persona, instructions) save together: while one differs, a bar with Discard and Save stays at the bottom of the pane.
+
+#### Always allow a folder (on its card)
+
+When one of its calls asks or is refused because a path reaches outside its projects and folders, its card offers **Always allow** that folder (`PermissionRequest.alwaysFolder`, answered with `folder: true`). The click adds the folder (`Companions.allowFolder`), switches Its projects to Its projects and these folders, and lets the call through. Anywhere already reaches every folder, so it never offers one.
+
+- **Which folder** (`offerFolder`): the path's own folder (the file's folder for a file; the nearest folder that exists for a path that doesn't yet), widened to its git repository's root when it is in one, so one click covers the repository. Never a folder that is too broad (`tooBroadFolder`): a disk's root, a folder right under it (`/etc`, `/tmp`, `/Users`), the home folder or above, a folder in the home folder that holds many unrelated things (`~/Documents`, `~/Developer`, `~/Library`…), a system folder like `/usr/local`, or anything in a hidden folder at the top of the home folder (`~/.ssh`, `~/.aws`, `~/.config/gh`), where logins and keys live. When the repository's root is too broad (a home folder kept in git), the folder itself is offered.
+- **File tools:** a refusal shows no card, so outside its folders a file tool's call now asks instead (Allow once, Always allow the folder, Deny) when there is a folder to offer. With none (a key in `~/.ssh`) it is refused as before.
+- **Shell:** only a command that asks *because* it reaches outside (Run shell commands on Allow) offers it, for its first path outside. With the rule on Ask every command asks anyway, so no folder is offered. `gh` on another repository names no folder.
+- **How the card knows:** the scope hook gets the call's id (`tool_use_id`); the host notes the offered folder by that id (`HostManager.scopeGuardOf`) and puts it on the card Claude Code raises next for the same call.
+- **Its chat** reads the new role text before its next message (`systemOutdated`), so it knows the folder from then on.
+
+- **Why not sessions in any folder:** a session needs a project's settings (mode, model, agent, worktree base, instructions) and the rules per project. A folder that is no project has none of these, and nothing in the sidebar would hold the session. A companion that needs one asks you to add the folder to Seshboard. Its own shell and file tools already reach the folder for one-off work.
+- **`list_projects`** names its own projects, then the other Seshboard projects its tools take. Without `project`, a tool picks its only own project, never one of the others.
+- **Its chat restarts** with the new role text when reach changes (`systemOutdated`), as it does when its projects change.
+- **The background look** keeps its own read-only hook (`lookAllows`): reach doesn't change what a look may do.
+- **Shown** as an Anywhere badge on its card in Settings, ", Anywhere" (or ", 2 folders") in its view's header and panel, and in the Rules text. Choosing Anywhere shows a warning before you create or save.
+
+### Passing on your approval (`on_behalf_of_user`)
+
+A session reads a companion's message as an agent's (`writeAgentMessage`: "an agent, not the user"), so it rightly refuses what needs your say, such as "commit and push". When you tell the companion a decision for one of its sessions, it passes it on with `message_session` and `on_behalf_of_user: true`:
+
+- **Only to a session it started** (its `started` link, not reversed: `Orchestrator.startedChild`), here or on another computer (below). A linked session, the one that started it or another companion is refused (`RELAY_STARTED_ONLY`).
+- **A card each time** with the exact text, "To" and "As: Your own words" (`Companions.relayGate`). Its rule, Pass on your approvals (`relay_approval`), may Allow it without a card or Block it; a Block on Message its sessions blocks it too. With no card to show, nothing goes.
+- **Denied, nothing is sent**, not even as an agent's message: the text says what you would have said, and you said no to it. The companion is told not to send it again as your words.
+- **Allowed, its header changes** to "(an agent), approved by the user: the user read this exact text on a card in Seshboard and allowed it. Take it as the user's own words." (or "approved by the user's rule: …" under an Allow rule). `parseAgentMessage` reads it back as `approval: 'card' | 'rule'`, and the rows in the windows and on the phone show "Nova, approved by you" (or "approved by your rule").
+- **No forging.** Only the first line is the header. Seshboard refuses to send any message, with the flag or without, whose text holds the words of that header (`claimsUserApproval`), here and from another computer (`session.message`).
+
+**To a session on another computer** (one it started with start_session's `computer`), the card is on this computer, where you talk to the companion, with "To: <session> on mystic". Only after Allow does `session.message` carry `approval: 'card' | 'rule'` (`REMOTE_FEATURE_AGENT_RELAY`, `agents.relay-approval` in `hello`). Mystic then checks, from its own records and settings, and refuses with the reason when any fails (`RemoteHub.checkRelay`):
+
+1. its own record says that very agent (this device, that agent's session id) started the session (`startedBy`, `remote_session_origins`), and the session is not a companion's chat;
+2. its policy for this device is at Message for the session's project;
+3. its **Accept your approvals passed on from …** for this device is on (`AgentPolicy.relayApprovals`, `agent_access.relay_approvals`, migration v93), off by default.
+
+Mystic writes the header itself, naming this computer: "approved by the user: the user read this exact text on a card in Seshboard on <this Mac> and allowed it." Both computers' rows show "Nova, approved by you on <this Mac>" (`agentMessageSender`, `approvalNote`).
+
+- **Refused, never downgraded.** A failed check doesn't deliver the text as an ordinary agent message: you allowed it as your words, and the same words as an agent's mean something else, so the companion is told why and tells you.
+- **Checked before the card too** (`Orchestrator.relayTarget`): a computer that isn't connected (a passed-on approval is never held in the outbox), runs an older Seshboard without the feature (`relayOldComputer`: it would drop `approval` and deliver the text as an agent's), or whose `agents.policy` says it won't accept it, is refused before you see a card.
+- **Why off by default.** A paired computer can call the whole remote contract, and the caller only says that a card was shown. Turning it on says you trust that computer's cards as your own, which mystic can't verify. The checks above keep it to sessions that agent started, at the level you set.
+
+Any session that started another has the same flag on its own `message_session` (`Orchestrator.relayToChild`), always behind a card. An orchestrator's own sessions already read what it sends as written, so its `message_session` has no flag.
+
+### 7. Activity
+
+One feed per companion, above its conversation:
+
+- What it started, and each session's state (working, waiting for you, done, failed).
+- Questions waiting for you, from it or from a session it started.
+- Suggestions from the background look.
+- Its tokens today and this week.
+
+The phone shows the same feed in the companion's chat.
+
+### 8. The mobile app
+
+Companions are the first thing on the phone, because a companion is what you talk to when you are away from the computer.
+
+- **Home:** a Companions strip above the sessions (`Home.tsx`), one chip per companion with its state (idle, working, a question waiting). A badge counts its questions and new suggestions.
+- **The companion's chat:** tapping a chip opens its conversation, as a session opens today (`SessionView.tsx`), with the Activity feed above it in a bar that opens a sheet (as the orchestrator's overview does in `OrchestratorParts.tsx`).
+- **Voice and photos:** the message box takes dictation, photos and files, as `session.send` already does.
+- **Suggestions:** each one is a card with Start, Not now and Never for this. Swipe right starts it, swipe left is Not now (`SwipeRow.tsx`).
+- **Questions:** a question from the companion or a session it started shows in Needs you (`NeedsYouCard.tsx`), with the companion's name.
+- **Sessions drawer:** a Companions group at its top (`SessionsDrawer.tsx`). Sessions a companion started show "Started by Nova".
+- **Notifications:** pushes carry the companion's name and open its chat. Settings on the phone gets a switch per companion.
+- **New companion:** not on the phone in the first phases. Rename, Pause and Notes (read only) are in the chat's menu.
+- **Palette:** *Message Nova* and *Go to Nova* in the phone's palette (`Palette.tsx`).
+- **Contract:** `sessions.list` sends the companions (`RemoteSessions.companions`: id, name, state, counts, its session id), a new list goes out on `companions.changed`, and `companion.suggestion` answers a card. All behind `REMOTE_FEATURE_COMPANIONS` in `hello`, so an older computer shows no strip. The pure parts (the strip's order, the badge count) live in `apps/remote/src/lib` with tests next to them.
+- **Cards and duties (board 23):** `companion.cards` (and its event) sends a companion's cards, text only: its brief, proposed duties and changes, what it did on its own, drafts. `companion.cardAction` presses a button on one (Undo, Why?, Stop doing this, Change it, Just once, Discard), `companion.duties` lists its duties and `companion.dutyOn` turns one on or off, and `companion.tryDuty` and `companion.saveDuty` try and save a proposed duty from its card. Behind `REMOTE_FEATURE_COMPANION_CARDS`. None of them lets a phone do more than it already could by messaging the companion: each action goes through the companion's own rules, a duty runs only with its sources, and Undo and Just once arrive as your words in its chat.
+
+### 9. Across computers (#419)
+
+Dmi's #419 gives a companion its reach on paired computers. Phase 1 (read and follow) and Phase 2 (messages) are what a companion needs.
+
+- **Home computer:** a companion lives on one computer. Other computers see it as a target there, by name.
+- **Agent origin:** "Started by Nova on mystic" uses #419's origin, so the companion's name must travel with each call.
+- **Policy:** #419's Incoming and Outgoing levels apply to companions as to any session. A companion gets no higher level.
+- **Same-computer links:** #419's open question 5. A companion needs it on one computer too, so the answer here is yes: one code path everywhere.
+- **Home computer asleep:** messages wait in #419's outbox. Moving a companion to another computer is a later step.
+
+#### Handing work to a companion on another computer (`message_companion`)
+
+Nova on this Mac asks Innie on involv-elio to do a task in a project only involv-elio has. Innie does it with its own projects, rules and sessions there, and reports back.
+
+- **Finding it:** `list_computers` (the companion's own spec) lists each paired computer, then its companions: name, projects that computer lets this one see, state (idle, working, waiting for the user, paused) and whether it takes work from here. Behind the Read level there (`agents.companions`); an older computer says no state, and the line says it takes no work until it is updated (`writeCompanionsThere`).
+- **Sending:** `message_companion { computer, companion, text, wait?, timeout_minutes? }`, a companion-only tool. It goes the way `message_session` to `companion:Innie@involv-elio` goes (`Companions.messageCompanion` → `routeMessage` in `engine.ts`): one card per target until a restart ("wants to hand work to Innie on involv-elio", with the text), the message limits per pair of sessions (Settings › Remote, Messages between sessions), `session.message` there (or the outbox while it is away). With `wait`, its last reply comes back when its turn ends, as `message_session`'s does. If it started a session for the work, `wait_for_session` with `companion:Innie@involv-elio` follows it later: the report is pulled, not pushed.
+- **How it arrives:** the asking session's origin carries `companion: true` (`Orchestrator.agentOf`), and the receiving computer writes the header itself: "Message from the session "Nova" (id) on Studio Mac (an agent, not the user). It is a companion handing you work: take it as a request, …" (`writeAgentMessage` with `companion`, only into a companion's chat). `parseAgentMessage` reads it back with `companion: true`, and the rows say "Nova on Studio Mac, a companion". Never the user's words.
+- **What the user sees:** Innie's chat shows the message as a row and its reply as usual; Nova's chat shows the `message_companion` call with the text and, with `wait`, the reply. Both are visible from either computer and the phone.
+- **Permissions:** the Message level both ways (this computer's Outgoing level for involv-elio, involv-elio's Incoming level for this one), plus involv-elio's own **Companions here take work from …** for this computer (`AgentPolicy.companionWork`, the `companion` need in `agentRefusal`). It applies to any agent message into a companion's chat from that computer, since the receiver can't verify who the sender is. Off by default: see below.
+- **Older computers:** the receiving computer says `agents.companion-work` (`REMOTE_FEATURE_COMPANION_WORK`) in `hello`. Without it (an older Seshboard, which would let any agent at Message in without the setting), the send is refused before any card: "involv-elio runs an older Seshboard, whose companions can’t take work from other computers. The user updates Seshboard there first." (`handOffRefusal`). This also applies to `message_session` with a `companion:` id.
+- **Why off by default, not Ask:** a companion that takes work acts with all its projects, rules and sessions, more reach than one message to one session, so each computer opts in once, on the computer that does the work. Ask would put a card on the computer the user is usually not at, while the sending computer already asks on a card where they are; and a remote call can't wait for a card (30 seconds).
+- **Relays cross computers only where you allow it:** `on_behalf_of_user` reaches a session the companion started on involv-elio only when involv-elio's **Accept your approvals passed on from …** is on for this computer (see [Passing on your approval](#passing-on-your-approval-on_behalf_of_user)). Handing work to a companion there is never a relay.
+
+## Data
+
+New tables, user data that must survive a cache rebuild (add them to the list in `AGENTS.md`):
+
+| Table | What it holds |
+|---|---|
+| `companions` | id, name, profile, model, effort, instructions, background schedule, home session id, created, reach (`projects`, `folders` or `anywhere`), folders (`folders_json`) |
+| `companion_projects` | companion id, project id (none means all) |
+| `companion_sessions` | companion id, session id, kind (worker, orchestrator, its own session), started at |
+| `companion_rules` | companion id, project id, tool, Ask, Allow or Block |
+| `companion_suggestions` | companion id, text, project, state (new, started, not now, never), created |
+
+The notes stay a file in `~/.seshboard/companions/<id>/`, through `seshboardHome()`, so device sync and you can read them.
+
+## UI
+
+- **Sidebar:** a Companions section above Projects, one row per companion with its state (idle, working, a question). New companion… at its end.
+- **New companion:** a short dialog: name (with a suggestion), projects, reach, profile. The rest has defaults.
+- **The companion's page:** its conversation, the Activity feed above it, and its menu (Rename, Notes, Rules, Pause, Delete).
+- **Settings › Companions:** each companion's fields, Rules and background look.
+- **Command palette:** *Message Nova*, *Go to Nova*, *New companion*.
+- **Session header:** "Started by Nova", which opens the companion.
+
+## Phases
+
+1. **Core:** `companions`, `companion_projects`, `companion_sessions`. New companion, the sidebar row, its long-lived session and role, its notes, the `companion` role with `start_session` and the read tools across projects, "Started by", the palette commands. This computer only.
+2. **Address and phone:** `@Nova` in the composer, a companion as a `message_session` target, `notify_me` with its name. On the phone: the Companions strip on Home, the companion's chat, the drawer group, Needs you with its name, pushes that open its chat, `REMOTE_FEATURE_COMPANIONS`. Suggestion cards follow in phase 4, the Activity sheet in phase 3.
+3. **Activity and rules:** the Activity feed, `companion_rules`, `start_orchestrator`.
+4. **Background look:** the schedule, the read-only hook, `companion_suggestions`, Start, Not now and Never.
+5. **Across computers:** after #419 Phases 1 and 2. Companions as targets on paired computers, origin with the name.
+
+## Testing
+
+- Pure modules for the role prompt, the rules, the `@name` parse and the suggestion states, with tests next to them.
+- Engine tests with real SQLite and a fake SDK: a companion starts a session in one of its projects and is refused in another, a rule set to Block refuses without a card, the background look's hook refuses a write, the long-lived session continues after a fresh start with its notes.
+- `scripts/remote-demo.ts` sends companions, so the phone shows the strip and a chat without a computer.
+- A smoke step: create a companion in the demo home folder, send it a task, see "Started by" on the new session.
+- Live, opt-in, in a throwaway repository only: a companion starts a Haiku session and reads its brief.
+
+## Open questions
+
+1. **Context limit:** compact the companion's session, or always continue in a fresh one with notes and a brief?
+2. **Default projects for a new companion:** all, or none until you pick?
+3. **Notes:** one file, or a folder the companion organises (people, projects, decisions)?
+4. **Does a companion appear inside each project** as a row too, or only at the top? Leaning to only at the top.
+5. **Background look without a schedule:** after a trigger fires, or when you return to the computer?
+6. **Device sync:** sync companions and their notes between your computers, or keep one home computer?
+7. **Providers:** run a companion with Copilot or Codex from the start, or Claude Code first?

@@ -1,4 +1,5 @@
-import { archivedSince as archivedSinceOf, isSnoozed, listedInMainList, type ListingState, type SessionScope, type SidebarSort, type StartupView } from '@seshboard/protocol/bridge';
+import { archivedSince as archivedSinceOf, ELICITATION_TOOL, isSnoozed, listedInMainList, type ListingState, type SessionScope, type SidebarSort, type StartupView } from '@seshboard/protocol/bridge';
+import { isHeldRead } from './heldRead.ts';
 import type { QueueEntry } from './queue.ts';
 import type { SessionRowData } from './sessionsStore.ts';
 import type { SectionKey } from './sidebarSections.ts';
@@ -70,7 +71,7 @@ export function rowListing(row: SessionRowData): ListingState {
 /**
  * Main list or "Archived"? Anything that wants attention (working, waiting, failed, unread, open in Seshboard) or
  * is pinned stays up. Archiving by hand hides a session until it has new activity; otherwise sessions are archived
- * after `archiveAfterDays` (Settings › Sessions). Unarchiving by hand keeps a session up until it has new activity;
+ * after `archiveAfterDays` (Settings › Projects and sessions). Unarchiving by hand keeps a session up until it has new activity;
  * then the days count from there.
  */
 export function isActive(row: SessionRowData, now: number, archiveAfterDays: number): boolean {
@@ -84,7 +85,7 @@ export function isActive(row: SessionRowData, now: number, archiveAfterDays: num
 export const archivedSince = (row: SessionRowData, now: number, archiveAfterDays: number): number | null => (row.remote ? (row.remote.done ? row.archivedAt : null) : archivedSinceOf(rowListing(row), now, archiveAfterDays));
 
 /**
- * Why a session is in Done, for its row: you marked it done, or it was inactive for the days set in Settings › Sessions.
+ * Why a session is in Done, for its row: you marked it done, or it was inactive for the days set in Settings › Projects and sessions.
  * Phase by phase more reasons join (a merged pull request), so the row reads one value instead of the flags.
  */
 export type DoneReason = { kind: 'done' } | { kind: 'merged'; pr: number } | { kind: 'inactive'; days: number };
@@ -100,7 +101,7 @@ export function doneReason(row: SessionRowData, now: number, archiveAfterDays: n
   // The same test as the archive rule: marked done after its last activity, or while it was still working.
   if (listing.archivedAt !== null && (listing.archivedAt >= listing.updatedAt || listing.working)) {
     // Moved by its merged pull request (the engine, `mergedDone.ts`): the number says which.
-    const pr = row.summary?.donePr;
+    const pr = row.summary?.mergedPr ?? row.mergedPr;
     return pr != null ? { kind: 'merged', pr } : { kind: 'done' };
   }
   return { kind: 'inactive', days: Math.max(archiveAfterDays, Math.floor((now - row.updatedAt) / DAY)) };
@@ -124,7 +125,7 @@ export interface SessionListOptions {
   /** Only this project folder; null = all. */
   project: string | null;
   now: number;
-  /** Settings › Sessions: finished sessions are archived after this many days. */
+  /** Settings › Projects and sessions: finished sessions are archived after this many days. */
   archiveAfterDays: number;
   /** Default: every session. */
   scope?: SessionScope;
@@ -174,7 +175,7 @@ export function buildSessionList(
 export type SessionGroup = 'needs-you' | 'working' | 'pinned' | 'reminders' | 'review' | 'open' | 'read' | 'still-working' | 'snoozed';
 
 export const GROUP_LABEL: Record<SessionGroup, string> = {
-  'needs-you': 'Needs you',
+  'needs-you': 'Waiting for you',
   working: 'Working',
   pinned: 'Pinned',
   reminders: 'Reminders',
@@ -185,7 +186,16 @@ export const GROUP_LABEL: Record<SessionGroup, string> = {
   snoozed: 'Snoozed',
 };
 
+/** A section's header. Quickest to unblock lists sessions waiting for you under the same group as finished ones, so it says both. */
+export const groupLabel = (group: SessionGroup, sort: SidebarSort = 'recent'): string => (sort === 'quickest' && group === 'review' ? 'Needs you or review' : GROUP_LABEL[group]);
+
 const GROUP_ORDER: readonly SessionGroup[] = ['needs-you', 'working', 'pinned', 'reminders', 'review', 'open'];
+
+/** The status a row is listed by: a session read while you look at it (`heldRead.ts`) stays listed as unread until you leave it. */
+export function listStatus(row: SessionRowData): RowStatus {
+  const status = rowStatus(row);
+  return isHeldRead(row.id) && (status === null || status === 'idle' || status === 'background') ? 'unread' : status;
+}
 
 /**
  * Which section a main-list session sits in. A pinned session that waits on you or is working shows there, like any
@@ -193,7 +203,7 @@ const GROUP_ORDER: readonly SessionGroup[] = ['needs-you', 'working', 'pinned', 
  * the rest is Open until you archive it or it ages out.
  */
 export function sessionGroup(row: SessionRowData): SessionGroup {
-  const status = rowStatus(row);
+  const status = listStatus(row);
   if (status === 'needs-you') return 'needs-you';
   if (status === 'running') return 'working';
   if (row.pinned) return 'pinned';
@@ -222,19 +232,34 @@ export const workingSince = (row: SessionRowData): number => row.live?.updatedAt
 export const byWorkingSince = (a: SessionRowData, b: SessionRowData): number => Number(b.pinned) - Number(a.pinned) || workingSince(b) - workingSince(a);
 
 /**
+ * Settings › Attention in the list: when each row started waiting (`waitingFor`'s `since`; null for a row that doesn't
+ * wait), and whether the waiting time shows. Given, the Waiting for you section takes the rows to review and those that
+ * failed too, longest wait first while the time shows.
+ */
+export interface WaitingOrder {
+  sinceOf(row: SessionRowData): number | null;
+  showWaiting: boolean;
+}
+
+/**
  * Splits the main list into its sections, skipping empty ones. The order inside a section is the
  * order given (buildSessionList puts pinned sessions first, then newest), so pins stay on top of Needs you.
- * Working is the exception: it keeps the order you started its sessions in (`byWorkingSince`).
+ * Working is the exception: it keeps the order you started its sessions in (`byWorkingSince`). With `waiting`, the
+ * rows to review that wait on you join Waiting for you (`WaitingOrder`).
  */
-export function groupSessions(active: readonly SessionRowData[]): { group: SessionGroup; rows: SessionRowData[] }[] {
+export function groupSessions(active: readonly SessionRowData[], waiting?: WaitingOrder): { group: SessionGroup; rows: SessionRowData[] }[] {
+  // A held row (`listStatus`) no longer waits, so it keeps the wait it had: since its turn ended.
+  const sinceOf = (row: SessionRowData) => waiting?.sinceOf(row) ?? (isHeldRead(row.id) ? row.updatedAt : null);
   const buckets = new Map<SessionGroup, SessionRowData[]>();
   for (const row of active) {
-    const group = sessionGroup(row);
+    let group = sessionGroup(row);
+    if (waiting && group === 'review' && sinceOf(row) !== null) group = 'needs-you';
     const bucket = buckets.get(group);
     if (bucket) bucket.push(row);
     else buckets.set(group, [row]);
   }
   buckets.get('working')?.sort(byWorkingSince);
+  if (waiting?.showWaiting) buckets.get('needs-you')?.sort((a, b) => (sinceOf(a) ?? Infinity) - (sinceOf(b) ?? Infinity));
   return GROUP_ORDER.flatMap((group) => {
     const rows = buckets.get(group);
     return rows ? [{ group, rows }] : [];
@@ -249,7 +274,7 @@ export interface QuickInfo {
 
 /** Where a row stands in the quickest-to-unblock order: waiting for you, finished and unread (or failed), read, working. */
 export function quickTier(row: SessionRowData): 0 | 1 | 2 | 3 {
-  const status = rowStatus(row);
+  const status = listStatus(row);
   if (status === 'needs-you') return 0;
   if (status === 'running' || status === 'background') return 3;
   if (status === 'unread' || status === 'error') return 1;
@@ -282,8 +307,8 @@ export function quickestGroups(active: readonly SessionRowData[], quick: Readonl
 }
 
 /** The main list's sections in the chosen order. */
-export function groupsFor(active: readonly SessionRowData[], sort: SidebarSort = 'recent', quick: ReadonlyMap<string, QuickInfo> = new Map()) {
-  return sort === 'quickest' ? quickestGroups(active, quick) : groupSessions(active);
+export function groupsFor(active: readonly SessionRowData[], sort: SidebarSort = 'recent', quick: ReadonlyMap<string, QuickInfo> = new Map(), waiting?: WaitingOrder) {
+  return sort === 'quickest' ? quickestGroups(active, quick) : groupSessions(active, waiting);
 }
 
 /**
@@ -303,14 +328,16 @@ export type SidebarListRow =
       /** Grouped by project: the project it is listed under, so the row leaves out the project's icon and name. */
       project?: string;
     }
-  | { kind: 'group'; group: SessionGroup; count: number; first: boolean; open: boolean; unread: number }
+  | { kind: 'group'; group: SessionGroup; count: number; first: boolean; open: boolean; unread: number; /** Waiting for you: the waits added up, while the time shows. */ waitedMs?: number }
   | { kind: 'hidden'; group: SessionGroup; count: number }
   | { kind: 'queue-header'; count: number; ready: number; open: boolean; first: boolean }
   | { kind: 'queue'; entry: QueueEntry }
   | { kind: 'archived'; count: number; open: boolean }
   /** Grouped by project (`sidebarProjectRows.ts`): a project's header, with how many sessions it holds. */
   | { kind: 'project'; key: string; name: string; remote: { computerId: string; computerName: string; projectId: string; offline: boolean } | null; count: number; open: boolean; first: boolean }
-  /** Under a folded project: what is in it ("1 needs you · 2 working"). */
+  /** Grouped by computer (`sidebarComputerRows.ts`): a computer's header. `computerId` is null for this computer. */
+  | { kind: 'computer'; key: string; computerId: string | null; name: string; offline: boolean; count: number; open: boolean; first: boolean }
+  /** Under a folded project or computer: what is in it ("1 needs you · 2 working"). */
   | { kind: 'project-summary'; key: string; parts: ProjectSummaryPart[] }
   /** Over a project's queued prompts. */
   | { kind: 'queue-label'; key: string; count: number };
@@ -343,6 +370,8 @@ export interface ListRowOptions {
   openParents?: ReadonlySet<string>;
   /** Snoozed sessions (Remind me later) to list under Snoozed, before Archived: the ones a search finds. */
   snoozed?: readonly SessionRowData[];
+  /** Settings › Attention: what waits and since when (`WaitingOrder`). */
+  waiting?: WaitingOrder;
 }
 
 /**
@@ -387,7 +416,7 @@ export function buildListRows(active: readonly SessionRowData[], archived: reado
     if (open) for (const entry of queue.entries) list.push({ kind: 'queue', entry });
   };
   let queued = false;
-  for (const { group, rows } of groupsFor(active, options.sort, options.quick)) {
+  for (const { group, rows } of groupsFor(active, options.sort, options.quick, options.waiting)) {
     // The queue goes under Working, or where Working would be.
     if (!queued && group !== 'needs-you' && group !== 'working') {
       pushQueue();
@@ -395,7 +424,9 @@ export function buildListRows(active: readonly SessionRowData[], archived: reado
     }
     const open = group === 'needs-you' || group === 'review' || group === 'reminders' || group === 'snoozed' || !closed.has(group);
     const unread = rows.filter((row) => rowStatus(row) === 'unread').length;
-    list.push({ kind: 'group', group, count: rows.length, first: list.length === 0, open, unread });
+    const waits = group === 'needs-you' && options.waiting?.showWaiting ? rows.map((row) => options.waiting!.sinceOf(row)).filter((since): since is number => since !== null) : [];
+    const waitedMs = waits.length ? waits.reduce((sum, since) => sum + Math.max(0, options.now - since), 0) : undefined;
+    list.push({ kind: 'group', group, count: rows.length, first: list.length === 0, open, unread, ...(waitedMs !== undefined ? { waitedMs } : {}) });
     if (open) {
       for (const data of rows) pushSession(data, false, false);
     } else {
@@ -462,13 +493,13 @@ export function sectionOfSession(rows: readonly SessionRowData[], id: string, no
 /** What a waiting session asks for, in a few words for its row: the question, a plan, or the tool it wants to run. */
 export function waitingLabel(toolName: string | null): string {
   if (toolName === null) return 'Waiting for you';
-  if (toolName === 'AskUserQuestion') return 'Question';
+  if (toolName === 'AskUserQuestion' || toolName === ELICITATION_TOOL) return 'Question';
   if (toolName === 'ExitPlanMode') return 'Plan to review';
   return `Permission: ${toolName}`;
 }
 
 /** The key of a header row in the list: its group, or 'archived'. */
-export type HeaderKey = SessionGroup | 'archived' | `project:${string}`;
+export type HeaderKey = SessionGroup | 'archived' | `project:${string}` | `computer:${string}`;
 
 /** The sessions under each header, in list order: what ⌘A and a header's "Select all" pick. */
 export function sessionsByHeader(rows: readonly SidebarListRow[]): Map<HeaderKey, string[]> {
@@ -478,6 +509,7 @@ export function sessionsByHeader(rows: readonly SidebarListRow[]): Map<HeaderKey
     if (row.kind === 'session') ids?.push(row.data.id);
     else if (row.kind === 'group' || row.kind === 'archived') map.set(row.kind === 'group' ? row.group : 'archived', (ids = []));
     else if (row.kind === 'project') map.set(`project:${row.key}`, (ids = []));
+    else if (row.kind === 'computer') map.set(row.key as `computer:${string}`, (ids = []));
     // Queued prompts aren't sessions: nothing under the Queue header can be picked.
     else if (row.kind === 'queue-header') ids = null;
   }

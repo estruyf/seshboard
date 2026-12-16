@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import { BROWSER_POPOUT_QUERY, ENGINE_PORT_MESSAGE, IpcChannel, MENU_BAR_QUERY, POPOUT_QUERY, QUICK_START_QUERY, type MenuBarCommand, type QuickStartKey, type QuickStartScreenshot, type QuickStartStatus, type AppInfo, type DraftsChange, type ForwardedKeys, type MainWindowRequest, type DeepLinkMessage, type NotificationPermission, type OpenAtLogin, type PickedPath, type Preferences, type RendererReadyReport, type SessionView, type BrowserTabsHandoff, type BrowserMessageItem, type SaveImageRequest, type ShellCommandResult, type BrowserExtensionHostResult, type SoundList, type SeshboardBridge, type ThemeCommand, type UpdateState, type WebPreviewKeys, type WebPreviewEvent, type PickedElement, type BrowserAgentTarget, type BrowserAgentTargetRequest } from '@seshboard/protocol/bridge';
+import { BROWSER_POPOUT_QUERY, ENGINE_PORT_MESSAGE, IpcChannel, MENU_BAR_QUERY, POPOUT_QUERY, QUICK_START_QUERY, type MenuBarCommand, type QuickStartKey, type QuickStartScreenshot, type QuickStartStatus, type AppInfo, type DraftsChange, type ForwardedKeys, type MainWindowRequest, type DeepLinkMessage, type NotificationPermission, type OpenAtLogin, type PickedPath, type Preferences, type RendererReadyReport, type SessionView, type BrowserTabsHandoff, type BrowserMessageItem, type SaveImageRequest, type ShellCommandResult, type BrowserExtensionHostResult, type SoundList, type SeshboardBridge, type ThemeCommand, type UpdateState, type WebPreviewKeys, type WebPreviewEvent, type PickedElement, type PageNavigation, type BrowserAgentTarget, type BrowserAgentTargetRequest } from '@seshboard/protocol/bridge';
 import type { ThemeFileCheck, ThemeState } from '@seshboard/protocol/theme-format';
 
 // MessagePorts can't cross contextBridge, so forward them to the page with window.postMessage.
@@ -35,9 +35,12 @@ const bridge: SeshboardBridge = {
   saveTextFile: (request: { fileName: string; content: string }) => ipcRenderer.invoke(IpcChannel.saveTextFile, request) as Promise<string | null>,
   showSavedImage: (path: string) => ipcRenderer.send(IpcChannel.showSavedImage, path),
   showRemoteLog: () => ipcRenderer.send(IpcChannel.showRemoteLog),
+  showLogs: () => ipcRenderer.send(IpcChannel.showLogs),
+  reportEngineStalled: (stalled: boolean) => ipcRenderer.send(IpcChannel.engineStalled, stalled),
   // File.path is gone from Electron; webUtils is how a sandboxed page learns where a dropped file lives.
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   reportFocus: (sessionId: string | null) => ipcRenderer.send(IpcChannel.focusSession, sessionId),
+  reportCompanionView: (view: { name: string; sessions: string[] } | null) => ipcRenderer.send(IpcChannel.companionView, view),
   focusWindow: () => ipcRenderer.send(IpcChannel.focusWindow),
   onSelectSession(listener) {
     const handler = (_event: unknown, sessionId: string) => listener(sessionId);
@@ -60,7 +63,7 @@ const bridge: SeshboardBridge = {
     return () => ipcRenderer.off(IpcChannel.preferencesChanged, handler);
   },
   onOpenSettings(listener) {
-    const handler = (_event: unknown, section: unknown) => listener(section === 'about' ? 'about' : null);
+    const handler = (_event: unknown, section: unknown) => listener(section === 'about' || section === 'sync' ? section : null);
     ipcRenderer.on(IpcChannel.openSettings, handler);
     return () => ipcRenderer.off(IpcChannel.openSettings, handler);
   },
@@ -198,6 +201,9 @@ const bridge: SeshboardBridge = {
   },
   quickStartScreenshot: () => ipcRenderer.invoke(IpcChannel.quickStartScreenshot) as Promise<QuickStartScreenshot>,
   openScreenRecordingSettings: () => ipcRenderer.send(IpcChannel.openScreenRecordingSettings),
+  ...(process.platform === 'darwin' ? { quickStartFinderFolder: () => ipcRenderer.invoke(IpcChannel.quickStartFinderFolder) as Promise<string | null> } : {}),
+  quickStartActionUsed: (id) => ipcRenderer.send(IpcChannel.quickStartActionUsed, id),
+  quickStartActionScores: () => ipcRenderer.invoke(IpcChannel.quickStartActionScores) as Promise<Record<string, number>>,
   takeScreenshot: () => ipcRenderer.invoke(IpcChannel.takeScreenshot) as Promise<QuickStartScreenshot>,
   quickStartStatus: () => ipcRenderer.invoke(IpcChannel.getQuickStartStatus) as Promise<QuickStartStatus>,
   onQuickStartStatus(listener) {
@@ -235,7 +241,10 @@ const bridge: SeshboardBridge = {
   markSessionPage: (contentsId) => ipcRenderer.send(IpcChannel.webPreviewSessionPage, contentsId),
   pickElement: (contentsId) => ipcRenderer.invoke(IpcChannel.webPreviewPickElement, contentsId) as Promise<PickedElement | null>,
   cancelPick: (contentsId) => ipcRenderer.send(IpcChannel.webPreviewCancelPick, contentsId),
+  pageNavigation: (contentsId) => ipcRenderer.invoke(IpcChannel.webPreviewNavigation, contentsId) as Promise<PageNavigation | null>,
   showDownload: (path) => ipcRenderer.send(IpcChannel.webPreviewShowDownload, path),
+  browserFilePage: (path) => ipcRenderer.invoke(IpcChannel.browserFilePage, typeof path === 'string' ? path : null) as Promise<{ url: string } | { error: string }>,
+  openFileInSystemBrowser: (path) => ipcRenderer.invoke(IpcChannel.browserFileExternal, typeof path === 'string' ? path : null) as Promise<boolean>,
   clearBrowsingData: (origin, partition) => ipcRenderer.invoke(IpcChannel.webPreviewClearData, typeof origin === 'string' ? origin : null, typeof partition === 'string' ? partition : null) as Promise<void>,
   resetBrowserPartition: (partition, parts) =>
     ipcRenderer.invoke(IpcChannel.webPreviewResetPartition, partition, { cookies: parts?.cookies === true, siteData: parts?.siteData === true, cache: parts?.cache === true }) as Promise<void>,

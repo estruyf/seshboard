@@ -1,7 +1,8 @@
+import { focusHeld } from '../../lib/focusHeld.ts';
 import { RemoteOrchestratorCrumb, RemoteOrchestratorOverview } from '../orchestrator/OrchestratorOverview.tsx';
 import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDown, BookOpen, ChevronDown, ChevronRight, Ellipsis, GitBranch, LoaderCircle, RefreshCw } from 'lucide-react';
+import { ArrowDown, BookOpen, ChevronDown, ChevronRight, CornerDownLeft, Ellipsis, GitBranch, LoaderCircle, RefreshCw } from 'lucide-react';
 import { agentName, apiRetryLine, localPreviewUrl, triggerOriginOf, type Computer, type Contract, type PermissionDecision, type PermissionMode, type RemotePermissionMode, type QueuedMessage, type RemoteLimitStanding, type RemoteMessage, type RemotePrompt, type RemoteSession, type RpcClient, type SendMode, type SlashCommand } from '@seshboard/protocol/client';
 import { MODE_DOT, MODE_LABEL } from '../../lib/modes.ts';
 import { ariaKeysFor, ariaShortcut, formatKeys, keysFor, matches, shortcutGlyphs } from '../../lib/shortcuts.ts';
@@ -45,7 +46,10 @@ import { useTaskStrip } from '../../state/taskStripStore.ts';
 import { Menu, type MenuEntry } from '../Menu.tsx';
 import { ProjectIcon } from '../ProjectIcon.tsx';
 import { OVERLAY_SELECTOR } from '../session/permissionKeys.ts';
+import { blockedNotices, withBlocked } from '@seshboard/protocol/bridge';
+import { BlockedCard } from '../transcript/BlockedCard.tsx';
 import { ClampedPrompt } from '../transcript/ClampedPrompt.tsx';
+import { LinkedText } from '../transcript/LinkedText.tsx';
 import { WorkingPanel } from '../ui/WorkingPanel.tsx';
 import { BackgroundTaskList } from '../transcript/BackgroundTaskList.tsx';
 import { useReceivedRetry } from '../../lib/receivedRetry.ts';
@@ -62,11 +66,17 @@ import { QueueButton } from '../composer/QueueButton.tsx';
 import { EscapeStopHint } from '../composer/EscapeStopHint.tsx';
 import { useEscapeStop } from '../composer/useEscapeStop.ts';
 import { queueButtonState, sendKeyMode } from '../composer/queueButton.ts';
+import { quickReplyLabel, quickReplyOf } from '../composer/quickReply.ts';
 import { Pill } from '../ui/Pill.tsx';
 import { callComputer, onComputerEvent } from './callComputer.ts';
+import { useMarkRead } from '../transcript/useMarkRead.ts';
+import { holdRead, releaseRead } from '../../state/heldRead.ts';
 import { ComputerChip } from './ComputerChip.tsx';
 import { computerTint } from './computerColor.ts';
 import { ComputerPrompt } from './ComputerPrompt.tsx';
+import { CompanionCardView } from '../companions/CompanionCardView.tsx';
+import { cardCompanionOf, RemoteCardHandlers, useRemoteCompanionCards, useRemoteCompanionOf } from './RemoteCompanionCards.tsx';
+import { withCompanionCards } from './remoteCardRows.ts';
 import { applyStream, applyUpdate, awayBanner, inBackground, NOT_STREAMING, prependMessages, remoteDisplay, remoteItems, toolsSummary, type RemoteTool, type Streaming } from './computerSessions.ts';
 import { RemoteAttachButton, RemoteAttachmentList, useRemoteAttachments } from './RemoteAttachments.tsx';
 import { useRemoteOptions } from './RemoteChips.tsx';
@@ -84,6 +94,7 @@ import { PANE_HEADER } from '../ui/paneHeader.ts';
 import { sentLine } from '../transcript/turnFormat.ts';
 import { LiveTurnParts, TurnMetaContext, TurnMetaLine, type LiveTurnInfo, type TurnMetaValue } from '../transcript/TurnMeta.tsx';
 import { MessageToolbar, REVEAL_IN_REPLY_ROW } from '../transcript/messageActions.tsx';
+import { unquoteMarkdown } from '../transcript/unquote.ts';
 import { readableTurns, readReply } from '../transcript/readReply.ts';
 import { ReadMode } from '../readMode/ReadMode.tsx';
 import { RemoteFileContext, type RemoteFileSession } from '../filePreview/remotePreview.ts';
@@ -194,13 +205,25 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     );
     void callComputer(client, id, 'catchup.get', { sessionId: session.id }).then((r) => current && setCatchUp(r.catchUp), () => {});
     void callComputer(client, id, 'transcript.watch', { sessionId: session.id }).catch(() => {});
-    void callComputer(client, id, 'session.markRead', { sessionId: session.id }).catch(() => {});
     return () => {
       current = false;
       offs.forEach((off) => off());
       void callComputer(client, id, 'transcript.unwatch', { sessionId: session.id }).catch(() => {});
     };
   }, [client, id, session.id, rowId, connected]);
+
+  // Looking at it reads it, as a session here: after the seconds set in Settings › Projects and sessions when you opened it unread,
+  // only while this window is in front, and never just because the connection came back. Read while open, its row
+  // keeps its section until you leave it. This computer keeps a turn you sent from here unread until then
+  // (`RemoteReadState`), whatever that computer says.
+  useMarkRead(
+    connected ? client : null,
+    rowId,
+    { unread: session.unread, updatedAt: session.updatedAt },
+    () => holdRead(rowId),
+    () => void callComputer(client, id, 'session.markRead', { sessionId: session.id }).catch(() => {}),
+  );
+  useEffect(() => () => releaseRead(rowId), [rowId]);
 
   // New messages keep the end in view, unless you scrolled up to read.
   useLayoutEffect(() => {
@@ -279,7 +302,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
         // Done takes the run's tree with it, as from the sidebar.
         ...remoteSessionEntries(client, computer, { ...session, treeRunId: ownRun?.run.id ?? null }, { open: false }),
         ...pipelineEntries,
-        { label: 'Copy last reply', disabled: !lastReply, onSelect: () => void navigator.clipboard.writeText(lastReply ?? '').then(() => toast('Copied the last reply'), () => toast("Couldn't copy")), data: { 'data-remote-copy-last-reply': true } },
+        { label: 'Copy last reply', disabled: !lastReply, onSelect: () => void navigator.clipboard.writeText(unquoteMarkdown(lastReply ?? '')).then(() => toast('Copied the last reply'), () => toast("Couldn't copy")), data: { 'data-remote-copy-last-reply': true } },
         'separator',
         { label: 'Open folder in editor', disabled: true, onSelect: () => {} },
         { label: 'Create pull request…', disabled: true, onSelect: () => {} },
@@ -288,6 +311,21 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     });
 
   const items = useMemo(() => remoteItems(messages), [messages]);
+  // A companion's chat there: its cards between the messages, by time, as in its chat there (#424, board 23).
+  const companion = useRemoteCompanionOf(computer.id, session.id);
+  const companionCards = useRemoteCompanionCards(client, computer, companion?.id ?? null);
+  // What Seshboard stopped there: its card says what to do on that computer.
+  const rows = useMemo(
+    () =>
+      withBlocked(
+        withCompanionCards(items, messages, companionCards, !hasMore),
+        blockedNotices(messages),
+        (row) => (row.kind === 'tools' ? row.tools.map((t) => t.id) : []),
+        (notice) => ({ kind: 'blocked' as const, key: `blocked:${notice.key}`, notice }),
+      ),
+    [items, messages, companionCards, hasMore],
+  );
+  const cardCompanion = useMemo(() => (companion ? cardCompanionOf(companion) : null), [companion]);
   /** Claude's last reply, for Copy last reply in the ⋯ menu. */
   const lastReply = items.findLast((item) => item.kind === 'text')?.text ?? null;
   // Each finished turn's time, duration and tokens under its last reply, from the messages (the computer's usage),
@@ -506,6 +544,8 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
       return item && (item.kind === 'user' || item.kind === 'text') ? item.text : null;
     },
     onQuote: (text) => useDrafts.getState().requestQuote(draftKey, text),
+    // The session's browser is on this computer, under the row's id, as a click on a link opens it.
+    onOpenInBrowser: (url) => useWebPreview.getState().open(rowId, url),
   });
   const turnDetails = usePreferences((s) => s.prefs.turnDetails);
   const width = useWidth(scroller);
@@ -519,7 +559,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
 
   return (
     <RemoteFileContext.Provider value={fileSession}>
-      <div className="flex h-full min-h-0" style={computerTint(computer.color)} data-current-session={rowId} data-remote-session={session.id} data-remote-computer={id} data-drop-zone>
+      <div className="flex h-full min-h-0" style={computerTint(computer.color)} data-current-session={rowId} data-remote-session={session.id} data-remote-computer={id} data-remote-unread={session.unread || undefined} data-drop-zone>
       {/* `@container`: the header compacts itself when the pane is narrow. The rail of tools sits beside it, as in a session here. */}
       <div className="@container flex min-w-0 flex-1 flex-col">
         <header className={`${PANE_HEADER} ${remoteLine(pane)}`} data-scrolled={!edge.atTop || undefined} data-remote-header {...paneHeader(pane)}>
@@ -610,12 +650,20 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
                 Show earlier messages
               </Button>
             )}
-            {items.map((item) =>
-              item.kind === 'user' ? (
+            {rows.map((item) =>
+              item.kind === 'blocked' ? (
+                <BlockedCard key={item.key} notice={item.notice} sessionId={rowId} />
+              ) : item.kind === 'card' ? (
+                cardCompanion && (
+                  <RemoteCardHandlers key={item.key} client={client} computerId={id} companionId={cardCompanion.id}>
+                    <CompanionCardView companion={cardCompanion} card={item.card} />
+                  </RemoteCardHandlers>
+                )
+              ) : item.kind === 'user' ? (
                 <div key={item.key} className="flex justify-end">
                   <div className="group/message relative max-w-[80%] min-w-0 rounded-xl border border-border bg-card px-3.5 py-2.5" data-prompt-bubble data-remember-from="user" data-message-key={item.key} data-tooltip={item.at !== null ? sentLine(item.at, item.device) : undefined}>
                     <ClampedPrompt itemKey={item.key} className="text-body whitespace-pre-wrap select-text [overflow-wrap:anywhere]">
-                      {item.text}
+                      <LinkedText text={item.text} />
                     </ClampedPrompt>
                     {item.device && <p className="mt-1 text-meta text-faint">from {item.device}</p>}
                     <MessageToolbar itemKey={item.key} kind="user" text={item.text} copyOnly />
@@ -763,7 +811,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
             // Its provider can't continue it there (a read-only provider): that computer's command to continue it in its CLI.
             <ReadOnlyNotice provider={session.provider ?? null} sessionId={session.id} command={session.readOnly.resumeCommand} />
           ) : (
-            <RemoteComposer client={client} computer={computer} session={session} working={working} onSent={() => (atBottom.current = true)} onStop={stop} />
+            <RemoteComposer client={client} computer={computer} session={session} working={working} answering={prompts.length > 0} onSent={() => (atBottom.current = true)} onStop={stop} />
           )}
         </div>
         </div>
@@ -855,7 +903,7 @@ function ToolRun({ tools }: { tools: RemoteTool[] }) {
  * counts it, is on the right. Stop while Claude works, and a `remote` frame. Images and files go with the message
  * (`RemoteAttachments.tsx`): files only to a computer whose Seshboard takes them.
  */
-function RemoteComposer({ client, computer, session, working, onSent, onStop }: { client: RpcClient<Contract>; computer: Computer; session: RemoteSession; working: boolean; onSent(): void; onStop(): void }) {
+function RemoteComposer({ client, computer, session, working, answering, onSent, onStop }: { client: RpcClient<Contract>; computer: Computer; session: RemoteSession; working: boolean; answering: boolean; onSent(): void; onStop(): void }) {
   const localProfiles = useProfiles((s) => s.profiles);
   // What you typed stays with the session when you go elsewhere and come back, also after a restart, until it is sent.
   const draftKey = remoteSessionDraftKey(computer.id, session.id);
@@ -886,11 +934,16 @@ function RemoteComposer({ client, computer, session, working, onSent, onStop }: 
   useEffect(() => saveRemoteDraft(draftKey, { text: draft, ...(fillState ? { fill: fillState } : {}) }), [draftKey, draft, fillState]);
   const name = computer.name;
   // Reply on the catch-up puts the caret here.
+  // A soft request (a companion opened from Quick start or a link) leaves the focus with a dialog or a card that holds it.
   const focusRequest = useDrafts((s) => (s.focus?.key === draftKey ? s.focus.nonce : null));
   useEffect(() => {
     if (focusRequest === null) return;
+    const soft = !!useDrafts.getState().focus?.soft;
     useDrafts.getState().clearFocus();
-    areaRef.current?.focus();
+    const el = areaRef.current;
+    if (!el || (soft && focusHeld())) return;
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
   }, [focusRequest]);
   // Quote from the conversation or reading mode: at the end, as if typed (so ⌘Z takes it out), with the caret under it.
   const quote = useDrafts((s) => (s.quote?.key === draftKey ? s.quote : null));
@@ -947,8 +1000,38 @@ function RemoteComposer({ client, computer, session, working, onSent, onStop }: 
       )
       .finally(() => setSending(false));
   };
+  // Claude Code's guess at your next message there ("go"), as for a local session: a chip over the empty box that
+  // sends it, and grey text that Tab puts in the box (Settings › Conversation › Suggested replies, this computer's).
+  const quickRepliesOn = usePreferences((p) => p.prefs.quickReplies);
+  const reply = quickReplyOf({
+    reply: session.suggestion,
+    enabled: quickRepliesOn,
+    text: draft,
+    chips: 0,
+    attachments: attachments.items.length,
+    busyWith: !!fillState,
+    running: working || answering,
+    disabled: !connected,
+  });
+  const sendReply = (value: string) => {
+    if (sending || !connected) return;
+    setSending(true);
+    onSent();
+    void callComputer(client, computer.id, 'session.send', { sessionId: session.id, text: value, mode: whileWorking, images: [] })
+      .catch((e: Error) => toast(e.message))
+      .finally(() => {
+        setSending(false);
+        areaRef.current?.focus();
+      });
+  };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (savedPrompts.onMenuKey(event)) return;
+    if (reply && matches(event.nativeEvent, 'composer.take-reply')) {
+      event.preventDefault();
+      setDraft(reply);
+      requestAnimationFrame(() => areaRef.current?.setSelectionRange(reply.length, reply.length));
+      return;
+    }
     if (editKey(event, setDraft)) return;
     const mode = event.nativeEvent.isComposing ? null : sendKeyMode(event.nativeEvent, working, whileWorking);
     if (mode) {
@@ -1036,6 +1119,23 @@ function RemoteComposer({ client, computer, session, working, onSent, onStop }: 
           </>
         )}
         <RemoteAttachmentList state={attachments} className="mb-2" />
+        {reply && (
+          <div className="mb-2 flex min-w-0 items-center gap-1.5" data-quick-reply-row>
+            <Button
+              size="sm"
+              icon={<CornerDownLeft size={12} aria-hidden />}
+              disabled={sending}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => sendReply(reply)}
+              aria-label={`Send suggested reply: ${reply}`}
+              data-tooltip={`Send "${reply}" on ${name}. ${formatKeys(keysFor('composer.take-reply'))} puts it in the box.`}
+              className="min-w-0 max-w-full"
+              data-quick-reply
+            >
+              <span className="truncate">{quickReplyLabel(reply)}</span>
+            </Button>
+          </div>
+        )}
         <textarea
           ref={areaRef}
           value={draft}
@@ -1048,7 +1148,7 @@ function RemoteComposer({ client, computer, session, working, onSent, onStop }: 
           onPaste={attachments.onPaste}
           rows={1}
           disabled={!connected}
-          placeholder={fillState ? 'Add more context… (optional, sent after the prompt)' : placeholder}
+          placeholder={fillState ? 'Add more context… (optional, sent after the prompt)' : (reply ?? placeholder)}
           aria-label={`Message Claude on ${name}`}
           aria-keyshortcuts={working ? ariaShortcut('escape') : undefined}
           className="block field-sizing-content max-h-[10lh] min-h-[3lh] w-full min-w-0 resize-none bg-transparent px-1 text-body leading-relaxed text-text outline-none placeholder:text-faint disabled:opacity-60"

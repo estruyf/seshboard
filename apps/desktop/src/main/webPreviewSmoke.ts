@@ -1,5 +1,6 @@
 import { Menu, webContents, type BrowserWindow, type WebContents } from 'electron';
 import { setFieldValue, until, waitInPage } from './pageDriver.ts';
+import { focusWindow } from './windowFront.ts';
 import { MOD_MODIFIER } from './smokeKeys.ts';
 
 // The smoke step for the web preview (#296). A project action starts a tiny server on this computer (Node's own http
@@ -132,15 +133,20 @@ export async function runWebPreviewStep(win: BrowserWindow, deps: WebPreviewSmok
 
     // ⌘K typed in the page opens the palette: main hands the app's keys over. Focus in the page still counts as the window
     // in front, so the session can be marked read (useMarkRead).
-    win.focus();
+    focusWindow(win);
     // A real click in the page, as a person gives it the focus (focus() from a script leaves the app's own element focused).
     // Near its top: a toast in the window's corner (the update notice on the runners) covers the bottom of the page.
     const at = (await js("(() => { const r = document.querySelector('[data-web-preview-page]').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + 20) }; })()")) as { x: number; y: number };
-    win.webContents.sendInputEvent({ type: 'mouseDown', x: at.x, y: at.y, button: 'left', clickCount: 1 });
-    win.webContents.sendInputEvent({ type: 'mouseUp', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+    const focused = "document.activeElement?.tagName === 'WEBVIEW'";
+    // The page came back on screen just now: a click before the next frame can still miss it.
+    for (let i = 0; i < 3 && !(await js(focused)); i++) {
+      win.webContents.sendInputEvent({ type: 'mouseDown', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+      win.webContents.sendInputEvent({ type: 'mouseUp', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+      await waitInPage(win, focused, 1_000);
+    }
     // Only a window in front gives a page the keyboard (`focusedFrame`; every page of a focused window reports
     // `isFocused()`). Another app in front during the run: these two checks are skipped, not failed.
-    if (!(await waitInPage(win, "document.activeElement?.tagName === 'WEBVIEW'", 2_000))) return 'a click in the page did not give it the focus in the window';
+    if (!(await js(focused))) return 'a click in the page did not give it the focus in the window';
     // The page's own process confirms the focus a moment later and sets it again; a person's ⌘K comes long after.
     await new Promise((resolve) => setTimeout(resolve, 300));
     let inFront = win.isFocused();

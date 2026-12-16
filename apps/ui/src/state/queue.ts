@@ -17,7 +17,7 @@ export {
   type QueueStateKind,
   type QueueSummary,
 } from '@seshboard/protocol/client';
-import { projectOf, promptLabel, type QueueEntry } from '@seshboard/protocol/client';
+import { isSameOrInside, projectOf, promptLabel, type QueueEntry } from '@seshboard/protocol/client';
 
 export interface QueueInputs extends Omit<SharedQueueInputs, 'sessions'> {
   /** The sessions the sidebar lists, with their live state. */
@@ -105,6 +105,14 @@ export function queueToast(transitions: readonly ReadyTransition[], inputs: Pick
 export function busyInProject(rows: readonly SessionRowData[], cwd: string): SessionRowData[] {
   const root = projectOf(cwd);
   return rows.filter((row) => isBusy(row) && projectOf(row.projectRoot) === root);
+}
+
+/** The busy sessions that work in `folder` itself or below it (New session's note on a worktree that is in use). */
+export function busyInFolder(rows: readonly SessionRowData[], folder: string): SessionRowData[] {
+  return rows.filter((row) => {
+    const cwd = row.remote ? null : (row.live?.cwd ?? row.summary?.cwd);
+    return !!cwd && isBusy(row) && isSameOrInside(cwd, folder);
+  });
 }
 
 /** Whether two waits are the same choice (the check in "Wait for…"). */

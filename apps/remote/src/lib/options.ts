@@ -41,7 +41,7 @@ export const MODE_DOT: Record<PermissionMode, string> = {
   bypassPermissions: 'bg-error',
 };
 
-export const EFFORT_LABEL: Record<Effort, string> = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' };
+export const EFFORT_LABEL: Record<Effort, string> = { minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' };
 
 /** The dot of a Claude profile's colour, as a theme colour. */
 export const PROFILE_DOT: Record<RemoteProfile['color'], string> = {

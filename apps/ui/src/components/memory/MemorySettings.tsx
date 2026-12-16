@@ -23,6 +23,7 @@ import { Meter } from '../ui/Meter.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { SectionHeader } from '../ui/SectionHeader.tsx';
 import { DiffRows } from './DiffRows.tsx';
+import { SharedMemoryTools } from './SharedMemoryTools.tsx';
 import { copyForClaudeApp, importFromClaudeExport, pasteFromClaudeApp } from './memoryDialogs.ts';
 import { indexLevel } from './loadOrderView.ts';
 import { useMemoryLinks, usePersonalMemory } from './useMemoryList.ts';
@@ -139,6 +140,7 @@ function PersonalMemories() {
       <SectionHeader
         as="h3"
         headingId="memory-personal-list-heading"
+        data-settings-heading="Personal memories"
         count={personal.memories.length}
         className="pb-1"
         action={
@@ -238,7 +240,7 @@ export function MemorySettings({ actions }: { actions?: ReactNode }) {
 
       <section className="grid gap-3 rounded-xl border border-border bg-card px-4 py-3" aria-labelledby="memory-personal-heading" data-memory-personal>
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-          <h3 id="memory-personal-heading" className="text-ui font-semibold">
+          <h3 id="memory-personal-heading" className="text-ui font-semibold" data-settings-heading="Personal memory">
             Personal memory
           </h3>
           <span className="text-meta text-muted">· loads in every project</span>
@@ -259,6 +261,7 @@ export function MemorySettings({ actions }: { actions?: ReactNode }) {
             : 'Not loaded yet: Claude Code reads it once a line in each profile’s CLAUDE.md imports it.'}
         </p>
         <IndexMeter lines={personal.indexLines} size="md" />
+        <SharedMemoryTools indexBytes={personal.indexBytes} revision={personal} onClaude={(on) => setDialog(on ? 'preview' : 'remove')} />
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" icon={<FolderInput size={12} aria-hidden />} onClick={() => void changeFolder()} data-memory-change-folder>
             Change folder…
@@ -288,7 +291,7 @@ export function MemorySettings({ actions }: { actions?: ReactNode }) {
       <PersonalMemories />
 
       <section className="grid gap-1" aria-labelledby="memory-projects-heading">
-        <SectionHeader as="h3" headingId="memory-projects-heading" className="pb-1">
+        <SectionHeader as="h3" headingId="memory-projects-heading" className="pb-1" data-settings-heading="Projects">
           Projects
         </SectionHeader>
         {overview === null && <p className="text-meta text-muted">Reading…</p>}

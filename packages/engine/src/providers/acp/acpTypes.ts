@@ -6,7 +6,14 @@
 export interface AcpInitializeResponse {
   protocolVersion?: number;
   agentInfo?: { name?: string; title?: string; version?: string };
-  agentCapabilities?: { loadSession?: boolean; promptCapabilities?: { image?: boolean; audio?: boolean; embeddedContext?: boolean } };
+  agentCapabilities?: {
+    loadSession?: boolean;
+    promptCapabilities?: { image?: boolean; audio?: boolean; embeddedContext?: boolean };
+    /** The session methods beyond `session/new` it has (`fork`, `resume`, `close`, `list`), each as an object when there. */
+    sessionCapabilities?: Record<string, unknown>;
+    /** An agent's own additions: Antigravity's `antigravity` (`tier`, `systemPrompt.append`, `turnUsage`, `autoReview`). */
+    _meta?: Record<string, unknown>;
+  };
   authMethods?: Array<{ id: string; name?: string; description?: string }>;
 }
 

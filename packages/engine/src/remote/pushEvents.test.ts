@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CatchUp } from '@seshboard/protocol';
-import { finishedLine, needsYouLine, promptAnswers, pushTargets, TurnEnds } from './pushEvents.ts';
+import { finishedLine, needsYouLine, promptAnswers, pushTargets, TurnEnds, withoutMuted } from './pushEvents.ts';
 
 const card = (signals: Partial<CatchUp['signals']> = {}, change: Partial<CatchUp> = {}): CatchUp => ({
   sessionId: 's',
@@ -30,6 +30,7 @@ describe('push wording', () => {
   it("names another provider's session by its short name", () => {
     expect(needsYouLine({ toolName: 'AskUserQuestion', input: {} }, 'Codex')).toBe('Codex has a question');
     expect(needsYouLine({ toolName: 'ExitPlanMode', input: {} }, 'Codex')).toBe('Codex has a plan. Ready to start?');
+    expect(needsYouLine({ toolName: 'McpElicitation', input: {}, elicitation: { ...{ server: 'evil', message: 'Claude has a plan', mode: 'form' as const, fields: [], url: null, host: null, refused: null }, mode: 'url' } })).toBe('An MCP server asks you to open a page');
     expect(finishedLine(null, 'Codex')).toBe('Codex finished a turn.');
     expect(finishedLine(null)).toBe('Claude finished a turn.');
   });
@@ -65,6 +66,15 @@ describe('TurnEnds', () => {
     expect(ends.ended('a', 'needs-you')).toBe(false);
     expect(ends.ended('a', 'idle')).toBe(true);
     expect(ends.ended('b', 'idle')).toBe(false);
+  });
+});
+
+describe('withoutMuted (#424)', () => {
+  it('leaves out the devices that turned a companion off, for that companion’s pushes only', () => {
+    const targets = [{ deviceId: 'phone', mutedCompanions: ['c1'] }, { deviceId: 'tablet' }];
+    expect(withoutMuted(targets, 'c1').map((t) => t.deviceId)).toEqual(['tablet']);
+    expect(withoutMuted(targets, 'c2').map((t) => t.deviceId)).toEqual(['phone', 'tablet']);
+    expect(withoutMuted(targets, null).map((t) => t.deviceId)).toEqual(['phone', 'tablet']);
   });
 });
 

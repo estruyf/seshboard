@@ -12,7 +12,7 @@ const row = (over: Partial<QuickActionRow> = {}): QuickActionRow => ({
   readable: true,
   tree: false,
   canStop: false,
-  folder: null,
+  start: null,
   ...over,
 });
 const ALL: QuickActionPrefs = { quickActions: true, quickActionsShow: 'all' };
@@ -71,16 +71,17 @@ describe('quickActionsFor', () => {
     expect(kinds(row({ status: 'running', canStop: true }), ARCHIVE_ONLY)).toEqual(['stop', 'archive']);
   });
 
-  it('a row with a folder starts with New session here, named after the folder', () => {
-    const folder = '/work/intranet/.claude/worktrees/vivid-river';
-    expect(kinds(row({ folder }))).toEqual(['newHere', 'markUnread', 'pin', 'archive']);
-    expect(kinds(row({ folder, status: 'running', canStop: true }))).toEqual(['newHere', 'pin', 'stop', 'archive']);
-    expect(quickActionsFor(row({ folder }), ALL)[0]).toMatchObject({ kind: 'new', label: 'New session here', tooltip: 'New session in vivid-river', shortcut: null });
+  it('a row with a place to start begins with New session, named after its project', () => {
+    const start = { folder: '/work/intranet', label: 'New session in intranet' };
+    expect(kinds(row({ start }))).toEqual(['newSession', 'markUnread', 'pin', 'archive']);
+    expect(kinds(row({ start, status: 'running', canStop: true }))).toEqual(['newSession', 'pin', 'stop', 'archive']);
+    expect(quickActionsFor(row({ start }), ALL)[0]).toEqual({ kind: 'new', method: 'newSession', label: 'New session in intranet', shortcut: null });
   });
 
-  it('New session here waits for "All", and leaves archived rows alone', () => {
-    expect(kinds(row({ folder: '/work/a' }), ARCHIVE_ONLY)).toEqual(['archive']);
-    expect(kinds(row({ folder: '/work/a', archived: true }))).toEqual(['unarchive']);
+  it('New session waits for "All", and leaves archived rows alone', () => {
+    const start = { folder: '/work/a', label: 'New session in a' };
+    expect(kinds(row({ start }), ARCHIVE_ONLY)).toEqual(['archive']);
+    expect(kinds(row({ start, archived: true }))).toEqual(['unarchive']);
   });
 
   it('off shows nothing', () => {
@@ -119,7 +120,7 @@ describe('toasts and undo', () => {
     expect(quickActionToast('markRead', 'x')).toBe('Marked as read');
     expect(quickActionToast('pin', 'x')).toBe('Pinned');
     expect(quickActionToast('stop', 'x')).toBeNull();
-    expect(quickActionToast('newHere', 'x')).toBeNull();
+    expect(quickActionToast('newSession', 'x')).toBeNull();
   });
 
   it('every action but Stop has its way back, and undoing twice is where it started', () => {
@@ -128,38 +129,44 @@ describe('toasts and undo', () => {
 });
 
 describe('quickRowOf', () => {
-  const data = (over: Partial<SessionRowData> = {}) => ({ id: 's1', summary: {}, live: null, remote: null, pinned: false, unread: false, error: null, ...over }) as unknown as SessionRowData;
+  const places = { projects: new Map(), questionsDir: null, questionsDirs: [] };
+  const data = (over: Partial<SessionRowData> = {}) => ({ id: 's1', projectRoot: '/work/a', summary: {}, live: null, remote: null, pinned: false, unread: false, error: null, ...over }) as unknown as SessionRowData;
   const run = (status: string, over: Record<string, unknown> = {}) => ({ run: { id: 'run-1', status, parentSessionId: 's1', ...over }, steps: [] }) as unknown as PipelineRunState;
 
   it('a session here: flags, a read state, Stop only while Seshboard runs it', () => {
-    expect(quickRowOf(data(), false, { hosted: false, runs: [] })).toMatchObject({ flags: true, readable: true, tree: false, canStop: false });
-    expect(quickRowOf(data(), false, { hosted: true, runs: [] }).canStop).toBe(true);
+    expect(quickRowOf(data(), false, { hosted: false, runs: [], places })).toMatchObject({ flags: true, readable: true, tree: false, canStop: false });
+    expect(quickRowOf(data(), false, { hosted: true, runs: [], places }).canStop).toBe(true);
   });
 
-  it('the folder is the session’s own, none for another computer or a run row', () => {
-    expect(quickRowOf(data({ summary: { cwd: '/work/a/wt' } as SessionRowData['summary'] }), false, { hosted: false, runs: [] }).folder).toBe('/work/a/wt');
-    expect(quickRowOf(data({ summary: null }), false, { hosted: false, runs: [] }).folder).toBeNull();
-    expect(quickRowOf(data({ summary: { cwd: '/work/a' } as SessionRowData['summary'], remote: { offline: false } as unknown as SessionRowData['remote'] }), false, { hosted: false, runs: [] }).folder).toBeNull();
+  it('the + starts in the project the row is under (rowStart.test.ts has the rest)', () => {
+    const places = { projects: new Map([['/work/a', { name: 'Shop' }]]), questionsDir: null, questionsDirs: [] };
+    const inTree = data({ projectRoot: '/work/a', summary: { cwd: '/work/a/.claude/worktrees/wt' } as SessionRowData['summary'] });
+    expect(quickRowOf(inTree, false, { hosted: false, runs: [], places }).start).toEqual({ folder: '/work/a', label: 'New session in Shop' });
+  });
+
+  it('a session a companion started reads and turns unread as any other (To review)', () => {
+    expect(quickRowOf(data({ summary: { startedByCompanion: 'nova' } as SessionRowData['summary'] }), false, { hosted: false, runs: [], places })).toMatchObject({ flags: true, readable: true });
+    expect(quickActionForKey('read', quickRowOf(data({ summary: { startedByCompanion: 'nova' } as SessionRowData['summary'] }), false, { hosted: false, runs: [], places }))).not.toBeNull();
   });
 
   it('a session still starting has no flags', () => {
-    expect(quickRowOf(data({ summary: null }), false, { hosted: true, runs: [] })).toMatchObject({ flags: false, readable: false });
+    expect(quickRowOf(data({ summary: null }), false, { hosted: true, runs: [], places })).toMatchObject({ flags: false, readable: false });
   });
 
   it('the parent of a run is a tree, stoppable while the run goes on', () => {
-    expect(quickRowOf(data(), false, { hosted: false, runs: [run('running')] })).toMatchObject({ tree: true, canStop: true });
-    expect(quickRowOf(data(), false, { hosted: false, runs: [run('done')] })).toMatchObject({ tree: true, canStop: false });
+    expect(quickRowOf(data(), false, { hosted: false, runs: [run('running')], places })).toMatchObject({ tree: true, canStop: true });
+    expect(quickRowOf(data(), false, { hosted: false, runs: [run('done')], places })).toMatchObject({ tree: true, canStop: false });
   });
 
   it('a session on another computer: flags and Stop while it is online, never a read state', () => {
     const remote = (offline: boolean) => data({ remote: { offline, status: 'running' } as unknown as SessionRowData['remote'] });
-    expect(quickRowOf(remote(false), false, { hosted: false, runs: [] })).toMatchObject({ flags: true, readable: false, canStop: true, status: 'running' });
-    expect(quickRowOf(remote(true), false, { hosted: false, runs: [] })).toMatchObject({ flags: false, canStop: false });
+    expect(quickRowOf(remote(false), false, { hosted: false, runs: [], places })).toMatchObject({ flags: true, readable: false, canStop: true, status: 'running' });
+    expect(quickRowOf(remote(true), false, { hosted: false, runs: [], places })).toMatchObject({ flags: false, canStop: false });
   });
 
   it('a run row on another computer: no Pin, Done with its tree', () => {
     const runRow = data({ remote: { offline: false, status: 'needs-you', runRow: true, treeRunId: 'run-1' } as unknown as SessionRowData['remote'] });
-    const row = quickRowOf(runRow, false, { hosted: false, runs: [] });
+    const row = quickRowOf(runRow, false, { hosted: false, runs: [], places });
     expect(row).toMatchObject({ flags: false, tree: true, canStop: true });
     expect(quickActionsFor(row, { quickActions: true, quickActionsShow: 'all' }).map((a) => a.kind)).toEqual(['stop', 'archive']);
   });

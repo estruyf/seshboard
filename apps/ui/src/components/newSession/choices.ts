@@ -23,7 +23,7 @@ export const DEFAULTS_KEY = 'newSession.defaults';
 export const INITIAL_CHOICES: GlobalChoices = { model: '', permissionMode: 'default', effort: '', workspace: 'current', baseRef: 'fresh' };
 
 /**
- * The global defaults set in Settings › General: its model and effort (empty leaves them to Claude Code). The permission
+ * The global defaults set in Settings › New sessions: its model and effort (empty leaves them to Claude Code). The permission
  * mode goes through `globalMode`, which also knows Remember last.
  */
 export function globalChoices(prefs: Pick<Preferences, 'newSessionModel' | 'newSessionEffort'>): GlobalChoices {
@@ -44,7 +44,7 @@ export function readLastMode(value: unknown): PermissionMode {
 }
 
 /**
- * The global permission mode (Settings › General): the one set there, or with Remember last the one picked last.
+ * The global permission mode (Settings › New sessions): the one set there, or with Remember last the one picked last.
  * `last` is null where the mode picked last doesn't count (a link, a trigger): Ask first then.
  */
 export function globalMode(setting: NewSessionMode, last: PermissionMode | null): PermissionMode {
@@ -119,7 +119,7 @@ export interface ProviderStart {
 /**
  * What a new session with another provider's profile starts with: what was picked for it (null: nothing yet), else the
  * project's and profile's defaults (`defaults`, see `layeredDefaults`) where the provider has them, else its own
- * default model and the mode New session starts in (`mode`: those defaults' or the global one). Settings › General's
+ * default model and the mode New session starts in (`mode`: those defaults' or the global one). Settings › New sessions's
  * model and effort are Claude Code's, so they never apply. A model the provider doesn't list (a Claude Code model saved
  * before the project's profile changed) is left out, and so is an effort the model doesn't take.
  */

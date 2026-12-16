@@ -1,8 +1,12 @@
 import { useMemo, type MouseEvent } from 'react';
-import { User, Users } from 'lucide-react';
+import { Link2, User, Users } from 'lucide-react';
 import { agentName, isMine, type Computer, type Contract, type RemoteSession, type RemoteSessions, type RpcClient } from '@seshboard/protocol/client';
 import { shortAge } from '../../lib/format.ts';
 import { useComputers } from '../../state/computersStore.ts';
+import { linksWith } from '../../state/orchestrator.ts';
+import { useOrchestrators } from '../../state/orchestratorStore.ts';
+import { parseRemoteRowId } from '../../state/remoteSelection.ts';
+import { useSessions } from '../../state/sessionsStore.ts';
 import { offlineLine, remoteRowStatus, scopeOf, startedByOf, type ComputerScope } from '../../state/remoteRows.ts';
 import { waitingLabel } from '../../state/sidebarRows.ts';
 import { agentNameOf } from '../sidebar/rowLabel.ts';
@@ -85,6 +89,8 @@ export function ComputerOverviewBody({ client, computer, list }: { client: RpcCl
             </div>
           </section>
         )}
+
+        <LinkedSessions computer={computer} list={list} />
 
         {overview.recent.length > 0 && (
           <section aria-labelledby={`computer-recent-${computer.id}`} className="grid gap-3">
@@ -180,10 +186,11 @@ function Working({ computerId, session, now }: { computerId: string; session: Re
   );
 }
 
-/** A recent session's row: its state, title, branch (and who started it, for someone else's in All) and age. */
+/** A recent session's row: its state, title, branch, whose it is (Me, or who started it in All) and age. */
 function Recent({ computer, session, scope, now }: { computer: Computer; session: RemoteSession; scope: ComputerScope; now: number }) {
   const status = remoteRowStatus(session, false);
-  const theirs = scope === 'all' && !isMine(session.id, session.parentId, computer);
+  // Whose it is: Me for mine, else who started it (only listed in All).
+  const starter = isMine(session.id, session.parentId, computer) ? 'Me' : scope === 'all' ? startedByOf(session, computer) : null;
   return (
     <button type="button" onClick={(e) => openOn(computer.id, session.id, e)} className="flex min-w-0 items-center gap-2.5 rounded-md px-2 py-1.5 text-left hover:bg-border/45" data-computer-page-recent={session.id}>
       <span className="flex w-3.5 shrink-0 justify-center">
@@ -191,15 +198,51 @@ function Recent({ computer, session, scope, now }: { computer: Computer; session
       </span>
       <span className="grid min-w-0 flex-1">
         <span className={`truncate text-body ${status === 'unread' ? 'font-semibold' : ''}`}>{titleOf(session)}</span>
-        {(session.branch || theirs) && (
+        {(session.branch || starter) && (
           <span className="truncate text-meta text-muted">
             {session.branch && <span className="font-mono">{session.branch}</span>}
-            {session.branch && theirs && ' · '}
-            {theirs && <span className="text-remote">{startedByOf(session, computer)}</span>}
+            {session.branch && starter && ' · '}
+            {starter && <span className="text-remote">{starter}</span>}
           </span>
         )}
       </span>
       <span className="shrink-0 text-meta text-faint tabular-nums">{shortAge(session.updatedAt, now)}</span>
     </button>
+  );
+}
+
+/**
+ * The sessions here linked with sessions on this computer (#419): one row per pair, here then there. Each opens; the
+ * chip in either header pauses or removes the link.
+ */
+function LinkedSessions({ computer, list }: { computer: Computer; list: RemoteSessions }) {
+  const all = useOrchestrators((s) => s.links);
+  const links = useMemo(() => linksWith(all, computer.id), [all, computer.id]);
+  const titles = useSessions((s) => s.sessions);
+  if (!links.length) return null;
+  return (
+    <section aria-labelledby={`computer-links-${computer.id}`} className="grid gap-2" data-computer-linked={computer.id}>
+      <SectionHeader as="h2" headingId={`computer-links-${computer.id}`} count={links.length}>
+        Linked sessions
+      </SectionHeader>
+      <ul className="grid gap-0.5">
+        {links.map((link) => {
+          const remote = parseRemoteRowId(link.peerSessionId);
+          const there = (remote && list.sessions.find((s) => s.id === remote.sessionId)?.title) || link.peerTitle;
+          return (
+            <li key={link.id} className="flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-ui hover:bg-border/45" data-computer-link={link.id}>
+              <button type="button" className="min-w-0 truncate text-left hover:underline" onClick={() => useSessions.getState().select(link.sessionId)}>
+                {titles.get(link.sessionId)?.title ?? 'A session'}
+              </button>
+              <Link2 size={12} aria-hidden className={`shrink-0 ${link.paused ? 'text-faint' : 'text-muted'}`} />
+              <button type="button" className="min-w-0 truncate text-left text-remote hover:underline" disabled={!remote} onClick={() => remote && useComputers.getState().openSession(remote)}>
+                {there}
+              </button>
+              {link.paused && <span className="shrink-0 text-meta text-faint">Paused</span>}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }

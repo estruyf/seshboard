@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { LimitsState, UsageLimitHit } from '@seshboard/protocol/client';
-import { clockTime, heldLine, limitHeadline, limitName, limitStanding, resumeLine, rowLimitLabel } from './usageLimit.ts';
+import { clockTime, heldLine, limitHeadline, limitName, limitStanding, noResumeLine, resumeLine, rowLimitLabel } from './usageLimit.ts';
 
 const NOW = new Date(2026, 9, 15, 10, 34).getTime();
 const at = (hours: number, minutes = 0) => new Date(2026, 9, 15, hours, minutes).getTime();
@@ -13,6 +13,22 @@ describe('limitName', () => {
     expect(limitName('seven_day_opus')).toBe('Weekly Opus limit');
     expect(limitName(null)).toBe('Usage limit');
     expect(limitName('something_new')).toBe('Usage limit');
+  });
+});
+
+describe("a provider's limit", () => {
+  const copilot = limit({ profileId: 'copilot', kind: 'premium_requests', resetsAt: null, resumes: false });
+
+  it('names the quota, has no reset time to say, and says nothing resumes by itself', () => {
+    expect(limitHeadline(copilot, NOW, 'en-GB')).toBe('Premium requests quota reached.');
+    expect(noResumeLine(copilot)).toBe('It won’t resume by itself. Resume now tries again.');
+    expect(noResumeLine(limit())).toBeNull();
+  });
+
+  it("stops a session of the provider's profile like Claude Code's: it offers to resume", () => {
+    const state: LimitsState = { limits: [copilot], resumes: [], gaveUp: [] };
+    expect(limitStanding(state, 's1', 'copilot')).toMatchObject({ kind: 'stopped', resume: null });
+    expect(limitStanding(state, 's2', 'copilot')).toMatchObject({ kind: 'at' });
   });
 });
 

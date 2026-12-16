@@ -48,6 +48,18 @@ describe('sidebarForest', () => {
     expect(ids(forest.children.get('remote:c1:parent') ?? [])).toEqual(['remote:c1:step']);
   });
 
+  it('nests a session an agent on another computer started under that session’s row (#419)', () => {
+    const starter = row('remote:c1:w1', {
+      summary: null,
+      remote: { computerId: 'c1', computerName: 'Neptune', sessionId: 'w1', projectId: 'p', projectName: 'site', status: null, waitingTool: null, workingSince: null, profile: null, offline: false, lastSeen: null, parentRowId: null },
+    });
+    const child = row('mac-child', { summary: { parentId: null, startedByAgent: 'w1', createdAt: NOW - HOUR } as SessionSummary });
+    const orphan = row('orphan', { summary: { parentId: null, startedByAgent: 'gone', createdAt: NOW - HOUR } as SessionSummary });
+    const forest = sidebarForest([starter, child, orphan], [], NOW);
+    expect(ids(forest.roots)).toEqual(['remote:c1:w1', 'orphan']);
+    expect(ids(forest.children.get('remote:c1:w1') ?? [])).toEqual(['mac-child']);
+  });
+
   it('nests sub-sessions under their parent in step order, and keeps them out of the top level', () => {
     const state = run({}, [
       { step: 'Plan', index: 0, sessionId: 'plan' },

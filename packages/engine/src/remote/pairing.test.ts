@@ -26,6 +26,20 @@ describe('pairing', () => {
     expect(pairing.state().offer).toBeNull();
   });
 
+  it('marks the request of a computer pairing back, and only that one (#419)', async () => {
+    const { pairing } = make();
+    pairing.start(true);
+    expect(pairing.claim(pairing.generation)).toBe(true);
+    const asked = pairing.ask('Neptune', '123456');
+    expect(pairing.state().request).toMatchObject({ name: 'Neptune', back: true });
+    pairing.decide(pairing.state().request!.id, true);
+    expect(await asked).toBe(true);
+    pairing.start();
+    pairing.claim(pairing.generation);
+    void pairing.ask('Phone', '654321');
+    expect(pairing.state().request).not.toHaveProperty('back');
+  });
+
   it('lets the secret be used once', () => {
     const { pairing } = make();
     pairing.start();

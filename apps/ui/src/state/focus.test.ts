@@ -219,6 +219,10 @@ describe('sessions on other computers', () => {
     expect(counted.map((s) => s.id)).toEqual(['remote:c1:b', 'remote:c1:a', 'remote:c1:c']);
     expect(counted[0]!.remote).toEqual({ computerName: 'studio' });
     expect(focusSessions(input({ remote: rows, countRemote: false }))).toEqual([]);
+    // A companion's chat there counts only while it needs you, as one here does.
+    const chat = (status: 'unread' | 'needs-you') => ({ ...row('nova', status), remote: { ...row('nova', status).remote, companionChat: { id: 'c1', name: 'Nova' } } });
+    expect(focusSessions(input({ remote: [chat('unread')], countRemote: true }))).toEqual([]);
+    expect(focusSessions(input({ remote: [chat('needs-you')], countRemote: true }))).toHaveLength(1);
   });
 });
 
@@ -246,5 +250,21 @@ describe('labels', () => {
     expect(savedAgo(noon - 3 * HOUR, noon)).toBe('3h ago');
     expect(savedAgo(new Date(2026, 9, 6, 20).getTime(), noon)).toBe('yesterday');
     expect(savedAgo(new Date(2026, 9, 4, 12).getTime(), noon)).toBe('3d ago');
+  });
+});
+
+describe('a companion and its sessions (Nova, 10 December)', () => {
+  it('leaves out a companion’s own chat and a turn a companion sent, unless they need you', () => {
+    const job = { ...host('job', 'running'), companionTurn: true };
+    const own = host('own', 'running');
+    const asked = { ...host('asked', 'needs-you'), companionTurn: true };
+    const counted = { ...input({ hosts: [host('nova', 'running'), job, own, asked, host('nova-asks', 'needs-you')], sessions: ['nova', 'job', 'own', 'asked', 'nova-asks'].map((id) => summary(id)) }), companionChats: new Set(['nova', 'nova-asks']) };
+    expect(ids(counted).sort()).toEqual(['asked:needs-you', 'nova-asks:needs-you', 'own:working']);
+  });
+
+  it('starts a queued job when the only other sessions at work are a companion’s talk', () => {
+    const prefs: FocusPrefs = { focusLimit: 1, focusMode: 'strict', focusCountExternal: false, focusCountRemote: false };
+    const busy = { ...input({ hosts: [host('nova', 'running'), { ...host('job', 'running'), companionTurn: true }], sessions: [summary('nova'), summary('job')] }), companionChats: new Set(['nova']) };
+    expect(focusVerdict(focusSessions(busy), prefs).kind).toBe('allowed');
   });
 });

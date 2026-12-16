@@ -2,14 +2,14 @@ import { existsSync, mkdirSync, readdirSync, statSync, watch, type FSWatcher } f
 import { dirname, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { BUILTIN_PROFILE_ID, withoutContext, type LogLevel, type SessionsChanged, type SessionSummary } from '@seshboard/protocol';
-import { originFromEntrypoint, readHead, readLastActivity, type TranscriptHead } from '../claude/origin.ts';
+import { EMPTY_HEAD, originFromEntrypoint, readHead, readLastActivity, type TranscriptHead } from '../claude/origin.ts';
 import type { ProjectResolver } from '../claude/projectResolver.ts';
 import type { RawSessionInfo, SessionSource } from '../claude/sessionSource.ts';
 import type { ProviderFiles } from '../providers/provider.ts';
 import { coalesce } from '../util/coalesce.ts';
 
 /** What the index derives from disk; user flags are added on the way out (see `decorate`). */
-type RawSummary = Omit<SessionSummary, 'pinned' | 'archivedAt' | 'restoredAt' | 'viewedAt' | 'unread' | 'inApp' | 'parentId'>;
+type RawSummary = Omit<SessionSummary, 'pinned' | 'archivedAt' | 'restoredAt' | 'viewedAt' | 'unread' | 'inApp' | 'parentId' | 'startedBy' | 'startedByAgent' | 'startedByCompanion'>;
 
 interface Flags {
   pinned: boolean;
@@ -22,12 +22,14 @@ interface Flags {
   note: string | null;
   /** The pull request whose merge moved it to Done (`mergedDone.ts`); kept after Reopen, so the merge stays handled. */
   donePr: number | null;
+  /** The `archivedAt` the merge set: "Merged #…" shows only while the session is still in Done from that moment. */
+  mergedAt: number | null;
   /** Remind me later: when it comes back, and when that reminder came due (it shows under Reminders then). */
   remindAt: number | null;
   remindedAt: number | null;
 }
 
-const NO_FLAGS: Flags = { pinned: false, archivedAt: null, restoredAt: null, viewedAt: null, hiddenAt: null, note: null, donePr: null, remindAt: null, remindedAt: null };
+const NO_FLAGS: Flags = { pinned: false, archivedAt: null, restoredAt: null, viewedAt: null, hiddenAt: null, note: null, donePr: null, mergedAt: null, remindAt: null, remindedAt: null };
 /** Writes that land right after the user looked are not "new" for them. */
 const UNREAD_SLACK_MS = 2_000;
 /**
@@ -86,8 +88,22 @@ export interface SessionIndexOptions {
   isOwned?: (sessionId: string) => boolean;
   /** Sessions started elsewhere that the user continued in this app. */
   isContinued?: (sessionId: string) => boolean;
-  /** The session (or pipeline run) a session sits under: a pipeline's sub-sessions (#179). */
+  /** The session (or pipeline run) a session sits under: a pipeline's sub-sessions (#179). Else a fork's source. */
   parentOf?: (sessionId: string) => string | null;
+  /** The paired device that started it from afar (`SessionSummary.startedBy`); null when it was started here. */
+  startedBy?: (sessionId: string) => string | null;
+  /** The session on that device whose agent started it (`SessionSummary.startedByAgent`). */
+  startedByAgent?: (sessionId: string) => string | null;
+  /**
+   * The companion that started it (`SessionSummary.startedByCompanion`). Such a session turns unread when its turn ends
+   * like any other (To review), but sends no notification of its own: the companion reports back.
+   */
+  startedByCompanion?: (sessionId: string) => string | null;
+  /**
+   * The newest card a companion put in its own chat by itself, when the session is that chat (`companionNewsOf`). Such a
+   * card comes from a run of its own, so the chat's transcript never changes for it: it makes the chat unread here.
+   */
+  companionNews?: (sessionId: string) => { at: number; decisionAt: number | null } | null;
   /** Safety-net full rescan, in case file events were missed. */
   refreshIntervalMs?: number;
   /** How long a change of only the time and size may wait (`ACTIVITY_DELAY_MS`; tests shorten it). */
@@ -95,6 +111,39 @@ export interface SessionIndexOptions {
 }
 
 const SESSION_FILE = /^([^\\/]+)[\\/]([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i;
+
+/** A transcript file of a session, and the profile whose folder holds it. */
+interface SessionFile {
+  path: string;
+  profileId: string;
+}
+
+/**
+ * Which of a session's transcript files holds its conversation, or null when none of them exists. A session can have a
+ * file in more than one project folder: when it moved to another worktree, Claude Code appends its bookkeeping lines
+ * (`last-prompt`, `custom-title`, `cost-state`) to a file in the new folder, while the conversation stays in the first.
+ * The SDK's reader takes the first file it finds, which can be that one. A file with a message in its tail wins over one
+ * without, and of two with messages the newest wins. Of two without (none at all, or a last record over 1 MB), the
+ * bigger wins. A tie keeps the earlier one.
+ */
+function conversationFile<T extends SessionFile>(files: readonly T[]): T | null {
+  const existing = files.filter((f, i) => files.findIndex((o) => o.path === f.path) === i && statSync(f.path, { throwIfNoEntry: false })?.isFile());
+  if (existing.length < 2) return existing[0] ?? null;
+  let best: { file: T; at: number | null; size: number } | null = null;
+  for (const file of existing) {
+    const next = { file, at: readLastActivity(file.path), size: statSync(file.path, { throwIfNoEntry: false })?.size ?? 0 };
+    if (!best || beats(next, best)) best = next;
+  }
+  return best!.file;
+}
+
+/** Whether a transcript file ranks above another for `conversationFile`. */
+function beats(a: { at: number | null; size: number }, b: { at: number | null; size: number }): boolean {
+  if (a.at !== null && b.at !== null) return a.at > b.at;
+  if (a.at !== null || b.at !== null) return a.at !== null;
+  return a.size > b.size;
+}
+
 const TITLE_MAX = 300;
 
 const oneLine = (text: string, max: number) => {
@@ -117,18 +166,17 @@ export class SessionIndex {
   private timer: ReturnType<typeof setInterval> | undefined;
   private readonly perFile = new Map<string, ReturnType<typeof coalesce>>();
   /**
-   * The file (and profile) each session's last change was reported for: the file can move (Codex compresses a rollout
-   * to `.jsonl.zst`), so the coalesced update reads the latest.
+   * The files (and profiles) a session's changes were reported for since its last update. Another provider's file can
+   * move (Codex compresses a rollout to `.jsonl.zst`), so only its latest counts. A Claude Code session's are all
+   * candidates for `fileFor`.
    */
-  private readonly changed = new Map<string, { path: string; profileId: string }>();
+  private readonly changed = new Map<string, { files: SessionFile[]; provider: boolean }>();
   /** Sessions changed or forgotten while a full scan awaited the source; that scan's older view must not undo them. */
   private touchedDuringScan: Set<string> | undefined;
   /** A newer summary that differs only in its time and size (`onlyActivity`), sent when its timer runs out. */
   private readonly deferred = new Map<string, { entry: Entry; timer: ReturnType<typeof setTimeout> }>();
   /** When each session's transcript was last written, as the file watcher saw it. */
   private readonly written = new Map<string, number>();
-  /** Sessions with a transcript in more than one folder, at the last full scan or since. */
-  private duplicates = new Set<string>();
   private readonly statements;
 
   constructor(private readonly options: SessionIndexOptions) {
@@ -143,13 +191,13 @@ export class SessionIndex {
           jsonl_path = excluded.jsonl_path, jsonl_mtime = excluded.jsonl_mtime,
           entrypoint = excluded.entrypoint, summary_json = excluded.summary_json`),
       remove: db.prepare('DELETE FROM sessions WHERE id = ?'),
-      flagsAll: db.prepare('SELECT id, pinned, archived_at, restored_at, viewed_at, hidden_at, note, done_pr, remind_at, reminded_at FROM session_flags'),
+      flagsAll: db.prepare('SELECT id, pinned, archived_at, restored_at, viewed_at, hidden_at, note, done_pr, merged_at, remind_at, reminded_at FROM session_flags'),
       flagsDelete: db.prepare('DELETE FROM session_flags WHERE id = ?'),
       flagsUpsert: db.prepare(`
-        INSERT INTO session_flags (id, pinned, archived_at, restored_at, viewed_at, hidden_at, note, done_pr, remind_at, reminded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO session_flags (id, pinned, archived_at, restored_at, viewed_at, hidden_at, note, done_pr, merged_at, remind_at, reminded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (id) DO UPDATE SET
           pinned = excluded.pinned, archived_at = excluded.archived_at, restored_at = excluded.restored_at, viewed_at = excluded.viewed_at,
-          hidden_at = excluded.hidden_at, note = excluded.note, done_pr = excluded.done_pr, remind_at = excluded.remind_at, reminded_at = excluded.reminded_at`),
+          hidden_at = excluded.hidden_at, note = excluded.note, done_pr = excluded.done_pr, merged_at = excluded.merged_at, remind_at = excluded.remind_at, reminded_at = excluded.reminded_at`),
     };
     this.loadFlags();
     this.loadCache();
@@ -157,8 +205,8 @@ export class SessionIndex {
 
   private loadFlags(): void {
     this.flags.clear();
-    for (const row of this.statements.flagsAll.all() as Array<{ id: string; pinned: number; archived_at: number | null; restored_at: number | null; viewed_at: number | null; hidden_at: number | null; note: string | null; done_pr: number | null; remind_at: number | null; reminded_at: number | null }>) {
-      this.flags.set(row.id, { pinned: row.pinned === 1, archivedAt: row.archived_at, restoredAt: row.restored_at, viewedAt: row.viewed_at, hiddenAt: row.hidden_at, note: row.note, donePr: row.done_pr, remindAt: row.remind_at, remindedAt: row.reminded_at });
+    for (const row of this.statements.flagsAll.all() as Array<{ id: string; pinned: number; archived_at: number | null; restored_at: number | null; viewed_at: number | null; hidden_at: number | null; note: string | null; done_pr: number | null; merged_at: number | null; remind_at: number | null; reminded_at: number | null }>) {
+      this.flags.set(row.id, { pinned: row.pinned === 1, archivedAt: row.archived_at, restoredAt: row.restored_at, viewedAt: row.viewed_at, hiddenAt: row.hidden_at, note: row.note, donePr: row.done_pr, mergedAt: row.merged_at, remindAt: row.remind_at, remindedAt: row.reminded_at });
     }
   }
 
@@ -213,10 +261,17 @@ export class SessionIndex {
   }
 
   private decorate(raw: RawSummary): SessionSummary {
-    const { hiddenAt: _hidden, ...flags } = this.flags.get(raw.id) ?? NO_FLAGS;
+    const { hiddenAt: _hidden, mergedAt, ...flags } = this.flags.get(raw.id) ?? NO_FLAGS;
     const seen = flags.viewedAt ?? this.options.baseline;
     const inApp = raw.origin === 'app' || (this.options.isContinued?.(raw.id) ?? false);
-    return { ...raw, ...flags, unread: raw.updatedAt > seen + UNREAD_SLACK_MS, inApp, parentId: this.options.parentOf?.(raw.id) ?? null };
+    const startedByCompanion = this.options.startedByCompanion?.(raw.id) ?? null;
+    // donePr stays after Reopen (the merge is handled); the label needs the merge's own move to Done to still stand.
+    const mergedPr = flags.donePr !== null && flags.archivedAt !== null && flags.archivedAt === mergedAt ? flags.donePr : null;
+    const turnUnread = raw.updatedAt > seen + UNREAD_SLACK_MS;
+    const news = this.options.companionNews?.(raw.id) ?? null;
+    const cardUnread = news !== null && news.at > seen;
+    const card = cardUnread ? { companionNews: (news.decisionAt ?? 0) > seen ? ('decision' as const) : ('new' as const), ...(turnUnread ? {} : { unreadCardOnly: true }) } : {};
+    return { ...raw, ...flags, ...card, mergedPr, unread: turnUnread || cardUnread, inApp, parentId: this.options.parentOf?.(raw.id) ?? raw.forkedFrom ?? null, startedBy: this.options.startedBy?.(raw.id) ?? null, startedByAgent: this.options.startedByAgent?.(raw.id) ?? null, startedByCompanion };
   }
 
   /** The transcript file behind a session, when known. */
@@ -225,11 +280,29 @@ export class SessionIndex {
   }
 
   /**
-   * The one transcript file of a session, for reading it directly; null when unknown or when the session has files in
-   * more than one folder (the SDK's reader then picks one itself).
+   * Every transcript file of a Claude Code session, in each profile's project folders: the one `pathFor` gives, and any
+   * other folder's (`conversationFile`). What deleting the session moves to the Trash.
    */
-  transcriptFile(sessionId: string): string | null {
-    return this.duplicates.has(sessionId) ? null : this.pathFor(sessionId);
+  filesOf(sessionId: string): string[] {
+    return this.claudeFiles(sessionId).map((f) => f.path);
+  }
+
+  private claudeFiles(sessionId: string): SessionFile[] {
+    const files: SessionFile[] = [];
+    for (const { dir: root, profileId, provider } of this.options.projectsDirs()) {
+      if (provider) continue;
+      let dirs: string[];
+      try {
+        dirs = readdirSync(root);
+      } catch {
+        continue;
+      }
+      for (const dir of dirs) {
+        const path = join(root, dir, `${sessionId}.jsonl`);
+        if (statSync(path, { throwIfNoEntry: false })?.isFile()) files.push({ path, profileId });
+      }
+    }
+    return files;
   }
 
   /**
@@ -259,6 +332,11 @@ export class SessionIndex {
     this.written.delete(sessionId);
   }
 
+  /** Whether a session is pinned, whether or not its transcript is listed yet. */
+  isPinned(sessionId: string): boolean {
+    return this.flags.get(sessionId)?.pinned ?? false;
+  }
+
   /**
    * Pins or archives a session (or undoes it) and tells every window. Unarchiving keeps the session in the main
    * list until it has new activity: one quiet for longer than the archive days would otherwise stay under Archived.
@@ -269,7 +347,9 @@ export class SessionIndex {
     const next: Flags = {
       ...current,
       ...(change.pinned !== undefined ? { pinned: change.pinned } : {}),
-      ...(change.archived !== undefined ? { archivedAt: change.archived ? now : null, restoredAt: change.archived ? null : now } : {}),
+      // Reopen ends the merge's move to Done: its moment goes, so Done by hand later never reads "Merged #…" again.
+      ...(change.archived === true ? { archivedAt: this.archiveStamp(sessionId, current, now), restoredAt: null } : {}),
+      ...(change.archived === false ? { archivedAt: null, restoredAt: now, mergedAt: null } : {}),
       // Done takes the reminder away: it is settled.
       ...(change.archived === true ? { remindAt: null, remindedAt: null } : {}),
     };
@@ -277,14 +357,23 @@ export class SessionIndex {
   }
 
   /**
+   * The time to store when archiving: a session still in Done because of its merge (no activity since) keeps its
+   * moment, so Done again, by a trigger or a pipeline run, does not drop "Merged #…". `now` otherwise.
+   */
+  private archiveStamp(sessionId: string, flags: Flags, now: number): number {
+    const updatedAt = this.entries.get(sessionId)?.summary.updatedAt ?? 0;
+    return flags.archivedAt !== null && flags.archivedAt === flags.mergedAt && flags.archivedAt >= updatedAt ? flags.archivedAt : now;
+  }
+
+  /**
    * Archives or unarchives several sessions at once (a pipeline run's tree, #179), and tells every window in one
    * change. Archiving takes the pin away, so nothing stays up under Pinned.
    */
   setArchivedMany(sessionIds: readonly string[], archived: boolean): void {
-    const now = Date.now();
+    const at = Date.now();
     for (const id of sessionIds) {
       const current = this.flags.get(id) ?? NO_FLAGS;
-      this.storeFlags(id, { ...current, ...(archived ? { pinned: false, archivedAt: now, restoredAt: null } : { archivedAt: null, restoredAt: now }) });
+      this.storeFlags(id, { ...current, ...(archived ? { pinned: false, archivedAt: this.archiveStamp(id, current, at), restoredAt: null } : { archivedAt: null, restoredAt: at, mergedAt: null }) });
     }
     this.publish(this.known(sessionIds), []);
   }
@@ -310,7 +399,7 @@ export class SessionIndex {
   wake(sessionId: string): void {
     const current = this.flags.get(sessionId);
     if (!current || current.archivedAt === null) return;
-    this.writeFlags(sessionId, { ...current, archivedAt: null });
+    this.writeFlags(sessionId, { ...current, archivedAt: null, mergedAt: null });
   }
 
   /** Remind me later (`at`), or no reminder (null), for several sessions in one change. A new time starts over. */
@@ -342,7 +431,7 @@ export class SessionIndex {
   /** Moves sessions whose pull request merged to Done (`mergedDone.ts` decided), in one change. */
   markMerged(moves: readonly { sessionId: string; pr: number }[], now = Date.now()): void {
     if (moves.length === 0) return;
-    for (const { sessionId, pr } of moves) this.storeFlags(sessionId, { ...(this.flags.get(sessionId) ?? NO_FLAGS), archivedAt: now, restoredAt: null, donePr: pr });
+    for (const { sessionId, pr } of moves) this.storeFlags(sessionId, { ...(this.flags.get(sessionId) ?? NO_FLAGS), archivedAt: now, restoredAt: null, donePr: pr, mergedAt: now });
     this.publish(this.known(moves.map((m) => m.sessionId)), []);
   }
 
@@ -369,7 +458,7 @@ export class SessionIndex {
 
   private storeFlags(sessionId: string, flags: Flags): void {
     this.flags.set(sessionId, flags);
-    this.statements.flagsUpsert.run(sessionId, flags.pinned ? 1 : 0, flags.archivedAt, flags.restoredAt, flags.viewedAt, flags.hiddenAt, flags.note, flags.donePr, flags.remindAt, flags.remindedAt);
+    this.statements.flagsUpsert.run(sessionId, flags.pinned ? 1 : 0, flags.archivedAt, flags.restoredAt, flags.viewedAt, flags.hiddenAt, flags.note, flags.donePr, flags.mergedAt, flags.remindAt, flags.remindedAt);
   }
 
   /** Reads one session again now, rather than when the file watcher notices (after a rename). */
@@ -425,7 +514,7 @@ export class SessionIndex {
           if (!filename) return;
           if (provider) {
             const session = provider.sessionOf(filename.toString());
-            if (session) this.fileChanged(session.sessionId, session.file, profileId);
+            if (session) this.fileChanged(session.sessionId, session.file, profileId, true);
             return;
           }
           const match = SESSION_FILE.exec(filename.toString());
@@ -501,7 +590,6 @@ export class SessionIndex {
   /** Maps session id → transcript file for every top-level transcript under each profile's projects/. */
   private scanFiles(): Map<string, TranscriptFile> {
     const files = new Map<string, TranscriptFile>();
-    const duplicates = new Set<string>();
     for (const { dir: root, profileId, provider } of this.options.projectsDirs()) {
       if (provider) {
         for (const [id, path] of provider.files()) {
@@ -529,13 +617,13 @@ export class SessionIndex {
           const path = join(root, dir, name);
           const stat = statSync(path, { throwIfNoEntry: false });
           if (!stat?.isFile()) continue;
-          // The same session in two folders (a moved project): the first, as the SDK's reader finds it.
-          if (files.has(match[2]!)) duplicates.add(match[2]!);
-          else files.set(match[2]!, { path, mtime: Math.round(stat.mtimeMs), size: stat.size, profileId });
+          // The same session in two folders (a moved project, or a session that moved to another worktree): the file
+          // with the conversation, not the first one found.
+          const known = files.get(match[2]!);
+          if (!known || conversationFile<SessionFile>([known, { path, profileId }]) !== known) files.set(match[2]!, { path, mtime: Math.round(stat.mtimeMs), size: stat.size, profileId });
         }
       }
     }
-    this.duplicates = duplicates;
     return files;
   }
 
@@ -544,8 +632,12 @@ export class SessionIndex {
     // huge (a pasted image), and the session would then be filed under "Unknown folder".
     let head: TranscriptHead | undefined;
     // Another provider's source read its own files: none of Claude Code's format is read for it.
-    const readOnce = () => (head ??= file && !info.provider ? readHead(file.path) : { entrypoint: null, cwd: null });
+    const readOnce = () => (head ??= file && !info.provider ? readHead(file.path) : EMPTY_HEAD);
     const entrypoint = previous?.entrypoint ?? readOnce().entrypoint;
+    // Read once per session; a summary cached before Seshboard read it has none (undefined) and reads it now.
+    // A session that moved to the file with its conversation reads it again: the other file may not have had it.
+    const samePath = !file || previous?.path === file.path;
+    const forkedFrom = previous && samePath && previous.summary.forkedFrom !== undefined ? previous.summary.forkedFrom : readOnce().forkedFrom;
     const cwd = info.cwd ?? previous?.summary.cwd ?? readOnce().cwd;
     const location = cwd ? this.options.resolver.resolve(cwd) : null;
     // A linked session's brief is part of the first message, but not what you asked (session linking).
@@ -554,7 +646,7 @@ export class SessionIndex {
     // The SDK's lastModified is the file's mtime, which moves when Claude Code merely exits or
     // reopens the session; use the last message instead. Read again only when the file changed: two writes
     // can share an mtime (the same millisecond, or the same clock tick on Linux), so the size counts too.
-    const unchanged = previous && file && previous.mtime === file.mtime && (previous.size === null || previous.size === file.size);
+    const unchanged = previous && file && samePath && previous.mtime === file.mtime && (previous.size === null || previous.size === file.size);
     const updatedAt = info.provider ? info.lastModified : unchanged ? previous.summary.updatedAt : ((file && readLastActivity(file.path)) ?? info.lastModified);
     const summary: RawSummary = {
       id: info.sessionId,
@@ -573,6 +665,7 @@ export class SessionIndex {
       fileSize: info.fileSize ?? null,
       tag: info.tag ?? null,
       profileId: info.profileId ?? file?.profileId ?? previous?.summary.profileId ?? BUILTIN_PROFILE_ID,
+      forkedFrom: forkedFrom && forkedFrom !== info.sessionId ? forkedFrom : null,
       ...(info.provider ? { provider: info.provider } : {}),
     };
     return { summary, path: file?.path ?? previous?.path ?? null, mtime: file?.mtime ?? previous?.mtime ?? null, size: file?.size ?? previous?.size ?? null, entrypoint };
@@ -603,21 +696,36 @@ export class SessionIndex {
     this.publish(upserted.map((e) => e.summary), removed);
   }
 
-  private fileChanged(sessionId: string, path: string, profileId: string): void {
-    // A second file for a known session, while the first is still there.
-    const known = this.entries.get(sessionId)?.path;
-    if (known && known !== path && existsSync(known) && existsSync(path)) this.duplicates.add(sessionId);
-    this.changed.set(sessionId, { path, profileId });
+  private fileChanged(sessionId: string, path: string, profileId: string, provider = false): void {
+    // Every file written since the last update stays a candidate until it runs, so a write to one file can't hide a
+    // change to another: Claude Code appends its bookkeeping lines to each file of a session when it exits.
+    const pending = this.changed.get(sessionId);
+    const files = !provider && pending && !pending.provider ? [...pending.files.filter((f) => f.path !== path), { path, profileId }] : [{ path, profileId }];
+    this.changed.set(sessionId, { files, provider });
     this.written.set(sessionId, Date.now());
     let runner = this.perFile.get(sessionId);
     if (!runner) {
       runner = coalesce(() => {
         const latest = this.changed.get(sessionId);
-        return latest ? this.updateOne(sessionId, latest.path, latest.profileId) : undefined;
+        if (!latest) return undefined;
+        this.changed.delete(sessionId);
+        const file = latest.provider ? latest.files[0]! : this.fileFor(sessionId, latest.files);
+        return this.updateOne(sessionId, file.path, file.profileId);
       }, 200);
       this.perFile.set(sessionId, runner);
     }
     runner.trigger();
+  }
+
+  /**
+   * The file a Claude Code session is read from after a write or a removal: the one with the conversation, of the files
+   * just changed and the one it was on. When none of those is left, another folder can still hold a listed session (not
+   * one that was just deleted). When no file is left at all, the changed one, so `updateOne` removes the session.
+   */
+  private fileFor(sessionId: string, changed: readonly SessionFile[]): SessionFile {
+    const known = this.entries.get(sessionId);
+    const candidates = known?.path ? [{ path: known.path, profileId: known.summary.profileId }, ...changed] : changed;
+    return conversationFile(candidates) ?? (known ? conversationFile(this.claudeFiles(sessionId)) : null) ?? changed.at(-1)!;
   }
 
   /**
@@ -673,7 +781,8 @@ export class SessionIndex {
         const stat = statSync(path, { throwIfNoEntry: false });
         const previous = this.entries.get(sessionId);
         const entry = this.build(info, { path, mtime: Math.round(stat?.mtimeMs ?? Date.now()), size: stat?.size ?? 0, profileId }, previous);
-        if (!previous || JSON.stringify(previous.summary) !== JSON.stringify(entry.summary)) {
+        // A move to another file of the session counts too: the summary can stay the same.
+        if (!previous || previous.path !== entry.path || JSON.stringify(previous.summary) !== JSON.stringify(entry.summary)) {
           if (previous && this.mayWait(previous, entry)) this.defer(entry);
           else this.apply([entry], []);
         }

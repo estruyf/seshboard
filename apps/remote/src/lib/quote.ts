@@ -23,6 +23,20 @@ export function quotePillPlace(first: Box, last: Box, pill: { width: number; hei
   return { left, top };
 }
 
+/**
+ * Where the Quote pill goes on a touch screen: docked at the bottom of the visible part of the conversation (`area`,
+ * just above the message box), centred, away from the selection. The phone's own menu shows above the selection, or
+ * under it when the selection is near the top, and the selection's handles sit right under it, so no place next to the
+ * selection stays clear. When the selection's last line is in the dock's way, the pill docks at the top instead.
+ */
+export function quoteDockPlace(last: Box, pill: { width: number; height: number }, area: { left: number; top: number; width: number; height: number }): { left: number; top: number } {
+  const left = area.left + Math.max(EDGE, (area.width - pill.width) / 2);
+  const bottom = area.top + area.height - EDGE - pill.height;
+  // The end handle hangs under the last line: keep the pill clear of it too.
+  const blocks = last.top + last.height + GAP * 2 > bottom && last.top < bottom + pill.height;
+  return { left, top: blocks ? area.top + EDGE : bottom };
+}
+
 /** What a selection quotes: its text without the blank lines around it; null when that leaves nothing. */
 export function quotedText(selected: string): string | null {
   const text = selected.replace(/\r\n?/g, '\n').replace(/^\s*\n/, '').replace(/\s+$/, '');

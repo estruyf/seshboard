@@ -3,6 +3,8 @@ import { createContext, useContext, type ReactNode } from 'react';
 import { ariaKeysFor, keysFor, shortcutGlyphs } from '../../lib/shortcuts.ts';
 import { Button } from '../ui/Button.tsx';
 import { useFlash } from '../ui/useFlash.ts';
+import { ReplyAction } from '../companions/CompanionReplyParts.tsx';
+import { unquoteMarkdown } from './unquote.ts';
 
 /** What you can do with a message in the transcript; provided by the session view. */
 export interface MessageActions {
@@ -52,11 +54,11 @@ function Action({ title, onClick, children }: { title: string; onClick(): void; 
   );
 }
 
-/** Copies the message as it was written (Markdown for Claude's replies), then shows a check for a moment. */
-function CopyAction({ text, label }: { text: string; label: string }) {
+/** Copies the message as it was written (Markdown for Claude's replies, with a quote as the text it quotes), then shows a check for a moment. */
+function CopyAction({ text, label, reply }: { text: string; label: string; reply: boolean }) {
   const [copied, flash] = useFlash(1_500);
   return (
-    <Action title={copied ? 'Copied' : label} onClick={() => void navigator.clipboard.writeText(text).then(() => flash('Copied'), () => {})}>
+    <Action title={copied ? 'Copied' : label} onClick={() => void navigator.clipboard.writeText(reply ? unquoteMarkdown(text) : text).then(() => flash('Copied'), () => {})}>
       {copied ? <Check size={13} className="text-ok" /> : <Copy size={12} />}
     </Action>
   );
@@ -70,8 +72,9 @@ function CopyAction({ text, label }: { text: string; label: string }) {
 function RichCopyAction({ text }: { text: string }) {
   const [copied, flash] = useFlash(1_500);
   const copy = () => {
-    const html = import('./richText.tsx').then(({ replyHtml }) => new Blob([replyHtml(text)], { type: 'text/html' }));
-    const item = new ClipboardItem({ 'text/html': html, 'text/plain': new Blob([text], { type: 'text/plain' }) });
+    const markdown = unquoteMarkdown(text);
+    const html = import('./richText.tsx').then(({ replyHtml }) => new Blob([replyHtml(markdown)], { type: 'text/html' }));
+    const item = new ClipboardItem({ 'text/html': html, 'text/plain': new Blob([markdown], { type: 'text/plain' }) });
     void navigator.clipboard.write([item]).then(() => flash('Copied'), () => {});
   };
   return (
@@ -135,13 +138,15 @@ export function MessageToolbar({ itemKey, kind, text, copyOnly = false }: { item
           <GitFork size={13} />
         </Action>
       )}
+      {/* In a companion's chat: Reply, which quotes this message (#424, board 10). */}
+      {!copyOnly && kind === 'user' && <ReplyAction itemKey={itemKey} />}
       {context && kind !== 'command' && text && (
         <Button variant="quiet" size="sm" iconOnly icon={<Brain size={13} />} aria-label="Remember this…" onClick={() => context.remember(text, kind === 'user' ? 'user' : 'claude')} data-remember-message />
       )}
       {context?.savePrompt && kind === 'user' && text && (
         <Button variant="quiet" size="sm" iconOnly icon={<BookmarkPlus size={13} />} aria-label="Save as prompt…" onClick={() => context.savePrompt!(text)} data-save-as-prompt />
       )}
-      {text && <CopyAction text={text} label={kind === 'text' ? 'Copy as Markdown' : 'Copy message'} />}
+      {text && <CopyAction text={text} reply={kind === 'text'} label={kind === 'text' ? 'Copy as Markdown' : 'Copy message'} />}
       {text && kind === 'text' && <RichCopyAction text={text} />}
     </div>
   );

@@ -5,8 +5,10 @@ import { NewSessionView } from './components/newSession/NewSessionView.tsx';
 import { HomeView } from './components/home/HomeView.tsx';
 import { TooltipLayer } from './components/ui/Tooltip.tsx';
 import { ToastLayer } from './components/ui/Toast.tsx';
+import { CompanionPeek } from './components/companions/CompanionPeek.tsx';
 import { RepoTrustDialog } from './components/clone/CloneTrustDialog.tsx';
 import { FocusGateDialog } from './components/focus/FocusGateDialog.tsx';
+import { toggleDoNotDisturb } from './components/notifications/doNotDisturb.ts';
 import { useSessionShortcuts } from './components/session/useSessionShortcuts.ts';
 import { useOverlayShortcuts } from './components/palette/useOverlayShortcuts.ts';
 import { otherModalOpen, overlayOpen } from './lib/modalGuards.ts';
@@ -18,10 +20,19 @@ import { RemindDialog } from './components/notes/RemindDialog.tsx';
 import { UnsentList } from './components/drafts/UnsentList.tsx';
 import { useDraftsSync } from './state/useDraftsSync.ts';
 import { useCompanionSync } from './state/useCompanionSync.ts';
+import { CanvasView } from './components/canvas/CanvasView.tsx';
+import { useCanvasSync } from './state/useCanvasSync.ts';
 import { AddContextDialogHost } from './components/composer/AddContextDialog.tsx';
 import { CommandPalette } from './components/palette/CommandPalette.tsx';
 import { FilePreviewDialog } from './components/filePreview/FilePreviewDialog.tsx';
 import { PaletteDialogs } from './components/palette/PaletteDialogs.tsx';
+import { CompanionDialogHost } from './components/companions/CompanionDialog.tsx';
+import { useCompanionsSync, useRemoteRailPinsSync } from './state/companionsStore.ts';
+import { useCompanionSeenSync, useJobReadWatch } from './state/companionSeenStore.ts';
+import { useCompanionAsksSync } from './state/companionAsksStore.ts';
+import { useCompanionPace } from './components/companions/useCompanionFace.ts';
+import { RailRoomDialog } from './components/companions/RailCompanions.tsx';
+import { WhatsNewHost } from './components/whatsNew/WhatsNewDialog.tsx';
 import { RunTreeDialogs } from './components/pipelines/RunTreeDialogs.tsx';
 import { ClaudeInstallDialog } from './components/updates/ClaudeInstallDialog.tsx';
 import { SearchDialog } from './components/search/SearchDialog.tsx';
@@ -29,6 +40,7 @@ import { CloneProjectDialog } from './components/clone/CloneProjectDialog.tsx';
 import { useClone, useCloneSync } from './state/cloneStore.ts';
 import { AddProjectDialog } from './components/projects/AddProjectDialog.tsx';
 import { BackupDialogs } from './components/backup/BackupDialogs.tsx';
+import { PairBackHost } from './components/remote/PairBackHost.tsx';
 import { ProjectsView } from './components/projects/ProjectsView.tsx';
 import { useProjectPage } from './state/projectPageStore.ts';
 import { useWorktreesSync } from './state/worktreesStore.ts';
@@ -42,6 +54,7 @@ import { SplitPanes } from './components/split/SplitPanes.tsx';
 import { WebPreviewHost } from './components/webPreview/WebPreviewHost.tsx';
 import { BrowserView } from './components/browser/BrowserView.tsx';
 import { followDeletedSessions, followView } from './state/browserViewStore.ts';
+import { useCompanionViewSync } from './state/companionViewActions.ts';
 import { useBrowserTabsSync } from './state/browserTabsSync.ts';
 import { useBrowserFavoritesSync } from './state/browserFavoritesStore.ts';
 import { useBrowserHistorySync } from './state/browserHistory.ts';
@@ -56,6 +69,7 @@ import { useTriggersSync } from './state/triggersStore.ts';
 import { usePipelinesSync } from './state/pipelinesStore.ts';
 import { useOrchestratorSync } from './state/orchestratorStore.ts';
 import { TriggerEditorHost } from './components/triggers/TriggerEditor.tsx';
+import { TriggersDialogs } from './components/triggers/TriggersDialogs.tsx';
 import { ApprovalEditorHost } from './components/approval/ApprovalEditorHost.tsx';
 import { useCatchUpSync } from './state/useCatchUpSync.ts';
 import { useLooseEndsSync } from './state/looseEndsStore.ts';
@@ -86,6 +100,8 @@ import { useTerminalsSync } from './state/terminalsStore.ts';
 import { AppTerminalFrame } from './components/terminal/AppTerminalFrame.tsx';
 import { currentTerminalOwner, openGoTo, terminalView } from './components/titlebar/windowActions.ts';
 import { TitleBar } from './components/titlebar/TitleBar.tsx';
+import { SetupWizard } from './components/setup/SetupWizard.tsx';
+import { useSetup, useSetupSync } from './state/setupStore.ts';
 import { NavRail } from './components/sidebar/NavRail.tsx';
 import { useUpdatesSync } from './state/updatesStore.ts';
 import { useClaudeUpdateSync } from './state/claudeUpdateStore.ts';
@@ -93,6 +109,7 @@ import { useProviderUpdatesSync } from './state/providerUpdateStore.ts';
 import { useHostsSync } from './state/useHostsSync.ts';
 import { useComputersSync } from './state/useComputersSync.ts';
 import { useRemoteSync } from './state/useRemoteSync.ts';
+import { useSyncSync } from './state/useSyncSync.ts';
 import { RemoteView } from './components/computers/RemoteView.tsx';
 import { localSessionId } from './state/remoteSelection.ts';
 import { openRow } from './state/useRemoteRows.ts';
@@ -104,9 +121,11 @@ import { useSessionViewHandoff } from './state/useSessionViewSync.ts';
 import { isMinimalKey, matches, type ShortcutId } from './lib/shortcuts.ts';
 import { ShortcutsSheet } from './components/shortcuts/ShortcutsSheet.tsx';
 import { UpcomingView } from './components/upcoming/UpcomingView.tsx';
+import { TriggersView } from './components/triggers/TriggersView.tsx';
 import { ActivityView } from './components/activity/ActivityView.tsx';
 import { SelectionMenu } from './components/SelectionMenu.tsx';
 import { openUpcoming } from './state/upcomingStore.ts';
+import { openTriggers } from './state/triggersViewStore.ts';
 import { openActivity } from './state/activityStore.ts';
 
 /** What each key of the panes does (keys in `lib/shortcuts.ts`). */
@@ -148,9 +167,15 @@ function useShortcuts() {
         event.preventDefault();
         const { prefs, update } = usePreferences.getState();
         update({ minimalMode: !prefs.minimalMode });
+      } else if (matches(event, 'dnd.toggle')) {
+        event.preventDefault();
+        toggleDoNotDisturb();
       } else if (matches(event, 'upcoming')) {
         event.preventDefault();
         openUpcoming();
+      } else if (matches(event, 'triggers')) {
+        event.preventDefault();
+        openTriggers();
       } else if (browserOn() && browserKey(event, mainBrowserScope())) {
         // Before Activity: ⌘⇧T reopens a closed tab in the Browser view and in a page.
         event.preventDefault();
@@ -229,6 +254,7 @@ export function App() {
   useHostsSync();
   useComputersSync();
   useRemoteSync();
+  useSyncSync();
   useProjectsSync();
   useCloneSync();
   useProfilesSync();
@@ -250,6 +276,12 @@ export function App() {
   useTriggersSync();
   usePipelinesSync();
   useOrchestratorSync();
+  useCompanionsSync();
+  useCompanionSeenSync();
+  useJobReadWatch();
+  useRemoteRailPinsSync();
+  useCompanionAsksSync();
+  useCompanionPace();
   useCatchUpSync();
   useLooseEndsSync();
   useReminderClear();
@@ -263,6 +295,7 @@ export function App() {
   useQueueToasts();
   useSidebarSectionsSync();
   useCompanionSync();
+  useCanvasSync();
   useWorktreesSync();
   useNavHistorySync();
   useBrowserTabsSync();
@@ -271,6 +304,7 @@ export function App() {
   useBrowserBookmarksSync();
   useBrowserProfilesSync();
   useEffect(followView, []);
+  useCompanionViewSync();
   useEffect(followDeletedSessions, []);
   // Listen for links before telling main the window is ready: main hands over waiting links then.
   useLinksSync();
@@ -278,6 +312,9 @@ export function App() {
   useShortcuts();
   useSelectAllInText();
   useWindowFocus();
+  useSetupSync();
+  // The first launch setup takes the whole window: no title bar, rail or panel. The app keeps working underneath.
+  const setupOpen = useSetup((s) => s.open);
   const view = useSessions((s) => s.view);
   const settingsFrom = useSessions((s) => s.settingsFrom);
   const behind = view === 'settings' ? settingsFrom : view;
@@ -293,6 +330,10 @@ export function App() {
 
   return (
     <div className="flex h-full flex-col">
+      {setupOpen ? (
+        <SetupWizard />
+      ) : (
+      <>
       {/* The title bar spans the window; under it, the nav rail, the panel and the view. */}
       <TitleBar inert={reading} />
       <div className="flex min-h-0 flex-1">
@@ -315,10 +356,14 @@ export function App() {
           <NewSessionView />
         ) : behind === 'upcoming' ? (
           <UpcomingView />
+        ) : behind === 'triggers' ? (
+          <TriggersView />
         ) : behind === 'browser' ? (
           <BrowserView />
         ) : behind === 'activity' ? (
           <ActivityView />
+        ) : behind === 'canvas' ? (
+          <CanvasView />
         ) : hasPanes ? (
           <SplitPanes />
         ) : (
@@ -329,6 +374,8 @@ export function App() {
         </AppTerminalFrame>
       </div>
       </div>
+      </>
+      )}
       <QuitPrompt />
       <WebPreviewHost />
       <LinkError />
@@ -337,10 +384,15 @@ export function App() {
       {overlay === 'shortcuts' && <ShortcutsSheet />}
       <SelectionMenu />
       <PaletteDialogs />
+      <CompanionDialogHost />
+      <RailRoomDialog />
+      {/* After the first launch setup, which has its own Welcome: the tour, or a release's highlights. */}
+      {!setupOpen && <WhatsNewHost />}
       <QuickOpenHost />
       <RunTreeDialogs />
       <FilePreviewDialog />
       <TriggerEditorHost />
+      <TriggersDialogs />
       <ApprovalEditorHost />
       <AddContextDialogHost />
       <UnsentList />
@@ -350,12 +402,14 @@ export function App() {
       {adding && <AddProjectDialog onClose={() => useProjects.getState().showAdd(false)} />}
       {cloning && <CloneProjectDialog />}
       <BackupDialogs />
+      <PairBackHost />
       <ThemeImportDialogs />
       <FocusGateDialog />
       <RepoTrustDialog />
       <ClaudeInstallDialog />
       <SessionHud />
       <EngineStalledNotice />
+      <CompanionPeek />
       <ToastLayer />
       <TooltipLayer />
     </div>

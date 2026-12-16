@@ -10,8 +10,8 @@ describe('cloneModel', () => {
     expect(planLine(plan('free'), null)).toEqual({ text: 'Clones into ~/Developer/payments', tone: 'muted' });
     expect(planLine(plan('cloned'), null)).toEqual({ text: 'Already cloned in ~/Developer/payments', tone: 'ok' });
     expect(planLine(plan('taken'), null)).toEqual({ text: '~/Developer/payments already exists. Choose another name.', tone: 'warn' });
-    expect(planLine(plan('off'), 'mystic').text).toBe('Turn on Clone from GitHub in Settings on mystic to clone there.');
-    expect(planLine(plan('off'), null).text).toBe('Turn on Clone from GitHub in Settings › Projects.');
+    expect(planLine(plan('off'), 'mystic').text).toBe('Turn on Clone from GitHub in Settings › Projects and sessions on mystic to clone there.');
+    expect(planLine(plan('off'), null).text).toBe('Turn on Clone from GitHub in Settings › Projects and sessions.');
     expect(canClone(plan('free'))).toBe(true);
     expect(canClone(plan('cloned'))).toBe(true);
     expect(canClone(plan('taken'))).toBe(false);

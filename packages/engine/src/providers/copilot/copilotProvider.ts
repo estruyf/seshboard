@@ -44,7 +44,8 @@ export function copilotProvider({ profileId, copilotHome, userHome, shellEnv = a
     // Looked up each time until found: installing Copilot CLI works without restarting Seshboard.
     binary: binary ?? (async () => findCopilot(await shellEnv(), userHome)),
     // The profile's Copilot home: its login, and the folder read here, so what it writes is what the sidebar reads.
-    env: async () => ({ ...(await shellEnv()), COPILOT_HOME: copilotHome }),
+    // `COPILOT_MCP_APPS`: the runtime's switch for MCP Apps, which a session still turns on itself (`enableApps`).
+    env: async () => ({ ...(await shellEnv()), COPILOT_HOME: copilotHome, COPILOT_MCP_APPS: 'true' }),
     ...(createClient ? { createClient } : {}),
   });
   /** Seshboard's own `copilot`: its locks don't mean the session is open elsewhere. */
@@ -92,7 +93,7 @@ export function copilotProvider({ profileId, copilotHome, userHome, shellEnv = a
         return { sessionId, pid: holder(sessionId) ?? 0, status: liveStatusOf(events), updatedAt };
       });
     },
-    subagent: async (sessionId, toolUseId) => copilotSubagent(await source.events(sessionId), toolUseId),
+    subagent: async (sessionId, toolUseId) => copilotSubagent(await source.transcriptEvents(sessionId), toolUseId),
     // The session's whole folder: its events, workspace.yaml and Copilot's file-change captures.
     trashPaths: (sessionId) => (SESSION_ID.test(sessionId) ? [join(dir, sessionId)] : []),
     files: {

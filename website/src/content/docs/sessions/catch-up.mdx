@@ -10,6 +10,8 @@ import Related from '../../../components/Related.astro';
 
 When a session finishes a turn, Seshboard puts a short briefing over the conversation: what you asked, what Claude did, what it skipped, and the one thing it needs from you next. It comes with the signals you would otherwise look up yourself: did the tests pass, how much changed, and did Claude stay inside what you asked for. You decide what to do next in a few seconds, without reading the whole conversation.
 
+Catch-up is off by default. Turn on **Write catch-up summaries with the helper model** in [Settings › Conversation](/settings/#conversation) to get one for every session that finishes.
+
 <Screenshot name="catch-up-banner" alt="The catch-up banner above the conversation: Finished, the ask, about 3 minutes to review, Commit and Details; under it Commit the changes in green, why, and the chips 14 tests passed, +120 −40 · 6 files and Followed the plan" eager />
 
 ## When it shows
@@ -22,7 +24,7 @@ The banner shows when there is something to decide: the session finished and you
 
 <Screenshot name="catch-up-strip" alt="The folded catch-up: Finished, Commit the changes, about 3 minutes to review, a Commit button and Show catch-up with Space" width={760} />
 
-A session you open unread is marked read once it has been in front of you for 3 seconds, also when it opens with a catch-up. The banner stays open until you fold it. Set the seconds, or turn it off, with **Mark as read after** in [Settings › Sessions](/settings/sessions/#mark-as-read-after). **Mark as read** marks it read right away when you right-click the session in the sidebar, and so does anything that ends what it needs. To come back to a session later, right-click it and choose **Mark as unread**: it stays unread, also while you have it open. A catch-up made while you were looking at the session (you watched it finish) is no news, so that session is read almost at once.
+A session you open unread is marked read once it has been in front of you for 3 seconds, also when it opens with a catch-up. The banner stays open until you fold it. Set the seconds, or turn it off, with **Mark as read after** in [Settings › Projects and sessions](/settings/sessions/#mark-as-read-after). **Mark as read** marks it read right away when you right-click the session in the sidebar, and so does anything that ends what it needs. To come back to a session later, right-click it and choose **Mark as unread**: it stays unread, also while you have it open. A catch-up made while you were looking at the session (you watched it finish) is no news, so that session is read almost at once.
 
 ## What the banner says
 
@@ -81,9 +83,9 @@ The sidebar's footer counts what is open ("7 open"). Click it to open the first 
 
 The sidebar can sort sessions by what takes least to unblock. Choose **Quickest to unblock** under **Sort** in the sidebar's **View** menu, next to **Recent**. Seshboard remembers your choice.
 
-<Screenshot name="sidebar-quickest" alt="The sidebar sorted by Quickest to unblock: Needs review · quickest first, then Read, with review times and a warning on a session that changed a file outside the plan, then Still working" width={360} />
+<Screenshot name="sidebar-quickest" alt="The sidebar sorted by Quickest to unblock: Needs you or review, then Read, with review times and a warning on a session that changed a file outside the plan, then Still working" width={360} />
 
-- **Needs review · quickest first:** sessions that wait for you, then finished ones you haven't read, each by how long they take to review. Failing tests come last among equal times.
+- **Needs you or review:** sessions that wait for you, then finished ones you haven't read, each by how long they take to review. Failing tests come last among equal times.
 - **Read:** sessions you've looked at.
 - **Still working:** sessions Claude is working on.
 
@@ -95,16 +97,22 @@ The Queue and Pinned only show in **Recent**. In both orders, a session with a c
 
 In [Settings](/settings/#conversation), under **Conversation**, **Catch-up**:
 
-- **Write catch-up summaries with Haiku** turns the catch-up on and off. It is on by default.
+- **Write catch-up summaries with the helper model** turns the catch-up on and off. It is off by default.
 - **Show catch-ups folded** (off by default): a finished session shows the one-line strip instead of the full briefing, also when you haven't read it. Press <Kbd shortcut="catchup.expand" /> to open it. A turn that stopped with an error still opens in full. In the [command palette](/command-palette/), *Catch-ups: show folded* and *Catch-ups: show in full* switch it.
 
-With summaries off, no banner shows and Haiku is never called. You can still ask for one: run **Catch up on this session** from the [command palette](/command-palette/), and its lines come from the tool calls ("Edited 6 files", "Ran the tests").
+With summaries off, no banner shows and no model is called for one. You can still ask for one: run **Catch up on this session** from the [command palette](/command-palette/), and its lines come from the tool calls ("Edited 6 files", "Ran the tests").
 
-### What Haiku sees
+### The helper model
 
-Haiku gets your prompt, Claude's last reply, a list of the tool calls (the tool, the file or command with what Claude said it does, and how it ended), the signals and the plan. It never sees what is in your files, a diff or your memory. Haiku has a few seconds; if it doesn't answer in time, the banner is written without it: **What it did** starts with the opening sentence of Claude's last reply and the points it put in bold, followed by the tool calls in words ("Edited 6 files", "Ran the tests", "Built the website"). A long command or a script is never copied into the card: it shows as what it was, such as "Ran a Python script". **Skipped or not finished** leaves out a command that failed and worked when Claude ran it again.
+Claude Haiku writes the catch-ups by default. **Model for helper answers**, also in [Settings › Conversation](/settings/#conversation), can give the job to a model of a GitHub Copilot profile instead. What it reads then goes to that provider, and the tokens count there. If it fails, Haiku writes them. See [The helper model](/new-session/auto-model/#the-helper-model).
 
-Each summary uses a few thousand Haiku tokens on the session's Claude profile, so it counts toward that plan. In [Usage](/usage/), they show as their own row, **Catch-up summaries**. The answers to **Why?** on a permission count there too.
+When Claude Code can't run, for example because it is signed out, a Copilot session's own agent writes the catch-up for that session.
+
+### What it sees
+
+The helper model gets your prompt, Claude's last reply, a list of the tool calls (the tool, the file or command with what Claude said it does, and how it ended), the signals and the plan. It never sees what is in your files, a diff or your memory. It has a few seconds; if it doesn't answer in time, the banner is written without it: **What it did** starts with the opening sentence of Claude's last reply and the points it put in bold, followed by the tool calls in words ("Edited 6 files", "Ran the tests", "Built the website"). A long command or a script is never copied into the card: it shows as what it was, such as "Ran a Python script". **Skipped or not finished** leaves out a command that failed and worked when Claude ran it again.
+
+Each summary uses a few thousand tokens. Haiku's run on the session's Claude profile, so they count toward that plan. In [Usage](/usage/), they show as their own row, **Catch-up summaries**. The answers to **Why?** on a permission count there too.
 
 <Aside>
 Sessions that run in a terminal or another app get no catch-up by themselves. For one of those, run **Catch up on this session** from the [command palette](/command-palette/) once it has finished.

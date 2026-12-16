@@ -162,7 +162,7 @@ Not in `.seshboard.json` in phase 1: a file in the repository that starts sessio
 - **New session**: **Start ▾ › Start when…** opens the trigger dialog with the current choices as what it starts, next to Schedule….
 - **The command palette**: *New trigger…*, *Triggers: pick one…* (Check now, Edit…, Pause or Resume, Delete).
 - **Session rows** started by a trigger get the bolt icon, and the header says which trigger and event, with a link to the run, issue or review.
-- **Notifications**: *CI failed on main. Started "Fix test on main"*, and one for a paused trigger. They follow Settings › Notifications.
+- **Notifications**: *CI failed on main. Started "Fix test on main"*, and one for a paused trigger. They follow Settings › Attention.
 - **The remote app** shows triggers in Upcoming with Pause and Resume.
 
 The palette commands, the project's Triggers tab, the Upcoming filter and the dialog need entries in `website/src/content/features.json`.

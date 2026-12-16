@@ -21,7 +21,7 @@ export interface AppIconHost {
 }
 
 /**
- * Settings › Theme › App icon, applied without a restart: the Dock's icon on macOS (which the app switcher shows too),
+ * Settings › Appearance › App icon, applied without a restart: the Dock's icon on macOS (which the app switcher shows too),
  * and the windows' icon elsewhere (the taskbar shows the window's). Only while the app runs: Finder, Launchpad, the
  * Start menu and pinned shortcuts keep the bundle's icon, since changing those means writing to the signed bundle or
  * to the shortcut. So the choice is applied again at every launch, before the first window. On macOS the Dock tile

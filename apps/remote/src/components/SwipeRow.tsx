@@ -20,7 +20,7 @@ const LOOK: Record<SwipeAction, { label: string; className: string; icon: ReactN
  * Only with a finger: a mouse or the keyboard use the row's menu, which has the same actions. A drag that goes up or
  * down is a scroll and leaves the row alone. `onClickCapture` swallows the click a swipe ends with.
  */
-export function SwipeRow({ allowed, unread = true, onAction, children }: { allowed: Record<SwipeAction, boolean>; unread?: boolean; onAction: (action: SwipeAction) => void; children: ReactNode }) {
+export function SwipeRow({ allowed, unread = true, onAction, children, actions }: { allowed: Record<SwipeAction, boolean>; unread?: boolean; onAction: (action: SwipeAction) => void; children: ReactNode; /** Other words and icons for the two sides (a suggestion's Start and Not now). */ actions?: Record<SwipeAction, { label: string; icon: ReactNode }> }) {
   const [offset, setOffset] = useState(0);
   const [dragging, setDragging] = useState(false);
   const row = useRef<HTMLDivElement>(null);
@@ -105,9 +105,9 @@ export function SwipeRow({ allowed, unread = true, onAction, children }: { allow
           className={`absolute inset-0 flex items-center gap-2 px-6 text-ui font-semibold ${LOOK[side].className}`}
           data-remote-swipe-action={side}
         >
-          {side === 'read' && (unread ? LOOK.read.icon : <Mail className="size-5" aria-hidden />)}
-          <span>{side === 'read' && !unread ? 'Mark as unread' : LOOK[side].label}</span>
-          {side === 'archive' && LOOK.archive.icon}
+          {side === 'read' && (actions ? actions.read.icon : unread ? LOOK.read.icon : <Mail className="size-5" aria-hidden />)}
+          <span>{actions ? actions[side].label : side === 'read' && !unread ? 'Mark as unread' : LOOK[side].label}</span>
+          {side === 'archive' && (actions ? actions.archive.icon : LOOK.archive.icon)}
         </button>
       )}
       <div

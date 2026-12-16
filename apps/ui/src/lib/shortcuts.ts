@@ -223,11 +223,13 @@ export const sameShortcut = (a: string, b: string) =>
 
 /** Where you are, for `when()`. Built from the stores (and where focus was) when the shortcuts sheet opens. */
 export interface ShortcutContext {
-  view: "home" | "new-session" | "session" | "settings" | "projects" | "project" | "usage" | "upcoming" | "activity" | "browser";
+  view: "home" | "new-session" | "session" | "settings" | "projects" | "project" | "usage" | "upcoming" | "triggers" | "activity" | "browser";
   /** A session is open in the session view. */
   session: boolean;
   /** Claude is working, or waiting for you, in that session. */
   running: boolean;
+  /** Claude Code has a command or an agent in the foreground that Run in background can send away. */
+  canBackground?: boolean;
   /** A permission or question card is waiting for an answer. */
   pending: "permission" | "question" | null;
   /** The open session's catch-up: in full (the banner), folded into its strip, or none. */
@@ -272,7 +274,7 @@ export const SECTION_TITLES: Record<ShortcutSection, string> = {
 };
 
 /** Where focus has to be for a key to do this. Two shortcuts on the same keys in different places don't collide. */
-export type ShortcutPlace = "sidebar" | "find" | "composer" | "terminal" | "upnext" | "view" | "reading" | "tab" | "rail" | "files" | "text" | "actions";
+export type ShortcutPlace = "sidebar" | "find" | "composer" | "terminal" | "upnext" | "view" | "reading" | "tab" | "rail" | "files" | "text" | "actions" | "order";
 
 export interface ShortcutDef {
   id: string;
@@ -377,6 +379,12 @@ export const SHORTCUTS = [
     section: "general",
   },
   {
+    id: "triggers",
+    keys: ["mod+alt+t"],
+    action: "Triggers: every trigger and its switches",
+    section: "general",
+  },
+  {
     id: "activity",
     keys: ["mod+shift+t"],
     action: "Activity: what you did per day",
@@ -410,6 +418,13 @@ export const SHORTCUTS = [
     action: "Turn Minimal mode on or off",
     section: "general",
     note: "Shows less at once: one-line sessions, no chips, no counts",
+  },
+  {
+    id: "dnd.toggle",
+    keys: ["mod+alt+d"],
+    action: "Do not disturb for 1 hour, or turn it off",
+    section: "general",
+    note: "Holds notifications, sounds, the Dock and phone pushes. Sessions keep running",
   },
   // The menu bar's panel (its own window): never in the main window, so they don't count there.
   {
@@ -593,6 +608,14 @@ export const SHORTCUTS = [
     keys: ["mod+shift+u"],
     action: "Next session that needs you",
     section: "sessions",
+  },
+  {
+    id: "session.next-waiting",
+    keys: [],
+    action: "Go to the next waiting session",
+    section: "sessions",
+    context: "The one that waited longest",
+    note: "No key by default: use the line under the conversation after you answer, or the command palette",
   },
   {
     id: "session.new-window",
@@ -1147,6 +1170,16 @@ export const SHORTCUTS = [
     where: "actions",
   },
   {
+    id: "triggers.project-move",
+    keys: ["alt+arrowup", "alt+arrowdown"],
+    action: "Move a project in Settings › Triggers › Projects in order, or a model in Settings › Profiles › Models in the menu",
+    section: "settings",
+    context: "On a project's or a model's arrows in the list",
+    note: "Or drag it",
+    when: (ctx) => ctx.view === "settings",
+    where: "order",
+  },
+  {
     id: "web.toggle",
     keys: ["mod+shift+b"],
     action: "Show or hide the session's browser",
@@ -1235,6 +1268,15 @@ export const SHORTCUTS = [
     section: "general",
     context: "With a browser page on screen",
     note: "Skips the cache, so changed scripts, styles and pictures load fresh",
+  },
+  {
+    id: "browser.history",
+    keys: ["mod+y"],
+    action: "Browser history",
+    section: "general",
+    context: "With a browser on screen",
+    note: "The pages you opened, by day. In a session's browser it starts on that session's",
+    when: (ctx) => inSession(ctx) || ctx.view === "browser",
   },
   {
     id: "browser.back",
@@ -1347,6 +1389,19 @@ export const SHORTCUTS = [
     context: "While Claude is working",
     note: "Press once if you turned that off in Settings › Conversation",
     when: (ctx) => inSession(ctx) && ctx.running,
+    where: "composer",
+  },
+  {
+    id: "claude.background",
+    // Ctrl+B as in the CLI on a Mac, where ⌘B is the sidebar; on Windows and Linux Ctrl+B is the sidebar (`mod+b`).
+    get keys() {
+      return isMac() ? ["ctrl+b"] : ["ctrl+alt+b"];
+    },
+    action: "Run in background",
+    section: "session",
+    context: "While Claude runs a command or an agent",
+    note: "Sends it to the background and goes on, as Ctrl+B does in the terminal",
+    when: (ctx) => inSession(ctx) && ctx.running && ctx.canBackground === true,
     where: "composer",
   },
   {
@@ -1488,6 +1543,45 @@ export const SHORTCUTS = [
     note: "Esc goes back to what you were typing",
     when: inSession,
     where: "composer",
+  },
+  {
+    id: "companion.reply-pick",
+    keys: ["alt+arrowup", "alt+arrowdown"],
+    action: "Highlight a message to reply to",
+    section: "composer",
+    context: "In a companion's chat, with the message box empty",
+    note: "Esc takes the highlight off",
+    when: inSession,
+    where: "composer",
+  },
+  {
+    id: "companion.reply",
+    keys: ["r"],
+    action: "Reply to the highlighted message",
+    section: "composer",
+    context: "In a companion's chat, with a message highlighted and the message box empty, or a job's card focused",
+    note: "The reply quotes it. Esc or × cancels the reply",
+    when: inSession,
+    where: "composer",
+  },
+  {
+    id: "companion.thread-send-other",
+    keys: ["mod+shift+enter"],
+    action: "Send to the other target once",
+    section: "composer",
+    context: "In a job's thread in a companion's chat",
+    note: "To the companion when the switch says The session, and the other way round. The switch stays as it is",
+    when: inSession,
+    where: "composer",
+  },
+  {
+    id: "companion.find-job",
+    keys: ["mod+alt+j"],
+    action: "Find a job",
+    section: "composer",
+    context: "In a companion's chat",
+    note: "Opens Done in the job tray with its search. ⌘J is the terminal",
+    when: inSession,
   },
 
   // Permissions and questions

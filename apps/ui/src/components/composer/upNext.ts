@@ -60,3 +60,14 @@ export function focusAfterRemoval(ids: readonly string[], removed: string): stri
   if (at === -1) return null;
   return ids[at + 1] ?? ids[at - 1] ?? null;
 }
+
+/**
+ * A session's Up next and what holds it: its host's while it runs here, else what the engine kept for it (stopped, or
+ * from before the app quit), held as saved. The session view and a companion's job thread show the same list.
+ */
+export function sessionUpNext(activeHost: Pick<SessionHostInfo, 'queue' | 'queueHold'> | null, kept: readonly QueuedMessage[] | undefined): { queue: readonly QueuedMessage[]; hold: SessionHostInfo['queueHold'] } {
+  if (activeHost) return { queue: activeHost.queue, hold: activeHost.queueHold };
+  const queue = kept ?? NO_MESSAGES;
+  return { queue, hold: queue.length ? 'saved' : null };
+}
+const NO_MESSAGES: readonly QueuedMessage[] = [];

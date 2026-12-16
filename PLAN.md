@@ -15,7 +15,7 @@ A fast macOS desktop control surface for Claude Code: start sessions, see what's
 - **Keyboard-first.** A command palette, quick session switching, and shortcuts for approve, deny, and interrupt.
 
 **Non-goals (v1)**
-- Driving other agents (Cursor and so on) the way Seshboard drives Claude Code. That's t3code's job. **Providers (#199)** are the exception: a profile can be another agent's (GitHub Copilot CLI first, in Settings › Profiles), and Seshboard lists, starts and steers its sessions through that agent's own CLI and login. OpenAI Codex CLI's sessions are read, started and continued the same way (#276). Copilot forks, rewinds, renames, deletes and sets effort through its own APIs, starts from the queue, schedules, triggers, worktrees, branches and other computers, runs pipeline steps, answers Ask about this session, and shows its premium requests in Usage, and the plan for the rest is on #199.
+- Driving other agents (Cursor and so on) the way Seshboard drives Claude Code. That's t3code's job. **Providers (#199)** are the exception: a profile can be another agent's (GitHub Copilot CLI first, in Settings › Profiles), and Seshboard lists, starts and steers its sessions through that agent's own CLI and login. OpenAI Codex CLI's sessions are read, started and continued the same way (#276). Copilot forks, rewinds, renames, deletes and sets effort through its own APIs, starts from the queue, schedules, triggers, worktrees, branches and other computers, runs pipeline steps, answers Ask about this session, and shows its premium requests in Usage, and the plan for the rest is on #199. Google Antigravity CLI (#272) and Mistral Vibe are providers the same way: a profile of each, its sessions read and run through its own CLI or app-server, with Seshboard's session actions where the provider has them (Vibe's Rewind restores files too, and its Delete always goes to the Trash, never Vibe's own), its update check in Settings › About, and its sessions on a paired phone.
 - A mobile app or a web UI. The desktop app is the product; the one exception is **Remote** (below).
 
 **Remote (in progress, #93).** Follow and steer sessions from a paired phone's browser, from anywhere: the session list, the live transcript, sending a prompt, answering a permission prompt, stopping a turn, starting a session in a known project. The engine listens on `127.0.0.1` behind a tunnel (Cloudflare, Tailscale, ngrok or your own), and the phone app is served from Seshboard's site. Pairing needs you at the computer, and every connection is a Noise handshake with the key from the QR code, encrypted end to end through the tunnel. Phase 2: Cloudflare Access in front of a named tunnel (the engine serving the remote app on that hostname) and push notifications. Design, threat model and phase 2: [docs/remote-access.md](docs/remote-access.md).
@@ -316,6 +316,20 @@ A session that hands work to other sessions: you send it tasks, it starts a sess
 
 - ✅ **Core:** Run as › Orchestrator in New session (`session.create`'s `orchestrator`); the `orchestrator` MCP server every agent starts (`apps/desktop/src/orchestratorMcp/`), its bridge and tools (`packages/engine/src/orchestrator/`: `start_session`, `list_sessions`, `read_session`, `message_session`); starts held by the focus and usage limits in the queue; `orchestrators` and `orchestrator_workers` (migration v62, user data); a Session update to the orchestrator when a started session's turn ends; the overview above its conversation, its sessions under its row, the way back in a started session's header; Orchestrator instructions per project (`ProjectDefaults.orchestratorInstructions`); *Go to orchestrator*.
 - Not yet: Ready for review and Landing from the pull request's review state, pausing a project, marking a session resolved, a pipeline as one of its tasks, the overview on other computers and the phone, and a check against a real Codex.
+
+### 5.13 Companions
+
+An agent you name that stays in Seshboard, works across your projects, keeps its own notes and looks for work while you are away. Separate from the orchestrator, which runs one job. Plan in [docs/companion.md](docs/companion.md). Across computers it builds on #419.
+
+- ✅ **In 1.6.0:** companions on every agent, their jobs and notes, address from a session, Quick start, the rail and the phone, rules and reach, the brief, events, duties and sources, and work on another computer.
+
+### 5.14 Canvases ✅
+
+Your own web apps inside Seshboard, for a project or all of them, which an agent can build (`/create-canvas`) and use. See [docs/canvases.md](docs/canvases.md).
+
+### 5.15 Device sync ✅
+
+The same setup on every computer through your own private Git repository, with no server of Seshboard's. See [docs/device-sync.md](docs/device-sync.md).
 
 ### v0.2: power features
 - ✅ **Embedded terminal** per session (xterm.js on node-pty), plus a raw `claude` TUI tab for anything the GUI doesn't cover (including mods). Built ahead of schedule; project actions will reuse it.

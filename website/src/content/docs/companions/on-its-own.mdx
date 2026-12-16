@@ -1,0 +1,132 @@
+---
+title: What a companion does on its own
+description: A daily brief, events a companion acts on, and duties you give it in one sentence, with limits on when and how much.
+sidebar:
+  badge: New
+---
+
+import { Aside, Steps } from '@astrojs/starlight/components';
+import Related from '../../../components/Related.astro';
+
+A [companion](/companions/overview/) can do more than answer you. It can give you a brief in the morning, tell you when the same check fails twice, or go through your mail each day at nine. You choose how far it goes.
+
+Find all of this in **Settings › Companions**, on the companion's page, under **How it works for you** and **Duties**. Changes apply at once.
+
+## How it works for you
+
+| Choice | What it does |
+|---|---|
+| **On demand** | Works only when you message it. |
+| **Check in** | Brings you a daily brief and tells you about events. Asks, never starts anything. |
+| **Proactive** | Like Check in, and acts on what it finds, within its [rules](/companions/overview/#what-it-may-do). |
+
+Under **On demand**, the brief, events, limits and duties are off.
+
+**Check in** and **Proactive** work with a companion on Claude Code, GitHub Copilot, OpenAI Codex or Mistral Vibe. They are off for one on Google Antigravity, because its own settings can let tools run without asking. That companion works **On demand**.
+
+## The brief
+
+The brief is one message in its chat, with cards for what needs you today: a review that waits, a question nobody answered, a failed trigger. Each card has a button for the next step, such as opening the session or the pull request. The last line says how its duties went.
+
+Until you read it, the companion shows **New reply** in the sidebar and on your phone, and its face has a dot. The same goes for anything else it posts on its own, such as an event or what a duty found. When it asks you to decide, such as on a duty it proposes, it shows **Needs you**.
+
+Pick the days and the time next to **Brief**. **Run it now** gives you one straight away.
+
+When a brief can't run, the chat says why, such as "Brief skipped today: Do not disturb was on", with **Run it now**. During quiet hours it waits until they end.
+
+## Wakes on
+
+Between briefs, a companion can wake when something happens. Turn on the events you want:
+
+| Event | At first | What **Do it** does |
+|---|---|---|
+| A job in To follow up longer than 2 hours | On | Has the session push to `dev`. |
+| The same CI step fails twice | On | Starts a session to fix it. |
+| New pull requests from others | Off | Starts a session to review them. |
+| Commits since the last beta reach 5 | Off | Releases a beta. |
+| A trigger or schedule failed | On | Runs it again. |
+| A question unanswered for 4 hours | On | Only tells you, once. |
+
+You can change the hours and counts. Under **When it happens**, choose **Tell me** for a card in its chat, or **Do it** to let it act.
+
+- With **Check in**, every event is **Tell me**.
+- **Do it** needs the matching rule on Allow. When it isn't, the row says so, with **Allow** to change it.
+
+## Duties
+
+A duty is a standing order in your own words, such as "Every weekday at 9, go through my mail and draft replies to what can't wait".
+
+<Steps>
+
+1. Click **Add duty** and write it in one sentence. Type `/` for a skill or `@` for an MCP server it should use. Press **Next**.
+
+2. The companion turns the sentence into a form and says why it picked each part:
+   - **When:** **In the brief**, **At a time**, **Every few hours** or **When something happens** (a session finishes, one of its jobs finishes, or a pull request changes).
+   - **Sources:** what it may use for this duty.
+   - **Outcome:** **Tell me**, **Draft for me** or **Do it**.
+
+3. Change what isn't right. **Try it now** shows what you would get.
+
+4. Press **Save**. Nothing runs before that.
+
+</Steps>
+
+You can also say it in its chat: "every morning, check my open tasks". A card then offers **Review and save** or **Just this once**. When you ask to change a duty in the chat, a card shows the old and the new values, with **Change it**.
+
+When a duty finds nothing new, you get no message. Each duty has a switch, **Edit** and a ⋯ menu with **Run now** and **Delete…**. Its form lists its last runs.
+
+A companion can have up to 30 duties. Mails and messages to other people are always drafts, also with **Do it**.
+
+## Sources
+
+Sources are what its duties and events may use. Add them under **Where it works**, with **Add source**:
+
+- **Built in:** its projects, GitHub (through `gh`), your worklog, Seshboard sessions and web search.
+- **Skills** installed for its agent: type `/`.
+- **MCP servers and claude.ai connectors:** type `@`.
+
+For each source you set **It may**:
+
+| Level | What it allows |
+|---|---|
+| **Read** | Look things up. This is the default. |
+| **Draft** | Prepare something for you to send. |
+| **Act** | Change things, such as closing a task. |
+
+For an MCP server you see its tools per level and can turn each one off. **Notes** is for what the companion should know about the source, such as which board is yours.
+
+Seshboard tests a source when you add it. **Key missing** has **Set up**, which saves the key where the skill reads it, never in Seshboard. **Signed out** has **Connect**. When a source stops working, the duties that need it pause, with one card in the chat, and go on once it works again.
+
+<Aside type="caution">
+Reading a source sends what it reads to the model. Add only what the companion needs for its duties.
+</Aside>
+
+## Limits
+
+All limits are off at first. Turn on what you want:
+
+- **Quiet hours:** from 20:00 to 07:00, and weekends if you like. Nothing wakes it then.
+- **Wake-ups:** at most a number a day, for events and duties. The brief doesn't count.
+- **Tokens:** at most a number a day, for the brief, wake-ups and duties together. When it is reached, the companion tells you once and goes on the next day.
+
+Do not disturb, a [usage limit](/usage/) and **Pause** hold everything back too.
+
+## See what it did
+
+Everything it does without you gets a card in its chat, and a line under **What Nova did on its own** in Settings. The card has:
+
+- **Undo**, when it can be undone;
+- **Why?**, which says what made it act;
+- **Stop doing this**, which sets that event or duty back to **Tell me**.
+
+A draft has a card of its own, with a button to open it in its app and **Discard**.
+
+## What it costs
+
+Each brief, event and duty is a short run on the companion's own agent and profile. It uses tokens from that plan. The runs count in [Usage](/usage/), and the companion's activity shows its tokens today and this week. When an agent doesn't say what a run used, the run shows no number.
+
+To spend less, pick a smaller model for the companion, run the brief on fewer days, or set a limit on tokens.
+
+## Related
+
+<Related pages={['companions/overview', 'companions/jobs', 'usage', 'new-session/schedules', 'projects/triggers']} />

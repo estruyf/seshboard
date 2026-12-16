@@ -32,6 +32,7 @@ import { gitSummary, planGit, showsViewPr, STEP_LABEL, stepCount, type GitStep, 
 import { PullRequestDialog, type CreatedPr } from './PullRequestDialog.tsx';
 import { ariaKeysFor, formatKeys, keysFor, matches } from '../../lib/shortcuts.ts';
 import { openWebLink } from '../../state/browserActions.ts';
+import { takeGitStep, useGitStep } from '../../state/gitStepStore.ts';
 
 const ICON: Record<GitStep, typeof GitCommitHorizontal> = { fetch: RefreshCw, commit: GitCommitHorizontal, pull: CloudDownload, push: CloudUpload, pr: GitPullRequest };
 /** The count on the button's face (↓ behind, ↑ ahead, files to commit). It sits on the yellow fill, so it keeps the fill's text colour. */
@@ -279,6 +280,14 @@ export function GitButton({
     if (request.kind === 'create-pr' && plan?.blocked.pr === null && pr?.state !== 'open') setCreatingPr(true);
     if (request.kind === 'fix-checks' && checks) void fixChecks(failedChecks(checks.checks));
   });
+  // A job's Follow-up asked for Commit… or Create PR… from its card: once its status is read, as the palette's would.
+  const gitStep = useGitStep((s) => (s.step?.sessionId === sessionId ? s.step.kind : null));
+  useEffect(() => {
+    if (!gitStep || !status || !plan) return;
+    const kind = takeGitStep(sessionId);
+    if (kind === 'commit' && status.uncommitted > 0) setCommitting(true);
+    if (kind === 'create-pr' && plan.blocked.pr === null && pr?.state !== 'open') setCreatingPr(true);
+  }, [gitStep, status, plan, pr, sessionId]);
 
   if (!status || !plan) return null;
 

@@ -12,7 +12,7 @@ const CLAUDE_DEFAULT = "Claude Code's default";
 const select = 'field h-7 shrink-0 px-2.5 text-ui outline-none';
 
 /**
- * Settings › General › New sessions: the global model and effort, the fallback behind a session's project and Claude
+ * Settings › New sessions: the global model and effort, the fallback behind a session's project and Claude
  * profile, as the global permission mode is.
  */
 export function GlobalModelSettings() {

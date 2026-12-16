@@ -1,8 +1,10 @@
 import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { Archive, Bell, Moon, MoreHorizontal, PanelLeftClose, PanelLeftOpen, RefreshCw, Settings } from 'lucide-react';
-import { checkRemoteSessions, REMOTE_FEATURE_ARCHIVED, type RemoteContract, type RpcClient } from '@seshboard/protocol/remote-client';
+import { Archive, Bell, Moon, MoreHorizontal, PanelLeftClose, PanelLeftOpen, RefreshCw, Settings, Zap } from 'lucide-react';
+import { checkRemoteSessions, companionChatAccess, REMOTE_FEATURE_ARCHIVED, REMOTE_FEATURE_AUTOMATION, type RemoteContract, type RpcClient } from '@seshboard/protocol/remote-client';
 import { keepDisconnected, nameOf, needsYouOf, pushComputers, type Computer } from '../lib/computers.ts';
 import { fromKey, listKey, mergeSessions, mergeUsage, runOnDefault } from '../lib/everywhere.ts';
+import { companionOfPrompt, companionSessionKeys, listCompanions, type ListedCompanion } from '../lib/companions.ts';
+import { CompanionsStrip } from './CompanionParts.tsx';
 import { setFaviconDot } from '../lib/favicon.ts';
 import { homeRoute, needsYouElsewhere } from '../lib/drawer.ts';
 import { nextNeedsYou } from '../lib/groups.ts';
@@ -27,6 +29,7 @@ import { SessionView } from './SessionView.tsx';
 import { ComputerChip, ComputerRow, ComputerTitle, ConnectionBanner, OfflineHelp, UnpairedBanner, UnreadableBanner, type ComputerProps } from './ConnectionStatus.tsx';
 import { connectionOf } from './connectionOf.ts';
 import { afterOverlays } from './overlayHistory.ts';
+import { AutomationView, type AutomationComputer } from './AutomationView.tsx';
 import { DoneView, type DoneComputer } from './DoneView.tsx';
 import { DrawerButton, SessionsDrawer, useEdgeSwipe } from './SessionsDrawer.tsx';
 import { AnchoredMenu, type MenuItem } from './Menu.tsx';
@@ -40,13 +43,14 @@ import { useUpdate } from './useUpdate.ts';
 import { useAskSync } from './askStore.ts';
 import { currentSupport, loadPrefs, offered, turnOn } from '../lib/push.ts';
 import { Button, Message, RoundButton } from './ui.tsx';
+import { anyMoment } from '../lib/pushSupport.ts';
 
 /**
  * `list` and `home` are the roots of a wide screen, both the view next to the sidebar. A phone has one: the first
  * screen (the sessions, where the app opens), and a `home` entry shows it too. `settings` is the Settings page, `done`
  * the sessions in Done.
  */
-export type Route = { kind: 'home' } | { kind: 'list' } | { kind: 'session'; sessionId: string; changes?: boolean; computer?: string } | { kind: 'new'; projectId?: string; computer?: string } | { kind: 'settings' } | { kind: 'done' };
+export type Route = { kind: 'home' } | { kind: 'list' } | { kind: 'session'; sessionId: string; changes?: boolean; computer?: string } | { kind: 'new'; projectId?: string; computer?: string } | { kind: 'settings' } | { kind: 'done' } | { kind: 'automation' };
 
 /** An answer from a notification's Deny or Allow (public/sw.js), sent once connected if the prompt is still open. */
 export interface NotificationAnswer {
@@ -152,7 +156,13 @@ export function Connected({
   const features = featuresOf(current);
   const computer = nameOf(current);
   /** Every computer's sessions and prompts, keyed by computer (`lib/everywhere.ts`). */
-  const merged = useMemo(() => mergeSessions(computers.map((c) => ({ id: c.id, sessions: c.sessions }))), [computers]);
+  const everything = useMemo(() => mergeSessions(computers.map((c) => ({ id: c.id, sessions: c.sessions }))), [computers]);
+  // Companions (#424): their chats sit in the strip and the drawer's group, not among the sessions.
+  const companions = useMemo(() => listCompanions(computers.map((c) => ({ id: c.id, sessions: c.sessions }))), [computers]);
+  const merged = useMemo(() => {
+    const own = companionSessionKeys(companions);
+    return own.size ? { ...everything, sessions: everything.sessions.filter((s) => !own.has(s.id)) } : everything;
+  }, [everything, companions]);
   const listComputers = useMemo(() => new Map(computers.map((c): [string, ListComputer] => [c.id, { client: clientOf(c), features: featuresOf(c), name: nameOf(c), online: c.state.kind === 'connected' }])), [computers]);
   const computerOf = (computer: string): ListComputer => listComputers.get(computer) ?? NOWHERE;
   /** What the list's connection is: with more than one computer, a connected one's while there is one. */
@@ -295,6 +305,14 @@ export function Connected({
     if (wide) swap({ kind: 'done' });
     else go({ kind: 'done' });
   };
+  /** The Triggers page, as Done: a step of its own on a phone, in the main view's place on a wide screen. */
+  const openAutomation = () => {
+    if (route.kind === 'automation') return;
+    if (wide) swap({ kind: 'automation' });
+    else go({ kind: 'automation' });
+  };
+  /** Some connected computer lists its triggers and flips their switches (`REMOTE_FEATURE_AUTOMATION`). */
+  const automationHere = computers.some((c) => clientOf(c) && featuresOf(c).includes(REMOTE_FEATURE_AUTOMATION));
   /** Some connected computer can list its sessions in Done (`REMOTE_FEATURE_ARCHIVED`). */
   const doneHere = computers.some((c) => clientOf(c) && featuresOf(c).includes(REMOTE_FEATURE_ARCHIVED));
   /** Another computer is the one on screen: what is open on this one goes, back to Home. */
@@ -302,7 +320,7 @@ export function Connected({
     onFocus(target);
     if (routeComputer && routeComputer !== target) goHome();
   };
-  const doneItem: MenuItem[] = doneHere ? [{ label: 'Done sessions', onSelect: openDone, hook: 'done' }] : [];
+  const doneItem: MenuItem[] = [...(doneHere ? [{ label: 'Done sessions', onSelect: openDone, hook: 'done' }] : []), ...(automationHere ? [{ label: 'Triggers and schedules', onSelect: openAutomation, hook: 'automation' }] : [])];
   /** The wide sidebar's `⋯`: the sheets, Settings and pairing. A phone has Home's `⋯` and the Settings page instead. */
   const menu: MenuItem[] = multi
     ? [{ label: 'Notifications', onSelect: () => setNotifications(true) }, { label: 'Theme', onSelect: () => setThemeOpen(true) }, ...doneItem, { label: 'Settings', onSelect: openSettings, hook: 'settings' }, { kind: 'separator' }, { label: 'Pair another computer…', onSelect: onAdd }]
@@ -316,7 +334,7 @@ export function Connected({
         { label: 'Pair another computer…', onSelect: onAdd },
         { label: 'Forget this computer…', danger: true, onSelect: () => void forget(current) },
       ];
-  const notifyState: NotifyState = currentSupport() !== 'ready' ? 'unavailable' : pushPrefs.on && (pushPrefs.needsYou || pushPrefs.finished) ? 'on' : 'off';
+  const notifyState: NotifyState = currentSupport() !== 'ready' ? 'unavailable' : pushPrefs.on && anyMoment(pushPrefs) ? 'on' : 'off';
   /** ⋯ › Notifications: on or off at once (on asks the browser first), or why it can't change here. */
   const toggleNotifications = () => {
     const note = pushNote(currentSupport(), push.targets.length > 0);
@@ -399,6 +417,43 @@ export function Connected({
     if (at) openSession(at.computer, at.id, options);
   };
   const currentKey = route.kind === 'session' ? listKey(id, route.sessionId) : null;
+  /**
+   * A companion's chat: its session, started again when it has none. `focus` (Message Nova) puts the cursor in its
+   * message box once it is on screen.
+   */
+  const companionNameOf = (sessionKey: string) => companionOfPrompt(companions, sessionKey)?.name ?? null;
+  const openCompanion = (companion: ListedCompanion, focus = false) => {
+    const afterOpen = () => focus && requestAnimationFrame(() => setTimeout(() => document.querySelector<HTMLElement>('[data-remote-composer]')?.focus(), 150));
+    const there = listComputers.get(companion.computer);
+    const list = computers.find((c) => c.id === companion.computer)?.sessions;
+    const access = companion.sessionId && list && there?.online ? companionChatAccess(list, companion.sessionId, there?.features ?? []) : null;
+    // An older computer leaves a chat idle past its archive days in Done, and reads it only once it is reopened.
+    if (companion.sessionId && access === 'reopen' && there?.client) {
+      const sessionId = companion.sessionId;
+      void there.client.call('session.setFlags', { sessionId, archived: false }).then(
+        () => {
+          openSession(companion.computer, sessionId);
+          afterOpen();
+        },
+        (error: Error) => toast(`${companion.name}'s chat could not open: ${error.message}`, { tone: 'error' }),
+      );
+      return;
+    }
+    if (access === 'missing') return toast(`${companion.name}'s chat can't be opened here. Update Seshboard on that computer, or open it there.`, { tone: 'error' });
+    if (companion.sessionKey) {
+      showSession(companion.sessionKey);
+      return afterOpen();
+    }
+    const on = there?.client;
+    if (!on) return toast("That didn't reach your computer.", { tone: 'error' });
+    void on.call('companion.start', { id: companion.id }).then(
+      ({ sessionId }) => {
+        openSession(companion.computer, sessionId);
+        afterOpen();
+      },
+      (error: Error) => toast(`${companion.name} could not start: ${error.message}`, { tone: 'error' }),
+    );
+  };
   const nextKey = nextNeedsYou({ sessions: counted, prompts: merged.prompts }, currentKey);
 
   /** What you pick in the drawer replaces the entry under it, once the drawer has closed and taken back its own. */
@@ -427,6 +482,7 @@ export function Connected({
   const pickHome = () => fromDrawer(() => swap(homeRoute(wide)));
   const pickSettings = () => fromDrawer(openSettings);
   const pickDone = () => fromDrawer(openDone);
+  const pickAutomation = () => fromDrawer(openAutomation);
   /**
    * The drawer's New session row: in place of the open session or page, as a picked session is, so Back goes to the
    * list; from the list or Home it is a step of its own. Already on New session, the drawer only closes.
@@ -518,6 +574,11 @@ export function Connected({
     ...(unread.length ? [{ id: 'read-all', title: 'Mark all as read' }] : []),
     { id: 'theme', title: 'Theme' },
     ...(doneHere ? [{ id: 'done', title: 'Done sessions' }] : []),
+    ...(automationHere ? [{ id: 'automation', title: 'Triggers and schedules' }] : []),
+    ...companions.flatMap((c) => [
+      { id: `message-companion:${c.key}`, title: `Message ${c.name}` },
+      { id: `go-companion:${c.key}`, title: `Go to ${c.name}` },
+    ]),
     { id: 'settings', title: 'Settings' },
     { id: 'add', title: 'Pair another computer' },
     ...(multi ? [] : [{ id: 'forget', title: 'Forget this computer' }]),
@@ -526,6 +587,12 @@ export function Connected({
     setPalette(false);
     if (item.kind === 'session') return showSession(item.session.id);
     if (item.kind === 'start') return startNew(item.project.projectId, item.project.computer);
+    const companionAction = /^action:(message|go)-companion:(.+)$/.exec(item.id);
+    if (companionAction) {
+      const companion = companions.find((c) => c.key === companionAction[2]);
+      if (companion) openCompanion(companion, companionAction[1] === 'message');
+      return;
+    }
     switch (item.id) {
       case 'action:next':
         if (nextKey) showSession(nextKey);
@@ -551,6 +618,8 @@ export function Connected({
         return setThemeOpen(true);
       case 'action:done':
         return openDone();
+      case 'action:automation':
+        return openAutomation();
       case 'action:settings':
         return openSettings();
       case 'action:add':
@@ -586,6 +655,7 @@ export function Connected({
   const viewLead = wide && drawerMode ? drawerButton : null;
   const started = (on: string, sessionId: string) => swap({ kind: 'session', sessionId, computer: on });
   const runOn: RunOnComputer[] = computers.map((c) => ({ id: c.id, name: nameOf(c), state: c.state, client: clientOf(c), features: featuresOf(c), sessions: c.sessions.sessions }));
+  const automationComputers: AutomationComputer[] = computers.map((c) => ({ id: c.id, name: nameOf(c), client: clientOf(c), features: featuresOf(c) }));
   const doneComputers: DoneComputer[] = computers.map((c) => ({ id: c.id, name: nameOf(c), client: clientOf(c), features: featuresOf(c), list: c.sessions }));
   // A pipeline run (#179) has the session route too: a run row's id (from the list or a notification) opens the run.
   const openRun = route.kind === 'session' && sessions.runs?.some((r) => r.run.id === route.sessionId);
@@ -619,6 +689,7 @@ export function Connected({
         initialChanges={route.changes ?? false}
         computerName={multi ? computer || 'Your computer' : undefined}
         onOpenSession={(sessionId) => openSession(id, sessionId)}
+        onMoved={(sessionId) => swap({ ...route, sessionId })}
       />
     ) : route.kind === 'settings' ? (
       <SettingsView
@@ -635,7 +706,10 @@ export function Connected({
         onForget={() => forget(current)}
         onBack={wide ? () => root('home') : back}
         banner={wide ? null : banner}
+        companions={companions.map((c) => ({ key: c.key, name: c.name, ...(multi ? { computer: computerOf(c.computer).name || 'Your computer' } : {}) }))}
       />
+    ) : route.kind === 'automation' ? (
+      <AutomationView computers={automationComputers} labels={multi} onBack={wide ? () => root('home') : back} banner={wide ? null : listTopBanner} />
     ) : route.kind === 'done' ? (
       <DoneView computers={doneComputers} labels={multi} onOpen={(on, sessionId) => openSession(on, sessionId)} onBack={wide ? () => root('home') : back} banner={wide ? null : listTopBanner} />
     ) : route.kind === 'new' ? (
@@ -696,6 +770,8 @@ export function Connected({
       }
       usage={<UsageCard usage={usage} offline={listOffline} />}
       onPalette={() => setPalette(true)}
+      companionOf={companionNameOf}
+      companions={<CompanionsStrip companions={companions} prompts={merged.prompts} variant={wide ? 'rows' : 'chips'} labelOf={(c) => (multi ? computerOf(c).name || 'Your computer' : undefined)} selectedKey={currentKey} onOpen={(c) => openCompanion(c)} />}
     />
   );
   const drawer = drawerMode && (
@@ -712,34 +788,21 @@ export function Connected({
         selectedId={currentKey}
         newOpen={route.kind === 'new'}
         onOpen={pick}
+        companions={<CompanionsStrip companions={companions} prompts={merged.prompts} variant="rows" labelOf={(c) => (multi ? computerOf(c).name || 'Your computer' : undefined)} selectedKey={currentKey} onOpen={(c) => fromDrawer(() => openCompanion(c))} />}
         onNew={pickNew}
         onHome={pickHome}
         homeOpen={atRoot}
         onClose={closeDrawer}
         footer={
           <div className="safe-bottom flex shrink-0 flex-col gap-0.5 border-t border-border pt-1">
-            {doneHere && (
-              <button
-                type="button"
-                onClick={pickDone}
-                aria-current={route.kind === 'done' ? 'page' : undefined}
-                className="mx-2 flex min-h-[46px] items-center gap-2.5 rounded-lg px-3 text-left hover:bg-border/45 active:bg-selected aria-[current=page]:bg-accent/15 aria-[current=page]:font-semibold"
-                data-remote-drawer-done
-              >
-                <Archive className="size-4 shrink-0 text-muted" aria-hidden />
-                <span className="text-body">Done sessions</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={pickSettings}
-              aria-current={route.kind === 'settings' ? 'page' : undefined}
-              className="mx-2 flex min-h-[46px] items-center gap-2.5 rounded-lg px-3 text-left hover:bg-border/45 active:bg-selected aria-[current=page]:bg-accent/15 aria-[current=page]:font-semibold"
-              data-remote-drawer-settings
-            >
-              <Settings className="size-4 shrink-0 text-muted" aria-hidden />
-              <span className="text-body">Settings</span>
-            </button>
+            {/* Triggers, Done and Settings side by side, an icon over a short name, so the list keeps the height. */}
+            <div className="mx-2 flex gap-1" role="group" aria-label="Pages">
+              {automationHere && (
+                <DrawerPage icon={<Zap />} label="Triggers" name="Triggers and schedules" current={route.kind === 'automation'} onClick={pickAutomation} hook={{ 'data-remote-drawer-automation': '' }} />
+              )}
+              {doneHere && <DrawerPage icon={<Archive />} label="Done" name="Done sessions" current={route.kind === 'done'} onClick={pickDone} hook={{ 'data-remote-drawer-done': '' }} />}
+              <DrawerPage icon={<Settings />} label="Settings" name="Settings" current={route.kind === 'settings'} onClick={pickSettings} hook={{ 'data-remote-drawer-settings': '' }} />
+            </div>
             <ComputerRow {...currentProps} />
           </div>
         }
@@ -793,7 +856,7 @@ export function Connected({
       <div className="flex min-w-0 flex-1 flex-col">
         {offering && stripOffer && <PushStrip push={push} onDone={() => setOffer(false)} />}
         {main ? banner : listTopBanner}
-        <div className="min-h-0 flex-1">{main ?? <Home sessions={merged} usage={usage} offline={listOffline} computerOf={computerOf} labels={multi} onOpen={showSession} onNew={() => startNew()} onRefresh={refresh} lead={viewLead} />}</div>
+        <div className="min-h-0 flex-1">{main ?? <Home sessions={merged} usage={usage} offline={listOffline} computerOf={computerOf} labels={multi} onOpen={showSession} onNew={() => startNew()} onRefresh={refresh} lead={viewLead} companions={<CompanionsStrip companions={companions} prompts={merged.prompts} variant="chips" onOpen={(c) => openCompanion(c)} />} />}</div>
       </div>
       {drawer}
       {overlays}
@@ -813,7 +876,7 @@ const NOWHERE: ListComputer = { client: null, features: [], name: '', online: fa
 function routeOf(state: unknown, computers: readonly Computer[]): Route {
   const route = state as Route | null;
   if (route && (route.kind === 'session' || route.kind === 'new') && route.computer && !computers.some((c) => c.id === route.computer)) return { kind: 'list' };
-  return route && (route.kind === 'session' || route.kind === 'new' || route.kind === 'home' || route.kind === 'settings' || route.kind === 'done') ? route : { kind: 'list' };
+  return route && (route.kind === 'session' || route.kind === 'new' || route.kind === 'home' || route.kind === 'settings' || route.kind === 'done' || route.kind === 'automation') ? route : { kind: 'list' };
 }
 
 /** The sidebar folded away where it can (an iPad in portrait), kept in this browser. */
@@ -868,4 +931,23 @@ function pressPrompt(kind: 'allow' | 'deny', inSession: boolean): boolean {
   if (!inView(button.getBoundingClientRect(), viewport)) return false;
   button.click();
   return true;
+}
+
+/** A page in the drawer's footer: an icon over a short name, in a row with the others. `name` is what it reads out. */
+function DrawerPage({ icon, label, name, current, onClick, hook }: { icon: ReactNode; label: string; name: string; current: boolean; onClick: () => void; hook: Record<string, string> }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={name}
+      aria-current={current ? 'page' : undefined}
+      className="flex min-h-[52px] min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-1 text-muted hover:bg-border/45 active:bg-selected aria-[current=page]:bg-accent/15 aria-[current=page]:font-semibold aria-[current=page]:text-text"
+      {...hook}
+    >
+      <span aria-hidden className="flex size-4 items-center justify-center [&>svg]:size-4">
+        {icon}
+      </span>
+      <span className="max-w-full truncate text-meta">{label}</span>
+    </button>
+  );
 }

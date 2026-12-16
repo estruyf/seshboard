@@ -1,6 +1,6 @@
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
-import type { LogLevel } from '@seshboard/protocol';
+import { tooOldNotice, type LogLevel } from '@seshboard/protocol';
 import type { DriverStatus, ProviderAdapter, ProviderFiles } from '../provider.ts';
 import { AppServerError, createAppServer, type AppServer, type AppServerOptions, type CodexBinary } from './appServer.ts';
 import { findCodex } from './codexBinary.ts';
@@ -61,7 +61,7 @@ export function codexAccountStatus(binary: CodexBinary, { account, requiresOpena
   // A model provider that needs no OpenAI login (set in Codex's config) counts as signed in.
   const signedIn = account !== null || !requiresOpenaiAuth;
   const email = account?.type === 'chatgpt' ? account.email : null;
-  return { binary: binary.path, version: binary.version, signedIn, account: email, login: email, problem: signedIn ? null : SIGN_IN };
+  return { binary: binary.path, version: binary.version, signedIn, account: email, login: email, problem: signedIn ? null : SIGN_IN, ...(signedIn ? {} : { needsSignIn: true }) };
 }
 
 /**
@@ -86,9 +86,13 @@ export function codexProvider({ profileId, codexHome, userHome, shellEnv = async
   const folder = codexSessionsDir(codexHome);
   const lookup = binary ?? (async () => findCodex(await shellEnv(), userHome));
   // Kept once found (`codex --version` is a process of its own), and looked up again when it isn't there any more: until
-  // found, each time, so installing Codex CLI works without restarting Seshboard.
+  // found, each time, so installing Codex CLI works without restarting Seshboard. Also while it is older than Seshboard
+  // needs, so an update works without a restart too.
   let found: CodexBinary | null = null;
-  const findBinary = async () => (found ??= await lookup());
+  const findBinary = async () => {
+    if (found && tooOldNotice('codex', found.version)) found = null;
+    return (found ??= await lookup());
+  };
   const homeEnv = { CODEX_HOME: codexHome };
   // Made on the first request: a profile whose sessions are never read starts nothing.
   let made: AppServer | undefined;
@@ -102,6 +106,7 @@ export function codexProvider({ profileId, codexHome, userHome, shellEnv = async
       return codex && { ...codex, args: [...(codex.args ?? []), '-c', 'thread_unload_delay_secs=0'] };
     },
     env: async () => ({ ...(await shellEnv()), ...homeEnv }),
+    // Plan mode's `collaborationMode` is experimental.
     experimentalApi: true,
   };
   /**
@@ -142,6 +147,9 @@ export function codexProvider({ profileId, codexHome, userHome, shellEnv = async
     },
     hold: () => (disposed ? () => {} : real().hold()),
     onExit: (listener) => (disposed ? () => {} : real().onExit(listener)),
+    restart: async () => {
+      await made?.restart();
+    },
     dispose: async () => {
       disposed = true;
       const running = made;
@@ -151,7 +159,11 @@ export function codexProvider({ profileId, codexHome, userHome, shellEnv = async
   };
   /** Whether `codex` is there, and who it is signed in as (`account/read`). */
   const status = async (): Promise<DriverStatus> => {
+    const before = found;
     const codex = await findBinary().catch(() => null);
+    // Found again after an update: the process still running is the old one's, so the next request starts the new one.
+    // The client stays, with every listener on it (the driver's plan usage follows its notifications); only its process restarts.
+    if (before && codex && codex.version !== before.version) await server.restart();
     if (!codex) return { binary: null, version: null, signedIn: false, account: null, login: null, problem: INSTALL };
     try {
       return codexAccountStatus(codex, await server.request('account/read', {}));

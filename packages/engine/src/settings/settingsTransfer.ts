@@ -7,8 +7,19 @@ import {
   DEFAULT_PREFERENCES,
   Schedule,
   Trigger,
+  TriggerSettings,
+  TriggerVersion,
+  AutomationSwitch,
+  OFF_UNTIL_MAX_MS,
   Pipeline,
   isBuiltInPipeline,
+  SavedPrompt,
+  SavedPromptInput,
+  BrowserBookmark,
+  BrowserFavorite,
+  BrowserProfile,
+  LaterItem,
+  browserProfileNameClash,
   BUILTIN_PROFILE_ID,
   ExportedProfile,
   ExportedProject,
@@ -34,12 +45,21 @@ import {
   type NotificationPrefs,
   type SoundEvent,
   type SoundPrefs,
+  ATTENTION_MODE_LABEL,
+  type AttentionPrefs,
+  carryDone,
 } from '@seshboard/protocol';
 import { parseThemeFile } from '@seshboard/protocol/theme';
 import type { ActionStore } from '../actions/actionStore.ts';
 import type { ScheduleStore } from '../schedules/scheduleStore.ts';
 import type { TriggerStore } from '../triggers/triggerStore.ts';
+import type { AutomationSettingsStore } from '../triggers/automationSettings.ts';
 import type { PipelineStore } from '../pipelines/pipelineStore.ts';
+import type { SavedPromptStore } from '../prompts/savedPromptStore.ts';
+import type { LaterStore } from '../later/laterStore.ts';
+import { BrowserProfileError, type BrowserProfiles } from '../browser/profiles.ts';
+import type { BrowserBookmarks } from '../browser/bookmarks.ts';
+import type { BrowserFavorites } from '../browser/favorites.ts';
 import type { AppStateStore, JsonValue } from '../db/appState.ts';
 import { readProfileDefaults, type ProfileStore } from '../profiles/profileStore.ts';
 import { parseDefaults, type ProjectRegistry, type StoredIcon } from '../projects/projectRegistry.ts';
@@ -55,11 +75,16 @@ export const CHOICE_KEYS: Record<string, string> = {
   'editor.default': 'Default editor',
   'newSession.defaults': 'New session defaults',
   'claudeUpdate.enabled': 'Check for Claude Code updates',
+  'clone.settings': 'Clone new projects',
+  'pipelines.showBuiltIns': 'Show built-in pipelines',
   [PERSONAL_DIR_KEY]: 'Personal memory folder',
 };
 
 /** Internal bookkeeping that has no label and no line in an import: sanitizing never returns it, the default carries it. */
-type InternalPreference = 'fileLinkClickRevision';
+// The first launch setup's mark belongs to this computer: an import never sets it (it would reopen or hide the setup).
+// So do What's new's: which release it showed, and the welcome tour.
+// The helper model names a profile by this computer's own id, which means nothing in a file: it stays per computer, and a file never carries it.
+type InternalPreference = 'fileLinkClickRevision' | 'setupCompletedAt' | 'whatsNewSeen' | 'welcomeShown' | 'helperModel';
 
 const PREFERENCE_LABELS: Record<Exclude<keyof Preferences, InternalPreference>, string> = {
   colorScheme: 'Appearance',
@@ -73,6 +98,8 @@ const PREFERENCE_LABELS: Record<Exclude<keyof Preferences, InternalPreference>, 
   sidePanelOnNewSession: 'Open the side panel in new sessions',
   minimalMode: 'Minimal mode',
   codeHighlighting: 'Code highlighting',
+  companionAnimations: 'Companion animations',
+  companionViewHold: "While you're in a companion's view",
   projectColors: 'Project colours',
   fileIconTheme: 'File icons',
   confirmQuit: 'Ask before quitting',
@@ -89,6 +116,9 @@ const PREFERENCE_LABELS: Record<Exclude<keyof Preferences, InternalPreference>, 
   browserEnabled: 'Allow browser',
   webPreview: 'Allow browser previews',
   browserIntro: 'The browser card in the sidebar',
+  companionsIntro: 'The companions card in the sidebar',
+  projectTags: 'Pick a project with @',
+  projectTagsIntro: 'The project tags card in New session',
   keepAwake: 'Keep this computer awake',
   autoUpdate: 'Automatic updates',
   updateChannel: 'Update channel',
@@ -107,7 +137,7 @@ const PREFERENCE_LABELS: Record<Exclude<keyof Preferences, InternalPreference>, 
   quickStartShortcut: 'Quick start shortcut',
   quickStartBackground: 'Start quick starts in the background',
   quickStartNeedsYou: 'Show what needs you in quick start',
-  notificationsPausedUntil: 'Pause notifications',
+  notificationsPausedUntil: 'Do not disturb',
   archiveAfterDays: 'Move finished sessions to Done after',
   deleteArchived: 'Delete Done sessions',
   doneOnMerge: 'Move to Done when its pull request merges',
@@ -116,9 +146,10 @@ const PREFERENCE_LABELS: Record<Exclude<keyof Preferences, InternalPreference>, 
   escapeTwiceToStop: 'Press Esc twice to stop',
   quickReplies: 'Suggested replies',
   autoModel: 'Auto model',
-  catchUpSummaries: 'Write catch-up summaries with Haiku',
-  activitySummaries: 'Write the day in short with Haiku',
+  catchUpSummaries: 'Write catch-up summaries with the helper model',
+  activitySummaries: 'Write the day in short with the helper model',
   skimMarks: 'Let the agent mark its key sentences',
+  showThinking: 'Show thinking',
   catchUpFolded: 'Show catch-ups folded',
   resumeAtLimit: 'Resume after a usage limit resets',
   showCost: 'Show estimated cost',
@@ -129,26 +160,39 @@ const PREFERENCE_LABELS: Record<Exclude<keyof Preferences, InternalPreference>, 
   hiddenMods: 'Mods with their UI hidden',
   githubHintSeen: 'Projects that showed the GitHub CLI hint',
   providerOffersDismissed: 'Tools found on this computer, not offered again',
+  companionRulesHintDismissed: 'Companions whose hint about rules was dismissed',
+  companionThreadAskCompanion: 'Companions whose job threads send to the companion instead of the session',
+  companionThreadWidth: 'Width of a companion’s job thread',
   sidebarSort: 'Sidebar order',
   browserControl: 'Allow Seshboard to control the browser',
   browserScripts: 'Allow scripts in pages',
+  browserSearch: 'Search from the address bar',
+  browserSearchUrl: 'Custom search address',
   sidebarGroup: 'Group sidebar by',
   sidebarShowDone: 'Show Done in the sidebar',
   railHidden: 'Tools hidden from the rail',
+  railHiddenCanvases: 'Project canvases hidden from the rail',
   railApps: 'Apps pinned to the rail',
+  canvasesFolder: 'Canvases folder',
+  canvasIdleMinutes: 'Stop a canvas after it is idle for',
+  canvasPrefs: 'Your canvases: on, activity bar, Stop when idle',
+  navCanvases: 'Canvases on the activity bar',
+  canvasSessions: 'Sessions your canvases started',
   siteActions: 'Site actions',
   railOrder: 'Order of the tools on the rail',
   navRailOrder: 'Order of the views on the left rail',
   navRailHidden: 'Views hidden from the left rail',
+  navRailRemoteCompanions: 'Other computers’ companions on the left rail',
   quickActions: 'Quick actions on hover',
   quickActionsShow: 'Quick actions to show',
   githubStar: 'Star on GitHub',
   notifications: 'Notifications',
   sounds: 'Sounds',
+  attention: 'Attention',
 };
 
-/** The sounds' moments as Settings › Notifications names them. */
-const SOUND_LABELS: Record<SoundEvent, string> = { needsYou: 'Needs you', finished: 'Finished', error: 'Stopped with an error', actionEnded: 'Project action ended' };
+/** The sounds' moments as Settings › Attention names them. */
+const SOUND_LABELS: Record<SoundEvent, string> = { question: 'Asks a question', needsYou: 'Needs your OK', finished: 'Finished', error: 'Stopped with an error', actionEnded: 'Project action ended' };
 
 /** What the settings file is read from and written to. */
 export interface SettingsStores {
@@ -161,8 +205,21 @@ export interface SettingsStores {
   schedules?: ScheduleStore;
   /** Event triggers; a file's triggers are skipped without it. */
   triggers?: TriggerStore;
+  /** Triggers settings and the switches for triggers and schedules; a file's are skipped without it. */
+  automation?: AutomationSettingsStore;
+  /**
+   * Flips the switch for all triggers or a project's the way `triggers.setSwitch` does, without a choice for what came
+   * in meanwhile, so Triggers settings decide (Ask skips). Without it, the switch is only stored.
+   */
+  triggerSwitch?(scope: { kind: 'all' } | { kind: 'project'; root: string }, on: boolean, offUntil: number | null): void;
   /** Your pipelines; a file's pipelines are skipped without it. */
   pipelines?: PipelineStore;
+  /** Your saved prompts; a file's prompts are skipped without it. */
+  prompts?: SavedPromptStore;
+  /** The queue; a file's queue is skipped without it. */
+  later?: LaterStore;
+  /** Browser profiles, bookmarks and favourites; a file's browser section is skipped without them. */
+  browser?: { profiles: BrowserProfiles; bookmarks: BrowserBookmarks; favorites: BrowserFavorites };
 }
 
 export interface ExportOptions {
@@ -173,6 +230,11 @@ export interface ExportOptions {
   themes?: readonly unknown[];
   appVersion: string;
   now?: Date;
+  /**
+   * Put the triggers' history in the file: only the automatic backup before an import does. Left out: no history, so a
+   * file you export to share, or device sync's entries, never carry old prompts by accident.
+   */
+  withTriggerVersions?: boolean;
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -185,10 +247,12 @@ const listOf = (parts: Array<string | false>) => {
 const isDeleting = (value: unknown): value is { enabled: boolean; afterDays: number } => typeof value === 'object' && value !== null && 'enabled' in value && 'afterDays' in value;
 /** Notifications: only the switch. */
 const isNotifications = (value: unknown): value is NotificationPrefs => typeof value === 'object' && value !== null && Object.keys(value).length === 1 && 'enabled' in value;
-/** Sounds: "off, Needs you Ping, Finished Glass, …, 50%" (off keeps the sounds, so they show either way). */
+/** Sounds: "Needs you Ping, Finished Glass, …, 50%" (Settings › Attention's Sound column says which play). */
 const isSounds = (value: unknown): value is SoundPrefs => typeof value === 'object' && value !== null && 'byEvent' in value && 'volume' in value;
 const showSounds = (sounds: SoundPrefs) =>
-  `${sounds.enabled ? 'on' : 'off'}, ${SOUND_EVENTS.map((event) => `${SOUND_LABELS[event]} ${sounds.byEvent[event] === NO_SOUND ? 'None' : sounds.byEvent[event]}`).join(', ')}, ${Math.round(sounds.volume * 100)}%`;
+  `${SOUND_EVENTS.map((event) => `${SOUND_LABELS[event]} ${sounds.byEvent[event] === NO_SOUND ? 'None' : sounds.byEvent[event]}`).join(', ')}, ${Math.round(sounds.volume * 100)}%`;
+/** Attention: the mode's name ("Pull", "Custom"). */
+const isAttention = (value: unknown): value is AttentionPrefs => typeof value === 'object' && value !== null && 'byState' in value && 'mode' in value;
 /** Auto model: "off", or "on, picks Haiku, Sonnet and Opus, balanced". */
 const isAutoModel = (value: unknown): value is AutoModelPrefs => typeof value === 'object' && value !== null && 'allowed' in value && 'lean' in value;
 // A focus limit of null is the limit turned off.
@@ -205,6 +269,8 @@ const showValue = (value: unknown) =>
           : 'off'
       : isSounds(value)
         ? showSounds(value)
+      : isAttention(value)
+        ? ATTENTION_MODE_LABEL[value.mode]
       : isDeleting(value)
         ? value.enabled
           ? `after ${value.afterDays} days`
@@ -241,7 +307,10 @@ export function exportSettings(stores: SettingsStores, options: ExportOptions): 
     appVersion: options.appVersion,
     exportedAt: (options.now ?? new Date()).toISOString(),
   };
-  if (want.has('preferences')) file.preferences = { ...DEFAULT_PREFERENCES, ...sanitizePreferences(options.preferences) };
+  if (want.has('preferences')) {
+    const { helperModel: _perComputer, ...shared } = { ...DEFAULT_PREFERENCES, ...sanitizePreferences(options.preferences) };
+    file.preferences = shared;
+  }
   if (want.has('themes')) file.themes = (options.themes ?? []).filter((raw) => !('error' in parseThemeFile(raw)));
   if (want.has('profiles')) {
     const entries = stores.profiles.exportEntries();
@@ -267,19 +336,47 @@ export function exportSettings(stores: SettingsStores, options: ExportOptions): 
       if (projectRoot === null) global.push(action);
       else byProject.set(projectRoot, [...(byProject.get(projectRoot) ?? []), action]);
     }
-    file.actions = { global, projects: [...byProject].map(([path, actions]) => ({ path, actions })) };
+    const trusted = new Map<string, string[]>();
+    for (const { projectRoot, hash } of stores.actions.trustedAll()) trusted.set(projectRoot, [...(trusted.get(projectRoot) ?? []), hash]);
+    file.actions = {
+      global,
+      projects: [...byProject].map(([path, actions]) => ({ path, actions })),
+      order: stores.actions.orders().map(({ projectRoot, ids }) => ({ path: projectRoot, ids })),
+      trusted: [...trusted].map(([path, hashes]) => ({ path, hashes })),
+    };
   }
   if (want.has('schedules') && stores.schedules) {
-    // The last run stays here: it points at sessions on this computer.
-    file.schedules = stores.schedules.list().map(({ lastRun: _lastRun, runs: _runs, skippedRuns: _skipped, ...schedule }) => schedule);
+    // The last run stays here: it points at sessions on this computer. So does an end's count of runs (`done`).
+    file.schedules = stores.schedules.list().map(({ lastRun: _lastRun, runs: _runs, skippedRuns: _skipped, ...schedule }) => ({ ...schedule, rule: carryDone(schedule.rule, null) }));
+    if (stores.automation) file.schedulesSwitch = stores.automation.schedulesSwitch();
   }
   if (want.has('triggers') && stores.triggers) {
     // What its checks found stays here: it points at issues and sessions on this computer.
     file.triggers = stores.triggers.list().map(exportedTrigger);
+    if (options.withTriggerVersions) file.triggerVersions = stores.triggers.allVersions();
+    if (stores.automation) {
+      file.triggerSettings = stores.automation.triggerSettings();
+      file.triggerSwitches = stores.automation.projectSwitches().map(({ root, switch: value }) => ({ path: root, switch: value }));
+    }
   }
   if (want.has('pipelines') && stores.pipelines) {
     // Built-ins come with every Seshboard, and runs point at sessions on this computer: neither goes in the file.
     file.pipelines = stores.pipelines.own();
+  }
+  if (want.has('prompts') && stores.prompts) {
+    // Yours only: shared prompts are in the project's .seshboard.json, which travels with the project.
+    const global: unknown[] = [];
+    const byProject = new Map<string, unknown[]>();
+    for (const { scope, ...prompt } of stores.prompts.all()) {
+      if (scope.kind === 'global') global.push(prompt);
+      else if (scope.kind === 'personal') byProject.set(scope.root, [...(byProject.get(scope.root) ?? []), prompt]);
+    }
+    file.prompts = { global, projects: [...byProject].map(([path, prompts]) => ({ path, prompts })) };
+  }
+  if (want.has('later') && stores.later) file.later = stores.later.list();
+  if (want.has('browser') && stores.browser) {
+    // The pages' cookies and storage stay on this computer: only the profiles' names, colours and projects go.
+    file.browser = { profiles: stores.browser.profiles.list(), bookmarks: stores.browser.bookmarks.list(), favorites: stores.browser.favorites.list() };
   }
   if (want.has('choices')) {
     const choices: Record<string, JsonValue> = {};
@@ -297,7 +394,7 @@ export function exportSettings(stores: SettingsStores, options: ExportOptions): 
       owned: ids('SELECT id FROM owned_sessions ORDER BY id'),
       continued: ids('SELECT id FROM continued_sessions ORDER BY id'),
       notes: stores.db.prepare('SELECT id, note FROM session_flags WHERE note IS NOT NULL ORDER BY id').all() as Array<{ id: string; note: string }>,
-      donePrs: stores.db.prepare('SELECT id, done_pr AS pr FROM session_flags WHERE done_pr IS NOT NULL ORDER BY id').all() as Array<{ id: string; pr: number }>,
+      donePrs: stores.db.prepare('SELECT id, done_pr AS pr, merged_at AS mergedAt FROM session_flags WHERE done_pr IS NOT NULL ORDER BY id').all() as Array<{ id: string; pr: number; mergedAt: number | null }>,
       reminders: stores.db.prepare('SELECT id, remind_at AS at, reminded_at AS remindedAt FROM session_flags WHERE remind_at IS NOT NULL ORDER BY id').all() as Array<{ id: string; at: number; remindedAt: number | null }>,
     };
   }
@@ -349,6 +446,13 @@ export interface ImportOptions {
   preferences: unknown;
   /** The imported themes there are now (their files, from main), to compare with. */
   themes?: readonly unknown[];
+  /**
+   * Replace changes what the file has, but takes nothing out that it lacks and keeps the projects' order: device sync
+   * brings one entry at a time (docs/device-sync.md), and a file of one schedule must not remove the others.
+   */
+  keepUnlisted?: boolean;
+  /** Who a trigger's new version is credited to in its history: `import` (the default), or `sync` for device sync. */
+  versionBy?: 'import' | 'sync';
 }
 
 export interface ImportPlan {
@@ -383,6 +487,8 @@ const THIS_COMPUTER = process.platform === 'darwin' ? 'this Mac' : 'this compute
  */
 export function planImport(stores: SettingsStores, file: SettingsFile, options: ImportOptions): ImportPlan {
   const replace = options.mode === 'replace';
+  /** Replace's removals (and the projects' new order), unless the file is only some entries (`keepUnlisted`). */
+  const removeUnlisted = replace && !options.keepUnlisted;
   const want = new Set(options.sections);
   const present = BACKUP_SECTIONS.filter((s) => file[s] !== undefined);
   const has = (section: BackupSection) => want.has(section) && file[section] !== undefined;
@@ -413,7 +519,7 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
     const current: Preferences = { ...DEFAULT_PREFERENCES, ...sanitizePreferences(options.preferences) };
     const incoming = sanitizePreferences(file.preferences);
     for (const key of Object.keys(incoming) as Array<keyof Preferences>) {
-      if (key === 'fileLinkClickRevision') continue;
+      if (key === 'fileLinkClickRevision' || key === 'setupCompletedAt' || key === 'whatsNewSeen' || key === 'welcomeShown' || key === 'helperModel') continue;
       const value = incoming[key];
       if (same(current[key], value)) unchanged++;
       // A preference still at its default counts as never set: Merge fills it in.
@@ -513,7 +619,7 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
         });
       } else note('profiles', existing.name, 'keep', `your ${what} ${what === 'name' || what === 'colour' ? 'differs' : 'differ'}`);
     }
-    if (replace) {
+    if (removeUnlisted) {
       for (const entry of stores.profiles.exportEntries()) {
         if (entry.dir === null || kept.has(entry.id)) continue;
         note('profiles', entry.name, 'remove', 'its folder, login and sessions stay');
@@ -618,7 +724,7 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
         });
       } else note('projects', root, 'keep', `your ${what} ${what === 'name' || what === 'icon' ? 'differs' : 'differ'}`);
     }
-    if (replace) {
+    if (removeUnlisted) {
       for (const root of current.keys()) {
         if (order.includes(root)) continue;
         note('projects', root, 'remove', 'off the list; nothing on disk changes');
@@ -670,12 +776,43 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
         } else note('actions', label, 'keep', 'yours differs');
       }
     }
-    if (replace) {
+    if (removeUnlisted) {
       for (const [k, entry] of current) {
         if (seen.has(k)) continue;
         note('actions', `${entry.action.name} · ${entry.projectRoot === null ? 'all projects' : basename(entry.projectRoot)}`, 'remove');
         writes.push(() => stores.actions.remove(entry.projectRoot, entry.action.id));
       }
+    }
+    // The order you gave a project's actions: yours stays on Merge, unless you never moved them.
+    for (const { path, ids } of file.actions!.order ?? []) {
+      const root = locate(path);
+      const label = `Order of actions · ${basename(root ?? path)}`;
+      if (!root) {
+        note('actions', label, 'skip', `folder not found on ${THIS_COMPUTER}`);
+        continue;
+      }
+      const mine = stores.actions.order(root);
+      if (same(mine, ids)) unchanged++;
+      else if (replace || mine.length === 0) {
+        note('actions', label, 'change');
+        writes.push(() => stores.actions.setOrder(root, ids));
+      } else note('actions', label, 'keep', 'yours differs');
+    }
+    // Commands you approved: only ever added, so nothing approved here is taken back.
+    for (const { path, hashes } of file.actions!.trusted ?? []) {
+      const root = locate(path);
+      const label = `Approved commands · ${basename(root ?? path)}`;
+      if (!root) {
+        note('actions', label, 'skip', `folder not found on ${THIS_COMPUTER}`);
+        continue;
+      }
+      const fresh = [...new Set(hashes)].filter((hash) => !stores.actions.isTrustedHash(root, hash));
+      unchanged += hashes.length - fresh.length;
+      if (fresh.length === 0) continue;
+      note('actions', `${fresh.length} approved ${fresh.length === 1 ? 'command' : 'commands'} · ${basename(root)}`, 'add', 'they run without asking');
+      writes.push(() => {
+        for (const hash of fresh) stores.actions.trustHash(root, hash);
+      });
     }
   }
 
@@ -699,10 +836,11 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
         continue;
       }
       const missingFolder = root === null;
-      const incoming: Schedule = { ...parsed.data, ...(missingFolder ? { paused: true, pausedReason: 'Folder not found' } : {}) };
-      if (seen.has(incoming.id)) continue;
-      seen.add(incoming.id);
-      const existing = current.get(incoming.id);
+      if (seen.has(parsed.data.id)) continue;
+      seen.add(parsed.data.id);
+      const existing = current.get(parsed.data.id);
+      // An end's count of runs is this computer's: the one here stays, and a new schedule starts at 0.
+      const incoming: Schedule = { ...parsed.data, rule: carryDone(parsed.data.rule, existing?.rule), ...(missingFolder ? { paused: true, pausedReason: 'Folder not found' } : {}) };
       const detail = missingFolder ? `paused: folder not found on ${THIS_COMPUTER}` : null;
       const strip = ({ lastRun: _l, runs: _r, skippedRuns: _s, createdAt: _c, updatedAt: _u, ...rest }: Schedule) => rest;
       if (!existing) {
@@ -714,7 +852,7 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
         writes.push(() => scheduleStore.restore({ ...incoming, lastRun: existing.lastRun, runs: existing.runs, skippedRuns: existing.skippedRuns }));
       } else note('schedules', label, 'keep', 'yours differs');
     }
-    if (replace) {
+    if (removeUnlisted) {
       for (const [id, schedule] of current) {
         if (seen.has(id)) continue;
         note('schedules', schedule.name, 'remove');
@@ -755,7 +893,7 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
         writes.push(() => pipelineStore.restore({ ...incoming, createdAt: existing.createdAt }));
       } else note('pipelines', label, 'keep', 'yours differs');
     }
-    if (replace) {
+    if (removeUnlisted) {
       for (const [id, pipeline] of current) {
         if (seen.has(id)) continue;
         note('pipelines', pipeline.name, 'remove');
@@ -764,12 +902,200 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
     }
   }
 
+  // --- Saved prompts ------------------------------------------------------------------------
+  // By folder and id, like actions. Their use counts stay this computer's when one is here already.
+  if (has('prompts') && stores.prompts) {
+    const promptStore = stores.prompts;
+    const key = (root: string | null, id: string) => `${root ?? ''}\0${id}`;
+    const rootOf = (prompt: SavedPrompt) => (prompt.scope.kind === 'global' ? null : prompt.scope.root);
+    const current = new Map(promptStore.all().map((p) => [key(rootOf(p), p.id), p]));
+    const seen = new Set<string>();
+    const scopes: Array<{ path: string | null; prompts: unknown[] }> = [{ path: null, prompts: file.prompts!.global }, ...file.prompts!.projects];
+    for (const scope of scopes) {
+      const root = scope.path === null ? null : locate(scope.path);
+      const where = scope.path === null ? 'all projects' : basename(root ?? scope.path);
+      for (const [index, raw] of scope.prompts.entries()) {
+        const at = Date.now();
+        const parsed = ImportedPrompt.safeParse({ createdAt: at, updatedAt: at, uses: 0, lastUsedAt: null, ...(raw as object), scope: root === null ? { kind: 'global' } : { kind: 'personal', root } });
+        const name = (raw as { name?: unknown })?.name;
+        const label = `${parsed.success ? parsed.data.name : typeof name === 'string' ? name : `Prompt ${index + 1}`} · ${where}`;
+        if (scope.path !== null && !root) {
+          note('prompts', label, 'skip', `folder not found on ${THIS_COMPUTER}`);
+          continue;
+        }
+        if (!parsed.success) {
+          note('prompts', label, 'skip', 'not readable');
+          continue;
+        }
+        const incoming = parsed.data;
+        const k = key(root, incoming.id);
+        if (seen.has(k)) continue;
+        seen.add(k);
+        const existing = current.get(k);
+        if (!existing) {
+          note('prompts', label, 'add');
+          writes.push(() => promptStore.restore(incoming));
+        } else if (existing.name === incoming.name && existing.text === incoming.text) unchanged++;
+        else if (replace) {
+          note('prompts', label, 'change');
+          writes.push(() => promptStore.restore(incoming));
+        } else note('prompts', label, 'keep', 'yours differs');
+      }
+    }
+    if (removeUnlisted) {
+      for (const [k, prompt] of current) {
+        if (seen.has(k)) continue;
+        note('prompts', `${prompt.name} · ${prompt.scope.kind === 'global' ? 'all projects' : basename(prompt.scope.root)}`, 'remove');
+        writes.push(() => promptStore.remove(prompt.id, prompt.scope));
+      }
+    }
+  }
+
+  /**
+   * Entries kept by id (the queue, the browser's lists): added, changed on Replace, kept on Merge when yours differs,
+   * and on Replace taken out when the file doesn't have them. `read` gives an entry with this computer's folder, or a
+   * reason to skip it.
+   */
+  const byId = <T extends { id: string }>(section: BackupSection, raws: readonly unknown[], o: {
+    current: readonly T[];
+    read(raw: unknown, index: number): { entry: T; label: string } | { skip: string; label: string };
+    label(entry: T): string;
+    /** Whether two entries are the same, leaving out what is this computer's own. */
+    same(a: T, b: T): boolean;
+    save(entry: T, existing: T | undefined): void;
+    remove(entry: T): void;
+    /** A save that may be refused: its reason is noted as a skip. */
+    check?(entry: T): string | null;
+  }) => {
+    const current = new Map(o.current.map((e) => [e.id, e]));
+    const seen = new Set<string>();
+    for (const [index, raw] of raws.entries()) {
+      const read = o.read(raw, index);
+      if ('skip' in read) {
+        note(section, read.label, 'skip', read.skip);
+        continue;
+      }
+      const { entry, label } = read;
+      if (seen.has(entry.id)) continue;
+      seen.add(entry.id);
+      const existing = current.get(entry.id);
+      if (existing && o.same(existing, entry)) {
+        unchanged++;
+        continue;
+      }
+      if (existing && !replace) {
+        note(section, label, 'keep', 'yours differs');
+        continue;
+      }
+      const problem = o.check?.(entry) ?? null;
+      if (problem) {
+        note(section, label, 'skip', problem);
+        continue;
+      }
+      note(section, label, existing ? 'change' : 'add');
+      writes.push(() => o.save(entry, existing));
+    }
+    if (removeUnlisted) {
+      for (const [id, entry] of current) {
+        if (seen.has(id)) continue;
+        note(section, o.label(entry), 'remove');
+        writes.push(() => o.remove(entry));
+      }
+    }
+  };
+  /** A folder of an entry (null: everywhere) on this computer; undefined when it isn't here. */
+  const folderOf = (path: string | null): string | null | undefined => (path === null ? null : (locate(path) ?? undefined));
+  const notHere = `folder not found on ${THIS_COMPUTER}`;
+  const nameOf = (raw: unknown, fallback: string) => {
+    const value = (raw as { name?: unknown; title?: unknown; prompt?: unknown } | null) ?? {};
+    const text = [value.name, value.title, value.prompt].find((v): v is string => typeof v === 'string' && v.trim() !== '');
+    return text ? (text.length > 60 ? `${text.slice(0, 59)}…` : text) : fallback;
+  };
+
+  // --- The queue ----------------------------------------------------------------------------
+  if (has('later') && stores.later) {
+    const laterStore = stores.later;
+    const all = laterStore.list();
+    const strip = ({ position: _position, ...rest }: LaterItem) => rest;
+    byId<LaterItem>('later', file.later!, {
+      current: all,
+      read: (raw, index) => {
+        const label = nameOf(raw, `Queued prompt ${index + 1}`);
+        const from = (raw as { cwd?: unknown } | null)?.cwd;
+        const cwd = typeof from === 'string' ? folderOf(from) : null;
+        if (typeof from === 'string' && cwd === undefined) return { skip: notHere, label };
+        const parsed = LaterItem.safeParse({ position: 0, ...(raw as object), ...(typeof from === 'string' ? { cwd } : {}) });
+        return parsed.success ? { entry: parsed.data, label } : { skip: 'not readable', label };
+      },
+      label: (item) => nameOf(item, 'Queued prompt'),
+      same: (a, b) => same(strip(a), strip(b)),
+      save: (item, existing) => {
+        const { id, createdAt, waitFor, position, ...draft } = item;
+        laterStore.add(draft, { id, createdAt, waitFor, index: existing ? existing.position : position });
+      },
+      remove: (item) => laterStore.remove(item.id),
+    });
+  }
+
+  // --- Browser ------------------------------------------------------------------------------
+  if (has('browser') && stores.browser) {
+    const browser = stores.browser;
+    const withFolder = <T extends { projectRoot: string | null }>(raw: unknown, schema: { safeParse(v: unknown): { success: boolean; data?: T } }, label: string): { entry: T; label: string } | { skip: string; label: string } => {
+      const from = (raw as { projectRoot?: unknown } | null)?.projectRoot;
+      const root = typeof from === 'string' ? folderOf(from) : null;
+      if (root === undefined) return { skip: notHere, label };
+      const parsed = schema.safeParse({ ...(raw as object), projectRoot: root });
+      return parsed.success && parsed.data ? { entry: parsed.data, label } : { skip: 'not readable', label };
+    };
+    const where = (root: string | null) => (root === null ? 'all projects' : basename(root));
+    byId<BrowserProfile>('browser', file.browser!.profiles, {
+      current: browser.profiles.list(),
+      read: (raw, index) => withFolder<BrowserProfile>(raw, BrowserProfile, `Profile ${nameOf(raw, String(index + 1))}`),
+      label: (p) => `Profile ${p.name} · ${where(p.projectRoot)}`,
+      same: (a, b) => a.name === b.name && a.color === b.color && a.projectRoot === b.projectRoot,
+      check: (p) => browserProfileNameClash(browser.profiles.list(), p.name, p.projectRoot, p.id),
+      save: (p) => {
+        try {
+          browser.profiles.restore(p);
+        } catch (error) {
+          // Another profile here has its name: yours stays, the file's is left out.
+          if (!(error instanceof BrowserProfileError)) throw error;
+        }
+      },
+      remove: (p) => browser.profiles.remove(p.id),
+    });
+    byId<BrowserBookmark>('browser', file.browser!.bookmarks, {
+      current: browser.bookmarks.list(),
+      read: (raw, index) => withFolder<BrowserBookmark>(raw, BrowserBookmark, `Bookmark ${nameOf(raw, String(index + 1))}`),
+      label: (b) => `Bookmark ${b.title || b.url} · ${where(b.projectRoot)}`,
+      same: (a, b) => a.url === b.url && a.title === b.title && a.folder === b.folder && a.projectRoot === b.projectRoot && a.favicon === b.favicon && a.position === b.position,
+      save: (b) => browser.bookmarks.save(b),
+      remove: (b) => browser.bookmarks.remove(b.id),
+    });
+    byId<BrowserFavorite>('browser', file.browser!.favorites, {
+      current: browser.favorites.list(),
+      read: (raw, index) => {
+        const label = `Favourite ${nameOf(raw, String(index + 1))}`;
+        const parsed = BrowserFavorite.safeParse(raw);
+        return parsed.success ? { entry: parsed.data, label } : { skip: 'not readable', label };
+      },
+      label: (f) => `Favourite ${f.title || f.url}`,
+      same: (a, b) => a.url === b.url && a.title === b.title && a.favicon === b.favicon && a.position === b.position,
+      save: (f) => browser.favorites.save(f),
+      remove: (f) => browser.favorites.remove(f.id),
+    });
+  }
+
   // --- Event triggers -----------------------------------------------------------------------
   // By id, like schedules. Every trigger comes in paused, so it starts nothing on this computer until you have looked
   // at it and resumed it; resumed, its first check marks what is there as seen.
   if (has('triggers') && stores.triggers) {
     const triggerStore = stores.triggers;
+    const versionBy = options.versionBy ?? 'import';
     const current = new Map(triggerStore.list().map((t) => [t.id, t]));
+    // A trigger with a history here keeps its own: a file's (older, or from another computer) would push recent
+    // versions out. The import adds its one version on top, as a save does.
+    const withHistory = new Set([...current.keys()].filter((id) => triggerStore.history(id).length > 0));
     const seen = new Set<string>();
     // A trigger that starts a pipeline needs it here: one of yours, a built-in, or one this file brings.
     const pipelinesHere = new Set([
@@ -777,40 +1103,172 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
       ...(has('pipelines') && stores.pipelines ? file.pipelines!.flatMap((raw) => (typeof (raw as { id?: unknown } | null)?.id === 'string' ? [(raw as { id: string }).id] : [])) : []),
     ]);
     const pipelineHere = (id: string) => isBuiltInPipeline(id) || pipelinesHere.has(id);
-    for (const [index, raw] of file.triggers!.entries()) {
+    // Each of the file's triggers read once: what it would be here, or why it is skipped.
+    const read = file.triggers!.map((raw, index) => {
       const from = typeof (raw as { projectRoot?: unknown } | null)?.projectRoot === 'string' ? (raw as { projectRoot: string }).projectRoot : null;
       const root = from === null ? null : locate(from);
       const at = Date.now();
       const parsed = Trigger.safeParse({ createdAt: at, updatedAt: at, ...(raw as object), projectRoot: root ?? from, paused: true, pausedReason: IMPORTED_TRIGGER, failures: 0, lastError: null, blockedUntil: null, lastCheckedAt: null, seededAt: null });
       const name = (raw as { name?: unknown })?.name;
       const label = parsed.success ? parsed.data.name : typeof name === 'string' ? name : `Trigger ${index + 1}`;
-      if (!parsed.success || root === null) {
-        note('triggers', label, 'skip', from !== null && root === null ? `folder not found on ${THIS_COMPUTER}` : 'not readable');
+      const skip =
+        !parsed.success || root === null
+          ? from !== null && root === null
+            ? `folder not found on ${THIS_COMPUTER}`
+            : 'not readable'
+          : parsed.data.start.kind === 'pipeline' && !pipelineHere(parsed.data.start.pipelineId)
+            ? `its pipeline isn’t on ${THIS_COMPUTER}`
+            : null;
+      return { raw, label, skip, trigger: parsed.success ? parsed.data : null };
+    });
+    // A copy keeps its link to its original only when the original is there after the import: one the file brings, or
+    // one of yours the import doesn't take out (ids travel as they are). Device sync brings one trigger at a time, so
+    // the original may come after its copy and the link stays.
+    const triggersAfter = new Set([...read.flatMap((r) => (r.skip === null && r.trigger ? [r.trigger.id] : [])), ...(removeUnlisted ? [] : current.keys())]);
+    /** The triggers that are here after the import (added, changed or as they were), by id, with their folder here. */
+    const landed = new Map<string, string>();
+    /** Where this section's writes start: the history goes in before them, so the import's own version is the newest. */
+    const firstWrite = writes.length;
+    /** Triggers here that the import changes: what they are now goes into their history first, before anything else. */
+    const changing: string[] = [];
+    for (const { raw, label, skip, trigger } of read) {
+      if (skip !== null || !trigger) {
+        note('triggers', label, 'skip', skip ?? 'not readable');
         continue;
       }
-      if (parsed.data.start.kind === 'pipeline' && !pipelineHere(parsed.data.start.pipelineId)) {
-        note('triggers', label, 'skip', `its pipeline isn’t on ${THIS_COMPUTER}`);
-        continue;
-      }
-      const incoming = parsed.data;
+      const existing = current.get(trigger.id);
+      // A file from before copies keeps the link this one has.
+      const copiedFrom = raw && typeof raw === 'object' && !('copiedFrom' in raw) && existing ? existing.copiedFrom : trigger.copiedFrom;
+      const incoming: Trigger = { ...trigger, copiedFrom: copiedFrom && !options.keepUnlisted && !triggersAfter.has(copiedFrom.triggerId) ? null : copiedFrom };
       if (seen.has(incoming.id)) continue;
       seen.add(incoming.id);
-      const existing = current.get(incoming.id);
+      if (!existing || replace || same(exportedTrigger(existing), exportedTrigger(incoming))) landed.set(incoming.id, incoming.projectRoot);
       if (!existing) {
         note('triggers', label, 'add', 'comes in paused');
-        writes.push(() => triggerStore.restore(incoming));
+        writes.push(() => {
+          triggerStore.restore(incoming);
+          triggerStore.recordVersion(incoming.id, versionBy);
+        });
       } else if (same(exportedTrigger(existing), exportedTrigger(incoming))) unchanged++;
-      else if (replace) {
+      else if (replace && same(withoutLabels(existing), withoutLabels(incoming))) {
+        // Only its priority, name or original changed (on another computer): changed in place, so it keeps running here
+        // as it was, without a pause or a new first look.
+        note('triggers', label, 'change', null);
+        changing.push(existing.id);
+        writes.push(() => {
+          triggerStore.rename(existing.id, incoming.name);
+          triggerStore.setPriority(existing.id, incoming.priority);
+          triggerStore.setCopiedFrom(existing.id, incoming.copiedFrom);
+          triggerStore.recordVersion(existing.id, versionBy);
+        });
+      } else if (replace) {
         note('triggers', label, 'change', 'comes in paused');
-        writes.push(() => triggerStore.restore({ ...incoming, createdAt: existing.createdAt }, triggerStore.eventsOf(existing.id)));
+        changing.push(existing.id);
+        writes.push(() => {
+          triggerStore.restore({ ...incoming, createdAt: existing.createdAt, watchOnly: existing.watchOnly }, triggerStore.eventsOf(existing.id));
+          triggerStore.recordVersion(incoming.id, versionBy);
+        });
       } else note('triggers', label, 'keep', 'yours differs');
     }
-    if (replace) {
+    if (removeUnlisted) {
       for (const [id, trigger] of current) {
         if (seen.has(id)) continue;
         note('triggers', trigger.name, 'remove');
         writes.push(() => triggerStore.remove(id));
       }
+    }
+    // The history a backup carries, for the triggers that are here after the import and have none here yet (as Undo of
+    // a delete brings one back): the folder is this computer's, and each keeps its newest ones. Device sync's carry none.
+    if (Array.isArray(file.triggerVersions)) {
+      const versions = file.triggerVersions.flatMap((raw) => {
+        // The folder is swapped before the version is read, as a trigger's is: a path from another platform isn't one here.
+        const entry = raw && typeof raw === 'object' ? (raw as { triggerId?: unknown; trigger?: unknown }) : null;
+        const root = typeof entry?.triggerId === 'string' && !withHistory.has(entry.triggerId) ? landed.get(entry.triggerId) : undefined;
+        if (!entry || root === undefined || !entry.trigger || typeof entry.trigger !== 'object') return [];
+        const parsed = TriggerVersion.safeParse({ ...entry, trigger: { ...entry.trigger, id: entry.triggerId, projectRoot: root } });
+        return parsed.success ? [parsed.data] : [];
+      });
+      if (versions.length > 0) writes.splice(firstWrite, 0, () => triggerStore.addVersions(versions));
+    }
+    if (changing.length > 0) writes.splice(firstWrite, 0, () => changing.forEach((id) => triggerStore.keepCurrent(id)));
+  }
+
+  // --- Triggers settings and the switches ---------------------------------------------------
+  // This computer's own: Merge takes the file's only where yours are as they came. A switch comes in as the file has
+  // it (on, off, or off until a time); when it went off is counted from the import.
+  if (stores.automation) {
+    const automation = stores.automation;
+    /**
+     * A switch the file has off until a time that already passed, or more than a week ahead (the most a time off may
+     * be), comes in off until you turn it on: an import never turns triggers or schedules on by surprise.
+     */
+    const now = Date.now();
+    const bounded = (value: AutomationSwitch): AutomationSwitch =>
+      value.on || value.offUntil === null || (Number.isFinite(value.offUntil) && value.offUntil > now && value.offUntil <= now + OFF_UNTIL_MAX_MS) ? value : { ...value, offUntil: null };
+    /** A switch as it is compared: on, and until when; not since when. */
+    const state = (value: AutomationSwitch) => ({ on: value.on, offUntil: value.on ? null : value.offUntil });
+    const DEFAULT_SWITCH = AutomationSwitch.parse({});
+    /** A trigger switch as the file has it, through the same path as turning it on or off by hand. */
+    const flipTriggers = (scope: { kind: 'all' } | { kind: 'project'; root: string }, value: { on: boolean; offUntil: number | null }) =>
+      stores.triggerSwitch ? stores.triggerSwitch(scope, value.on, value.on ? null : value.offUntil) : automation.restoreSwitch(scope, AutomationSwitch.parse(value));
+    if (want.has('triggers') && file.triggerSettings !== undefined) {
+      // The project order is by folder: each goes where the file's folder is here (pointed elsewhere, or the same), and
+      // one not on this computer drops out, so a file from another platform still reads.
+      const raw = file.triggerSettings as { projectOrder?: unknown } | null;
+      const order = Array.isArray(raw?.projectOrder) ? raw.projectOrder.flatMap((path) => (typeof path === 'string' && isFolder(target(path)) ? [target(path)] : [])) : undefined;
+      const parsed = TriggerSettings.safeParse(raw && typeof raw === 'object' && order ? { ...raw, projectOrder: [...new Set(order)] } : raw);
+      if (!parsed.success) note('triggers', 'Triggers settings', 'skip', 'not readable');
+      else {
+        parsed.data.switch = bounded(parsed.data.switch);
+        const mine = automation.triggerSettings();
+        const comparable = (settings: TriggerSettings) => ({ ...settings, switch: state(settings.switch) });
+        if (same(comparable(mine), comparable(parsed.data))) unchanged++;
+        else if (replace || same(comparable(mine), comparable(TriggerSettings.parse({})))) {
+          note('triggers', 'Triggers settings', same(comparable(mine), comparable(TriggerSettings.parse({}))) ? 'add' : 'change', parsed.data.switch.on ? null : 'all triggers come in off');
+          writes.push(() => {
+            automation.replaceTriggerSettings({ ...parsed.data, switch: mine.switch });
+            flipTriggers({ kind: 'all' }, parsed.data.switch);
+          });
+        } else note('triggers', 'Triggers settings', 'keep', 'yours differs');
+      }
+    }
+    if (want.has('triggers') && file.triggerSwitches !== undefined) {
+      const listed = new Set<string>();
+      for (const { path, switch: raw } of file.triggerSwitches) {
+        const parsed = AutomationSwitch.safeParse(raw);
+        const label = `Triggers of ${basename(path)}`;
+        const root = locate(path);
+        if (!parsed.success || root === null) {
+          note('triggers', label, 'skip', root === null ? `folder not found on ${THIS_COMPUTER}` : 'not readable');
+          continue;
+        }
+        parsed.data = bounded(parsed.data);
+        listed.add(root);
+        const mine = automation.projectSwitch(root);
+        if (same(state(mine), state(parsed.data))) unchanged++;
+        else if (replace || same(state(mine), state(DEFAULT_SWITCH))) {
+          note('triggers', label, mine.on ? 'add' : 'change', parsed.data.on ? null : 'off');
+          writes.push(() => flipTriggers({ kind: 'project', root }, parsed.data));
+        } else note('triggers', label, 'keep', 'yours differs');
+      }
+      if (removeUnlisted) {
+        for (const { root } of automation.projectSwitches()) {
+          if (listed.has(root)) continue;
+          note('triggers', `Triggers of ${basename(root)}`, 'change', 'on');
+          writes.push(() => flipTriggers({ kind: 'project', root }, { on: true, offUntil: null }));
+        }
+      }
+    }
+    if (want.has('schedules') && file.schedulesSwitch !== undefined) {
+      const parsed = AutomationSwitch.safeParse(file.schedulesSwitch);
+      const mine = automation.schedulesSwitch();
+      if (parsed.success) parsed.data = bounded(parsed.data);
+      if (!parsed.success) note('schedules', 'All schedules', 'skip', 'not readable');
+      else if (same(state(mine), state(parsed.data))) unchanged++;
+      else if (replace || same(state(mine), state(DEFAULT_SWITCH))) {
+        note('schedules', 'All schedules', 'change', parsed.data.on ? 'on' : 'off');
+        writes.push(() => automation.restoreSwitch({ kind: 'schedules' }, parsed.data));
+      } else note('schedules', 'All schedules', 'keep', 'yours differs');
     }
   }
 
@@ -887,6 +1345,9 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
       writes.push(() => {
         const statement = stores.db.prepare('INSERT INTO session_flags (id, done_pr) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET done_pr = COALESCE(session_flags.done_pr, excluded.done_pr)');
         for (const { id, pr } of newDone) statement.run(id, pr);
+        // The label too, where the session is archived at the very time the merge moved it (the archived list above ran first).
+        const label = stores.db.prepare('UPDATE session_flags SET merged_at = ? WHERE id = ? AND archived_at = ? AND done_pr = ? AND merged_at IS NULL');
+        for (const { id, pr, mergedAt } of newDone) if (mergedAt != null) label.run(mergedAt, id, mergedAt, pr);
       });
     }
     // Reminders: added where a session has none; yours wins.
@@ -931,10 +1392,20 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
   };
 }
 
+/** A saved prompt from a file: the same checks as saving one. */
+const ImportedPrompt = SavedPrompt.extend({ name: SavedPromptInput.shape.name, text: SavedPromptInput.shape.text });
+
 /** Why an imported trigger is paused. */
 export const IMPORTED_TRIGGER = 'Imported. Check it, then resume.';
 
+/** A trigger's choices without its name, priority and original, which an import changes in place. */
+function withoutLabels(trigger: Trigger) {
+  const { name: _n, priority: _p, copiedFrom: _c, ...rest } = exportedTrigger(trigger);
+  return rest;
+}
+
 /** A trigger as the settings file has it: its choices, without what its checks found or whether it runs here. */
-function exportedTrigger({ pausedReason: _r, failures: _f, lastError: _e, blockedUntil: _b, lastCheckedAt: _l, seededAt: _s, paused: _p, createdAt: _c, updatedAt: _u, ...trigger }: Trigger) {
+// Watch only stays out like the switch: each computer keeps its own mode.
+function exportedTrigger({ pausedReason: _r, failures: _f, lastError: _e, blockedUntil: _b, lastCheckedAt: _l, seededAt: _s, paused: _p, watchOnly: _w, createdAt: _c, updatedAt: _u, ...trigger }: Trigger) {
   return trigger;
 }

@@ -118,14 +118,30 @@ export interface PathResolver {
 
 /** The most answers kept; a long session mentions far fewer paths than this. */
 const MAX_KNOWN = 5_000;
+/** How long "no such file" is believed: Claude often names a file before it writes it, and that answer must not stick. */
+export const MISSING_TTL_MS = 2_000;
 
 /**
  * A resolver that collects the paths asked for within `batchMs` and looks them up in one call (up to
  * `batchSize` per call). A failed lookup answers null without remembering it, so the path is asked
- * again the next time it renders.
+ * again the next time it renders. "No such file" is remembered for `missingTtlMs` only, as the file may be written later.
  */
-export function createPathResolver(lookup: (paths: string[]) => Promise<Array<string | null>>, { batchMs = 30, batchSize = 100 } = {}): PathResolver {
-  const known = new Map<string, string | null>();
+export function createPathResolver(
+  lookup: (paths: string[]) => Promise<Array<string | null>>,
+  { batchMs = 30, batchSize = 100, missingTtlMs = MISSING_TTL_MS, now = Date.now } = {},
+): PathResolver {
+  const answers = new Map<string, { path: string | null; at: number }>();
+  const known = {
+    get(path: string): string | null | undefined {
+      const answer = answers.get(path);
+      if (!answer) return undefined;
+      if (answer.path === null && now() - answer.at >= missingTtlMs) {
+        answers.delete(path);
+        return undefined;
+      }
+      return answer.path;
+    },
+  };
   const waiting = new Map<string, Array<(path: string | null) => void>>();
   let timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -139,8 +155,8 @@ export function createPathResolver(lookup: (paths: string[]) => Promise<Array<st
         (results) =>
           chunk.forEach(([path, callbacks], j) => {
             const result = results[j] ?? null;
-            if (known.size >= MAX_KNOWN) known.clear();
-            known.set(path, result);
+            if (answers.size >= MAX_KNOWN) answers.clear();
+            answers.set(path, { path: result, at: now() });
             callbacks.forEach((callback) => callback(result));
           }),
         () => chunk.forEach(([, callbacks]) => callbacks.forEach((callback) => callback(null))),

@@ -1,12 +1,14 @@
 import { useState, useSyncExternalStore, type ReactNode } from 'react';
-import { Bell, Check, ChevronLeft, ChevronRight, Laptop, Moon, Plug, PlugZap, Plus, Type } from 'lucide-react';
+import { Bell, Check, ChevronLeft, ChevronRight, Laptop, Moon, Plug, PlugZap, Plus, Type, Bot, NotebookText } from 'lucide-react';
 import { nameOf, type Computer } from '../lib/computers.ts';
 import { computerRowLine, pairedAgo } from '../lib/computer.ts';
 import { currentSupport, outdated, update, type PushComputers } from '../lib/push.ts';
 import type { PushPrefs } from '../lib/pushSupport.ts';
 import { TEXT_SIZES } from '../lib/textSize.ts';
+import { chooseCatchUpFirst, useCatchUpFirst } from '../lib/catchUpChoice.ts';
 import { chooseTextSize, subscribeTextSize, textSizeChoice } from '../lib/themeApply.ts';
 import { TONE_DOT } from './ConnectionStatus.tsx';
+import { anyMoment, toggleCompanion } from '../lib/pushSupport.ts';
 import { AWAY_NOTE, awayNote, MomentChoices, pushNote, switchPush, SwitchLook } from './Notifications.tsx';
 import { ColourChoices, ModeChoices } from './ThemeSheet.tsx';
 import { toast } from './Toasts.tsx';
@@ -18,7 +20,7 @@ const BUILD: string = import.meta.env.VITE_APP_BUILD ?? '';
 const ISSUES = 'https://github.com/estruyf/seshboard/issues';
 
 /**
- * The Settings page: Appearance (Theme, its colours, Text size), Notifications, the paired computers (switch to
+ * The Settings page: Appearance (Theme, its colours, Text size), Sessions (Show catch-up first, on this device), Notifications, the paired computers (switch to
  * another, pair one more), Disconnect and Forget for the one on screen, and About. Opened from the drawer and from
  * Home's `⋯`; it is a route of its own, so the back gesture returns.
  */
@@ -36,6 +38,7 @@ export function SettingsView({
   onForget,
   onBack,
   banner,
+  companions = [],
 }: {
   computers: readonly Computer[];
   /** The computer on screen: what Disconnect and Forget are about. */
@@ -52,14 +55,17 @@ export function SettingsView({
   onForget: () => void;
   onBack: () => void;
   banner: ReactNode;
+  /** The companions (#424), each with a switch for its notifications on this phone; `computer` with more than one. */
+  companions?: ReadonlyArray<{ key: string; name: string; computer?: string }>;
 }) {
   const textSize = useSyncExternalStore(subscribeTextSize, textSizeChoice);
+  const catchUpFirst = useCatchUpFirst();
   const [busy, setBusy] = useState(false);
   const support = currentSupport();
   const connected = push.targets.length > 0;
   const note = pushNote(support, connected);
   const older = outdated(push);
-  const pushOn = prefs.on && (prefs.needsYou || prefs.finished);
+  const pushOn = prefs.on && anyMoment(prefs);
   const away = awayNote(push, prefs);
   const canChange = support === 'ready' && connected && !busy;
   const change = async (run: () => Promise<PushPrefs>) => {
@@ -118,6 +124,18 @@ export function SettingsView({
             </Row>
           </Group>
 
+          <Group id="settings-sessions" title="Sessions">
+            <SwitchRow
+              icon={<NotebookText />}
+              label="Show catch-up first"
+              detail={catchUpFirst ? 'A finished session opens on its catch-up, the conversation folded under it' : 'A finished session opens on the conversation, its catch-up in one line at the top'}
+              checked={catchUpFirst}
+              disabled={false}
+              onToggle={() => chooseCatchUpFirst(!catchUpFirst)}
+              hook="catch-up-first"
+            />
+          </Group>
+
           <Group id="settings-notifications" title="Notifications" note={note}>
             <SwitchRow icon={<Bell />} label="Push notifications" detail="When Claude needs you or finishes" checked={pushOn} disabled={!canChange} onToggle={() => void change(() => switchPush(push, !pushOn))} hook="push" />
             {pushOn && (
@@ -126,6 +144,23 @@ export function SettingsView({
                 <p className="border-t border-border px-3 py-2 text-meta text-muted">{AWAY_NOTE}</p>
               </div>
             )}
+            {/* A switch per companion: off, that companion's pushes don't come to this phone. */}
+            {companions.map((c) => {
+                const on = !prefs.mutedCompanions.includes(c.key);
+                return (
+                  <SwitchRow
+                    key={c.key}
+                    icon={<Bot />}
+                    label={c.name}
+                    detail={`Its notifications${c.computer ? ` from ${c.computer}` : ''}`}
+                    checked={pushOn && on}
+                    disabled={!canChange || !pushOn}
+                    onToggle={() => void change(() => update(push, { mutedCompanions: toggleCompanion(prefs, c.key, !on) }))}
+                    border
+                    hook={`companion:${c.name}`}
+                  />
+                );
+              })}
             {away && (
               <p className="border-t border-border px-3 py-2 text-ui text-text" data-remote-push-away-outdated>
                 {away}

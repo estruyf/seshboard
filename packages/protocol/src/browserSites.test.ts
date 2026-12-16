@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { browserAccess, browserAnswerOf, browserCallDetail, browserInstructions, browserPromptText, browserToolOf, browserToolsFor, isLocalSite, normaliseSite, siteAllowed, siteLabel, siteOf, toCallToolResult, withSite } from './browserSites.ts';
+import { browserAccess, browserAnswerOf, browserCallDetail, browserInstructions, browserPromptText, browserToolOf, isLocalSite, normaliseSite, siteAllowed, siteLabel, siteOf, withSite } from './browserSites.ts';
+import { toCallToolResult } from './blocked.ts';
 
 describe('browser sites', () => {
   it('reads a page’s site as its origin', () => {
@@ -78,12 +79,10 @@ describe('browser sites', () => {
     expect(browserToolOf('mcp__visualize__show_widget')).toBeNull();
   });
 
-  it('offers evaluate and network only with scripts on, and says when to use read', () => {
-    expect(browserToolsFor(false)).toEqual(['open', 'snapshot', 'read', 'click', 'type', 'press', 'screenshot', 'console']);
-    expect(browserToolsFor(true)).toEqual(expect.arrayContaining(['evaluate', 'network']));
-    expect(browserInstructions(false)).toContain('Use read instead of snapshot');
-    expect(browserInstructions(false)).not.toContain('evaluate');
-    expect(browserInstructions(true)).toContain('ask the user first');
+  it('says when to use read, and that scripts may be off but are worth a call', () => {
+    expect(browserInstructions()).toContain('Use read instead of snapshot');
+    expect(browserInstructions()).toContain('Allow scripts in pages, which can be off: call the one you need anyway');
+    expect(browserInstructions()).toContain('ask the user first');
   });
 });
 
@@ -97,8 +96,8 @@ describe('the browser tools’ guard', () => {
   });
 
   it('refuses scripts while they are off, wherever the page is', () => {
-    expect(browserAccess({ ...base, scripts: false, tool: 'evaluate', url: 'http://localhost:5173/' })).toEqual({ refuse: expect.stringContaining('Settings › Browser › Allow scripts in pages') });
-    expect(browserAccess({ ...base, scripts: false, tool: 'network', url: 'https://contoso.sharepoint.com/' })).toMatchObject({ refuse: expect.any(String) });
+    expect(browserAccess({ ...base, scripts: false, tool: 'evaluate', url: 'http://localhost:5173/' })).toEqual({ blocked: 'scripts-off' });
+    expect(browserAccess({ ...base, scripts: false, tool: 'network', url: 'https://contoso.sharepoint.com/' })).toEqual({ blocked: 'scripts-off' });
     expect(browserAccess({ ...base, scripts: false, tool: 'read', url: 'http://localhost:5173/' })).toEqual({ allow: true });
   });
 

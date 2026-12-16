@@ -1,19 +1,21 @@
-import { AtSign, Camera, ClipboardPaste, Copy, CornerDownLeft, ImagePlus, MessageCircleQuestion, Paperclip, Scissors, TextSelect } from 'lucide-react';
+import { AtSign, Camera, ClipboardPaste, Copy, CornerDownLeft, ImagePlus, ListEnd, MessageCircleQuestion, Paperclip, Plus, Scissors, Send, TextSelect, X } from 'lucide-react';
 import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { blanksLeftText, blanksOf, githubUrl, joinPath, linkLabel, MAX_LINKS_PER_MESSAGE, MAX_SIDE_QUESTION_LENGTH, promptPreview, uniqueLabel, type ContextItem, type GithubListItem, type GithubSearchResult, type ImageAttachment, type SavedPrompt, type SessionSummary, type SlashCommand } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { Button } from '../ui/Button.tsx';
 import { attachmentsAfterSend, textAfterSend } from './afterSend.ts';
 import { AttachmentThumbs, DropOverlay } from './Attachments.tsx';
-import { addChips, isLongPaste, pastedItem, pasteTooLongReason, promptWithContext, tooLongReason, type ContextChip } from './contextItems.ts';
+import { addChips, chipToken, isLongPaste, pastedItem, pasteTooLongReason, promptWithContext, tooLongReason, type ContextChip } from './contextItems.ts';
 import { ContextTray } from './ContextTray.tsx';
+import { PastedTextDialog } from './PastedTextDialog.tsx';
 import { useComposerTargets } from '../../state/composerTargets.ts';
 import { hasContent } from '../../state/drafts.ts';
 import { ComposerTray, type TrayUsage } from './ComposerTray.tsx';
 import { paletteRoom, type PaletteRoom } from './paletteRoom.ts';
 import { filled, registerModComposer } from '../mods/modComposer.ts';
 import { useDrafts, type ComposerDraft } from '../../state/draftsStore.ts';
-import { Menu, type MenuEntry } from '../Menu.tsx';
+import { Menu, useMenu, type MenuEntry } from '../Menu.tsx';
+import { ATTACH_FOLDED, ATTACH_INLINE, FOOTER_WORD, FOOTER_WORD_ICON } from './footerFit.ts';
 import { countRender, RENDER_COUNTS } from '../../lib/renderCounts.ts';
 import { contextMenuPoint, isContextMenuKey, type ContextMenuPoint } from '../../lib/contextMenu.ts';
 import { onFirstLine, onLastLine, revealCaret, textareaRows } from './caretLine.ts';
@@ -22,22 +24,33 @@ import { MAX_ATTACHMENTS, mergeAttachments } from './images.ts';
 import { screenshotOutcome } from './screenshot.ts';
 import { PromptHistory, recallAnnouncement, routeArrow, type Recall } from './promptHistory.ts';
 import { askFromBox, joinSideToken, SIDE_DESCRIPTION, SIDE_TOKEN, sideKey, splitSideToken, withSideCommand } from './sideToken.ts';
-import { tokenAtCaret } from './tokens.ts';
+import { tokenAtCaret, tokenSpan } from './tokens.ts';
 import { ultrathinkSend } from './ultrathink.ts';
 import { UltrathinkMirror } from './UltrathinkMirror.tsx';
 import { hasMarks, splitMarks } from './messageMarks.ts';
+import { padTag, removeTag, stripTagPads, tagBeforeCaret, tagIndex, type TagLook } from './tags.ts';
 import { useUltrathink } from '../../state/ultrathinkStore.ts';
+import { focusHeld } from '../../lib/focusHeld.ts';
 import { branchOf, linkableSessions } from './sessionLinks.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
+import { companionOptions, type CompanionPick } from '../../state/companions.ts';
+import { remoteCompanionEntries } from '../../state/remoteCompanions.ts';
+import { useComputers } from '../../state/computersStore.ts';
+import { CompanionAvatar } from '../companions/CompanionAvatar.tsx';
+import { ComputerChip } from '../computers/ComputerChip.tsx';
+import { useCompanions } from '../../state/companionsStore.ts';
+import { useProjects } from '../../state/projectsStore.ts';
+import { ProjectIcon } from '../ProjectIcon.tsx';
 import { useHosts } from '../../state/hostsStore.ts';
 import { shortAge } from '../../lib/format.ts';
 import { useAttachments } from './useAttachments.ts';
-import { ariaShortcut, formatKeys, keysFor, matches, type ShortcutId } from '../../lib/shortcuts.ts';
+import { ariaShortcut, formatKeys, keysFor, matches, modKey, type ShortcutId } from '../../lib/shortcuts.ts';
 import { submitKey } from '../newSession/startMenu.ts';
 import { blanksLeft, fillMessage, scopeKey, slashScore, startFill, type FillState } from '../savedPrompts/fillModel.ts';
 import { PromptFiller, type PromptFillerHandle } from '../savedPrompts/PromptFiller.tsx';
 import { engineClient, useSavedPrompts, useSavedPromptsStore } from '../savedPrompts/savedPromptsStore.ts';
 import { PromptIcon, ScopeTag } from '../savedPrompts/ScopeTag.tsx';
+import { BUILT_IN_PROMPTS, isBuiltInPrompt, startValues } from '../savedPrompts/builtInPrompts.ts';
 import { GithubHint, GithubList } from '../github/GithubList.tsx';
 import { pastedGithubLink, rowsOf, SEARCH_DEBOUNCE_MS, withoutLink } from '../github/githubList.ts';
 import { chipItem, reasonLine } from '../github/githubText.ts';
@@ -48,6 +61,8 @@ import { EscapeStopHint } from './EscapeStopHint.tsx';
 import { useEscapeStop } from './useEscapeStop.ts';
 import { quickReplyLabel, quickReplyOf } from './quickReply.ts';
 import { startFromGithub } from '../../state/githubStartStore.ts';
+import { blockedIn, type BlockedReason } from '@seshboard/protocol/bridge';
+import { BlockedError } from '../blocked/BlockedFix.tsx';
 
 /**
  * New session's box: 210px at rest in three columns, 140px in two, and it grows with the text until the column has no
@@ -57,10 +72,19 @@ import { startFromGithub } from '../../state/githubStartStore.ts';
 const LARGE_BOX = 'max-h-80 min-h-24 @min-[860px]/new-session:max-h-none @min-[860px]/new-session:min-h-[140px] @min-[1200px]/new-session:min-h-[210px] [@media(max-height:680px)]:@min-[860px]/new-session:min-h-24';
 
 /**
- * A row of the /, @ or # list; `prompt` makes it a saved prompt rather than a command, `session` a session to link,
- * `github` an issue or pull request to attach.
+ * A row of the /, @ or # list; `prompt` makes it a saved prompt rather than a command, `builtIn` a command that fills
+ * the box with a prompt Seshboard ships (`/create-canvas`), `session` a session to link, `github` an issue or pull
+ * request to attach.
  */
-type PaletteItem = { value: string; label: string; detail: string; prompt?: SavedPrompt; session?: SessionSummary; github?: GithubListItem };
+type PaletteItem = { value: string; label: string; detail: string; prompt?: SavedPrompt; builtIn?: SavedPrompt; session?: SessionSummary; github?: GithubListItem; project?: TagProject; companion?: CompanionPick };
+
+/** A project the `@` list offers on New session (`ComposerProps.projectTags`). */
+export interface TagProject {
+  root: string;
+  name: string;
+  /** Its branch, or its folder. */
+  detail: string;
+}
 interface Palette {
   kind: 'slash' | 'file' | 'issue';
   /** Where the token being completed starts (the `/`, `@` or `#`). */
@@ -109,6 +133,13 @@ export interface ComposerProps {
   controls?: ReactNode;
   /** A line inside the box, right above its buttons (New session: what switching to another provider turned off). */
   above?: ReactNode;
+  /** A strip at the top of the box, over the text (a companion's chat: the message you reply to). */
+  top?: ReactNode;
+  /**
+   * Sees a key in the box before anything else does; true when it used it (a companion's chat: ⌥↑ and ⌥↓ through the
+   * messages, R to reply). The box then does nothing more with it.
+   */
+  onKeyFirst?(event: KeyboardEvent<HTMLTextAreaElement>): boolean;
   /** Tools on the tray's right, for a session that has them. */
   tools?: (() => void) | null;
   /** Usage on the tray's right, before the context ring (plan usage and cost, or another provider's premium requests). */
@@ -153,6 +184,11 @@ export interface ComposerProps {
   /** Returning `false` means nothing was sent (the focus limit asked and you cancelled): the prompt stays as it is. */
   onSubmit(text: string, attachments: ImageAttachment[], requested?: boolean, parts?: SentParts): Promise<void | false> | void | false;
   onInterrupt?(): void;
+  /**
+   * Sends what Claude waits for (a command, an agent) to the background, on its shortcut (Ctrl+B); only given while
+   * there is one to send. The button for it is Run in background in `submitControl`'s menu.
+   */
+  onBackground?(): void;
   /** The agent that works in this session ("Claude", "GitHub Copilot"), named where Esc and Stop stop it. Claude when unset. */
   agent?: string;
   /**
@@ -182,6 +218,16 @@ export interface ComposerProps {
    * goes to Claude. Without it, `@` only lists files.
    */
   links?: { sessionId: string | null; root: string | null };
+  /**
+   * New session with project tags on: the `@` list offers these projects above sessions and files. Picking one takes
+   * the `@` and what was typed after it out of the text, and what is in the box goes along to that project's prompt.
+   */
+  projectTags?: {
+    list(query: string): TagProject[];
+    onPick(root: string): void;
+    /** The project picked with `@`: its tag in the text (`@acme-store`), drawn as a pill. Taking the tag out calls `onRemove`. */
+    current?: { token: string; root: string; onRemove(): void };
+  };
   /**
    * Issues and pull requests: `#` at the start of a word lists the project's (`root`) open ones, and a pasted link to
    * one offers to attach it. Only in a project with a remote on GitHub; without gh, one hint per project.
@@ -290,10 +336,10 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   /** The word ultrathink, and a known slash command at the start: drawn under the text, in colour. */
   const commandNames = useMemo(() => props.commands.map((c) => c.name), [props.commands]);
   // A side question and the context after a filled prompt don't run commands.
-  const marks = useMemo(() => splitMarks(text, { commands: sideToken || fillState ? [] : commandNames, ultrathink: !!props.ultrathink }), [text, commandNames, props.ultrathink, sideToken, fillState]);
-  const marked = hasMarks(marks);
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  /** The last send was stopped by something you can change (a setting, a login): the notice offers that, and to send again. */
+  const [refused, setRefused] = useState<BlockedReason | null>(null);
   const [shooting, setShooting] = useState(false);
   // Every system has an area picker (on Linux, a screenshot tool); main says when none is installed.
   const canShoot = typeof window.seshboard?.takeScreenshot === 'function';
@@ -308,6 +354,133 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   // A queued item has no draft: its chips live here, and go back to the queue with it.
   const [localChips, setLocalChips] = useState<ContextChip[]>(NO_CHIPS);
   const chips = draftKey !== undefined ? storedChips : localChips;
+
+  // Tags in the text, drawn as pills: the project picked with @ (New session), and each chip whose tag is in the text
+  // (a file's @ mention, a linked session's @label, an issue's #148). A chip with its tag in the text leaves the tray.
+  const tagNow = props.projectTags?.current;
+  // In the text a tag stands with its padding (`padTag`), which makes room for the pill.
+  const tagToken = tagNow ? padTag(tagNow.token) : null;
+  const chipTags = useMemo(
+    () => chips.flatMap((chip) => {
+      const token = chipToken(chip, props.cwd ?? null);
+      return token ? [{ id: chip.id, token: padTag(token) }] : [];
+    }),
+    [chips, props.cwd],
+  );
+  const chipTagsInText = useMemo(() => chipTags.filter((tag) => tagIndex(text, tag.token) >= 0), [chipTags, text]);
+  const trayChips = useMemo(() => (chipTagsInText.length ? chips.filter((chip) => !chipTagsInText.some((tag) => tag.id === chip.id)) : chips), [chips, chipTagsInText]);
+  const tagTokens = useMemo(() => [...(tagToken ? [tagToken] : []), ...chipTagsInText.map((tag) => tag.token)], [tagToken, chipTagsInText]);
+  const tagRoot = tagNow?.root ?? null;
+  const tagLooks = useMemo(() => {
+    const looks = new Map<string, TagLook>();
+    for (const chip of chips) {
+      const token = chipTagsInText.find((tag) => tag.id === chip.id)?.token;
+      if (!token) continue;
+      if (chip.kind === 'file') looks.set(token, { kind: chip.directory ? 'folder' : 'file' });
+      else if (chip.kind === 'session') looks.set(token, { kind: 'session' });
+      else if (chip.kind === 'github') looks.set(token, { kind: chip.type });
+      else if (chip.kind === 'text') looks.set(token, { kind: 'paste' });
+    }
+    if (tagToken) looks.set(tagToken, { kind: 'project', ...(tagRoot ? { root: tagRoot } : {}) });
+    return looks;
+  }, [chips, chipTagsInText, tagToken, tagRoot]);
+  const marks = useMemo(() => splitMarks(text, { commands: sideToken || fillState ? [] : commandNames, ultrathink: !!props.ultrathink, tags: tagTokens }), [text, commandNames, props.ultrathink, sideToken, fillState, tagTokens]);
+  const marked = hasMarks(marks);
+
+  const dropChips = (ids: readonly string[]) => {
+    if (!ids.length) return;
+    if (draftKey !== undefined) useDrafts.getState().removeContext(draftKey, [...ids]);
+    else setLocalChips((current) => current.filter((chip) => !ids.includes(chip.id)));
+  };
+  const onTagRemoved = useRef(tagNow?.onRemove);
+  onTagRemoved.current = tagNow?.onRemove;
+  /** The project's tag was in the text since the project was picked: once it is gone, so is the project. */
+  const tagSeen = useRef(false);
+  /** The chips whose tag has been in the text: once it is gone, so is the chip. */
+  const chipsSeen = useRef(new Set<string>());
+  useEffect(() => {
+    chipsSeen.current = new Set();
+  }, [draftKey]);
+  /** Takes a pill's tag out of the text, and what it added with it: the project, or the chip. */
+  const removePill = (token: string) => {
+    const el = ref.current;
+    const removed = removeTag(text, token);
+    setTagX(null);
+    if (removed) {
+      setText(removed.text);
+      requestAnimationFrame(() => el?.setSelectionRange(removed.caret, removed.caret));
+    }
+    if (token === tagToken) {
+      tagSeen.current = false;
+      onTagRemoved.current?.();
+      return;
+    }
+    const ids = chipTags.filter((tag) => tag.token === token).map((tag) => tag.id);
+    for (const id of ids) chipsSeen.current.delete(id);
+    dropChips(ids);
+  };
+  useEffect(() => {
+    if (!tagToken) return;
+    if (tagIndex(text, tagToken) >= 0) tagSeen.current = true;
+    else if (tagSeen.current) {
+      tagSeen.current = false;
+      onTagRemoved.current?.();
+    }
+  }, [text, tagToken]);
+  // A chip's tag deleted from the text, any way: the chip goes too.
+  useEffect(() => {
+    const gone: string[] = [];
+    for (const tag of chipTags) {
+      if (tagIndex(text, tag.token) >= 0) chipsSeen.current.add(tag.id);
+      else if (chipsSeen.current.has(tag.id)) {
+        chipsSeen.current.delete(tag.id);
+        gone.push(tag.id);
+      }
+    }
+    dropChips(gone);
+  }, [text, chipTags]);
+  // The project changed another way (the list, the route's ×): the old tag leaves the text.
+  const lastTag = useRef(tagToken);
+  useEffect(() => {
+    const previous = lastTag.current;
+    lastTag.current = tagToken;
+    tagSeen.current = tagToken !== null && tagIndex(text, tagToken) >= 0;
+    if (previous && previous !== tagToken) setText((current) => removeTag(current, previous)?.text ?? current);
+  }, [tagToken]);
+  /** The pasted text open in its dialog, from a click on its pill. */
+  const [pasteOpen, setPasteOpen] = useState<string | null>(null);
+  /** A click on a pasted text's pill (with no text selected) opens it, as a click on its card in the tray does. */
+  const openPastePill = (event: { clientX: number; clientY: number; currentTarget: HTMLTextAreaElement }) => {
+    const el = event.currentTarget;
+    if (el.selectionStart !== el.selectionEnd) return;
+    for (const pill of tagWrap.current?.querySelectorAll<HTMLElement>('[data-tag-kind="paste"]') ?? []) {
+      const over = [...pill.getClientRects()].some((r) => event.clientX >= r.left && event.clientX <= r.right && event.clientY >= r.top && event.clientY <= r.bottom);
+      const id = over ? chipTagsInText.find((tag) => tag.token === pill.dataset.tagPill)?.id : undefined;
+      if (id) return setPasteOpen(id);
+    }
+  };
+  const pasteChip = pasteOpen ? chips.find((chip): chip is Extract<ContextChip, { kind: 'text' }> => chip.id === pasteOpen && chip.kind === 'text') : undefined;
+  /** The pill under the pointer, and where its × shows (relative to the box's wrapper). */
+  const [tagX, setTagX] = useState<{ token: string; left: number; top: number } | null>(null);
+  const tagWrap = useRef<HTMLDivElement>(null);
+  const trackTagHover = (event: { clientX: number; clientY: number }) => {
+    const wrap = tagWrap.current;
+    if (!wrap) return;
+    const box = wrap.getBoundingClientRect();
+    for (const pill of wrap.querySelectorAll<HTMLElement>('[data-tag-pill]')) {
+      const rects = [...pill.getClientRects()];
+      const last = rects.at(-1);
+      // A little room around the pill, and up to the × over its corner.
+      const over = rects.some((r) => event.clientX >= r.left - 4 && event.clientX <= r.right + 10 && event.clientY >= r.top - 10 && event.clientY <= r.bottom + 4);
+      if (over && last && pill.dataset.tagPill) return setTagX({ token: pill.dataset.tagPill, left: last.right - box.left - 6, top: last.top - box.top - 9 });
+    }
+    setTagX(null);
+  };
+  /** Replaces a text chip's text (a pasted text, edited); empty text removes the chip. */
+  const editChipText = (id: string, value: string) => {
+    if (draftKey !== undefined) return useDrafts.getState().editContextText(draftKey, id, value);
+    setLocalChips((current) => current.flatMap((chip) => (chip.id !== id ? [chip] : chip.kind !== 'text' ? [chip] : value.trim() ? [{ ...chip, text: value }] : [])));
+  };
   const addContext =
     draftKey !== undefined
       ? (items: readonly ContextItem[]) => useDrafts.getState().addContext(draftKey, items)
@@ -315,7 +488,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
         ? (items: readonly ContextItem[]) => setLocalChips((current) => addChips(current, items))
         : undefined;
   const { attachments, setAttachments, addFiles, onPaste: pasteImages, drop } = useAttachments({ initial: saved?.attachments, rootRef, textareaRef: ref, cwd: props.cwd, disabledReason: props.disabledReason, setText, onNotice: setNotice, onContext: addContext });
-  /** Images are attached; a long text becomes a Pasted text card (where the box keeps chips), so the box stays quick. */
+  /** Images are attached; a long text becomes a Pasted text tag where it was pasted (where the box keeps chips), so the box stays quick. */
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
     pasteImages(event);
     if (event.defaultPrevented) return;
@@ -327,11 +500,20 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     } else if (addContext && isLongPaste(pasted)) {
       event.preventDefault();
       setNotice(null);
-      addContext([pastedItem(pasted, chips)]);
+      const item = pastedItem(pasted, chips);
+      // Its tag goes where the text would have, as a pill, with a space on each side so it reads as a tag.
+      const el = event.currentTarget;
+      const [start, end] = [el.selectionStart, el.selectionEnd];
+      const live = el.value;
+      const before = live.slice(0, start);
+      const tag = `${before && !/\s$/.test(before) ? ' ' : ''}${padTag(`@${item.label}`)} `;
+      setText(`${before}${tag}${live.slice(end).replace(/^ /, '')}`);
+      requestAnimationFrame(() => el.setSelectionRange(start + tag.length, start + tag.length));
+      addContext([item]);
     } else {
       // A link to an issue or pull request goes in as text; a hint offers to attach it, where gh can read it.
       const link = addContext && githubRoot && client ? pastedGithubLink(pasted) : null;
-      if (link) void githubStatus(client!, githubRoot!).then((status) => status.available && setPasteOffer(link), () => {});
+      if (link) void githubStatus(client!, githubRoot!).then((status) => status.available && ref.current?.value.includes(link.url) && setPasteOffer(link), () => {});
     }
   };
   /** Right-click (or Shift+F10) in the box: Electron has no menu of its own, so Cut, Copy, Paste and Select all are here. */
@@ -360,6 +542,10 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   const githubHintFor = useRef<number | null>(null);
   /** A link to an issue or pull request was pasted: offer to attach it (the link stays text unless you do). */
   const [pasteOffer, setPasteOffer] = useState<ReturnType<typeof pastedGithubLink>>(null);
+  // The offer goes once its link leaves the box: edited out, sent, or the draft swapped for another.
+  useEffect(() => {
+    if (pasteOffer && !text.includes(pasteOffer.url)) setPasteOffer(null);
+  }, [text, pasteOffer]);
   const githubRoot = props.github?.root ?? null;
   const ids = useId();
   // Esc stops Claude, by default only when pressed twice, so a stray one never stops a turn.
@@ -428,6 +614,8 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     }
   }, []);
   const lastKey = useRef(draftKey);
+  /** A project was picked from the `@` list: the next key is its, and the box goes along whatever that key holds. */
+  const carryToPicked = useRef(false);
   useEffect(() => {
     const store = useDrafts.getState();
     if (draftKey === lastKey.current) {
@@ -438,9 +626,18 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     lastKey.current = draftKey;
     const fromPreset = presetApplied.current;
     presetApplied.current = false;
+    const picked = carryToPicked.current;
+    carryToPicked.current = false;
     // The preset's text is written under the new key on the next pass.
     if (fromPreset || draftKey === undefined) return;
     const target = store.drafts[draftKey];
+    if (picked && previous !== undefined) {
+      // What is in the box goes along, over a prompt the project kept from before: the box is what you see and meant.
+      if (store.drafts[previous]) store.moveDraft(previous, draftKey);
+      else store.removeDraft(draftKey);
+      store.setDraft(draftKey, { text: joinSideToken(sideToken, text), attachments, fill: fillState });
+      return;
+    }
     if (target && hasContent(target)) {
       loadText(target.text);
       setAttachments(target.attachments);
@@ -463,11 +660,13 @@ export const Composer = memo(function Composer(props: ComposerProps) {
 
   // Opened from the Unsent list or ⌘P: focus, caret at the end.
   const focusRequest = useDrafts((s) => (draftKey !== undefined && s.focus?.key === draftKey ? s.focus.nonce : null));
-  // A box that can't take focus yet (connecting, its folder not known yet) keeps the request until it can.
+  // A box that can't take focus yet (connecting, its folder not known yet) keeps the request until it can. A soft one
+  // (a companion opened) leaves the focus with a dialog or a permission card that holds it.
   useEffect(() => {
     if (focusRequest === null || props.disabledReason) return;
+    const soft = !!useDrafts.getState().focus?.soft;
     useDrafts.getState().clearFocus();
-    caretToEnd(true);
+    caretToEnd(!(soft && focusHeld()));
   }, [focusRequest, props.disabledReason]);
 
   // Quote in reply (or a prompt put here for you, `plain`): it goes at the end, as if typed (so ⌘Z takes it out), and the caret under it.
@@ -478,7 +677,8 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     const el = ref.current;
     const edit = quoteRequest.plain ? appendText(el?.value ?? text, quoteRequest.text) : appendQuote(el?.value ?? text, quoteRequest.text, quoteRequest.heading);
     if (!edit) return;
-    if (!el || el.disabled) return setText((current) => current + edit.insert);
+    // Soft (a companion opened with a message): the text goes in, but a dialog or a permission card keeps the focus.
+    if (!el || el.disabled || (quoteRequest.soft && focusHeld())) return setText((current) => current + edit.insert);
     history.current!.reset();
     closePalette();
     el.focus();
@@ -592,7 +792,13 @@ export const Composer = memo(function Composer(props: ComposerProps) {
         .slice(0, 60)
         .map(({ c }) => ({ value: `/${c.name}`, label: `/${c.name}`, detail: c.argumentHint ? `${c.argumentHint} · ${c.description}` : c.description }));
       // /btw only makes a token at the start of the box; Claude Code's own /btw is never listed.
-      const commands = !side ? listed : token.start === 0 ? withSideCommand(listed, q, { value: SIDE_TOKEN, label: SIDE_TOKEN, detail: SIDE_DESCRIPTION }) : listed.filter((item) => item.value !== SIDE_TOKEN);
+      const withSide = !side ? listed : token.start === 0 ? withSideCommand(listed, q, { value: SIDE_TOKEN, label: SIDE_TOKEN, detail: SIDE_DESCRIPTION }) : listed.filter((item) => item.value !== SIDE_TOKEN);
+      // Seshboard's own prompts (/create-canvas) fill the box, so only at its start, and only where saved prompts work.
+      const builtIns: PaletteItem[] =
+        promptsFor && token.start === 0
+          ? BUILT_IN_PROMPTS.filter((b) => slashScore(q, b.command, b.description) !== null).map((b) => ({ value: `/${b.command}`, label: `/${b.command}`, detail: b.description, builtIn: b.prompt }))
+          : [];
+      const commands = [...builtIns, ...withSide.filter((item) => !builtIns.some((b) => b.value === item.value))];
       // Saved prompts come first, most recently used first while nothing is typed.
       const prompts: PaletteItem[] = !promptsFor
         ? []
@@ -605,14 +811,31 @@ export const Composer = memo(function Composer(props: ComposerProps) {
       const items = [...prompts, ...commands];
       return setPalette(items.length ? { kind: 'slash', start: token.start, items, active: 0 } : null);
     }
-    // Sessions to link come first, at once; files follow when the search answers.
+    // Projects (New session with project tags on), then sessions to link, come first, at once; files follow when the search answers.
+    const projectItems: PaletteItem[] = (props.projectTags?.list(token.query) ?? []).map((project) => ({ value: `project:${project.root}`, label: project.name, detail: project.detail, project }));
+    // A companion at the start of a session's box (#424): the message goes to it, with this session linked. Other
+    // computers' companions follow this one's, marked with their computer; an offline one shows, and can't be picked.
+    const companionItems: PaletteItem[] = (() => {
+      if (token.start !== 0 || !props.links?.sessionId) return [];
+      const { status, lists } = useComputers.getState();
+      const remote = remoteCompanionEntries(status?.computers ?? [], lists);
+      return companionOptions(useCompanions.getState().companions, token.query, props.links.sessionId, remote).map((companion) => ({
+        value: `companion:${companion.key}`,
+        label: companion.mention,
+        detail: companion.unavailable ?? `Send to ${companion.name}${companion.computer ? ` on ${companion.computer.name}` : ''}, with this session linked`,
+        companion,
+      }));
+    })();
     const linked = new Set(chips.flatMap((c) => (c.kind === 'session' ? [c.sessionId] : [])));
-    const sessionItems: PaletteItem[] =
-      props.links && addContext
+    const sessionItems: PaletteItem[] = [
+      ...companionItems,
+      ...projectItems,
+      ...(props.links && addContext
         ? linkableSessions(useSessions.getState().sessions.values(), { selfId: props.links.sessionId, root: props.links.root, query: token.query })
             .filter((session) => !linked.has(session.id))
             .map((session) => ({ value: `session:${session.id}`, label: session.title, detail: branchOf(session) ?? '', session }))
-        : [];
+        : []),
+    ];
     setPalette(sessionItems.length ? { kind: 'file', start: token.start, items: sessionItems, active: 0 } : null);
     if (!client || !props.cwd) return;
     client.call('files.search', { cwd: props.cwd, query: token.query, limit: 8 }).then(
@@ -692,7 +915,8 @@ export const Composer = memo(function Composer(props: ComposerProps) {
 
   /** Starts filling a saved prompt in the box: focus on its first empty blank (or the text under it, without blanks). */
   const startPrompt = (prompt: SavedPrompt) => {
-    setFill(startFill(prompt));
+    // A built-in prompt's choices start on their usual option (/create-canvas: this project).
+    setFill({ ...startFill(prompt), values: startValues(prompt) });
     history.current!.reset();
     requestAnimationFrame(() => {
       if (blanksOf(prompt.text).length) fillerRef.current?.focusBlank();
@@ -741,19 +965,44 @@ export const Composer = memo(function Composer(props: ComposerProps) {
       return;
     }
     // A saved prompt goes over the text, to be filled in; the / and what was typed after it go, the rest stays as what is sent after it.
-    if (item.prompt) {
+    const prompt = item.prompt ?? item.builtIn;
+    if (prompt) {
       setText(`${text.slice(0, palette.start)}${text.slice(caret).replace(/^ /, '')}`.trim());
       closePalette();
-      startPrompt(item.prompt);
+      startPrompt(prompt);
       return;
     }
-    // An issue or pull request from the # list becomes a chip; the # and what was typed after it go.
-    if (item.github && addContext) {
-      const end = palette.start + 1 + (/^[^\s#]*/.exec(text.slice(palette.start + 1))?.[0].length ?? 0);
-      setText(`${text.slice(0, palette.start)}${text.slice(end).replace(/^ /, '')}`);
+    /**
+     * A tag goes in place of the `@` or `#` and the word typed after it, found in the box's own text now (`tokenSpan`):
+     * the list may have opened a while ago. Without the sign any more, it goes in at the caret.
+     */
+    const putTag = (tag: string, sign: '@' | '#') => {
+      const live = el.value;
+      const span = tokenSpan(live, caret, palette.start, sign) ?? { start: caret, end: caret };
+      setText(`${live.slice(0, span.start)}${tag}${live.slice(span.end).replace(/^ /, '')}`);
       closePalette();
+      const position = span.start + tag.length;
+      requestAnimationFrame(() => el.setSelectionRange(position, position));
+    };
+    // A companion: its name opens the message, which then goes to it (`parseCompanionAddress`).
+    if (item.companion) {
+      // Offline, or no chat yet: the row says why, and stays.
+      if (item.companion.unavailable) return;
+      putTag(`${item.companion.mention} `, '@');
+      return;
+    }
+    // An issue or pull request from the # list: its #148 stays in the text, as a pill, with its chip.
+    if (item.github && addContext) {
+      putTag(`${padTag(`#${item.github.number}`)} `, '#');
       addContext([chipItem(item.github)]);
-      requestAnimationFrame(() => el.setSelectionRange(palette.start, palette.start));
+      return;
+    }
+    // A project from the @ list (New session): its tag goes in the text, and New session moves to it.
+    if (item.project && props.projectTags) {
+      // The tag stays in the text, as a pill: `@acme-store `, in place of the @ and what was typed after it.
+      putTag(`${padTag(`@${item.project.name}`)} `, '@');
+      carryToPicked.current = true;
+      props.projectTags.onPick(item.project.root);
       return;
     }
     // A session from the @ list: its label stays in the text, so the sentence still reads, and it becomes a chip.
@@ -765,23 +1014,16 @@ export const Composer = memo(function Composer(props: ComposerProps) {
         return;
       }
       const label = uniqueLabel(linkLabel(item.session.title), linkedNow.map((c) => (c as { label: string }).label));
-      const mention = `@${label} `;
-      // The `@` and what was typed after it go, wherever the caret is by now.
-      const end = palette.start + 1 + (/^[^\s@]*/.exec(text.slice(palette.start + 1))?.[0].length ?? 0);
-      setText(`${text.slice(0, palette.start)}${mention}${text.slice(end).replace(/^ /, '')}`);
-      closePalette();
+      putTag(`${padTag(`@${label}`)} `, '@');
       addContext([{ kind: 'session', sessionId: item.session.id, label }]);
-      const position = palette.start + mention.length;
-      requestAnimationFrame(() => el.setSelectionRange(position, position));
       return;
     }
     // A file from the @ list becomes a chip; the @ and what was typed after it go.
     if (palette.kind === 'file' && addContext && cwd) {
-      const next = `${text.slice(0, palette.start)}${text.slice(caret).replace(/^ /, '')}`;
-      setText(next);
-      closePalette();
-      addContext([{ kind: 'file', path: joinPath(cwd, item.value.slice(1)), directory: false }]);
-      requestAnimationFrame(() => el.setSelectionRange(palette.start, palette.start));
+      // Its @ mention stays in the text, as a pill.
+      const file: ContextItem = { kind: 'file', path: joinPath(cwd, item.value.slice(1)), directory: false };
+      putTag(`${padTag(chipToken(file, cwd)!)} `, '@');
+      addContext([file]);
       return;
     }
     const next = `${text.slice(0, palette.start)}${item.value} ${text.slice(caret)}`;
@@ -839,6 +1081,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     // Said here rather than as the engine's "Invalid params": the text stays, so you can trim it.
     const tooLong = tooLongReason(value);
     if (tooLong) return setNotice(tooLong);
+    setRefused(null);
     setSending(true);
     setNotice(null);
     closePalette();
@@ -846,8 +1089,8 @@ export const Composer = memo(function Composer(props: ComposerProps) {
       if ((await send(value, sentAttachments, { typed, context: sentChips.map(({ id: _id, ...item }) => item as ContextItem) })) === false) return;
       if (sendWord.consume) useUltrathink.getState().set(armedKey!, false);
       if (sentFill) {
-        // Counted for the order of the lists; a prompt deleted meanwhile just isn't.
-        void engineClient()?.call('savedPrompts.used', { id: sentFill.prompt.id, scope: sentFill.prompt.scope }).catch(() => {});
+        // Counted for the order of the lists; a prompt deleted meanwhile just isn't, and a built-in one is in none.
+        if (!isBuiltInPrompt(sentFill.prompt)) void engineClient()?.call('savedPrompts.used', { id: sentFill.prompt.id, scope: sentFill.prompt.scope }).catch(() => {});
         setFill((current) => (current === sentFill ? null : current));
       }
       if (sentChips.length) {
@@ -862,7 +1105,9 @@ export const Composer = memo(function Composer(props: ComposerProps) {
       closePalette();
     } catch (error) {
       // The text stays in the box, so trying again is one Enter away.
-      setNotice(`Not sent: ${error instanceof Error ? error.message : String(error)}`);
+      const reason = blockedIn(error);
+      if (reason) setRefused(reason);
+      else setNotice(`Not sent: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
       setSending(false);
       ref.current?.focus();
@@ -925,6 +1170,18 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (!event.nativeEvent.isComposing && props.onKeyFirst?.(event)) {
+      event.preventDefault();
+      return;
+    }
+    // Backspace right after a tag takes the whole tag out, and what it added with it (the project, the chip).
+    const box = event.currentTarget;
+    const pill = event.key === 'Backspace' && !event.altKey && !modKey(event) && box.selectionStart === box.selectionEnd ? tagTokens.find((token) => tagBeforeCaret(text, box.selectionStart, token)) : undefined;
+    if (pill) {
+      event.preventDefault();
+      removePill(pill);
+      return;
+    }
     if (isContextMenuKey(event)) {
       event.preventDefault();
       setMenuAt(contextMenuPoint(null, event.currentTarget.getBoundingClientRect(), window.innerHeight));
@@ -1040,6 +1297,10 @@ export const Composer = memo(function Composer(props: ComposerProps) {
       if (document.querySelector('[role=dialog], [role=alertdialog], [role=menu], [role=listbox], [data-context-breakdown]')) return;
       event.preventDefault();
       escapeStop.press();
+    // Ctrl+Alt+B is AltGr+B on a Windows layout that types a character there (`{` on Czech, Slovak, Hungarian, Croatian).
+    } else if (matches(event.nativeEvent, 'claude.background') && props.running && props.onBackground && !event.nativeEvent.getModifierState('AltGraph')) {
+      event.preventDefault();
+      props.onBackground();
     } else if (matches(event.nativeEvent, 'mode.cycle') && props.onCycleMode) {
       event.preventDefault();
       props.onCycleMode();
@@ -1089,6 +1350,19 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   };
   const hasText = !!text.trim() || chips.length > 0 || !!fillState;
   const hasMessage = hasText || attachments.length > 0;
+  /** The attach buttons as one menu, for a box too narrow to show them in a row. */
+  const attachMenu = useMenu();
+  const attachMoreRef = useRef<HTMLButtonElement>(null);
+  const attachEntries = (): MenuEntry[] => {
+    // The menu hands focus back to "+" as it closes; what was picked runs after that, so it can move focus on.
+    const run = (command: () => void) => () => setTimeout(command, 0);
+    return [
+      { label: 'Attach images', icon: <ImagePlus size={13} />, disabled, onSelect: run(() => fileRef.current?.click()), data: { 'data-attach-menu-images': true } },
+      ...(canShoot ? [{ label: 'Take a screenshot', icon: <Camera size={13} />, hint: formatKeys(keysFor('composer.screenshot')), disabled: disabled || shooting, onSelect: run(() => void screenshot()), data: { 'data-attach-menu-screenshot': true } }] : []),
+      ...(addContext ? [{ label: 'Add context', icon: <Paperclip size={13} />, hint: formatKeys(keysFor('composer.add-context')), disabled: disabled || !cwd, onSelect: run(openPicker), data: { 'data-attach-menu-context': true } }] : []),
+      ...(cwd ? [{ label: props.links ? 'Mention a file or session' : 'Mention a file', icon: <AtSign size={13} />, hint: '@', disabled: disabled || sideToken, onSelect: run(mention), data: { 'data-attach-menu-mention': true } }] : []),
+    ];
+  };
   const attach = (
     <>
       <input
@@ -1103,6 +1377,8 @@ export const Composer = memo(function Composer(props: ComposerProps) {
           e.target.value = '';
         }}
       />
+      {/* In a very narrow box these fold into the "+" after them (footerFit.ts). */}
+      <span className={ATTACH_INLINE}>
       <Button
         variant="quiet"
         size="sm"
@@ -1154,6 +1430,23 @@ export const Composer = memo(function Composer(props: ComposerProps) {
           data-mention
         />
       )}
+      </span>
+      <span className={ATTACH_FOLDED}>
+        <Button
+          ref={attachMoreRef}
+          variant="quiet"
+          size="sm"
+          iconOnly
+          icon={<Plus size={15} />}
+          aria-label="Add images, context or a mention"
+          aria-haspopup="menu"
+          aria-expanded={!!attachMenu.at}
+          onClick={() => (attachMenu.at ? attachMenu.close() : attachMenu.openAbove(attachMoreRef.current!))}
+          disabled={disabled}
+          data-attach-more
+        />
+      </span>
+      {attachMenu.at && <Menu x={attachMenu.at.x} y={attachMenu.at.y} above width={240} label="Add to the message" anchor={attachMoreRef} onClose={attachMenu.close} entries={attachEntries()} />}
     </>
   );
 
@@ -1214,7 +1507,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
           className={`absolute right-0 left-0 z-10 max-h-72 overflow-y-auto rounded-lg border overlay ${paletteSide}`}
           style={room ? { maxHeight: room.height } : undefined}
           role="listbox"
-          aria-label={palette.kind === 'slash' ? (palette.items[0]?.prompt ? 'Saved prompts and commands' : 'Commands') : palette.items[0]?.session ? 'Sessions and files' : 'Files'}
+          aria-label={palette.kind === 'slash' ? (palette.items[0]?.prompt ? 'Saved prompts and commands' : 'Commands') : palette.items[0]?.project ? 'Projects, sessions and files' : palette.items[0]?.session ? 'Sessions and files' : 'Files'}
           data-palette
         >
           {palette.items.map((item, i) => {
@@ -1228,12 +1521,10 @@ export const Composer = memo(function Composer(props: ComposerProps) {
                       ? 'Commands'
                       : null
                   : null
-                : palette.items[0]?.session
-                  ? i === 0
-                    ? 'Sessions'
-                    : !item.session && palette.items[i - 1]?.session
-                      ? 'Files'
-                      : null
+                : palette.items[0]?.session || palette.items[0]?.project
+                  ? i === 0 || atGroup(palette.items[i - 1]!) !== atGroup(item)
+                    ? atGroup(item)
+                    : null
                   : null;
             return (
               <Fragment key={item.value}>
@@ -1252,9 +1543,19 @@ export const Composer = memo(function Composer(props: ComposerProps) {
                   }}
                   className={`flex w-full cursor-default items-baseline gap-3 px-3 py-1.5 text-left hover:bg-accent/10 ${i === palette.active ? 'bg-accent/15' : ''}`}
                   data-saved-prompt-option={item.prompt ? item.prompt.id : undefined}
+                  data-built-in-prompt={item.builtIn ? item.builtIn.id : undefined}
                   data-link-option={item.session ? item.session.id : undefined}
+                  data-project-tag-option={item.project ? item.project.root : undefined}
+                  data-companion-option={item.companion ? item.companion.name : undefined}
+                  data-companion-option-computer={item.companion?.computer ? item.companion.computer.name : undefined}
+                  data-companion-option-offline={item.companion?.offline || undefined}
+                  aria-disabled={item.companion?.unavailable ? true : undefined}
                 >
-                  {item.session ? (
+                  {item.companion ? (
+                    <CompanionOption pick={item.companion} detail={item.detail} />
+                  ) : item.project ? (
+                    <ProjectTagOption project={item.project} />
+                  ) : item.session ? (
                     <LinkOption session={item.session} />
                   ) : item.prompt ? (
                     <>
@@ -1285,6 +1586,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
         data-side-question={sideToken || undefined}
         data-composer-card
       >
+        {props.top}
         {fillState && (
           <>
             <PromptFiller
@@ -1303,7 +1605,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
           </>
         )}
         <ContextTray
-          chips={chips}
+          chips={trayChips}
           cwd={cwd}
           className="mb-2"
           onRemove={(id) => {
@@ -1311,11 +1613,28 @@ export const Composer = memo(function Composer(props: ComposerProps) {
             else useDrafts.getState().removeContext(draftKey, [id]);
             ref.current?.focus();
           }}
-          onEditText={(id, value) => {
-            if (draftKey !== undefined) return useDrafts.getState().editContextText(draftKey, id, value);
-            setLocalChips((current) => current.flatMap((chip) => (chip.id !== id ? [chip] : chip.kind !== 'text' ? [chip] : value.trim() ? [{ ...chip, text: value }] : [])));
-          }}
+          onEditText={editChipText}
         />
+        {pasteChip && (
+          <PastedTextDialog
+            inline
+            label={pasteChip.label}
+            text={pasteChip.text}
+            onSave={(value) => {
+              // Saved empty, the chip goes, and its tag with it.
+              if (!value.trim()) removePill(padTag(`@${pasteChip.label}`));
+              else editChipText(pasteChip.id, value);
+            }}
+            onRemove={() => {
+              setPasteOpen(null);
+              removePill(padTag(`@${pasteChip.label}`));
+            }}
+            onClose={() => {
+              setPasteOpen(null);
+              ref.current?.focus();
+            }}
+          />
+        )}
         {reply && (
           <div className="mb-2 flex min-w-0 items-center gap-1.5" data-quick-reply-row>
             <Button
@@ -1367,8 +1686,29 @@ export const Composer = memo(function Composer(props: ComposerProps) {
             </span>
           )}
           {/* The wrapper holds the box's place in the row, so the coloured copy of the text can sit over exactly the box. */}
-          <div className={`relative min-w-0 ${props.large ? 'flex min-h-0 flex-[0_1_auto] flex-col' : 'flex-1'}`}>
-          {marked && <UltrathinkMirror text={text} parts={marks} textarea={ref} className={boxType} disabled={disabled} />}
+          <div
+            ref={tagWrap}
+            className={`relative min-w-0 ${props.large ? 'flex min-h-0 flex-[0_1_auto] flex-col' : 'flex-1'}`}
+            onMouseMove={tagTokens.length ? trackTagHover : undefined}
+            onMouseLeave={tagTokens.length ? () => setTagX(null) : undefined}
+          >
+          {tagX && tagTokens.includes(tagX.token) && (
+            // Over the pill's corner: a pill can't make room for it without moving every letter after it.
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label={`Remove ${stripTagPads(tagX.token)}`}
+              data-tooltip={`Remove ${stripTagPads(tagX.token)}`}
+              data-tag-remove
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => removePill(tagX.token)}
+              className="absolute z-10 grid size-4 place-items-center rounded-full bg-card text-muted shadow-sm ring-1 ring-edge hover:text-text"
+              style={{ left: tagX.left, top: tagX.top }}
+            >
+              <X size={10} aria-hidden />
+            </button>
+          )}
+          {marked && <UltrathinkMirror text={text} parts={marks} textarea={ref} className={boxType} disabled={disabled} tagLooks={tagLooks} />}
           <textarea
             data-composer
             data-history={props.history?.length ?? 0}
@@ -1399,7 +1739,6 @@ export const Composer = memo(function Composer(props: ComposerProps) {
                 return;
               }
               setText(el.value);
-              if (pasteOffer && !el.value.includes(pasteOffer.url)) setPasteOffer(null);
               updatePalette(el.value, el.selectionStart);
               // After the box has grown (or not, at its full height): before the next paint, so nothing jumps.
               requestAnimationFrame(() => revealCaret(el));
@@ -1407,6 +1746,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
             onKeyDown={onKeyDown}
             {...deadKeyWrap(setText)}
             onPaste={onPaste}
+            onClick={chipTagsInText.length ? openPastePill : undefined}
             onContextMenu={(e) => {
               e.preventDefault();
               const pointer = e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : null;
@@ -1431,6 +1771,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
             {notice}
           </p>
         )}
+        {refused && <BlockedError reason={refused} again="Send again" onAgain={() => void submitRef.current()} onDismiss={() => setRefused(null)} className="mt-1.5" />}
         {props.above}
         {/* The box's own row: what goes into the message on the left, what sends or asks it on the right. How it runs is on the tray. */}
         <div className="mt-1.5 flex items-center gap-x-2" data-composer-footer>
@@ -1444,9 +1785,9 @@ export const Composer = memo(function Composer(props: ComposerProps) {
           <span id={`${ids}-hint`} className="sr-only">
             {sideToken ? 'Enter asks about this session. The answer is not added to the conversation. Backspace at the start goes back to a message.' : props.running ? `${escapeStop.twice ? 'Esc twice stops' : 'Esc stops'} ${props.agent ?? 'Claude'}.${props.runningHint ? ` ${props.runningHint}` : props.secondary ? ` ${formatKeys(keysFor(props.secondary.shortcut))} sends now.` : ''}` : `/ for commands, @ for files${githubRoot ? ', # for issues' : ''}${props.onCycleMode ? ', ⇧Tab to change mode' : ''}.`}
           </span>
-          <div className="ml-auto flex shrink-0 items-center gap-1.5" data-composer-footer-end>
+          <div className="ml-auto flex min-w-0 items-center gap-1.5" data-composer-footer-end>
             {/* Said when it changes; empty (but there) once every required blank is filled. */}
-            <span role="status" aria-live="polite" className={`text-meta text-caution ${left.length ? '' : 'sr-only'}`} data-blanks-left={left.length || undefined}>
+            <span role="status" aria-live="polite" className={`min-w-0 truncate text-meta text-caution ${left.length ? '' : 'sr-only'}`} data-blanks-left={left.length || undefined}>
               {left.length ? blanksLeftText(left.length) : ''}
             </span>
             <EscapeStopHint armed={escapeStop.armed} agent={props.agent} />
@@ -1467,7 +1808,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
             )}
             {props.dropHint && !text && attachments.length === 0 && !disabled && <span className="text-meta text-muted @max-[860px]:hidden">Paste or drop images and files</span>}
             {side && (
-              <span className="relative flex">
+              <span className="relative flex shrink-0">
                 <Button
                   variant="side"
                   size="lg"
@@ -1489,8 +1830,9 @@ export const Composer = memo(function Composer(props: ComposerProps) {
             {sideToken ? null : (
               <>
                 {props.running && props.onInterrupt && (
-                  <Button variant="danger" size="lg" icon={<span className="size-2 rounded-[2px] bg-current" aria-hidden />} onClick={props.onInterrupt} data-tooltip={`Stop ${props.agent ?? 'Claude'} (${formatKeys(keysFor('claude.stop'))}${escapeStop.twice ? ' twice' : ''})`} data-composer-stop>
-                    Stop
+                  <Button variant="danger" size="lg" icon={<span className="size-2 rounded-[2px] bg-current" aria-hidden />} onClick={props.onInterrupt} data-tooltip={`Stop ${props.agent ?? 'Claude'} (${formatKeys(keysFor('claude.stop'))}${escapeStop.twice ? ' twice' : ''})`} data-composer-stop className="shrink-0">
+                    {/* In a narrow box only the square shows; the word stays for screen readers, the tooltip says the rest. */}
+                    <span className={FOOTER_WORD}>Stop</span>
                   </Button>
                 )}
                 {props.submitControl ? (
@@ -1506,17 +1848,20 @@ export const Composer = memo(function Composer(props: ComposerProps) {
                   })
                 ) : (
                   // A disabled button gets no hover, so the reason it's unavailable sits on this wrapper.
-                  <span className="flex" data-tooltip={!sending ? (props.disabledReason ?? (left.length ? `Fill in the prompt first: ${blanksLeftText(left.length)}` : !hasMessage ? 'Type a message first' : undefined)) : undefined}>
+                  <span className="flex shrink-0" data-tooltip={!sending ? (props.disabledReason ?? (left.length ? `Fill in the prompt first: ${blanksLeftText(left.length)}` : !hasMessage ? 'Type a message first' : undefined)) : undefined}>
                     <Button
                       variant="primary"
                       size="lg"
                       kbd={props.submitHint && !sending ? props.submitHint : undefined}
+                      // In a narrow box only the icon shows: a paper plane, or Queue's own while Claude works.
+                      icon={<span className={FOOTER_WORD_ICON}>{props.running && !props.submitLabel ? <ListEnd size={14} /> : <Send size={14} />}</span>}
+                      data-tooltip={sending ? 'Sending…' : (props.submitLabel ?? (props.running ? 'Queue' : 'Send'))}
                       data-composer-submit
                       onClick={() => void submit()}
                       disabled={disabled || sending || !hasMessage || left.length > 0}
                       className={`disabled:pointer-events-none ${minimal ? 'rounded-full!' : ''}`}
                     >
-                      {sending ? 'Sending…' : (props.submitLabel ?? (props.running ? 'Queue' : 'Send'))}
+                      <span className={FOOTER_WORD}>{sending ? 'Sending…' : (props.submitLabel ?? (props.running ? 'Queue' : 'Send'))}</span>
                     </Button>
                   </span>
                 )}
@@ -1531,6 +1876,45 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     </div>
   );
 });
+
+/** The heading of an `@` list row's group: projects, then sessions, then files. */
+const atGroup = (item: PaletteItem) => (item.companion ? 'Companions' : item.project ? 'Projects' : item.session ? 'Sessions' : 'Files');
+
+/**
+ * A companion in the `@` list: its face and name, then for one on another computer its computer ("on involv-elio",
+ * the monitor chip), dimmed with "offline" while that computer is away. Twins say where each is.
+ */
+function CompanionOption({ pick, detail }: { pick: CompanionPick; detail: string }) {
+  const look = pick.look ?? { name: pick.name, appearance: 'initial' as const, body: 'blob' as const, color: 'violet' as const };
+  return (
+    <span className={`flex min-w-0 flex-1 items-center gap-2 ${pick.offline ? 'opacity-60' : ''}`}>
+      <CompanionAvatar companion={look} state="default" size={16} labelled={false} />
+      <span className="shrink-0 text-ui font-semibold text-text">{pick.name}</span>
+      {pick.computer ? (
+        <ComputerChip name={pick.computer.name} computerId={pick.computer.id} offline={pick.offline} size="row">
+          {pick.offline ? `on ${pick.computer.name}, offline` : `on ${pick.computer.name}`}
+        </ComputerChip>
+      ) : (
+        pick.twin && <span className="shrink-0 text-meta text-muted">on this computer</span>
+      )}
+      <span className="min-w-0 truncate text-meta text-muted">{detail}</span>
+    </span>
+  );
+}
+
+/** A project in New session's `@` list: its icon, name and branch (or folder). */
+function ProjectTagOption({ project }: { project: TagProject }) {
+  const info = useProjects((s) => s.projects.get(project.root));
+  return (
+    <>
+      <span className="shrink-0 self-center">
+        <ProjectIcon project={info} root={project.root} size={14} />
+      </span>
+      <span className="min-w-0 shrink truncate text-ui font-semibold text-text">{project.name}</span>
+      <span className="min-w-0 truncate font-mono text-meta text-muted">{project.detail}</span>
+    </>
+  );
+}
 
 /** A session in the `@` list: its status dot, title, branch and how long ago it was active. */
 function LinkOption({ session }: { session: SessionSummary }) {

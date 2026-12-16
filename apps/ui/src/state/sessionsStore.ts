@@ -16,9 +16,9 @@ import { toast } from './toastStore.ts';
  * on another computer, or that computer's page (`useComputers` says which). `activity` is what you did per day, `upcoming` is everything queued and
  * scheduled (`useUpcoming` has its filters).
  */
-export type MainView = 'session' | 'new' | 'settings' | 'projects' | 'project' | 'usage' | 'remote' | 'upcoming' | 'activity' | 'browser';
-/** The pages of Settings, listed in its own sidebar. */
-export type SettingsSection = 'general' | 'browser' | 'theme' | 'sidebar' | 'sessions' | 'projects' | 'conversation' | 'mods' | 'notifications' | 'focus' | 'profiles' | 'usage' | 'memory' | 'prompts' | 'pipelines' | 'vscode' | 'browserExtension' | 'remote' | 'backup' | 'diagnostics' | 'about';
+export type MainView = 'session' | 'new' | 'settings' | 'projects' | 'project' | 'usage' | 'remote' | 'upcoming' | 'triggers' | 'activity' | 'browser' | 'canvas';
+/** The pages of Settings, listed in its own sidebar (`settingsSections.ts`). */
+export type SettingsSection = 'overview' | 'general' | 'theme' | 'notifications' | 'browser' | 'sessions' | 'profiles' | 'newSessions' | 'conversation' | 'usage' | 'memory' | 'remote' | 'extensions' | 'sync' | 'prompts' | 'pipelines' | 'triggers' | 'companions' | 'canvases' | 'mods' | 'diagnostics' | 'about';
 
 /** Shown when there is no room for another pane (a session opened beside, or a pane dropped where it doesn't fit). */
 const NO_ROOM = 'There is no room for that. Make the window larger or close a pane first.';
@@ -71,6 +71,8 @@ interface SessionsState {
   patchSummary(id: string, patch: Partial<Pick<SessionSummary, 'unread' | 'viewedAt' | 'archivedAt' | 'note'>>): void;
   /** Shows a session in the active pane (or focuses the pane already showing it). */
   select(id: string | null): void;
+  /** Shows a session alone, in one pane (a companion's view: its chat, or one of its sessions). */
+  showAlone(id: string): void;
   /** Opens a session in a new pane next to the active one (`planOpen`); with no room, says so in a toast instead. */
   openBeside(id: string): void;
   /** Drops a session on a part of a pane or along an edge of the window (`planDrop`): one already open moves there, a new one docks (or replaces a pane's session in its centre). With no room, says so. */
@@ -83,6 +85,8 @@ interface SessionsState {
   closeSession(): void;
   /** Closes the panes showing any of these sessions (after archiving them); the others take the space, and with none left, Home shows. */
   closeSessions(ids: readonly string[]): void;
+  /** A session went on under another id (/clear): its pane shows the new one. */
+  followSession(from: string, to: string): void;
   /** Shows Home: what needs you, what is working, and your projects. */
   goHome(): void;
   /** Makes the pane showing a session the active one. */
@@ -132,7 +136,7 @@ export const useSessions = create<SessionsState>()((set) => ({
   layout: null,
   paneIds: [],
   view: 'session',
-  settingsSection: 'general',
+  settingsSection: 'overview',
   settingsFrom: 'session',
   newSessionRequest: 0,
   filter: '',
@@ -158,6 +162,10 @@ export const useSessions = create<SessionsState>()((set) => ({
     if (id && showElsewhere(id)) return;
     set((s) => ({ ...apply(s, panes.showSession(now(s), id)), view: 'session' }));
   },
+  showAlone: (id) => {
+    if (showElsewhere(id)) return;
+    set((s) => ({ ...apply(s, panes.showSession(panes.NO_PANES, id)), view: 'session' }));
+  },
   openBeside: (id) => {
     if (showElsewhere(id)) return;
     const out = panes.openBeside(now(useSessions.getState()), id, useTilingArea.getState().size);
@@ -174,6 +182,7 @@ export const useSessions = create<SessionsState>()((set) => ({
   closeOtherPanes: () => set((s) => apply(s, panes.closeOthers(now(s)))),
   closeSession: () => set((s) => ({ ...apply(s, panes.NO_PANES), view: 'session' })),
   closeSessions: (ids) => set((s) => apply(s, panes.closeSessions(now(s), ids))),
+  followSession: (from, to) => set((s) => apply(s, panes.followSession(now(s), from, to))),
   goHome: () => set((s) => ({ ...apply(s, panes.NO_PANES), view: 'session' })),
   focusPane: (id) => set((s) => apply(s, panes.focusPane(now(s), id))),
   focusWay: (way) => set((s) => apply(s, panes.focusWay(now(s), way))),
@@ -231,6 +240,8 @@ export interface SessionRowData {
   isWorktree: boolean;
   live: LiveSession | null;
   summary: SessionSummary | null;
+  /** A run row's pull request, while its merge keeps it in Done (a session's is in `summary.mergedPr`). */
+  mergedPr?: number | null;
   pinned: boolean;
   archivedAt: number | null;
   /** When the user unarchived it by hand: in the main list until there's activity after it. */

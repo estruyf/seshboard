@@ -2,17 +2,17 @@
  * The agents Seshboard reads sessions from. Claude Code is always on; the others stay hidden until a profile of theirs
  * is added in Settings › Profiles. Kept free of zod for the renderer.
  */
-export const SESSION_PROVIDERS = ['claude', 'copilot', 'codex', 'antigravity'] as const;
+export const SESSION_PROVIDERS = ['claude', 'copilot', 'codex', 'antigravity', 'vibe'] as const;
 export type SessionProvider = (typeof SESSION_PROVIDERS)[number];
 
 /** The providers besides Claude Code, which can be allowed or not. */
-export const OPTIONAL_PROVIDERS = ['copilot', 'codex', 'antigravity'] as const satisfies readonly SessionProvider[];
+export const OPTIONAL_PROVIDERS = ['copilot', 'codex', 'antigravity', 'vibe'] as const satisfies readonly SessionProvider[];
 export type OptionalProvider = (typeof OPTIONAL_PROVIDERS)[number];
 
-export const PROVIDER_NAMES: Record<SessionProvider, string> = { claude: 'Claude Code', copilot: 'GitHub Copilot', codex: 'OpenAI Codex', antigravity: 'Google Antigravity' };
+export const PROVIDER_NAMES: Record<SessionProvider, string> = { claude: 'Claude Code', copilot: 'GitHub Copilot', codex: 'OpenAI Codex', antigravity: 'Google Antigravity', vibe: 'Mistral Vibe' };
 
 /** The short name in copy around the message box ("What should Copilot work on?"). */
-export const PROVIDER_SHORT_NAMES: Record<SessionProvider, string> = { claude: 'Claude', copilot: 'Copilot', codex: 'Codex', antigravity: 'Antigravity' };
+export const PROVIDER_SHORT_NAMES: Record<SessionProvider, string> = { claude: 'Claude', copilot: 'Copilot', codex: 'Codex', antigravity: 'Antigravity', vibe: 'Vibe' };
 
 /** Who works in a session of a provider this build doesn't know (a newer computer's), at the start of a sentence. */
 export const UNKNOWN_AGENT = 'The agent';
@@ -99,6 +99,10 @@ export function switchNotice(losses: readonly SwitchLoss[], provider: SessionPro
 
 /** A control another provider doesn't have yet says why: "Not with GitHub Copilot yet". */
 export const notWithYet = (provider: SessionProvider): string => `Not with ${PROVIDER_NAMES[provider]} yet`;
+
+/** Why a companion can't Check in or be Proactive on an agent: Antigravity's own settings can let tools run unasked, so a look can't be kept read-only. The others have none yet. */
+export const noLookLine = (agent: string): string =>
+  agent === PROVIDER_NAMES.antigravity ? `Check in and Proactive are off with ${agent}, because its own settings can let tools run without asking.` : `Check in and Proactive are not available with ${agent} yet.`;
 
 /** A session's provider: summaries from before providers existed (and the phone's) have none, and are Claude's. */
 export const providerOf = (session: { provider?: SessionProvider | null | undefined }): SessionProvider => session.provider ?? 'claude';

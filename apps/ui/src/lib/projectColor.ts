@@ -1,4 +1,4 @@
-/** The grey a project gets with Settings › Theme › Project colours off: the theme's muted colour. */
+/** The grey a project gets with Settings › Appearance › Project colours off: the theme's muted colour. */
 export const PROJECT_GREY = 'var(--sb-muted)';
 
 /**

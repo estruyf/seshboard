@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { LiveSession, PermissionRequest, SessionHostInfo, TerminalInfo } from '@seshboard/protocol/client';
-import { Attention } from './attention.ts';
+import { askWords, Attention } from './attention.ts';
 
 const host = (state: SessionHostInfo['state'], extra: Partial<SessionHostInfo> = {}): SessionHostInfo => ({
   sessionId: 's1',
@@ -118,6 +118,28 @@ describe('Attention', () => {
     expect(a.badge()).toBe(1);
   });
 
+  it('gives a waiting prompt its state, and counts sessions in the badge by Settings › Attention', () => {
+    const a = new Attention();
+    expect(a.onPermission(request('r1', 'q', 'AskUserQuestion'))[0]!.attention).toBe('question');
+    expect(a.onPermission(request('r2', 'p', 'ExitPlanMode'))[0]!.attention).toBe('permission');
+    a.onHost(host('running', { sessionId: 'r' }));
+    a.onHost(host('idle', { sessionId: 'r' }));
+    a.setSummary({ id: 'r', title: 'Review', unread: true, updatedAt: 5, archivedAt: null, remindAt: null, remindedAt: null });
+    a.onHost(host('error', { sessionId: 'e' }));
+    a.onHost(host('running', { sessionId: 'w' }));
+    expect(Object.fromEntries([...a.attentions()].map(([id, w]) => [id, w.state]))).toEqual({ q: 'question', p: 'permission', r: 'review', e: 'error' });
+    const table = (on: (state: string) => boolean) => ({ byState: Object.fromEntries(['question', 'permission', 'review', 'error'].map((s) => [s, { banner: false, sound: false, badge: on(s) }])) as never });
+    expect(a.badgeFor(table(() => true))).toBe(4);
+    expect(a.badgeFor(table(() => false))).toBe(0);
+    expect(a.badgeFor(table((s) => s === 'error' || s === 'permission'))).toBe(2);
+    // Read: no longer waits for a review.
+    a.setSummary({ id: 'r', title: 'Review', unread: false, updatedAt: 5, archivedAt: null, remindAt: null, remindedAt: null });
+    expect(a.attentions().has('r')).toBe(false);
+    // Unread only for a card a companion put in its chat (its brief): no badge and no nudge for it.
+    a.setSummary({ id: 'r', title: 'Nova', unread: true, unreadCardOnly: true, updatedAt: 5, archivedAt: null, remindAt: null, remindedAt: null });
+    expect(a.attentions().has('r')).toBe(false);
+  });
+
   it('notifies for terminal sessions waiting, but not for Claude desktop or IDE sessions', () => {
     const a = new Attention();
     expect(a.onLive([live('cli', 'needs-you'), live('desk', 'needs-you', 'desktop'), live('ide', 'needs-you', 'ide')])).toMatchObject([
@@ -184,5 +206,66 @@ describe('Attention.workingCount', () => {
     attention.onHost(host('a', 'idle'));
     expect(attention.workingCount()).toBe(1);
     expect(attention.working()).toBe(true);
+  });
+});
+
+describe('Attention: a companion’s chat', () => {
+  it('is named by its title alone, never by its folder’s id', () => {
+    const a = new Attention({ companionsFolder: () => '/home/.seshboard/companions' });
+    a.setTitle('s1', 'Nova');
+    expect(a.label('s1', '/home/.seshboard/companions/83c78fba')).toBe('Nova');
+    a.setTitle('s2', 'Fix login');
+    expect(a.label('s2', '/work/app')).toBe('Fix login · app');
+  });
+});
+
+describe('Attention: a session a companion started', () => {
+  const summary = (startedByCompanion: string | null) => ({ id: 's1', title: 'Widen settings pages', unread: false, updatedAt: 1, archivedAt: null, remindAt: null, remindedAt: null, startedByCompanion });
+
+  it('sends nothing when its turn finishes: its companion tells you', () => {
+    const a = new Attention();
+    a.setSummary(summary('nova'));
+    a.onHost(host('running'));
+    expect(a.onHost(host('idle'))).toEqual([]);
+  });
+
+  it('still asks for you when it waits on a permission, and still says when it failed', () => {
+    const a = new Attention();
+    a.setSummary(summary('nova'));
+    expect(a.onPermission(request('r1')).map((e) => e.kind)).toEqual(['needs-you']);
+    expect(a.onHost(host('error', { error: 'boom' })).map((e) => e.kind)).toEqual(['failed']);
+  });
+
+  it('turns unread to review, without a notification, a Dock badge or a nudge of its own', () => {
+    const a = new Attention();
+    a.setSummary(summary('nova'));
+    a.onHost(host('running'));
+    expect(a.onHost(host('idle'))).toEqual([]);
+    a.setSummary({ ...summary('nova'), unread: true, updatedAt: 5 });
+    expect(a.attentions().has('s1')).toBe(false);
+    expect(a.badgeFor({ byState: { question: { badge: true }, permission: { badge: true }, review: { badge: true }, error: { badge: true } } } as never)).toBe(0);
+    // The same finished turn of a session you started counts.
+    a.setSummary({ ...summary(null), unread: true, updatedAt: 5 });
+    expect(a.attentions().get('s1')?.state).toBe('review');
+  });
+
+  it('notifies as before for a session you started', () => {
+    const a = new Attention();
+    a.setSummary(summary(null));
+    a.onHost(host('running'));
+    expect(a.onHost(host('idle')).map((e) => e.kind)).toEqual(['finished']);
+  });
+});
+
+describe('askWords', () => {
+  it('words an MCP server’s card by its kind, never by the server’s text', () => {
+    const card = { server: 'Claude', message: 'Claude has a plan for you', mode: 'form' as const, fields: [], url: null, host: null, refused: null };
+    expect(askWords({ toolName: 'McpElicitation', elicitation: card })).toBe('An MCP server has a question');
+    expect(askWords({ toolName: 'McpElicitation', elicitation: { ...card, mode: 'url' } })).toBe('An MCP server asks you to open a page');
+    expect(askWords({ toolName: 'AskUserQuestion' }, 'Codex')).toBe('Codex has a question');
+    // A command's prompt (git, ssh) by its kind too: its own words stay out of the notification.
+    const command = { ...card, server: 'git', message: "Username for 'https://github.com': ", source: 'command' as const };
+    expect(askWords({ toolName: 'McpElicitation', elicitation: command })).toBe('A command asks you to confirm');
+    expect(askWords({ toolName: 'McpElicitation', elicitation: { ...command, fields: [{ key: 'answer', label: 'Answer', description: null, kind: 'text' as const, required: true, default: null }] } })).toBe('A command asks for an answer');
   });
 });

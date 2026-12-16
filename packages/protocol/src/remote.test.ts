@@ -3,19 +3,47 @@ import { contract } from './contract.ts';
 import { RemoteTheme, remoteContract, remotePairContract } from './remote.ts';
 
 describe('the remote contracts', () => {
+  it('has no way to list or change a companion’s sources: they are found and tested on its own computer only', () => {
+    // Settings › Companions lists this computer's companions, so Add a source never lists one computer's skills for
+    // another's companion. A request here would need the companion's computer to scan its own folders.
+    expect(Object.keys(remoteContract.requests).filter((name) => /^companions?\..*source/i.test(name))).toEqual([]);
+  });
   it('give a phone only these methods', () => {
     // A paired phone can make Claude run commands on the computer: adding a method here must be a deliberate change,
     // reviewed against the threat model in docs/remote-access.md.
     expect(Object.keys(remoteContract.requests).sort()).toEqual([
       'activity.range',
+      'agents.companions',
+      'agents.policy',
       'app.update.cancel',
       'app.update.check',
       'app.update.get',
       'app.update.install',
+      'automation.get',
+      'automation.setSwitch',
+      'automation.setTriggerPaused',
       'catchup.get',
       'changes.commit',
       'changes.diff',
       'changes.get',
+      'companion.activity',
+      'companion.asks',
+      'companion.cardAction',
+      'companion.cards',
+      'companion.duties',
+      'companion.dutyOn',
+      'companion.markSeen',
+      'companion.notes',
+      'companion.pause',
+      'companion.question',
+      'companion.relay',
+      'companion.relays',
+      'companion.rename',
+      'companion.saveDuty',
+      'companion.seen',
+      'companion.start',
+      'companion.suggestion',
+      'companion.tryDuty',
       'device.visibility',
       'files.image',
       'files.read',
@@ -24,7 +52,11 @@ describe('the remote contracts', () => {
       'limits.arm',
       'limits.get',
       'limits.resume',
+      'links.create',
+      'links.remove',
+      'links.update',
       'options.get',
+      'pair.back',
       'pipelines.list',
       'pipelines.run',
       'projects.branches',
@@ -46,14 +78,17 @@ describe('the remote contracts', () => {
       'runs.write',
       'session.ask',
       'session.askThreads',
+      'session.brief',
       'session.commands',
       'session.create',
       'session.interrupt',
       'session.markRead',
       'session.markUnread',
+      'session.message',
       'session.queue.move',
       'session.queue.remove',
       'session.queue.sendNow',
+      'session.reply',
       'session.respond',
       'session.send',
       'session.setEffort',
@@ -62,6 +97,7 @@ describe('the remote contracts', () => {
       'session.setPermissionMode',
       'session.stopTask',
       'sessions.archived',
+      'sessions.find',
       'sessions.list',
       'theme.get',
       'transcript.get',
@@ -72,7 +108,8 @@ describe('the remote contracts', () => {
       'usage.tokens',
       'usage.windowCosts',
     ]);
-    expect(Object.keys(remoteContract.events).sort()).toEqual(['app.icon', 'app.update.changed', 'catchup.changed', 'limits.changed', 'projects.cloneProgress', 'session.ask', 'session.stream', 'sessions.changed', 'theme.changed', 'transcript.updated', 'upNext.changed', 'usage.changed']);
+    expect(Object.keys(remoteContract.events).sort()).toEqual(['app.icon', 'app.update.changed', 'automation.changed', 'catchup.changed', 'companion.asks',
+      'companion.cards', 'companion.relays', 'companion.seen', 'limits.changed', 'projects.cloneProgress', 'session.ask', 'session.idChanged', 'session.stream', 'sessions.changed', 'theme.changed', 'transcript.updated', 'upNext.changed', 'usage.changed']);
     expect(Object.keys(remotePairContract.requests)).toEqual(['pair.request']);
   });
 

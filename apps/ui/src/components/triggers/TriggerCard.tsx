@@ -1,4 +1,4 @@
-import { AlertTriangle, Clock, ListTree, MoreHorizontal, Pause, RefreshCw, Tag, Zap } from 'lucide-react';
+import { AlertTriangle, Clock, Eye, ListTree, MoreHorizontal, Pause, RefreshCw, Tag, Zap } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { BUILT_IN_PIPELINES, type Trigger, type TriggerEvent } from '@seshboard/protocol/client';
 import { modelLabel } from '../../lib/autoModel.ts';
@@ -6,8 +6,12 @@ import { MODE_LABEL } from '../../lib/modes.ts';
 import { useHosts } from '../../state/hostsStore.ts';
 import { usePipelines } from '../../state/pipelinesStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
-import { cardEvents, checkedLine, eventDetail, eventTitle, pausedLine, speakEvent, statusPill, triggerCounts, workflowsLine, type EventSessionState } from '../../state/triggers.ts';
-import { checkTriggerNow, openTriggerEditor, setTriggerPaused, startTriggerEvent, useTriggers } from '../../state/triggersStore.ts';
+import { cardEvents, checkedLine, eventDetail, eventTitle, pausedLine, priorityOf, PRIORITY_NAME, speakEvent, statusPill, triggerCounts, workflowsLine, type EventSessionState } from '../../state/triggers.ts';
+import { afterPauseDetail, hoursDetail } from '../../state/triggerSwitches.ts';
+import { pauseTriggers, resumeTriggers } from '../../state/triggersActions.ts';
+import { openSync, openSyncCopies } from '../../state/triggersCopyStore.ts';
+import { copiesOf, copyPausedLine, originOf } from '../../state/triggersDuplicate.ts';
+import { checkTriggerNow, openTriggerEditor, startTriggerEvent, useTriggers } from '../../state/triggersStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { Menu } from '../Menu.tsx';
 import { Button } from '../ui/Button.tsx';
@@ -15,6 +19,8 @@ import { Pill } from '../ui/Pill.tsx';
 import { Switch } from '../ui/Toggle.tsx';
 import { SourceIcon } from './TriggerEditor.tsx';
 import { triggerEntries } from './triggerMenu.tsx';
+import { TriggerOutcomeLine } from './TriggerOutcomeLine.tsx';
+import { useCopyParts } from './useCopyParts.ts';
 import { useTriggerSessions } from './useTriggerSessions.ts';
 import { openWebLink } from '../../state/browserActions.ts';
 
@@ -46,7 +52,12 @@ export function TriggerCard({ trigger, events, now }: { trigger: Trigger; events
   const pill = statusPill(trigger, counts);
   const waiting = sorted.filter((e) => e.status === 'waiting');
   const source = trigger.source;
-  const paused = pausedLine(trigger);
+  // A copy that was never resumed says so: nothing it will do has been read yet.
+  const paused = copyPausedLine(trigger) ?? pausedLine(trigger);
+  const copyParts = useCopyParts(trigger);
+  const allTriggers = useTriggers((s) => s.triggers);
+  const behindCopies = copiesOf(trigger, allTriggers).behind;
+  const origin = originOf(trigger, allTriggers);
   /** Who the issues are assigned to, or whose review the pull requests ask for. */
   const who = source.kind === 'issues' ? source.assignee : source.kind === 'reviews' ? source.reviewer : null;
 
@@ -56,15 +67,20 @@ export function TriggerCard({ trigger, events, now }: { trigger: Trigger; events
     ...(pipelineId
       ? []
       : [trigger.draft.workspace === 'worktree' ? 'New worktree' : 'Project folder', modelLabel(models, trigger.draft.model ?? ''), MODE_LABEL[trigger.draft.permissionMode]]),
+    priorityOf(trigger) !== 'normal' ? `${PRIORITY_NAME[priorityOf(trigger)]} priority` : null,
     checkedLine(trigger.lastCheckedAt, now),
   ].filter(Boolean);
+  // Its own choice for what came in while it was off; nothing while it follows Triggers settings.
+  const afterPause = afterPauseDetail(trigger);
+  const hours = hoursDetail(trigger);
 
   return (
     <article
       className="grid gap-3 rounded-xl border border-border bg-card p-4"
-      aria-label={`${trigger.name}${paused ? `, ${paused}` : pill ? `, ${pill.text}` : ''}`}
+      aria-label={`${trigger.name}${trigger.watchOnly ? ', Watch only' : ''}${paused ? `, ${paused}` : pill ? `, ${pill.text}` : ''}`}
       data-trigger-card={trigger.id}
       data-trigger-paused={trigger.paused || undefined}
+      data-trigger-watch-only={trigger.watchOnly || undefined}
     >
       <div className="flex min-w-0 items-start gap-3">
         <span className={trigger.paused ? 'opacity-55' : ''}>
@@ -84,6 +100,11 @@ export function TriggerCard({ trigger, events, now }: { trigger: Trigger; events
                 @{who === '@me' ? (login ?? 'me') : who}
               </Pill>
             )}
+            {trigger.watchOnly && (
+              <Pill icon={<Eye size={11} aria-hidden />} className="font-medium" data-trigger-watch-only-pill>
+                Watch only
+              </Pill>
+            )}
             {pill && (
               <Pill tone={pill.tone === 'caution' ? 'caution' : 'default'} icon={trigger.paused ? <Pause size={10} aria-hidden /> : undefined} className={`font-medium ${pill.tone === 'working' ? 'bg-accent/15 text-accent-ink' : ''}`} data-trigger-status>
                 {pill.text}
@@ -91,9 +112,21 @@ export function TriggerCard({ trigger, events, now }: { trigger: Trigger; events
             )}
           </h3>
           {paused ? (
-            <p className="text-ui text-caution" data-trigger-paused-reason>
-              {paused}
-            </p>
+            <>
+              <p className="text-ui text-caution" data-trigger-paused-reason>
+                {paused}
+              </p>
+              {afterPause && (
+                <p className="text-meta text-muted" data-trigger-after-pause>
+                  {afterPause}
+                </p>
+              )}
+              {hours && (
+                <p className="text-meta text-muted" data-trigger-own-hours>
+                  {hours}
+                </p>
+              )}
+            </>
           ) : (
             <p className="truncate text-meta text-muted" data-trigger-meta>
               {pipelineId && (
@@ -106,6 +139,28 @@ export function TriggerCard({ trigger, events, now }: { trigger: Trigger; events
                 </span>
               )}
               {meta.join(' · ')}
+              {afterPause && <span data-trigger-after-pause>{` · ${afterPause}`}</span>}
+              {hours && <span data-trigger-own-hours>{` · ${hours}`}</span>}
+            </p>
+          )}
+          {copyParts.length > 0 && (
+            <p className="flex flex-wrap items-center gap-x-1.5 text-meta text-muted" data-trigger-copies>
+              {copyParts.map((part, i) => (
+                <span key={part.hook} className={part.tone === 'warn' ? 'text-caution' : ''} data-trigger-copy={part.hook}>
+                  {i > 0 && '· '}
+                  {part.text}
+                </span>
+              ))}
+              {behindCopies.length > 0 && (
+                <button type="button" className="text-link hover:underline" onClick={() => openSyncCopies(trigger)} data-trigger-sync-copies>
+                  Sync copies
+                </button>
+              )}
+              {origin.state === 'live' && origin.behind && (
+                <button type="button" className="text-link hover:underline" onClick={() => openSync(trigger)} data-trigger-sync-from>
+                  Sync from…
+                </button>
+              )}
             </p>
           )}
           {!trigger.paused && trigger.blockedUntil !== null && trigger.blockedUntil > now && (
@@ -113,9 +168,10 @@ export function TriggerCard({ trigger, events, now }: { trigger: Trigger; events
           )}
           {!trigger.paused && trigger.failures > 0 && trigger.lastError && (
             <p className="text-meta text-caution" data-trigger-failing>
-              The last {trigger.failures === 1 ? 'check' : `${trigger.failures} checks`} failed: {trigger.lastError}. It pauses after 5 in a row.
+              The last {trigger.failures === 1 ? 'check' : `${trigger.failures} checks`} failed: {trigger.lastError}.{trigger.failures < 5 && ' It pauses after 5 in a row, unless gh can’t be reached.'}
             </p>
           )}
+          <TriggerOutcomeLine triggerId={trigger.id} events={events} />
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {trigger.paused ? (
@@ -138,7 +194,7 @@ export function TriggerCard({ trigger, events, now }: { trigger: Trigger; events
           <Switch
             checked={!trigger.paused}
             label={trigger.paused ? `Resume ${trigger.name}` : `Pause ${trigger.name}`}
-            onChange={(on) => void setTriggerPaused(trigger, !on).catch((e: Error) => toast(`Couldn't ${on ? 'resume' : 'pause'} it: ${e.message}`))}
+            onChange={(on) => void (on ? resumeTriggers([trigger], { announce: true }) : pauseTriggers([trigger], { announce: true })).catch((e: Error) => toast(`Couldn't ${on ? 'resume' : 'pause'} it: ${e.message}`))}
             dataAttrs={{ 'data-trigger-switch': true }}
           />
           <Button
@@ -177,7 +233,7 @@ export function TriggerCard({ trigger, events, now }: { trigger: Trigger; events
 
 /**
  * One event: a session that works on it (Working, Needs you or Finished, with Open), one waiting for a slot (Start
- * now), or one skipped with why (Start anyway). Screen readers hear it as one line: "Issue 214, Archive keeps the
+ * now), or one skipped or failed with why (Start anyway). Screen readers hear it as one line: "Issue 214, Archive keeps the
  * scroll position, waiting for a slot, 1 of 10".
  */
 export function TriggerEventRow({ event, state, now, position, of }: { event: TriggerEvent; state: EventSessionState | null; now: number; position?: number; of?: number }) {
@@ -188,6 +244,10 @@ export function TriggerEventRow({ event, state, now, position, of }: { event: Tr
       <Clock size={14} className="text-muted" aria-hidden />
     ) : event.status === 'skipped' ? (
       <AlertTriangle size={14} className="text-caution" aria-hidden />
+    ) : event.status === 'failed' ? (
+      <AlertTriangle size={14} className="text-error" aria-hidden />
+    ) : event.status === 'watched' ? (
+      <Eye size={14} className="text-muted" aria-hidden />
     ) : (
       <Zap size={14} className="text-faint" aria-hidden />
     );
@@ -227,7 +287,7 @@ export function TriggerEventRow({ event, state, now, position, of }: { event: Tr
             Start now
           </Button>
         )}
-        {(event.status === 'skipped' || event.status === 'replaced') && (
+        {(event.status === 'skipped' || event.status === 'replaced' || event.status === 'failed') && (
           <Button size="md" onClick={() => void startTriggerEvent(event)} data-trigger-event-start>
             Start anyway
           </Button>

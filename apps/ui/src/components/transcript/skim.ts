@@ -28,6 +28,19 @@ export function foldedMessages(items: readonly DisplayItem[], turns: readonly Tu
   return folded;
 }
 
+/**
+ * Show thinking keeps the agent's thinking open outside the activity line, but Skim is for less to read: in a finished
+ * turn it stays folded in the line. Full and the turn Claude is on (the open one) split it out.
+ */
+export function foldedThinking(items: readonly DisplayItem[], turns: readonly Turn[], openTurn: Turn | null): ReadonlySet<string> {
+  const folded = new Set<string>();
+  for (const turn of turns) {
+    if (turn === openTurn) continue;
+    for (let i = turn.start; i <= turn.end; i++) if (items[i]!.kind === 'thinking') folded.add(items[i]!.key);
+  }
+  return folded;
+}
+
 /** A group with folded messages in it: "3 messages and 9 steps". */
 export function foldedLabel(messages: number, steps: number): string {
   const said = messages === 1 ? '1 message' : `${messages} messages`;

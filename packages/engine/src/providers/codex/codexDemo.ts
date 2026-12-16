@@ -361,6 +361,7 @@ function demoAppServer(options: AppServerOptions): AppServer {
     handleRequests: () => {},
     hold: () => () => {},
     onExit: () => () => {},
+    restart: async () => {},
     dispose: async () => {},
   };
 }

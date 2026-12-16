@@ -161,6 +161,10 @@ export const PipelineRun = z.object({
   /** A run row archived by hand (with its tree), and unarchived: as a session's flags. A parent session has its own. */
   archivedAt: z.number().nullable().default(null),
   restoredAt: z.number().nullable().default(null),
+  /** The pull request whose merge moved a run row to Done (`mergedDone.ts`), kept after Reopen so the merge stays handled. */
+  donePr: z.number().nullable().optional(),
+  /** The pull request that has it in Done now ("Merged #123"); null once it is reopened or marked done by hand. */
+  mergedPr: z.number().nullable().optional(),
 });
 export type PipelineRun = z.infer<typeof PipelineRun>;
 

@@ -1,5 +1,5 @@
 import type { BrowserWindow } from 'electron';
-import type { PreferencesPatch } from '@seshboard/protocol/bridge';
+import type { PreferencesPatch, SidebarGroup } from '@seshboard/protocol/bridge';
 import { waitInPage } from './pageDriver.ts';
 
 // The smoke steps for the sidebar's View button: grouped by project, a folded project, and compact rows. They only
@@ -9,7 +9,7 @@ export interface SidebarGroupSmokeDeps {
   shot(name: string): Promise<void>;
   setPreferences(patch: PreferencesPatch): void;
   /** The preferences as they are, to put back. */
-  preferences(): { sidebarGroup: 'state' | 'project'; sidebarStyle: 'large' | 'standard' | 'compact'; sidebarShowDone: boolean };
+  preferences(): { sidebarGroup: SidebarGroup; sidebarStyle: 'large' | 'standard' | 'compact'; sidebarShowDone: boolean };
 }
 
 const LIST = '[data-session-list]';
@@ -57,6 +57,31 @@ export async function runSidebarGroupByProjectStep(win: BrowserWindow, deps: Sid
     }
     await deps.shot('sidebar-by-project');
     return `ok: ${projects.length} ${projects.length === 1 ? 'project' : 'projects'}, ${note}`;
+  } finally {
+    deps.setPreferences({ sidebarGroup: before.sidebarGroup });
+  }
+}
+
+/**
+ * Sidebar group by computer: View › Computer lists This computer's header first (`data-sidebar-computer="local"`), the
+ * button says Computer, and no state sections are left. The demo home pairs no computer, so this computer is the only one.
+ */
+export async function runSidebarGroupByComputerStep(win: BrowserWindow, deps: SidebarGroupSmokeDeps): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const before = deps.preferences();
+  try {
+    if (!(await js("!!document.querySelector('[data-sidebar-open]')"))) return 'the sidebar is not open';
+    if (!(await pickView(win, 'group-computer'))) return 'the View menu has no Computer';
+    if (!(await waitInPage(win, `!!document.querySelector('${LIST} [data-sidebar-computer]') && document.querySelector('[data-sidebar-view]').dataset.sidebarView === 'computer'`, 3_000))) return 'View › Computer did not group the list by computer';
+    const label = (await js("document.querySelector('[data-sidebar-view]').innerText.trim()")) as string;
+    if (label !== 'Computer') return `the View button says "${label}"`;
+    if (await js(`!!document.querySelector('${LIST} [data-session-group="needs-you"], ${LIST} [data-session-group="working"]')`)) return 'the state sections are still listed';
+    const computers = (await js(`[...document.querySelectorAll('${LIST} [data-sidebar-computer]')].map((el) => el.dataset.sidebarComputer)`)) as string[];
+    if (computers[0] !== 'local') return `the first header is ${computers[0]}, not this computer`;
+    const rows = (await js(ROWS)) as string[];
+    const sessions = rows.filter((r) => r.startsWith('s:')).length;
+    await deps.shot('sidebar-by-computer');
+    return `ok: ${computers.length} ${computers.length === 1 ? 'computer' : 'computers'}, ${sessions} sessions`;
   } finally {
     deps.setPreferences({ sidebarGroup: before.sidebarGroup });
   }

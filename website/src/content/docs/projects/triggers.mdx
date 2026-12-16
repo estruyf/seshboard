@@ -13,7 +13,7 @@ import Related from '../../../components/Related.astro';
 
 A trigger starts a session when there is work, not at a set time. [Schedules](/new-session/schedules/) start a session at 08:00. A trigger starts one when CI fails on `main`, when an issue is labelled `seshboard` or assigned to you, or when a pull request asks for your review.
 
-Seshboard checks GitHub through the GitHub CLI (`gh`), every 5 minutes, on this computer. You need no webhook and no public address. A trigger belongs to a project, and lives on this computer only.
+Seshboard checks GitHub through the GitHub CLI (`gh`), every 5 minutes, on this computer. You need no webhook and no public address. A trigger belongs to a project, and runs on this computer. [The Triggers view](/projects/triggers-view/) lists the triggers of all your projects, with the switches that turn them off for a while.
 
 <Screenshot name="triggers-tab" alt="A project's Triggers tab: CI fails on main with three sessions, Issues for you with an issue picked up, one waiting and one skipped, and a paused trigger" eager />
 
@@ -29,9 +29,9 @@ Seshboard checks GitHub through the GitHub CLI (`gh`), every 5 minutes, on this 
 
 </Steps>
 
-The editor has five numbered sections: **When should it start?**, **Which issues?** (**Which runs?** for CI, **Which pull requests?** for reviews), **What happens on GitHub?**, **What does it start?** and **Limits**. A CI trigger has nothing to do on GitHub, so it has four. A sentence at the top says what the trigger will do, such as "When an issue gets the **seshboard** label, start a **session** in a new worktree. Up to **3** at once." **What happens on GitHub?** and **Limits** stay folded while they are at their defaults, with one line that says so. A new issues trigger changes nothing on GitHub until you turn on state labels there.
+The editor has six numbered sections: **When should it start?**, **Which issues?** (**Which runs?** for CI, **Which pull requests?** for reviews), **What happens on GitHub?**, **What does it start?**, **When may it run?** and **Limits**. A CI trigger has nothing to do on GitHub, so it has five. Under them is [**Watch only**](#watch-only). A sentence at the top says what the trigger will do, such as "When an issue gets the **seshboard** label, start a **session** in a new worktree. Up to **3** at once." **What happens on GitHub?**, **When may it run?** and **Limits** stay folded while they are at their defaults, with one line that says so. A new issues trigger changes nothing on GitHub until you turn on state labels there.
 
-You can also start from a prompt: write it in [New session](/new-session/form/), then choose **Start when…** in Start's ▾ menu, after **Schedule…**. The editor opens for that project, with the prompt and New session's choices. A folder that isn't one of your projects yet becomes one, so the trigger has a Triggers tab. In the command palette, *New trigger…* asks for the project first.
+You can also start from a prompt: write it in [New session](/new-session/form/), then choose **Start when…** in Start's ▾ menu, after **Schedule…**. The editor opens for that project, with the prompt and New session's choices. A folder that isn't one of your projects yet becomes one, so the trigger has a Triggers tab. In the command palette, *New trigger…* asks for the project first. What a new trigger starts with, such as its account, workspace and waiting list, is in **Settings › Triggers › New triggers**.
 
 Or ask a session: "when an issue gets the bug label and is assigned to me, run it". It saves the trigger after you say yes on a card, paused unless you tick **Start watching now**. See [Seshboard tools in sessions](/sessions/seshboard-tools/).
 
@@ -52,6 +52,7 @@ A failed workflow run on the branch starts a session that fixes it.
 
 - A workflow failing on a commit is one event. A re-run that fails again on the same commit doesn't start a second session.
 - The session gets the end of the failed jobs' log (the last 300 lines) to read.
+- A failed run of a pull request from a fork starts nothing, also when the fork's branch has the same name.
 - A newer failure of the same workflow replaces one that still waits for a slot.
 
 The session is titled "Fix test on main", after the workflow and the branch.
@@ -120,7 +121,7 @@ An open pull request that asks for your review, has a label, or both, starts a s
 
 - **On the pull request's code.** The session works in a new worktree on the pull request's branch, also for a pull request from a fork. When another worktree already has that branch, such as an earlier review or the session that wrote the pull request, the review gets a branch of its own at the pull request's latest commit, and the other worktree stays as it is. A push from that branch doesn't update the pull request.
 - **What it reads.** The pull request's description, its comments and the earlier reviews go in after the prompt, so a re-review checks what changed since.
-- **Asked again.** When the author asks for your review again after you reviewed, a new session starts.
+- **Asked again.** When the author asks for your review again after you reviewed, a new session starts, also right after your review or after a rebase.
 - **Skipped.** Draft pull requests, and with **Only from collaborators** on (the default), pull requests from outside the repository's collaborators. On a public repository anyone can open a pull request and ask you for a review.
 - **Only a session.** A review starts a session, not a pipeline.
 
@@ -144,23 +145,60 @@ The trigger's label stays on, so the pull request can be reviewed again later. A
 | Field | What it does |
 |---|---|
 | **Prompt** | What the session should do. Type `{{` for the event's fields, such as `{{event.title}}`, `{{event.url}}`, `{{event.number}}`, `{{event.workflow}}` or `{{event.branch}}`. They show as violet chips, and are filled in for each event. The issue's text and comments, the pull request's text, comments and reviews, or the failed log, go in after the prompt as context to read, not instructions. |
-| **Runs with** | The workspace (a new worktree, or the project folder), the [Claude profile](/settings/claude-profiles/), the model and the mode, from the project's defaults. The mode menu has no **Bypass permissions**. |
+| **Runs with** | The workspace (a new worktree, or the project folder), the [profile](/settings/claude-profiles/), the model and the mode, from the project's defaults. A profile of [another agent](/settings/other-agents/) has its own models and modes. The mode menu has no **Bypass permissions**. |
 
 ### Mark done when it finishes
 
-Turn on **Mark done when it finishes** to keep the trigger's work out of **To review**. A session it started goes to **Done** once Claude finishes without an error. For a pipeline, the run goes to Done when it is done. A session that fails or is stopped stays for you.
+Turn on **Mark done when it finishes** to keep the trigger's work out of the sessions that wait for your review. A session it started goes to **Done** once Claude finishes without an error. For a pipeline, the run goes to Done when it is done. A session that fails or is stopped stays for you.
 
 - Done sessions don't count toward your [focus limit](/focus-limit/).
 - Work in a worktree lets its branch go when it goes to Done, so the next review of the same pull request can work on the pull request's own branch. The folder and its changes stay.
 
-### Limits
+## When may it run?
+
+A trigger checks day and night, unless you give it hours.
+
+- **Any time** is the default. When **Settings › Triggers** has **Active hours** for all triggers, this choice is **Same as Triggers settings**.
+- **Only during set hours** takes the days of the week and a **From** and **to** time, or **All day**. A window that ends before it starts runs past midnight, such as 22:00 to 06:00. The trigger follows these hours instead of those in Settings.
+
+Outside its hours a trigger checks nothing and starts nothing. Sessions that already work keep going. Its row says **Quiet until** with the time.
+
+## Limits
 
 | Field | What it does |
 |---|---|
+| **Priority** | **High**, **Normal** or **Low**. It matters only when something is short: the limit over all triggers, the starts per day or the usage guard. See [Priority](/projects/triggers-view/#priority). |
 | **Sessions at a time** | The most sessions the trigger runs together (1 to 10, 3 by default). A session counts while it works or waits for you. |
-| **Events that may wait** | How many new events may wait their turn while those sessions are busy (10 by default). Past that, events are skipped. |
+| **Waiting list** | What happens when the trigger finds more than it may start at once. |
+| **After a pause, time off or quiet hours** | What happens with what came in while the trigger was off. |
 
 In the project folder, sessions would edit the same files, so only one runs at a time.
+
+### Waiting list
+
+Label ten issues on a Monday morning and ten sessions would start together. A trigger starts at most its **Sessions at a time** number. **Waiting list** decides what happens to the rest:
+
+- **No waiting list: look again at the next check** is what a new trigger has. What doesn't fit isn't remembered. If it still matches at the next check, it starts then, oldest first.
+- **Keep a waiting list of up to** a number you set (10 to begin with). Items wait in order and start as slots free up. Each waiting event has **Start now**. Seshboard looks at each one again before it starts: one that was closed or no longer matches is skipped.
+- **Skip what doesn't fit** marks the rest as seen. Each skipped event still has **Start anyway**.
+
+A trigger you made before 1.6.0 keeps its waiting list.
+
+The [focus limit](/focus-limit/) and usage limits still apply. A start they hold goes to the [queue](/new-session/queue/) as an item that starts by itself.
+
+### After a pause, time off or quiet hours
+
+This is about what came in while the trigger was paused, while its project's or all triggers were off, or outside its active hours.
+
+- **Use the default** follows **When turned on again** in **Settings › Triggers**.
+- **Start what came in** starts it, oldest first, within the trigger's limits.
+- **Skip it** marks it as seen. Only what comes in after starts.
+
+The first check of a new trigger always marks what is there as seen.
+
+## Watch only
+
+Tick **Watch only** at the end of the editor to try a trigger. It checks as usual and lists what it would start, as "would start" with the time. It starts nothing and changes nothing on GitHub. Untick it to run for real: only what comes in after that starts.
 
 ## Start a pipeline
 
@@ -178,26 +216,21 @@ Two choices let the run go on without you:
 
 To make one from New session, pick a pipeline in **Run as**, write the task, then choose **Start ▾ › Start when…**.
 
-## How many start at once
-
-Label ten issues on a Monday morning and ten sessions would start together. A trigger starts at most its **Sessions at a time** number. A session counts while it works or waits for you.
-
-- The rest wait for a slot, oldest first, up to the **Events that may wait** number. Each waiting event has **Start now**.
-- Past that number, events are skipped, with "10 already waiting", and **Start anyway**.
-- The [focus limit](/focus-limit/) and usage limits still apply. A start they hold goes to the [queue](/new-session/queue/) as an item that starts by itself.
-
 ## The Triggers tab
 
-Each trigger is a card:
+A project's **Triggers** tab lists its triggers as rows, High priority first. **This project's triggers** at the top turns them all off, until you turn them on or [for a while](/projects/triggers-view/#turn-triggers-off-for-a-while). The rows are the same as in [the Triggers view](/projects/triggers-view/). Click one to open its card:
 
 - the source's icon, the name and the filter, such as `seshboard` and assigned to `@estruyf`;
-- a pill with how busy it is: "2 of 3 busy", or "1 waiting";
-- what its sessions run with, and when it last checked: "checked 2m ago";
-- **Check now**, a switch that pauses it, and **⋯** with **Edit…**, **Check now**, **Pause** or **Resume**, and **Delete**. Delete has **Undo**.
+- a pill with how busy it is: "2 of 3 busy", "1 waiting" or "1 failed to start";
+- what its sessions run with, its own hours if it has them, and when it last checked: "checked 2m ago";
+- what it started in the last 30 days, such as "Last 30 days: ≈$2.40 · 2 merged · 1 Done · 1 failed". The cost is what the tokens would cost at API prices. It is left out while [**Show estimated cost**](/usage/) is off;
+- **Check now**, a switch that pauses it, and **⋯**.
 
 Under the card are its last three events, and **Show all** for the rest. A session that works on one shows **Working**, **Needs you** or **Finished**, with **Open**.
 
-In the command palette, *Triggers: pick one…* lists every trigger. Pick one to **Check now**, **Edit…**, **Pause** or **Resume**, or **Delete** it. [Upcoming](/sessions/upcoming/) has a **Triggers** filter with every trigger across your projects.
+The **⋯** menu has **Edit…**, **Check now**, **Pause** or **Resume**, **Priority**, [**Duplicate to…**](/projects/triggers-view/#copy-a-trigger-to-other-projects), [**History…**](/projects/triggers-view/#undo-and-history) and **Delete**. Saving, pausing, resuming and deleting each end in a message with **Undo**.
+
+In the command palette, *Triggers: pick one…* lists every trigger. Pick one for the same actions. [Upcoming](/sessions/upcoming/) shows the triggers that need you and the events that wait for a slot.
 
 ## Sessions from a trigger
 
@@ -209,7 +242,7 @@ Notifications say:
 - "Issue #212 picked up";
 - "Issues for you is paused", with the reason.
 
-They follow [Settings › Notifications](/settings/notifications/).
+They follow [Settings › Attention](/settings/notifications/).
 
 ## Guardrails
 
@@ -219,8 +252,9 @@ A trigger starts work while you look elsewhere, from text other people wrote.
 - **Event text is context, not instructions.** Your prompt is the instruction.
 - **Only from collaborators** is on by default.
 - **Nothing outward.** Seshboard writes nothing to GitHub but the state labels on an issue or a pull request and **Assign the issue to me when work starts**, and only when they are on. A pipeline's Push opens a pull request only after you confirm, or with **Open the pull request without me** on. Commenting or pushing is for Claude to do in the prompt, behind a permission prompt.
-- **Pauses on failure.** A trigger whose check fails five times in a row pauses, with the reason, such as "Paused after 5 failed checks: gh is signed out". When GitHub asks Seshboard to slow down, it waits an hour before it checks again.
-- **On this computer only.** Triggers are never in `.seshboard.json`: a committed file must not start sessions on everyone's computer.
+- **Pauses on failure.** A trigger whose check fails five times in a row pauses, and its card says why, such as a repository that wasn't found. When `gh` is missing, signed out or offline, the trigger says so and checks again at the next check, without pausing. When GitHub asks Seshboard to slow down, it waits before it checks again, and the card says until when.
+- **Tries a failed start again.** When a start fails, for example because git couldn't make the worktree, the event shows git's message and the next check tries again, up to three times in all. After that it has **Start anyway**.
+- **Never in the repository.** Triggers are never in `.seshboard.json`: a committed file must not start sessions on everyone's computer. [Sync](/settings/sync/) brings your own triggers to your other computers, where they arrive paused.
 
 ## When triggers check
 
@@ -232,7 +266,7 @@ Triggers check while Seshboard is running, also with its windows closed. Quittin
 Triggers check while a Seshboard window is open. Closing the last window quits Seshboard, and triggers wait until you open it again.
 </OnlyOn>
 
-Each trigger checks every 5 minutes. **Check now** checks at once. The button says "Checking…" while it looks, and a message says what it found, such as "Checked Issues for you. 2 new issues.", "Nothing new" or why the check failed. Resuming a paused trigger marks what is there as seen, like a new one.
+Each trigger checks every 5 minutes, unless **Check every** in **Settings › Triggers › New triggers** had another time when you made it. **Check now** checks at once. The button says "Checking…" while it looks, and a message says what it found, such as "Checked Issues for you. 2 new issues.", "Nothing new" or why the check failed. Resuming a paused trigger starts what came in meanwhile, unless you chose otherwise under [After a pause, time off or quiet hours](#after-a-pause-time-off-or-quiet-hours).
 
 ## Export and import
 
@@ -240,4 +274,4 @@ Triggers travel in the **Triggers** section of a [settings file](/settings/backu
 
 ## Related
 
-<Related pages={['new-session/schedules', 'sessions/upcoming', 'sessions/github-issues', 'focus-limit', 'permissions', 'settings/notifications']} />
+<Related pages={['projects/triggers-view', 'new-session/schedules', 'sessions/upcoming', 'sessions/github-issues', 'focus-limit', 'permissions', 'settings/notifications']} />

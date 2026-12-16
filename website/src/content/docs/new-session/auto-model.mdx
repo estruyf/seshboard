@@ -62,7 +62,7 @@ The details show:
 - **Effort**: the effort Auto picked with the model, such as "Low, picked with the model".
 - **Estimate**: how much the model uses against Opus, at today's list prices: "Under a tenth of what Opus would use (est.)" for Haiku, about half for Sonnet, about twice for Fable. It is an estimate, like the shares in [Usage](/usage/).
 - **Routing**: how many tokens Haiku read to pick. They count in your usage.
-- **Run again with Opus** (and the other models Auto may pick): starts a new session with the same prompt and images on that model, and archives this one. To undo, find it in [Archived](/sessions/archived/).
+- **Run again with Opus** (and the other models Auto may pick): starts a new session with the same prompt and images on that model, and marks this one done. To undo, find it in [Done](/sessions/archived/).
 - **Use Opus from the next message**: switches the model for the rest of the session. The cache starts over, so the next turn reads the whole conversation again.
 
 ## A step up later
@@ -83,6 +83,13 @@ When a session started by Auto grows past its first prompt, a note above the mes
 
 The note shows when you ask to plan, refactor or design across many files, when Claude has edited many files, when the session has run for many messages, or when tool calls keep failing. Seshboard reads this from the conversation; it makes no extra model call. It never switches without a click, and it shows at most once per session. It only suggests models you allow in [Settings](#settings).
 
+## The helper model
+
+Haiku picks by default. You can give the job to a model of a GitHub Copilot profile instead: choose it under **Model for helper answers** in [Settings › Conversation](/settings/#conversation). The same model then writes the [catch-ups](/sessions/catch-up/), the commit messages and the [day in short](/sessions/activity/).
+
+- What the helper reads goes to that provider instead of Claude, and its tokens count on that profile. For Auto model, that is your prompt.
+- If the model fails or gives an answer Seshboard can't use, Haiku does it.
+
 ## Queued prompts and project defaults
 
 A [queued prompt](/new-session/queue/) on Auto is routed when it starts, not when you add it, so it picks with your settings at that moment.
@@ -91,15 +98,15 @@ A project can start every new session on Auto: choose **Auto** for **Model** on 
 
 ## Usage
 
-Each pick uses a few hundred to a few thousand Haiku tokens. The call runs on the session's Claude profile, so it counts toward that plan. In [Usage](/usage/), the **Model** breakdown shows the calls as their own row, **Auto routing**, with how many picks it made.
+Each pick uses a few hundred to a few thousand tokens. Haiku's call runs on the session's Claude profile, so it counts toward that plan. Another [helper model](#the-helper-model) counts on its own profile. In [Usage](/usage/), the **Model** breakdown shows the calls as their own row, **Auto routing**, with how many picks it made.
 
 Each model's row says how many of its sessions Auto picked, and how many of those you moved to another model, such as "Sonnet · 11 by Auto, 2 changed". If you often move sessions to a stronger model, set **When in doubt** to **Stronger**.
 
 ## Settings
 
-<Screenshot name="auto-model-settings" alt="Settings, Conversation: the Auto model switch, Models it can pick with Haiku, Sonnet and Opus checked, When in doubt set to Balanced, Suggest a stronger model later, and a note about the Haiku tokens each pick uses" />
+<Screenshot name="auto-model-settings" alt="Settings, New sessions: the Auto model switch, Models it can pick with Haiku, Sonnet and Opus checked, When in doubt set to Balanced, Suggest a stronger model later, and a note about the Haiku tokens each pick uses" />
 
-In [Settings](/settings/), under **Conversation**:
+In [Settings › New sessions](/settings/#new-sessions), under **Auto model**:
 
 | Setting | What it does |
 |---|---|

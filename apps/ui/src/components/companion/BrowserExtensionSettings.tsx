@@ -1,6 +1,6 @@
-import { Loader2, Unplug, Plug } from 'lucide-react';
+import { ExternalLink, Loader2, Unplug, Plug } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { BrowserExtensionHostStatus } from '@seshboard/protocol/bridge';
+import { BROWSER_EXTENSION_URLS, type BrowserExtensionHostStatus } from '@seshboard/protocol/bridge';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { Button } from '../ui/Button.tsx';
 import { browserExtensionLabel } from './browserExtension.ts';
@@ -11,7 +11,7 @@ const POLL_MS = 3000;
 const SENDS = ['The text you select on a page, with its address', 'A page, to start a session in the project it belongs to', 'Nothing goes to Claude until you send it in Seshboard'];
 
 /**
- * Settings › Browser extension: connects the browsers on this computer to Seshboard (main installs the extension's
+ * Settings › Extensions: connects the browsers on this computer to Seshboard (main installs the extension's
  * native messaging host for each one), and shows whether a browser is connected right now.
  */
 export function BrowserExtensionSettings() {
@@ -107,6 +107,14 @@ export function BrowserExtensionSettings() {
           {error}
         </span>
       )}
+      <p className="flex flex-wrap gap-x-4 gap-y-1">
+        <a href={BROWSER_EXTENSION_URLS.chromeWebStore} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-ui text-link hover:underline" data-browser-extension-link="chrome-web-store">
+          Chrome Web Store <ExternalLink size={11} aria-hidden />
+        </a>
+        <a href={BROWSER_EXTENSION_URLS.firefoxAddons} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-ui text-link hover:underline" data-browser-extension-link="firefox-addons">
+          Firefox Add-ons <ExternalLink size={11} aria-hidden />
+        </a>
+      </p>
     </div>
   );
 }

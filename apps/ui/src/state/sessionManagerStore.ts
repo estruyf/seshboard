@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { DEFAULT_FILTERS, type ManagerFilters } from '../components/sessions/sessionManager.ts';
 import { useSessions } from './sessionsStore.ts';
 
-/** A control on Settings › Sessions that an entry point asks to focus. */
+/** A control on Settings › Projects and sessions that an entry point asks to focus. */
 export type SessionsFocus = 'archive' | 'delete';
 
 interface SessionManagerState {
@@ -24,7 +24,7 @@ export const useSessionManager = create<SessionManagerState>()((set) => ({
 }));
 
 /**
- * Opens Settings › Sessions: from the Archived header's menu (with Archived picked), the palette, or the sidebar's
+ * Opens Settings › Projects and sessions: from the Archived header's menu (with Archived picked), the palette, or the sidebar's
  * session count. `focus` puts the keyboard on the archive days or the delete switch.
  */
 export function openSessionManager(options: { status?: ManagerFilters['status']; focus?: SessionsFocus } = {}): void {

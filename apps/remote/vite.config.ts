@@ -60,7 +60,7 @@ const versionPlugin: Plugin = {
 };
 
 /**
- * A manifest per app icon colourway (Settings › Theme › App icon on the computer), made from public/manifest.webmanifest
+ * A manifest per app icon colourway (Settings › Appearance › App icon on the computer), made from public/manifest.webmanifest
  * with that colourway's icons, in its folder next to them (`remoteManifestUrl`). Served by the dev server too.
  */
 const manifests = () => {

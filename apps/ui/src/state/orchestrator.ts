@@ -1,4 +1,4 @@
-import { groupWorkers, type CatchUp, type OrchestratorInfo, type OrchestratorWorker, type StartedChild, type WorkerState, type WorkerStatus } from '@seshboard/protocol/client';
+import { groupWorkers, type AgentLinkInfo, type CatchUp, type OrchestratorInfo, type OrchestratorWorker, type StartedChild, type WorkerState, type WorkerStatus } from '@seshboard/protocol/client';
 import type { SessionRowData } from './sessionsStore.ts';
 import { rowStatus, type RowStatus } from './sidebarRows.ts';
 
@@ -96,4 +96,24 @@ export function workerTitle(orchestrators: readonly OrchestratorInfo[], sessionI
     if (worker) return worker.title;
   }
   return started.find((child) => child.sessionId === sessionId)?.title ?? null;
+}
+
+/** A session's agent links (#419), each with the session at its other end and the title the link knows it by. */
+export function linksOf(links: readonly AgentLinkInfo[], sessionId: string): Array<{ link: AgentLinkInfo; otherId: string; otherTitle: string | null }> {
+  return links.flatMap((link): Array<{ link: AgentLinkInfo; otherId: string; otherTitle: string | null }> => (link.sessionId === sessionId ? [{ link, otherId: link.peerSessionId, otherTitle: link.peerTitle }] : link.peerSessionId === sessionId ? [{ link, otherId: link.sessionId, otherTitle: null }] : []));
+}
+
+/**
+ * The sessions Link with a session… offers: this project's others here, not linked yet, newest first; with `query`,
+ * those whose title has it.
+ */
+export function linkCandidates<T extends { id: string; title: string; projectRoot: string; updatedAt: number }>(sessions: Iterable<T>, sessionId: string, projectRoot: string, links: readonly AgentLinkInfo[], query: string): T[] {
+  const linked = new Set(linksOf(links, sessionId).map((l) => l.otherId));
+  const words = query.trim().toLowerCase();
+  return [...sessions].filter((s) => s.id !== sessionId && s.projectRoot === projectRoot && !linked.has(s.id) && (!words || s.title.toLowerCase().includes(words))).sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+/** The agent links with sessions on a paired computer (#419): the count on its chip and the list on its page. */
+export function linksWith(links: readonly AgentLinkInfo[], computerId: string): AgentLinkInfo[] {
+  return links.filter((l) => l.kind === 'link' && l.peerComputerId === computerId);
 }

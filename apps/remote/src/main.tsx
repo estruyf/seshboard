@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App.tsx';
 import { storedAppIcon } from './lib/appIcon.ts';
 import { showAppIcon } from './lib/favicon.ts';
+import './lib/noTopBlur.ts';
 import { registerWorker } from './lib/push.ts';
 import { showLastTheme, showTextSize } from './lib/themeApply.ts';
 import './styles.css';

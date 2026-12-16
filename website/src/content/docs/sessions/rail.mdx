@@ -14,10 +14,11 @@ The window has three parts around what you work on. The **title bar** runs acros
 
 ## The title bar
 
-<Screenshot name="title-bar" alt="The title bar: Back and Forward on the left, the Search sessions and projects field in the middle, and the Panel, Tools panel and More buttons on the right" />
+<Screenshot name="title-bar" alt="The title bar: Back and Forward on the left, the Search sessions and projects field in the middle, and the attention chip, Panel, Tools panel and More buttons on the right" />
 
 - **Back** and **Forward** return to where you were, as in a browser: sessions, Home, New session, Settings pages, Projects and project pages. A session or project that is gone is skipped. The back and forward buttons on your mouse do the same, and the command palette has *Go back* and *Go forward*.
 - **Search sessions and projects** opens Go to (<Kbd shortcut="palette.goto" />). Type part of a session's title or a project's name and press <Kbd keys="enter" />.
+- **The attention chip** shows how waiting sessions reach you (**All**, **Push**, **Quiet** or **Pull**) and when you last looked. Click it to change that, or to turn on Do not disturb. See [Attention](/settings/notifications/#the-attention-chip).
 - **Panel** opens or closes the panel next to the rail (<Kbd shortcut="sidebar.toggle" />).
 - **Tools panel** shows or hides the panel on the right of a session: the [tools](/sessions/tool-rail/) you opened, or the list of tools to open there. Outside a session it is greyed out.
 - **More** (**⋯**) has **Customize the rail…** and **Settings**.
@@ -33,11 +34,14 @@ From top to bottom:
 | **+** | Starts a [new session](/new-session/form/) (<Kbd shortcut="session.new" />). Always first. |
 | **Home** | Opens [Home](/sessions/home/) (<Kbd shortcut="home" />), with your sessions in the panel. |
 | **Sessions** | Shows your sessions in the panel. See [The sidebar](/sessions/sidebar/). Its badge counts the sessions that need you. |
+| A companion's face | Opens the [view](/companions/jobs/#its-view) of a companion you pinned. See [Pin a companion](#pin-a-companion). |
 | **Upcoming** | Opens [Upcoming](/sessions/upcoming/) (<Kbd shortcut="upcoming" />), with its projects in the panel, to show one. Its badge counts your queued items and active schedules, in yellow when a queued item is ready. |
+| **Triggers** | Opens [Triggers](/projects/triggers-view/) (<Kbd shortcut="triggers" />), with the triggers by state in the panel. Its bolt is struck through while all triggers are off, and has a dot when one needs you. |
 | **Activity** | Opens [Activity](/sessions/activity/) (<Kbd shortcut="activity" />), with its projects in the panel, to show one. Its tooltip says how many sessions you had today. |
+| **Canvases** | Lists [your own canvases](/canvases/overview/) in the panel. A canvas opens across the main area. Only with a canvas of yours turned on. |
 | **Browser** | Opens the [Browser view](/sessions/web-preview/) (<Kbd shortcut="browser.view" />), with its tabs in the panel. Only while the browser is on. |
 | **Projects** | Opens the [Projects view](/projects/projects-view/), with your projects in the panel. |
-| **Computers** | Shows who is [connected to this computer](/remote-access/) and the [computers you paired](/other-computers/). Rest the pointer on it, or click it. A green dot shows while Remote is on. Only with Remote on or a paired computer. |
+| **Computers** | Shows who is [connected to this computer](/remote-access/) and the [computers you paired](/other-computers/). Rest the pointer on it, or click it, for a list with a check box per computer: uncheck one to leave its sessions out of the sidebar. See [Filter by computer](/other-computers/#filter-by-computer). A green dot shows while Remote is on, and a filter mark while the list leaves some out. Only with Remote on or a paired computer. |
 | **Running** | The [focus limit](/focus-limit/), such as `2/3`: how many sessions are going, out of how many. Shows what counts in the panel. Only while the focus limit is on. |
 | **Settings** | Opens [Settings](/settings/) (<Kbd shortcut="settings" />), with its sections in the panel. Always last. |
 
@@ -67,14 +71,22 @@ With the panel closed, rest the pointer on **Sessions** for a moment, or press <
 
 The rail is one stop for <Kbd keys="tab" />. <Kbd keys="arrowup|arrowdown" /> move between its items, <Kbd keys="home" /> and <Kbd keys="end" /> go to the first and the last, and <Kbd keys="enter" /> or <Kbd keys="space" /> picks one.
 
+### Pin a companion
+
+Right-click a [companion](/companions/overview/) in the sidebar and choose **Pin to rail**. Its face shows under **Sessions**, with how it is doing. You can pin up to three, those on your other computers too. Right-click the face to unpin it. **Show on the rail** in **Settings › Companions** does the same.
+
+### Put a canvas on it
+
+In the **Canvases** list, right-click a canvas and choose **Show on activity bar**. It gets a button of its own under **Canvases**. **Remove from activity bar** in the button's menu takes it off.
+
 ## Customize the rail
 
 Right-click the rail, or choose **More › Customize the rail…** in the title bar.
 
-<Screenshot name="nav-rail-customize" alt="The Customize the rail menu: a checkbox for Home, Sessions, Upcoming, Activity, Browser, Projects, Computers and Running, then Reset to default" width={720} />
+<Screenshot name="nav-rail-customize" alt="The Customize the rail menu: a checkbox for Home, Sessions, Upcoming, Triggers, Activity, Canvases, Browser, Projects, Computers and Running, then Reset to default" width={720} />
 
 - Uncheck an item to take it off the rail, and check it to bring it back. The menu stays open, so you can change several. A hidden item keeps its shortcut and its command in the palette.
-- Drag an item up or down on the rail, or press <Kbd shortcut="rail.move" /> on it, to move it.
+- Drag an item up or down on the rail, or press <Kbd shortcut="rail.move" /> on it, to move it. Companions and canvases move the same way.
 - **Reset to default** brings every item back, in the order above.
 
 **+** and **Settings** always show, first and last.
@@ -83,4 +95,4 @@ In Minimal mode, the badges on the rail are dots.
 
 ## Related
 
-<Related pages={['sessions/sidebar', 'sessions/home', 'sessions/tool-rail', 'command-palette']} />
+<Related pages={['sessions/sidebar', 'sessions/home', 'sessions/tool-rail', 'projects/triggers-view', 'companions/overview', 'canvases/overview', 'command-palette']} />

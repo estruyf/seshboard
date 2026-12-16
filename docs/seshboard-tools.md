@@ -8,29 +8,38 @@ The same server serves Claude Code, Copilot, Codex and Antigravity: it is the or
 
 | Tool | Card | What it does | Built on |
 |---|---|---|---|
-| `start_session` | Yes | A new session for a separate task, here or on another paired computer (`computer`) | `createSession`, `computers.call` → `session.create` |
-| `list_computers` | No | The paired computers, whether each is connected and has this project | `computers.status`, `projects.list` there |
+| `start_session` | Yes | A new session for a separate task, here or on another paired computer (`computer`). A Session update each time its turn ends, unless `report_back` is false | `createSession`, `computers.call` → `session.create` |
+| `list_computers` | No | The paired computers, whether each is connected and has this project, and what agents here may do there (what both computers allow, #419) | `computers.status`, `projects.list` and `agents.policy` there |
 | `usage` | No | What is left of the plan's limits for the session's profile, and whether a limit stops sessions now | `usage.get`, `limits.state` |
 | `start_later` | Yes | A start after the usage limit resets (the queue, by itself) or at a time (a one-time schedule) | `later.add` (`queueHeld`), `schedules.save` |
-| `find_sessions`, `read_session` | No | This project's other sessions by words, and a brief of one. Same project only | search, catch-up, session linking |
+| `find_sessions`, `read_session` | No | This project's other sessions by words, and a brief of one. Same project only. With `computer` (or a `remote:` id), this project's sessions on another paired computer, where both computers let agents read; the brief leaves out the folder | search, catch-up, session linking; `sessions.find` and `session.brief` there |
+| `message_session`, `wait_for_session` | No | Message a session this one started, the one that started it, or one it is linked with (`agent_links`, `AgentLinks.allows`; a paused link or one that works only the other way is refused) (here, or on another computer where both computers allow Message, through `session.message` and `session.reply`; to a computer that isn't connected it waits in `agent_outbox` and goes when it connects, for up to a day, and a refusal then comes back to the sender as a note, `Orchestrator.flushOutbox`), as an agent message the other session sees as its own row, not as yours (`writeAgentMessage`); with `wait`, until its turn ends, then its last reply. With `on_behalf_of_user`, to a session it started (here, or on another computer that accepts your approvals from this one, `relayApprovals`) and after your card with the exact text, the message goes as your own words with a header that says you approved it (`Orchestrator.relayToChild`, [companion.md](companion.md#passing-on-your-approval-on_behalf_of_user)); denied, nothing is sent. `wait_for_session` waits for its turn to end and reads it. No card: its start had one. At most 20 messages an hour between two sessions, and 8 without a prompt of yours to either of them, both ways together, both set in Settings › Remote (`MessageLimits`); `session.message` carries `waits`, so a wait back across computers is refused too (waits compare sessions by id, `AgentWaits`); a wait that could never end is refused (`AgentWaits.deadlock`), and one stops when the waiting session's turn ends (#419) | `Orchestrator.messageChild`, `waitFor`, `agentWaits.ts` |
+| `list_links` | No | The sessions this one may message and wait for, each with its id: those it is linked with (both ways or one way, paused), those it started, and the one that started it, here or on another computer (`Orchestrator.linksText`). A refused message_session points the agent at it. A session started from another computer may message its starter there: it is found by its id in the connected computers' lists, and that computer accepts it by its own `started` row (`linkedFromAfar`) | `Orchestrator.linksText`, `peerOf`, `keyOnComputers` |
+| `link_session`, `unlink_session` | `link_session` only | Link this session with another of the same project, on this computer or a paired one (a `remote:` id; `links.create` there, and each computer keeps what it allows: the answer says when a link works only one way), so both may message and wait for each other (#419). A link from ⋯ › Link with a session… needs no card. `unlink_session` removes it without one. The header of both shows "Linked with …" (`data-agent-link`), whose menu pauses or removes it. Started sessions are rows in the same table (`started`), so a session keeps reporting back after a restart and may message the session that started it. A pause or an unlink goes to the other computer too, best effort. A session linked across computers that starts working gets Keep awake until done by itself (`Orchestrator.linkedAcross`), since an agent there may wait on it | `Orchestrator.link`, `agentLinks.ts`, `agentLinks.create` |
+| `switch_folder` | Only for a folder of another repository | Moves the session to another folder that exists: the main checkout or another worktree of its repository, without a card, or any other folder after one. Its header, terminal and run buttons use it at once; Claude Code's folder is fixed for the life of its process, so the process starts again there once the session is idle (now, or when the turn is over, never cutting a turn short). The answer tells the agent to make `git worktree remove` its last command, run from the new folder. See [Session folders](#session-folders) | `HostManager.move`, `SessionFolders`, `folderMove.ts` |
 | `notify_me` | No | A push to the paired phone. At most one a minute and ten an hour per session | `RemoteHub.pushNote` |
-| `hand_off` | Yes | A fresh session in the same folder, with the agent's brief and a link to this one, under it | `createSession`, session linking |
+| `hand_off` | Yes | A fresh session in the same folder, with the agent's brief and a link to this one, under it. With `computer`, the fresh session starts on that paired computer, in this project's folder there, through start_session's `computer` and its card (#419) | `createSession`, session linking |
+| `list_canvases`, `canvas_log`, `canvas_guide` | No | The project's canvases ([canvases.md](canvases.md)), the end of one's log, and how to write one | `CanvasHost.list`, `log`, `CANVAS_GUIDE` |
+| `save_canvas` | Yes | Saves the settings of one of your canvases: its projects, the agent and options of the sessions it starts, their instructions, its own settings | `CanvasHost.saveSettings` |
+| `open_canvas`, `canvas_action` | No | Shows a canvas in the session's side panel, and runs one of its actions. A canvas runs only after you trusted it in its panel, which is the gate here | `CanvasHost.open`, `action` |
 | `list_pipelines`, `get_run` | No | The pipelines the project can run (as `save_pipeline` takes them), and a run's state | `pipelines.list`, `runs.get` |
 | `check_pipeline`, `check_trigger` | No | The editor's checks on a draft, without saving | `PipelineSave`, `TriggerSave`, `triggerProblem`, `pipelineProblem` |
 | `save_pipeline` | Yes | A new pipeline or a change to one of yours. Built-ins are only copied | `pipelines.save` |
-| `run_pipeline` | Yes | A run with a task, under this session or as a run row | `pipelines.run` |
-| `list_triggers`, `list_schedules`, `list_actions` | No | The project's triggers (with their last events), schedules (with the next run) and actions | `triggers.list`, `schedules.list`, `actions.list` |
+| `run_pipeline` | Yes | A run with a task, under this session or as a run row; its card has a **Steps run with** picker (Claude Code, then each provider profile that runs pipelines) | `pipelines.run` |
+| `list_triggers`, `list_schedules`, `list_actions` | No | `list_triggers`: lines on the switches (all triggers and until when, this project's, and the quiet hours and usage guard when they hold triggers back), then each trigger with `why` (what holds it back now: paused by you, paused by Seshboard and why, a switch off, outside its hours, a GitHub rate limit, the usage guard; null when none does, though it can still wait for the day limit or the cap on starts at once), its last events, its own `activeHours` and `quietUntil` while outside them. `list_schedules`: the next run, the rule in words and the runs left. `list_actions`: the project's actions | `triggers.list`, `schedules.list`, `actions.list` |
 | `repo_info` | No | What a trigger needs: the gh login, default branch, workflows, collaborators and labels | `triggers.repoInfo`, `gh label list` |
-| `save_trigger` | Yes | A trigger, saved paused unless you tick Start watching now | `triggers.save` |
-| `save_schedule` | Yes | A schedule | `schedules.save` |
+| `save_trigger` | Yes | A trigger, saved paused unless you tick Start watching now. `activeHours` (`{ days, from, to }`, or null) sets its own window of the week; left out of a change, the trigger keeps its own | `triggers.save` |
+| `save_schedule` | Yes | A schedule. Its rule repeats once, daily, on weekdays, every 1 to 4 weeks from a date (`weekly` with `every` and `from`), on a day or the last day of the month (`monthly`, `day: -1`), or on the nth or last weekday or working day (`monthlyNth`), can run again during the day (`repeatDuring`), and can end on a date or after a number of runs that started or were queued (`ends`; Seshboard counts them in `ends.done` and ignores a `done` sent in) | `schedules.save` |
 | `save_action` | Yes | A project action, its command in full; `shared` puts it in `.seshboard.json` and approves it for you | `actions.save` |
-| `set_paused` | Yes | Pauses or resumes a trigger or schedule | `triggers.setPaused`, `schedules.setPaused` |
+| `set_paused` | Yes | Pauses or resumes one trigger or schedule. No tool flips the switch for all triggers, a project's or the schedules': only you do, in the Triggers view, the tray or on the phone | `triggers.setPaused`, `schedules.setPaused` |
 | `delete` | Yes | Deletes a pipeline, trigger, schedule or project action of yours | `*.delete` |
 | `check_trigger_now`, `run_schedule_now` | Yes | Check now and Run now | `triggers.checkNow`, `schedules.runNow` |
 | `run_action` | The first time | Runs a shell action in a terminal you see, in the session's folder, and returns its exit code and the end of its output. Allowed once, the session runs it again without asking (in memory, per action and command) | `actions.run`, the terminal's exit |
 | `clean_worktrees` | Yes | Removes the project's worktrees whose branches are merged, with nothing uncommitted and no session working, and deletes their branches after a recovery ref | `worktrees.remove` |
 
-An orchestrator keeps its own four tools and gets `run_pipeline` (a run row of its own, without a card, as its starts go), `get_run` and `list_computers` too; its `start_session` takes `computer`.
+An orchestrator keeps its own four tools and gets `run_pipeline` (a run row of its own, without a card, as its starts go), `get_run` and `list_computers` too; its `start_session` takes `computer`, and its `read_session` reads a session it started there.
+
+**Agents across computers** (#419): what agents here may do on a paired computer is checked here first (`agent_access`, direction `out`; `Orchestrator.refusedOut`), then by that computer's own policy for agents from here ([remote-access.md](remote-access.md#the-methods)). Off, Start (the default), Read or Message. Start also reads and waits for the sessions this session started there (`readOwn`); finding, and reading any other session, needs Read. A start or read sends `agent` (this session's id and title), so that computer's "Started by" names this session.
 
 ## The code
 
@@ -53,6 +62,17 @@ An orchestrator keeps its own four tools and gets `run_pipeline` (a run row of i
 - The answer goes back as the decision's `updatedInput` (`ApprovalReply`); `approvalReplyOf` reads it.
 - **Only in the session, on the computer, for now.** Phones, other computers and the VS Code companion don't list the card (`promptsFor` leaves out a request with `approval`), a push about it has no Allow (`promptAnswers`), and the menu bar has no Allow for it (`canAllow`). The session shows Needs you everywhere, so you know to go to it.
 
+## Session folders
+
+A session runs in one folder, and Claude Code's own folder is fixed for the life of its process. When an agent removes the worktree its session runs in (`git worktree remove`), its Bash tool fails with "Working directory … no longer exists" and nothing else can run there. Seshboard moves such a session to a folder that is there and never makes the removed one again:
+
+- **Where to:** the main checkout of the repository the folder belonged to (a worktree under `.claude/worktrees/` is found by its path, as the sidebar groups it), else the project the session is filed under, else the nearest folder above it that is still there, else the home folder (`folderInstead` in `packages/engine/src/host/folderMove.ts`).
+- **When:** at the end of every turn, before every message (`HostManagerDeps.ensureFolder`), before a session's terminal or run button opens (`terminal.open`, `terminal.run`), and when a session starts (`HostManagerDeps.sessionCwd`). The session shows "Folder … was removed, now running in …".
+- **How:** `HostManager.move` sets the running host's folder (header, terminal, run buttons) and starts its process again there with `restart` once the session is idle and Up next has nothing it is about to send (`settledForMove`), so a turn is never cut short. The new folder is kept in `session_folders` (`SessionFolders`): Claude Code records only the folder a session started in, so without it the session would go back to the old one. Resuming from another folder writes to the same transcript.
+- **The run button** reuses its shell tab only while the session's folder is the one the tab was opened for (`runInTerminal`), so after a move runs and the agent's shell work in the same folder.
+- **switch_folder** does the same on purpose, before the agent removes its worktree. A folder of another repository asks first (card kind `folder`); a folder that isn't there, or a relative path, is refused.
+- Another provider's session (Copilot, Codex) gets the new folder for its terminal and run buttons and its next start; its running process is not restarted.
+
 ## Which tools a session gets
 
 - **Every session that isn't read-only**, as `start_session` already was. Claude Code allows them up front (`SESHBOARD_TOOL_NAMES` in `allowedTools`), the other providers let Seshboard's own servers through: the card is the gate.
@@ -68,8 +88,6 @@ An orchestrator keeps its own four tools and gets `run_pipeline` (a run row of i
 
 ## Not yet
 
-- A session on another computer reports no turns to the orchestrator that started it, and `read_session` can't read it from here.
-- The link back on the other computer itself: its session shows who started it (the device), not which session.
 - Agents outside Seshboard: #377.
 
 ## Tests

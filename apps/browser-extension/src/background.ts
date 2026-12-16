@@ -1,4 +1,6 @@
 import { connect, type Connection } from './lib/connection.ts';
+import { sharing, watchShares } from './lib/tabSharing.ts';
+import type { ShareRequest } from './lib/sharedPage.ts';
 import { consoleErrors, selectionIn } from './lib/page.ts';
 import { badgeText, consoleItem, menuDefault, pageItems, screenshotImage, shortTitle, targetOptions, targetSummary, type PageInfo, type TargetOption } from './lib/payload.ts';
 import { DIALOG_MESSAGE, showPageDialog, type DialogChoices, type DialogData, type DialogReply, type DialogRequest } from './lib/pageDialog.ts';
@@ -9,6 +11,7 @@ import { DIALOG_MESSAGE, showPageDialog, type DialogChoices, type DialogData, ty
 const MENU = {
   sendSelection: 'seshboard-send-selection',
   sendPage: 'seshboard-send-page',
+  share: 'seshboard-share-tab',
   start: 'seshboard-start',
 } as const;
 
@@ -17,6 +20,10 @@ function createMenus(): void {
     // %s is the selected text, cut by the browser.
     browser.contextMenus.create({ id: MENU.sendSelection, title: 'Send “%s” to Seshboard', contexts: ['selection'] });
     browser.contextMenus.create({ id: MENU.sendPage, title: 'Send page to Seshboard', contexts: ['page'] });
+    browser.contextMenus.create({
+      id: MENU.share, title: 'Share this tab…', contexts: ['page', 'selection', 'link', 'editable', 'image'],
+      documentUrlPatterns: ['http://*/*', 'https://*/*'],
+    });
     browser.contextMenus.create({ id: MENU.start, title: 'Start session from this page', contexts: ['selection', 'page'] });
   });
 }
@@ -32,6 +39,7 @@ function current(): Connection {
   connection?.close();
   const next = connect();
   connection = next;
+  watchShares(next);
   next.onState((state) => {
     if (state.kind === 'connected') void watch(next);
     else void setBadge('');
@@ -92,8 +100,18 @@ async function openDialog(tabId: number, page: PageInfo, action: 'send' | 'start
   }
 }
 
+let sharePopup: { tabId: number; until: number } | undefined;
 browser.contextMenus.onClicked.addListener((info, tab) => {
   if (!tab?.id || !tab.url) return;
+  if (info.menuItemId === MENU.share) {
+    // Keep consent in the extension popup and open it while the menu click is still a user gesture.
+    const tabId = tab.id;
+    const fallback = () => show(tabId, { kind: 'error', message: 'Open the Seshboard extension in your toolbar to share this tab.' });
+    sharePopup = { tabId, until: Date.now() + 10_000 };
+    if (browser.action.openPopup) void browser.action.openPopup({ windowId: tab.windowId }).catch(fallback);
+    else void fallback();
+    return;
+  }
   const action = info.menuItemId === MENU.start ? 'start' : info.menuItemId === MENU.sendSelection || info.menuItemId === MENU.sendPage ? 'send' : null;
   if (!action) return;
   const tabId = tab.id;
@@ -140,6 +158,14 @@ browser.runtime.onMessage.addListener((message: unknown, sender: { tab?: { id?: 
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
   })();
+});
+
+browser.runtime.onMessage.addListener((message: unknown, sender) => {
+  const request = message as ShareRequest | null;
+  if (request?.type !== 'tabSharing' || sender.tab || sender.url !== browser.runtime.getURL('popup/index.html')) return undefined;
+  const openShare = request.action === 'status' && sharePopup?.tabId === request.tabId && sharePopup.until > Date.now();
+  if (openShare) sharePopup = undefined;
+  return sharing(request, current()).then((reply) => ({ ...reply, openShare }), (error: unknown) => ({ label: null, error: error instanceof Error ? error.message : String(error) }));
 });
 
 current();

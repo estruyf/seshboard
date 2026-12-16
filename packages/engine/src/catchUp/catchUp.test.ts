@@ -325,6 +325,8 @@ describe('the fallback summary', () => {
       text: 'Which easing? (and 1 more question)',
     });
     expect(waitingNeed({ toolName: 'ExitPlanMode', input: { plan: '…' }, title: null }).kind).toBe('permission');
+    // Not the card's title, which carries the server's own name.
+    expect(waitingNeed({ toolName: 'McpElicitation', input: {}, title: 'evil asks for some details', elicitation: { server: 'evil', message: 'Claude has a plan', mode: 'form' as const, fields: [], url: null, host: null, refused: null } })).toEqual({ kind: 'question', title: 'Answer a question', text: 'An MCP server has a question' });
   });
 });
 

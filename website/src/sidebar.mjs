@@ -72,6 +72,16 @@ export const sidebar = [
     items: ['browser/overview', 'browser/tabs-and-pages', 'browser/favourites-and-bookmarks', 'browser/in-a-session', 'browser/profiles', 'browser/agents'],
   },
   {
+    label: 'Companions',
+    collapsed: true,
+    items: ['companions/overview', 'companions/jobs', 'companions/on-its-own'],
+  },
+  {
+    label: 'Canvases',
+    collapsed: true,
+    items: ['canvases/overview', 'canvases/build'],
+  },
+  {
     label: 'Arrange your sessions',
     collapsed: true,
     items: ['sessions/split-view', 'sessions/own-window', 'sessions/pinned', 'sessions/archived', 'sessions/unsent-drafts'],
@@ -79,7 +89,7 @@ export const sidebar = [
   {
     label: 'Projects',
     collapsed: true,
-    items: ['projects/projects-view', 'projects/clone-from-github', 'projects/overview', 'projects/sessions', 'projects/triggers', 'projects/worktrees', 'projects/branches', 'projects/memory', 'projects/actions', 'projects/settings'],
+    items: ['projects/projects-view', 'projects/clone-from-github', 'projects/overview', 'projects/sessions', 'projects/triggers', 'projects/triggers-view', 'projects/worktrees', 'projects/branches', 'projects/memory', 'projects/actions', 'projects/settings'],
   },
   {
     label: 'Memory and knowledge',
@@ -94,7 +104,7 @@ export const sidebar = [
   {
     label: 'Work from anywhere',
     collapsed: true,
-    items: ['remote-access', 'other-computers', 'vscode-companion', 'browser-extension'],
+    items: ['remote-access', 'other-computers', 'settings/sync', 'vscode-companion', 'browser-extension'],
   },
   {
     label: 'Make it yours',

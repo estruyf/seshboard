@@ -51,6 +51,8 @@ export const ProviderStatus = z.object({
   login: z.string().nullable(),
   /** What to do before it can run (install it, sign in with its CLI); null when it can. */
   problem: z.string().nullable(),
+  /** `problem` is only that it isn't signed in, so its Sign in fixes it. */
+  needsSignIn: z.boolean().optional(),
 });
 export type ProviderStatus = z.infer<typeof ProviderStatus>;
 

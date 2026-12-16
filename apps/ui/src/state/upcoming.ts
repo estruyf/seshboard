@@ -1,4 +1,4 @@
-import { DAY_NAMES, DAY_SHORT, formatDay, formatRun, nextRuns, oneTimeDone, projectOf, speakDay, type Schedule, type UpcomingRun } from '@seshboard/protocol/client';
+import { DAY_NAMES, DAY_SHORT, ended, formatDay, formatRun, nextRuns, oneTimeDone, projectOf, speakDay, type Schedule, type UpcomingRun } from '@seshboard/protocol/client';
 
 // Upcoming: one view for everything queued and scheduled. Its logic without React or the stores: the day groups of the
 // timeline and their folding, the sidebar entry's hint and count, and the filters. The runs come from the protocol's
@@ -183,7 +183,7 @@ export function nextScheduledRun(schedules: readonly Pick<Schedule, 'rule' | 'pa
   for (const schedule of schedules) {
     if (schedule.paused) continue;
     const skipped = new Set(schedule.skippedRuns);
-    const at = nextRuns(schedule.rule, now, 32).find((run) => !skipped.has(run.toISOString()))?.getTime();
+    const at = nextRuns(schedule.rule, now, 32, schedule.skippedRuns).find((run) => !skipped.has(run.toISOString()))?.getTime();
     if (at !== undefined && (next === null || at < next)) next = at;
   }
   return next;
@@ -192,11 +192,11 @@ export function nextScheduledRun(schedules: readonly Pick<Schedule, 'rule' | 'pa
 /** A one-time schedule (Once) whose run has passed: it won't run again, and only History shows it. */
 export const scheduleDone = (schedule: Pick<Schedule, 'rule'>, now: number) => oneTimeDone(schedule.rule, now);
 
-/** The schedules the lists show: all but the one-time ones that have run. */
+/** The schedules the lists show: all but the one-time ones that have run. A repeating one that ended stays (its row says Ended). */
 export const listedSchedules = <T extends Pick<Schedule, 'rule'>>(schedules: readonly T[], now: number): T[] => schedules.filter((s) => !scheduleDone(s, now));
 
-/** The entry's count: queued items plus active schedules (not paused, and not a one-time one that has run). */
-export const upcomingCount = (queued: number, schedules: readonly Pick<Schedule, 'paused' | 'rule'>[], now: number) => queued + schedules.filter((s) => !s.paused && !scheduleDone(s, now)).length;
+/** The entry's count: queued items plus active schedules (not paused, not a one-time one that has run, not ended). */
+export const upcomingCount = (queued: number, schedules: readonly Pick<Schedule, 'paused' | 'rule'>[], now: number) => queued + schedules.filter((s) => !s.paused && !scheduleDone(s, now) && !ended(s.rule, now)).length;
 
 /** In the project filter: a path is in the picked project (its root, or a worktree of it). Null picks all. */
 export const inProject = (cwd: string, project: string | null) => project === null || projectOf(cwd) === project;

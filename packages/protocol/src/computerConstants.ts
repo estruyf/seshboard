@@ -72,6 +72,16 @@ export const COMPUTER_METHODS = [
   'limits.resume',
   'limits.arm',
   'catchup.get',
+  'agents.policy',
+  'agents.companions',
+  'sessions.find',
+  'session.brief',
+  'session.message',
+  'session.reply',
+  'links.create',
+  'links.update',
+  'links.remove',
+  'pair.back',
   'changes.get',
   'changes.diff',
   'changes.commit',
@@ -94,5 +104,10 @@ export const COMPUTER_METHODS = [
   'app.update.check',
   'app.update.install',
   'app.update.cancel',
+  // A companion's cards in its chat there (#424, board 23), with `REMOTE_FEATURE_COMPANION_CARDS`: Review tries and saves a proposed duty.
+  'companion.cards',
+  'companion.cardAction',
+  'companion.tryDuty',
+  'companion.saveDuty',
 ] as const satisfies ReadonlyArray<MethodName<RemoteContract>>;
 export type ComputerMethod = (typeof COMPUTER_METHODS)[number];

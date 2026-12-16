@@ -118,7 +118,7 @@ function WorkingCard({ row, ctx, now }: { row: SessionRowData; ctx: LaneContext;
   // What Claude is doing there (Thinking, Using Edit) comes with the session's stream.
   useStreamWatch(row.id);
   const block = useStreamingKind(row.id);
-  const said = workingLabel({ waiting: false, compacting: host?.compacting === true, block, retry: host?.apiRetry ? apiRetryLine(host.apiRetry, now) : null });
+  const said = workingLabel({ waiting: false, compacting: host?.compacting === true, block, retry: host?.apiRetry ? apiRetryLine(host.apiRetry, now) : null, waitLine: host?.waitLine });
   // Without a turn streaming here (Claude Code elsewhere), what runs in the background, or who works on it.
   const label = said !== 'Working' ? said : (row.live?.background?.[0] ?? `${agentNameOf(row.summary ?? { provider: host?.provider ?? null })} is working`);
   return (

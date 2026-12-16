@@ -1,0 +1,152 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="size" content="1200x675">
+<link rel="stylesheet" href="../shared/base.css">
+<style>
+  /* A calm, light 16:9 cover for the LinkedIn article: the app's light theme, one screenshot, no extra cards. */
+  :root {
+    --bg: #f7f6f2; --text: #1f2430; --muted: #5d6576; --faint: #7a8293; --edge: #e2e0d8;
+    --accent: #ffd43b; --gold-text: #8a6100;
+  }
+  html, body { height: 675px; }
+  body {
+    color: var(--text);
+    background:
+      radial-gradient(700px 480px at 88% 105%, rgba(255,212,59,0.22), transparent 65%),
+      radial-gradient(600px 400px at 100% -10%, rgba(243,162,127,0.16), transparent 60%),
+      var(--bg);
+  }
+  .copy { width: 470px; top: 72px; }
+  .brand { margin-bottom: 44px; }
+  .brand .name { color: var(--muted); }
+  .eyebrow { color: var(--gold-text); }
+  .eyebrow .dot { background: var(--accent); box-shadow: 0 0 0 4px rgba(255,212,59,0.35); }
+  h1 { font-size: 50px; line-height: 1.06; color: var(--text); }
+  /* Yellow text is hard to read on a light page, so the highlight is a marker stroke under it. */
+  h1 .hl { color: var(--text); background: linear-gradient(transparent 58%, rgba(255,212,59,0.75) 58%, rgba(255,212,59,0.75) 92%, transparent 92%); }
+  .sub { font-size: 18.5px; color: var(--muted); margin-top: 24px; }
+  .sub b { color: var(--text); }
+  .cta { bottom: 64px; }
+  .btn { color: #1f2430; }
+  .where { color: var(--faint); font-size: 15px; }
+
+  /* One window (Home with the focus limit on, rebuilt with Elio's own projects), flat, running off the right and bottom edges. */
+  .win {
+    position: absolute; left: 590px; top: 96px; width: 760px; height: 640px;
+    border-radius: 14px; overflow: hidden; background: #fff;
+    box-shadow: 0 0 0 1px rgba(31,36,48,0.08), 0 30px 70px -20px rgba(31,36,48,0.28), 0 8px 20px -8px rgba(31,36,48,0.12);
+  }
+  /* A rebuilt Home view (app light theme, at app size, scaled into .win) with Elio's own products. */
+  .app { position: absolute; left: 0; top: 0; width: 790px; height: 840px; transform: scale(0.766); transform-origin: 0 0;
+    font-size: 13px; color: #1f2430; background: #fff; }
+  .app .top { height: 40px; background: #f3f3f5; border-bottom: 1px solid #e6e6ea; position: relative; }
+  .app .arrows { position: absolute; left: 86px; top: 11px; color: #8a90a0; font-size: 15px; letter-spacing: 14px; }
+  .app .search { position: absolute; left: 300px; top: 7px; width: 440px; height: 26px; border: 1px solid #cfd2da; border-radius: 6px; background: #fff;
+    display: flex; align-items: center; gap: 8px; padding: 0 10px; color: #5d6576; font-size: 12.5px; }
+  .app .rail { position: absolute; left: 0; top: 40px; bottom: 0; width: 52px; background: #f3f3f5; border-right: 1px solid #e6e6ea; }
+  .app .plus { position: absolute; left: 8px; top: 10px; width: 36px; height: 36px; border-radius: 9px; background: #ffd43b; display: grid; place-items: center; font-size: 22px; font-weight: 500; }
+  .app .ri { position: absolute; left: 15px; width: 22px; height: 22px; color: #5d6576; }
+  .app .badge { position: absolute; left: 30px; width: 16px; height: 16px; border-radius: 50%; font-size: 10px; font-weight: 700; display: grid; place-items: center; }
+  .app .side { position: absolute; left: 52px; top: 40px; bottom: 0; width: 320px; background: #f7f7f9; border-right: 1px solid #e6e6ea; padding: 16px 14px; }
+  .app .side h4 { font-size: 13px; font-weight: 600; margin-bottom: 18px; }
+  .app .going { display: flex; justify-content: space-between; font-weight: 600; margin-bottom: 14px; }
+  .app .going span { font-weight: 400; color: #5d6576; }
+  .app .run { display: grid; grid-template-columns: 14px 1fr auto; gap: 6px; align-items: center; margin-bottom: 14px; }
+  .app .run i { width: 6px; height: 6px; border-radius: 50%; }
+  .app .run b { font-weight: 500; display: block; }
+  .app .run small { color: #5d6576; font-size: 11.5px; }
+  .app .open { border: 1px solid #cfd2da; border-radius: 6px; padding: 3px 9px; font-size: 12px; background: #fff; }
+  .app .hint { color: #5d6576; font-size: 11.5px; margin-top: 4px; }
+  .app .main { position: absolute; left: 372px; top: 40px; right: 0; bottom: 0; }
+  .app .hdr { height: 52px; border-bottom: 1px solid #e6e6ea; padding: 16px 24px; font-size: 15px; font-weight: 500; }
+  .app .body { padding: 18px 28px; }
+  .app h2 { font-size: 21px; font-weight: 600; }
+  .app .sum { color: #5d6576; margin-top: 4px; }
+  .app .ask { margin-top: 22px; height: 46px; border: 1px solid #e0e1e6; border-radius: 10px; display: flex; align-items: center; padding: 0 8px 0 16px; color: #7a8293; gap: 10px; }
+  .app .ask .ns { white-space: nowrap; margin-left: auto; background: #ffd43b; color: #1f2430; font-weight: 600; border-radius: 6px; padding: 6px 12px; }
+  .app .cols { margin-top: 24px; }
+  .app .lbl { font-size: 11px; font-weight: 600; letter-spacing: 1.2px; margin-bottom: 10px; display: flex; gap: 8px; align-items: center; }
+  .app .lbl em { font-style: normal; border-radius: 9px; padding: 0 6px; font-size: 10.5px; }
+  .app .card { border-radius: 9px; padding: 14px; background: #f3f3f5; margin-bottom: 16px; }
+  .app .card.need { background: #fff; box-shadow: 0 0 0 1.5px #f18ab5, 0 0 0 4px #fde5ef; }
+  .app .ct { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
+  .app .ct .age { margin-left: auto; font-weight: 400; font-size: 12px; color: #7a8293; }
+  .app .meta { color: #5d6576; font-size: 12px; margin-top: 8px; }
+  .app .state { margin-top: 10px; font-size: 12.5px; }
+  .app .ic { width: 18px; height: 18px; border-radius: 5px; display: grid; place-items: center; color: #fff; font-size: 10px; font-weight: 700; flex: none; }
+  .app .projects { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .app .proj { border: 1px solid #e0e1e6; border-radius: 8px; padding: 10px 12px; display: flex; gap: 10px; align-items: center; }
+  .app .proj img.ic { background: none; }
+  .app .proj .ic { width: 26px; height: 26px; border-radius: 7px; font-size: 13px; }
+  .app .proj b { font-weight: 600; display: block; }
+  .app .proj small { color: #5d6576; font-size: 11.5px; }
+
+</style>
+</head>
+<body>
+  <div class="copy">
+    <div class="brand">
+      <img src="../../apps/desktop/build/icon.png" alt="">
+      <span class="name">Seshboard</span>
+    </div>
+    <div class="eyebrow"><span class="dot"></span>Seven reasons</div>
+    <h1>Why I built my own app for my <span class="hl">AI coding agents</span></h1>
+    <p class="sub">Several <b>Claude accounts</b>, Copilot next to Claude, fewer browser tabs, <b>canvases</b>, remote machines and a <b>focus mode</b>.</p>
+  </div>
+
+  <div class="cta">
+    <span class="btn">Free and open source</span>
+    <span class="where">seshboard.app</span>
+  </div>
+
+  <div class="win"><div class="app">
+    <div class="top"><span class="arrows">←→</span><div class="search">⌕ Search sessions and projects</div></div>
+    <div class="rail">
+      <div class="plus">+</div>
+      <svg class="ri" style="top:64px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M10 21v-6h4v6"/></svg>
+      <svg class="ri" style="top:108px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.6A8 8 0 1 1 21 12z"/></svg><div class="badge" style="top:100px;background:#e0337f;color:#fff">1</div>
+      <svg class="ri" style="top:150px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="15" height="15" rx="2"/><path d="M3 9h15M7.5 2.5v4M13.5 2.5v4"/><circle cx="17.5" cy="17.5" r="4" fill="#f3f3f5"/><path d="M17.5 15.8v1.9l1.2.8"/></svg><div class="badge" style="top:142px;background:#ffd43b">2</div>
+      <svg class="ri" style="top:192px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+    </div>
+    <div class="side">
+      <h4>Running</h4>
+      <div class="going">2 of 3 going <span>Nudge</span></div>
+      <div class="run"><i style="background:#e0337f"></i><div><b>Add a speaker timer</b><small>demo-time · <span style="color:#e0337f">Needs you</span> · 3m</small></div><span class="open">Open</span></div>
+      <div class="run"><i style="background:#a07a00"></i><div><b>Fix the dashboard date format</b><small>frontmatter · <span style="color:#a07a00">Working</span></small></div><span class="open">Open</span></div>
+      <div class="hint">Read a result or settle a session to free a place.</div>
+    </div>
+    <div class="main">
+      <div class="hdr">Home</div>
+      <div class="body">
+        <h2>Good afternoon</h2>
+        <div class="sum">1 session needs you. 1 is working. 1 to review.</div>
+        <div class="ask">⌕ What should Claude do? <span class="ns">New session</span></div>
+        <div class="cols">
+          <div>
+            <div class="lbl" style="color:#d0246f">NEEDS YOU <em style="background:#fde5ef">1</em></div>
+            <div class="card need"><div class="ct"><span class="ic" style="background:#6c4cf5">D</span>Add a speaker timer<span class="age" style="color:#d0246f">3m</span></div>
+              <div class="meta">demo-time · feat/speaker-timer</div><div class="state" style="color:#d0246f">Waiting for you</div></div>
+            <div class="lbl" style="color:#8a6100">WORKING <em style="background:#fff3c4">1</em></div>
+            <div class="card"><div class="ct"><span class="ic" style="background:#0e9f8f">F</span>Fix the dashboard date format<span class="age">3m</span></div>
+              <div class="meta">frontmatter · fix/date-format</div><div class="state" style="color:#5d6576">Claude is working</div></div>
+            <div class="lbl" style="color:#1c64c4">TO REVIEW <em style="background:#e1ecfb">1</em></div>
+            <div class="card"><div class="ct"><span class="ic" style="background:#e5484d">E</span>Write the Seshboard article<span class="age">4h</span></div>
+              <div class="meta">eliostruyf.com · main</div><div class="state" style="color:#8a6100;text-align:right;font-weight:500">Review</div></div>
+          </div>
+        </div>
+        <div class="lbl" style="color:#5d6576;margin-top:8px">START IN A PROJECT</div>
+        <div class="projects">
+          <div class="proj"><img class="ic" src="../../apps/desktop/build/icon.png" alt=""><div><b>seshboard</b><small>Idle · 2m</small></div></div>
+          <div class="proj"><span class="ic" style="background:#6c4cf5">D</span><div><b>demo-time</b><small style="color:#d0246f">1 needs you</small></div></div>
+          <div class="proj"><span class="ic" style="background:#0e9f8f">F</span><div><b>frontmatter</b><small>Working</small></div></div>
+          <div class="proj"><span class="ic" style="background:#e5484d">E</span><div><b>eliostruyf.com</b><small>Idle · 4h</small></div></div>
+          <div class="proj"><span class="ic" style="background:#f08c00">S</span><div><b>squarl</b><small>Idle · 2d</small></div></div>
+          <div class="proj"><span class="ic" style="background:#3b82f6">V</span><div><b>visitorbadge</b><small>Idle · 5d</small></div></div>
+        </div>
+      </div>
+    </div>
+  </div></div>
+</body>
+</html>

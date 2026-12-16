@@ -1,3 +1,4 @@
+import { splitTags } from './tags.ts';
 import { splitUltrathink } from './ultrathink.ts';
 
 /**
@@ -14,17 +15,23 @@ export function leadingCommand(text: string, commands: Iterable<string>): { name
   return null;
 }
 
-/** A stretch of the message: the leading command, the word ultrathink, or plain text (`null`). */
+/** A stretch of the message: the leading command, the word ultrathink, a tag (`tags.ts`), or plain text (`null`). */
 export interface MessageMark {
   text: string;
-  mark: 'command' | 'ultrathink' | null;
+  mark: 'command' | 'ultrathink' | 'tag' | null;
 }
 
 /**
  * The message cut into what the box draws in colour, in order. Joined, the parts are the text. `commands` are the
- * names the session knows; `ultrathink` says whether the word is coloured in this box.
+ * names the session knows; `ultrathink` says whether the word is coloured in this box; `tags` are drawn as pills.
  */
-export function splitMarks(text: string, { commands, ultrathink }: { commands: Iterable<string>; ultrathink: boolean }): MessageMark[] {
+export function splitMarks(text: string, options: { commands: Iterable<string>; ultrathink: boolean; tags?: readonly string[] }): MessageMark[] {
+  const parts = splitCommandAndUltrathink(text, options);
+  if (!options.tags?.length) return parts;
+  return parts.flatMap((part) => (part.mark !== null ? [part] : splitTags(part.text, options.tags!).map((piece) => ({ text: piece.text, mark: piece.tag ? ('tag' as const) : null }))));
+}
+
+function splitCommandAndUltrathink(text: string, { commands, ultrathink }: { commands: Iterable<string>; ultrathink: boolean }): MessageMark[] {
   const command = leadingCommand(text, commands);
   const parts: MessageMark[] = [];
   let rest = text;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findComputer, matchProject, readProjects, writeComputerList } from './remoteStart.ts';
+import { findComputer, matchProject, matchProjectFollowingRenames, parseRemoteKey, readProjects, writeComputerList } from './remoteStart.ts';
 
 describe('findComputer', () => {
   const computers = [
@@ -34,12 +34,49 @@ describe('matchProject', () => {
   });
 });
 
+describe('matchProjectFollowingRenames', () => {
+  // GitHub renamed me/old-name to me/app: one checkout still points at the old name.
+  const renamed = async (repo: string) => (repo === 'me/old-name' ? 'me/app' : repo);
+
+  it('matches a project there whose checkout points at the old name of this repository', async () => {
+    const projects = [{ id: 'a', name: 'app', repo: 'me/old-name' }];
+    expect(await matchProjectFollowingRenames(projects, { name: 'app', repos: ['me/app'] }, renamed)).toEqual({ project: projects[0], by: 'repo' });
+  });
+
+  it('follows a rename here too', async () => {
+    const projects = [{ id: 'a', name: 'app', repo: 'me/app' }];
+    expect(await matchProjectFollowingRenames(projects, { name: 'app', repos: ['me/old-name'] }, renamed)).toEqual({ project: projects[0], by: 'repo' });
+  });
+
+  it('still never matches another repository by its name', async () => {
+    expect(await matchProjectFollowingRenames([{ id: 'a', name: 'app', repo: 'someone/app' }], { name: 'app', repos: ['me/app'] }, renamed)).toBeNull();
+    // GitHub can't tell (offline, private): no match.
+    expect(await matchProjectFollowingRenames([{ id: 'a', name: 'app', repo: 'me/old-name' }], { name: 'app', repos: ['me/app'] }, async () => null)).toBeNull();
+  });
+
+  it('asks GitHub nothing for a match by repository, or for projects with another name', async () => {
+    const asked: string[] = [];
+    const ask = async (repo: string) => (asked.push(repo), repo);
+    await matchProjectFollowingRenames([{ id: 'a', name: 'other', repo: 'me/app' }], { name: 'app', repos: ['me/app'] }, ask);
+    await matchProjectFollowingRenames([{ id: 'b', name: 'web', repo: 'me/web' }], { name: 'app', repos: ['me/app'] }, ask);
+    expect(asked).toEqual([]);
+  });
+});
+
 describe('readProjects', () => {
   it('reads what another computer sends, and nothing from an answer it can’t read', () => {
     const id = '0123456789abcdef';
     expect(readProjects({ projects: [{ id, name: 'app', repo: 'me/app' }] })).toEqual([{ id, name: 'app', repo: 'me/app' }]);
     expect(readProjects({ projects: [{ id, name: 'app' }] })[0]!.repo).toBeUndefined();
     expect(readProjects({ nope: true })).toEqual([]);
+  });
+});
+
+describe('parseRemoteKey', () => {
+  it('reads the computer and session of a remote key, and nothing else', () => {
+    expect(parseRemoteKey('remote:c1:abc-1')).toEqual({ computerId: 'c1', sessionId: 'abc-1' });
+    expect(parseRemoteKey('abc-1')).toBeNull();
+    expect(parseRemoteKey('remote:c1:')).toBeNull();
   });
 });
 

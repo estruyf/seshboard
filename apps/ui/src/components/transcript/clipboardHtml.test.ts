@@ -116,6 +116,36 @@ describe('cleanSelectionHtml', () => {
     });
   });
 
+  describe('blockquotes', () => {
+    /** A draft in a quote, as the transcript renders it: blank quoted lines are gone, the paragraphs are `p`s. */
+    const draft = () =>
+      el(
+        'blockquote',
+        el('p', 'Hi team,'),
+        el('p', 'The release is ', el('strong', 'ready'), '. Run ', el('code', 'npm test'), ' first.'),
+        el('ul', el('li', el('p', 'Step one'), el('ul', el('li', 'nested a'), el('li', 'nested b'))), el('li', el('p', 'Step two'), el('p', 'Indented under step two.'))),
+        el('p', 'Thanks!'),
+      );
+    const DRAFT_HTML =
+      '<p>Hi team,</p><p>The release is <strong>ready</strong>. Run <code style="font-family:ui-monospace, Menlo, Consolas, monospace">npm test</code> first.</p>' +
+      '<ul><li><p>Step one</p><ul><li>nested a</li><li>nested b</li></ul></li><li><p>Step two</p><p>Indented under step two.</p></li></ul><p>Thanks!</p>';
+
+    it('copies a quote as the text it quotes, with its paragraphs, nested list, bold and inline code', () => {
+      expect(cleanSelectionHtml(fragment([el('p', 'Here is the draft:'), draft(), el('p', 'Done.')]))).toBe(`<p>Here is the draft:</p><div>${DRAFT_HTML}</div><p>Done.</p>`);
+    });
+
+    it('leaves out the quote around a selection inside it', () => {
+      const quote = draft();
+      expect(cleanSelectionHtml(fragment(Array.from(quote.childNodes)), [shell('blockquote')])).toBe(DRAFT_HTML);
+    });
+
+    it('keeps a quote inside the quote, and a GitHub alert, quoted', () => {
+      expect(cleanSelectionHtml(fragment([el('blockquote', el('p', 'outer'), el('blockquote', el('p', 'inner')))]))).toBe('<div><p>outer</p><blockquote><p>inner</p></blockquote></div>');
+      expect(cleanSelectionHtml(fragment([el('p', 'a'), el('blockquote', el('p', 'b'))]), [shell('blockquote')])).toBe('<p>a</p><blockquote><p>b</p></blockquote>');
+      expect(cleanSelectionHtml(fragment([node('blockquote', { 'data-alert': 'note' }, el('p', 'Note'), el('p', 'Read this.'))]))).toBe('<blockquote><p>Note</p><p>Read this.</p></blockquote>');
+    });
+  });
+
   describe('line breaks kept by white-space', () => {
     it('turns them into <br> in a prompt', () => {
       const html = cleanSelectionHtml(fragment([flagged(el('p', 'line one\nline two\n\nline four'), { preformatted: true })]));

@@ -1,6 +1,6 @@
-import { REMOTE_FEATURE_PUSH_AWAY, type RemoteContract, type RpcClient } from '@seshboard/protocol/remote-client';
+import { REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_PUSH_AWAY, type RemoteContract, type RpcClient } from '@seshboard/protocol/remote-client';
 import { STANDALONE } from './platform.ts';
-import { base64url, DEFAULT_PREFS, isIosAgent, keyBytes, parsePrefs, pushKeyFor, pushLabel, pushSupport, sameBytes, type PushPrefs, type PushSupport } from './pushSupport.ts';
+import { anyMoment, base64url, DEFAULT_PREFS, isIosAgent, keyBytes, mutedOn, parsePrefs, pushKeyFor, pushLabel, pushSupport, sameBytes, type PushPrefs, type PushSupport } from './pushSupport.ts';
 import { loadPushKey, savePushKey, type PushKey } from './storage.ts';
 
 /**
@@ -66,6 +66,8 @@ type Client = RpcClient<RemoteContract>;
 
 /** A connected computer to give the subscription to: its client, what its hello said, and its name. */
 export interface PushTarget {
+  /** The computer's id here, for its companions' switches. */
+  id?: string;
   client: Client;
   features: readonly string[];
   name: string;
@@ -125,9 +127,13 @@ async function send(target: PushTarget, prefs: PushPrefs, paired: number): Promi
     subscription: { endpoint: json.endpoint, keys: { p256dh: json.keys.p256dh, auth: json.keys.auth } },
     needsYou: prefs.needsYou,
     finished: prefs.finished,
+    // A computer from before ignores it and sends reminders with Finished.
+    reminders: prefs.reminders,
     // A computer from before ignores it and sends every moment asked for (`awayOutdated` says which).
     onlyWhenAway: prefs.onlyWhenAway,
     ...(own ? { vapid: own, ...(label ? { label } : {}) } : {}),
+    // A computer from before ignores it; one with companions leaves the ones turned off here out of its pushes.
+    ...(target.id && target.features.includes(REMOTE_FEATURE_COMPANIONS) ? { mutedCompanions: mutedOn(prefs, target.id) } : {}),
   });
   return made.changed ? 'changed' : 'sent';
 }
@@ -163,10 +169,10 @@ export function turnOn(computers: PushComputers, change: Partial<PushPrefs> = {}
   });
 }
 
-/** Changes a switch; with both off, the computers forget this device's subscription. */
+/** Changes a switch; with every moment off, the computers forget this device's subscription. */
 export async function update(computers: PushComputers, change: Partial<PushPrefs>): Promise<PushPrefs> {
   const prefs = { ...loadPrefs(), ...change };
-  if (!prefs.needsYou && !prefs.finished) return turnOff(computers, prefs);
+  if (!anyMoment(prefs)) return turnOff(computers, prefs);
   if (!prefs.on) return turnOn(computers, prefs);
   return serial(async () => {
     await sendAll(computers, prefs);

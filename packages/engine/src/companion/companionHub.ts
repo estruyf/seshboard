@@ -5,20 +5,24 @@ import {
   type CompanionContract,
   type CompanionSessions,
   type Contract,
+  type EventPayload,
   type HandlerContext,
   type PermissionDecision,
 } from '@seshboard/protocol';
 import { CompanionServer } from './companionServer.ts';
+import { SharedTabs } from './sharedTabs.ts';
 import { companionSessions, githubRepoOfPage, promptsFor, sessionsFor, type ListingOptions, type SessionSources } from './companionSessions.ts';
 
 type SessionScope = NonNullable<ListingOptions['scope']>;
 
 export interface CompanionHubOptions {
+  browserEnabled?(): boolean;
+  sharedTabsChanged?(event: EventPayload<Contract, 'companion.sharedTabsChanged'>): void;
   infoDir: string;
   appVersion: string;
   /** Everything the engine knows about sessions right now. */
   sources(): SessionSources;
-  /** Settings › Sessions: the archive days, so the editor lists what the sidebar lists. */
+  /** Settings › Projects and sessions: the archive days, so the editor lists what the sidebar lists. */
   archiveAfterDays(): number;
   /** Seshboard windows attached to the engine. */
   windows(): number;
@@ -46,6 +50,7 @@ interface Delivery {
  * is on screen (`companion.focus`); the extension asks for that to send context there first.
  */
 export class CompanionHub {
+  readonly tabs: SharedTabs;
   private readonly server: CompanionServer;
   /** Windows that reported focus, the most recent last, with the session each has on screen and its sidebar's scope. */
   private readonly windowFocus: Array<{ context: HandlerContext<Contract>; sessionId: string | null; scope: SessionScope }> = [];
@@ -55,12 +60,43 @@ export class CompanionHub {
   private changeTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly options: CompanionHubOptions) {
+    this.tabs = new SharedTabs((sessionId, tabs) => options.sharedTabsChanged?.({ sessionId, tabs }));
     this.server = new CompanionServer({
       infoDir: options.infoDir,
       appVersion: options.appVersion,
       log: options.log,
       ...(options.socketParent ? { socketParent: options.socketParent } : {}),
       handlers: {
+        'tabs.share': (input, context) => {
+          if (!this.server.isBrowser(context)) throw new RpcError('FORBIDDEN', 'Only a browser extension can share tabs.');
+          if (!options.browserEnabled?.()) throw new RpcError('FORBIDDEN', 'Enable browser control in Seshboard Settings > Browser first.');
+          if (!this.knows(input.sessionId)) throw new RpcError('NOT_FOUND', 'Seshboard has no session with that id.');
+          this.tabs.attach(context, input);
+          return { mode: input.mode };
+        },
+        'tabs.prepare': (input, context) => {
+          if (!this.server.isBrowser(context)) throw new RpcError('FORBIDDEN', 'Only a browser extension can share tabs.');
+          if (!options.browserEnabled?.()) throw new RpcError('FORBIDDEN', 'Enable browser control in Seshboard Settings > Browser first.');
+          if (!options.projects().some((project) => project.root === input.cwd)) throw new RpcError('NOT_FOUND', 'Choose a project in Seshboard.');
+          this.tabs.prepare(context, this.focusWindow(), input);
+          return { mode: input.mode };
+        },
+        'tabs.inherit': (input, context) => {
+          this.tabs.inherit(context, input);
+          return {};
+        },
+        'tabs.level': ({ id, mode }, context) => {
+          this.tabs.setLevel(id, context, mode);
+          return {};
+        },
+        'tabs.stop': ({ id }, context) => {
+          this.tabs.stop(id, context);
+          return {};
+        },
+        'tabs.result': ({ requestId, text, error }, context) => {
+          this.tabs.answer(context, requestId, { text, error });
+          return {};
+        },
         'sessions.list': ({ folders, limit }) => this.list(folders, limit),
         'sessions.watch': ({ folders }, context) => {
           if (!this.watchers.has(context)) context.onDispose(() => this.watchers.delete(context));

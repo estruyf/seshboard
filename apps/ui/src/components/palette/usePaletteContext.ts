@@ -1,7 +1,9 @@
-import { isAbsolutePath } from '@seshboard/protocol/client';
+import { isAbsolutePath, soundsOn } from '@seshboard/protocol/client';
+import { dndState } from '../notifications/doNotDisturb.ts';
 import { useEffect, useMemo, useState } from 'react';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { basename } from '../../lib/format.ts';
+import { canBackground } from '../../lib/backgroundable.ts';
 import { findModelOption } from '../../lib/models.ts';
 import { isActiveHost, useHosts } from '../../state/hostsStore.ts';
 import { useCatchUp } from '../../state/catchUpStore.ts';
@@ -22,6 +24,7 @@ import { usePreferences } from '../../state/preferencesStore.ts';
 import { addedProjects } from '../../state/projectList.ts';
 import { useProjectPage } from '../../state/projectPageStore.ts';
 import { useCloneEnabled } from '../../state/cloneStore.ts';
+import { useSync } from '../../state/syncStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import { isQuestionsFolder } from '../../lib/questions.ts';
 import { useRows } from '../../state/rowsStore.ts';
@@ -44,6 +47,9 @@ import { useReadOnlyFork } from '../../state/githubOriginStore.ts';
 import { inWorktree } from '../worktree/branchMenu.ts';
 import type { PaletteContext, PaletteGit, PaletteSession, PaletteView } from './paletteContext.ts';
 import { useComputers } from '../../state/computersStore.ts';
+import { useCompanions } from '../../state/companionsStore.ts';
+import { companionTerminalFolder } from '../../state/companionTools.ts';
+import { useCompanionTools } from '../../state/companionToolsStore.ts';
 import { localSessionId } from '../../state/remoteSelection.ts';
 import { popoutSession } from '../../state/popoutsStore.ts';
 import { useWebPreview } from '../../state/webPreviewStore.ts';
@@ -113,7 +119,9 @@ export function usePaletteContext(): PaletteContext {
   const projects = useProjects((s) => s.projects);
   const projectFilter = useProjects((s) => s.filter);
   const questionsDir = useProjects((s) => s.questionsDir);
+  const questionsDirs = useProjects((s) => s.questionsDirs);
   const cloneEnabled = useCloneEnabled();
+  const syncState = useSync((s) => (s.status ? (s.status.state === 'off' ? 'off' : 'on') : null));
   const prefs = usePreferences((s) => s.prefs);
   const themes = useThemes((s) => s.themes);
   const activeTheme = useThemes((s) => s.active.entry.id);
@@ -121,6 +129,8 @@ export function usePaletteContext(): PaletteContext {
   // One-time schedules that have run aren't listed anywhere but Upcoming's History.
   const scheduleCount = useSchedules((s) => listedSchedules(s.schedules, Date.now()).length);
   const triggerCount = useTriggers((s) => s.triggers.length);
+  const triggersOn = useTriggers((s) => s.settings.switch.on);
+  const schedulesOn = useSchedules((s) => s.switch.on);
   const pipelines = usePipelines((s) => s.pipelines);
   const orchestrators = useOrchestrators((s) => s.orchestrators);
   const unsent = useUnsentCount();
@@ -138,11 +148,14 @@ export function usePaletteContext(): PaletteContext {
   const boxes = useComposerTargets((s) => s.boxes);
   const editors = useHosts((s) => s.editors);
   const computers = useComputers((s) => s.status?.computers);
+  const companions = useCompanions((s) => s.companions);
+  const listedProjects = useProjects((s) => s.listed);
+  const toolPicks = useCompanionTools((s) => s.picks);
   const lastWritten = useLastWritten((s) => s.paths);
   const comments = useDiffComments((s) => s.comments);
 
   const pageRoot = useProjectPage((s) => s.root);
-  const view: PaletteView = mainView === 'new' ? 'new-session' : mainView === 'settings' ? 'settings' : mainView === 'projects' ? 'projects' : mainView === 'project' ? 'project' : mainView === 'usage' ? 'usage' : mainView === 'upcoming' ? 'upcoming' : mainView === 'activity' ? 'activity' : mainView === 'browser' ? 'browser' : mainView === 'remote' ? 'home' : selectedId ? 'session' : 'home';
+  const view: PaletteView = mainView === 'new' ? 'new-session' : mainView === 'settings' ? 'settings' : mainView === 'projects' ? 'projects' : mainView === 'project' ? 'project' : mainView === 'usage' ? 'usage' : mainView === 'upcoming' ? 'upcoming' : mainView === 'triggers' ? 'triggers' : mainView === 'activity' ? 'activity' : mainView === 'browser' ? 'browser' : mainView === 'remote' ? 'home' : selectedId ? 'session' : 'home';
   // A session on another computer in the active pane has none of a local one's commands; the panes' commands stay.
   const id = view === 'session' ? localSessionId(selectedId) : null;
   const webOpen = useWebPreview((s) => (id ? s.panels.has(id) : false));
@@ -180,7 +193,7 @@ export function usePaletteContext(): PaletteContext {
       projectRoot: summary?.projectRoot ?? live.get(id)?.projectRoot ?? null,
       isWorktree: Boolean(summary?.worktree || (cwd && inWorktree(cwd))),
       host: active
-        ? { state: active.state, contextTokens: active.contextTokens, supportsEffort: findModelOption(models, active.model)?.supportsEffort ?? true, keepAwake: active.keepAwake === true, supportsFastMode: findModelOption(models, active.model)?.supportsFastMode === true, fastMode: active.fastMode ?? 'off' }
+        ? { state: active.state, contextTokens: active.contextTokens, supportsEffort: findModelOption(models, active.model)?.supportsEffort ?? true, keepAwake: active.keepAwake === true, supportsFastMode: findModelOption(models, active.model)?.supportsFastMode === true, fastMode: active.fastMode ?? 'off', canBackground: canBackground(active) }
         : null,
       running: active?.state === 'running' || active?.state === 'needs-you',
       waiting: waitingOn.length === 0 ? null : waitingOn.some((p) => p.toolName === 'AskUserQuestion') ? 'question' : 'permission',
@@ -193,7 +206,7 @@ export function usePaletteContext(): PaletteContext {
   }, [id, baseRows, sessions, live, hosts, permissions, models, digest, catchUps, collapsedCatchUps, prefs.catchUpSummaries, prefs.catchUpFolded, webOpen]);
 
   // A quick question has no project (no actions, no "New session in …") and no git.
-  const question = isQuestionsFolder(session?.projectRoot ?? session?.cwd, questionsDir);
+  const question = isQuestionsFolder(session?.projectRoot ?? session?.cwd, questionsDirs);
   const git = useGitState(question ? null : (session?.cwd ?? null), session?.running ?? false, useReadOnlyFork(id));
   const projectRoot = question ? null : (session?.projectRoot ?? null);
   const { actions } = useProjectActionList(projectRoot);
@@ -202,11 +215,18 @@ export function usePaletteContext(): PaletteContext {
   // The saved prompts of the message box on screen: its project's, else only the ones for every project.
   const composer = activeComposer(boxes, view === 'session' ? 'session' : view === 'new-session' ? 'new' : 'other', selectedId);
   const promptRoot = composer ? (view === 'new-session' ? draftRoot(composer.key) : projectRoot) : null;
-  const { prompts: savedPrompts } = useSavedPrompts(promptRoot && !isQuestionsFolder(promptRoot, questionsDir) ? promptRoot : null);
+  const { prompts: savedPrompts } = useSavedPrompts(promptRoot && !isQuestionsFolder(promptRoot, questionsDirs) ? promptRoot : null);
   const currentRoot = view === 'project' && pageRoot ? pageRoot : projectRoot && isAbsolutePath(projectRoot) ? projectRoot : projectFilter;
   // ⌘J's panel: the session's, or outside a session the window's own, which starts in the project on screen.
   const owner = terminalOwner(view, id);
-  const terminalCwd = owner === APP_TERMINAL ? appTerminalFolder(view, { projectRoot: pageRoot, newSessionCwd: activeComposer(boxes, 'new', null)?.cwd ?? null }) : (session?.cwd ?? null);
+  // A companion's chat: its terminals open in the project picked for them, never in its own folder.
+  const chatCompanion = owner !== APP_TERMINAL && id ? (companions.find((c) => c.sessionId === id) ?? null) : null;
+  const terminalCwd =
+    owner === APP_TERMINAL
+      ? appTerminalFolder(view, { projectRoot: pageRoot, newSessionCwd: activeComposer(boxes, 'new', null)?.cwd ?? null })
+      : chatCompanion
+        ? companionTerminalFolder(chatCompanion, listedProjects.filter((p) => p.exists), toolPicks[chatCompanion.id]?.terminal)
+        : (session?.cwd ?? null);
   const activeTerminal = owner ? (terminals.get(activeTerminals.get(owner) ?? '') ?? [...terminals.values()].filter((t) => t.sessionId === ownerSession(owner)).at(-1)) : undefined;
 
   return {
@@ -228,6 +248,8 @@ export function usePaletteContext(): PaletteContext {
     paneWays: paneCount > 1 && selectedId ? WAYS.filter((way) => neighbour(layout, selectedId, way) !== null) : [],
     focusLimit: prefs.focusLimit,
     notifications: prefs.notifications.enabled,
+    dnd: dndState(prefs.notificationsPausedUntil, Date.now()),
+    attentionMode: prefs.attention.mode,
     browser: prefs.browserEnabled,
     webPreview: prefs.webPreview,
     browserPage:
@@ -238,11 +260,13 @@ export function usePaletteContext(): PaletteContext {
     browserClosed,
     favorites,
     bookmarks,
-    sounds: prefs.sounds.enabled,
+    sounds: soundsOn(prefs.attention),
     catchUpFolded: prefs.catchUpSummaries ? prefs.catchUpFolded : null,
     queue: { count: queue.entries.length, readyCount: queue.readyCount, firstReady: queue.firstReady ? { id: queue.firstReady.item.id, prompt: promptLabel(queue.firstReady.item.prompt, 40) } : null },
     schedules: scheduleCount,
     triggers: triggerCount,
+    triggersOn,
+    schedulesOn,
     pipelines: pipelines.length,
     sessionPipelines: session ? pipelinesFor(pipelines, session.projectRoot).length : 0,
     orchestratorId: goToOrchestrator(orchestrators, session?.projectRoot ? { id: session.id, projectRoot: session.projectRoot } : null, (id) => sessions.has(id)),
@@ -273,5 +297,7 @@ export function usePaletteContext(): PaletteContext {
     cloneEnabled,
     lastPreviewableFile: id ? (lastWritten.get(id) ?? null) : null,
     computers: (computers ?? []).filter((c) => c.state === 'connected').map((c) => ({ id: c.id, name: c.name })),
+    companions: companions.map((c) => ({ id: c.id, name: c.name })),
+    sync: syncState,
   };
 }

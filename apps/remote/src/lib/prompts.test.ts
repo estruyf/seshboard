@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { promptAsk, promptFitsLine, promptKind, promptLine, promptShort, promptSubject, promptTag, promptText, toolLabel } from './prompts.ts';
+import { allowWithPicks, initialPicks, promptAsk, promptFitsLine, promptKind, promptLine, promptShort, promptSubject, promptTag, promptText, toolLabel } from './prompts.ts';
 
 describe('what a tool prompt shows', () => {
   it('shows every line of the command Allow approves', () => {
@@ -60,5 +60,27 @@ describe('promptShort', () => {
     expect(promptShort({ toolName: 'mcp__github__create_issue' })).toBe('Allow create_issue');
     expect(promptShort({ toolName: 'AskUserQuestion' })).toBe('a question');
     expect(promptShort({ toolName: 'ExitPlanMode' })).toBe('a plan');
+  });
+});
+
+describe('a prompt with pickers', () => {
+  const choices = [{ key: 'runOn', label: 'Steps run with', value: 'claude', options: [{ value: 'claude', label: 'Claude Code', detail: null }, { value: 'work-copilot', label: 'GitHub Copilot', detail: 'work' }] }];
+
+  it('starts each picker on its own value and answers Allow with the picks', () => {
+    expect(initialPicks(choices)).toEqual({ runOn: 'claude' });
+    expect(initialPicks(undefined)).toEqual({});
+    expect(allowWithPicks({ runOn: 'work-copilot' }, choices)).toEqual({ behavior: 'allow', updatedInput: { choices: { runOn: 'work-copilot' } } });
+    // No pickers: a plain Allow, as before.
+    expect(allowWithPicks({}, undefined)).toEqual({ behavior: 'allow' });
+    expect(allowWithPicks({}, [])).toEqual({ behavior: 'allow' });
+  });
+
+  it('never allows with one tap on the home card, whatever its length', () => {
+    expect(promptFitsLine({ toolName: 'mcp__seshboard__run_pipeline', input: { task: 'Add dark mode' }, choices })).toBe(false);
+    expect(promptFitsLine({ toolName: 'mcp__seshboard__run_pipeline', input: { task: 'Add dark mode' } })).toBe(true);
+  });
+
+  it('shows the task of a run_pipeline prompt as its text', () => {
+    expect(promptText({ toolName: 'mcp__seshboard__run_pipeline', input: { pipeline: 'p', task: 'Add dark mode' } })).toBe('Add dark mode');
   });
 });

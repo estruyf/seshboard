@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agentName, claudeOnlyLine, midSentence, notWithYet, switchLosses, switchNotice, type SwitchChoices } from './providerConstants.ts';
+import { agentName, claudeOnlyLine, midSentence, noLookLine, notWithYet, switchLosses, switchNotice, type SwitchChoices } from './providerConstants.ts';
 
 const nothing: SwitchChoices = { worktree: false, branch: null, pipeline: null, later: false, schedule: false };
 
@@ -51,5 +51,12 @@ describe("who works in a session, by name", () => {
   it('lowers only the unknown one inside a sentence', () => {
     expect(midSentence(agentName('cursor'))).toBe('the agent');
     expect(midSentence(agentName('codex'))).toBe('Codex');
+  });
+});
+
+describe('noLookLine', () => {
+  it('gives Antigravity the reason and the others "yet"', () => {
+    expect(noLookLine('Google Antigravity')).toBe('Check in and Proactive are off with Google Antigravity, because its own settings can let tools run without asking.');
+    expect(noLookLine('Mistral Vibe')).toBe('Check in and Proactive are not available with Mistral Vibe yet.');
   });
 });

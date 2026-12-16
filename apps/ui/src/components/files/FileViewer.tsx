@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { isContextMenuKey } from '../../lib/contextMenu.ts';
 import { clearFindHighlights, rangesIn, setFindHighlights } from '../../lib/findHighlights.ts';
+import { languageFromPath } from '../../lib/highlight.ts';
 import { basename } from '../../lib/format.ts';
 import { formatKeys, keysFor, matches } from '../../lib/shortcuts.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
@@ -343,7 +344,8 @@ export function FileViewer({ sessionId, cwd, tab, tabs, changed, marks, onShowDi
     setSelection({ start: Math.min(a, b), end: Math.max(a, b), x: Math.max(8, Math.min(rect.left - box.left, box.width - 340)), y: above >= 4 ? above : rect.bottom - box.top + 6 });
   };
   const linesItem = () => {
-    if (!picked || text === null) return null;
+    // In edit mode the lines come from the editor: the viewer's own text may be on its way again after a save.
+    if (!picked || (!isEditing && text === null)) return null;
     return fileLinesItem(tab.path, { start: picked.start, end: picked.end }, linesOf(picked.start, picked.end), fenceLanguage(tab.path));
   };
   /** The file itself, when no lines are picked: as the companion's Add Selection does with nothing selected. */
@@ -606,7 +608,7 @@ export function FileViewer({ sessionId, cwd, tab, tabs, changed, marks, onShowDi
               editKey={key}
               seq={edit.seq}
               value={edit.saved}
-              extension={extensionOfPath(tab.path)}
+              extension={languageFromPath(tab.path) === 'dotenv' ? 'dotenv' : extensionOfPath(tab.path)}
               wrap={wrap}
               onDirty={(d) => editsApi().update(sessionId, tab.path, { dirty: d })}
               onSave={() => void save(tab.path)}

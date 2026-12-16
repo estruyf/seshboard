@@ -1,6 +1,6 @@
 ---
 title: Agents in the browser
-description: Let Claude Code, Copilot and Codex open, read and click pages in the session's browser, and choose which sites they may use.
+description: Let the agent in a session open, read and click pages in its browser, choose which sites it may use, and fix what stops it.
 sidebar:
   badge: New
 ---
@@ -9,32 +9,37 @@ import Kbd from '../../../components/Kbd.astro';
 import { Aside } from '@astrojs/starlight/components';
 import Related from '../../../components/Related.astro';
 
-The agent in a session can check its own work in the session's [Browser panel](/browser/in-a-session/): open your dev server, read the page, type and click as you would, take a picture and read the console. It works for every agent Seshboard runs: Claude Code, Copilot and Codex. You see what it does, in the same panel.
+The agent in a session can check its own work in the session's [Browser panel](/browser/in-a-session/): open your dev server, read the page, type and click as you would, take a picture and read the console. It works for every agent Seshboard runs: Claude Code and [the others](/settings/other-agents/). You see what it does, in the same panel.
 
 ## Turn it on or off
 
-It is on with the browser. Turn it off in **Settings › Browser** with **Allow Seshboard to control the browser**. A change applies to sessions you start or resume after it: a running session keeps what it started with until you stop and resume it.
+It is on with the browser. Turn it off in **Settings › Browser** with **Allow Seshboard to control the browser**. A change counts at once. A session you started while the browser was off has no browser tools: stop and resume it to give it some.
 
 A read-only pipeline step never gets the browser.
 
 <Aside>
-This is Seshboard's own browser. **Use Claude in Chrome** in [Settings › General](/settings/#new-sessions) is something else: it gives Claude Code the tools of the Claude in Chrome extension, in your own Chrome.
+This is Seshboard's own browser. **Use Claude in Chrome** in [Settings › New sessions](/settings/#new-sessions) is something else: it gives Claude Code the tools of the Claude in Chrome extension, in your own Chrome.
 </Aside>
 
 ## What the agent can do
 
-- **Open** a page. The agent works in a tab of its own in the session's Browser panel, so your tabs keep their pages, and the panel shows.
+- **Open** a page, or [a file on this computer](/browser/tabs-and-pages/#files-on-this-computer). The agent works in a tab of its own in the session's Browser panel, so your tabs keep their pages, and the panel shows.
 - **Read** the page: its headings, text and the elements it can act on. For the full text, it reads the page as it is, in parts: a long page, or a REST response opened in the browser (JSON or XML).
 - **Click**, **type** and **press** keys, as a person would.
-- **Take a picture** of the page, and **read the console**, errors first.
+- **Take a picture** of the page. The page has to be on screen for that.
+- **Read the console**, errors first.
 
 With **Allow scripts in pages** on, it can also run scripts in the page and read its requests (see [Scripts in pages](#scripts-in-pages)).
 
+The agent's page keeps running while you look at something else, so it doesn't stall when you hide the panel.
+
 Text from a page reaches the agent as data, not as instructions.
+
+To let it work in a tab of your own Chrome, Edge or Brave, with your logins there, [share the tab](/browser-extension/#share-a-tab).
 
 ## Which sites it may use
 
-- **Pages on this computer** (`localhost`, names that end in `.localhost`, `127.0.0.1`) need no approval.
+- **Pages on this computer** (`localhost`, names that end in `.localhost`, `127.0.0.1`) and files on it need no approval.
 - **Sites the project allows**, in its Browser sites, need none either.
 - **Any other site asks first**, on the session's permission card: "Claude Code wants to use github.com in the browser". Under it, the card says what the agent wants to do, in the page's own words, such as Click “New issue”, Type “octocat” into “Search”, Open https://github.com/ or Press Enter. It also says the agent clicks and types there as you, with your login on that site. The session shows as needing you until you answer.
 
@@ -61,7 +66,7 @@ A project's **Settings** tab lists its **Browser sites**: the sites the agent ca
 
 ## Scripts in pages
 
-Some checks need more than the page shows, such as a call to the site's API with your login, or the response of a request the page made. Turn on **Settings › Browser › Allow scripts in pages** (off by default, and only with **Allow Seshboard to control the browser** on). Sessions you start or resume after that can:
+Some checks need more than the page shows, such as a call to the site's API with your login, or the response of a request the page made. Turn on **Settings › Browser › Allow scripts in pages** (off by default, and only with **Allow Seshboard to control the browser** on). It counts at once, also in sessions that are running. The agent can then:
 
 - **Run a script in the page**, with the page's own login and data.
 - **List the page's requests** from then on, and read their responses.
@@ -72,7 +77,21 @@ A script can read what the page and its requests hold, such as tokens, and chang
 - Any other site asks on a card of its own, such as **Claude Code wants to run scripts on contoso.sharepoint.com as you**, even when the site itself is allowed.
 - **Always allow** on that card keeps the site in the project's **Scripts in pages**, in its Settings tab. That list takes wildcards too, such as `*.sharepoint.com`, and has an **Any site** check box, as Browser sites has.
 
-Turning the setting off counts at once, also for sessions that are running.
+## When something stops the agent
+
+When a setting stops a call, the conversation shows a card right under it, with what fixes it. Only you can: the agent can't change a setting.
+
+| The card says | What's on it |
+|---|---|
+| **The browser is off for agents** | The switch **Allow Seshboard to control the browser**. It turns on **Allow browser** too when that is off. |
+| **Scripts in pages are off** | The switch **Allow scripts in pages**. |
+| **The Browser panel is not on screen** | **Show browser**, for a picture of the page. |
+
+Turn on the switch, then click **Try again** to tell the agent to go on. The card then folds to one line, such as "Scripts in pages turned on". Or leave it, and the agent goes on without it.
+
+On your phone or on another computer, the card says what to do on the computer that runs the session.
+
+The same card shows when [agents across computers](/other-computers/#agents-across-computers) are off, when another computer doesn't allow what the agent asked, and when another agent it wants to start isn't signed in.
 
 ## Browser profiles
 
@@ -83,11 +102,12 @@ The agent can open a page in one of your [browser profiles](/browser/profiles/) 
 **Settings › Browser** shows while the browser is on. It has:
 
 - **Agents**: **Allow Seshboard to control the browser** (on by default) and **Allow scripts in pages** (off by default).
+- **Search**: the engine for [the address bar](/browser/tabs-and-pages/#search), off by default.
 - **Browser profiles**: the Default profile and yours, with **New profile**. See [Browser profiles](/browser/profiles/).
 - **Site actions**: **Start session** on the pages they name, such as GitHub pull requests and issues. See [Start a session from a page](/browser/tabs-and-pages/#start-a-session-from-a-page).
 
-The browser itself is turned on and off in **Settings › General › Browser › Allow browser**. See [Settings](/settings/#browser).
+The browser itself is turned on and off in **Settings › General › Browser › Allow browser**. See [Settings](/settings/#allow-browser).
 
 ## Related
 
-<Related pages={['browser/in-a-session', 'browser/profiles', 'permissions', 'projects/settings']} />
+<Related pages={['browser/in-a-session', 'browser/profiles', 'browser-extension', 'permissions', 'projects/settings']} />

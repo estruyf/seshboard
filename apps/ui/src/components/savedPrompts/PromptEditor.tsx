@@ -12,7 +12,7 @@ import { Radio, RadioGroup } from '../ui/Radio.tsx';
 import { Select } from '../ui/Select.tsx';
 import { editorPreview, fromSegments, sameScope, toSegments, type Segments } from './fillModel.ts';
 import { announceMove, announceShared } from './promptActions.ts';
-import { ProjectMultiSelect } from './ProjectPicker.tsx';
+import { ProjectMultiSelect } from '../projects/ProjectMultiSelect.tsx';
 import { PromptTextEditor } from './PromptTextEditor.tsx';
 
 const USE_IN = [
@@ -195,7 +195,7 @@ export function PromptEditor({ editing, text, fromMessage, root: openedIn, scope
                 dataAttrs={{ 'data-prompt-project-select': true }}
               />
             ) : (
-              <ProjectMultiSelect projects={choices} picked={personalRoots} onChange={setPersonalRoots} label="Projects" />
+              <ProjectMultiSelect projects={choices} picked={personalRoots} onChange={setPersonalRoots} label="Projects" search="Find a project" />
             ))}
           {kind === 'shared' && (
             <Select

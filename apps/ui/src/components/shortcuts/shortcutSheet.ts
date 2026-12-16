@@ -74,6 +74,7 @@ export function shortcutContext(p: PaletteContext, extra: { focus: ShortcutConte
     view: p.view,
     session: p.session !== null,
     running: p.session?.running ?? false,
+    canBackground: p.session?.host?.canBackground ?? false,
     pending: p.session?.waiting ?? null,
     catchUp: p.session?.catchUp ?? null,
     selection: extra.selection,

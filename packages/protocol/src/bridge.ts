@@ -11,19 +11,35 @@ import {
   type DeleteArchived,
 } from "./retention.ts";
 
-import { DEFAULT_AUTO_MODEL, sanitizeAutoModel, type AutoModelPrefs } from "./autoModel.ts";
+import type { BlockedReason } from "./blocked.ts";
+import { DEFAULT_ATTENTION, deriveAttention, sanitizeAttention, withSoundColumn, type AttentionPrefs } from "./attention.ts";
+import { DEFAULT_AUTO_MODEL, sanitizeAutoModel, sanitizeHelperModel, type AutoModelPrefs, type HelperModel } from "./autoModel.ts";
 import { DEFAULT_CURRENCY, isCurrencyCode, type CurrencyCode } from "./costEstimate.ts";
 import { DEFAULT_APP_ICON, isAppIconKey, type AppIconKey } from "./appIcons.ts";
 import type { McpAppCsp } from "./visuals.ts";
 import { DEFAULT_SITE_ACTIONS, sanitizeSiteActions, type SiteAction } from "./sitePages.ts";
+import { BROWSER_SEARCH_ENGINES, SEARCH_URL_MAX, type BrowserSearchEngine } from "./browserSearch.ts";
+import { sanitizeRemoteRailPins, type RemoteRailPin } from "./railRemoteCompanions.ts";
+import { CANVAS_ID, CANVAS_IDLE_MINUTES, isMyCanvas, sanitizeCanvasPrefs, sanitizeCanvasSessions, sanitizeNavCanvases, sanitizeRailHiddenCanvases, type CanvasIdleMinutes, type CanvasPref } from "./canvasPrefs.ts";
 
 export * from "./retention.ts";
 export * from "./autoModel.ts";
 export * from "./appIcons.ts";
 export * from "./browserSites.ts";
+export * from "./blocked.ts";
 export * from "./orchestrator.ts";
+export * from "./companions.ts";
+export * from "./companionFaces.ts";
+export * from "./railRemoteCompanions.ts";
+export * from "./companionLook.ts";
+export * from "./companionWork.ts";
+export * from "./companionCards.ts";
+export * from "./companionSources.ts";
+export * from "./companionDuties.ts";
+export * from "./companionNotes.ts";
 export { channelOf } from "./appUpdate.ts";
 export * from "./notificationPause.ts";
+export * from "./attention.ts";
 
 /**
  * The small API the preload script exposes on `window.seshboard`.
@@ -54,7 +70,10 @@ export const IpcChannel = {
   saveTextFile: "seshboard:save-text-file",
   showSavedImage: "seshboard:show-saved-image",
   showRemoteLog: "seshboard:show-remote-log",
+  engineStalled: "seshboard:engine-stalled",
+  showLogs: "seshboard:show-logs",
   focusSession: "seshboard:focus-session",
+  companionView: "seshboard:companion-view",
   selectSession: "seshboard:select-session",
   quitRequested: "seshboard:quit-requested",
   quitAnswer: "seshboard:quit-answer",
@@ -96,12 +115,15 @@ export const IpcChannel = {
   webPreviewEvent: "seshboard:web-preview-event",
   webPreviewAddressFocus: "seshboard:web-preview-address-focus",
   webPreviewClearData: "seshboard:web-preview-clear-data",
+  browserFilePage: "seshboard:browser-file-page",
+  browserFileExternal: "seshboard:browser-file-external",
   webPreviewShowDownload: "seshboard:web-preview-show-download",
   webPreviewResetPartition: "seshboard:web-preview-reset-partition",
   webPreviewKeysToWindow: "seshboard:web-preview-keys-to-window",
   webPreviewSessionPage: "seshboard:web-preview-session-page",
   webPreviewPickElement: "seshboard:web-preview-pick-element",
   webPreviewCancelPick: "seshboard:web-preview-cancel-pick",
+  webPreviewNavigation: "seshboard:web-preview-navigation",
   browserAgentTarget: "seshboard:browser-agent-target",
   browserAgentTargetReply: "seshboard:browser-agent-target-reply",
   showInMain: "seshboard:show-in-main",
@@ -145,6 +167,12 @@ export const IpcChannel = {
   quickStartStatus: "seshboard:quick-start-status",
   /** From the quick start panel: hide it, let the person pick an area of the screen, and show it again. */
   quickStartScreenshot: "seshboard:quick-start-screenshot",
+  /** From the quick start panel: the folder Finder showed when the shortcut was pressed over it (macOS), or null. */
+  quickStartFinderFolder: "seshboard:quick-start-finder-folder",
+  /** From the quick start panel: an action on its first screen was used, so it moves up (frecency). */
+  quickStartActionUsed: "seshboard:quick-start-action-used",
+  /** From the quick start panel: each action's frecency score, for their order. */
+  quickStartActionScores: "seshboard:quick-start-action-scores",
   openScreenRecordingSettings: "seshboard:open-screen-recording-settings",
   /** From a message box: hide Seshboard, let the person pick an area of the screen, and bring the window back. */
   takeScreenshot: "seshboard:take-screenshot",
@@ -258,6 +286,12 @@ export type WebPreviewEvent =
   /** Add element to message, from a session's page: the element under the right-click. */
   | { kind: 'element'; contentsId: number; element: PickedElement };
 
+/** A page's back and forward list (`pageNavigation`): its entries, oldest first, and the index of the one showing. */
+export interface PageNavigation {
+  entries: Array<{ url: string; title: string }>;
+  index: number;
+}
+
 /** An element of a session's page, for its message: where it is, its HTML and how it looks. */
 export interface PickedElement {
   /** The page's address. */
@@ -287,6 +321,16 @@ export interface BrowserAgentTargetRequest {
    * so it can use two accounts at once; the other tools work on the one it opened last.
    */
   profileId?: string | null;
+  /**
+   * For a screenshot: bring the page's tab in front and the session's panel open, then answer once the page is placed
+   * (or a moment passed), so there is something drawn to capture.
+   */
+  show?: boolean;
+  /**
+   * The tool acts on the page (click, type, press, evaluate): a page it leads to goes in the history as the agent's,
+   * as `open`'s does.
+   */
+  acts?: boolean;
 }
 
 /** The page's contents id (null: no page yet), the address its tab shows and its browser profile; `error` when the window can't. */
@@ -295,6 +339,8 @@ export interface BrowserAgentTarget {
   url: string | null;
   /** The tab's browser profile, null for the Default one. */
   profileId?: string | null;
+  /** Whether the page is drawn over its slot in the window now (false: parked off screen, its panel not on show). */
+  onScreen?: boolean;
   error?: string;
 }
 
@@ -308,13 +354,17 @@ export type MainWindowRequest =
   | { kind: "settings"; section: string | null }
   | { kind: "usage"; profileId: string | null }
   | { kind: "project"; root: string; tab: string | null }
-  | { kind: "new-session"; cwd: string | null; worktree: boolean }
+  /** `current`: in `cwd` as it is, whatever the defaults say about a worktree (New session in this worktree). */
+  | { kind: "new-session"; cwd: string | null; worktree: boolean; current?: boolean }
   | { kind: "go-to" }
   | { kind: "search"; memory: boolean }
   | { kind: "navigate"; to: "next" | "previous" | "needs-you" }
   | { kind: "upcoming"; filter: "all" | "queue" | "schedules" | "triggers" | "reminders" | null; scheduleId: string | null }
+  | { kind: "triggers" }
   | { kind: "activity"; day: string | null }
-  | { kind: "browser" };
+  | { kind: "browser" }
+  /** A companion, as its rail face opens it (Quick start): its view here, or its chat on `computerId`. */
+  | { kind: "companion"; id: string; computerId: string | null };
 
 /** Appearance: follow macOS, or always light or dark. */
 export type ColorScheme = "system" | "light" | "dark";
@@ -322,6 +372,16 @@ export type ColorScheme = "system" | "light" | "dark";
 export type SidebarStyle = "large" | "standard" | "compact";
 /** Tool calls in a conversation: one summary line per run (click for the steps), or every step. */
 export type ToolActivity = "summary" | "steps";
+/** Settings › Companions: "Animations" (#424). The system's Reduce motion always means Off. */
+export type CompanionAnimations = "lively" | "calm" | "off";
+export const COMPANION_ANIMATIONS: readonly CompanionAnimations[] = ["lively", "calm", "off"];
+/**
+ * What a companion's view holds of the notifications from outside its world (#424, board 10): everything but questions
+ * (the default), everything, or nothing. The companion's own questions, and those of the sessions it started, are
+ * never held.
+ */
+export type CompanionViewHold = "questions" | "all" | "none";
+export const COMPANION_VIEW_HOLDS: readonly CompanionViewHold[] = ["questions", "all", "none"];
 /** How a conversation shows Claude's work: finished turns with less to read, or everything as written. */
 export type ConversationView = "skim" | "full";
 /** Settings › Conversation, "Under each reply": what a finished turn's line shows after the reply's actions. */
@@ -345,14 +405,14 @@ export type UpdateChannel = "stable" | "beta";
 /** How New session, Home and the palette list your projects: most recently used first, or in the order you set. */
 export type ProjectOrder = "recent" | "yours";
 /**
- * The global permission mode (Settings › General): what a new session starts in where neither its Claude profile
+ * The global permission mode (Settings › New sessions): what a new session starts in where neither its Claude profile
  * nor its project sets a mode. One mode, or the one you picked last (`remember`). Bypass permissions is never
  * offered, as in the mode menus. Older builds stored `project` (the project's or profile's mode, else Ask first)
  * and `last`; neither is read any more, so both become Ask first, and projects and profiles still come first.
  */
 export type NewSessionMode = "remember" | "default" | "acceptEdits" | "plan" | "auto";
 export const NEW_SESSION_MODES: readonly NewSessionMode[] = ["remember", "default", "acceptEdits", "plan", "auto"];
-/** The global effort (Settings › General): one of Claude Code's effort levels, or `""` for Claude Code's own default. */
+/** The global effort (Settings › New sessions): one of Claude Code's effort levels, or `""` for Claude Code's own default. */
 export type NewSessionEffort = "" | "low" | "medium" | "high" | "xhigh" | "max";
 export const NEW_SESSION_EFFORTS: readonly NewSessionEffort[] = ["", "low", "medium", "high", "xhigh", "max"];
 /** Longest model id the global model keeps, as project defaults allow. */
@@ -362,21 +422,27 @@ export type WhileWorking = "queue" | "steer";
 /** After a usage limit stops a session: offer to resume when it resets (`ask`), or arm that straight away (`always`). */
 export type ResumeAtLimit = "ask" | "always";
 
-/** Settings › Theme › App icon › Show when Claude is working: not at all, a few frames a second, or smooth. */
+/** Settings › Appearance › App icon › Show when Claude is working: not at all, a few frames a second, or smooth. */
 export const DOCK_ACTIVITY_MODES = ["off", "light", "smooth"] as const;
 export type DockActivityMode = (typeof DOCK_ACTIVITY_MODES)[number];
 /** The sidebar's order: by time and state (`recent`), or what takes least to unblock first (`quickest`). */
 export type SidebarSort = "recent" | "quickest";
 /** How the sidebar groups its sessions: by state (Needs you, Working, To review, Open) or by project. */
-export type SidebarGroup = "state" | "project";
+export type SidebarGroup = "state" | "project" | "computer";
 /** The session tools the rail at a session's right edge can show (a mod's panes go under `mods`). */
 export const RAIL_TOOLS = ["files", "changes", "terminal", "web", "ask", "agents", "commands", "note", "mods"] as const;
 export type RailTool = (typeof RAIL_TOOLS)[number];
 /** The rail's tools in their default order, as `railOrder` starts (the mods' panes keep their own place). */
 export const RAIL_ORDER: readonly Exclude<RailTool, "mods">[] = RAIL_TOOLS.filter((tool): tool is Exclude<RailTool, "mods"> => tool !== "mods");
 /** The nav rail's items at the window's left edge, in their default order. New session (first) and Settings (last) always show and don't move. */
-export const NAV_RAIL_ITEMS = ["home", "sessions", "upcoming", "activity", "browser", "projects", "computers", "running"] as const;
+export * from "./canvasPrefs.ts";
+
+export const NAV_RAIL_ITEMS = ["home", "sessions", "upcoming", "triggers", "activity", "canvases", "browser", "projects", "computers", "running"] as const;
 export type NavRailItem = (typeof NAV_RAIL_ITEMS)[number];
+/** A place on the nav rail: one of its items, one of your canvases on it by its id (`~name`), or a companion pinned to it (`@id`). */
+export type NavRailSlot = NavRailItem | `~${string}` | `@${string}`;
+/** A companion's place on the nav rail: `@` and its id, or `@computerId:companionId` for another computer's. */
+export const RAIL_COMPANION_SLOT = /^@(?:[A-Za-z0-9-]{1,64}:)?[A-Za-z0-9-]{1,64}$/;
 /** An editor id as `editors.list` gives it, for `railApps`. */
 const RAIL_APP_ID = /^[a-z0-9-]{1,40}$/;
 const RAIL_APPS_MAX = 20;
@@ -400,12 +466,19 @@ export type GithubStar = "ask" | "done";
 /** The browser's card in the sidebar after the update (`Preferences.browserIntro`). */
 export type BrowserIntro = "ask" | "done";
 
+/** The sidebar's card that tells about companions after the update (`Preferences.companionsIntro`). */
+export type CompanionsIntro = "ask" | "done";
+
+/** The card on New session that offers project tags after the update (`Preferences.projectTagsIntro`). */
+export type ProjectTagsIntro = "ask" | "done";
+
 /**
  * The moments that can play a sound: Claude needs you (a permission, a question or a plan), finished a turn,
  * stopped with an error, and a project action that ended.
  */
-export type SoundEvent = "needsYou" | "finished" | "error" | "actionEnded";
-export const SOUND_EVENTS: readonly SoundEvent[] = ["needsYou", "finished", "error", "actionEnded"];
+/** A moment with its own sound. `needsYou` is a needed OK (a permission or a plan); a question has its own. */
+export type SoundEvent = "question" | "needsYou" | "finished" | "error" | "actionEnded";
+export const SOUND_EVENTS: readonly SoundEvent[] = ["question", "needsYou", "finished", "error", "actionEnded"];
 /** What a moment set to no sound saves. */
 export const NO_SOUND = "none";
 /** A system sound's name, or `none`. */
@@ -421,12 +494,17 @@ export interface NotificationPrefs {
 }
 
 export interface SoundPrefs {
-  /** Off keeps the choices below, so turning sounds on again brings them back. */
+  /**
+   * The old switch over every sound, retired: Settings › Attention's Sound column decides now. Always true once
+   * loaded; false only in a file saved before, which loads with the Sound column cleared (`retireSoundsSwitch`).
+   */
   enabled: boolean;
   /** Each moment's sound: a system sound's name, or `none`. */
   byEvent: Record<SoundEvent, SoundChoice>;
   /** 0 to 1, for every sound. */
   volume: number;
+  /** A sound when a project action ends (and checks pass, a canvas or sync says something): its own switch, as no state covers it. */
+  projectActions: boolean;
   /** The defaults these sounds were last brought up to (`SOUNDS_REVISION`). Not shown in Settings. */
   revision: number;
 }
@@ -464,12 +542,14 @@ function sanitizeContextWarning(raw: unknown): ContextWarningPrefs | null {
 /** Bumped when the default sounds change, so sounds nobody picked move to the new defaults once (`sanitizeSounds`). */
 export const SOUNDS_REVISION = 2;
 export const DEFAULT_SOUNDS: SoundPrefs = {
-  enabled: false,
+  enabled: true,
   // A different sound per moment: Ping calls you over, Glass says done, Basso is a low thud for a failure and Pop
   // a short, light one for an action that ended. macOS names; another computer that lacks them plays its own
   // fallback (`resolveSound`).
-  byEvent: { needsYou: "Ping", finished: "Glass", error: "Basso", actionEnded: "Pop" },
+  // A question plays the same as a needed OK until you pick another.
+  byEvent: { question: "Ping", needsYou: "Ping", finished: "Glass", error: "Basso", actionEnded: "Pop" },
   volume: 0.5,
+  projectActions: true,
   revision: SOUNDS_REVISION,
 };
 
@@ -477,7 +557,7 @@ export const DEFAULT_SOUNDS: SoundPrefs = {
  * Sounds that were never picked, as earlier versions saved them: the move from one Session complete sound (Glass for
  * Finished, Stopped with an error and Project action ended), and the first defaults (no sound for an action).
  */
-const UNPICKED_SOUNDS: ReadonlyArray<SoundPrefs["byEvent"]> = [
+const UNPICKED_SOUNDS: ReadonlyArray<Omit<SoundPrefs["byEvent"], "question">> = [
   { needsYou: "Ping", finished: "Glass", error: "Glass", actionEnded: "Glass" },
   { needsYou: "Ping", finished: "Glass", error: "Basso", actionEnded: NO_SOUND },
 ];
@@ -485,7 +565,7 @@ const UNPICKED_SOUNDS: ReadonlyArray<SoundPrefs["byEvent"]> = [
 /** How long you look at an unread session before it is read, in seconds. */
 export const MARK_READ_SECONDS = { min: 1, max: 60, default: 3 } as const;
 
-/** Settings › Sessions: "Mark as read after". Off, an unread session stays so until you mark it read. */
+/** Settings › Projects and sessions: "Mark as read after". Off, an unread session stays so until you mark it read. */
 export interface MarkReadAfter {
   enabled: boolean;
   seconds: number;
@@ -512,20 +592,30 @@ export interface Preferences {
   /** Settings › Conversation: "Open the side panel in new sessions". A session you start opens with the empty side panel beside it. Off by default. */
   sidePanelOnNewSession: boolean;
   /**
-   * Settings › Theme: "Minimal mode" (⌘⇧.). On, the window shows less at once: sessions as one line with their state
+   * Settings › Appearance: "Minimal mode" (⌘⇧.). On, the window shows less at once: sessions as one line with their state
    * as a shape, the message box without its chips, no counts on icons, and no borders round cards. What it hides is
    * still in tooltips and menus. Colours stay the theme's (Black and white is the theme without them). Off by default.
    */
   minimalMode: boolean;
   /**
-   * Settings › Theme: "Code highlighting". On, code and diffs are coloured by syntax. Off, code is in one colour
+   * Settings › Appearance: "Code highlighting". On, code and diffs are coloured by syntax. Off, code is in one colour
    * (comments faint), and diffs strike removed lines through and put added lines in bold, in every theme. On by default.
    */
   codeHighlighting: boolean;
-  /** Settings › Theme: "Project colours". Off, project tiles and letters show in grey. On by default. */
+  /**
+   * Settings › Companions: "Animations". Lively: each state of a companion's face has its own loop, and it has
+   * little moments; Calm: one hop on a change of state and a blink on its page; Off: still faces. Lively by default.
+   */
+  companionAnimations: CompanionAnimations;
+  /**
+   * Settings › Attention and the companion view's "waiting elsewhere" list: "While you're in a companion's view".
+   * Held notifications come as one summary when you leave the view. Everything but questions by default.
+   */
+  companionViewHold: CompanionViewHold;
+  /** Settings › Appearance: "Project colours". Off, project tiles and letters show in grey. On by default. */
   projectColors: boolean;
   /**
-   * Settings › Theme: "File icons". The VS Code icon theme the Files tree draws its icons from, as
+   * Settings › Appearance: "File icons". The VS Code icon theme the Files tree draws its icons from, as
    * `publisher.extension/theme` (`fileIcons.themes`). `""` is none: the tree shows no icons. None by default.
    */
   fileIconTheme: string;
@@ -533,31 +623,35 @@ export interface Preferences {
   confirmQuit: boolean;
   /** Settings › Remote: "Show in the sidebar when nobody is connected", the quiet "Remote on · nobody connected" line. */
   remoteIdleLine: boolean;
+  /** The last release whose What's new this profile saw; null before the first one (an update shows that version's). */
+  whatsNewSeen: string | null;
+  /** The welcome tour was shown (or skipped). A new install starts with false (`NEW_USER_PREFERENCES`). */
+  welcomeShown: boolean;
   sessionScope: SessionScope;
   startupView: StartupView;
   projectOrder: ProjectOrder;
-  /** The global permission mode: what new sessions start in where the profile and the project set none (Settings › General). */
+  /** The global permission mode: what new sessions start in where the profile and the project set none (Settings › New sessions). */
   newSessionMode: NewSessionMode;
   /**
-   * The global model (Settings › General): what new sessions start on where the profile and the project set none.
+   * The global model (Settings › New sessions): what new sessions start on where the profile and the project set none.
    * A model Claude Code lists, `auto`, or `""` for Claude Code's own default (its `settings.json` or environment).
    */
   newSessionModel: string;
-  /** The global effort (Settings › General): as the model, `""` leaves it to Claude Code. */
+  /** The global effort (Settings › New sessions): as the model, `""` leaves it to Claude Code. */
   newSessionEffort: NewSessionEffort;
   /**
-   * The global fallback model (Settings › General): the model Claude Code sessions switch to when their own is
+   * The global fallback model (Settings › New sessions): the model Claude Code sessions switch to when their own is
    * overloaded or unavailable, where the profile and the project set none. `""` is off.
    */
   newSessionFallbackModel: string;
   /**
-   * Settings › General: "Use Claude in Chrome". On, sessions start with `--chrome`, so they get the Claude in Chrome
+   * Settings › New sessions: "Use Claude in Chrome". On, sessions start with `--chrome`, so they get the Claude in Chrome
    * extension's browser tools. Claude Code's own "Enabled by default" only applies in a terminal, so an SDK host has to
    * ask for it. Off by default: not everyone has the extension.
    */
   chrome: boolean;
   /**
-   * Settings › General: "Visuals in replies". On, the sessions Seshboard starts or resumes (Claude Code's, Codex's and
+   * Settings › New sessions: "Visuals in replies". On, the sessions Seshboard starts or resumes (Claude Code's, Codex's and
    * Copilot's) get its `visualize` MCP server, so the agent can draw a diagram or a small tool in its reply. On by
    * default. Its two tools cost a few tokens in every turn, so it can be turned off.
    */
@@ -570,12 +664,20 @@ export interface Preferences {
    */
   browserControl: boolean;
   /**
-   * Settings › Browser › Agents: "Allow scripts in pages". On (with browser control), sessions started or resumed
-   * after the change also get `evaluate` (a script in the page, with its globals and your login) and `network` (the
-   * page's requests and their bodies). Pages on this computer run them at once; any other site asks on a card of its
-   * own. Off by default; turning it off refuses both at once, even in sessions that list them.
+   * Settings › Browser › Agents: "Allow scripts in pages". On (with browser control), agents may run `evaluate` (a
+   * script in the page, with its globals and your login) and `network` (the page's requests and their bodies). Pages on
+   * this computer run them at once; any other site asks on a card of its own. Off by default. It counts at once, on and
+   * off: every session lists both tools, and off, they are refused.
    */
   browserScripts: boolean;
+  /**
+   * Settings › Browser › Search: "Search from the address bar". Off (the default), the address bar takes only
+   * addresses. With an engine picked, text that is no address opens that engine's results, in a session's Browser
+   * panel and the Browser view (`browserSearch.ts`).
+   */
+  browserSearch: BrowserSearchEngine;
+  /** Settings › Browser › Search: the custom engine's address, with `%s` for the words. Used when `browserSearch` is `custom`. */
+  browserSearchUrl: string;
   /**
    * Settings › General: "Keep this Mac awake" ("this PC" elsewhere). On, the computer doesn't go to sleep while
    * Seshboard is open, so schedules, triggers and remote access keep working; the display can still sleep. macOS
@@ -595,19 +697,19 @@ export interface Preferences {
   /** The colour theme: a built-in's id (`demo-time`, `github`…) or an imported theme's file name. */
   themeId: string;
   /**
-   * The last colour theme picked (any but Black and white): Settings › Theme › Seshboard goes back to it. Kept by the
+   * The last colour theme picked (any but Black and white): Settings › Appearance › Seshboard goes back to it. Kept by the
    * window whenever `themeId` changes to such a theme.
    */
   colorThemeId: string;
   /**
-   * Settings › Theme › App icon: the colourway of the icon in the Dock and the app switcher (macOS), or on the windows
+   * Settings › Appearance › App icon: the colourway of the icon in the Dock and the app switcher (macOS), or on the windows
    * and the taskbar. Main applies it at launch, before the first window. The bundle's own icon stays Graphite.
    */
   appIcon: AppIconKey;
-  /** Settings › Theme › App icon: "Use it on your phone too", the remote app's icon and its browser tab. Off is Graphite there. */
+  /** Settings › Appearance › App icon: "Use it on your phone too", the remote app's icon and its browser tab. Off is Graphite there. */
   appIconOnRemote: boolean;
   /**
-   * Settings › Theme › App icon: "Show when Claude is working" (macOS). The empty jacks of the Dock's icon light up in
+   * Settings › Appearance › App icon: "Show when Claude is working" (macOS). The empty jacks of the Dock's icon light up in
    * turn while a session works: Light about three frames a second (the default), Smooth thirteen, which costs far
    * more CPU. Older versions saved a boolean: on is Light, off is Off.
    */
@@ -618,12 +720,21 @@ export interface Preferences {
    */
   browserEnabled: boolean;
   /**
-   * Settings › General › New sessions: "Allow browser previews". On (the default), a dev server a session runs shows in
+   * Settings › New sessions: "Allow browser previews". On (the default), a dev server a session runs shows in
    * a Web tab beside the conversation. Off, and with the browser off too, there is no web page in the app at all.
    */
   webPreview: boolean;
   /** The sidebar's card that tells about the browser after the update: shown (`ask`, the browser on) until you open it or say Got it. */
   browserIntro: BrowserIntro;
+  /** The sidebar's card that tells about companions after the update: shown (`ask`) until you open New companion, say Got it, or make one. */
+  companionsIntro: CompanionsIntro;
+  /**
+   * Settings › New sessions: "Pick a project with @". On, New session opens on a quick question, and the
+   * message box's `@` list offers your projects above sessions and files. Off by default.
+   */
+  projectTags: boolean;
+  /** New session's card that offers project tags after the update: shown (`ask`) until you turn them on or say Not now. */
+  projectTagsIntro: ProjectTagsIntro;
   /**
    * Settings › General › Menu bar: "Show in the menu bar" ("in the notification area" on Windows). The working light,
    * what needs you and new work, from the menu bar's icon. On by default.
@@ -645,15 +756,18 @@ export interface Preferences {
   quickStartBackground: boolean;
   /** Settings › General › Quick start: "Show what needs you", the waiting sessions at the top of the panel. */
   quickStartNeedsYou: boolean;
-  /** Pause notifications (the menu bar): no notifications or sounds until this time (ms since epoch); null when not paused. */
+  /**
+   * Do not disturb (#416, once Pause notifications): no notifications, sounds, Dock bounce or phone pushes until this
+   * time (ms since epoch; `DND_UNTIL_OFF` until you turn it off); null when it is off. This computer's only.
+   */
   notificationsPausedUntil: number | null;
   /** Finished sessions leave the sidebar's main list after this many days without activity (1–365). */
   archiveAfterDays: number;
   /** Moves archived sessions to the Trash after some days in Archived (1–3650). Off by default. */
   deleteArchived: DeleteArchived;
-  /** Settings › Sessions: a session whose pull request merged moves to Done by itself. On by default. */
+  /** Settings › Projects and sessions: a session whose pull request merged moves to Done by itself. On by default. */
   doneOnMerge: boolean;
-  /** Settings › Sessions: "Mark as read after". An unread session you open is read after you look at it this long. */
+  /** Settings › Projects and sessions: "Mark as read after". An unread session you open is read after you look at it this long. */
   markReadAfter: MarkReadAfter;
   /** What Enter does in the message box while Claude is working (Settings › Conversation). */
   whileWorking: WhileWorking;
@@ -671,7 +785,8 @@ export interface Preferences {
   autoModel: AutoModelPrefs;
   /**
    * Settings › Conversation: "Write catch-up summaries with Haiku". On, a finished session shows the catch-up banner and
-   * Haiku writes its lines (and explains a permission when you ask why); off, there is no banner and no Haiku call.
+   * Haiku writes its lines (and explains a permission when you ask why); off, there is no banner and no Haiku call. The
+   * card is made either way, without a model when off: the sidebar, Home, companions and pipelines read it. Off by default.
    */
   catchUpSummaries: boolean;
   /**
@@ -681,9 +796,21 @@ export interface Preferences {
   activitySummaries: boolean;
   /**
    * Settings › Conversation: "Let the agent mark its key sentences". On, sessions Seshboard starts or resumes get
-   * `SKIM_MARKS_PROMPT` appended to their system prompt, and Skim fades what a reply's keep line leaves out.
+   * `SKIM_MARKS_PROMPT` appended to their system prompt, and Skim fades what a reply's keep line leaves out. Only while
+   * `conversationView` is Skim (`asksSkimMarks`): Full has no use for the line, so it isn't paid for there.
    */
   skimMarks: boolean;
+  /**
+   * Settings › Conversation: "Show thinking". On, each thinking item shows open in the conversation as a faint, italic
+   * block of its own, outside the folded activity line, whatever the agent; and Claude Code sessions Seshboard starts or
+   * resumes ask for their thinking as text (`setMaxThinkingTokens(null, 'summarized')`, which doesn't turn thinking on). Off: thinking stays folded, and Claude Code's own setting decides.
+   */
+  showThinking: boolean;
+  /**
+   * Settings › Conversation › Helper model: the provider profile and model that write the helpers' answers in place
+   * of Claude Haiku. Null: Haiku, as before. If it fails, Haiku asks.
+   */
+  helperModel: HelperModel | null;
   /**
    * Settings › Conversation: "Show catch-ups folded". On, a finished session's catch-up starts as the strip, even unread;
    * a turn that ended with an error still opens in full.
@@ -722,36 +849,66 @@ export interface Preferences {
   githubHintSeen: string[];
   /** Settings › Profiles: providers whose "found on this Mac" offer was put away with Not now (`copilot`). */
   providerOffersDismissed: string[];
+  /** Settings › Companions: companions (their ids) whose "asks you before every start" hint was put away. */
+  companionRulesHintDismissed: string[];
+  /** A job's thread: the companions (their ids) whose thread sends to the companion ("Ask Nova instead"); the others send to the session. */
+  companionThreadAskCompanion: string[];
+  /** The width of a job's thread beside a companion's overview, in px (resized by dragging its edge). */
+  companionThreadWidth: number;
   /** The sidebar's order (its Recent | Quickest to unblock control). */
   sidebarSort: SidebarSort;
-  /** The sidebar's View button: group the sessions by state or by project. */
+  /** The sidebar's View button: group the sessions by state, by project or by computer. */
   sidebarGroup: SidebarGroup;
   /** The View button's Show › Done: Done docked under the list. Off, Done shows only while searching. */
   sidebarShowDone: boolean;
   /** Tools left off the rail (its right-click menu). They keep their shortcuts and palette commands. */
   railHidden: RailTool[];
+  /** A project's canvases left off the rail of its sessions (the rail's right-click menu), by `canvasSessionKey`. Your own canvases are on the activity bar instead. */
+  railHiddenCanvases: string[];
   /** The rail's tools in the order you dragged them to: every tool once, each group's in its own order. */
   railOrder: Exclude<RailTool, "mods">[];
-  /** The nav rail's items in the order you dragged them to: every item once. */
-  navRailOrder: NavRailItem[];
+  /** The nav rail's items in the order you dragged them to: every item once, and the places of the canvases you dragged (`navCanvases` says which show). */
+  navRailOrder: NavRailSlot[];
   /** Items left off the nav rail (its right-click menu, or More › Customize the rail). They keep their shortcuts and palette commands. */
   navRailHidden: NavRailItem[];
+  /** Other computers' companions pinned to the nav rail (`railRemoteCompanions.ts`): this device's, never synced. Their places are `@computerId:companionId` in `navRailOrder`. */
+  navRailRemoteCompanions: RemoteRailPin[];
   /** Apps pinned to the rail (its right-click menu), by editor id (`editors.list`), top to bottom. A click opens the session's folder in one. */
   railApps: string[];
+  /** Settings › Canvases: your canvases folder; empty is `~/.seshboard/canvases` (docs/canvases.md). */
+  canvasesFolder: string;
+  /** Settings › Canvases: how many minutes a canvas runs with nobody using it, unless it sets its own. */
+  canvasIdleMinutes: CanvasIdleMinutes;
+  /** Settings › Canvases: each of your canvases' choices (on, Stop when idle), by `~id`. */
+  canvasPrefs: Record<string, CanvasPref>;
+  /** Your canvases with a button of their own on the activity bar (the nav rail), below its Canvases item, in order. */
+  navCanvases: string[];
+  /** The sessions each canvas started, by `canvasSessionKey` (canvas and project), newest last. */
+  canvasSessions: Record<string, string[]>;
   /**
    * Settings › Browser › Site actions: Start session in the browser's address bar and page menu on the pages each names
    * (`sitePages.ts`). The built-in GitHub ones come first unless you moved them; they can be turned off, never removed.
    */
   siteActions: SiteAction[];
-  /** Settings › Sidebar: "Quick actions on hover", buttons on the session row under the pointer. */
+  /** Settings › Appearance: "Quick actions on hover", buttons on the session row under the pointer. */
   quickActions: boolean;
-  /** Settings › Sidebar: which quick actions show ("Show"). Working rows keep Stop either way. */
+  /** Settings › Appearance: which quick actions show ("Show"). Working rows keep Stop either way. */
   quickActionsShow: QuickActionsShow;
   githubStar: GithubStar;
-  /** Settings › Notifications: system notifications, separate from the sounds. */
+  /** Settings › Attention: system notifications, separate from the sounds. */
   notifications: NotificationPrefs;
-  /** Settings › Notifications: a sound per moment, with or without the notification. */
+  /** Settings › Attention: a sound per moment, with or without the notification. */
   sounds: SoundPrefs;
+  /**
+   * Settings › Attention: the mode, and per state whether a waiting session shows a banner, plays its sound and counts
+   * in the Dock. `notifications.enabled` stays the switch over every banner; the Sound column is the only one over a sound.
+   */
+  attention: AttentionPrefs;
+  /**
+   * When the first launch setup was finished or left (ms since epoch). Null on a fresh install, which opens the setup;
+   * 0 for preferences saved before the setup existed, so people who used Seshboard before never see it uninvited.
+   */
+  setupCompletedAt: number | null;
 }
 
 /** A mod in `hiddenMods`: its name per Claude profile (the same plugin can be in two profiles). */
@@ -763,7 +920,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   colorScheme: "system",
   sidebarStyle: "standard",
   toolActivity: "summary",
-  conversationView: "skim",
+  conversationView: "full",
   fileLinkClick: "switchboard",
   fileLinkClickRevision: FILE_LINK_CLICK_REVISION,
   promptOutline: true,
@@ -772,10 +929,14 @@ export const DEFAULT_PREFERENCES: Preferences = {
   sidePanelOnNewSession: false,
   minimalMode: false,
   codeHighlighting: true,
+  companionAnimations: "lively",
+  companionViewHold: "questions",
   projectColors: true,
   fileIconTheme: "",
   confirmQuit: true,
   remoteIdleLine: true,
+  whatsNewSeen: null,
+  welcomeShown: true,
   sessionScope: "switchboard",
   startupView: "home",
   projectOrder: "recent",
@@ -787,6 +948,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   agentVisuals: true,
   browserControl: true,
   browserScripts: false,
+  browserSearch: "off",
+  browserSearchUrl: "",
   keepAwake: false,
   autoUpdate: true,
   updateChannel: "stable",
@@ -802,6 +965,9 @@ export const DEFAULT_PREFERENCES: Preferences = {
   browserEnabled: true,
   webPreview: true,
   browserIntro: "ask",
+  companionsIntro: "ask",
+  projectTags: false,
+  projectTagsIntro: "ask",
   menuBar: true,
   keepRunning: true,
   hideDock: false,
@@ -817,9 +983,11 @@ export const DEFAULT_PREFERENCES: Preferences = {
   escapeTwiceToStop: true,
   quickReplies: true,
   autoModel: DEFAULT_AUTO_MODEL,
-  catchUpSummaries: true,
+  catchUpSummaries: false,
   activitySummaries: true,
   skimMarks: true,
+  showThinking: false,
+  helperModel: null,
   catchUpFolded: false,
   resumeAtLimit: "ask",
   showCost: true,
@@ -830,21 +998,42 @@ export const DEFAULT_PREFERENCES: Preferences = {
   hiddenMods: [],
   githubHintSeen: [],
   providerOffersDismissed: [],
+  companionRulesHintDismissed: [],
+  companionThreadAskCompanion: [],
+  companionThreadWidth: 520,
   sidebarSort: "recent",
   sidebarGroup: "state",
   sidebarShowDone: true,
   railHidden: [],
+  railHiddenCanvases: [],
   railOrder: [...RAIL_ORDER],
   navRailOrder: [...NAV_RAIL_ITEMS],
   navRailHidden: [],
+  navRailRemoteCompanions: [],
   railApps: [],
+  canvasesFolder: "",
+  canvasIdleMinutes: 5,
+  canvasPrefs: {},
+  navCanvases: [],
+  canvasSessions: {},
   siteActions: DEFAULT_SITE_ACTIONS.map((action) => ({ ...action })),
   quickActions: true,
   quickActionsShow: "all",
   githubStar: "ask",
   notifications: DEFAULT_NOTIFICATIONS,
   sounds: DEFAULT_SOUNDS,
+  attention: DEFAULT_ATTENTION,
+  setupCompletedAt: null,
 };
+
+/** Whether agents are asked for Skim's keep line: only while the conversation shows in Skim, the one view that uses it. */
+export const asksSkimMarks = (prefs: Pick<Preferences, "conversationView" | "skimMarks">): boolean => prefs.conversationView === "skim" && prefs.skimMarks;
+
+/**
+ * What a fresh install starts with besides the defaults (the first launch setup shows them): the calm version first.
+ * Never applied to preferences that are already saved.
+ */
+export const NEW_USER_PREFERENCES: Partial<Preferences> = { minimalMode: true, focusLimit: null, welcomeShown: false };
 
 /** The sounds this computer has to pick from (its system sounds), and what each moment plays when the saved one is missing. */
 export interface SoundList {
@@ -885,14 +1074,17 @@ function sanitizeSounds(raw: Record<string, unknown>): SoundPrefs | undefined {
     const needsInput = soundChoice(raw.soundNeedsInput) ?? "Ping";
     const picked = (sound: SoundChoice, oldDefault: string, event: SoundEvent) => (sound === oldDefault ? DEFAULT_SOUNDS.byEvent[event] : sound);
     return {
-      enabled: typeof raw.sounds === "boolean" ? raw.sounds : DEFAULT_SOUNDS.enabled,
+      // Not saved: the old switch's default, off.
+      enabled: typeof raw.sounds === "boolean" ? raw.sounds : false,
       byEvent: {
+        question: picked(needsInput, "Ping", "question"),
         needsYou: picked(needsInput, "Ping", "needsYou"),
         finished: picked(complete, "Glass", "finished"),
         error: picked(complete, "Glass", "error"),
         actionEnded: picked(complete, "Glass", "actionEnded"),
       },
       volume: clampVolume(raw.soundVolume) ?? DEFAULT_SOUNDS.volume,
+      projectActions: DEFAULT_SOUNDS.projectActions,
       revision: SOUNDS_REVISION,
     };
   }
@@ -901,11 +1093,14 @@ function sanitizeSounds(raw: Record<string, unknown>): SoundPrefs | undefined {
   const saved = (typeof sounds.byEvent === "object" && sounds.byEvent !== null ? sounds.byEvent : {}) as Record<string, unknown>;
   // A field that is missing or wrong keeps its default; the rest stay as saved.
   const byEvent = Object.fromEntries(SOUND_EVENTS.map((event) => [event, soundChoice(saved[event]) ?? DEFAULT_SOUNDS.byEvent[event]])) as SoundPrefs["byEvent"];
-  const outdated = sounds.revision !== SOUNDS_REVISION && UNPICKED_SOUNDS.some((old) => SOUND_EVENTS.every((event) => old[event] === byEvent[event]));
+  // Saved before a question had its own sound: it keeps the one it played, Needs you's.
+  if (soundChoice(saved.question) === undefined && soundChoice(saved.needsYou) !== undefined) byEvent.question = byEvent.needsYou;
+  const outdated = sounds.revision !== SOUNDS_REVISION && UNPICKED_SOUNDS.some((old) => (Object.keys(old) as (keyof typeof old)[]).every((event) => old[event] === byEvent[event]));
   return {
-    enabled: typeof sounds.enabled === "boolean" ? sounds.enabled : DEFAULT_SOUNDS.enabled,
+    enabled: typeof sounds.enabled === "boolean" ? sounds.enabled : false,
     byEvent: outdated ? { ...DEFAULT_SOUNDS.byEvent } : byEvent,
     volume: clampVolume(sounds.volume) ?? DEFAULT_SOUNDS.volume,
+    projectActions: typeof sounds.projectActions === "boolean" ? sounds.projectActions : DEFAULT_SOUNDS.projectActions,
     revision: SOUNDS_REVISION,
   };
 }
@@ -919,7 +1114,7 @@ export type PreferencesPatch = Partial<Omit<Preferences, "notifications" | "soun
 
 /**
  * Applies a change to the preferences (unvalidated; sanitize the result). The notification, sound and large context
- * settings merge field by field, so `{ sounds: { enabled: false } }` keeps every sound.
+ * settings merge field by field, so `{ sounds: { volume: 0.3 } }` keeps every sound.
  */
 export function mergePreferences(current: Preferences, patch: unknown): Record<string, unknown> {
   const raw = (patch ?? {}) as Record<string, unknown>;
@@ -970,10 +1165,14 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
   if (typeof raw.sidePanelOnNewSession === "boolean") out.sidePanelOnNewSession = raw.sidePanelOnNewSession;
   if (typeof raw.minimalMode === "boolean") out.minimalMode = raw.minimalMode;
   if (typeof raw.codeHighlighting === "boolean") out.codeHighlighting = raw.codeHighlighting;
+  if (oneOf(COMPANION_ANIMATIONS, raw.companionAnimations)) out.companionAnimations = raw.companionAnimations;
+  if (oneOf(COMPANION_VIEW_HOLDS, raw.companionViewHold)) out.companionViewHold = raw.companionViewHold;
   if (typeof raw.projectColors === "boolean") out.projectColors = raw.projectColors;
   if (typeof raw.fileIconTheme === "string" && raw.fileIconTheme.length <= 500) out.fileIconTheme = raw.fileIconTheme.trim();
   if (typeof raw.confirmQuit === "boolean") out.confirmQuit = raw.confirmQuit;
   if (typeof raw.remoteIdleLine === "boolean") out.remoteIdleLine = raw.remoteIdleLine;
+  if (raw.whatsNewSeen === null || (typeof raw.whatsNewSeen === "string" && raw.whatsNewSeen.length <= 50)) out.whatsNewSeen = raw.whatsNewSeen;
+  if (typeof raw.welcomeShown === "boolean") out.welcomeShown = raw.welcomeShown;
   if (oneOf(["switchboard", "all"] as const, raw.sessionScope))
     out.sessionScope = raw.sessionScope;
   if (oneOf(["home", "last", "new"] as const, raw.startupView))
@@ -993,6 +1192,9 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
   if (typeof raw.agentVisuals === "boolean") out.agentVisuals = raw.agentVisuals;
   if (typeof raw.browserControl === "boolean") out.browserControl = raw.browserControl;
   if (typeof raw.browserScripts === "boolean") out.browserScripts = raw.browserScripts;
+  if (oneOf(BROWSER_SEARCH_ENGINES, raw.browserSearch)) out.browserSearch = raw.browserSearch;
+  if (typeof raw.browserSearchUrl === "string" && raw.browserSearchUrl.length <= SEARCH_URL_MAX)
+    out.browserSearchUrl = raw.browserSearchUrl.trim();
   if (typeof raw.keepAwake === "boolean") out.keepAwake = raw.keepAwake;
   if (typeof raw.autoUpdate === "boolean") out.autoUpdate = raw.autoUpdate;
   if (oneOf(["stable", "beta"] as const, raw.updateChannel))
@@ -1025,6 +1227,9 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
   if (typeof raw.browserEnabled === "boolean") out.browserEnabled = raw.browserEnabled;
   if (typeof raw.webPreview === "boolean") out.webPreview = raw.webPreview;
   if (oneOf(["ask", "done"] as const, raw.browserIntro)) out.browserIntro = raw.browserIntro;
+  if (oneOf(["ask", "done"] as const, raw.companionsIntro)) out.companionsIntro = raw.companionsIntro;
+  if (typeof raw.projectTags === "boolean") out.projectTags = raw.projectTags;
+  if (oneOf(["ask", "done"] as const, raw.projectTagsIntro)) out.projectTagsIntro = raw.projectTagsIntro;
   if (typeof raw.menuBar === "boolean") out.menuBar = raw.menuBar;
   if (typeof raw.keepRunning === "boolean") out.keepRunning = raw.keepRunning;
   if (typeof raw.hideDock === "boolean") out.hideDock = raw.hideDock;
@@ -1054,6 +1259,8 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
   if (typeof raw.catchUpSummaries === "boolean") out.catchUpSummaries = raw.catchUpSummaries;
   if (typeof raw.activitySummaries === "boolean") out.activitySummaries = raw.activitySummaries;
   if (typeof raw.skimMarks === "boolean") out.skimMarks = raw.skimMarks;
+  if (typeof raw.showThinking === "boolean") out.showThinking = raw.showThinking;
+  if (raw.helperModel !== undefined) out.helperModel = sanitizeHelperModel(raw.helperModel);
   if (typeof raw.catchUpFolded === "boolean") out.catchUpFolded = raw.catchUpFolded;
   if (oneOf(["ask", "always"] as const, raw.resumeAtLimit))
     out.resumeAtLimit = raw.resumeAtLimit;
@@ -1067,11 +1274,17 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
     out.hiddenMods = [...new Set(raw.hiddenMods.filter((m): m is string => typeof m === "string" && m.length > 0 && m.length <= 400))].slice(0, 500);
   if (Array.isArray(raw.providerOffersDismissed))
     out.providerOffersDismissed = [...new Set(raw.providerOffersDismissed.filter((p): p is string => typeof p === "string" && /^[a-z][a-z0-9-]{0,39}$/.test(p)))].slice(0, 20);
+  if (Array.isArray(raw.companionThreadAskCompanion))
+    out.companionThreadAskCompanion = [...new Set(raw.companionThreadAskCompanion.filter((c): c is string => typeof c === "string" && c.length > 0 && c.length <= 100))].slice(-200);
+  if (typeof raw.companionThreadWidth === "number" && Number.isFinite(raw.companionThreadWidth))
+    out.companionThreadWidth = Math.round(Math.min(1200, Math.max(300, raw.companionThreadWidth)));
+  if (Array.isArray(raw.companionRulesHintDismissed))
+    out.companionRulesHintDismissed = [...new Set(raw.companionRulesHintDismissed.filter((c): c is string => typeof c === "string" && c.length > 0 && c.length <= 100))].slice(-200);
   if (Array.isArray(raw.githubHintSeen))
     out.githubHintSeen = [...new Set(raw.githubHintSeen.filter((r): r is string => typeof r === "string" && r.length > 0 && r.length <= 4096))].slice(-500);
   if (oneOf(["recent", "quickest"] as const, raw.sidebarSort))
     out.sidebarSort = raw.sidebarSort;
-  if (oneOf(["state", "project"] as const, raw.sidebarGroup))
+  if (oneOf(["state", "project", "computer"] as const, raw.sidebarGroup))
     out.sidebarGroup = raw.sidebarGroup;
   if (typeof raw.sidebarShowDone === "boolean") out.sidebarShowDone = raw.sidebarShowDone;
   if (Array.isArray(raw.railHidden))
@@ -1085,11 +1298,26 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
     out.navRailHidden = NAV_RAIL_ITEMS.filter((item) => (raw.navRailHidden as unknown[]).includes(item));
   // Every item once, as railOrder: the ones the list leaves out (an item added later) go where they are by default.
   if (Array.isArray(raw.navRailOrder)) {
-    const known = NAV_RAIL_ITEMS.filter((item) => (raw.navRailOrder as unknown[]).includes(item)).sort((a, b) => (raw.navRailOrder as unknown[]).indexOf(a) - (raw.navRailOrder as unknown[]).indexOf(b));
-    out.navRailOrder = NAV_RAIL_ITEMS.reduce<NavRailItem[]>((order, item) => (order.includes(item) ? order : [...order.slice(0, NAV_RAIL_ITEMS.indexOf(item)), item, ...order.slice(NAV_RAIL_ITEMS.indexOf(item))]), known);
+    const slot = (value: unknown): value is NavRailSlot => typeof value === "string" && ((NAV_RAIL_ITEMS as readonly string[]).includes(value) || (CANVAS_ID.test(value) && isMyCanvas(value)) || RAIL_COMPANION_SLOT.test(value));
+    const known = [...new Set((raw.navRailOrder as unknown[]).filter(slot))].slice(0, NAV_RAIL_ITEMS.length + 30);
+    // A missing item goes at its own place; Canvases, which came later, right after Activity, wherever you moved it.
+    out.navRailOrder = NAV_RAIL_ITEMS.reduce<NavRailSlot[]>((order, item) => {
+      if (order.includes(item)) return order;
+      // Triggers, which came later too, goes right after Upcoming.
+      const after = item === 'canvases' ? 'activity' : item === 'triggers' ? 'upcoming' : null;
+      const at = after && order.includes(after) ? order.indexOf(after) + 1 : NAV_RAIL_ITEMS.indexOf(item);
+      return [...order.slice(0, at), item, ...order.slice(at)];
+    }, known);
   }
   if (Array.isArray(raw.railApps))
     out.railApps = [...new Set(raw.railApps.filter((id): id is string => typeof id === "string" && RAIL_APP_ID.test(id)))].slice(0, RAIL_APPS_MAX);
+  if (typeof raw.canvasesFolder === "string" && raw.canvasesFolder.length <= 1024) out.canvasesFolder = raw.canvasesFolder;
+  if ((CANVAS_IDLE_MINUTES as readonly unknown[]).includes(raw.canvasIdleMinutes)) out.canvasIdleMinutes = raw.canvasIdleMinutes as CanvasIdleMinutes;
+  if (raw.canvasPrefs !== undefined) out.canvasPrefs = sanitizeCanvasPrefs(raw.canvasPrefs);
+  if (raw.navRailRemoteCompanions !== undefined) out.navRailRemoteCompanions = sanitizeRemoteRailPins(raw.navRailRemoteCompanions);
+  if (raw.navCanvases !== undefined) out.navCanvases = sanitizeNavCanvases(raw.navCanvases);
+  if (raw.railHiddenCanvases !== undefined) out.railHiddenCanvases = sanitizeRailHiddenCanvases(raw.railHiddenCanvases);
+  if (raw.canvasSessions !== undefined) out.canvasSessions = sanitizeCanvasSessions(raw.canvasSessions);
   if (Array.isArray(raw.siteActions)) out.siteActions = sanitizeSiteActions(raw.siteActions);
   if (typeof raw.quickActions === "boolean") out.quickActions = raw.quickActions;
   if (oneOf(["archive", "all"] as const, raw.quickActionsShow))
@@ -1108,7 +1336,39 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
   }
   const sounds = sanitizeSounds(raw);
   if (sounds) out.sounds = sounds;
+  if (raw.attention !== undefined) out.attention = sanitizeAttention(raw.attention, out.notifications ?? DEFAULT_NOTIFICATIONS, out.sounds ?? DEFAULT_SOUNDS);
+  // A time, or null while the first launch setup is not finished; anything else keeps what was there.
+  if (raw.setupCompletedAt === null || (typeof raw.setupCompletedAt === "number" && Number.isFinite(raw.setupCompletedAt) && raw.setupCompletedAt >= 0))
+    out.setupCompletedAt = raw.setupCompletedAt === null ? null : Math.round(raw.setupCompletedAt);
   return out;
+}
+
+/**
+ * The preferences in the saved file, as main loads them: `sanitizePreferences`, plus the first launch setup's mark.
+ * Saved preferences without a valid one come from before the setup existed: 0, so that person never sees it
+ * uninvited. Nothing saved at all is a fresh install: the default (null) opens the setup.
+ */
+export function preferencesFromDisk(input: unknown): Partial<Preferences> {
+  const out = sanitizePreferences(input);
+  const raw = typeof input === "object" && input !== null ? (input as Record<string, unknown>) : {};
+  if (out.setupCompletedAt === undefined && Object.keys(raw).some((key) => key !== "setupCompletedAt")) out.setupCompletedAt = 0;
+  const saved = Object.keys(raw).length > 0;
+  // Saved before sounds were: they were off.
+  if (saved && !out.sounds) out.sounds = { ...DEFAULT_SOUNDS, enabled: false };
+  // Saved before attention modes: today's behaviour, from the notifications and sounds (a fresh install gets Push).
+  if (raw.attention === undefined && saved) out.attention = deriveAttention(out.notifications ?? DEFAULT_NOTIFICATIONS, out.sounds ?? DEFAULT_SOUNDS);
+  retireSoundsSwitch(out);
+  return out;
+}
+
+/**
+ * Sounds turned off with the old switch stay off: the Sound column cleared and the project actions' switch off. The
+ * old switch is then on for good, so this happens once.
+ */
+function retireSoundsSwitch(out: Partial<Preferences>): void {
+  if (!out.sounds || out.sounds.enabled) return;
+  out.sounds = { ...out.sounds, enabled: true, projectActions: false };
+  if (out.attention) out.attention = withSoundColumn(out.attention, false);
 }
 
 /** The running build, for Settings → About and bug reports. */
@@ -1139,6 +1399,13 @@ export const VSCODE_EXTENSION_URLS = {
   guide: "https://github.com/estruyf/seshboard#vs-code-companion",
 } as const;
 
+/** Where the browser extension is published: the Chrome Web Store, for Chrome, Edge, Brave and the other Chromium browsers, and Firefox Add-ons. */
+export const BROWSER_EXTENSION_URLS = {
+  chromeWebStore:
+    "https://chromewebstore.google.com/detail/seshboard/mggojongcaoeaagcldllnaklknokaago",
+  firefoxAddons: "https://addons.mozilla.org/addon/seshboard/",
+} as const;
+
 /**
  * Where the updater is. `idle` hasn't checked yet; `disabled` never will (see `disabledReason`).
  * `error` keeps what was known before it failed, so Retry knows what to try again.
@@ -1164,7 +1431,7 @@ export interface UpdateState {
   downloadedVersion: string | null;
   /** 0–100 while downloading. */
   downloadPercent: number | null;
-  /** The new version's notes as plain text, cleaned up and capped; null when there are none (or they were unusable). */
+  /** The new version's notes as Markdown without HTML or images, cleaned up and capped (it then ends with a link to all of them); null when there are none (or they were unusable). */
   releaseNotes: string | null;
   error: string | null;
   /** Retry makes sense (a network error, say), as opposed to a failure that would just happen again. */
@@ -1221,6 +1488,17 @@ export type DeepLink =
       url: string;
       /** Open it in this session's Browser panel; null for the Browser view. */
       sessionId: string | null;
+    }
+  | {
+      action: "companion";
+      /** The companion's id (a stable link); `name` is then only a fallback. */
+      id: string | null;
+      /** Its name, matched ignoring case. A local companion wins over another computer's of the same name. */
+      name: string | null;
+      /** A paired computer, by name (ignoring case) or id: the companion on that computer. */
+      computer: string | null;
+      /** Text for the companion's message box. It is never sent: you press Enter. */
+      message: string | null;
     };
 
 /** The browser's Start session, from the window to main: which site action, on which page. */
@@ -1234,8 +1512,11 @@ export interface StartFromPageRequest {
   selection: string;
 }
 
-/** A link to act on, or why one was refused (shown briefly; nothing changes). */
-export type DeepLinkMessage = { link: DeepLink } | { error: string };
+/**
+ * A link to act on, or why one was refused (shown briefly; nothing changes). `blocked`: a setting you can turn on right
+ * there, and then `refused`, the link itself, opens.
+ */
+export type DeepLinkMessage = { link: DeepLink } | { error: string; blocked?: BlockedReason; refused?: DeepLink };
 
 /** What the renderer can ask main to do with themes (they live in main, next to the preferences). */
 export type ThemeCommand =
@@ -1291,6 +1572,11 @@ export interface SeshboardBridge {
   pickFolder(defaultPath?: string): Promise<string | null>;
   /** Tells main which session is on screen, so it doesn't notify about what you're already watching. */
   reportFocus(sessionId: string | null): void;
+  /**
+   * Tells main whose companion's view is on (#424): its name and the sessions of its world, or null when you leave it.
+   * Main holds notifications from outside that world (`companionViewHold`) and sums them up when you leave.
+   */
+  reportCompanionView(view: { name: string; sessions: string[] } | null): void;
   /** Brings the window to the front (context arrived from the VS Code companion, which asked for it). */
   focusWindow(): void;
   /** Main asks to show a session (e.g. a notification was clicked). */
@@ -1315,6 +1601,10 @@ export interface SeshboardBridge {
   showSavedImage(path: string): void;
   /** Shows Remote's log (`REMOTE_LOG_FILE` in the data folder) in Finder, or the folder before there is one. */
   showRemoteLog(): void;
+  /** Shows the folder with the app's log files (`main.log`, `engine.log`) in Finder. */
+  showLogs(): void;
+  /** The window's pings to the engine stopped getting answers (true) or got one again (false): main notes it in its log. */
+  reportEngineStalled(stalled: boolean): void;
   /** The path on disk of a dropped file or folder; empty for files that aren't on disk (made in the page, pasted). */
   getPathForFile(file: File): string;
   /** ⌘Q was pressed: show the quit prompt. Pressing ⌘Q again while it's open quits without it. */
@@ -1331,7 +1621,7 @@ export interface SeshboardBridge {
     listener: (preferences: Preferences) => void,
   ): () => void;
   /** Seshboard → Settings… (⌘,) in the menu bar, or Check for Updates… (which opens About). */
-  onOpenSettings(listener: (section: "about" | null) => void): () => void;
+  onOpenSettings(listener: (section: "about" | "sync" | null) => void): () => void;
   /** Help › Keyboard Shortcuts (⌘/) in the menu bar: open the shortcuts sheet, or close it. */
   onToggleShortcuts(listener: () => void): () => void;
   /** Read once when the page loads. */
@@ -1377,7 +1667,7 @@ export interface SeshboardBridge {
   openThemesFolder(): void;
   /** Shows an imported theme's file in Finder. */
   showThemeFile(id: string): void;
-  /** The system sounds to pick from in Settings › Notifications. */
+  /** The system sounds to pick from in Settings › Attention. */
   listSounds(): Promise<SoundList>;
   /** An app's icon as a PNG data URL, from its bundle (`.app`) or program (`.exe`) as `EditorInfo.icon` names it; null when there is none. */
   appIcon(path: string): Promise<string | null>;
@@ -1510,6 +1800,15 @@ export interface SeshboardBridge {
    * back. The picture is also put on the clipboard.
    */
   takeScreenshot(): Promise<QuickStartScreenshot>;
+  /**
+   * From the quick start panel: the folder Finder showed when the shortcut was pressed with Finder in front (macOS), or
+   * null (another app was in front, or Finder refused). Read at the press; this waits for that answer.
+   */
+  quickStartFinderFolder?(): Promise<string | null>;
+  /** From the quick start panel: an action on its first screen was used (its id), so it moves up next time. */
+  quickStartActionUsed(id: string): void;
+  /** From the quick start panel: each action's frecency score (how often and how recently it was used), by id. */
+  quickStartActionScores(): Promise<Record<string, number>>;
   /** Opens System Settings › Privacy & Security › Screen Recording (macOS). */
   openScreenRecordingSettings(): void;
   /** How quick start's global shortcut stands (Settings › General says when another app has it). */
@@ -1534,6 +1833,11 @@ export interface SeshboardBridge {
   pickElement(contentsId: number): Promise<PickedElement | null>;
   /** Ends the pick on that page, if one is running. */
   cancelPick(contentsId: number): void;
+  /**
+   * A page's back and forward list, as Chromium keeps it: every entry (oldest first) and the one showing. Null for a
+   * page that isn't one of this window's. For the menus on Back and Forward.
+   */
+  pageNavigation(contentsId: number): Promise<PageNavigation | null>;
   /** The browser tools: main asks for (and, to open, makes) the page a session's tools work on. */
   onBrowserAgentTarget(listener: (request: BrowserAgentTargetRequest) => Promise<BrowserAgentTarget>): () => void;
   /**
@@ -1547,6 +1851,13 @@ export interface SeshboardBridge {
    * Default one's when left out). Resolves once it is done.
    */
   clearBrowsingData(origin: string | null, partition?: string): Promise<void>;
+  /**
+   * The browser's address of a file on this computer (`seshboard-file:`, docs/browser.md, Files in the browser), for the
+   * address bar and a file link's Open in browser, or why it can't open: no such file, the browser off.
+   */
+  browserFilePage(path: string): Promise<{ url: string } | { error: string }>;
+  /** Opens a page or picture on this computer in the system's browser (a file link's Open in system browser). False when it may not. */
+  openFileInSystemBrowser(path: string): Promise<boolean>;
   /** Shows a file a browser page downloaded this run in Finder (only those, never any other path). */
   showDownload(path: string): void;
   /**

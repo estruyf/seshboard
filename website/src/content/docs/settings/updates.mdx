@@ -1,6 +1,6 @@
 ---
 title: Updates
-description: How Seshboard keeps itself and the Claude Code it runs up to date.
+description: How Seshboard keeps itself and the agents it runs up to date, which versions it needs, and where to read what is new.
 ---
 
 import Kbd from '../../../components/Kbd.astro';
@@ -17,7 +17,7 @@ Seshboard checks for new versions of itself, of the Claude Code it runs, and of 
 ## Open it
 
 - Press <Kbd shortcut="settings" /> and choose **About**.
-- Choose **<Os mac="Seshboard → Check for Updates…" windows="Help → Check for Updates…" />** in the menu bar (on Windows, press Alt to show it). It checks and opens Settings → About, where the result shows.
+- Choose **<Os mac="Seshboard → Check for Updates…" windows="Help → Check for Updates…" />** in the menu bar (on Windows, press Alt to show it). It checks and opens Settings › About, where the result shows.
 - Run *Check for Claude Code updates…* in the command palette (<Kbd shortcut="palette.commands" />).
 
 ## Update Seshboard
@@ -37,15 +37,23 @@ On Windows, **Restart to update** closes Seshboard and runs the installer: its p
 
 </OnlyOn>
 
-Close the message to decide later. It comes back for the next step, or the next time you open Seshboard. Settings → About has the same buttons, and **Check for Updates** checks right away.
+Close the message to decide later. It comes back for the next step, or the next time you open Seshboard. Settings › About has the same buttons, and **Check for Updates** checks right away.
 
-After the update, a message says which version you now run, with its release notes. Update messages show only in the main window, not in the Quick start or menu bar panel, so they wait for you there.
+After the update, a message says which version you now run, with its release notes. See [What's new](#whats-new). Update messages show only in the main window, not in the Quick start or menu bar panel, so they wait for you there.
 
 For the first minutes after a release or a beta comes out, its download isn't ready yet. A check then offers the release before it, if that one is newer than yours, and the new release on a later check.
 
+### What's new
+
+The first time you open a new release, **What's new** shows its highlights, one per page: a picture and a few sentences. Go through them with **Next** and **Back**, or <Kbd keys="arrowleft|arrowright" />, and close it with **Done**. It shows once per release. If you skipped a few releases, it shows the highlights of those too, up to six pages. Betas have no highlights.
+
+*What's new* in the command palette opens it again.
+
+For everything that changed, read the release notes: **What's new** on the update message, **Release notes** in Settings › About, or the [changelog](/changelog/).
+
 ### Channel
 
-In Settings → About, **Channel** picks which builds you get:
+In Settings › About, **Channel** picks which builds you get:
 
 - **Stable** (the default): published releases.
 - **Beta**: beta versions, to test what comes next before it is released, and the published releases too. Newer, with rougher edges. Found a bug in a beta? [Open an issue](https://github.com/estruyf/seshboard/issues) and say which version you run.
@@ -56,7 +64,7 @@ Switching the channel checks the new channel at once. Going back to **Stable** f
 
 ### Turn automatic checks off
 
-Turn off **Check for updates automatically** in Settings → About. **Check for Updates** still works when you click it.
+Turn off **Check for updates automatically** in Settings › About. **Check for Updates** still works when you click it.
 
 <OnlyOn os="mac">
 
@@ -70,7 +78,7 @@ Builds you make yourself with `npm run dist` update like a release; development 
 
 ## Update Claude Code
 
-Seshboard also checks whether the Claude Code it runs is up to date: shortly after it opens, every few hours, and when you click **Check for Updates** under **Claude Code** in Settings → About.
+Seshboard also checks whether the Claude Code it runs is up to date: shortly after it opens, every few hours, and when you click **Check for Updates** under **Claude Code** in Settings › About.
 
 ### Which version it compares with
 
@@ -79,11 +87,11 @@ Seshboard compares your version with the newest one on the channel you follow:
 - For the native installer and npm, the `autoUpdatesChannel` in your Claude Code settings: *latest* or *stable*.
 - For Homebrew (on a Mac), the cask you installed: `claude-code` is stable, `claude-code@latest` is latest.
 
-Settings → About shows the Claude Code you have: **Installed**, **Latest** (with its channel), **Installed with** and **Path**.
+Settings › About shows the Claude Code you have: **Installed**, **Latest** (with its channel), **Installed with** and **Path**.
 
 ### Run the update
 
-When a newer version is out, a message in the bottom right corner of the window says so. Click **Update**, or close it to skip that version until the next one. In Settings → About, click **Update to v…**.
+When a newer version is out, a message in the bottom right corner of the window says so. Click **Update**, or close it to skip that version until the next one. In Settings › About, click **Update to v…**.
 
 Seshboard runs the update the way you installed Claude Code:
 
@@ -101,29 +109,47 @@ On Windows, an update through npm can't replace `claude.exe` while a session use
 
 </OnlyOn>
 
-The output shows in Settings → About while it runs (**Show output** in the message takes you there). New sessions use the new version straight away; sessions already running keep theirs until they restart.
+The output shows in Settings › About while it runs (**Show output** in the message takes you there). New sessions use the new version straight away; sessions already running keep theirs until they restart.
 
 If Seshboard can't tell how Claude Code was installed, it shows the command to run in a terminal instead (**Show how** in the message), with a copy button.
 
 ### Turn the checks off
 
-Turn off **Check for Claude Code updates automatically** in Settings → About.
+Turn off **Check for Claude Code updates automatically** in Settings › About.
 
-If you turned off Claude Code's own updater (`DISABLE_AUTOUPDATER` in your environment or in the `env` of Claude Code's settings, or `"autoUpdates": false`), Seshboard doesn't show the message for it. Settings → About still says when a newer version is out.
+If you turned off Claude Code's own updater (`DISABLE_AUTOUPDATER` in your environment or in the `env` of Claude Code's settings, or `"autoUpdates": false`), Seshboard doesn't show the message for it. Settings › About still says when a newer version is out.
 
-## Update GitHub Copilot CLI
+## Update the other agents
 
-With a [GitHub Copilot profile](/settings/other-agents/), Settings → About shows GitHub Copilot CLI too: the version you have, whether a newer one is out, and **Update**. A toast says when a new version is available, as it does for Claude Code. Seshboard uses the new version the next time it opens a session.
+With a profile of [another agent](/settings/other-agents/), Settings › About shows its CLI too: the version you have, whether a newer one is out, and **Update**. A message says when a new version is available, as it does for Claude Code. Each has its own switch to check automatically. New sessions use the new version.
 
-## Update Antigravity CLI
+| CLI | Seshboard runs |
+|---|---|
+| GitHub Copilot CLI | The `npm` or `brew` command for the way you installed it, else `copilot update` |
+| Codex CLI | The `npm` or `brew` command for the way you installed it |
+| Antigravity CLI | `agy update`, or `brew upgrade --cask antigravity-cli` if you installed it with Homebrew |
+| Mistral Vibe | `uv tool upgrade mistral-vibe` |
 
-With a [Google Antigravity profile](/settings/other-agents/), Settings → About shows Antigravity CLI too: the version you have, whether a newer one is out, and **Update**. A toast says when a new version is available, as it does for Claude Code. Seshboard checks by itself while **Check for Antigravity CLI updates automatically** is on.
+When Seshboard can't run the update itself, such as a CLI from WinGet, it shows the command for you to run in a terminal.
 
-**Update** runs `agy update`, or `brew upgrade --cask antigravity-cli` if you installed it with Homebrew.
+## The versions Seshboard needs
+
+Seshboard runs the CLIs you installed, so they can be too old for it. It needs at least:
+
+| CLI | Version |
+|---|---|
+| Claude Code | 2.1.326 |
+| GitHub Copilot CLI | 1.0.113 |
+| OpenAI Codex CLI | 0.151.0 |
+| Mistral Vibe | 2.26.0 |
+
+Antigravity CLI has no minimum, but some features need a [recent one](/settings/other-agents/#antigravity).
+
+With an older one, a session doesn't start. It says which version you have and which one you need, such as "Seshboard needs OpenAI Codex 0.151.0 or newer. You have 0.150.0. Update it in Settings › About." The agent's profile in Settings › Profiles says so too, with **Update in About**. After you updated it in a terminal yourself, click **Check again** there.
 
 ## Settings
 
-The updaters are in [Settings → About](/settings/#about): the automatic checks, the channel and the Claude Code details.
+The updaters are in [Settings › About](/settings/#about): the automatic checks, the channel and the details of each CLI.
 
 ## Related
 

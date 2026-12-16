@@ -1,9 +1,9 @@
 import type { SessionRowData } from './sessionsStore.ts';
-import type { SidebarSort } from '@seshboard/protocol/bridge';
+import { elicitationWords, ELICITATION_TOOL, type SidebarSort } from '@seshboard/protocol/bridge';
 import type { PipelineRunState, RunView } from '@seshboard/protocol/client';
 import { sidebarForest } from './pipelineTree.ts';
 import { remoteTreeRunsNow, startedNow, treeRuns, usePipelineTree } from './pipelineTreeStore.ts';
-import { buildSessionList, groupsFor, quickestGroups, rowStatus, type QuickInfo, type RowStatus, type SessionGroup } from './sidebarRows.ts';
+import { buildSessionList, groupsFor, quickestGroups, rowStatus, type QuickInfo, type RowStatus, type SessionGroup, type WaitingOrder } from './sidebarRows.ts';
 
 /** A permission or question a session waits on, as far as the rail's tooltip and the needs-you pill care. */
 export interface WaitingRequest {
@@ -11,6 +11,8 @@ export interface WaitingRequest {
   toolName: string;
   input: unknown;
   createdAt: number;
+  /** An MCP server's card: worded by its kind, never by the server's text. */
+  elicitation?: { mode: 'form' | 'url'; source?: 'mcp' | 'command' | undefined; fields?: readonly unknown[] } | null;
 }
 
 /**
@@ -37,12 +39,14 @@ export function sidebarGroups(
     openParents?: ReadonlySet<string>;
     /** Run rows with loose ends (`keptSessions.ts`): listed as a session with them is. */
     kept?: ReadonlySet<string>;
+    /** Settings › Attention: rows to review that wait join Waiting for you, longest wait first, as the sidebar lists them. */
+    waiting?: WaitingOrder;
   },
 ): { group: SessionGroup; rows: SessionRowData[] }[] {
   const forest = sidebarForest(rows, options.runs ?? treeRuns(), options.now, options.archiveAfterDays, options.kept, options.remoteRuns ?? remoteTreeRunsNow(), startedNow());
   const { active } = buildSessionList(forest.roots, { search: options.search ?? '', project: options.project ?? null, now: options.now, archiveAfterDays: options.archiveAfterDays, children: forest.children });
   const open = options.openParents ?? usePipelineTree.getState().open;
-  return groupsFor(active, options.sort, options.quick).map(({ group, rows: inGroup }) => ({ group, rows: withOpenChildren(inGroup, forest.children, open) }));
+  return groupsFor(active, options.sort, options.quick, options.waiting).map(({ group, rows: inGroup }) => ({ group, rows: withOpenChildren(inGroup, forest.children, open) }));
 }
 
 /** Rows with the sub-sessions of the open parents after each, as the open sidebar lists them. */
@@ -85,7 +89,7 @@ export function nextNeedsYou(rows: readonly SessionRowData[], currentId: string 
 }
 
 /** When each waiting session started waiting: its oldest open request, else when it last changed. */
-function waitingSince(row: SessionRowData, requests: Iterable<WaitingRequest>): number {
+export function waitingSince(row: SessionRowData, requests: Iterable<WaitingRequest>): number {
   let since = Infinity;
   for (const request of requests) if (request.sessionId === row.id && request.createdAt < since) since = request.createdAt;
   return since === Infinity ? row.updatedAt : since;
@@ -104,8 +108,9 @@ export function needsYouPill(rows: readonly SessionRowData[], requests: Iterable
 }
 
 /** What a waiting request asks, in a few words: the question itself, a plan, or the tool. */
-export function waitingDetail(request: Pick<WaitingRequest, 'toolName' | 'input'> | null): string | null {
+export function waitingDetail(request: Pick<WaitingRequest, 'toolName' | 'input' | 'elicitation'> | null): string | null {
   if (!request) return null;
+  if (request.elicitation || request.toolName === ELICITATION_TOOL) return elicitationWords(request.elicitation);
   if (request.toolName === 'AskUserQuestion') {
     const questions = (request.input as { questions?: Array<{ question?: unknown }> } | null)?.questions;
     const question = Array.isArray(questions) ? questions[0]?.question : null;

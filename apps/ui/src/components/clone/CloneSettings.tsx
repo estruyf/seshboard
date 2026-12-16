@@ -7,9 +7,10 @@ import { useClone } from '../../state/cloneStore.ts';
 import { useHomeFolder } from '../../state/homeStore.ts';
 import { Button } from '../ui/Button.tsx';
 import { Toggle } from '../ui/Toggle.tsx';
+import { pickCloneFolder, switchClone } from './switchClone.ts';
 
 /**
- * Settings › Projects › Clone from GitHub: the switch, and the folder new clones go in. The switch can't be on without
+ * Settings › Projects and sessions › Clone from GitHub: the switch, and the folder new clones go in. The switch can't be on without
  * a folder, so turning it on first asks for one. Each computer keeps its own (the engine stores it).
  */
 export function CloneSettings() {
@@ -28,16 +29,18 @@ export function CloneSettings() {
       setError((e as Error).message);
     }
   };
-  /** The system folder dialog; null when it was cancelled. */
-  const pick = async () => (await window.seshboard?.pickFolder(settings?.folder ?? home ?? undefined)) ?? null;
   const choose = async () => {
-    const folder = await pick();
+    const folder = await pickCloneFolder(home);
     if (folder) await save({ folder });
   };
   const toggle = async (enabled: boolean) => {
-    if (!enabled || settings?.folder) return save({ enabled });
-    const folder = await pick();
-    if (folder) await save({ folder, enabled: true });
+    if (!client) return;
+    setError(null);
+    try {
+      await switchClone(client, enabled, home);
+    } catch (e) {
+      setError((e as Error).message);
+    }
   };
 
   return (

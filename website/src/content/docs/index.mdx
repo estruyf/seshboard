@@ -1,12 +1,12 @@
 ---
 title: Seshboard
-description: A fast app for macOS, Windows and Linux that runs your Claude Code, GitHub Copilot, Codex and Antigravity sessions, with your issue tracker, pull requests and running app open right next to them.
+description: A fast app for macOS, Windows and Linux that runs your Claude Code, GitHub Copilot, Codex, Antigravity and Mistral Vibe sessions, with your issue tracker, pull requests and running app open right next to them.
 template: splash
 tableOfContents: false
 editUrl: false
 hero:
   title: All your AI sessions and tools, in one window.
-  tagline: Run Claude Code, GitHub Copilot, Codex and Antigravity sessions side by side, and always know which one needs you. Open Jira, Productive or GitHub right next to them, so you follow up without switching apps. With the agents you already have, on Mac, Windows and Linux.
+  tagline: Run Claude Code, GitHub Copilot, Codex, Antigravity and Mistral Vibe sessions side by side, and always know which one needs you. Open Jira, Productive or GitHub right next to them, so you follow up without switching apps. With the agents you already have, on Mac, Windows and Linux.
 ---
 
 import CopyCommand from '../../components/CopyCommand.astro';
@@ -19,11 +19,11 @@ import Related from '../../components/Related.astro';
 <section class="sb-proof not-content" aria-label="Why it fits in">
   <div>
     <h2>Your own agents</h2>
-    <p>It runs the <code>claude</code>, <code>copilot</code>, <code>codex</code> and <code>agy</code> you already use, with your logins, settings, commands and skills. Nothing new to sign in to.</p>
+    <p>It runs the <code>claude</code>, <code>copilot</code>, <code>codex</code>, <code>agy</code> and <code>vibe</code> you already use, with your logins, settings, commands and skills. Nothing new to sign in to.</p>
   </div>
   <div>
     <h2>Stays on your computer</h2>
-    <p>Your prompts and sessions only go where your agent sends them. Remote runs only when you turn it on, encrypted from your phone to your computer.</p>
+    <p>Your prompts and sessions only go where your agent sends them. Remote runs only when you turn it on, encrypted from your phone to your computer. Sync goes to a Git repo of your own.</p>
   </div>
   <div>
     <h2>Free and open source</h2>
@@ -55,20 +55,20 @@ import Related from '../../components/Related.astro';
 
 <Feature eyebrow="Stay on top" title="See which session needs you" shot="home" focus="62% 45%" alt="Home: a session that needs you, one that is working, the queue, project tiles to start in, and the usage of two Claude profiles" href="/sessions/sidebar/" linkText="How the sidebar works">
   <p>Every session sits in one list, across every project, agent and account: the ones you start here and the ones in your terminal. Sessions that <Pill tone="needs-you">Needs you</Pill> go to the top, then the ones that are <Pill tone="working">Working</Pill>, then what is still yours to review and finish.</p>
-  <p>The rail at the left edge gets you anywhere in one click: your sessions, Upcoming, Activity, the browser, your projects and Settings, each with its list in the panel beside it. **Back** and **Forward** in the title bar return to where you were.</p>
-  <p>A notification tells you when Claude asks or finishes, so you can look away. <Kbd shortcut="session.next-needs-you" /> jumps to the next session that needs you, from anywhere. At the end of the day, **Activity** shows what you did, per project, ready for your standup.</p>
+  <p>The rail at the left edge gets you anywhere in one click: your sessions, Upcoming, Triggers, Activity, the browser, your projects and Settings, each with its list in the panel beside it. **Back** and **Forward** in the title bar return to where you were.</p>
+  <p>You choose how you hear about it: a notification, a quiet list, or nothing until you look. <Kbd shortcut="session.next-needs-you" /> jumps to the next session that needs you, from anywhere. At the end of the day, **Activity** shows what you did, per project, ready for your standup.</p>
 
   - [The rail and the title bar](/sessions/rail/)
   - [Session states](/sessions/states/)
   - [Home](/sessions/home/)
   - [Activity](/sessions/activity/)
-  - [Notifications and sounds](/settings/notifications/)
+  - [Attention, notifications and sounds](/settings/notifications/)
   - [Focus limit](/focus-limit/)
 </Feature>
 
 <Feature eyebrow="Review" title="Catch up in seconds" shot="catch-up-banner" focus="78% 0%" alt="A finished session with its catch-up over the conversation: what Claude did, Commit the changes, 14 tests passed and Followed the plan" href="/sessions/catch-up/" linkText="How catch-up works" flip>
-  <p>When a session finishes, a short briefing says what Claude did, what it skipped, and the one thing it needs from you. It shows whether the tests passed, how much changed, and whether Claude stayed inside what you asked for.</p>
-  <p>Reading the reply itself? **Skim** fades the sentences that matter least, and keeps failures, skipped work and questions in full. Want to know more? **Ask about this session** in a panel next to it, while it keeps working.</p>
+  <p>Turn on catch-up, and when a session finishes a short briefing says what Claude did, what it skipped, and the one thing it needs from you. It shows whether the tests passed, how much changed, and whether Claude stayed inside what you asked for.</p>
+  <p>Reading the reply itself? Turn on **Skim** and it fades the sentences that matter least, and keeps failures, skipped work and questions in full. Want to know more? **Ask about this session** in a panel next to it, while it keeps working.</p>
 
   - [Skim](/sessions/skim/)
   - [Ask about this session](/sessions/ask/)
@@ -79,7 +79,7 @@ import Related from '../../components/Related.astro';
 
 <Feature eyebrow="In parallel" title="Many tasks at once, without the mess" shot="split" focus="20% 30%" alt="Two sessions side by side in split view, each with its own conversation" href="/guides/parallel-sessions/" linkText="Run sessions in parallel">
   <p>Start each task in its own worktree, on its own branch, so sessions never step on each other. Queue the prompts that have to wait, and start them with one click when their project is free.</p>
-  <p>Have a list of tasks? Send it to an **orchestrator**. It starts a session for each, with Claude Code, Copilot or Codex, and tells you which ones need you and which pull requests are ready.</p>
+  <p>Have a list of tasks? Send it to an **orchestrator**. It starts a session for each, with Claude Code or another of your agents, and tells you which ones need you and which pull requests are ready.</p>
   <p>Watch two sessions side by side, or give one its own window on another screen. Set a focus limit, and Seshboard asks before you start one more.</p>
 
   - [Orchestrator](/sessions/orchestrator/)
@@ -105,8 +105,30 @@ import Related from '../../components/Related.astro';
   - [Schedules](/new-session/schedules/)
   - [Triggers](/projects/triggers/)
   - [Queue](/new-session/queue/)
+  - [The Triggers view](/projects/triggers-view/)
   - [Start from a GitHub issue](/sessions/github-issues/)
 </Feature>
+
+<section class="sb-switch not-content" aria-labelledby="sb-yours-title">
+  <p class="sb-switch-eyebrow">Make it yours</p>
+  <h2 id="sb-yours-title">An agent that stays, and apps of your own</h2>
+  <p class="sb-switch-intro">Sessions come and go. These stay in Seshboard, and go with you to your next computer.</p>
+  <ul class="sb-switch-cards" role="list">
+    <li>
+      <h3>Companions</h3>
+      <p>Name an agent and talk to it from any project. It starts and follows sessions for you, keeps notes across jobs, and can start the day with a short brief. You decide what it may do without asking.</p>
+    </li>
+    <li>
+      <h3>Canvases</h3>
+      <p>Ask an agent to build a small web app inside Seshboard: a list of pull requests, a board, an editor for your posts. Start sessions from it, or let the agent beside it use it.</p>
+    </li>
+    <li>
+      <h3>Sync</h3>
+      <p>Keep your settings, instructions, skills, memory and canvases the same on every computer, through a private Git repo of your own. Seshboard has no server.</p>
+    </li>
+  </ul>
+  <p class="sb-switch-links"><a href="/companions/overview/">Companions</a><a href="/companions/on-its-own/">A companion on its own</a><a href="/canvases/overview/">Canvases</a><a href="/canvases/build/">Build a canvas</a><a href="/settings/sync/">Sync</a></p>
+</section>
 
 <Feature eyebrow="Ship" title="From changed files to a pull request" shot="git-checks" focus="100% 0%" alt="A session with the git button showing the pull request's checks, one failing, and Fix failing checks with Claude" href="/terminal-changes-git/git/" linkText="Git in Seshboard" flip>
   <p>See what Claude changed in the **Changes** panel (<Kbd shortcut="changes.toggle" />): stage, unstage or revert files, and open any diff inline. Comment on lines as in a pull request review, and send all your comments to Claude at once. Changed images show before and after. The git button offers the next step: commit, push or create a pull request.</p>
@@ -132,7 +154,7 @@ import Related from '../../components/Related.astro';
 <Feature eyebrow="Anywhere" title="Answer Claude from your phone" shots={[{ name: 'remote-phone-first-screen', alt: 'The remote app on a phone: what needs you, what is working, and the usage of every profile' }, { name: 'remote-phone-drawer', alt: 'The remote app on a phone with the sessions drawer open' }]} shotWidth={300} href="/remote-access/" linkText="Set up Remote" flip>
   <p>Turn on **Remote** and pair your phone. Follow your sessions, allow what Claude asks, send the next prompt or start a new session, wherever you are. Your phone gets a notification when a session needs you.</p>
   <p>Tap **Listen** and your phone reads a reply aloud, with its own voice. Swipe a session to **Mark as unread** and come back to it later.</p>
-  <p>Have a laptop and a desktop? Their sessions show in the same sidebar, and New session can start one on the other computer.</p>
+  <p>Have a laptop and a desktop? Their sessions show in the same sidebar, and New session can start one on the other computer. Agents and companions can work across both.</p>
 
   - [Other computers](/other-computers/)
   - [Answer from your phone](/guides/from-your-phone/)
@@ -140,11 +162,12 @@ import Related from '../../components/Related.astro';
 </Feature>
 
 <Feature eyebrow="Accounts" title="Every account, and what it used" shot="usage-limits" focus="45% 25%" alt="The Usage view: the 5-hour and weekly limits with what is left, when they reset, and how they went over time" href="/usage/" linkText="See the Usage view">
-  <p>Add a profile for each account: a personal Claude plan and a work one, GitHub Copilot, OpenAI Codex or Google Antigravity. Each session shows which agent and account it uses, and a project can always start on the same one.</p>
+  <p>Add a profile for each account: a personal Claude plan and a work one, GitHub Copilot, OpenAI Codex, Google Antigravity or Mistral Vibe. Each session shows which agent and account it uses, and a project can always start on the same one.</p>
   <p>See what is left of your 5-hour and weekly limits, Codex's windows or Copilot's premium requests, when they come back, and which sessions, projects and models used them.</p>
 
   - [Profiles](/settings/claude-profiles/)
   - [Other agents](/settings/other-agents/)
+  - [Mistral Vibe](/settings/other-agents/#mistral-vibe)
   - [Work and personal accounts](/guides/two-accounts/)
   - [Auto model](/new-session/auto-model/)
 </Feature>
@@ -209,7 +232,7 @@ import Related from '../../components/Related.astro';
 
 <section class="sb-cta not-content">
   <h2>Try it on the sessions you already have</h2>
-  <p>Seshboard picks up your existing Claude Code sessions the moment it opens. Add a Copilot, Codex or Antigravity profile, and their sessions show up too.</p>
+  <p>Seshboard picks up your existing Claude Code sessions the moment it opens. Add a Copilot, Codex, Antigravity or Mistral Vibe profile, and their sessions show up too.</p>
   <div class="sb-cta-actions">
     <a class="sb-button primary large sb-os-mac" href="https://github.com/estruyf/seshboard/releases/latest">Download for Mac</a>
     <a class="sb-button primary large sb-os-windows" href="https://github.com/estruyf/seshboard/releases/latest">Download for Windows</a>

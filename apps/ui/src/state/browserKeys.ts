@@ -1,6 +1,8 @@
-import { BROWSER_OWNER } from '../components/webPreview/browserTabs.ts';
+import { BROWSER_OWNER, frontTab } from '../components/webPreview/browserTabs.ts';
 import { previewPage } from '../components/webPreview/webPreviewPages.ts';
 import { matches } from '../lib/shortcuts.ts';
+import { currentPlatform } from '../lib/platform.ts';
+import { showHistory } from './browserActions.ts';
 import { bookmarkPage } from './browserBookmarksStore.ts';
 import { currentPageTab, newBrowserTab, openBrowserView } from './browserViewStore.ts';
 import { browserOwnerOf } from './remoteSelection.ts';
@@ -75,6 +77,20 @@ export function browserKey(event: KeyboardEvent, scope: BrowserKeyScope): boolea
     const page = tabId ? previewPage(tabId) : undefined;
     if (!page || !useWebPreview.getState().tabs.find((t) => t.id === tabId)?.url) return false;
     page.openFind();
+    return true;
+  }
+  // ⌘Y: the History dialog of the tab in a page or its address bar, else of the browser on screen (a session's opens
+  // its panel). Ctrl+Y in a text field elsewhere than a Mac is redo: it stays the field's.
+  if (matches(event, 'browser.history')) {
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    const editing = !!target && (target.isContentEditable || target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement);
+    if (editing && currentPlatform() !== 'darwin') return false;
+    const web = useWebPreview.getState();
+    const targetId = target?.dataset.webPreviewPage ?? target?.closest<HTMLElement>('[data-browser-address], [data-browser-find]')?.dataset.tabId;
+    const tab = (targetId ? web.tabs.find((t) => t.id === targetId) : undefined) ?? (browserView ? currentPageTab() : sessionId ? frontTab(web, sessionId) : null);
+    if (!tab) return false;
+    if (tab.owner === sessionId) web.open(sessionId);
+    showHistory(tab);
     return true;
   }
   // ⌘⇧T: in a page or its address bar, that owner's closed tab; in the Browser view, its own. Elsewhere it is Activity's.

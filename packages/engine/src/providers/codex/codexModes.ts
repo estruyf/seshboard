@@ -1,5 +1,5 @@
 import type { PermissionMode, ProviderMode } from '@seshboard/protocol';
-import type { AskForApproval, SandboxMode, SandboxPolicy } from './protocol.ts';
+import type { AskForApproval, SandboxMode, SandboxPolicy, WorkspaceWriteConfig } from './protocol.ts';
 
 /**
  * Seshboard's modes for a Codex session, named as Claude Code's. Codex splits each into a sandbox (what a command may
@@ -38,7 +38,46 @@ export function codexModeSettings(mode: PermissionMode, readOnly = false): Codex
   return mode in MODES ? MODES[mode as keyof typeof MODES] : MODES.default;
 }
 
-/** A sandbox as `turn/start` takes it: Codex's own defaults, with the network off as in its CLI. */
-export function sandboxPolicy(sandbox: SandboxMode): SandboxPolicy {
-  return sandbox === 'read-only' ? { type: 'readOnly', networkAccess: false } : { type: 'workspaceWrite', writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false };
+/**
+ * A sandbox as `turn/start` takes it. The workspace sandbox keeps what the user set in Codex's own config
+ * (`[sandbox_workspace_write]`: the network, more writable roots, the temp folders), since a turn's policy replaces it.
+ * Without it, Codex's defaults: the network off, as in its CLI.
+ */
+export function sandboxPolicy(sandbox: SandboxMode, writableRoots: readonly string[] = [], workspace: WorkspaceWriteConfig | null = null): SandboxPolicy {
+  if (sandbox === 'read-only') return { type: 'readOnly', networkAccess: false };
+  const roots = [...new Set([...(workspace?.writable_roots ?? []), ...writableRoots])];
+  return { type: 'workspaceWrite', writableRoots: roots, networkAccess: workspace?.network_access === true, excludeTmpdirEnvVar: workspace?.exclude_tmpdir_env_var === true, excludeSlashTmp: workspace?.exclude_slash_tmp === true };
 }
+
+/** `[sandbox_workspace_write]` in Codex's config, as `config/read` gives it; anything else in it is dropped. */
+export function workspaceWriteConfig(config: Record<string, unknown> | null | undefined): WorkspaceWriteConfig | null {
+  const table = config?.sandbox_workspace_write;
+  if (!table || typeof table !== 'object') return null;
+  const t = table as Record<string, unknown>;
+  const roots = Array.isArray(t.writable_roots) ? t.writable_roots.filter((root): root is string => typeof root === 'string') : [];
+  return { writable_roots: roots, network_access: t.network_access === true, exclude_tmpdir_env_var: t.exclude_tmpdir_env_var === true, exclude_slash_tmp: t.exclude_slash_tmp === true };
+}
+
+/**
+ * The reasoning summary a turn asks for. Without one, a model tells nothing of its thinking (a long gap in the session),
+ * so `auto` goes unless the user set `model_reasoning_summary` in Codex's config, which then decides. Undefined: send none.
+ */
+export function reasoningSummary(config: Record<string, unknown> | null | undefined): 'auto' | undefined {
+  return config && config.model_reasoning_summary == null ? 'auto' : undefined;
+}
+
+/**
+ * The mode a thread's settings (`thread/settings/updated`) stand for, as Seshboard names them; null for settings that
+ * match none of the four (a sandbox Seshboard never asks for), so the mode shown stays. Plan mode is the collaboration
+ * mode; the rest is the sandbox and the approval policy, as `MODES` has them.
+ */
+export function modeOfSettings(settings: { collaborationMode?: { mode?: unknown } | null; sandboxPolicy?: { type?: unknown } | null; approvalPolicy?: unknown }): PermissionMode | null {
+  if (settings.collaborationMode?.mode === 'plan') return 'plan';
+  const sandbox = settings.sandboxPolicy?.type;
+  if (sandbox === 'readOnly') return settings.approvalPolicy === 'on-request' ? 'default' : null;
+  if (sandbox === 'workspaceWrite') return settings.approvalPolicy === 'never' ? 'auto' : settings.approvalPolicy === 'on-request' ? 'acceptEdits' : null;
+  return null;
+}
+
+/** A mode as Codex has it: the four it offers, and Ask before edits for any other (`codexModeSettings`). */
+export const codexModeOf = (mode: PermissionMode): PermissionMode => (mode === 'acceptEdits' || mode === 'plan' || mode === 'auto' ? mode : 'default');

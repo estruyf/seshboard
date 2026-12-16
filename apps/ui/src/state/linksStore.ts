@@ -1,7 +1,9 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
-import type { DeepLink } from '@seshboard/protocol/bridge';
+import type { BlockedReason, DeepLink } from '@seshboard/protocol/bridge';
+import type { Contract, EventPayload } from '@seshboard/protocol/client';
 import { openFavorite } from './browserViewStore.ts';
+import { findCompanion, openCompanionTarget } from './openCompanionTarget.ts';
 import { projectByName } from './projectList.ts';
 import { useProjects } from './projectsStore.ts';
 import { useSessions } from './sessionsStore.ts';
@@ -40,23 +42,26 @@ function projectsLoaded(): Promise<void> {
 
 /** `seshboard://` links handed over by main (it has already validated them). */
 interface LinksState {
+  tabDraft: EventPayload<Contract, 'companion.tabDraft'>;
   /** A new-session link waiting for the New session view to take it. */
   newSession: NewSessionLink | null;
   /** Why the last link did nothing, shown briefly. */
-  error: { message: string; seq: number } | null;
+  error: { message: string; seq: number; blocked?: BlockedReason; refused?: DeepLink } | null;
   seq: number;
-  open(link: DeepLink): Promise<void>;
-  fail(message: string): void;
+  open(link: DeepLink, tabDraft?: LinksState['tabDraft']): Promise<void>;
+  /** `fix`: a setting that stopped it, and the link to open once it is on. */
+  fail(message: string, fix?: { blocked?: BlockedReason; refused?: DeepLink }): void;
   /** The New session view took the link; returns it. */
   take(): NewSessionLink | null;
   dismiss(): void;
 }
 
 export const useLinks = create<LinksState>()((set, get) => ({
+  tabDraft: null,
   newSession: null,
   error: null,
   seq: 0,
-  open: async (link) => {
+  open: async (link, tabDraft = null) => {
     // A quick question runs in the scratch folder: the link names it as its folder.
     if (link.action === 'new-session' && link.question) {
       const dir = await questionsFolder();
@@ -78,6 +83,13 @@ export const useLinks = create<LinksState>()((set, get) => ({
       select(link.sessionId);
       return;
     }
+    // A companion: found by id or name (here first, then on a paired computer), and opened as its rail face opens it.
+    if (link.action === 'companion') {
+      set({ seq, error: null });
+      const why = await openCompanionTarget(await findCompanion(link), link.message);
+      if (why) get().fail(why);
+      return;
+    }
     // A web page (a browser picker such as LinkLane sent it): a tab in the Browser view, the one already on that
     // address if any, or with `session` a tab in that session's Browser panel. Main checked the browser is on.
     if (link.action === 'open') {
@@ -89,10 +101,10 @@ export const useLinks = create<LinksState>()((set, get) => ({
       useWebPreview.getState().open(link.sessionId, link.url);
       return;
     }
-    set({ seq, error: null, newSession: { ...link, seq } });
+    set({ seq, error: null, newSession: { ...link, seq }, tabDraft });
     useSessions.getState().openNewSession();
   },
-  fail: (message) => set((s) => ({ seq: s.seq + 1, error: { message, seq: s.seq + 1 } })),
+  fail: (message, fix = {}) => set((s) => ({ seq: s.seq + 1, error: { message, seq: s.seq + 1, ...fix } })),
   take: () => {
     const link = get().newSession;
     if (link) set({ newSession: null });
@@ -106,7 +118,7 @@ export function useLinksSync(): void {
   useEffect(
     () =>
       window.seshboard?.onDeepLink((message) => {
-        if ('error' in message) useLinks.getState().fail(message.error);
+        if ('error' in message) useLinks.getState().fail(message.error, { blocked: message.blocked, refused: message.refused });
         else void useLinks.getState().open(message.link);
       }),
     [],

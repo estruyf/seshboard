@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { CircleAlert, RefreshCw } from 'lucide-react';
-import type { SessionHostInfo } from '@seshboard/protocol/client';
+import { PROVIDER_NAMES, type SessionHostInfo } from '@seshboard/protocol/client';
 import { Button } from '../ui/Button.tsx';
 import { Notice } from '../ui/Notice.tsx';
 
@@ -8,7 +8,7 @@ import { Notice } from '../ui/Notice.tsx';
 const LONG_ERROR = 160;
 
 /**
- * Above the message box of a session whose Claude Code process failed (it would not start, or it crashed). Says why in
+ * Above the message box of a session whose agent (Claude Code, or a provider's) failed (it would not start, or it crashed). Says why in
  * full, where the text can wrap, instead of in the row of chips. When Claude Code failed before it got your message,
  * Try again starts it again and sends that message; otherwise the next message you send starts it again.
  */
@@ -20,7 +20,8 @@ export function RunFailedNotice({ host, retrying, retryError, onRetry }: { host:
   if (host.state !== 'error' || dismissed === key) return null;
 
   const unsent = host.unsent ?? 0;
-  const error = host.error?.trim() || 'Claude Code stopped without saying why.';
+  const agent = host.provider ? PROVIDER_NAMES[host.provider] : 'Claude Code';
+  const error = host.error?.trim() || `${agent} stopped without saying why.`;
   const long = error.length > LONG_ERROR;
   return (
     <Notice
@@ -37,7 +38,7 @@ export function RunFailedNotice({ host, retrying, retryError, onRetry }: { host:
             disabled={retrying}
             aria-busy={retrying}
             onClick={onRetry}
-            data-tooltip={unsent === 1 ? 'Start Claude Code again and send your message' : 'Start Claude Code again and send your messages'}
+            data-tooltip={unsent === 1 ? `Start ${agent} again and send your message` : `Start ${agent} again and send your messages`}
             data-run-failed-retry
           >
             {retrying ? 'Trying again…' : 'Try again'}
@@ -46,9 +47,9 @@ export function RunFailedNotice({ host, retrying, retryError, onRetry }: { host:
       }
     >
       <span className="grid gap-0.5 text-text">
-        <span className="font-medium">{unsent > 0 ? 'Claude Code could not start' : 'Claude Code stopped with an error'}</span>
+        <span className="font-medium">{unsent > 0 ? `${agent} could not start` : `${agent} stopped with an error`}</span>
         <span className="text-meta text-muted">
-          {unsent > 0 ? (unsent === 1 ? 'Your message did not reach Claude.' : `Your ${unsent} messages did not reach Claude.`) : 'Send a message to start the session again.'}
+          {unsent > 0 ? (unsent === 1 ? `Your message did not reach ${agent}.` : `Your ${unsent} messages did not reach ${agent}.`) : 'Send a message to start the session again.'}
         </span>
         <span className={`font-mono text-meta text-error ${long && !open ? 'line-clamp-2' : ''}`} data-run-failed-error>
           {error}

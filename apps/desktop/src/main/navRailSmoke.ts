@@ -1,5 +1,6 @@
 import type { BrowserWindow } from 'electron';
-import { settle, setFieldValue, waitInPage } from './pageDriver.ts';
+import { settle, setFieldValue, until, waitInPage } from './pageDriver.ts';
+import { focusWindow } from './windowFront.ts';
 import { platformModifiers } from './smokeKeys.ts';
 
 // The smoke steps for the main window's title bar, the nav rail at its left edge and the panel beside it. They open
@@ -10,12 +11,12 @@ const js = (win: BrowserWindow, code: string) => win.webContents.executeJavaScri
 const STATE = "document.querySelector('[data-sidebar]')?.dataset.sidebarState";
 const RAIL = 'nav[aria-label="Views"]';
 const item = (id: string) => `document.querySelector('${RAIL} [data-nav-item="${id}"]')`;
-const DEFAULT_ORDER = ['home', 'sessions', 'upcoming', 'activity', 'browser', 'projects', 'computers', 'running'];
+const DEFAULT_ORDER = ['home', 'sessions', 'upcoming', 'triggers', 'activity', 'canvases', 'browser', 'projects', 'computers', 'running'];
 
 /** What the steps need from main. */
 export interface NavRailSmoke {
   shot(name: string): Promise<void>;
-  prefs(): { minimalMode: boolean; browserEnabled: boolean; navRailOrder: string[]; navRailHidden: string[] };
+  prefs(): { minimalMode: boolean; browserEnabled: boolean; navRailOrder: string[]; navRailHidden: string[]; notifications: { enabled: boolean } };
   update(patch: Record<string, unknown>): void;
   /** A stand-in session in a temp folder: waiting on a made-up prompt, or gone. */
   host(sessionId: string, cwd: string, state: 'running' | 'needs-you' | 'closed'): void;
@@ -39,7 +40,7 @@ function press(win: BrowserWindow, keyCode: string, modifiers: Array<'meta' | 's
 /** ⌘B from the window, not from the terminal (on Windows its Ctrl keys are the shell's). */
 async function toggleKey(win: BrowserWindow): Promise<void> {
   await js(win, "document.activeElement?.closest('.xterm, input, textarea') && document.activeElement.blur()");
-  win.focus();
+  focusWindow(win);
   press(win, 'B', ['meta']);
 }
 
@@ -98,7 +99,7 @@ export async function runNavRailStateStep(win: BrowserWindow, deps: NavRailSmoke
 }
 
 /**
- * title bar: 40px across the window, its search opens Go to, the traffic lights centred in it (macOS), and Back returns
+ * title bar: 40px across the window, its search opens Go to, the bell turns notifications off and on, the traffic lights centred in it (macOS), and Back returns
  * to the session open before a second one.
  */
 export async function runTitleBarStep(win: BrowserWindow, deps: NavRailSmoke): Promise<string> {
@@ -112,6 +113,20 @@ export async function runTitleBarStep(win: BrowserWindow, deps: NavRailSmoke): P
   if (!(await waitInPage(win, "document.querySelector('[data-command-palette]')?.dataset.paletteMode === 'goto'", 3_000))) return 'the search field did not open Go to';
   press(win, 'Escape');
   if (!(await waitInPage(win, "!document.querySelector('[data-command-palette]')", 3_000))) return 'Escape did not close Go to';
+
+  // The bell: its menu turns notifications off, the bell shows it, and on again.
+  // Main saves the preference a moment after the click, so its value is waited for too.
+  const saved = (on: boolean) => until(() => deps.prefs().notifications.enabled === on);
+  const bellSel = "document.querySelector('[data-title-bar] [data-title-notifications]')";
+  if ((await js(win, `${bellSel}?.dataset.titleNotifications`)) !== 'on') return 'the bell does not show notifications on';
+  await js(win, `${bellSel}.click()`);
+  if (!(await waitInPage(win, "document.querySelector('[data-title-notifications-toggle]') && !document.querySelector('[data-title-sounds-toggle]')", 3_000))) return 'the bell did not open its menu';
+  await js(win, "document.querySelector('[data-title-notifications-toggle]').click()");
+  if (!(await waitInPage(win, `${bellSel}.dataset.titleNotifications === 'off'`, 3_000)) || !(await saved(false))) return 'turning notifications off from the bell did not turn them off';
+  await js(win, "document.querySelector('[data-title-notifications-toggle]').click()");
+  if (!(await waitInPage(win, `${bellSel}.dataset.titleNotifications === 'on'`, 3_000)) || !(await saved(true))) return 'turning notifications on from the bell did not turn them on';
+  press(win, 'Escape');
+  if (!(await waitInPage(win, "!document.querySelector('[data-title-notifications-toggle]')", 3_000))) return 'Escape did not close the bell menu';
 
   // macOS: the traffic lights' centre line is the bar's (they are 14px tall; the bar's centre is 20px down).
   const lights = deps.windowButtons();
@@ -140,7 +155,7 @@ export async function runTitleBarStep(win: BrowserWindow, deps: NavRailSmoke): P
   }
   await home(win, deps);
   await deps.shot('title-bar.png');
-  return `ok: 40px across the window, the search opens Go to, ${centred}, ${back}`;
+  return `ok: 40px across the window, the search opens Go to, the bell turns notifications off and on, ${centred}, ${back}`;
 }
 
 /** nav rail: layout. 52px, the items in the default order, the Needs you count on Sessions, Upcoming as a page. */
@@ -152,7 +167,7 @@ export async function runNavRailLayoutStep(win: BrowserWindow, deps: NavRailSmok
   if (rail.width !== 52) return `the nav rail is ${rail.width}px wide, not 52`;
   if (!rail.first || !rail.last) return 'the nav rail does not start with New session and end with Settings';
   const expected = DEFAULT_ORDER.filter((id) => rail.items.includes(id));
-  if (JSON.stringify(rail.items) !== JSON.stringify(expected) || !['home', 'sessions', 'upcoming', 'activity', 'projects'].every((id) => rail.items.includes(id))) return `the items are not in the default order (${rail.items.join(', ')})`;
+  if (JSON.stringify(rail.items) !== JSON.stringify(expected) || !['home', 'sessions', 'upcoming', 'triggers', 'activity', 'projects'].every((id) => rail.items.includes(id))) return `the items are not in the default order (${rail.items.join(', ')})`;
 
   // A stand-in that needs you: its count on Sessions.
   const folder = deps.tempFolder();
@@ -290,7 +305,7 @@ export async function runNavRailCustomizeStep(win: BrowserWindow, deps: NavRailS
 
     // ⌥↑ on Browser, twice: above Upcoming (Activity is hidden, so once would only pass it in the saved order).
     await js(win, `${item('browser')}.focus()`);
-    win.focus();
+    focusWindow(win);
     for (let i = 0; i < 2; i++) {
       press(win, 'Up', ['alt']);
       await settle(win);
@@ -347,7 +362,7 @@ export async function runNavRailPeekStep(win: BrowserWindow, deps: NavRailSmoke)
 
     // From the keys: → on Sessions opens it with the focus inside; Escape closes it and gives the focus back.
     await js(win, `${item('sessions')}.focus()`);
-    win.focus();
+    focusWindow(win);
     press(win, 'Right');
     if (!(await waitInPage(win, `${peek} && ${peek}.contains(document.activeElement)`, 3_000))) return '→ on Sessions did not open the peek with the focus in it';
     press(win, 'Escape');

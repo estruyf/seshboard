@@ -1081,4 +1081,544 @@ export const migrations: readonly string[] = [
   ALTER TABLE triggers ADD COLUMN done_when_finished INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE trigger_events ADD COLUMN done_at INTEGER;
   `,
+  // v70: Device sync (docs/device-sync.md). What sync keeps on this device and never syncs: its settings and device id
+  // (`sync_settings`), the map from project id to this device's folder (`sync_projects`), what each item was the last
+  // time this device synced it (`sync_base`, so a change on either side is told from one on both) and the activity
+  // list. All are this device's own choices or state nothing else has: never dropped.
+  `
+  CREATE TABLE sync_settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+  CREATE TABLE sync_projects (
+    project_id TEXT PRIMARY KEY,
+    path       TEXT,
+    how        TEXT NOT NULL,
+    linked_at  INTEGER NOT NULL
+  );
+  CREATE TABLE sync_base (
+    item_id   TEXT PRIMARY KEY,
+    version   TEXT NOT NULL,
+    hash      TEXT,
+    synced_at INTEGER NOT NULL
+  );
+  CREATE TABLE sync_activity (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    at        INTEGER NOT NULL,
+    kind      TEXT NOT NULL,
+    item_id   TEXT,
+    label     TEXT NOT NULL,
+    device    TEXT,
+    detail    TEXT
+  );
+  `,
+
+  // v71: The Triggers view. A trigger's waiting list choice (`waiting`: 'list' keeps one, 'none' looks again at the
+  // next check); triggers from before keep their list. `automation_settings` holds Triggers settings with the switch
+  // for all triggers, and the switch for all schedules; `trigger_project_switches` the projects whose triggers are
+  // off. All three are this computer's own choices (the watcher and the scheduler run here), never synced: never dropped.
+  // `skip_before`: turned on again with Skip at that moment, so the next check marks what changed before it as seen.
+  `
+  ALTER TABLE triggers ADD COLUMN waiting TEXT NOT NULL DEFAULT 'list';
+  ALTER TABLE triggers ADD COLUMN skip_before INTEGER;
+  CREATE TABLE automation_settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+  CREATE TABLE trigger_project_switches (
+    root        TEXT PRIMARY KEY,
+    switch_json TEXT NOT NULL
+  );
+  `,
+
+  // v72: Skip on turn-on covers only the time a trigger was off. `skip_since`: when it went off (null: from the
+  // start), so what was there before and never recorded (no slot free) is still found; `skip_before` is where it
+  // ends. `paused_at`: when the trigger was paused, where a Skip on its Resume starts.
+  `
+  ALTER TABLE triggers ADD COLUMN skip_since INTEGER;
+  ALTER TABLE triggers ADD COLUMN paused_at INTEGER;
+  `,
+
+  // v73: `queued_prompt`: the filled prompt a trigger's event went on the queue with, so a look again before it
+  // starts can tell whether you edited the item's prompt since (it keeps yours) or not (it gets the new one).
+  `
+  ALTER TABLE trigger_events ADD COLUMN queued_prompt TEXT;
+  `,
+
+  // v74: `after_pause`: a trigger's own choice for what came in while it was off ('start' or 'skip'), followed
+  // whatever the turn-on asks; 'default' follows the turn-on, else Triggers settings.
+  `
+  ALTER TABLE triggers ADD COLUMN after_pause TEXT NOT NULL DEFAULT 'default';
+  `,
+
+  // v75: Trigger priority: High, Normal or Low, which goes first when something is short (the cap over all triggers,
+  // starts per day, the usage guard, gh's rate limit). Triggers from before are Normal. The project order and the slots
+  // kept for High are Triggers settings, in `automation_settings`.
+  `
+  ALTER TABLE triggers ADD COLUMN priority TEXT NOT NULL DEFAULT 'normal';
+  `,
+  // v76: When an event's item was opened on GitHub (a run's creation time), so the one line across triggers starts the
+  // oldest item first. Null for events from before: they line up by when they were found.
+  `
+  ALTER TABLE trigger_events ADD COLUMN item_at INTEGER;
+  `,
+  // v77: Duplicate to… and Sync from…: the trigger a copy was made from and when it was made or last synced from it,
+  // as JSON (`{ triggerId, at }`). Null for a trigger that is no copy, and for every trigger from before.
+  `
+  ALTER TABLE triggers ADD COLUMN copied_from TEXT;
+  `,
+  // v78: A trigger's history: its last saved versions, each the fields as saved (`trigger_json`, a TriggerSave) with who
+  // saved it (`made_by`: you, agent, sync, import, restore). User data like the trigger itself: it survives a cache rebuild.
+  `
+  CREATE TABLE trigger_versions (
+    id           TEXT PRIMARY KEY,
+    trigger_id   TEXT NOT NULL,
+    at           INTEGER NOT NULL,
+    made_by      TEXT NOT NULL,
+    trigger_json TEXT NOT NULL
+  );
+  CREATE INDEX trigger_versions_trigger ON trigger_versions (trigger_id, at);
+  `,
+
+  // v79: the versions Clear history removed, by id, so an import of an older backup doesn't bring them back. Kept after
+  // the trigger is deleted too (a cleared prompt may hold a secret). User data: it survives a cache rebuild.
+  `
+  CREATE TABLE trigger_cleared_versions (
+    version_id TEXT PRIMARY KEY,
+    trigger_id TEXT NOT NULL,
+    cleared_at INTEGER NOT NULL
+  );
+  `,
+  // v80: how many starts of a trigger's event failed (its worktree couldn't be made, say), so its next checks try again
+  // up to a limit instead of skipping it for good.
+  `
+  ALTER TABLE trigger_events ADD COLUMN start_tries INTEGER NOT NULL DEFAULT 0;
+  `,
+  // v81: Attention modes (Settings › Attention, Activity › Waiting): how long each session waited on you, per state
+  // ('question', 'permission', 'review', 'error'), from when it got that state to when it lost it (null while it still
+  // waits); `computer_id` for a wait on another computer (null: this one). And your check-ins: you answered a question
+  // or an OK, or opened a waiting session. Kept 90 days. What nothing else has: they survive a cache rebuild.
+  `
+  CREATE TABLE attention_waits (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id  TEXT NOT NULL,
+    state       TEXT NOT NULL,
+    started_at  INTEGER NOT NULL,
+    ended_at    INTEGER,
+    computer_id TEXT
+  );
+  CREATE INDEX attention_waits_started ON attention_waits (started_at);
+  CREATE INDEX attention_waits_open ON attention_waits (ended_at) WHERE ended_at IS NULL;
+  CREATE TABLE attention_check_ins (
+    at INTEGER NOT NULL
+  );
+  CREATE INDEX attention_check_ins_at ON attention_check_ins (at);
+  `,
+  // v82: Agents across computers (#419). `agent_access`: what agents may do, per paired computer and direction (`in`:
+  // agents on that device here, by its `remote_devices` id; `out`: agents here on that computer, by its
+  // `remote_computers` id); no row is the default (`DEFAULT_AGENT_POLICY`). And which session on the other computer
+  // asked for a session started from afar, for "Started by". Your choices and what nothing else has: keep them.
+  `
+  CREATE TABLE agent_access (
+    direction     TEXT NOT NULL,
+    peer_id       TEXT NOT NULL,
+    level         TEXT NOT NULL,
+    projects_json TEXT NOT NULL,
+    mode_cap      TEXT NOT NULL,
+    PRIMARY KEY (direction, peer_id)
+  );
+  ALTER TABLE remote_session_origins ADD COLUMN agent_session_id TEXT;
+  ALTER TABLE remote_session_origins ADD COLUMN agent_title TEXT;
+  `,
+  // v83: Agents across computers (#419): agents' messages to sessions on a paired computer that isn't connected, sent
+  // in order when it connects and dropped after a day (`AgentOutbox`). What nothing else has: keep it.
+  `
+  CREATE TABLE agent_outbox (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    computer_id TEXT NOT NULL,
+    title       TEXT NOT NULL,
+    params_json TEXT NOT NULL,
+    created_at  INTEGER NOT NULL
+  );
+  CREATE INDEX agent_outbox_computer ON agent_outbox (computer_id, id);
+  `,
+  // v84: Agents across computers, phase 3 (#419): agent links. A session here and a peer (here, or on a paired
+  // computer) that may message each other: a session another one started (`started`) or two you or an agent linked
+  // (`link`). Your choices and what nothing else has (a started session keeps reporting back after a restart): keep them.
+  `
+  CREATE TABLE agent_links (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id       TEXT NOT NULL,
+    peer_computer_id TEXT,
+    peer_device_id   TEXT,
+    peer_session_id  TEXT NOT NULL,
+    peer_title       TEXT NOT NULL,
+    kind             TEXT NOT NULL,
+    direction        TEXT NOT NULL,
+    report_back      INTEGER NOT NULL DEFAULT 0,
+    paused           INTEGER NOT NULL DEFAULT 0,
+    created_by       TEXT NOT NULL,
+    created_at       INTEGER NOT NULL
+  );
+  CREATE INDEX agent_links_session ON agent_links (session_id);
+  CREATE INDEX agent_links_peer ON agent_links (peer_session_id);
+  `,
+  // v85: a trigger's own active hours (JSON `{ days, from, to }`), null for Triggers settings' hours or any time.
+  `
+  ALTER TABLE triggers ADD COLUMN active_hours TEXT;
+  `,
+  // v86: Companions (#424): agents you name, that stay and work across your projects. `companions` holds each one, its
+  // own session and whether you paused it (it starts no sessions then), its background look's schedule (`look_json`,
+  // off without) and how it looks and writes (`appearance`, `body` and `color`, null: the store gives it the first free
+  // ones; `voice`, `persona`); `companion_projects` the projects it reaches (no row: all of them); `companion_sessions`
+  // the sessions it started (`kind`: a worker, an orchestrator, or one of its own), for "Started by"; `companion_rules`
+  // your Ask, Allow or Block per tool and project ('' for all projects); `companion_suggestions` what its looks suggested
+  // and your answers; `companion_looks` each look's tokens (`tokens_unknown`: its agent reported none). Your choices and
+  // what nothing else has: they survive a cache rebuild.
+  `
+  CREATE TABLE companions (
+    id           TEXT PRIMARY KEY,
+    name         TEXT NOT NULL,
+    profile_id   TEXT,
+    model        TEXT,
+    effort       TEXT,
+    instructions TEXT NOT NULL DEFAULT '',
+    session_id   TEXT,
+    paused       INTEGER NOT NULL DEFAULT 0,
+    look_json    TEXT,
+    look_since   INTEGER,
+    last_look_at INTEGER,
+    created_at   INTEGER NOT NULL,
+    appearance   TEXT NOT NULL DEFAULT 'face',
+    body         TEXT,
+    color        TEXT,
+    voice        TEXT NOT NULL DEFAULT 'calm',
+    persona      TEXT NOT NULL DEFAULT ''
+  );
+  CREATE TABLE companion_projects (
+    companion_id TEXT NOT NULL,
+    project_root TEXT NOT NULL,
+    PRIMARY KEY (companion_id, project_root)
+  );
+  CREATE TABLE companion_sessions (
+    companion_id TEXT NOT NULL,
+    session_id   TEXT NOT NULL,
+    project_root TEXT NOT NULL,
+    title        TEXT NOT NULL,
+    kind         TEXT NOT NULL DEFAULT 'worker',
+    started_at   INTEGER NOT NULL,
+    PRIMARY KEY (companion_id, session_id)
+  );
+  CREATE INDEX companion_sessions_session ON companion_sessions (session_id);
+  CREATE TABLE companion_rules (
+    companion_id    TEXT NOT NULL,
+    project_root    TEXT NOT NULL DEFAULT '',
+    tool            TEXT NOT NULL,
+    choice          TEXT NOT NULL,
+    last_applied_at INTEGER,
+    PRIMARY KEY (companion_id, project_root, tool)
+  );
+  CREATE TABLE companion_suggestions (
+    id           TEXT PRIMARY KEY,
+    companion_id TEXT NOT NULL,
+    project_root TEXT,
+    text         TEXT NOT NULL,
+    state        TEXT NOT NULL DEFAULT 'new',
+    created_at   INTEGER NOT NULL,
+    answered_at  INTEGER
+  );
+  CREATE INDEX companion_suggestions_companion ON companion_suggestions (companion_id, created_at);
+  CREATE TABLE companion_looks (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    companion_id   TEXT NOT NULL,
+    at             INTEGER NOT NULL,
+    tokens         INTEGER NOT NULL DEFAULT 0,
+    tokens_unknown INTEGER NOT NULL DEFAULT 0,
+    suggestions    INTEGER NOT NULL DEFAULT 0,
+    error          TEXT
+  );
+  CREATE INDEX companion_looks_companion ON companion_looks (companion_id, at);
+  `,
+  // v87: a companion pinned to the nav rail (#424): its place there (0 first), null while it isn't. Companions made
+  // before stay unpinned. A user choice: it survives a cache rebuild with the rest of `companions`.
+  `
+  ALTER TABLE companions ADD COLUMN rail_pin INTEGER;
+  `,
+  // v88: what you asked a companion from a session (`@Nova …`, #424) and its answer, per session and apart from its
+  // transcript, as side questions are. `companion_session_id` is the companion's session that got it; `queue_id` its
+  // place in that session's Up next while it waits. What nothing else has: it survives a cache rebuild.
+  `
+  CREATE TABLE companion_asks (
+    id                   TEXT PRIMARY KEY,
+    companion_id         TEXT NOT NULL,
+    companion_name       TEXT NOT NULL,
+    companion_session_id TEXT,
+    from_session_id      TEXT NOT NULL,
+    text                 TEXT NOT NULL,
+    attachments          INTEGER NOT NULL DEFAULT 0,
+    at                   INTEGER NOT NULL,
+    state                TEXT NOT NULL,
+    queue_id             TEXT,
+    answer               TEXT,
+    error                TEXT,
+    done_at              INTEGER
+  );
+  CREATE INDEX companion_asks_from ON companion_asks (from_session_id, at);
+  CREATE INDEX companion_asks_companion ON companion_asks (companion_session_id, state);
+  `,
+  // v89: the browser's history as a list of visits (the History view): each page a tab opened, when, and where (the
+  // Browser view, or a session and its project), and whether the session's agent opened it. Kept on this computer only,
+  // capped by count and age (`visits.ts`). The icons are kept once per site. Nothing else has these: keep them when rebuilding.
+  `
+  CREATE TABLE browser_visits (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    url        TEXT NOT NULL,
+    origin     TEXT,
+    title      TEXT NOT NULL,
+    visited_at INTEGER NOT NULL,
+    tab_id     TEXT NOT NULL,
+    session_id TEXT,
+    project    TEXT,
+    by_agent   INTEGER NOT NULL DEFAULT 0,
+    profile_id TEXT NOT NULL DEFAULT ''
+  );
+  CREATE INDEX browser_visits_at ON browser_visits (visited_at);
+  CREATE INDEX browser_visits_session ON browser_visits (session_id, visited_at);
+  CREATE INDEX browser_visits_tab ON browser_visits (tab_id, id);
+  CREATE TABLE browser_visit_icons (
+    origin  TEXT PRIMARY KEY,
+    favicon TEXT NOT NULL
+  );
+  `,
+  // v90: replies sent from a companion's chat straight to one of its sessions (To the session, #424 board 10): the row
+  // the chat shows for each. The prompt is in that session's transcript; this row is in nothing else: keep it when rebuilding.
+  `
+  CREATE TABLE companion_relays (
+    id              TEXT PRIMARY KEY,
+    companion_id    TEXT NOT NULL,
+    chat_session_id TEXT NOT NULL,
+    session_id      TEXT NOT NULL,
+    title           TEXT NOT NULL,
+    text            TEXT NOT NULL,
+    quote_key       TEXT NOT NULL,
+    excerpt         TEXT NOT NULL,
+    at              INTEGER NOT NULL
+  );
+  CREATE INDEX companion_relays_chat ON companion_relays (chat_session_id, at);
+  `,
+  // v91: companions here take work from another computer's agents (#424, message_companion), per paired device in
+  // `agent_access` (`in` rows; off by default). Your choice: kept with the rest of the row.
+  `
+  ALTER TABLE agent_access ADD COLUMN companion_work INTEGER NOT NULL DEFAULT 0;
+  `,
+  // v92: how far a companion's own session reaches (#424): 'projects' (its projects and its own folder, as before) or
+  // 'anywhere' (any folder on this computer, within its rules). Your choice: kept with the rest of `companions`.
+  `
+  ALTER TABLE companions ADD COLUMN reach TEXT NOT NULL DEFAULT 'projects';
+  `,
+  // v93: sessions here take your approvals passed on by another computer's agents (on_behalf_of_user, #424), per
+  // paired device in `agent_access` (`in` rows; off by default). Your choice: kept with the rest of the row.
+  `
+  ALTER TABLE agent_access ADD COLUMN relay_approvals INTEGER NOT NULL DEFAULT 0;
+  `,
+  // v94: an ask to a companion on another paired computer (#424, `@Innie@involv-elio …` in a session): that computer's
+  // id and name, null for one here. Kept with the rest of `companion_asks`.
+  `
+  ALTER TABLE companion_asks ADD COLUMN computer_id TEXT;
+  ALTER TABLE companion_asks ADD COLUMN computer_name TEXT;
+  `,
+  // v95: the folders a companion reaches besides its projects, under its reach 'folders' (Its projects and these
+  // folders), as a JSON array of full paths. Its reach column takes the new value; existing rows keep theirs and get
+  // no folders. Your choice: kept with the rest of `companions`.
+  `
+  ALTER TABLE companions ADD COLUMN folders_json TEXT NOT NULL DEFAULT '[]';
+  `,
+  // v96: each job a companion started gets a lane colour when it starts (#424, board 14): the first one no other live
+  // job of that companion uses. Null for rows from before, which get one when they are read. Kept with the row.
+  `
+  ALTER TABLE companion_sessions ADD COLUMN lane INTEGER;
+  `,
+  // v97: what you have seen of each job a companion started (#424, board 14): the time of the newest item you saw in it,
+  // shared by every window and the phone (NEW, the echoes, "Since you looked"). Your state: kept when rebuilding.
+  `
+  CREATE TABLE companion_seen (
+    companion_id TEXT NOT NULL,
+    job_id       TEXT NOT NULL,
+    seen_at      INTEGER NOT NULL,
+    PRIMARY KEY (companion_id, job_id)
+  );
+  `,
+  // v98: the folder a session moved to (`SessionFolders`): its own was removed (an agent removed its worktree), or its
+  // agent moved it with switch_folder. Claude Code records only the folder it started in. Nothing else has it: kept.
+  `
+  CREATE TABLE session_folders (
+    session_id TEXT PRIMARY KEY,
+    cwd        TEXT NOT NULL,
+    moved_from TEXT,
+    moved_at   INTEGER NOT NULL
+  );
+  `,
+  // v99: a job a companion started turns unread when its turn ends again (To review), where before it never did. The
+  // jobs from before count as read now, so they don't all come back to review at once. Kept in `session_flags`.
+  `
+  INSERT INTO session_flags (id, viewed_at)
+    SELECT DISTINCT session_id, CAST(strftime('%s', 'now') AS INTEGER) * 1000 FROM companion_sessions WHERE kind != 'own'
+    ON CONFLICT (id) DO UPDATE SET viewed_at = MAX(COALESCE(session_flags.viewed_at, 0), excluded.viewed_at);
+  `,
+  // v100: "Merged #123" on a Done row shows only while the merge's own move to Done still stands. `done_pr` stays the
+  // "merge handled" marker; `merged_at` is the `archived_at` the merge set. Sessions in Done from a merge keep their label.
+  `
+  ALTER TABLE session_flags ADD COLUMN merged_at INTEGER;
+  UPDATE session_flags SET merged_at = archived_at WHERE done_pr IS NOT NULL AND archived_at IS NOT NULL;
+  `,
+  // v101: a run row started from New session goes to Done when its pull request merges, once, like a session
+  // (`session_flags.done_pr` and `merged_at` v100): the merge handled, and the `archived_at` the merge set.
+  `
+  ALTER TABLE pipeline_runs ADD COLUMN done_pr INTEGER;
+  ALTER TABLE pipeline_runs ADD COLUMN merged_at INTEGER;
+  `,
+  // v102: when an event's start failed (`failed_at`), for the failed count of a trigger's cost and outcome over a window
+  // (#408). Null for events from before and for those that never failed. Kept with the rest of `trigger_events`.
+  `
+  ALTER TABLE trigger_events ADD COLUMN failed_at INTEGER;
+  `,
+  // v103: a trigger's Watch only (#408): a dry run that records what it would start as `watched` events and starts
+  // nothing. Existing triggers run for real. Your choice: kept with the rest of `triggers`.
+  `
+  ALTER TABLE triggers ADD COLUMN watch_only INTEGER NOT NULL DEFAULT 0;
+  `,
+  // v104: where a companion's job started (#424, board 16): the message in its chat that began the turn it was started
+  // in (its uuid), and that message's first line, for "Started by Nova from your message" on the phone. Null for jobs
+  // from before, and for a job a session's report or the companion's own look started. Kept with `companion_sessions`.
+  `
+  ALTER TABLE companion_sessions ADD COLUMN started_from_key TEXT;
+  ALTER TABLE companion_sessions ADD COLUMN started_from_excerpt TEXT;
+  `,
+  // v105: a companion's open questions (#424, board 17): what it asked you once with ask_user, a card in its job tray
+  // until you answer. `job` is the session it is about (null: none), `choices_json` its button labels, `state` open,
+  // later (Not now) or answered. Your answers: kept, with the rest of a companion's.
+  `
+  CREATE TABLE companion_questions (
+    id           TEXT PRIMARY KEY,
+    companion_id TEXT NOT NULL,
+    job          TEXT,
+    question     TEXT NOT NULL,
+    choices_json TEXT NOT NULL,
+    state        TEXT NOT NULL DEFAULT 'open',
+    asked_at     INTEGER NOT NULL,
+    answered_at  INTEGER
+  );
+  CREATE INDEX companion_questions_companion ON companion_questions (companion_id, asked_at);
+  `,
+  // v106: why a companion's due background look couldn't run (#424, section 5): the time it was due and the reason
+  // (paused, Do not disturb, a usage limit, no chat yet). A look at a time counts from it, so it runs at the next time
+  // instead of hours late. Cleared when a look runs or the schedule changes. Kept with the rest of `companions`.
+  `
+  ALTER TABLE companions ADD COLUMN look_skip_at INTEGER;
+  ALTER TABLE companions ADD COLUMN look_skip_reason TEXT;
+  `,
+  // v107: when you last changed a companion's instructions (Settings › Companions: "1,240 characters · updated Monday").
+  // Null for companions from before, until their instructions change. Kept with the rest of `companions`.
+  `
+  ALTER TABLE companions ADD COLUMN instructions_at INTEGER;
+  `,
+  // v108: how a companion works for you (#424, boards 11, 12, 23): On demand, Check in or Proactive, its brief's days
+  // and time, the events it wakes on and its daily limits, as JSON (`companionWork.ts`). Null for one from before: it is
+  // read from its background look (`workFromLook`). The look's schedule columns become the brief's. Each row of
+  // `companion_looks` becomes one run (the brief, an event, a duty or a try) with its cards, so a day's wake-ups and
+  // tokens can be counted; rows from before are briefs. Your choices: kept with the rest of `companions`.
+  `
+  ALTER TABLE companions ADD COLUMN work_json TEXT;
+  ALTER TABLE companion_looks ADD COLUMN kind TEXT NOT NULL DEFAULT 'brief';
+  ALTER TABLE companion_looks ADD COLUMN ref TEXT;
+  ALTER TABLE companion_looks ADD COLUMN cards INTEGER NOT NULL DEFAULT 0;
+  `,
+  // v109: what a companion shows in its chat on its own (#424, board 22): the brief, an event's card, what it did on its
+  // own, drafts and notices (`companionCards.ts`), apart from its transcript, with their state (open, done, undone,
+  // discarded). And the events it already woke on (`companion_event_fires`), so a job, run, pull request, beta or
+  // question fires once. Its record of what it did: kept with the rest of a companion's.
+  `
+  CREATE TABLE companion_cards (
+    id           TEXT PRIMARY KEY,
+    companion_id TEXT NOT NULL,
+    at           INTEGER NOT NULL,
+    kind         TEXT NOT NULL,
+    card_json    TEXT NOT NULL,
+    state        TEXT NOT NULL DEFAULT 'open',
+    ref          TEXT
+  );
+  CREATE INDEX companion_cards_companion ON companion_cards (companion_id, at);
+  CREATE TABLE companion_event_fires (
+    companion_id TEXT NOT NULL,
+    key          TEXT NOT NULL,
+    at           INTEGER NOT NULL,
+    PRIMARY KEY (companion_id, key)
+  );
+  `,
+  // v110: a companion's sources (#424, section 3): what it may read or use in its brief, events and duties. A reference
+  // to a skill, an MCP server or connector, or a built-in, with your switch, level, notes and tool overrides, and what
+  // its last test found (its status and, for an MCP server, its tools). Never a credential. Your choices: kept.
+  `
+  CREATE TABLE companion_sources (
+    id                TEXT PRIMARY KEY,
+    companion_id      TEXT NOT NULL,
+    kind              TEXT NOT NULL,
+    ref               TEXT NOT NULL,
+    on_               INTEGER NOT NULL DEFAULT 1,
+    level             TEXT NOT NULL DEFAULT 'read',
+    notes             TEXT NOT NULL DEFAULT '',
+    tools_json        TEXT,
+    status_json       TEXT,
+    server_tools_json TEXT,
+    created_at        INTEGER NOT NULL
+  );
+  CREATE UNIQUE INDEX companion_sources_ref ON companion_sources (companion_id, kind, ref);
+  `,
+  // v111: a companion's duties (#424, section 4): standing orders in one sentence, with when they run, the sources they
+  // may use (by id), their outcome, on or off, their last 20 runs and tries, and why one is paused (a source that stopped
+  // working). An old background look every few hours becomes one ("Look over my projects"), once. Your choices: kept.
+  `
+  CREATE TABLE companion_duties (
+    id           TEXT PRIMARY KEY,
+    companion_id TEXT NOT NULL,
+    name         TEXT NOT NULL,
+    sentence     TEXT NOT NULL,
+    when_json    TEXT NOT NULL,
+    sources_json TEXT NOT NULL DEFAULT '[]',
+    outcome      TEXT NOT NULL DEFAULT 'tell',
+    on_          INTEGER NOT NULL DEFAULT 1,
+    runs_json    TEXT NOT NULL DEFAULT '[]',
+    paused_json  TEXT,
+    skip_json    TEXT,
+    since        INTEGER,
+    created_at   INTEGER NOT NULL
+  );
+  CREATE INDEX companion_duties_companion ON companion_duties (companion_id, created_at);
+  `,
+  // v112: a companion's limits are off by default (quiet hours, wake-ups and tokens a day). Nothing records whether you
+  // edited them, so only a companion whose limits are all three still the old defaults (quiet hours 20:00 to 07:00 not on
+  // weekends, 6 wake-ups, 200k tokens) moves to no limits. Any other value is one you chose: kept.
+  `
+  UPDATE companions SET work_json = json_set(work_json, '$.limits', json('{"quiet":null,"wakes":null,"tokens":null}'))
+  WHERE json_valid(work_json)
+    AND json_extract(work_json, '$.limits.quiet.from') = '20:00'
+    AND json_extract(work_json, '$.limits.quiet.to') = '07:00'
+    AND json_type(work_json, '$.limits.quiet.weekends') = 'false'
+    AND json_type(work_json, '$.limits.wakes') = 'integer' AND json_extract(work_json, '$.limits.wakes') = 6
+    AND json_type(work_json, '$.limits.tokens') = 'integer' AND json_extract(work_json, '$.limits.tokens') = 200000;
+  `,
+  // v113: each quick question's own folder in Seshboard's home folder (`~/.seshboard/questions/<day>-<slug>`): the session
+  // it belongs to and its last activity (the seam for a later cleanup of old question folders), and what you chose about
+  // the "This looks like a project" hint (`dismissed`) or where the folder moved to. Nothing else has it.
+  `
+  CREATE TABLE question_folders (
+    path          TEXT PRIMARY KEY,
+    session_id    TEXT,
+    created_at    INTEGER NOT NULL,
+    last_activity INTEGER NOT NULL,
+    hint          TEXT,
+    moved_to      TEXT
+  );
+  CREATE INDEX question_folders_session ON question_folders (session_id);
+  `,
 ];

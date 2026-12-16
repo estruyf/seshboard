@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createAppStateStore } from './appState.ts';
 import { isCorruptionError, openCacheDatabase, schemaVersion } from './database.ts';
 import { migrations } from './migrations.ts';
+import { CompanionStore } from '../companions/companionStore.ts';
 
 const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })));
@@ -13,6 +14,21 @@ const tempDir = () => {
   const dir = mkdtempSync(join(tmpdir(), 'seshboard-db-'));
   dirs.push(dir);
   return dir;
+};
+
+/**
+ * A cache file at schema `version`, built by running the first `version` migrations in one
+ * transaction without syncing to disk. One sync per statement took a Windows runner over 30s
+ * for a hundred migrations, and only the upgrade that follows is under test.
+ */
+const cacheAt = (path: string, version: number): DatabaseSync => {
+  const old = new DatabaseSync(path);
+  old.exec('PRAGMA synchronous = OFF');
+  old.exec('BEGIN');
+  for (const migration of migrations.slice(0, version)) old.exec(migration);
+  old.exec(`PRAGMA user_version = ${version}`);
+  old.exec('COMMIT');
+  return old;
 };
 
 describe('cache database', () => {
@@ -92,9 +108,7 @@ describe('cache database', () => {
   it('keeps the file when a migration fails, instead of treating it as corrupt', () => {
     const dir = tempDir();
     const path = join(dir, 'cache.sqlite');
-    const old = new DatabaseSync(path);
-    for (const migration of migrations.slice(0, 2)) old.exec(migration);
-    old.exec('PRAGMA user_version = 2');
+    const old = cacheAt(path, 2);
     // v3 creates owned_sessions; a table already in the way makes that migration fail.
     old.exec('CREATE TABLE owned_sessions (id TEXT)');
     old.close();
@@ -117,9 +131,7 @@ describe('cache database', () => {
 
   it('folds settled and archived sessions into one archived moment, the later of the two', () => {
     const path = join(tempDir(), 'cache.sqlite');
-    const old = new DatabaseSync(path);
-    for (const migration of migrations.slice(0, 12)) old.exec(migration);
-    old.exec('PRAGMA user_version = 12');
+    const old = cacheAt(path, 12);
     old.exec("INSERT INTO session_flags (id, pinned, settled_at, archived_at) VALUES ('a', 1, NULL, NULL), ('b', 0, 42, NULL), ('c', 0, NULL, 7), ('d', 0, 3, 9)");
     old.close();
     const cache = openCacheDatabase(path);
@@ -129,6 +141,131 @@ describe('cache database', () => {
       { id: 'c', pinned: 0, archived_at: 7 },
       { id: 'd', pinned: 0, archived_at: 9 },
     ]);
+    cache.close();
+  });
+
+  it('upgrades a cache at v97 with session folders, keeping what companions stored', () => {
+    const path = join(tempDir(), 'cache.sqlite');
+    const old = cacheAt(path, 97);
+    old.exec("INSERT INTO companion_seen (companion_id, job_id, seen_at) VALUES ('c1', 'j1', 42)");
+    old.close();
+    const cache = openCacheDatabase(path);
+    expect(cache.fallback).toBeNull();
+    expect(schemaVersion(cache.db)).toBe(migrations.length);
+    expect(cache.db.prepare('SELECT companion_id, job_id, seen_at FROM companion_seen').all()).toEqual([{ companion_id: 'c1', job_id: 'j1', seen_at: 42 }]);
+    cache.db.prepare('INSERT INTO session_folders (session_id, cwd, moved_from, moved_at) VALUES (?, ?, ?, ?)').run('s1', '/repo', '/repo/.wt', 1);
+    expect(cache.db.prepare('SELECT session_id, cwd, moved_from FROM session_folders').all()).toEqual([{ session_id: 's1', cwd: '/repo', moved_from: '/repo/.wt' }]);
+    cache.close();
+  });
+
+  it('upgrades a cache at v98 with the jobs companions started read, so they don’t all come back to review', () => {
+    const path = join(tempDir(), 'cache.sqlite');
+    const old = cacheAt(path, 98);
+    old.exec("INSERT INTO companion_sessions (companion_id, session_id, project_root, title, kind, started_at) VALUES ('c1', 'job', '/repo', 'Job', 'worker', 1), ('c1', 'chat', '/c1', 'Nova', 'own', 1), ('c1', 'seen', '/repo', 'Seen', 'worker', 1)");
+    old.exec("INSERT INTO session_flags (id, pinned, viewed_at) VALUES ('seen', 1, 99999999999999), ('other', 0, 5)");
+    old.close();
+    const before = Date.now();
+    const cache = openCacheDatabase(path);
+    const rows = cache.db.prepare('SELECT id, pinned, viewed_at FROM session_flags ORDER BY id').all() as Array<{ id: string; pinned: number; viewed_at: number }>;
+    expect(rows.map((r) => r.id)).toEqual(['job', 'other', 'seen']);
+    expect(rows[0]!.viewed_at).toBeGreaterThanOrEqual(Math.floor(before / 1000) * 1000);
+    // A later look and the other flags stay; sessions no companion started are left alone, and so is its own chat.
+    expect(rows[1]).toEqual({ id: 'other', pinned: 0, viewed_at: 5 });
+    expect(rows[2]).toEqual({ id: 'seen', pinned: 1, viewed_at: 99999999999999 });
+    cache.close();
+  });
+
+  it('upgrades a cache at v99 so sessions in Done from a merge keep "Merged #…" and the handled marker', () => {
+    const path = join(tempDir(), 'cache.sqlite');
+    const old = cacheAt(path, 99);
+    old.exec("INSERT INTO session_flags (id, archived_at, done_pr) VALUES ('done', 7, 12), ('reopened', NULL, 13), ('plain', 8, NULL)");
+    old.close();
+    const cache = openCacheDatabase(path);
+    expect(cache.db.prepare('SELECT id, done_pr, merged_at FROM session_flags ORDER BY id').all()).toEqual([
+      { id: 'done', done_pr: 12, merged_at: 7 },
+      { id: 'plain', done_pr: null, merged_at: null },
+      { id: 'reopened', done_pr: 13, merged_at: null },
+    ]);
+    cache.close();
+  });
+
+  it('upgrades a cache at v101 with failed_at on trigger events, empty for the events from before', () => {
+    const path = join(tempDir(), 'cache.sqlite');
+    const old = cacheAt(path, 101);
+    old.exec("INSERT INTO trigger_events (id, trigger_id, key, kind, title, url, fields_json, status, created_at) VALUES ('e', 't', 'k', 'issue', 'One', '', '{}', 'failed', 5)");
+    old.close();
+    const cache = openCacheDatabase(path);
+    expect(cache.db.prepare('SELECT id, failed_at FROM trigger_events').all()).toEqual([{ id: 'e', failed_at: null }]);
+    cache.close();
+  });
+
+  it('upgrades a cache at v102 with Watch only off for the triggers from before', () => {
+    const path = join(tempDir(), 'cache.sqlite');
+    const old = cacheAt(path, 102);
+    const columns = (old.prepare('PRAGMA table_info(triggers)').all() as Array<{ name: string }>).map((c) => c.name);
+    old.close();
+    expect(columns).not.toContain('watch_only');
+    const cache = openCacheDatabase(path);
+    const after = cache.db.prepare('PRAGMA table_info(triggers)').all() as Array<{ name: string; dflt_value: string | null }>;
+    expect(after.find((c) => c.name === 'watch_only')?.dflt_value).toBe('0');
+    cache.close();
+  });
+
+  it('upgrades a cache at v106 (1.6.0-beta.35) with companions, keeping them and reading how they work from their looks', () => {
+    const path = join(tempDir(), 'cache.sqlite');
+    const old = cacheAt(path, 106);
+    old.exec(`INSERT INTO companions (id, name, instructions, session_id, look_json, look_since, last_look_at, created_at, look_skip_at, look_skip_reason) VALUES
+      ('every', 'Nova', 'Be brief', 's1', '{"kind":"every","hours":4}', 1, 2, 10, 3, 'usage'),
+      ('daily', 'Ada', '', 's2', '{"kind":"at","rule":{"kind":"weekly","days":[1,2,3,4,5],"time":"09:00"}}', 1, NULL, 20, NULL, NULL),
+      ('off', 'Bo', '', NULL, NULL, NULL, NULL, 30, NULL, NULL)`);
+    old.exec("INSERT INTO companion_looks (companion_id, at, tokens, suggestions) VALUES ('every', 5, 1200, 2)");
+    old.exec("INSERT INTO companion_rules (companion_id, project_root, tool, choice) VALUES ('every', '', 'Bash', 'ask')");
+    old.exec("INSERT INTO companion_suggestions (id, companion_id, text, created_at) VALUES ('sg', 'every', 'Look at #12', 6)");
+    old.close();
+    const cache = openCacheDatabase(path);
+    expect(cache.fallback).toBeNull();
+    expect(schemaVersion(cache.db)).toBe(migrations.length);
+    // The looks from before become briefs with no cards; the rest of what companions stored stays.
+    expect(cache.db.prepare('SELECT companion_id, tokens, suggestions, kind, ref, cards FROM companion_looks').all()).toEqual([{ companion_id: 'every', tokens: 1200, suggestions: 2, kind: 'brief', ref: null, cards: 0 }]);
+    expect(cache.db.prepare('SELECT COUNT(*) AS n FROM companion_rules').get()).toEqual({ n: 1 });
+    expect(cache.db.prepare('SELECT COUNT(*) AS n FROM companion_suggestions').get()).toEqual({ n: 1 });
+    for (const table of ['companion_cards', 'companion_event_fires', 'companion_sources', 'companion_duties']) expect(cache.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()).toEqual({ n: 0 });
+    const store = new CompanionStore(cache.db);
+    const byId = Object.fromEntries(store.list().map((c) => [c.id, c]));
+    expect(Object.keys(byId).sort()).toEqual(['daily', 'every', 'off']);
+    expect(byId.every!.instructions).toBe('Be brief');
+    expect(byId.every!.instructionsAt).toBeNull();
+    expect([byId.every!.work.mode, byId.every!.workStored]).toEqual(['check-in', false]);
+    expect(byId.daily!.work.mode).toBe('check-in');
+    expect(byId.daily!.work.brief).toEqual({ kind: 'weekdays', time: '09:00' });
+    expect(byId.off!.work.mode).toBe('on-demand');
+    cache.close();
+  });
+
+  it('moves companions whose limits are all still the old defaults to no limits, and keeps limits you changed (v112)', () => {
+    const path = join(tempDir(), 'cache.sqlite');
+    const old = cacheAt(path, 111);
+    const work = (limits: unknown) => JSON.stringify({ mode: 'check-in', brief: { kind: 'weekdays', time: '08:30' }, events: {}, limits });
+    const oldDefaults = { quiet: { from: '20:00', to: '07:00', weekends: false }, wakes: 6, tokens: 200_000 };
+    const insert = old.prepare('INSERT INTO companions (id, name, instructions, work_json, created_at) VALUES (?, ?, ?, ?, ?)');
+    insert.run('untouched', 'Nova', '', work(oldDefaults), 1);
+    insert.run('wakes', 'Ada', '', work({ ...oldDefaults, wakes: 3 }), 2);
+    insert.run('weekends', 'Bo', '', work({ ...oldDefaults, quiet: { ...oldDefaults.quiet, weekends: true } }), 3);
+    insert.run('quietOff', 'Cy', '', work({ ...oldDefaults, quiet: null }), 4);
+    insert.run('unsaved', 'Di', '', null, 5);
+    old.close();
+    const cache = openCacheDatabase(path);
+    expect(schemaVersion(cache.db)).toBe(migrations.length);
+    const byId = Object.fromEntries(new CompanionStore(cache.db).list().map((c) => [c.id, c.work.limits]));
+    expect(byId.untouched).toEqual({ quiet: null, wakes: null, tokens: null });
+    expect(byId.wakes).toEqual({ ...oldDefaults, wakes: 3 });
+    expect(byId.weekends).toEqual({ ...oldDefaults, quiet: { ...oldDefaults.quiet, weekends: true } });
+    expect(byId.quietOff).toEqual({ ...oldDefaults, quiet: null });
+    // Never saved: read from its look, with the new defaults.
+    expect(byId.unsaved).toEqual({ quiet: null, wakes: null, tokens: null });
+    // The rest of what it stored stays.
+    const row = cache.db.prepare("SELECT work_json FROM companions WHERE id = 'untouched'").get() as { work_json: string };
+    expect(JSON.parse(row.work_json)).toMatchObject({ mode: 'check-in', brief: { kind: 'weekdays', time: '08:30' } });
     cache.close();
   });
 

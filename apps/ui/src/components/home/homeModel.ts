@@ -1,6 +1,6 @@
 import { DAY_SHORT, formatRun, nextRuns, promptLabel, type QueueEntry, type Schedule, type TriggerEvent } from '@seshboard/protocol/client';
 import type { SessionRowData } from '../../state/sessionsStore.ts';
-import { isActive, rowStatus, workingSince } from '../../state/sidebarRows.ts';
+import { isActive, listStatus, workingSince } from '../../state/sidebarRows.ts';
 import { dayDiff, runClock } from '../../state/upcoming.ts';
 
 /**
@@ -48,8 +48,9 @@ export const REVIEW_LIMIT = 6;
 export function reviewSessions(rows: readonly SessionRowData[], options: { now: number; archiveAfterDays: number; limit?: number }): { shown: SessionRowData[]; total: number } {
   const all = rows
     .filter((row) => {
-      const status = rowStatus(row);
-      return row.unread && (status === 'unread' || status === 'error') && isActive(row, options.now, options.archiveAfterDays);
+      // A session read while open (`listStatus`) stays in the lane until you leave it.
+      const status = listStatus(row);
+      return (status === 'unread' || (status === 'error' && row.unread)) && isActive(row, options.now, options.archiveAfterDays);
     })
     .sort((a, b) => b.updatedAt - a.updatedAt);
   return { shown: all.slice(0, options.limit ?? REVIEW_LIMIT), total: all.length };
@@ -170,7 +171,7 @@ export function upNext(input: {
   for (const schedule of input.schedules) {
     if (schedule.paused) continue;
     const skipped = new Set(schedule.skippedRuns);
-    const at = nextRuns(schedule.rule, input.now, 32).find((run) => !skipped.has(run.toISOString()))?.getTime();
+    const at = nextRuns(schedule.rule, input.now, 32, schedule.skippedRuns).find((run) => !skipped.has(run.toISOString()))?.getTime();
     if (at !== undefined && (!next || at < next.at)) next = { schedule, at };
   }
   if (next) return { kind: 'schedule', id: next.schedule.id, title: next.schedule.name, cwd: next.schedule.draft.cwd, when: runWhen(next.at, input.now) };

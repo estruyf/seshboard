@@ -1,5 +1,7 @@
-import { clockTime, limitKindName, type RemoteLimitStanding } from '@seshboard/protocol/remote-client';
+import { clockTime, limitKindName, noResumeLine, type RemoteLimitStanding } from '@seshboard/protocol/remote-client';
 import { countdown } from './usage.ts';
+
+export { noResumeLine };
 
 /**
  * The words of the usage limit notice above the message box, as on the computer: "5-hour limit reached. Resets at

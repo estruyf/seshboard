@@ -1,15 +1,23 @@
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, readdirSync, readFileSync, rmSync, statSync, unwatchFile, watchFile, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import {
   SKIM_MARKS_PROMPT,
+  tooOldProblem,
+  capMode,
   ORCHESTRATOR_TOKEN_ENV,
+  COMPANION_GREETING,
+  companionMessageFrom,
+  type AgentLevel,
+  type PipelineRun,
+  COMPANIONS_FOLDER,
   writeStub,
   agentName,
   BACKUP_SECTIONS,
   BUILTIN_PROFILE_ID,
   PROVIDER_NAMES,
+  TriggerSave,
   RemotePermissionMode,
   type OptionalProvider,
   type ProviderFeature,
@@ -22,7 +30,9 @@ import {
   REMOTE_LOG_FILE,
   contract,
   isSameOrInside,
-  BROWSER_SCRIPTS_ENV,
+  whenLine,
+  isWakeEvent,
+  type DutyProposal,
   withSite,
   type BrowserToolRequest,
   type BrowserToolResult,
@@ -32,6 +42,8 @@ import {
   type HookableComponent,
   type HandlerContext,
   type ComputerEvent,
+  type RemoteArchivedSession,
+  type RemoteSessions,
   SESSION_TOOL_PREFIX,
   type MethodName,
   type ParamsOf,
@@ -43,6 +55,7 @@ import {
   type ModelOption,
   type RpcServer,
   type AskEvent,
+  type CompanionAsk,
   type ApiRetry,
   type SessionHostInfo,
   type TerminalInfo,
@@ -69,12 +82,14 @@ import {
   AUTO_MODEL,
   DEFAULT_AUTO_MODEL,
   type AutoModelPrefs,
+  type HelperModel,
   type PermissionMode,
   type ResumeAtLimit,
   type AutoPick,
   type CatchUp,
   type QueuedMessage,
   type StreamDelta,
+  type ToolOutput,
   nextStreamBlock,
   type StreamBlock,
   type PermissionDecision,
@@ -85,9 +100,16 @@ import {
   type ClaudeWorktreeRequest,
   type WorktreeRequest,
   focusSessions,
+  sessionAttentions,
+  type AttentionState,
   projectOf,
   type LaterItem,
   type LaterDraft,
+  type OrchestratorWorker,
+  type SeshboardTool,
+  type RemoteAgentOrigin,
+  type OrchestratorToolResult,
+  type WorkerStatus,
   type QueueSession,
   type SessionHostInfo as HostInfo,
   clockTime,
@@ -109,12 +131,16 @@ import {
   type PipelineNotice,
   type ProviderDetection,
   type RemoteAppUpdate,
+  type AgentMessageApproval,
+  RELAY_STARTED_ONLY,
 } from '@seshboard/protocol';
+import { ClaudeAppLinks, claudeAppDirs } from './claude/claudeAppLinks.ts';
 import { LiveRegistry } from './claude/liveRegistry.ts';
+import { readWorkflowRuns } from './claude/workflowFiles.ts';
 import { createProjectResolver } from './claude/projectResolver.ts';
 import { sdkSessionSource, type SessionSource } from './claude/sessionSource.ts';
 import { TranscriptCache } from './claude/transcriptCache.ts';
-import { findCheckout, githubPage, githubRepo, githubRepos } from './git/remotes.ts';
+import { currentGithubName, findCheckout, githubPage, githubRepo, githubRepos } from './git/remotes.ts';
 import { ChecksWatcher, readCheckLogs, readChecks } from './git/prChecks.ts';
 import { createPullRequest, defaultGh, draftRefusal, firstUsefulLine, ghStatus, parseRemoteUrl, PrFailure, prOf, readPrDraft, runGh } from './git/pullRequest.ts';
 import { githubStarStatus, StarFailure, starSeshboard } from './git/githubStar.ts';
@@ -122,12 +148,16 @@ import { baseBranch, checkoutFacts, checkoutRoot, commitAll, DivergedError, file
 import { diffImages } from './git/diffImages.ts';
 import { deleteBranches, fetchAllRemotes, listBranchOverview } from './git/branches.ts';
 import { WorktreeFactsRunner } from './git/worktreeFacts.ts';
-import { fetchPullRequests, ignoredFiles, measureSize, readWorktrees, removeWorktrees, unlockWorktree, WorktreeRefusal, type SessionActivity, type SessionPlace } from './git/worktrees.ts';
+import { fetchFailingChecks, fetchPullRequests, ignoredFiles, measureSize, readWorktrees, removeWorktrees, unlockWorktree, WorktreeRefusal, type SessionActivity, type SessionPlace } from './git/worktrees.ts';
 import { SearchIndex } from './sessions/searchIndex.ts';
 import { FRESH_MS, GitStatusHub } from './git/gitStatusHub.ts';
 import { installedPlugins } from './host/capabilities.ts';
 import { hookedCacheKey, listMods } from './host/modsCatalog.ts';
 import { ActionStore, expandCommand, suggestActions } from './actions/actionStore.ts';
+import { CanvasCalls } from './canvas/canvasCalls.ts';
+import { CanvasError, CanvasHost, canvasNameFromId, defaultMyFolder, findCanvases, myFolderProblem, type CanvasRunner } from './canvas/canvasHost.ts';
+import { githubRemotes, originRemote } from './canvas/originRemote.ts';
+import { blockedDetails, canvasIdleMs, isPaused, type BlockedReason, REMOTE_FEATURE_PAIR_BACK, type CanvasIdleMinutes, type CanvasPref } from '@seshboard/protocol';
 import { SharedFileWatcher } from './actions/sharedFileWatcher.ts';
 import { SavedPromptStore } from './prompts/savedPromptStore.ts';
 import { GithubService } from './git/github.ts';
@@ -140,22 +170,28 @@ import { LaterStore } from './later/laterStore.ts';
 import { QueueAutoStarter } from './later/autoStart.ts';
 import { ScheduleStore } from './schedules/scheduleStore.ts';
 import { Scheduler, type RunHold } from './schedules/scheduler.ts';
-import { readWorkflows } from './triggers/sources/ci.ts';
-import { readLogin, readRepo } from './triggers/sources/gh.ts';
-import { readCollaborators } from './triggers/sources/issues.ts';
+import { GhHealthReader } from './triggers/ghHealth.ts';
+import { branchExists, readFitRepo, readRepoInfo } from './triggers/repoInfo.ts';
+import { FIT_SMALL_MODEL, FitError, fitTrigger, readProjectDocs } from './triggers/fitWithAi.ts';
 import { TriggerStore } from './triggers/triggerStore.ts';
+import { triggerOutcome } from './triggers/triggerOutcome.ts';
+import { AutomationSettingsStore } from './triggers/automationSettings.ts';
 import { TriggerWatcher } from './triggers/watcher.ts';
+import { DeletedTriggers, eventsForUndo, eventsFromUndo, lookAgainQueued, lookTargets, offUntilProblem, oncePerItem } from './triggers/engineGlue.ts';
+import { queueReadiness, scheduleRunsOf } from './triggers/capInputs.ts';
 import { summarise, UpNextStore } from './host/upNextStore.ts';
+import { ToolOutputs } from './host/toolOutputs.ts';
 import { Asker, AskStore } from './host/sideQuestions.ts';
 import { MemoryService, type MemoryTrashScope } from './memory/memoryService.ts';
 import { MemoryWatcher } from './memory/watcher.ts';
+import { SharedMemory } from './memory/sharedMemory.ts';
 import { MemorySearch, type IndexedFolder } from './memory/memorySearch.ts';
 import { candidatesFromPaste, candidatesOf } from './memory/claudeExport.ts';
 import { readExport } from './memory/memoryImport.ts';
 import { findSecrets } from './memory/secrets.ts';
 import { PERSONAL_DIR_KEY } from './settings/settingsTransfer.ts';
 import { repoFacts } from './sessions/looseEndsFacts.ts';
-import { mergedMoves } from './sessions/mergedDone.ts';
+import { mergedMoves, runCandidate } from './sessions/mergedDone.ts';
 import { BreakThrough, dueNow } from './sessions/reminders.ts';
 import { isCandidate, type BranchSession, type RepoFacts } from './sessions/looseEnds.ts';
 import { LooseEndsStore, LooseEndsWatcher, type RepoToCheck } from './sessions/looseEndsWatcher.ts';
@@ -169,24 +205,34 @@ import { LinkStore } from './links/linkStore.ts';
 import { Orchestrator, type OrchestratorAgent } from './orchestrator/orchestrator.ts';
 import { OrchestratorBridge } from './orchestrator/orchestratorBridge.ts';
 import { OrchestratorStore } from './orchestrator/orchestratorStore.ts';
+import { companionNewsOf, CompanionStore, companionStarterOf } from './companions/companionStore.ts';
+import { Companions } from './companions/companions.ts';
+import { refusedCall } from './orchestrator/refusedCall.ts';
+import { companionsOn, CompanionsSeen, forYou, handOffRefusal, parseCompanionThere, readsHere, userHandOffBlock, writeCompanionsThere, type CompanionsThere, type PairedComputerLite } from './companions/companionsElsewhere.ts';
+import { computerName } from './remote/computerName.ts';
 import { lastTurn } from './catchUp/turn.ts';
 import { createSessionSettingsStore } from './host/sessionSettings.ts';
+import { folderInstead, isFolder, moveNotice, sameRepository } from './host/folderMove.ts';
+import { SessionFolders } from './host/sessionFolders.ts';
 import { UsageMonitor } from './host/usageMonitor.ts';
 import { commandRunMessage, shellName } from './terminals/outputMessage.ts';
 import { readTaskOutput } from './host/taskOutput.ts';
-import { SessionsAwake } from './host/keepAwake.ts';
+import { sessionDone, SessionsAwake } from './host/keepAwake.ts';
 import { agentUsage } from './usage/agentUsage.ts';
 import { UsageInsights } from './usage/usageInsights.ts';
 import { scopeOf } from './usage/usageScanner.ts';
 import { ModelRouter, RoutingStore, stubRoute } from './autoModel/router.ts';
 import { CatchUpService } from './catchUp/catchUpService.ts';
+import { AttentionRecorder } from './attention/attentionRecorder.ts';
 import { ActivityService } from './activity/activityService.ts';
-import { stubDaySummary } from './activity/daySummary.ts';
-import { CatchUpStore, CatchUpUsageStore } from './catchUp/catchUpStore.ts';
+import { parseDaySummary, stubDaySummary } from './activity/daySummary.ts';
+import { CatchUpStore, CatchUpUsageStore, type CatchUpUsageEntry } from './catchUp/catchUpStore.ts';
+import { ProviderAsker, preferredHelper, providerFallback } from './catchUp/providerFallback.ts';
 import { stubAnswer, Summarizer } from './catchUp/summary.ts';
 import { COMMIT_SYSTEM_PROMPT, commitContext, commitMessageInput, parseCommitMessage, stubCommitMessage } from './git/commitMessage.ts';
 import { ProjectRegistry, type FolderActivity } from './projects/projectRegistry.ts';
-import { QuestionsFolder } from './questions/questionsFolder.ts';
+import { foldQuestions, moveFolder, nameWithoutDay, QUESTION_SYSTEM_TEXT, QuestionsFolder, QUESTIONS_FOLDER, suggestedPlace } from './questions/questionsFolder.ts';
+import { listQuestionFiles, looksLikeProject } from './questions/projectHint.ts';
 import { createAppStateStore, type JsonValue } from './db/appState.ts';
 import { ConfigDirLane } from './profiles/configDirLane.ts';
 import { AccountWatcher } from './profiles/accountWatcher.ts';
@@ -201,9 +247,11 @@ import { ProviderNotes } from './providers/providerNotes.ts';
 import { ProviderForks } from './providers/providerForks.ts';
 import { BrowserFavorites } from './browser/favorites.ts';
 import { BrowserHistory } from './browser/history.ts';
+import { BrowserVisits } from './browser/visits.ts';
 import { BrowserBookmarks } from './browser/bookmarks.ts';
 import { BrowserProfileError, BrowserProfiles } from './browser/profiles.ts';
 import { PinnedTabs } from './browser/pinnedTabs.ts';
+import { ContinuedSessions, moveSessionRows } from './sessions/sessionIdMove.ts';
 import { BrowserBridge } from './browser/browserBridge.ts';
 import { RoutedHostManager } from './providers/routedHosts.ts';
 import { ProviderSources } from './providers/providerSources.ts';
@@ -213,19 +261,31 @@ import { ClaudeUpdater, type ClaudeUpdaterOptions } from './system/claudeUpdater
 import { ProviderUpdates } from './providers/providerUpdates.ts';
 import { normaliseMessage } from './claude/transcript.ts';
 import { SessionIndex } from './sessions/sessionIndex.ts';
+import { lastCustomTitle } from './sessions/customTitle.ts';
 import { exportSettings, planImport, readSettingsFile, writeBackup, writeSettingsFile, type SettingsStores } from './settings/settingsTransfer.ts';
 import { TerminalManager, type SpawnPty } from './terminals/terminalManager.ts';
 import { TranscriptHub } from './sessions/transcriptHub.ts';
 import { diagnoseTranscript } from './sessions/transcriptDiagnosis.ts';
 import { continueInEditor, detectEditors, openInEditor } from './system/editors.ts';
 import { CompanionHub } from './companion/companionHub.ts';
-import { companionStatus } from './companion/companionSessions.ts';
+import { companionSessions, companionStatus } from './companion/companionSessions.ts';
+import { remoteAutomation } from './remote/remoteAutomation.ts';
 import { RemoteHub } from './remote/remoteHub.ts';
-import { NO_GLOBAL_MODEL, type GlobalModel } from './remote/remoteView.ts';
+import { agentStarterId, deviceStarter } from './remote/sessionOrigins.ts';
+import { AgentAccess } from './remote/agentAccess.ts';
+import { AgentOutbox } from './orchestrator/agentOutbox.ts';
+import { AgentLinks } from './orchestrator/agentLinks.ts';
+import { parseRemoteKey, remoteSessionKey } from './orchestrator/remoteStart.ts';
+import { MESSAGES_PER_HOUR, MESSAGES_WITHOUT_YOU } from './orchestrator/agentWaits.ts';
+import { jobFollowUps, NO_GLOBAL_MODEL, projectIdOf, providerModelLists, type GlobalModel } from './remote/remoteView.ts';
+import { readCiRuns, readPullRequests } from './companions/wakeEvents.ts';
+import { scanSkills, skillDirs } from './companions/sources.ts';
 import { CloneService, trustNeededError } from './projects/cloneService.ts';
 import { ComputerHub } from './remote/computerHub.ts';
 import { SessionTools } from './sessionTools/sessionTools.ts';
+import { simpleCard } from './sessionTools/cards.ts';
 import { FileIndex } from './system/files.ts';
+import { readFolder, TreeListings } from './system/treeListing.ts';
 import { readPreview, readPreviewImage } from './system/filePreview.ts';
 import { writeFileContent } from './system/fileWrite.ts';
 import { IconThemes } from './system/iconThemes.ts';
@@ -241,10 +301,21 @@ import { SignIns } from './signIn/signIns.ts';
 import { PipelineStore } from './pipelines/pipelineStore.ts';
 import { isRunId, RunStore } from './pipelines/runStore.ts';
 import { PipelineRunner, type StepHold } from './pipelines/runner.ts';
+import { forkProviderStep as forkStep, type ProviderForkParams } from './pipelines/providerFork.ts';
+import { claudeProfileFor, limitProfileFor, triggerRunTarget } from './pipelines/runTarget.ts';
 import { findNamed, runActionsFirst, runCommand } from './pipelines/actionsFirst.ts';
-import { checkoutStamp, commitAndOpen, previewPush } from './pipelines/push.ts';
+import { checkoutStamp, commitAndOpen, nothingToPush, previewPush } from './pipelines/push.ts';
 import pkg from '../package.json' with { type: 'json' };
+import { createSync, SYNC_AFTER_EVENTS, SYNC_AFTER_REQUESTS } from './sync/syncWiring.ts';
+import type { SyncSecretBridge } from './sync/secretVault.ts';
 import type { McpStdioServer } from './providers/provider.ts';
+
+/** Settings › Canvases as main sends it: your canvases folder (empty: the default), the idle time, each canvas's choices. */
+export interface CanvasPrefsMessage {
+  folder: string;
+  idleMinutes: CanvasIdleMinutes;
+  prefs: Record<string, CanvasPref>;
+}
 
 export interface EngineOptions {
   /** Where the app keeps its own data (the cache database lives here). */
@@ -275,8 +346,12 @@ export interface EngineOptions {
   codex?: ProviderOptions['codex'];
   /** A fake `agy` and `agy acp` (tests, and the demo's `demoAntigravity`). Defaults to the user's own `agy`. */
   antigravity?: ProviderOptions['antigravity'];
+  /** A fake `vibe` and `vibe-app-server` (tests and the demo's `demoVibe`). Defaults to the user's own `vibe`. */
+  vibe?: ProviderOptions['vibe'];
   /** How long `worktrees.list` waits for the facts of the worktrees before it answers without them (tests set 0). Defaults to 1.5 seconds. */
   worktreeFactsWaitMs?: number;
+  /** How long Fit with AI's picker waits for a provider's models (tests shorten it). */
+  fitModelsWaitMs?: number;
   /** Start watching ~/.claude immediately. Defaults to true. */
   watchSessions?: boolean;
   /** Claude Code itself. Defaults to the Agent SDK (tests pass a fake). */
@@ -341,6 +416,11 @@ export interface EngineOptions {
    */
   stubCatchUp?: boolean;
   /**
+   * Fit with AI (Duplicate to…, Sync from…) answered with a made-up fit instead of asking Claude Code: the smoke test and
+   * the screenshots, which must never call a model. Never set in normal use.
+   */
+  stubFit?: boolean;
+  /**
    * Clone from GitHub clones from this folder (`<folder>/<owner>/<name>.git`) instead of GitHub, never with gh: the
    * smoke test and the screenshots, which must never clone from the network. Never set in normal use.
    */
@@ -353,6 +433,19 @@ export interface EngineOptions {
   stubQueueStarts?: boolean;
   /** Run scheduled sessions (#173). Off in tests that don't look at them, so no timer outlives them. */
   schedules?: boolean;
+  /**
+   * Device sync (docs/device-sync.md). `secrets` asks main to keep a value in the system's keychain (`safeStorage`):
+   * an encrypted sync's data key and the tokens taken out of synced settings. Without it they are kept in memory for
+   * the run (tests). `appVersion` is the app's, for the device registry.
+   */
+  sync?: { secrets?: SyncSecretBridge; appVersion?: string };
+  /**
+   * Seshboard's own folder in the home folder (`~/.seshboard`, `~/.seshboard-dev` for development builds), which main
+   * works out (`seshboardHome()` in `apps/desktop/src/main/seshboardHome.ts`). It holds files people read and edit:
+   * the sync's clone (`sync/`), and later the canvases (#384). Defaults to a folder in `dataDir`, so tests never write
+   * to the real home folder.
+   */
+  seshboardHome?: string;
 }
 
 /** See `EngineOptions.demoUsage`. */
@@ -370,7 +463,8 @@ export interface DemoUsage {
   remoteStarts?: Array<{ sessionId: string; deviceId: string; deviceName: string }>;
   /**
    * A file the screenshot tour writes to show a usage limit on one session, only for its picture: `{ sessionId, kind,
-   * resetsAt, held }` sets it (with `held` messages in its Up next), anything else (or no file) clears it.
+   * resetsAt, held, resumes }` sets it (with `held` messages in its Up next; `resumes: false` for a limit that resumes
+   * nothing by itself), anything else (or no file) clears it.
    */
   limitFile?: string;
   /**
@@ -412,15 +506,26 @@ export interface ArchivedCleanup {
  * What may go to the Trash, which main checks again: a Claude profile's session files, a Copilot profile's session
  * folders, a Codex profile's rollout files, new files in a repository, memory.
  */
-export type TrashScope = { configDir: string } | { copilotHome: string } | { codexHome: string } | { agyHome: string } | { repoRoot: string } | MemoryTrashScope;
+export type TrashScope =
+  | { configDir: string }
+  | { copilotHome: string }
+  | { codexHome: string }
+  | { agyHome: string }
+  | { vibeHome: string }
+  | { repoRoot: string }
+  | MemoryTrashScope
+  /** Device sync taking a file it owns off this device: in a tool's config folder, or a memory folder (`trashGuard.ts`). */
+  | { syncFolder: string; syncKind: 'claude' | 'codex' | 'copilot' | 'memory' | 'canvas' }
+  /** Seshboard's own Copilot instructions file for the personal memory, when Copilot stops using it. */
+  | { copilotMemoryFile: string };
 
 export interface Engine {
   /** Serves the contract over a transport (one per window). Returns a detach function. */
   attach(transport: Transport): () => void;
   log(level: LogLevel, message: string): void;
-  /** Settings › Sessions, from main: the archive days and deleting archived sessions. */
+  /** Settings › Projects and sessions, from main: the archive days and deleting archived sessions. */
   setRetention(policy: RetentionPolicy): void;
-  /** Settings › Conversation › Auto model, from main. */
+  /** Settings › New sessions › Auto model, from main. */
   setAutoModel(prefs: AutoModelPrefs): void;
   /** Settings › Conversation › Catch-up: write the summaries with Haiku (else from the tool calls), from main. */
   setCatchUpSummaries(enabled: boolean): void;
@@ -428,14 +533,14 @@ export interface Engine {
   setActivitySummaries(enabled: boolean): void;
   /** Settings › Conversation › Resume after a usage limit resets, from main. */
   setResumeAtLimit(mode: ResumeAtLimit): void;
-  /** Settings › General › Global permission mode, from main: what a phone's new session starts in where its profile and project set none. */
+  /** Settings › New sessions › Global permission mode, from main: what a phone's new session starts in where its profile and project set none. */
   setGlobalPermissionMode(mode: PermissionMode): void;
-  /** Settings › General › Global model and Global effort, from main: what a phone's new session starts with where its profile and project set none. */
+  /** Settings › New sessions › Global model and Global effort, from main: what a phone's new session starts with where its profile and project set none. */
   setGlobalModel(globals: GlobalModel): void;
-  /** Settings › General › Global fallback model, from main (null: off): Claude Code sessions started or resumed after it changes use it where their project and profile set none. */
+  /** Settings › New sessions › Global fallback model, from main (null: off): Claude Code sessions started or resumed after it changes use it where their project and profile set none. */
   setGlobalFallbackModel(model: string | null): void;
   /**
-   * Settings › Focus, from main: the focus limit (null when off) and whether terminal and IDE sessions count. A
+   * Settings › Attention, from main: the focus limit (null when off) and whether terminal and IDE sessions count. A
    * queued item that starts by itself never asks at the limit; it waits for a free slot.
    */
   setQueueFocus(focus: { limit: number | null; countExternal: boolean }): void;
@@ -444,7 +549,12 @@ export interface Engine {
    * a turn, `idle` ends it with `outcome`, `closed` takes it away. `needs-you` holds a made-up permission prompt, which
    * goes when the session moves on, or when Allow or Deny answers it (the menu bar's Allow).
    */
-  smokeQueueHost(host: { sessionId: string; cwd: string; state: 'running' | 'needs-you' | 'idle' | 'closed'; outcome?: 'clean' | 'error' | 'stopped'; compacting?: boolean; apiRetry?: ApiRetry | null; fast?: { blocked: string | null; on?: boolean }; suggestion?: string | null }): void;
+  smokeQueueHost(host: { sessionId: string; cwd: string; state: 'running' | 'needs-you' | 'idle' | 'closed'; outcome?: 'clean' | 'error' | 'stopped'; compacting?: boolean; apiRetry?: ApiRetry | null; fast?: { blocked: string | null; on?: boolean }; suggestion?: string | null; /** With needs-you: it asks this question (AskUserQuestion, Yes or No) instead of a command. */ question?: string }): void;
+  /**
+   * With `stubQueueStarts` only: made-up waits and check-ins for Activity › Waiting (the smoke test's), or null to take
+   * exactly those away again. Real ones are left alone.
+   */
+  smokeAttentionWaits(seed: { waits: Array<{ sessionId: string; state: AttentionState; startedAt: number; endedAt: number }>; checkIns: number[] } | null): void;
   /**
    * The smoke test (`stubQueueStarts` only): while on, `session.create` starts a stand-in session (`smokeQueueHost`)
    * instead of Claude Code, and records what it got. For the menu bar's new work.
@@ -453,10 +563,26 @@ export interface Engine {
   /** The smoke test (`stubQueueStarts` only): adds a throwaway folder as a project, or removes it again. For quick start. */
   smokeProject(path: string, add: boolean): void;
   /**
+   * The smoke test (`stubQueueStarts` only): adds a Mistral Vibe profile named "Smoke Vibe" on a throwaway folder (the
+   * demo's made-up Vibe answers for it), or removes the profile on that folder again. For a companion on another agent.
+   */
+  smokeVibeProfile(home: string, add: boolean): void;
+  /**
    * With `stubQueueStarts` only: ends a pipeline step's turn (#179) for the smoke test, with the reply its verdict is
    * read from. The steps are stand-in sessions there, and what each got is in `smoke-pipeline-starts.jsonl`.
    */
   smokePipelineTurn(turn: { sessionId: string; outcome: 'clean' | 'error' | 'stopped'; reply: string }): Promise<void>;
+  /**
+   * With `stubQueueStarts` only: messages in a stand-in session's conversation, as its agent would have written them
+   * (the stand-in writes no transcript). Kept like a message held back, so the view shows them whenever it opens.
+   */
+  smokeLive(live: { sessionId: string; messages: Array<{ type: 'user' | 'assistant'; uuid: string; content: unknown; timestamp: string }> }): void;
+  /**
+   * With `stubQueueStarts` only: a companion named `name`, made now (or removed with `remove`), that started `jobs`, such
+   * as sessions on a paired computer (`remote:<computer>:<session>`), without starting anything, so a step can open
+   * their threads.
+   */
+  smokeCompanionJobs(call: { name: string; remove?: boolean; jobs?: Array<{ sessionId: string; title: string }> }): Promise<void>;
   /** The computer woke (`powerMonitor` `resume`, from main): scheduled runs due while it slept are dealt with now. */
   wake(): void;
   /**
@@ -466,22 +592,31 @@ export interface Engine {
   advanceScheduleClock(ms: number): void;
   /** Settings › Mods › Show mods, from main: sessions attach or detach their mods at once. */
   setShowMods(enabled: boolean): void;
-  /** Settings › General › Use Claude in Chrome, from main: sessions started or resumed after it changes get `--chrome`. */
+  /** Settings › New sessions › Use Claude in Chrome, from main: sessions started or resumed after it changes get `--chrome`. */
   setChrome(enabled: boolean): void;
   /** Settings › Conversation › Let the agent mark its key sentences: for sessions started or resumed from now on. */
   setSkimMarks(enabled: boolean): void;
+  /** Settings › Conversation › Show thinking: Claude Code sessions started or resumed from now on send their thinking as text. */
+  setShowThinking(enabled: boolean): void;
+  /** Settings › Conversation › Helper model, from main: the provider profile and model the helpers ask in place of Haiku, or null. */
+  setHelperModel(choice: HelperModel | null): void;
   /** Visuals in replies: the `visualize` server new and resumed sessions get, or null when it is off. */
   setVisuals(server: McpStdioServer | null): void;
   /**
    * Settings › Browser › Allow Seshboard to control the browser: the `browser` MCP server (Seshboard's binary
    * and its script, from main) that sessions started or resumed from now on get, whatever their agent; null when off.
+   * `scripts`: Allow scripts in pages, which counts at once in every session.
    */
-  setBrowserControl(server: McpStdioServer | null): void;
+  setBrowserControl(server: McpStdioServer | null, scripts?: boolean): void;
   /**
    * The orchestrator's `orchestrator` MCP server (Seshboard's binary and its script, from main), which a session
    * started or resumed as an orchestrator gets, whatever its agent (docs/orchestrator.md).
    */
   setOrchestratorServer(server: McpStdioServer | null): void;
+  /** How a canvas's process starts (Seshboard's binary as Node, its runner and SDK, from main): docs/canvases.md. */
+  setCanvasRunner(runner: CanvasRunner | null): void;
+  /** Settings › Canvases (from main's preferences): your canvases folder, the idle time, each canvas's choices. */
+  setCanvasPrefs(prefs: CanvasPrefsMessage): void;
   /**
    * The smoke test (`stubQueueStarts` only): makes a stand-in session an orchestrator of a project, and runs one of its
    * tools as its agent would. Starts are stand-ins too, so no prompt reaches an agent.
@@ -492,7 +627,19 @@ export interface Engine {
    * would (docs/seshboard-tools.md). The answer goes to `smoke-session-tools.jsonl` in the data folder.
    */
   smokeSessionTool(call: { sessionId: string; tool: string; args: Record<string, unknown> }): Promise<void>;
-  /** Settings › Theme › App icon, from main: the colourway paired phones show (an `AppIconKey`, Graphite with the phone's switch off). */
+  /**
+   * The smoke test (`stubQueueStarts` only): a profile of another provider ("Smoke <provider>", in `dir`) is there (`on`)
+   * or gone, so a step can see a card offer it. Nothing of the provider runs.
+   */
+  smokeProviderProfile(call: { on: boolean; provider: OptionalProvider; dir: string }): Promise<void>;
+  /**
+   * The smoke test (`stubQueueStarts` only): an MCP server asks a stand-in session something (an elicitation, as Claude
+   * Code's `onElicitation` passes it on); the answer goes to `smoke-elicitations.jsonl`.
+   */
+  smokeElicitation(call: { sessionId: string; request: Record<string, unknown> }): Promise<void>;
+  /** The smoke test (`stubQueueStarts` only): one event a companion wakes on happens now, as its check would find it. */
+  smokeCompanionEvent(call: { companionId: string; event: string }): Promise<void>;
+  /** Settings › Appearance › App icon, from main: the colourway paired phones show (an `AppIconKey`, Graphite with the phone's switch off). */
   setAppIcon(key: string): void;
   /** Whether paired phones may use the preview's remote app, from main: development and beta builds, or the Beta update channel. */
   setRemotePreview(enabled: boolean): void;
@@ -502,6 +649,8 @@ export interface Engine {
   setForeground(foreground: boolean): void;
   /** Whether someone uses this computer now, from main: paired phones get the moments they want only while you're away when not. */
   setPresent(present: boolean): void;
+  /** Do not disturb, from main: no phone pushes (nor notify_me) until this time (ms since epoch); null when off. */
+  setDoNotDisturb(until: number | null): void;
   /**
    * The smoke run's mods step (`SESHBOARD_SMOKE_MODS`): adds a throwaway profile whose sessions load the test mod,
    * starts a session there with the mod's own `/smoke-ping` (answered without the model), and writes its id and
@@ -515,6 +664,9 @@ export interface Engine {
 
 /** The built-in profile keeps the key used before profiles existed. */
 /** The smoke test's stand-in model that has fast mode (`smokeQueueHost`). */
+/** How long an ask to a companion on another computer waits for its answer before it says none came (`companions.messageThere`). */
+const REMOTE_ASK_WAIT_MS = 60 * 60_000;
+
 const SMOKE_FAST_MODEL: ModelOption = { value: 'smoke-fast', displayName: 'Smoke Fast', description: 'Stand-in', supportsEffort: true, supportsFastMode: true };
 
 const commandCacheKey = ({ profileId, cwd }: { profileId: string; cwd: string }) =>
@@ -528,6 +680,9 @@ const statSafe = (path: string) => {
     return undefined;
   }
 };
+
+/** How long Fit with AI's picker waits for a provider's model list before it lists the profile without one. */
+const FIT_MODELS_WAIT_MS = 5_000;
 
 export function createEngine(options: EngineOptions): Engine {
   const startedAt = Date.now();
@@ -551,8 +706,25 @@ export function createEngine(options: EngineOptions): Engine {
   let remote: RemoteHub | null = null;
   /** Whether someone uses this computer, as main last said (`setPresent`); false until it does. */
   let presentNow = false;
+  /** Do not disturb's end, as main last said (`setDoNotDisturb`); null while it is off. */
+  let dndUntil: number | null = null;
+  const holding = () => isPaused(dndUntil, Date.now());
   /** Other computers this app paired with, when this engine can keep a key for them. */
   let computers: ComputerHub | null = null;
+  /** Computers just paired with "Also let it reach this computer", asked to pair back once connected (#419 phase 4). */
+  const pairBackWanted = new Set<string>();
+  /** Asks a computer this one just paired with to pair back, with a pair link of this computer's; that waits for Allow here. */
+  const askPairBack = async (computerId: string, name: string, features: readonly string[]) => {
+    try {
+      if (!features.includes(REMOTE_FEATURE_PAIR_BACK)) throw new Error('it runs an older Seshboard');
+      if (!remote || !computers) throw new Error('Remote is off here');
+      const { url } = remote.startPairing(true);
+      const { started } = (await computers.call(computerId, 'pair.back', { link: url })) as { started: boolean };
+      log('info', `Other computers: asked ${name} to pair back${started ? '' : ', which it is already'}`);
+    } catch (error) {
+      log('warn', `Other computers: could not ask ${name} to pair back: ${(error as Error).message}`);
+    }
+  };
   /** The tools wait for another computer's events (a clone's progress) here. */
   const computerEventWaiters = new Set<(event: ComputerEvent) => void>();
   /** The sidebar's scope in the window that reported focus last, so a phone lists what the sidebar lists. */
@@ -563,6 +735,18 @@ export function createEngine(options: EngineOptions): Engine {
   let breakThroughHook: () => void = () => {};
   /** Set once memory search exists: every memory change (Seshboard's or a watcher's) re-indexes the files that changed. */
   let memoryChangedHook: () => void = () => {};
+  /** Set once device sync exists: Seshboard saved something that syncs, so a sync runs a moment later. */
+  let syncHook: () => void = () => {};
+  /** The project a session's panel shows one of your canvases on, when not the session's own, by `sessionId\nid`. */
+  const canvasSessionProjects = new Map<string, string>();
+  /** How long a canvas's `host.startSessions` waits for your answer before nothing starts. */
+  const CANVAS_START_ASK_MS = 5 * 60_000;
+  /** A canvas's `host.startSessions` waiting for your answer (`canvases.startAnswer`), by its id. */
+  const canvasStartAsks = new Map<string, (allow: boolean) => void>();
+  /** Set once the canvases exist: the ones that watch sessions (`host.onSessions`) hear a change. */
+  let canvasSessionsHook: () => void = () => {};
+  /** Set once the sessions and hosts exist: records how long each session waits on you (Activity › Waiting). */
+  let attentionHook: () => void = () => {};
   let memorySyncTimer: ReturnType<typeof setTimeout> | undefined;
   /** The broadcast events a connection asked for (`events.only`); a connection that never asked gets them all. */
   const eventFilters = new WeakMap<HandlerContext<Contract>, ReadonlySet<string>>();
@@ -570,10 +754,14 @@ export function createEngine(options: EngineOptions): Engine {
   const streamWatches = new WeakMap<HandlerContext<Contract>, Set<string>>();
   /** What each session is writing now, so a view that starts watching mid-reply gets it whole. */
   const streamBlocks = new Map<string, StreamBlock>();
+  /** Running tools' live output (a command's printed lines), sent to the views that watch the session's stream. */
+  const toolOutputs = new ToolOutputs((output) => broadcast('session.toolOutput', output));
   const broadcast: RpcServer<Contract>['emit'] = (name, payload) => {
-    if (name === 'session.stream') {
+    // The phones list triggers and the switches (`automation.get`): they hear when either changes.
+    if (name === 'triggers.changed' || name === 'schedules.changed') remote?.automationChanged();
+    if (name === 'session.stream' || name === 'session.toolOutput') {
       // Only to the views that show the session's streaming text: about 30 a second while a reply streams.
-      const { sessionId } = payload as StreamDelta;
+      const { sessionId } = payload as StreamDelta | ToolOutput;
       for (const server of servers) if (streamWatches.get(server.context)?.has(sessionId)) server.emit(name, payload);
     } else {
       // Another computer's events can be asked for one by one (`computers.event:sessions.changed`): its streamed text
@@ -587,13 +775,20 @@ export function createEngine(options: EngineOptions): Engine {
     if (name === 'sessions.changed' || name === 'sessions.live' || name === 'session.host' || name === 'session.permission' || name === 'session.permissionResolved') {
       companion?.sessionsChanged();
       remote?.sessionsChanged();
+      canvasSessionsHook();
+      attentionHook();
     }
     // Pushes to paired phones: a prompt opened, a turn ended.
     if (name === 'session.permission') remote?.permissionAsked(payload as PermissionRequest);
-    if (name === 'session.host') remote?.hostChanged(payload as SessionHostInfo);
+    if (name === 'session.host') {
+      const info = payload as SessionHostInfo;
+      if (info.state === 'closed' || info.state === 'error') companion?.tabs.revoke(info.sessionId);
+      remote?.hostChanged(info);
+    }
     // Phones only hear these for the session they watch.
     if (name === 'session.stream') remote?.stream(payload as StreamDelta);
     if (name === 'limits.changed') remote?.limitsChanged();
+    if (name === 'session.idChanged') remote?.sessionIdChanged((payload as { from: string }).from, (payload as { to: string }).to);
     if (name === 'upNext.changed') {
       const { sessionId, queue } = payload as { sessionId: string; queue: QueuedMessage[] };
       remote?.upNextChanged(sessionId, queue);
@@ -601,18 +796,25 @@ export function createEngine(options: EngineOptions): Engine {
     if (name === 'catchup.changed') {
       const { sessionId, catchUp: card } = payload as { sessionId: string; catchUp: CatchUp | null };
       remote?.catchUpChanged(sessionId, card);
+      // A job's briefing can change what it has pending: its To follow up on the phone.
+      remote?.sessionsChanged();
     }
     if (name === 'session.ask') remote?.askEvent(payload as AskEvent);
-    // Pipeline runs are part of a phone's list, and what they say is a push.
-    if (name === 'runs.changed' || name === 'runs.removed') remote?.sessionsChanged();
+    if (name === 'companions.asks') {
+      const { sessionId, asks } = payload as { sessionId: string; asks: CompanionAsk[] };
+      remote?.companionAsksChanged(sessionId, asks);
+    }
+    // Pipeline runs (and each session's loose ends) are part of a phone's list; what runs say is a push.
+    if (name === 'runs.changed' || name === 'runs.removed' || name === 'sessions.looseEnds') remote?.sessionsChanged();
     // So are the orchestrators: a start, a queued one and a pull request change the overview there.
-    if (name === 'orchestrator.changed') remote?.sessionsChanged();
+    if (name === 'orchestrator.changed' || name === 'companions.changed') remote?.sessionsChanged();
     if (name === 'runs.notice') remote?.runNotice((payload as { notice: PipelineNotice }).notice);
     if (name === 'usage.changed') {
       const { profileId, usage } = payload as { profileId: string; usage: UsageSnapshot | null };
       remote?.usageChanged(profileId, usage);
     }
     if (name === 'memory.changed') memoryChangedHook();
+    if (SYNC_AFTER_EVENTS.has(name)) syncHook();
   };
 
   // Slow-ish (login shell), so start it now and await on demand. Before any transcript is read: the
@@ -660,6 +862,7 @@ export function createEngine(options: EngineOptions): Engine {
   const pinnedTabs = new PinnedTabs(cache.db);
   const browserFavorites = new BrowserFavorites(cache.db);
   const browserHistory = new BrowserHistory(cache.db);
+  const browserVisits = new BrowserVisits(cache.db);
   const browserBookmarks = new BrowserBookmarks(cache.db);
   const browserProfiles = new BrowserProfiles(cache.db);
   const providerOptions: ProviderOptions = {
@@ -673,10 +876,13 @@ export function createEngine(options: EngineOptions): Engine {
     ...(options.copilot ? { copilot: options.copilot } : {}),
     ...(options.codex ? { codex: options.codex } : {}),
     ...(options.antigravity ? { antigravity: options.antigravity } : {}),
-    // Antigravity has no fork: Ask about this session's throwaway is a session of its own, which goes to the Trash after.
-    // Without a Trash (tests), it stays.
-    discard: async (_provider, home, paths) => {
-      if (options.trash && paths.length) await options.trash(paths, { agyHome: home });
+    ...(options.vibe ? { vibe: options.vibe } : {}),
+    // Vibe's account read opens a throwaway session: it is no session of the person's.
+    ephemeral: { add: (id) => void ephemeral.add(id), delete: (id) => void ephemeral.delete(id) },
+    // Antigravity has no fork and Vibe's fork is a session on disk: Ask's throwaway goes to the Trash after, in main,
+    // behind the guard for that provider. Without a Trash (tests), it stays.
+    discard: async (provider, home, paths) => {
+      if (options.trash && paths.length) await options.trash(paths, providerTrashScope(provider, home));
     },
   };
   const providerProfiles = new ProviderProfiles(() => profiles.providerProfiles(), (profile) => createProvider(profile, providerOptions));
@@ -707,6 +913,8 @@ export function createEngine(options: EngineOptions): Engine {
     (cache.db.prepare('SELECT id, cwd FROM owned_sessions WHERE cwd IS NOT NULL').all() as Array<{ id: string; cwd: string }>).map((r) => [r.id, r.cwd]),
   );
   const markStartedIn = cache.db.prepare('UPDATE owned_sessions SET cwd = ? WHERE id = ?');
+  /** Where sessions moved to: their own folder was removed, or their agent moved them (switch_folder). */
+  const sessionFolders = new SessionFolders(cache.db);
   /** What `providers.detect` found, asked once per run (it starts each provider's CLI for a moment); Check again asks again. */
   let detected: Promise<ProviderDetection[]> | null = null;
   const detectProviders = (refresh: boolean) => {
@@ -737,7 +945,13 @@ export function createEngine(options: EngineOptions): Engine {
     if (feature && providerSupports(provider, feature)) return;
     throw new RpcError('READ_ONLY_SESSION', `${action} is only available for Claude Code sessions`);
   };
-  const resolver = createProjectResolver();
+  /**
+   * Where quick questions run: each new one in a folder of its own in Seshboard's home folder (`~/.seshboard/questions`,
+   * `~/.seshboard-dev/questions` for a development build, as companions and canvases), the ones from before in the folder
+   * they shared in the data folder. Never one of the projects, so they are left out of every project list.
+   */
+  const questions = new QuestionsFolder(join(options.seshboardHome ?? join(options.dataDir, 'seshboard-home'), QUESTIONS_FOLDER), join(options.dataDir, 'questions'), cache.db);
+  const resolver = foldQuestions(createProjectResolver(), questions);
   const transcripts = new TranscriptHub(source, log);
   const owned = new Set(
     (cache.db.prepare('SELECT id FROM owned_sessions').all() as Array<{ id: string }>).map((r) => r.id),
@@ -755,8 +969,6 @@ export function createEngine(options: EngineOptions): Engine {
   const baseline = typeof storedBaseline === 'number' ? storedBaseline : Date.now();
   if (typeof storedBaseline !== 'number') appState.set('sessions.baseline', baseline);
   const projects = new ProjectRegistry(cache.db, join(options.dataDir, 'project-icons'));
-  /** Where quick questions run: never one of the projects, so it is left out of every project list. */
-  const questions = new QuestionsFolder(join(options.dataDir, 'questions'));
   const listProjects = () => projects.list(folderActivity()).filter((p) => !questions.contains(p.root));
   /** A project's own default branch, for any folder in it (its worktrees fold into it); null follows the remote's. */
   /** Throws TRUST_NEEDED for a folder in a cloned repository whose trust question isn't answered (`CloneService.trustNeeded`). */
@@ -781,7 +993,7 @@ export function createEngine(options: EngineOptions): Engine {
   };
   // Every base branch question (changes, worktrees, branches, pull requests) asks the project first.
   setProjectDefaultBranch(projectDefaultBranch);
-  // --- Clone from GitHub: Settings › Projects ----------------------------------------------------------------------
+  // --- Clone from GitHub: Settings › Projects and sessions ----------------------------------------------------------------------
   /** Clones started from a phone or another computer, by job id: their progress goes back to that connection too. */
   const cloneListeners = new Map<string, (progress: CloneProgress) => void>();
   const clones = new CloneService({
@@ -808,15 +1020,23 @@ export function createEngine(options: EngineOptions): Engine {
   const runStore = new RunStore(cache.db);
   /** Runs pipelines (set up with the schedules, below); sessions, limits and the registry poke it like the queue. */
   let runner: PipelineRunner | undefined;
+  let settleDoneQuestions: (() => void) | undefined;
   /** Event triggers (#180), set up with the schedules, below. */
   let triggerWatcher: TriggerWatcher | undefined;
   /** Titles scheduled runs once their transcript is there (set up with the schedules, below). */
   let titleRuns: ((ids: readonly string[]) => void) | undefined;
+  // Sessions the Claude app started from another (a spawned task, a side session, a fork) go under it, as they do
+  // there. A parent Seshboard set itself (a pipeline step, start_session) wins.
+  const claudeApp = new ClaudeAppLinks({ dirs: claudeAppDirs(process.platform, process.env, homedir()), log, onChange: (ids) => sessions.republishMany(ids) });
   const sessions = new SessionIndex({
     baseline,
     isOwned: (id) => owned.has(id),
     isContinued: (id) => continued.has(id),
-    parentOf: (id) => runStore.parentOf(id),
+    parentOf: (id) => runStore.parentOf(id) ?? claudeApp.parentOf(id),
+    startedBy: deviceStarter(cache.db, (id) => runStore.parentOf(id)),
+    startedByAgent: agentStarterId(cache.db),
+    startedByCompanion: companionStarterOf(cache.db),
+    companionNews: companionNewsOf(cache.db),
     db: cache.db,
     source,
     projectsDirs: () => [
@@ -834,13 +1054,15 @@ export function createEngine(options: EngineOptions): Engine {
       runner?.check();
       scheduleSearchSync();
       if (change.complete) scanCompleteHook();
+      // A job went to Done (by you, a merge, a phone): a companion's questions about it are settled.
+      if (change.upserted.some((s) => s.archivedAt !== null && s.startedByCompanion)) settleDoneQuestions?.();
     },
     onTranscriptChanged: (id) => {
       transcripts.changed(id);
       touchGit(id);
     },
   });
-  transcriptPath = (id) => sessions.transcriptFile(id);
+  transcriptPath = (id) => sessions.pathFor(id);
   // Full-text search: indexed in the background, a little after anything changes.
   const search = new SearchIndex(
     cache.db,
@@ -940,7 +1162,10 @@ export function createEngine(options: EngineOptions): Engine {
   };
   const watching = options.watchSessions !== false;
   syncRegistries(watching);
-  if (watching) sessions.start();
+  if (watching) {
+    sessions.start();
+    claudeApp.start();
+  }
   // Signing in happens in a terminal (`/login`), outside Seshboard: follow each profile's login file.
   const accounts = new AccountWatcher(
     () => profiles.accountFiles(),
@@ -972,9 +1197,12 @@ export function createEngine(options: EngineOptions): Engine {
     sessions.get(sessionId)?.profileId ??
     liveList().find((l) => l.sessionId === sessionId)?.profileId ??
     source.ownerOf(sessionId) ??
+    // Another provider's session not indexed yet: the profile of the host running it.
+    providerProfileOf(sessionId) ??
     profiles.defaultId();
   /** The profile new sessions in a folder's project use. */
   const folderProfile = (cwd: string) => profiles.forProject(resolver.resolve(cwd).root);
+  const isClaudeProfile = (id: string) => profiles.has(id) && profiles.providerOf(id) === 'claude';
   const requireProfile = (id: string) => {
     if (!profiles.has(id)) throw new RpcError('NOT_FOUND', 'That Claude profile no longer exists');
     return id;
@@ -1008,6 +1236,10 @@ export function createEngine(options: EngineOptions): Engine {
 
   // Found again by the Claude Code updater (after an update, and on each check), so new sessions use the version installed now.
   let claude = shell.forLookup().then((env) => findClaude(env, options.claudeBinary));
+  /** A session put away (Done) keeps no background tasks (agents, commands) running where no session shows them. */
+  const endBackgroundWork = (sessionId: string) => void hosts.stopBackground(sessionId).catch(() => {});
+  const TOO_OLD_CACHE_MS = 5_000;
+  let tooOldAnswer: { at: number; problem: string | null } | null = null;
   const findClaudeAgain = () => (claude = shell.forLookup().then((env) => findClaude(env, options.claudeBinary)));
   const claudeUpdater = new ClaudeUpdater({
     store: appState,
@@ -1039,6 +1271,8 @@ export function createEngine(options: EngineOptions): Engine {
   providerUpdates = providerChecks;
   providerChecks.sync();
   const files = new FileIndex();
+  // The Files panel's own, with ignored files: nothing that reaches an agent or another device reads it.
+  const fileTrees = new TreeListings();
   /** The search running for each `searchId` (one per window), so a newer one can cancel it. */
   const grepSearches = new Map<string, AbortController>();
   // VS Code's file icon themes for the Files tree, read from the editors' extensions folders.
@@ -1120,7 +1354,7 @@ export function createEngine(options: EngineOptions): Engine {
    */
   /** The last plan usage a provider's driver reported (Codex's windows), for the cost of its windows. */
   const providerSnapshots = new Map<string, UsageSnapshot | null>();
-  const planUsage = async (profileId: string, refresh: boolean, maxAgeMs?: number): Promise<{ usage: UsageSnapshot | null; error: string | null } | null> => {
+  const planUsage = async (profileId: string, refresh: boolean, maxAgeMs?: number, open?: boolean): Promise<{ usage: UsageSnapshot | null; error: string | null } | null> => {
     if (!profiles.has(profileId) || profiles.providerOf(profileId) === 'claude') return usageFor(profileId).get(refresh, maxAgeMs);
     const driver = providerProfiles.adapter(profileId)?.driver;
     if (!driver?.planUsage) return null;
@@ -1134,7 +1368,7 @@ export function createEngine(options: EngineOptions): Engine {
       providerUsageWatch.set(profileId, { driver, off });
     }
     return driver
-      .planUsage(refresh)
+      .planUsage(refresh, maxAgeMs, open)
       .then((result) => {
         if (result.usage) providerSnapshots.set(profileId, result.usage);
         return result;
@@ -1168,7 +1402,26 @@ export function createEngine(options: EngineOptions): Engine {
   };
   for (const demo of options.demoUsage?.profiles ?? []) if (demo.history) insights.seedHistory(demo.configDir, demo.history);
   // --- Auto model -------------------------------------------------------------------------------------------------
-  /** Main sends Settings › Conversation › Auto model when the engine starts and after each change. */
+  /** Main sends Settings › Conversation › Helper model (null: Haiku) when the engine starts and after each change. */
+  let helperModel: HelperModel | null = null;
+  /** The one door every helper uses to ask a provider profile: two questions at once, the cheapest model remembered. */
+  const providerAsker = new ProviderAsker({
+    canAnswerOnce: (id) => providerHosts.canAnswerOnce(id),
+    cheapModel: (id) => providerHosts.cheapModel(id),
+    answerOnce: (params) => providerHosts.answerOnce(params),
+    // The picker lists Fit with AI's default model too (`fitProfiles`), so that one is asked as well.
+    models: async (id) => {
+      const ids = await providerHosts.modelIds(id);
+      const fitDefault = fitDefaults().modelFor(id);
+      return fitDefault && !ids.includes(fitDefault) ? [...ids, fitDefault] : ids;
+    },
+    log,
+  });
+  /** Asks the picked provider model in place of Haiku (`Summarizer.preferred`, `ModelRouter.preferred`). */
+  const preferred = preferredHelper({ asker: providerAsker, choice: () => helperModel });
+  /** A helper's usage scope: a provider profile's folder, or a Claude profile's config folder, as Fit with AI's tokens are. */
+  const helperScope = (profileId: string) => scopeOf(profiles.providerProfiles().find((p) => p.id === profileId)?.home ?? profiles.runtime(profileId).configDir);
+  /** Main sends Settings › New sessions › Auto model when the engine starts and after each change. */
   let autoModel: AutoModelPrefs = DEFAULT_AUTO_MODEL;
   const routing = new RoutingStore(cache.db);
   const router = new ModelRouter({
@@ -1179,9 +1432,10 @@ export function createEngine(options: EngineOptions): Engine {
     prefs: () => autoModel,
     // The call ran on the session's profile, so its tokens count on that login's usage.
     record: (profileId, entry) => {
-      routing.record({ ...entry, scope: scopeOf(profiles.runtime(profileId).configDir) });
+      routing.record({ ...entry, scope: helperScope(profileId) });
       broadcast('usage.tokens', { profileIds: [profileId], scan: null });
     },
+    preferred,
     log,
     ...(options.stubRouter ? { stub: stubRoute } : {}),
   });
@@ -1214,7 +1468,7 @@ export function createEngine(options: EngineOptions): Engine {
   let globalModel: GlobalModel = NO_GLOBAL_MODEL;
   // Auto, while it is off in Settings, starts on Claude Code's default, as in New session.
   const currentGlobalModel = (): GlobalModel => ({ ...globalModel, model: globalModel.model === AUTO_MODEL && !autoModel.enabled ? null : globalModel.model });
-  /** Settings › General › Global fallback model, from main: null is off. */
+  /** Settings › New sessions › Global fallback model, from main: null is off. */
   let globalFallbackModel: string | null = null;
   const limits = new UsageLimits({
     store: new LimitStore(cache.db),
@@ -1265,18 +1519,48 @@ export function createEngine(options: EngineOptions): Engine {
     // The smoke test waits for the flag to go: no need to sit through the whole grace period there.
     ...(options.stubQueueStarts ? { graceMs: 500 } : {}),
   });
-  /** A host as the windows see it: with its Keep awake flag. */
-  const withAwake = (info: HostInfo): HostInfo => (awake.has(info.sessionId) ? { ...info, keepAwake: true } : info);
+  /**
+   * A session linked with one on another computer started working (#419): it keeps this computer awake until it is
+   * done, as Keep awake until done, since an agent there may wait on it. The flag goes by itself.
+   */
+  const awakeForLink = (info: HostInfo) => {
+    if (!awake.has(info.sessionId) && info.state !== 'closed' && info.state !== 'error' && !sessionDone(info) && orchestrator.linkedAcross(info.sessionId)) awake.set(info.sessionId, true, info);
+  };
+  /**
+   * Sessions running a turn a companion sent them (#424: message_session, a relay), not one you or a start began. The
+   * focus limit leaves them out while they work; the mark goes when the turn ends.
+   */
+  const companionTurns = new Set<string>();
+  /** A host as the windows see it: with its Keep awake flag, and whether a companion sent its turn. */
+  const withAwake = (info: HostInfo): HostInfo => {
+    const marked = companionTurns.has(info.sessionId);
+    if (!marked && !awake.has(info.sessionId)) return info;
+    return { ...info, ...(awake.has(info.sessionId) ? { keepAwake: true } : {}), ...(marked ? { companionTurn: true } : {}) };
+  };
   /**
    * What hosts report, the same for Claude Code's (`HostManager`) and other providers' (`ProviderHosts`): the windows,
    * the transcript, catch-up, pipelines, triggers and the queue treat both alike.
    */
   const hostEvents: Required<Pick<HostManagerDeps, 'onInfo' | 'onStream' | 'onMessages' | 'onNotice' | 'onRetract' | 'onClosed' | 'onPermission' | 'onPermissionResolved' | 'onTurnEnd' | 'onCreated' | 'onContinued'>> = {
     onInfo: (info) => {
+      // An ask of a companion that waited in its Up next goes to it as the queue moves on.
+      // Hosts closing at shutdown still report, after the database closed: nothing to move on then.
+      if (info.queue) {
+        try {
+          companions.queueChanged(info.sessionId, info.queue.map((q) => q.id));
+        } catch {
+          // The cache is closed.
+        }
+      }
       // While this app runs a turn, the live messages show it: the file is read once the turn ends or waits for you.
       transcripts.running(info.sessionId, info.state === 'running' || info.state === 'starting');
       // A turn that ended, or a session that closed or failed, writes nothing more.
-      if (info.state === 'idle' || info.state === 'closed' || info.state === 'error') streamBlocks.delete(info.sessionId);
+      if (info.state === 'idle' || info.state === 'closed' || info.state === 'error') {
+        streamBlocks.delete(info.sessionId);
+        toolOutputs.drop(info.sessionId);
+      }
+      // A companion's turn ends with the turn (`onTurnEnd`), or with the session.
+      if (info.state === 'closed' || info.state === 'error') companionTurns.delete(info.sessionId);
       if (info.state === 'idle') {
         touchGit(info.sessionId);
         transcripts.settled(info.sessionId);
@@ -1284,6 +1568,7 @@ export function createEngine(options: EngineOptions): Engine {
         search.settled(info.sessionId);
         scheduleSearchSync();
       }
+      awakeForLink(info);
       awake.update(info.sessionId, info);
       broadcast('session.host', withAwake(info));
       breakThroughHook();
@@ -1322,6 +1607,10 @@ export function createEngine(options: EngineOptions): Engine {
       runner?.answered(sessionId);
     },
     onTurnEnd: (sessionId, outcome) => {
+      companionTurns.delete(sessionId);
+      // The agent may have removed its own folder (git worktree remove): the session goes on in one that is there.
+      void moveIfGone(sessionId).catch((error: Error) => log('warn', `Moving ${sessionId} out of its removed folder failed: ${error.message}`));
+      retitle(sessionId);
       autoStarter?.turnEnded(sessionId, outcome);
       triggerWatcher?.turnEnded(sessionId, outcome);
       looseEnds?.turnEnded(sessions.get(sessionId)?.projectRoot ?? null);
@@ -1333,6 +1622,8 @@ export function createEngine(options: EngineOptions): Engine {
         void card.catch(() => null).then((made) => runner?.turnEnded(sessionId, ended, made)).catch((error: Error) => log('warn', `Pipelines: ${error.message}`));
         // A session an orchestrator started tells it how the turn ended.
         void card.catch(() => null).then((made) => orchestrator.turnEnded(sessionId, ended, made)).catch((error: Error) => log('warn', `Orchestrator: ${error.message}`));
+        // So does one a companion started, and a companion waiting on it hears.
+        void card.catch(() => null).then((made) => companions.turnEnded(sessionId, ended, made)).catch((error: Error) => log('warn', `Companions: ${error.message}`));
       }
     },
     onCreated: (id) => {
@@ -1345,6 +1636,72 @@ export function createEngine(options: EngineOptions): Engine {
       markContinued.run(id, Date.now());
       sessions.republish(id);
     },
+  };
+  /**
+   * A session went on under another id: /clear starts a new transcript, and Claude Code keeps the old one as a session of
+   * its own (it stays listed and can be resumed, as with `/resume` in a terminal). What Seshboard kept for the running
+   * session follows it, and the windows move from the old id to the new one.
+   */
+  /** Which session each one that /clear left went on as, while the engine runs: agents elsewhere still know the old id. */
+  const continuedAs = new ContinuedSessions();
+  const sessionContinuedAs = (from: string, to: string) => {
+    try {
+      continuedAs.set(from, to);
+      // Read before anything moves. A second /clear comes before the first one's transcript is listed, so the name may
+      // still wait in `pendingTitles` and the pin only in the flags.
+      const pinned = sessions.isPinned(from);
+      const title = pendingTitles.get(from) ?? sessions.get(from)?.customTitle ?? null;
+      // What the database keeps moves in one transaction, or not at all; the session goes on either way.
+      let moved = false;
+      let limitsMoved = false;
+      let runIds: string[] = [];
+      cache.db.exec('BEGIN');
+      try {
+        const skipped = moveSessionRows(cache.db, from, to);
+        runIds = runner?.moveSession(from, to) ?? [];
+        orchestrator.moveLinks(from, to);
+        cache.db.exec('COMMIT');
+        moved = true;
+        limitsMoved = !skipped.includes('limit_resumes.session_id');
+        if (skipped.length > 0) log('warn', `Session ${from} went on as ${to}, which already had ${skipped.join(', ')}: those stay where they were`);
+      } catch (error) {
+        try {
+          cache.db.exec('ROLLBACK');
+        } catch {
+          // No transaction left to undo.
+        }
+        log('warn', `Moving what is kept for ${from} to ${to} failed: ${(error as Error).message}`);
+      }
+      if (owned.has(from)) hostEvents.onCreated(to);
+      else if (continued.has(from)) hostEvents.onContinued(to);
+      // Keep awake until done: the flag moves, and the old id's ends with the closing update that follows.
+      const host = hosts.list().hosts.find((h) => h.sessionId === to);
+      if (awake.has(from) && host) awake.set(to, true, host);
+      terminals.moveSession(from, to);
+      // What a terminal reports back to, and what Restart looks up, is the new id's.
+      for (const [id, report] of runReports) if (report.sessionId === from) runReports.set(id, { ...report, sessionId: to });
+      for (const [id, run] of actionRuns) if (run.sessionId === from) actionRuns.set(id, { ...run, sessionId: to });
+      orchestrator.sessionIdChanged(from, to);
+      companions.sessionIdChanged(from, to);
+      if (moved) runner?.sessionMoved(from, to, runIds);
+      if (limitsMoved) limits.sessionMoved(from, to);
+      signIns.moved(from, to);
+      // The pin and the name go with the conversation: the old transcript stays listed without them, so the sidebar has
+      // no twin. Last, and apart: a write that fails must not undo what moved above.
+      try {
+        pendingTitles.delete(from);
+        if (title) pendingTitles.set(to, title);
+        if (pinned) {
+          sessions.setFlags(to, { pinned: true });
+          sessions.setFlags(from, { pinned: false });
+        }
+      } catch (error) {
+        log('warn', `Could not move the pin and name of ${from} to ${to}: ${(error as Error).message}`);
+      }
+      log('info', `Session ${from} went on as ${to}`);
+    } finally {
+      broadcast('session.idChanged', { from, to });
+    }
   };
   /** What each session last ran with: Claude Code's and other providers' alike. */
   const sessionSettings = createSessionSettingsStore(cache.db);
@@ -1409,7 +1766,10 @@ export function createEngine(options: EngineOptions): Engine {
   // The browser tools (docs/browser.md): every agent's `browser` server reaches this bridge, which checks the site,
   // asks you for one the project doesn't allow, and has main drive the page. Off until main sends the server to start.
   let browserBase: McpStdioServer | null = null;
+  /** Settings › Browser › Allow scripts in pages, as main last sent it: running sessions follow it at once. */
+  let browserScripts = false;
   const browserBridge = new BrowserBridge({
+    sharedTabs: () => browserBase ? companion?.tabs : undefined,
     run: (request) => options.browser?.(request) ?? Promise.resolve({ text: 'The browser is not available here.', error: true }),
     // `open`'s browser profile, by name among the ones the session's project can use.
     profile: (sessionId, name) => {
@@ -1424,8 +1784,8 @@ export function createEngine(options: EngineOptions): Engine {
       return { url: where?.url ?? null, profile: browserProfileName(where?.profileId), target: where?.target ?? null };
     },
     sites: browserSitesOf,
-    // Main starts the server with the scripts flag while Settings › Browser › Allow scripts in pages is on.
-    scripts: () => browserBase?.env[BROWSER_SCRIPTS_ENV] === '1',
+    enabled: () => browserBase !== null,
+    scripts: () => browserScripts,
     ask: (sessionId, ask) => hosts.askBrowser(sessionId, ask),
     keep: keepBrowserSite,
     log,
@@ -1434,7 +1794,16 @@ export function createEngine(options: EngineOptions): Engine {
   // The orchestrator (docs/orchestrator.md): a session that hands work to other sessions. Its tools reach this bridge
   // from whatever agent runs it; a start goes through the same holds as a scheduled run.
   const orchestratorStore = new OrchestratorStore(cache.db);
-  const orchestratorsChanged = () => broadcast('orchestrator.changed', { orchestrators: orchestrator.infos(), started: orchestrator.startedChildren() });
+  /**
+   * The started sessions that nest under the session that started them, for the windows and the phones: not a
+   * companion's (#424), whose chat no list shows; "Started by" names it instead.
+   */
+  const nestedChildren = () => orchestrator.startedChildren().filter((c) => !companions.ofSession(c.parentId));
+  const orchestratorsChanged = () => {
+    broadcast('orchestrator.changed', { orchestrators: orchestrator.infos(), started: nestedChildren(), links: orchestrator.linkInfos() });
+    // A link shows on the phone too ("Linked with …"); its list is only sent when it changed.
+    remote?.sessionsChanged();
+  };
   /** The profiles a session can start with, the project's own first: Claude Code's, and providers that can start sessions. */
   const orchestratorAgents = (projectRoot: string): OrchestratorAgent[] => {
     const startable = new Set<string>(providerCatalog(providerOptions).filter((p) => p.canStart).map((p) => p.id));
@@ -1447,58 +1816,70 @@ export function createEngine(options: EngineOptions): Engine {
   };
   /** What the smoke test's orchestrator sent and started (`stubQueueStarts` only), a JSON line each in the data folder. */
   const smokeOrchestratorLog = join(options.dataDir, 'smoke-orchestrator.jsonl');
+  /** What agents here may do on each paired computer (#419); the remote hub keeps the other direction. */
+  const agentAccess = new AgentAccess(cache.db);
+  /** The paired computers as the orchestrator sees them. */
+  const orchestratorComputers = () => (computers?.status().computers ?? []).map((c) => ({ id: c.id, name: c.name, connected: c.state === 'connected', features: c.features ?? [] }));
+  /** How a session runs now, as the orchestrator and companions tell their agents. */
+  const orchestratorStatus = (id: string): WorkerStatus | null => {
+    const state = (hosts.list().hosts.find((h) => h.sessionId === id) ?? smokeHosts.get(id))?.state ?? liveList().find((l) => l.sessionId === id)?.status;
+    return state === 'running' || state === 'starting' ? 'working' : state === 'needs-you' ? 'needsYou' : state === 'error' ? 'failed' : state ? 'idle' : null;
+  };
+  /** The pull request stored for a session (the one it opened first), without asking gh. */
+  const orchestratorPr = (id: string): OrchestratorWorker['pr'] => {
+    const rows = linkStore.prsOf(id);
+    const pick = rows.find((r) => r.source === 'opened' && r.state === 'open') ?? rows[0];
+    return pick ? { number: pick.number, url: pick.url, state: pick.state } : null;
+  };
+  /** Starts a session an orchestrator or a companion asked for, titled; its id. `instructions` go after its system prompt. */
+  const startDraft = async (draft: LaterDraft, title: string, instructions: string | null): Promise<string> => {
+    // The smoke test never sends a prompt to an agent: the session is a stand-in that works.
+    if (options.stubQueueStarts) {
+      const sessionId = `smoke-worker-${randomUUID()}`;
+      appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'start', sessionId, title, cwd: draft.cwd, workspace: draft.workspace, permissionMode: draft.permissionMode, instructions })}\n`);
+      standInHost({ sessionId, cwd: draft.cwd, state: 'running' });
+      return sessionId;
+    }
+    const { sessionId } = await createSession(
+      {
+        cwd: draft.cwd,
+        prompt: draft.prompt,
+        attachments: [],
+        model: draft.model ?? null,
+        permissionMode: draft.permissionMode ?? 'default',
+        effort: draft.effort ?? null,
+        worktree: draft.workspace === 'worktree' ? { name: randomWorktreeName(), baseRef: worktreeRequestBase(draft.baseRef ?? 'fresh') } : null,
+        profileId: draft.profileId && profiles.has(draft.profileId) ? draft.profileId : null,
+        checkoutBranch: null,
+      },
+      { appendSystem: instructions },
+    );
+    pendingTitles.set(sessionId, title);
+    applyTitles([sessionId]);
+    return sessionId;
+  };
   const orchestrator = new Orchestrator({
     store: orchestratorStore,
+    links: new AgentLinks(cache.db),
     // A session started a moment ago may not be listed yet: its folder's project, from the host that runs it.
     session: (id) => sessions.get(id) ?? hostSession(id),
     defaults: (root) => projects.defaultsOf(root),
     profileDefaults: (profileId) => profiles.defaultsOf(profileId),
-    globals: () => currentGlobalModel(),
+    globals: () => ({ ...currentGlobalModel(), permissionMode: globalPermissionMode }),
     inRepo: (folder) => !!resolver.resolve(folder).gitDir,
     agents: orchestratorAgents,
     hold: (draft) => scheduleHold(draft),
     queue: (draft) => queueHeld(draft),
-    start: async (draft, title, instructions) => {
-      // The smoke test never sends a prompt to an agent: the session is a stand-in that works.
-      if (options.stubQueueStarts) {
-        const sessionId = `smoke-worker-${randomUUID()}`;
-        appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'start', sessionId, title, cwd: draft.cwd, workspace: draft.workspace, permissionMode: draft.permissionMode, instructions })}\n`);
-        standInHost({ sessionId, cwd: draft.cwd, state: 'running' });
-        return sessionId;
-      }
-      const { sessionId } = await createSession(
-        {
-          cwd: draft.cwd,
-          prompt: draft.prompt,
-          attachments: [],
-          model: draft.model ?? null,
-          permissionMode: draft.permissionMode ?? 'default',
-          effort: draft.effort ?? null,
-          worktree: draft.workspace === 'worktree' ? { name: randomWorktreeName(), baseRef: worktreeRequestBase(draft.baseRef ?? 'fresh') } : null,
-          profileId: draft.profileId && profiles.has(draft.profileId) ? draft.profileId : null,
-          checkoutBranch: null,
-        },
-        { appendSystem: instructions },
-      );
-      pendingTitles.set(sessionId, title);
-      applyTitles([sessionId]);
-      return sessionId;
-    },
+    start: startDraft,
     setParent: (sessionId, orchestratorId) => {
       runStore.setParent(sessionId, orchestratorId, null);
       sessions.republish(sessionId);
     },
     askStart: (sessionId, ask) => hosts.askStart(sessionId, ask),
-    status: (id) => {
-      const state = (hosts.list().hosts.find((h) => h.sessionId === id) ?? smokeHosts.get(id))?.state ?? liveList().find((l) => l.sessionId === id)?.status;
-      return state === 'running' || state === 'starting' ? 'working' : state === 'needs-you' ? 'needsYou' : state === 'error' ? 'failed' : state ? 'idle' : null;
-    },
+    status: orchestratorStatus,
     info: (id) => links.info(id),
-    pr: (id) => {
-      const rows = linkStore.prsOf(id);
-      const pick = rows.find((r) => r.source === 'opened' && r.state === 'open') ?? rows[0];
-      return pick ? { number: pick.number, url: pick.url, state: pick.state } : null;
-    },
+    pr: orchestratorPr,
+    openQuestions: (parentId, sessionId) => companions.questionsAbout(parentId, sessionId),
     catchUp: (id) => catchUpStore.get(id),
     brief: async (from, id, label) => {
       await links.warm(id);
@@ -1516,7 +1897,7 @@ export function createEngine(options: EngineOptions): Engine {
     log,
     // `computers` is set up later on; until then, and without Remote, there are none.
     computers: {
-      list: () => (computers?.status().computers ?? []).map((c) => ({ id: c.id, name: c.name, connected: c.state === 'connected', features: c.features ?? [] })),
+      list: () => orchestratorComputers(),
       call: (computerId, method, params) => requireComputers().call(computerId, method, params),
       next: (computerId, name, match, timeoutMs) =>
         new Promise((resolve) => {
@@ -1543,7 +1924,28 @@ export function createEngine(options: EngineOptions): Engine {
           card: { kind: 'clone', allowLabel: 'Start session', lines: lines.map(([text, detail]) => ({ text, detail, depth: 0 })), blocks: [], options: [], editor: null, draft: null },
         })
       ).allowed,
+    lastReply: async (id) => lastTurn(await source.messages(id))?.finalText ?? null,
+    engineKey: () => remote?.engineKey() ?? null,
+    computerByKey: (key) => {
+      const found = computers?.idByEngineKey(key);
+      const computer = found ? orchestratorComputers().find((c) => c.id === found.id) : undefined;
+      return computer && found ? { ...computer, deviceId: found.deviceId } : null;
+    },
+    agentsMayFrom: (deviceId, projectRoot) => remote?.agentsMayFrom(deviceId, projectRoot, 'message') ?? false,
+    starterOf: (sessionId) => remote?.starterOf(sessionId) ?? null,
+    outbox: new AgentOutbox(cache.db),
+    messageLimits: () => {
+      const settings = remote?.status().settings;
+      return { perHour: settings?.agentMessagesPerHour ?? MESSAGES_PER_HOUR, withoutYou: settings?.agentMessagesWithoutYou ?? MESSAGES_WITHOUT_YOU };
+    },
+    computerName,
+    agentsOut: (computerId) => ({ enabled: remote?.status().settings.agents !== false, ...agentAccess.get('out', computerId) }),
+    // A companion's calls carry its name to the other computer: "Started by Nova on mystic" there (#424).
+    agentTitle: (id) => companions.ofSession(id)?.name ?? null,
+    agentCompanion: (id) => companions.ofSession(id) !== null,
     localProject: async (root) => ({ name: listProjects().find((p) => p.root === root)?.name ?? root.split(/[\\/]/).filter(Boolean).pop() ?? root, repos: await githubRepos(root) }),
+    // A checkout made before its repository was renamed on GitHub still finds it on another computer.
+    currentRepoName: (repo) => currentGithubName(repo),
   });
   let orchestratorBase: McpStdioServer | null = null;
   /** Terminals a tool waits on (run_action): told when the run ends, with its output. */
@@ -1552,7 +1954,29 @@ export function createEngine(options: EngineOptions): Engine {
    * The `seshboard` server's tools (docs/seshboard-tools.md): each wraps one of the engine's own RPCs (`callRpc`, set
    * once the handlers exist), and what saves or starts asks you on an approval card in the session first.
    */
+  /** A project's sessions, newest first; with `query`, those whose conversation has it (find_sessions, and `sessions.find` from another computer). */
+  const findSessions = async (root: string, query: string | null, limit: number): Promise<Array<{ id: string; title: string; updatedAt: number }>> => {
+    const inProject = sessions
+      .snapshot()
+      .sessions.filter((s) => s.projectRoot === root)
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+    if (!query) return inProject.slice(0, limit).map((s) => ({ id: s.id, title: s.title, updatedAt: s.updatedAt }));
+    const byId = new Map(inProject.map((s) => [s.id, s]));
+    const found: string[] = [];
+    for (const hit of search.search(query, 300, [...byId.keys()])) if (!found.includes(hit.sessionId)) found.push(hit.sessionId);
+    return found.slice(0, limit).map((id) => ({ id, title: byId.get(id)!.title, updatedAt: byId.get(id)!.updatedAt }));
+  };
+  // Triggers settings' usage guard: the 5-hour window or an unscoped weekly one of the account the trigger starts
+  // with, from its plan usage (read at most every 10 minutes; the helper sends `/usage`, which uses no tokens).
+  // The watcher and list_triggers both ask it, so they can't disagree.
+  const usageAbove = async ({ profileId, cwd }: { profileId: string | null; cwd: string }, percent: number): Promise<string | null> => {
+    const id = profileId && profiles.has(profileId) ? profileId : folderProfile(cwd);
+    const read = await planUsage(id, false, 10 * 60_000);
+    const over = read?.usage?.limits.find((l) => (l.kind === 'session' || (l.kind.startsWith('weekly') && l.scope === null)) && l.percent >= percent);
+    return over ? `its ${over.kind === 'session' ? '5-hour' : 'weekly'} limit is at ${Math.round(over.percent)}%` : null;
+  };
   const sessionTools = new SessionTools({
+    usageAbove,
     session: (id) => {
       const summary = sessions.get(id) ?? null;
       // A session started a moment ago has no summary yet (nor the smoke test's stand-ins): its folder, from its host.
@@ -1568,26 +1992,57 @@ export function createEngine(options: EngineOptions): Engine {
     },
     ask: (sessionId, ask) => hosts.askApproval(sessionId, ask),
     startChild: (sessionId, args) => orchestrator.startChild(sessionId, args),
-    listComputers: (sessionId) => orchestrator.listComputers(sessionId),
+    listComputers: (sessionId) => withCompanionsThere(orchestrator.listComputers(sessionId), sessionId),
+    findOn: (sessionId, computer, query, limit) => withCompanionsThere(orchestrator.findOn(sessionId, computer, query, limit), sessionId, computer),
+    readOn: (sessionId, computer, remoteId) => orchestrator.readOn(sessionId, computer, remoteId),
+    // A companion (`companion:Nova`) is a target too, behind a card the first time (#424).
+    // A companion (`companion:Nova`, or `companion:Nova@mystic` on another computer) is a target too, behind a card
+    // the first time (#424).
+    messageChild: (sessionId, args) => routeMessage(sessionId, args),
+    waitFor: (sessionId, args) => routeWait(sessionId, args),
+    links: {
+      link: async (sessionId, peerSessionId, peerTitle) => (parseRemoteKey(peerSessionId) ? orchestrator.linkOn(sessionId, peerSessionId, 'agent') : orchestrator.link(sessionId, peerSessionId, peerTitle, 'agent')),
+      remotePeer: async (sessionId, peerKey) => {
+        const peer = await orchestrator.remotePeer(sessionId, peerKey).catch((error: Error) => ({ error: error.message }));
+        return 'error' in peer ? peer : { title: peer.title, computer: peer.computer.name };
+      },
+      between: (sessionId, peerSessionId) => orchestrator.linkBetween(sessionId, peerSessionId),
+      list: (sessionId) => orchestrator.linksText(sessionId),
+      startedPair: (sessionId, peerSessionId) => orchestrator.startedPair(sessionId, peerSessionId),
+      unlink: (id) => orchestrator.unlink(id),
+    },
+    companionLines: () => companions.targetLines(),
     draftFor: (sessionId, args) => orchestrator.draftFor(sessionId, args),
     queueChild: (parentId, draft, title) => orchestrator.queueChild(parentId, draft, title),
-    findSessions: async (root, query, limit) => {
-      const inProject = sessions
-        .snapshot()
-        .sessions.filter((s) => s.projectRoot === root)
-        .sort((a, b) => b.updatedAt - a.updatedAt);
-      if (!query) return inProject.slice(0, limit).map((s) => ({ id: s.id, title: s.title, updatedAt: s.updatedAt }));
-      const byId = new Map(inProject.map((s) => [s.id, s]));
-      const found: string[] = [];
-      for (const hit of search.search(query, 300, [...byId.keys()])) if (!found.includes(hit.sessionId)) found.push(hit.sessionId);
-      return found.slice(0, limit).map((id) => ({ id, title: byId.get(id)!.title, updatedAt: byId.get(id)!.updatedAt }));
-    },
+    findSessions,
     catchUp: (id) => catchUpStore.get(id),
+    canvases: {
+      myFolder: () => canvases.ensureMyFolder(),
+      runner: () => canvasRunner,
+      mine: () => canvases.listMine().canvases,
+      saveSettings: (id, settings) => canvases.saveSettings(id, settings),
+      profiles: () => profiles.snapshot().profiles.map((p) => ({ id: p.id, name: p.name })),
+      list: (cwd) => canvases.list(cwd).canvases.map((c) => ({ id: c.id, source: c.source, name: c.name, description: c.description, trusted: c.trusted, state: c.state, actions: canvases.actions(cwd, c.id) })),
+      open: (sessionId, cwd, id, input, project = null) => {
+        // The panel shows first: an untrusted canvas asks there.
+        broadcast('canvases.show', { sessionId, id, cwd, project });
+        return canvases.open(cwd, id, input);
+      },
+      projectFor: (sessionId, id) => canvasSessionProjects.get(`${sessionId}\n${id}`) ?? null,
+      openElsewhere: (sessionId) =>
+        [...canvasSessionProjects].flatMap(([key, project]) => {
+          const [session, id] = key.split('\n') as [string, string];
+          return session === sessionId ? [{ id, project }] : [];
+        }),
+      useProject: (sessionId, id, project) => void (project ? canvasSessionProjects.set(`${sessionId}\n${id}`, project) : canvasSessionProjects.delete(`${sessionId}\n${id}`)),
+      action: (cwd, id, name, input) => canvases.action(cwd, id, name, input),
+      log: (cwd, id) => canvases.log(cwd, id),
+    },
     brief: async (from, id, label) => {
       await links.warm(id);
       return links.expand(from, writeStub(label, id));
     },
-    notify: (sessionId, text, needsYou) => remote?.pushNote(sessionId, text, needsYou) ?? false,
+    notify: (sessionId, text, needsYou) => (holding() ? 'held' : (remote?.pushNote(sessionId, text, needsYou) ?? false)),
     runAction: async (sessionId, projectRoot, cwd, id) => {
       const result = await callRpc!('actions.run', { sessionId, projectRoot, cwd, id });
       if (result.kind !== 'terminal') return { exitCode: 0, stopped: false, output: 'Sent to the session as a prompt.' };
@@ -1601,6 +2056,9 @@ export function createEngine(options: EngineOptions): Engine {
       orchestrator.child(sessionId, parentId, title);
       return sessionId;
     },
+    moveSession: (sessionId, from, to) => moveSession(sessionId, from, to, 'asked'),
+    isFolder,
+    sameRepository: (a, b) => sameRepository(a, b, homedir()),
     mergedWorktrees: async (root) => {
       if (!resolver.resolve(root).gitDir) return [];
       const listing = await readWorktrees(root, { sessions: sessionPlaces() });
@@ -1609,26 +2067,459 @@ export function createEngine(options: EngineOptions): Engine {
       const working = new Set(hosts.list().hosts.filter((h) => h.state === 'running' || h.state === 'starting' || h.state === 'needs-you').map((h) => h.sessionId));
       return list.worktrees.filter((w) => !w.isMain && !w.isLocked && !w.missing && w.merged && w.uncommitted === 0 && !w.sessions.some((id) => working.has(id))).map((w) => ({ path: w.path, branch: w.branch }));
     },
-    labels: async (root) => {
-      const out = await ghIn(['label', 'list', '--json', 'name', '--limit', '200'], root);
-      if (out.code !== 0) return [];
-      return (JSON.parse(out.stdout) as Array<{ name: string }>).map((l) => l.name);
-    },
     now: () => Date.now(),
     log,
   });
+  // Companions (#424): named agents with one long-lived session each, in their own folder in Seshboard's home folder,
+  // that start and follow sessions in their projects. Their starts plan, hold and start as the orchestrator's do.
+  const companionStore = new CompanionStore(cache.db);
+  const companions = new Companions({
+    store: companionStore,
+    folder: join(options.seshboardHome ?? join(options.dataDir, 'seshboard-home'), COMPANIONS_FOLDER),
+    projects: () => listProjects().map((p) => ({ root: p.root, name: p.name })),
+    // Read from each project's git config without starting git: the scope hook waits for it on every shell command.
+    reposOf: (root) => githubRemotes(resolver.resolve(root).gitDir),
+    session: (id) => {
+      const summary = sessions.get(id) ?? null;
+      const host = hostSession(id);
+      const projectRoot = summary?.projectRoot ?? host?.projectRoot ?? null;
+      return summary || host ? { projectRoot, title: summary?.title ?? '', profileId: summary?.profileId ?? host?.profileId ?? null } : null;
+    },
+    archivedAt: (id) => sessions.get(id)?.archivedAt ?? null,
+    status: (id) => orchestratorStatus(id),
+    plan: (profileId, root, args) => orchestrator.plan(profileId, root, args),
+    severalAgents: (root) => orchestratorAgents(root).length > 1,
+    askStart: (sessionId, ask) => hosts.askStart(sessionId, ask),
+    hold: (draft) => scheduleHold(draft),
+    queue: (draft) => queueHeld(draft),
+    start: (draft, title) => startDraft(draft, title, null),
+    startOwn: async (companion, folder, prompt, appendSystem) => {
+      // The smoke test never sends a prompt to an agent: the companion's session is a stand-in.
+      if (options.stubQueueStarts) {
+        const sessionId = `smoke-companion-${randomUUID()}`;
+        appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'companion', sessionId, cwd: folder, prompt, appendSystem, profileId: companion.profileId, title: companion.name })}\n`);
+        standInHost({ sessionId, cwd: folder, state: 'idle' });
+        return sessionId;
+      }
+      const { sessionId } = await createSession(
+        {
+          cwd: folder,
+          prompt,
+          attachments: [],
+          model: companion.model,
+          // It plans and delegates: each edit or command of its own asks you.
+          permissionMode: 'default',
+          effort: (companion.effort as CreateSessionParams['effort']) ?? null,
+          worktree: null,
+          profileId: companion.profileId && profiles.has(companion.profileId) ? companion.profileId : null,
+          checkoutBranch: null,
+        },
+        // Its name as the title from the start: set by a rename after it, Claude Code's own title from the greeting turn
+        // came later and won.
+        { appendSystem, title: companion.name },
+      );
+      // Another agent takes its title the way Rename does, once its transcript is there.
+      if (profiles.providerProfiles().some((p) => p.id === companion.profileId)) {
+        pendingTitles.set(sessionId, companion.name);
+        applyTitles([sessionId]);
+      }
+      return sessionId;
+    },
+    // Renamed: its chat follows, unless you gave the chat a title of your own.
+    retitle: (sessionId, from, to) => {
+      const summary = sessions.get(sessionId);
+      const current = summary?.customTitle ?? null;
+      if (current !== null && current !== from) return;
+      if (!summary) {
+        pendingTitles.set(sessionId, to);
+        return;
+      }
+      void renameSession(sessionId, to)
+        .then(() => sessions.reread(sessionId))
+        .catch((error: Error) => log('warn', `Companions: could not retitle ${sessionId}: ${error.message}`));
+    },
+    pr: (id) => orchestratorPr(id) ?? null,
+    catchUp: (id) => catchUpStore.get(id),
+    brief: async (from, id, label) => {
+      await links.warm(id);
+      return links.expand(from, writeStub(label, id));
+    },
+    findSessions,
+    send: async (sessionId, text, attachments = []) => {
+      if (options.stubQueueStarts) {
+        appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'send', sessionId, text })}\n`);
+        return;
+      }
+      // A companion's message to a session it started is talk, not new work: the focus limit leaves its turn out. Only
+      // when the session is quiet now: one at work keeps counting for its own turn, which the message waits behind.
+      const busy = hosts.list().hosts.some((h) => h.sessionId === sessionId && (h.state === 'running' || h.state === 'starting' || h.state === 'needs-you'));
+      const marks = !busy && !companions.ofSession(sessionId);
+      if (marks) companionTurns.add(sessionId);
+      try {
+        const sent = await hosts.send({ sessionId, text, attachments, fork: false, mode: 'queue' });
+        sessions.wake(sessionId);
+        return { queued: sent.queued, id: sent.messageUuid };
+      } catch (error) {
+        if (marks) companionTurns.delete(sessionId);
+        throw error;
+      }
+    },
+    asksChanged: (sessionId, asks) => broadcast('companions.asks', { sessionId, asks }),
+    relaysChanged: (sessionId, relays) => {
+      broadcast('companions.relays', { sessionId, relays });
+      remote?.companionRelaysChanged(sessionId, relays);
+    },
+    seenChanged: (id, seen) => {
+      broadcast('companions.seen', { id, seen });
+      remote?.companionSeenChanged(id, seen);
+      // Done on a job (in the seen map) closes its To follow up on the phone.
+      remote?.sessionsChanged();
+    },
+    stub: (label, id) => writeStub(label, id),
+    askMessage: async (fromSessionId, name, text) =>
+      (
+        await hosts.askApproval(fromSessionId, {
+          tool: `${SESSION_TOOL_PREFIX}message_session`,
+          input: { companion: name, text },
+          title: `wants to message ${name}`,
+          description: `${name} is a companion. Allow lets this session message it from now on, until Seshboard restarts.`,
+          card: simpleCard('message', 'Allow', [['To', name]], [{ label: 'Message', text: text.slice(0, 40_000) }]),
+        })
+      ).allowed,
+    // The smoke test's stand-in companion answers with what the step gave it (`smokePipelineTurn`).
+    lastReply: async (id) => smokeReplies.get(id) ?? lastTurn(await source.messages(id))?.finalText ?? null,
+    messageLimits: () => {
+      const settings = remote?.status().settings;
+      return { perHour: settings?.agentMessagesPerHour ?? MESSAGES_PER_HOUR, withoutYou: settings?.agentMessagesWithoutYou ?? MESSAGES_WITHOUT_YOU };
+    },
+    sessionTool: (sessionId, tool, args, acting) => sessionTools.run(sessionId, tool as SeshboardTool, args, false, acting),
+    askCard: async (sessionId, card) =>
+      (
+        await hosts.askApproval(sessionId, {
+          tool: `${SESSION_TOOL_PREFIX}${card.tool}`,
+          input: { ...(card.text ? { [card.text.label.toLowerCase()]: card.text.text } : {}) },
+          title: card.title,
+          description: card.description,
+          card: simpleCard(card.tool === 'message_session' ? 'message' : 'run', 'Allow', card.lines, card.text ? [{ label: card.text.label, text: card.text.text.slice(0, 40_000) }] : []),
+        })
+      ).allowed,
+    // As Run as › Orchestrator: the project's model, effort and mode (never one that skips prompts), behind the limits.
+    startOrchestrator: async (root, goal) => {
+      const planned = orchestrator.plan(null, root, { title: 'Orchestrator', prompt: goal, agent: null, model: null, workspace: 'current', computer: null });
+      if ('error' in planned) throw new Error(planned.error);
+      const hold = scheduleHold(planned.draft);
+      if (hold) return { held: hold.detail };
+      if (options.stubQueueStarts) {
+        const sessionId = `smoke-orchestrator-${randomUUID()}`;
+        appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'orchestrator', sessionId, cwd: root, prompt: goal })}\n`);
+        standInHost({ sessionId, cwd: root, state: 'running' });
+        orchestrator.mark(sessionId, resolver.resolve(root).root);
+        return { sessionId };
+      }
+      const mode = capMode(planned.draft.permissionMode ?? 'default', 'none');
+      const { sessionId } = await createSession({ cwd: root, prompt: goal, attachments: [], model: planned.draft.model ?? null, permissionMode: mode, effort: planned.draft.effort ?? null, worktree: null, profileId: planned.draft.profileId ?? null, checkoutBranch: null, orchestrator: true });
+      return { sessionId };
+    },
+    tokens: (ids, profileId) => {
+      const wanted = new Set(ids);
+      const profile = profileId && profiles.has(profileId) ? profileId : profiles.defaultId();
+      const sum = (period: 'day' | 'week') =>
+        insights
+          .breakdown(profile, { period, groupBy: 'session', model: null, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
+          .rows.filter((r) => r.sessionId && wanted.has(r.sessionId))
+          .reduce((total, r) => total + r.tokens.input + r.tokens.output + r.tokens.cacheRead + r.tokens.cacheWrite, 0);
+      return { today: sum('day'), week: sum('week') };
+    },
+    // The background look's project_state: git's own view and gh's failing checks, as text.
+    projectState: async (root) => {
+      const [status, recent, failing] = await Promise.all([
+        git(root, ['status', '--porcelain', '-b']).catch(() => null),
+        git(root, ['log', '-5', '--format=%h %ar %s']).catch(() => null),
+        fetchFailingChecks(root, (await shell.ready).env).catch(() => null),
+      ]);
+      if (status === null) return 'Not a git repository, or git could not read it.';
+      const [branch = '', ...files] = status.split('\n').filter(Boolean);
+      const lines = [`Branch: ${branch.replace(/^## /, '')}`, `Uncommitted files: ${files.length}`, recent ? `Last commits:\n${recent.trim()}` : null];
+      lines.push(failing === null ? 'Pull requests: gh could not answer.' : failing.size ? `Open pull requests with failing checks:\n${[...failing].map(([branchName, f]) => `- #${f.pr} (${branchName}): ${f.failed} failing`).join('\n')}` : 'No open pull request has failing checks.');
+      return lines.filter(Boolean).join('\n');
+    },
+    // Any agent that can start sessions runs a companion; the look only where the agent can run one read-only.
+    agentOf: (profileId) => {
+      const id = profileId && profiles.has(profileId) ? profileId : profiles.defaultId();
+      const provider = profiles.providerOf(id);
+      return provider === 'claude' ? { name: 'Claude Code', look: true } : { name: PROVIDER_NAMES[provider], look: providerHosts.canLook(id) };
+    },
+    lookBlocked: (profileId) => ({ dnd: holding(), limited: !!limits.of(profileId && profiles.has(profileId) ? profileId : profiles.defaultId()) }),
+    runLook: async (companion, sessionId, prompt) => {
+      // The smoke test never sends a prompt to an agent: a stand-in look leaves two suggestions.
+      if (options.stubQueueStarts) {
+        appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'look', sessionId, prompt })}\n`);
+        const project = companions.projectsOf(companion)[0]?.name;
+        for (const text of ['Fix the flaky smoke test before the next release.', 'Clean up the merged worktrees.']) await companions.run(companion.id, sessionId, 'suggest', { text, ...(project ? { project } : {}) }, true);
+        return { tokens: 1_234, error: null };
+      }
+      if (!orchestratorBase) return { tokens: 0, error: 'The look’s tools are not ready yet.' };
+      const server = await orchestratorBridge.serverFor(orchestratorBase, () => sessionId, 'look', 'all', companion.id);
+      const result = await hosts.lookAround(sessionId, prompt, server);
+      // Under the companion's chat, as Ask about this session's are: Usage counts them under it, on its own agent's
+      // profile (a provider's counts on its folder, as its sessions' files do).
+      const profileId = sessionProfile(sessionId);
+      const provider = profiles.providerProfiles().find((p) => p.id === profileId);
+      askStore.recordUsage(scopeOf(provider?.home ?? profiles.runtime(profileId).configDir), sessionId, `look-${randomUUID()}`, Date.now(), result.usage);
+      broadcast('usage.tokens', { profileIds: [profileId], scan: null });
+      const tokens = result.usage.reduce((sum, u) => sum + u.tokens.input + u.tokens.output + u.tokens.cacheRead + u.tokens.cacheWrite, 0);
+      return { tokens: result.usageUnknown ? null : tokens, error: result.error ?? null };
+    },
+    // A run of its own (the brief, an event, a duty): a fresh session with its system text and notes index, not a fork
+    // of its chat, with the `work` role, whose hook lets through reading and only what the run allows.
+    runWork: async (companion, sessionId, prompt, allowed) => {
+      // The smoke test never sends a prompt to an agent: a stand-in reports one action when the run allows it.
+      if (options.stubQueueStarts) {
+        appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'work', sessionId, prompt, allowed })}\n`);
+        const call = (tool: string, args: Record<string, unknown>) => companions.run(companion.id, sessionId, tool, args, 'work');
+        if (prompt.startsWith('Brief (')) {
+          // A stand-in brief: two suggestions (as the look left), one card, and each duty in it with nothing new.
+          const project = companions.projectsOf(companion)[0]?.name;
+          for (const text of ['Fix the flaky smoke test before the next release.', 'Clean up the merged worktrees.']) await call('suggest', { text, ...(project ? { project } : {}) });
+          await call('brief_card', { icon: 'pr', title: 'A pull request waits for you', line: '#12 Add dark mode needs your review.', actions: [{ kind: 'message', label: 'Start a review session', arg: 'Start a review session for #12' }, { kind: 'later', label: 'Later' }] });
+          for (const m of prompt.matchAll(/^- (\S+) “/gm)) await call('duty_result', { duty: m[1], found: false, summary: 'nothing new' });
+          return { tokens: 1_234, error: null, answer: 'Morning. One thing needs you.' };
+        }
+        if (prompt.startsWith('Duty run (') || prompt.startsWith('Try run (')) {
+          await call('duty_result', { found: true, summary: '1 overdue', title: 'One task is overdue', line: 'Write the release notes, due yesterday.' });
+          return { tokens: 900, error: null };
+        }
+        if (allowed.includes('report_action')) await call('report_action', { title: 'I asked the job to push its work to dev', why: 'It waited in To follow up.', undo: 'Ask the job to revert the push', undo_label: 'Undo push' });
+        return { tokens: 2_345, error: null };
+      }
+      if (!orchestratorBase) return { tokens: 0, error: 'Its tools are not ready yet.' };
+      const server = await orchestratorBridge.serverFor(orchestratorBase, () => sessionId, 'work', 'all', companion.id);
+      const result = await hosts.lookAround(sessionId, prompt, server, undefined, allowed);
+      const profileId = sessionProfile(sessionId);
+      const provider = profiles.providerProfiles().find((p) => p.id === profileId);
+      askStore.recordUsage(scopeOf(provider?.home ?? profiles.runtime(profileId).configDir), sessionId, `work-${randomUUID()}`, Date.now(), result.usage);
+      broadcast('usage.tokens', { profileIds: [profileId], scan: null });
+      const tokens = result.usage.reduce((sum, u) => sum + u.tokens.input + u.tokens.output + u.tokens.cacheRead + u.tokens.cacheWrite, 0);
+      return { tokens: result.usageUnknown ? null : tokens, error: result.error ?? null, answer: result.answer ?? null, refused: result.refused ?? [], lastTool: result.lastTool ?? null };
+    },
+    repoOf: (root) => githubRepo(root),
+    // What the events read (Wakes on): each only while its event is on, and gh's answers only every few minutes.
+    wakeSignals: {
+      followUps: (companionId) => {
+        const summaries = new Map(sessions.snapshot().sessions.map((s) => [s.id, s]));
+        const pending = jobFollowUps({ looseEnds: looseEnds?.all() ?? new Map(), catchUp: (id) => catchUpStore.get(id), companionSeen: (id) => companions.seen(id) }, summaries);
+        const info = companions.infos().find((c) => c.id === companionId);
+        return (info?.started ?? []).flatMap((job) => {
+          const found = pending(companionId, job.sessionId);
+          const summary = summaries.get(job.sessionId);
+          return found && summary ? [{ sessionId: job.sessionId, title: job.title, projectRoot: job.projectRoot, since: summary.updatedAt, label: found.label }] : [];
+        });
+      },
+      ciRuns: async (root) => {
+        const out = await runGh(defaultGh(), ['run', 'list', '--limit', '30', '--json', 'databaseId,workflowName,headBranch,conclusion,updatedAt,url'], { cwd: root, env: (await shell.ready).env, timeout: 20_000 });
+        return out.code === 0 ? readCiRuns(out.stdout) : [];
+      },
+      pullRequests: async (root) => {
+        const out = await runGh(defaultGh(), ['pr', 'list', '--state', 'open', '--search', '-author:@me', '--limit', '30', '--json', 'number,title,author,createdAt,url'], { cwd: root, env: (await shell.ready).env, timeout: 20_000 });
+        return out.code === 0 ? readPullRequests(out.stdout) : [];
+      },
+      betaCount: async (root) => {
+        const tag = (await git(root, ['describe', '--tags', '--abbrev=0', '--match', '*beta*']).catch(() => '')).trim() || null;
+        const count = await git(root, ['rev-list', '--count', tag ? `${tag}..HEAD` : 'HEAD']).catch(() => null);
+        return count === null ? null : { tag, commits: Number(count.trim()) || 0 };
+      },
+      automationFailures: (roots) => {
+        const inScope = (root: string | null) => root !== null && roots.some((r) => isSameOrInside(root, r));
+        const fromTriggers = triggers.list().filter((t) => inScope(t.projectRoot)).flatMap((t) =>
+          triggers
+            .eventsOf(t.id)
+            .filter((e) => e.event.status === 'failed')
+            .map((e) => ({ kind: 'trigger' as const, id: t.id, name: t.name, projectRoot: t.projectRoot, at: e.event.startedAt ?? e.event.createdAt, error: e.event.reason })),
+        );
+        const fromSchedules = schedules.list().filter((s) => inScope(s.draft.cwd)).flatMap((s) => (s.lastRun?.result === 'failed' ? [{ kind: 'schedule' as const, id: s.id, name: s.name, projectRoot: s.draft.cwd, at: s.lastRun.at, error: s.lastRun.reason ?? null }] : []));
+        return [...fromTriggers, ...fromSchedules];
+      },
+    },
+    cardsChanged: (companionId, cards) => {
+      broadcast('companions.cards', { id: companionId, cards });
+      remote?.companionCardsChanged(companionId, cards);
+      // A new card makes its chat unread, and one you answered no longer does (`companionNewsOf`).
+      const chat = companionStore.get(companionId)?.sessionId;
+      if (chat) sessions.republish(chat);
+    },
+    // A duty's proposal: one question on the companion's profile and model, without tools (as Fit with AI asks), its
+    // tokens on the profile's usage. The smoke test never asks an agent: the sentence alone proposes it.
+    ...(options.stubQueueStarts
+      ? {}
+      : {
+          propose: async (companion, prompt) => {
+            const profileId = companion.profileId && profiles.has(companion.profileId) ? companion.profileId : profiles.defaultId();
+            const ask = profiles.providerOf(profileId) === 'claude' ? hosts.answerOnce.bind(hosts) : providerHosts.answerOnce.bind(providerHosts);
+            const result = await ask({ profileId, model: companion.model, system: 'You turn a standing order into a duty’s fields. Answer with JSON only.', prompt, timeoutMs: 60_000 });
+            const provider = profiles.providerProfiles().find((p) => p.id === profileId);
+            askStore.recordUsage(scopeOf(provider?.home ?? profiles.runtime(profileId).configDir), null, `duty-${randomUUID()}`, Date.now(), result.usage);
+            broadcast('usage.tokens', { profileIds: [profileId], scan: null });
+            return { answer: result.answer, tokens: result.usage.reduce((sum, u) => sum + u.tokens.input + u.tokens.output + u.tokens.cacheRead + u.tokens.cacheWrite, 0) };
+          },
+        }),
+    // Its sources: skills on disk for its profile and projects, MCP servers and connectors as a helper of its profile
+    // reports them for its own folder, and gh's sign-in.
+    sources: {
+      skills: (companion) => {
+        const profileId = companion.profileId && profiles.has(companion.profileId) ? companion.profileId : profiles.defaultId();
+        return scanSkills(skillDirs(profiles.runtime(profileId).configDir, companions.projectsOf(companion).map((p) => p.root)), homedir());
+      },
+      mcp: async (companion, refresh) => {
+        const profileId = companion.profileId && profiles.has(companion.profileId) ? companion.profileId : profiles.defaultId();
+        // The smoke test never starts Claude Code for this: no servers.
+        if (options.stubQueueStarts) return [];
+        const folder = companions.folderOf(companion.id);
+        const caps = await hosts.capabilities(undefined, folder, refresh, profileId);
+        return caps.mcp.map((m) => ({ name: m.name, status: m.status, error: m.error, tools: m.toolInfo ?? m.tools.map((name) => ({ name })) }));
+      },
+      gh: async () => runGh(defaultGh(), ['auth', 'status'], { cwd: homedir(), env: (await shell.ready).env, timeout: 15_000 }),
+    },
+    // What it starts is a link row of #419's, so its messages and waits go where any session's go.
+    links: {
+      startedBy: (parentId, sessionId, title, reportBack) => orchestrator.startedBy(parentId, sessionId, title, reportBack),
+      message: (sessionId, args, approval) => routeMessage(sessionId, args, approval),
+      relayTarget: (sessionId, session) => orchestrator.relayTarget(sessionId, session),
+      wait: (sessionId, args) => routeWait(sessionId, args),
+    },
+    elsewhere: {
+      start: (parentId, root, args, ask) => orchestrator.startOnFor(parentId, root, args, ask),
+      find: (sessionId, computer, query, limit, root) => withCompanionsThere(orchestrator.findOn(sessionId, computer, query, limit, root), sessionId, computer),
+      read: (sessionId, computer, remoteId) => orchestrator.readOn(sessionId, computer, remoteId),
+      computers: (sessionId, root) => withCompanionsThere(orchestrator.listComputers(sessionId, root), sessionId),
+    },
+    changed: () => broadcast('companions.changed', { companions: companions.infos() }),
+    adopted: (sessionId) => sessions.republish(sessionId),
+    log,
+  });
+  settleDoneQuestions = () => companions.settleDoneQuestions();
+  // A job's card shows its pull request (#424, board 16): a new one, or a new state, sends the companions again.
+  linkStore.onPrChanged = (sessionId) => companions.prChanged(sessionId);
+  /** The companions other computers listed last (#424), so a message still finds one's chat while its computer is away. */
+  const companionsSeen = new CompanionsSeen();
+  const askCompanionsThere = async (picked: readonly PairedComputerLite[], origin: RemoteAgentOrigin) => {
+    const rows = await companionsOn(picked, { call: (id, method, params) => requireComputers().call(id, method, params), outgoing: (id) => ({ enabled: remote?.status().settings.agents !== false, ...agentAccess.get('out', id) }), here: computerName() }, origin).catch(() => []);
+    companionsSeen.remember(rows);
+    return rows;
+  };
+  /** `companion:Nova@mystic`: that companion's chat there, as a `remote:` key, asking that computer when it isn't known yet. */
+  const companionThere = async (sessionId: string, target: { name: string; computer: string }): Promise<{ key: string; title: string } | { error: string; blocked?: BlockedReason }> => {
+    let found = companionsSeen.find(target.computer, target.name);
+    const listed = (computers?.status().computers ?? []).map((c) => ({ id: c.id, name: c.name, connected: c.state === 'connected', features: c.features ?? [] }));
+    const computer = listed.find((c) => c.id === target.computer || c.name.toLowerCase() === target.computer.toLowerCase());
+    if (!computer) return { error: `No paired computer called "${target.computer}".` };
+    if (computer.connected) {
+      const [row] = await askCompanionsThere([computer], { sessionId, title: (companions.ofSession(sessionId)?.name || sessions.get(sessionId)?.title || 'A session').slice(0, 200) });
+      // Its settings (or this computer's) keep agents here from seeing its companions: that, and not that there is none.
+      if (row && 'refused' in row && row.blocked) return { error: row.refused, blocked: { ...row.blocked, about: { ...row.blocked.about, companion: target.name } } };
+      found = companionsSeen.find(computer.id, target.name);
+    }
+    if (!found) return { error: computer.connected ? `${computer.name} has no companion called ${target.name} that agents here may see.` : `${computer.name} is not connected, and Seshboard hasn't seen its companions yet. Try again when it is back.` };
+    // A message into a companion's chat hands it work: only to a computer that checks its own Companions take work
+    // setting for it, and where this computer lets its agents message (its last features, while it is away).
+    const refused = handOffRefusal(computer, { enabled: remote?.status().settings.agents !== false, ...agentAccess.get('out', computer.id) }, computerName());
+    if (refused) return { error: refused.text, ...(refused.blocked ? { blocked: refused.blocked } : {}) };
+    if (found.companion.takesWork === false) {
+      return {
+        error: `${found.companion.name} on ${found.computer} takes no work from this computer. The user allows it in Settings › Remote on ${found.computer} (Companions take work, for this computer).`,
+        blocked: { code: 'refused-there', about: { computer: found.computer, here: computerName(), fix: 'companions', companion: found.companion.name } },
+      };
+    }
+    if (!found.companion.sessionId) return { error: `${found.companion.name} on ${found.computer} has no chat yet. The user opens it there first.` };
+    return { key: remoteSessionKey(found.computerId, found.companion.sessionId), title: `${found.companion.name} on ${found.computer}` };
+  };
+  /** Sessions you allowed to message a companion on another computer: `<session>\n<key>`, until a restart. */
+  const allowedThere = new Set<string>();
+  /** message_session for any session: a companion here, one on another computer, else what #419 routes (started, linked). */
+  const routeMessage = async (sessionId: string, args: Record<string, unknown>, approval?: AgentMessageApproval): Promise<OrchestratorToolResult> => {
+    // A companion's relayed approval had its card (or rule) already; a session's gets its card here.
+    if (approval) return orchestrator.messageChild(sessionId, args, approval);
+    if (args.on_behalf_of_user === true) {
+      if (companions.targetOf(args.session) || parseCompanionThere(args.session)) return { text: RELAY_STARTED_ONLY, error: true };
+      return orchestrator.relayToChild(sessionId, args, async (target, text) => {
+        const { allowed } = await hosts.askApproval(sessionId, {
+          tool: `${SESSION_TOOL_PREFIX}message_session`,
+          input: { session: target.id, text, on_behalf_of_user: true },
+          title: `wants to pass on your words to "${target.title}"${target.computer ? ` on ${target.computer}` : ''}`,
+          description: `Allow sends this exact text to the session as your own words, marked as approved by you${target.computer ? ' on this computer' : ''}. Deny sends nothing.`,
+          card: simpleCard('message', 'Allow', [['To', target.computer ? `${target.title} on ${target.computer}` : target.title], ['As', 'Your own words']], [{ label: 'Message', text: text.slice(0, 40_000) }]),
+        });
+        return allowed;
+      });
+    }
+    if (companions.targetOf(args.session)) return companions.messageFrom(sessionId, args);
+    const there = parseCompanionThere(args.session);
+    if (!there) return orchestrator.messageChild(sessionId, args);
+    const target = await companionThere(sessionId, there);
+    if ('error' in target) return refusedCall(target.error, target.blocked);
+    const text = typeof args.text === 'string' ? args.text.trim() : '';
+    const asked = `${sessionId}\n${target.key}`;
+    if (!allowedThere.has(asked)) {
+      const { allowed } = await hosts.askApproval(sessionId, {
+        tool: `${SESSION_TOOL_PREFIX}message_session`,
+        input: { companion: target.title, text },
+        title: `wants to hand work to ${target.title}`,
+        description: `A companion on another computer: it does this with its own projects, rules and sessions there, and its reply comes back here. Allow lets this session message it from now on, until Seshboard restarts.`,
+        card: simpleCard('message', 'Allow', [['To', target.title]], [{ label: 'Message', text: text.slice(0, 40_000) }]),
+      });
+      if (!allowed) return { text: `The user did not send it to ${target.title}. Do not ask again for it; go on.` };
+      allowedThere.add(asked);
+    }
+    return orchestrator.messageThere(sessionId, target.key, target.title, args);
+  };
+  const routeWait = async (sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult> => {
+    if (companions.targetOf(args.session)) return companions.waitForCompanion(sessionId, args);
+    const there = parseCompanionThere(args.session);
+    if (!there) return orchestrator.waitFor(sessionId, args);
+    const target = await companionThere(sessionId, there);
+    if ('error' in target) return refusedCall(target.error, target.blocked);
+    return orchestrator.waitThere(sessionId, target.key, target.title, args);
+  };
+  /**
+   * list_computers and find_sessions with `computer` add the companions on paired computers (#424, section 9): by name,
+   * behind this computer's Outgoing level and that one's Incoming level. `only`: one computer, by its id or name.
+   */
+  const withCompanionsThere = async (result: Promise<OrchestratorToolResult>, sessionId: string, only?: string): Promise<OrchestratorToolResult> => {
+    const answer = await result;
+    if (answer.error) return answer;
+    const listed = (computers?.status().computers ?? []).map((c) => ({ id: c.id, name: c.name, connected: c.state === 'connected', features: c.features ?? [] }));
+    const lower = only?.toLowerCase();
+    const picked = lower ? listed.filter((c) => c.id === only || c.name.toLowerCase() === lower) : listed;
+    if (!picked.length) return answer;
+    const origin = { sessionId, title: (companions.ofSession(sessionId)?.name || sessions.get(sessionId)?.title || 'A session').slice(0, 200) };
+    const rows = await askCompanionsThere(picked, origin);
+    const lines = writeCompanionsThere(rows);
+    return lines.length ? { text: `${answer.text}\n\n${lines.join('\n')}` } : answer;
+  };
+  // Background looks on their schedules (#424, section 5): checked every minute; a schedule that is off never runs one.
+  const companionLooks = setInterval(() => {
+    companions.tick(Date.now());
+    // The events it wakes on (Check in and Proactive): each companion's every five minutes.
+    void companions.checkEvents(Date.now());
+  }, 60_000);
+  companionLooks.unref?.();
   /** One of the engine's own RPCs, called from inside it as a window would: the params are checked by the contract. */
   let callRpc: (<M extends MethodName<Contract>>(method: M, params: ParamsOf<Contract, M>) => Promise<ResultOf<Contract, M>>) | null = null;
   const orchestratorBridge = new OrchestratorBridge({
     run: (sessionId, tool, args) => orchestrator.run(sessionId, tool, args),
     tool: (sessionId, tool, args, asOrchestrator) => sessionTools.run(sessionId, tool, args, asOrchestrator),
     isOrchestrator: (id) => orchestrator.isOrchestrator(id),
+    companion: (companionId, sessionId, tool, args, role) => companions.run(companionId, sessionId, tool, args, role),
     log,
   });
   const orchestratorServer = (sessionId: () => string | null) => (orchestratorBase ? orchestratorBridge.serverFor(orchestratorBase, sessionId) : Promise.resolve(null));
   /** Every other session's `seshboard` server: the same script, with only start_session (which asks you first) and list_computers. */
-  const sessionsServer = (sessionId: () => string | null, cwd: string | null) =>
-    orchestratorBase ? orchestratorBridge.serverFor(orchestratorBase, sessionId, 'session', cwd ? (projects.defaultsOf(addedProjectOfCwd(cwd) ?? resolver.resolve(cwd).root).sessionTools ?? 'all') : 'all') : Promise.resolve(null);
+  const sessionsServer = (sessionId: () => string | null, cwd: string | null) => {
+    if (!orchestratorBase) return Promise.resolve(null);
+    // A companion's own session (it runs in the companion's folder) gets its tools instead.
+    const companion = cwd ? companions.ofFolder(cwd) : null;
+    if (companion) return orchestratorBridge.serverFor(orchestratorBase, sessionId, 'companion', 'all', companion.id);
+    return orchestratorBridge.serverFor(orchestratorBase, sessionId, 'session', cwd ? (projects.defaultsOf(addedProjectOfCwd(cwd) ?? resolver.resolve(cwd).root).sessionTools ?? 'all') : 'all');
+  };
   const hostSession = (id: string) => {
     const cwd = hosts.list().hosts.find((h) => h.sessionId === id)?.cwd;
     if (!cwd) return null;
@@ -1650,6 +2541,18 @@ export function createEngine(options: EngineOptions): Engine {
     onRateLimit: (profileId, sessionId, info) => insights.recordRateLimit(profileId, sessionId, info),
     env: envFor,
     claudePath: async () => (await claude)?.path,
+    // Claude Code may have been updated in a terminal since it was found (up to the updater's next check): look again,
+    // through the updater so Settings shows the version too. A too old answer stands for a few seconds, so a start
+    // that checks twice doesn't run `claude --version` twice.
+    claudeProblem: async () => {
+      if (!tooOldProblem('claude', (await claude)?.version)) return null;
+      if (tooOldAnswer && Date.now() - tooOldAnswer.at < TOO_OLD_CACHE_MS) return tooOldAnswer.problem;
+      const looked = await claudeUpdater.refresh();
+      const problem = tooOldProblem('claude', (await claude)?.version);
+      // A busy updater looked at nothing: the answer comes from the old lookup, and is not kept.
+      if (looked) tooOldAnswer = { at: Date.now(), problem };
+      return problem;
+    },
     isOpenElsewhere: (id) => !hosts.has(id) && liveList().some((l) => l.sessionId === id),
     stopLeftover: (id) => {
       const leftover = liveList().find((l) => l.sessionId === id && l.leftover);
@@ -1663,9 +2566,14 @@ export function createEngine(options: EngineOptions): Engine {
       return true;
     },
     refreshLive: scanLive,
-    sessionCwd: (id) => sessions.get(id)?.cwd ?? liveList().find((l) => l.sessionId === id)?.cwd ?? null,
+    // Where a session starts: where it moved to, else where it started; never a folder that is gone (`liveFolder`).
+    sessionCwd: (id) => liveFolder(id, sessionFolders.get(id) ?? sessions.get(id)?.cwd ?? liveList().find((l) => l.sessionId === id)?.cwd ?? null),
+    ensureFolder: async (id) => {
+      await moveIfGone(id);
+    },
     sessionProfile,
     ...hostEvents,
+    onIdChanged: (from, to) => sessionContinuedAs(from, to),
     installedPlugins: (profileId) => installedPlugins(profiles.runtime(profileId).configDir),
     // Mods draw only in this app's windows: none of these reach paired phones or the companion.
     mods: {
@@ -1696,7 +2604,12 @@ export function createEngine(options: EngineOptions): Engine {
     orchestratorServer,
     sessionsServer,
     isOrchestrator: (id) => orchestrator.isOrchestrator(id),
-    appendSystemFor: (id) => orchestrator.systemTextFor(id),
+    appendSystemFor: (id) => companions.systemTextFor(id) ?? orchestrator.systemTextFor(id),
+    systemOutdated: (id, startedWith) => companions.systemOutdated(id, startedWith),
+    // A companion's own session keeps to its projects as they are at each call (#424): the hook reads them then.
+    scopeGuardFor: (cwd) => (companions.ofFolder(cwd) ? (name, input) => companions.scopeCheck(cwd, name, input) : undefined),
+    allowFolder: (id, folder) => companions.allowFolder(id, folder),
+    askerFor: (id) => companions.ofSession(id)?.name ?? null,
     planModeInstructionsFor: (cwd) => projects.defaultsOf(addedProjectOfCwd(cwd) ?? resolver.resolve(cwd).root).planModeInstructions?.trim() || null,
     models: appState.get('models') as ModelOption[] | null,
     onModels: (models) => {
@@ -1729,27 +2642,39 @@ export function createEngine(options: EngineOptions): Engine {
     return profileId ? providerProfiles.adapter(profileId) : undefined;
   };
   /** Other providers' sessions (GitHub Copilot), run through their drivers, reporting like Claude Code's hosts. */
-  /** Main sends Settings › Conversation › Let the agent mark its key sentences at start and after each change. */
-  let skimMarksOn = true;
+  /** Main sends Settings › Conversation › Let the agent mark its key sentences (on only in Skim) at start and after each change. */
+  let skimMarksOn = false;
+  /** Set once shared memory exists (it needs the memory service): what a Codex or Copilot session gets of the personal memory. */
+  let personalMemoryFor: (provider: OptionalProvider) => { text: string; dir: string } | null = () => null;
   const providerHosts = new ProviderHosts({
+    profileName: (id) => profiles.snapshot().profiles.find((p) => p.id === id)?.name ?? null,
+    personalMemory: (provider) => personalMemoryFor(provider),
     providers: () => providerProfiles.adapters(),
     browserServer,
     orchestratorServer,
     sessionsServer,
     isOrchestrator: (id) => orchestrator.isOrchestrator(id),
-    appendSystemFor: (id) => orchestrator.systemTextFor(id),
+    appendSystemFor: (id) => companions.systemTextFor(id) ?? orchestrator.systemTextFor(id),
+    systemOutdated: (id, startedWith) => companions.systemOutdated(id, startedWith),
+    askerFor: (id) => companions.ofSession(id)?.name ?? null,
     appendSystem: () => (skimMarksOn ? SKIM_MARKS_PROMPT : null),
     profileOf: providerProfileOf,
-    sessionCwd: (id) => sessions.get(id)?.cwd ?? null,
+    // Where it moved to, as for Claude Code's sessions; never a folder that is gone.
+    sessionCwd: (id) => liveFolder(id, sessionFolders.get(id) ?? sessions.get(id)?.cwd ?? null),
     openElsewhere: async (adapter, id) => (await adapter.inUse?.(id)) ?? false,
     readOnly: (id) => runner?.isReadOnly(id) ?? false,
+    planApproved: (id, plan) => runner?.planApproved(id, plan) ?? null,
+    autoAnswer: (request) => runner?.autoAnswer(request) ?? null,
     links: hostLinks,
     ephemeral,
     keepNotes: (id, messages) => providerNotes.add(id, messages),
+    limits,
     settings: sessionSettings,
     upNext,
     onUpNext: (sessionId, queue) => broadcast('upNext.changed', { sessionId, queue }),
+    commandsChanged: () => broadcast('commands.changed', {}),
     ...hostEvents,
+    onToolOutput: (id, toolUseId, update) => toolOutputs.update(id, toolUseId, update),
     onCreated: (id, cwd) => {
       hostEvents.onCreated(id);
       startedFolders.set(id, cwd);
@@ -1797,7 +2722,7 @@ export function createEngine(options: EngineOptions): Engine {
    * Starts a session with another provider in `cwd` (a worktree `createSession` made, or the folder as it checked it
    * out): only the message, the model (with its effort), the mode and the worktree's setup apply.
    */
-  const createProviderSession = async (params: Pick<CreateSessionParams, 'cwd' | 'prompt' | 'attachments' | 'model' | 'effort' | 'permissionMode'> & { profileId: string; readOnly?: boolean; orchestrator?: boolean; appendSystem?: string | null; beforeFirstMessage?: (sessionId: string) => Promise<void> }) => {
+  const createProviderSession = async (params: Pick<CreateSessionParams, 'cwd' | 'prompt' | 'attachments' | 'model' | 'effort' | 'permissionMode'> & { profileId: string; readOnly?: boolean; unattended?: boolean; orchestrator?: boolean; appendSystem?: string | null; beforeFirstMessage?: (sessionId: string) => Promise<void> }) => {
     // A model or mode from Claude Code's defaults (a project's, a schedule's) is left out when the provider has no such one.
     const driver = providerProfiles.adapter(params.profileId)?.driver;
     const models = params.model && driver ? await driver.models().catch(() => []) : [];
@@ -1805,32 +2730,35 @@ export function createEngine(options: EngineOptions): Engine {
     const model = picked?.value ?? null;
     // An effort only for a model that takes it, and at a level it has.
     const effort = picked?.supportsEffort && params.effort && (picked.efforts ?? [params.effort]).includes(params.effort) ? params.effort : null;
-    const sessionId = await providerHosts.create({ profileId: params.profileId, cwd: params.cwd, prompt: params.prompt, attachments: params.attachments, model, effort, permissionMode: params.permissionMode, ...(params.readOnly ? { readOnly: true } : {}), ...(params.orchestrator ? { orchestrator: true } : {}), ...(params.appendSystem ? { appendSystem: params.appendSystem } : {}), ...(params.beforeFirstMessage ? { beforeFirstMessage: params.beforeFirstMessage } : {}) });
+    const sessionId = await providerHosts.create({ profileId: params.profileId, cwd: params.cwd, prompt: params.prompt, attachments: params.attachments, model, effort, permissionMode: params.permissionMode, ...(params.readOnly ? { readOnly: true } : {}), ...(params.unattended ? { unattended: true } : {}), ...(params.orchestrator ? { orchestrator: true } : {}), ...(params.appendSystem ? { appendSystem: params.appendSystem } : {}), ...(params.beforeFirstMessage ? { beforeFirstMessage: params.beforeFirstMessage } : {}) });
     void sessions.refresh();
     return { sessionId };
   };
-  /** The profile a pipeline step of another provider runs with: the first of that provider's (Settings › Profiles). */
-  const stepProviderProfile = (provider: OptionalProvider): string => {
-    const profile = profiles.providerProfiles().find((p) => p.provider === provider);
+  /**
+   * The profile a pipeline step of another provider runs with: the run's own when New session picked one of that
+   * provider's, else the first of that provider's (Settings › Profiles).
+   */
+  const stepProviderProfile = (provider: OptionalProvider, runProfileId: string | null = null): string => {
+    const all = profiles.providerProfiles();
+    const profile = all.find((p) => p.provider === provider && p.id === runProfileId) ?? all.find((p) => p.provider === provider);
     if (!profile) throw new Error(`Add a ${PROVIDER_NAMES[provider]} profile in Settings › Profiles to run this step.`);
     return profile.id;
   };
-  /**
-   * Forks another provider's step for the next one: the whole session (its provider's fork keeps no prompt), then the
-   * prompt, with the step's model, effort and mode for the resume.
-   */
-  const forkProviderStep = async (params: { from: string; prompt: string; model: string | null; effort: Effort | null; permissionMode: PermissionMode }): Promise<string> => {
-    if (!source.fork) throw new Error('Forking is not available');
-    const last = (await source.messages(params.from)).at(-1)?.uuid;
-    if (!last) throw new Error('That step has no conversation to fork yet.');
-    const forked = await source.fork(params.from, last);
-    owned.add(forked);
-    markOwned.run(forked, Date.now());
-    await sessions.refresh();
-    sessionSettings.set(forked, { model: params.model, effort: params.effort, permissionMode: params.permissionMode });
-    await providerHosts.send({ sessionId: forked, text: params.prompt, attachments: [] });
-    return forked;
-  };
+  /** Forks another provider's step for the next one (`pipelines/providerFork.ts`), as a session of this app. */
+  const forkProviderStep = (params: ProviderForkParams): Promise<string> =>
+    forkStep(
+      {
+        source,
+        hosts: providerHosts,
+        made: async (forked, settings) => {
+          owned.add(forked);
+          markOwned.run(forked, Date.now());
+          await sessions.refresh();
+          sessionSettings.set(forked, settings);
+        },
+      },
+      params,
+    );
   recordHostProcesses = () => hostProcesses.record(liveList(), (id) => hosts.has(id));
   recordHostProcesses();
 
@@ -1839,9 +2767,9 @@ export function createEngine(options: EngineOptions): Engine {
   const demoLimitFile = options.demoUsage?.limitFile;
   /** The session the screenshot tour stopped on a made-up limit, to clear it again. */
   let demoLimited: string | null = null;
-  const readDemoLimit = (): { sessionId?: string; kind: string; resetsAt: number; held?: string[] } | null => {
+  const readDemoLimit = (): { sessionId?: string; kind: string; resetsAt: number | null; held?: string[]; resumes?: boolean } | null => {
     try {
-      return JSON.parse(readFileSync(demoLimitFile!, 'utf8')) as { sessionId?: string; kind: string; resetsAt: number; held?: string[] } | null;
+      return JSON.parse(readFileSync(demoLimitFile!, 'utf8')) as { sessionId?: string; kind: string; resetsAt: number | null; held?: string[]; resumes?: boolean } | null;
     } catch {
       return null;
     }
@@ -1859,37 +2787,59 @@ export function createEngine(options: EngineOptions): Engine {
     const held = (wanted.held ?? []).map((text, i) => ({ id: `demo-held-${i}`, text, attachments: [], createdAt: Date.now() }));
     upNext.save(wanted.sessionId, held);
     broadcast('upNext.changed', { sessionId: wanted.sessionId, queue: held.map(summarise) });
-    limits.hit(sessionProfile(wanted.sessionId), wanted.sessionId, { kind: wanted.kind, resetsAt: wanted.resetsAt, message: null });
+    limits.hit(sessionProfile(wanted.sessionId), wanted.sessionId, { kind: wanted.kind, resetsAt: wanted.resetsAt, message: null, ...(wanted.resumes === false ? { resumes: false } : {}) });
   };
   if (demoLimitFile) watchFile(demoLimitFile, { interval: 200 }, demoLimit);
 
   // --- Catch-up -----------------------------------------------------------------------------------------------------
   /** Main sends Settings › Conversation › Catch-up's "Write catch-up summaries with Haiku" at start and after each change. */
-  let catchUpSummaries = true;
+  let catchUpSummaries = false;
   const catchUpUsage = new CatchUpUsageStore(cache.db);
+  /** When Claude Code can't run, a provider session's own agent writes the helper's answer (`Summarizer.fallback`). */
+  const catchUpFallback = providerFallback({
+    // A provider profile only: a Claude Code session never falls back to a provider.
+    providerProfileOf: (id) => {
+      const profileId = providerProfileOf(id);
+      return profileId && profiles.providerOf(profileId) !== 'claude' ? profileId : undefined;
+    },
+    canAnswerOnce: (id) => providerHosts.canAnswerOnce(id),
+    cheapModel: (id) => providerHosts.cheapModel(id),
+    answerOnce: (params) => providerHosts.answerOnce(params),
+    asker: providerAsker,
+    // On the provider profile's scope (its folder), as Fit with AI's tokens are.
+    record: (profileId, sessionId, usage) => {
+      for (const { model, tokens } of usage) catchUpUsage.record({ id: `catchup-${randomUUID()}:${model}`, scope: helperScope(profileId), at: Date.now(), model, sessionId, tokens });
+      broadcast('usage.tokens', { profileIds: [profileId], scan: null });
+    },
+    log,
+  });
+  /** A helper's tokens for Usage's Catch-up summaries, on the profile the call ran on (Claude's, or the picked provider's). */
+  const recordCatchUp = (profileId: string, entry: Omit<CatchUpUsageEntry, 'scope'>) => {
+    catchUpUsage.record({ ...entry, scope: helperScope(profileId) });
+    broadcast('usage.tokens', { profileIds: [profileId], scan: null });
+  };
   const summarizer = new Summarizer({
+    fallback: catchUpFallback,
     sdk,
     env: envFor,
     claudePath: async () => (await claude)?.path,
     ephemeral,
     // The call ran on the session's profile, so its tokens count on that login's usage.
-    record: (profileId, entry) => {
-      catchUpUsage.record({ ...entry, scope: scopeOf(profiles.runtime(profileId).configDir) });
-      broadcast('usage.tokens', { profileIds: [profileId], scan: null });
-    },
+    record: recordCatchUp,
+    preferred,
     log,
     ...(options.stubCatchUp ? { stub: stubAnswer } : {}),
   });
   /** Ask Claude to commit: Haiku reads the change (up to about 10,000 tokens), so it has longer than a summary. */
+  const usableCommitMessage = (text: string) => parseCommitMessage(text) !== null;
   const commitWriter = new Summarizer({
+    fallback: catchUpFallback,
     sdk,
     env: envFor,
     claudePath: async () => (await claude)?.path,
     ephemeral,
-    record: (profileId, entry) => {
-      catchUpUsage.record({ ...entry, scope: scopeOf(profiles.runtime(profileId).configDir) });
-      broadcast('usage.tokens', { profileIds: [profileId], scan: null });
-    },
+    record: recordCatchUp,
+    preferred,
     log,
     what: 'Commit message',
     startMs: 15_000,
@@ -1905,10 +2855,8 @@ export function createEngine(options: EngineOptions): Engine {
     env: envFor,
     claudePath: async () => (await claude)?.path,
     ephemeral,
-    record: (profileId, entry) => {
-      catchUpUsage.record({ ...entry, scope: scopeOf(profiles.runtime(profileId).configDir) });
-      broadcast('usage.tokens', { profileIds: [profileId], scan: null });
-    },
+    record: recordCatchUp,
+    preferred,
     log,
     what: 'Day in short',
     startMs: 15_000,
@@ -1929,12 +2877,45 @@ export function createEngine(options: EngineOptions): Engine {
       const runtimes = new Set(profiles.runtimes().map((p) => p.id));
       const fallback = runtimes.has(profiles.defaultId()) ? profiles.defaultId() : profiles.runtimes()[0]?.id;
       const profileId = sessionIds.map((id) => sessions.get(id)?.profileId).find((id) => id && runtimes.has(id)) ?? fallback;
-      return profileId ? dayWriter.ask(profileId, 'activity', input, system) : Promise.resolve(null);
+      return profileId ? dayWriter.ask(profileId, 'activity', input, system, (text) => parseDaySummary(text) !== null) : Promise.resolve(null);
     },
     useModel: () => activitySummaries,
   });
-  /** Where a session works now: its process's folder (a worktree once it has one), else what its transcript says. */
-  const sessionCwd = (id: string) => hosts.list().hosts.find((h) => h.sessionId === id)?.cwd ?? sessions.get(id)?.cwd ?? liveList().find((l) => l.sessionId === id)?.cwd ?? null;
+  /**
+   * Where a session works now: its process's folder (a worktree once it has one), else where it moved to, else what its
+   * transcript says.
+   */
+  const sessionCwd = (id: string) => hosts.list().hosts.find((h) => h.sessionId === id)?.cwd ?? sessionFolders.get(id) ?? sessions.get(id)?.cwd ?? liveList().find((l) => l.sessionId === id)?.cwd ?? null;
+  /**
+   * Moves a session to `to`: kept (`SessionFolders`), said in the session, and its Claude Code process starts again
+   * there (now when idle, else once its turn is over, `HostManager.move`).
+   */
+  const moveSession = (sessionId: string, from: string, to: string, why: 'removed' | 'asked') => {
+    sessionFolders.set(sessionId, to, from);
+    log('info', `Session ${sessionId}: ${why === 'removed' ? `${from} was removed` : `moved from ${from}`}, now in ${to}`);
+    transcripts.notice(sessionId, moveNotice(from, to, why, Date.now()));
+    return hosts.move(sessionId, to);
+  };
+  /** Where a session whose folder `gone` was removed goes on: the repository's main checkout, or the nearest folder above. */
+  const folderAfter = (sessionId: string, gone: string) => folderInstead(gone, { home: homedir(), projectRoot: sessions.get(sessionId)?.projectRoot ?? null });
+  /**
+   * `cwd` for a session, unless that folder is gone (an agent removed its own worktree): then the session moves
+   * (`folderAfter`), and that is the answer. The removed folder is never made again.
+   */
+  const liveFolder = (sessionId: string, cwd: string | null): string | null => {
+    if (!cwd || isFolder(cwd)) return cwd;
+    const to = folderAfter(sessionId, cwd);
+    void moveSession(sessionId, cwd, to, 'removed').catch((error: Error) => log('warn', `Moving ${sessionId} to ${to} failed: ${error.message}`));
+    return to;
+  };
+  /** Before a message, a turn's end, a terminal or a run: a session whose folder is gone moves, and waits for its process to start again there. */
+  const moveIfGone = async (sessionId: string): Promise<string | null> => {
+    const cwd = sessionCwd(sessionId);
+    if (!cwd || isFolder(cwd)) return cwd;
+    const to = folderAfter(sessionId, cwd);
+    await moveSession(sessionId, cwd, to, 'removed');
+    return to;
+  };
   touchGit = (id) => {
     const cwd = sessionCwd(id);
     if (cwd) gitStatus.touch(cwd);
@@ -1949,7 +2930,7 @@ export function createEngine(options: EngineOptions): Engine {
     profileOf: sessionProfile,
     agentOf: (id) => agentName(providerAdapterOf(id)?.id),
     changes: (cwd) => gitStatus.changes(cwd, 'uncommitted').catch(() => null),
-    summarize: (profileId, sessionId, input, system) => summarizer.ask(profileId, sessionId, input, system),
+    summarize: (profileId, sessionId, input, system, accept) => summarizer.ask(profileId, sessionId, input, system, accept),
     useModel: () => catchUpSummaries,
     emit: (sessionId, card) => broadcast('catchup.changed', { sessionId, catchUp: card }),
     log,
@@ -1961,6 +2942,8 @@ export function createEngine(options: EngineOptions): Engine {
   const catchUpOnInfo = (info: SessionHostInfo) => {
     const before = hostStates.get(info.sessionId);
     hostStates.set(info.sessionId, info.state);
+    // A question's own folder keeps its last activity, for a later cleanup of quiet ones (a no-op for any other session).
+    if (before !== info.state) questions.touch(info.sessionId);
     if (info.state === 'error' && (before === 'running' || before === 'needs-you')) {
       quietly(catchUp.turnEnded(info.sessionId, { ok: false, error: info.error }));
       // A crash ends the turn without a `result`: a pipeline's step stops on it.
@@ -2020,6 +3003,155 @@ export function createEngine(options: EngineOptions): Engine {
 
   const actions = new ActionStore(cache.db);
   const savedPrompts = new SavedPromptStore(cache.db);
+  /** The projects' canvases (docs/canvases.md): one process per canvas and folder, trusted like a shared action. */
+  let canvasRunner: CanvasRunner | null = null;
+  /** Seshboard's own folder (`~/.seshboard`, `~/.seshboard-dev` for a development build): your canvases and sync's clone. */
+  const seshboardDir = options.seshboardHome ?? join(options.dataDir, 'seshboard-home');
+  let canvasPrefs: CanvasPrefsMessage = { folder: '', idleMinutes: 5, prefs: {} };
+  /** Your canvases folder: the one picked in Settings › Canvases, else `canvases` in Seshboard's own folder. */
+  const pickedCanvasesFolder = () => (canvasPrefs.folder && !myFolderProblem(canvasPrefs.folder, seshboardDir) ? canvasPrefs.folder : null);
+  const myCanvasesFolder = () => pickedCanvasesFolder() ?? defaultMyFolder(seshboardDir);
+  /** Each project's git remote, read once: one of your canvases knows its projects by it. */
+  const remotes = new Map<string, string | null>();
+  const remoteOf = (root: string): string | null => {
+    if (!remotes.has(root)) remotes.set(root, originRemote(resolver.resolve(root).gitDir));
+    return remotes.get(root) ?? null;
+  };
+  /** Sync's project links on this computer, once sync is set up below: how a canvas's `seshboard-project:<id>` finds its folder. */
+  let linkedFolderOf: ((projectId: string) => string | null) | null = null;
+  const canvases = new CanvasHost({
+    runner: () => canvasRunner,
+    projectRoot: (folder) => resolver.resolve(folder).root,
+    checkout: (cwd) => {
+      const location = resolver.resolve(cwd);
+      return location.worktree?.path ?? location.root;
+    },
+    remote: (root) => remoteOf(root),
+    linkedFolder: (projectId) => linkedFolderOf?.(projectId) ?? null,
+    projectByRemote: (remote) => {
+      const wanted = remote.toLowerCase();
+      return listProjects().find((p) => p.added && remoteOf(p.root)?.toLowerCase() === wanted)?.root ?? null;
+    },
+    myFolder: () => myCanvasesFolder(),
+    myPref: (id) => ({ on: canvasPrefs.prefs[id]?.on !== false, idleMs: canvasIdleMs(canvasPrefs.prefs[id], canvasPrefs.idleMinutes) }),
+    idleMs: () => canvasPrefs.idleMinutes * 60_000,
+    projectOff: (root) => projects.defaultsOf(root).canvasesOff ?? [],
+    dataRoot: join(options.dataDir, 'canvases'),
+    isTrusted: (root, hash) => actions.isTrustedHash(root, hash),
+    trust: (root, hash) => actions.trustHash(root, hash),
+    changed: (folder) => broadcast('canvases.changed', { folder }),
+    compose: (folder, id, message) => broadcast('canvases.compose', { folder, id, ...message }),
+    openUrl: (folder, id, url) => broadcast('canvases.openUrl', { folder, id, url }),
+    // What a canvas reads and asks for (`host.sessions`, `host.usage`, …): what Seshboard's own views show.
+    calls: new CanvasCalls({
+      sessions: () => companionSessions({ summaries: sessions.snapshot().sessions, live: liveList(), ...hosts.list(), kept: keptSessions() }, { scope: 'all', archiveAfterDays: retention.archiveAfterDays }),
+      repoOf: (root) => /^github\.com\/(.+\/.+)$/i.exec(remoteOf(root) ?? '')?.[1] ?? null,
+      prsOf: (id) => linkStore.prsOf(id).map(({ repo, number, url, state }) => ({ repo, number, url, state })),
+      showSession: (folder, id, sessionId) => broadcast('canvases.showSession', { folder, id, sessionId }),
+      openFile: async (path, line) => void (await openPathInEditor(path, line ?? undefined)),
+      // Every profile with plan usage: Claude Code's, and a provider's whose driver reports it (Codex). Copilot's answers null.
+      profiles: () => profiles.exportEntries().map((p) => ({ id: p.id, name: p.name })),
+      hasProfile: (id) => profiles.has(id),
+      defaultProfile: () => profiles.defaultId(),
+      planUsage: (profileId) => planUsage(profileId, false),
+      tokens: (profileId, params) => insights.breakdown(profileId, params),
+      activity: (params) => activity.range(params),
+      notify: (folder, id, name, title, body) => broadcast('canvases.notice', { folder, id, name, title, body }),
+      timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+      now: () => Date.now(),
+      projectByRepo: (repo) => {
+        const wanted = `github.com/${repo}`.toLowerCase();
+        return listProjects().find((p) => p.added && remoteOf(p.root)?.toLowerCase() === wanted)?.root ?? null;
+      },
+      projectRoot: (folder) => resolver.resolve(folder).root,
+      projectName: (root) => listProjects().find((p) => p.root === root)?.name ?? basename(root),
+      pullRequest: async (repo, number) => {
+        const found = await github.detail('pr', repo, number);
+        if (!found || !('headRefName' in found) || !found.headRefName) return null;
+        const fork = found.isCrossRepository === true;
+        return { title: found.title, branch: fork && found.headOwner ? `${found.headOwner}/${found.headRefName}` : found.headRefName, fork };
+      },
+      askStart: (caller, starts) =>
+        new Promise<boolean>((resolve) => {
+          const askId = randomUUID();
+          const done = (allow: boolean) => {
+            clearTimeout(timer);
+            canvasStartAsks.delete(askId);
+            broadcast('canvases.startDone', { askId });
+            resolve(allow);
+          };
+          // Nobody answered (the window closed, or the dialog went unseen): nothing starts.
+          const timer = setTimeout(() => done(false), CANVAS_START_ASK_MS);
+          timer.unref?.();
+          canvasStartAsks.set(askId, done);
+          broadcast('canvases.startAsk', { askId, folder: caller.folder, id: caller.id, name: caller.name, starts: starts.map((s) => ({ cwd: s.cwd, projectName: s.projectName, text: s.text, title: s.title, pullRequest: s.pullRequest ? { repo: s.pullRequest.repo, number: s.pullRequest.number, title: s.pullRequest.title } : null })) });
+        }),
+      // Without a title of its own, the first line of what it was asked, as a queued item's.
+      start: (draft, title) => startScheduled(draft, title ?? (draft.prompt.split('\n')[0] ?? '').trim().slice(0, 80)),
+      companions: () => companions.infos().map((c) => ({ id: c.id, name: c.name, paused: c.paused, projects: c.reach === 'anywhere' ? null : c.projects })),
+    }),
+    branch: (folder) => resolver.branch(resolver.resolve(folder)),
+    logged: (folder, id) => broadcast('canvases.logged', { folder, id }),
+    projectByRepo: (repo) => {
+      const wanted = `github.com/${repo}`.toLowerCase();
+      return listProjects().find((p) => p.added && remoteOf(p.root)?.toLowerCase() === wanted)?.root ?? null;
+    },
+    companionNamed: (wanted) => {
+      const all = companions.infos();
+      const found = all.find((c) => c.id === wanted) ?? all.find((c) => c.name.localeCompare(wanted, undefined, { sensitivity: 'accent' }) === 0);
+      return found ? { id: found.id, name: found.name } : null;
+    },
+    githubItem: async (repo, number, type) => {
+      for (const kind of type ? [type] : (['pr', 'issue'] as const)) {
+        const found = await github.detail(kind, repo, number).catch(() => null);
+        if (found) return { type: kind, title: found.title, url: found.url };
+      }
+      return null;
+    },
+  });
+  canvasSessionsHook = () => canvases.sessionsChanged();
+  // Attention (Settings › Attention): each session's waits, from the same states main and the window colour by.
+  const attentionRecorder = new AttentionRecorder(cache.db);
+  let attentionQueued = false;
+  const recordAttention = () => {
+    const hostList = [...hosts.list().hosts, ...smokeHosts.values()];
+    const live = liveList().filter((entry) => !ephemeral.has(entry.sessionId));
+    const ids = new Set([...hostList.map((h) => h.sessionId), ...live.map((l) => l.sessionId), ...hosts.list().permissions.map((p) => p.sessionId)]);
+    const summaries = new Map([...ids].flatMap((id) => {
+      const summary = sessions.get(id);
+      return summary ? [[id, summary] as const] : [];
+    }));
+    attentionRecorder.update(sessionAttentions({ hosts: hostList, permissions: hosts.list().permissions, sessions: summaries, live, external: true }));
+  };
+  // Several events arrive together (a turn ends: its host, its summary): one look after them.
+  attentionHook = () => {
+    if (attentionQueued) return;
+    attentionQueued = true;
+    queueMicrotask(() => {
+      attentionQueued = false;
+      try {
+        recordAttention();
+      } catch (error) {
+        log('warn', `Recording a wait failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    });
+  };
+  /** The smoke test's made-up waits, to take away again (`smokeAttentionWaits`). */
+  let smokeAttentionClear: (() => void) | null = null;
+  /** You answered or opened a waiting session: a check-in (once in five minutes), which the title bar's chip shows. */
+  const attentionCheckIn = () => {
+    const at = attentionRecorder.checkIn();
+    if (at !== null) broadcast('attention.checkedIn', { at });
+  };
+  /** A canvas's refusal as the window reads it (UNTRUSTED, CHANGED, NOT_FOUND), anything else as it is. */
+  const canvasViewers = new WeakSet<object>();
+  const canvasCall = async <T>(run: () => T | Promise<T>): Promise<T> => {
+    try {
+      return await run();
+    } catch (error) {
+      throw error instanceof CanvasError ? new RpcError(error.code, error.message) : error;
+    }
+  };
   /** A pull (or anyone) changing a project's .seshboard.json updates its shared actions and prompts in every window. */
   const sharedFileWatcher = new SharedFileWatcher((root) => {
     broadcast('actions.changed', { root });
@@ -2040,6 +3172,8 @@ export function createEngine(options: EngineOptions): Engine {
   const smokeHosts = new Map<string, HostInfo>();
   /** The stand-ins holding a made-up permission prompt (`needs-you`). */
   const smokePermissions = new Set<string>();
+  /** The stand-ins that ask a question rather than a command (`smokeQueueHost`'s `question`), by session id. */
+  const smokeQuestions = new Map<string, string>();
   /** Main sends the focus limit (`setQueueFocus`): an item that starts by itself waits for a free slot instead of asking. */
   let queueFocus: { limit: number | null; countExternal: boolean } = { limit: null, countExternal: false };
   /**
@@ -2071,13 +3205,15 @@ export function createEngine(options: EngineOptions): Engine {
   };
   /** How many sessions count toward the focus limit now: the same count as the window's (without other computers'). */
   const focusCount = () => {
-    const hostMap = new Map<string, HostInfo>([...hosts.list().hosts, ...smokeHosts.values()].map((h) => [h.sessionId, h]));
+    const hostMap = new Map<string, HostInfo>([...hosts.list().hosts, ...smokeHosts.values()].map((h) => [h.sessionId, withAwake(h)]));
     const live = new Map(liveList().map((l) => [l.sessionId, l]));
     const summaries = new Map([...hostMap.keys(), ...live.keys()].flatMap((id) => {
       const summary = sessions.get(id);
       return summary ? [[id, summary] as const] : [];
     }));
-    return focusSessions({ hosts: hostMap, live, sessions: summaries, permissions: hosts.list().permissions, countExternal: queueFocus.countExternal }).length;
+    // A companion's own chat is talk with its sessions, never a piece of work of yours (#424).
+    const companionChats = new Set(companions.infos().flatMap((c) => (c.sessionId ? [c.sessionId] : [])));
+    return focusSessions({ hosts: hostMap, live, sessions: summaries, permissions: hosts.list().permissions, countExternal: queueFocus.countExternal, companionChats }).length;
   };
   /**
    * Where a queued or triggered draft starts: a worktree with a made-up name, or the current checkout on its branch. A
@@ -2098,7 +3234,14 @@ export function createEngine(options: EngineOptions): Engine {
   /** The usage limit a queued item's profile is at: its own profile, else its project's. */
   const queueLimit = (item: LaterItem) => limits.of(item.profileId && profiles.has(item.profileId) ? item.profileId : folderProfile(item.cwd));
   /** Starts a queued item, as Start does and as an item that starts by itself does. */
-  const startQueued = async (item: LaterItem) => {
+  const startQueued = async (queued: LaterItem) => {
+    // A trigger's event that waited in the queue is looked at again first (`engineGlue.ts`).
+    const item = await lookAgainQueued(queued, {
+      look: async (id) => (await triggerWatcher?.beforeQueuedStart(id)) ?? null,
+      get: (id) => later.get(id),
+      remove: (id) => later.remove(id),
+      changed: laterChanged,
+    });
     // The same path as New session: its folder, choices and route, and a worktree with a made-up name.
     const { sessionId } = await createSession(
       {
@@ -2119,7 +3262,7 @@ export function createEngine(options: EngineOptions): Engine {
     laterChanged();
     // A trigger's event that waited in the queue gets its title now, as one that started at once does; so does an
     // orchestrator's start, which goes under it.
-    const title = triggerWatcher?.queuedStarted(item.id, sessionId) ?? orchestrator.itemStarted(item.id, sessionId);
+    const title = triggerWatcher?.queuedStarted(item.id, sessionId) ?? orchestrator.itemStarted(item.id, sessionId) ?? companions.itemStarted(item.id, sessionId);
     if (title) {
       pendingTitles.set(sessionId, title);
       applyTitles([sessionId]);
@@ -2127,17 +3270,23 @@ export function createEngine(options: EngineOptions): Engine {
     return sessionId;
   };
   /** Queued items that start by themselves (#172): the engine decides, so they start once, with or without a window. */
-  /** The smoke test must never send a prompt to Claude: there an item leaves the queue as if it had started. */
-  const startQueuedOrStub = options.stubQueueStarts
-    ? async (item: LaterItem) => {
-        const sessionId = `smoke-started-${randomUUID()}`;
-        later.started(item.id, sessionId);
-        laterChanged();
-        triggerWatcher?.queuedStarted(item.id, sessionId);
-        orchestrator.itemStarted(item.id, sessionId);
-        return sessionId;
-      }
-    : startQueued;
+  /**
+   * The smoke test must never send a prompt to Claude: there an item leaves the queue as if it had started. Either way
+   * one item starts once at a time: Start by hand and the auto-starter both wait for gh's look again first.
+   */
+  const startQueuedOrStub = oncePerItem(
+    options.stubQueueStarts
+      ? async (item: LaterItem) => {
+          const sessionId = `smoke-started-${randomUUID()}`;
+          later.started(item.id, sessionId);
+          laterChanged();
+          triggerWatcher?.queuedStarted(item.id, sessionId);
+          orchestrator.itemStarted(item.id, sessionId);
+          companions.itemStarted(item.id, sessionId);
+          return sessionId;
+        }
+      : startQueued,
+  );
   autoStarter = new QueueAutoStarter({
     store: later,
     sessions: queueSessions,
@@ -2145,6 +3294,10 @@ export function createEngine(options: EngineOptions): Engine {
     limitOf: queueLimit,
     focus: () => ({ limit: queueFocus.limit, count: queueFocus.limit === null ? 0 : focusCount() }),
     start: startQueuedOrStub,
+    // A trigger's item stays held while its triggers are off, outside active hours or above the usage guard.
+    held: (item) => triggerWatcher?.queuedHeld(item.id) ?? false,
+    // After a restart, a schedule's run or a trigger's event the cap held starts again once a slot frees.
+    capHeld: (item) => (triggerWatcher ? triggerWatcher.capsItem(item.id) : null),
     changed: laterBroadcast,
     started: (event) => broadcast('later.autoStarted', event),
     skipped: (event) => broadcast('later.autoSkipped', event),
@@ -2156,8 +3309,9 @@ export function createEngine(options: EngineOptions): Engine {
    * A stand-in session this app "runs" (`stubQueueStarts` only): the smoke test drives one through a turn, and the
    * screenshots' demo shows a session queued items start after (`DemoUsage.queueHosts`).
    */
-  const standInHost: Engine['smokeQueueHost'] = ({ sessionId, cwd, state, outcome, compacting, apiRetry, fast, suggestion }) => {
+  const standInHost: Engine['smokeQueueHost'] = ({ sessionId, cwd, state, outcome, compacting, apiRetry, fast, suggestion, question }) => {
     if (!options.stubQueueStarts) return;
+    if (state === 'needs-you' && question && !smokePermissions.has(sessionId)) smokeQuestions.set(sessionId, question);
     const before = smokeHosts.get(sessionId);
     const info: HostInfo = {
       ...(before ?? {
@@ -2186,12 +3340,20 @@ export function createEngine(options: EngineOptions): Engine {
       ...(fast ? { model: SMOKE_FAST_MODEL.value, fastModeBlocked: fast.blocked, ...(fast.on ? { fastMode: 'on' as const } : {}) } : {}),
       promptedAt: state === 'running' ? Date.now() : (before?.promptedAt ?? null),
     };
+    // Its turn is over: the first of its Up next goes, as a real host sends it, and it works again (`standInEnqueue`).
+    if (state === 'idle' && info.queue.length) {
+      const [next, ...rest] = info.queue;
+      appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'send', sessionId, text: next!.text, from: 'queue', attachments: next!.attachments.length })}\n`);
+      Object.assign(info, { queue: rest, state: 'running', promptedAt: Date.now() });
+    }
     if (state === 'idle' && outcome) autoStarter?.turnEnded(sessionId, { ok: outcome === 'clean', stopped: outcome === 'stopped' });
     // A stand-in an orchestrator started tells it how the turn ended, as a real session's does.
     if (state === 'idle' && outcome) orchestrator.turnEnded(sessionId, outcome, null);
+    if (state === 'idle' && outcome) companions.turnEnded(sessionId, outcome, null);
     if (state === 'closed') smokeHosts.delete(sessionId);
     else smokeHosts.set(sessionId, info);
     if (fast || before?.model === SMOKE_FAST_MODEL.value) broadcast('models.changed', { models: withStandInModel(hosts.listModels()) });
+    awakeForLink(info);
     awake.update(sessionId, info);
     broadcast('session.host', withAwake(info));
     // Waiting for you: a permission prompt, as a host asks one, until the session moves on.
@@ -2200,30 +3362,81 @@ export function createEngine(options: EngineOptions): Engine {
       smokePermissions.add(sessionId);
       broadcast('session.permission', smokePermission(sessionId));
     } else if (state !== 'needs-you' && smokePermissions.delete(sessionId)) {
+      smokeQuestions.delete(sessionId);
       broadcast('session.permissionResolved', { requestId, sessionId });
     }
     autoStarter?.onHost(info);
   };
+  /**
+   * A stand-in's Up next (`stubQueueStarts` only): changes it and tells the windows, as a real host does. Its queue goes
+   * one at a time when the smoke test ends its turn (`standInHost` with `idle`).
+   */
+  const standInQueue = (sessionId: string, change: (queue: QueuedMessage[]) => QueuedMessage[]): void => {
+    const info = smokeHosts.get(sessionId);
+    if (!info) return;
+    const next: HostInfo = { ...info, queue: change([...info.queue]) };
+    smokeHosts.set(sessionId, next);
+    broadcast('session.host', withAwake(next));
+  };
+  /** What you send a working stand-in waits in its Up next: its id, or null when it is idle or not a stand-in. */
+  const standInEnqueue = (sessionId: string, text: string, attachments: ReadonlyArray<{ name?: string | undefined }>): string | null => {
+    const info = smokeHosts.get(sessionId);
+    if (!options.stubQueueStarts || !info || (info.state !== 'running' && info.state !== 'needs-you')) return null;
+    const id = randomUUID();
+    standInQueue(sessionId, (queue) => [...queue, { id, text, attachments: attachments.map((a) => a.name ?? 'image'), createdAt: Date.now() }]);
+    return id;
+  };
+  /** A stand-in's queued message, taken out (Remove, Edit) or sent now: null when it has no such message. */
+  const standInDequeue = (sessionId: string, id: string): QueuedMessage | null => {
+    const found = smokeHosts.get(sessionId)?.queue.find((m) => m.id === id) ?? null;
+    if (found) standInQueue(sessionId, (queue) => queue.filter((m) => m.id !== id));
+    return found;
+  };
   /** A stand-in's made-up permission prompt, as a host sends one. */
-  const smokePermission = (sessionId: string): PermissionRequest => ({
-    requestId: `smoke-permission-${sessionId}`,
-    sessionId,
-    toolName: 'Bash',
-    toolUseId: null,
-    input: { command: 'echo smoke' },
-    title: 'Claude wants to run echo smoke',
-    description: null,
-    decisionReason: null,
-    blockedPath: null,
-    alwaysLabel: null,
-    agentId: null,
-    createdAt: Date.now(),
-  });
+  /** The folder outside its projects a companion's stand-in chat reaches for, so its card offers Always allow (#424). */
+  const smokeOutsideFolder = join(options.seshboardHome ?? join(options.dataDir, 'seshboard-home'), 'smoke-shared');
+  const smokePermission = (sessionId: string): PermissionRequest => {
+    const companion = companions.ofSession(sessionId) !== null;
+    const question = smokeQuestions.get(sessionId);
+    if (question !== undefined) {
+      return {
+        requestId: `smoke-permission-${sessionId}`,
+        sessionId,
+        toolName: 'AskUserQuestion',
+        toolUseId: null,
+        input: { questions: [{ question, header: 'Question', multiSelect: false, options: [{ label: 'Yes', description: '' }, { label: 'No', description: '' }] }] },
+        title: null,
+        description: null,
+        decisionReason: null,
+        blockedPath: null,
+        alwaysLabel: null,
+        agentId: null,
+        createdAt: Date.now(),
+      };
+    }
+    return {
+      requestId: `smoke-permission-${sessionId}`,
+      sessionId,
+      toolName: 'Bash',
+      toolUseId: null,
+      input: { command: companion ? `cat ${join(smokeOutsideFolder, 'notes.md')}` : 'echo smoke' },
+      title: companion ? 'Claude wants to read a file outside its projects' : 'Claude wants to run echo smoke',
+      description: null,
+      decisionReason: null,
+      blockedPath: null,
+      alwaysLabel: null,
+      ...(companion ? { alwaysFolder: smokeOutsideFolder } : {}),
+      agentId: null,
+      createdAt: Date.now(),
+    };
+  };
   /** Allow or Deny on a stand-in's prompt (the menu bar's Allow): the session works again, or stops on Deny. */
   const respondStandIn = (requestId: string, decision: PermissionDecision): boolean => {
     const sessionId = requestId.startsWith('smoke-permission-') ? requestId.slice('smoke-permission-'.length) : null;
     const host = sessionId && smokePermissions.has(sessionId) ? smokeHosts.get(sessionId) : undefined;
     if (!host) return false;
+    // Always allow on a companion's card adds the folder, as a real card's does (`HostManager.respond`).
+    if (decision.behavior === 'allow' && decision.folder && companions.ofSession(host.sessionId)) companions.allowFolder(host.sessionId, smokeOutsideFolder);
     standInHost({ sessionId: host.sessionId, cwd: host.cwd, state: decision.behavior === 'allow' ? 'running' : 'idle' });
     return true;
   };
@@ -2253,12 +3466,34 @@ export function createEngine(options: EngineOptions): Engine {
   let scheduleClockOffset = 0;
   const scheduleNow = () => Date.now() + scheduleClockOffset;
   const schedules = new ScheduleStore(cache.db, scheduleNow);
-  const schedulesBroadcast = () => broadcast('schedules.changed', { schedules: schedules.list(), sessions: schedules.sessions() });
+  /** The switches for all schedules, all triggers and each project's triggers, and Triggers settings: this computer's own. */
+  const automation = new AutomationSettingsStore(cache.db, scheduleNow);
+  const schedulesState = () => ({ schedules: schedules.list(), sessions: schedules.sessions(), switch: automation.schedulesSwitch() });
+  const schedulesBroadcast = () => broadcast('schedules.changed', schedulesState());
   /**
    * Runs' titles ("Review open pull requests · Mon 19 Oct"), set the way Rename does once the session has a transcript to
    * write it to: a new session has none until Claude Code writes its first message.
    */
   const pendingTitles = new Map<string, string>();
+  /**
+   * A title Seshboard or you gave a session, lost to Claude Code's AI titles in the part of the transcript the SDK reads
+   * (#419: a session started on this computer by another one kept its title for one turn): written again at the end of
+   * a turn, once Claude Code has written its own. Nothing to do while the SDK still sees it.
+   */
+  const retitle = (sessionId: string) => {
+    setTimeout(() => {
+      void (async () => {
+        await sessions.reread(sessionId);
+        const path = sessions.pathFor(sessionId);
+        const kept = path ? lastCustomTitle(path)?.replace(/\s+/g, ' ').trim() : null;
+        const shown = sessions.get(sessionId)?.title.replace(/…$/, '');
+        if (!kept || shown === undefined || kept.startsWith(shown)) return;
+        await renameSession(sessionId, kept);
+        await sessions.reread(sessionId);
+        log('info', `Kept the title of ${sessionId}: "${kept}"`);
+      })().catch((error: Error) => log('warn', `Could not keep the title of ${sessionId}: ${error.message}`));
+    }, 3_000).unref?.();
+  };
   const applyTitles = (ids: readonly string[]) => {
     for (const id of ids) {
       const title = pendingTitles.get(id);
@@ -2298,7 +3533,7 @@ export function createEngine(options: EngineOptions): Engine {
   const startScheduled = async (draft: LaterDraft, title: string): Promise<string> => {
     // The smoke test never sends a prompt to Claude: the run is recorded with a session that doesn't exist.
     if (options.stubQueueStarts) return `smoke-scheduled-${randomUUID()}`;
-    const { sessionId } = await createSession({
+    const { sessionId, ready } = await createSession({
       cwd: draft.cwd,
       prompt: draft.prompt,
       attachments: draft.attachments ?? [],
@@ -2307,7 +3542,15 @@ export function createEngine(options: EngineOptions): Engine {
       effort: draft.effort ?? null,
       profileId: draft.profileId && profiles.has(draft.profileId) ? draft.profileId : null,
       ...draftWorkspace(draft),
-    });
+    }, { unattended: true });
+    // A schedule or a trigger records its session as started only once its worktree is there (#390). One that can't be
+    // made fails the start, so the trigger tries again and the run says why, instead of a session that never ran and
+    // that nothing finds after a restart.
+    const failed = await ready;
+    if (failed) {
+      hosts.close(sessionId);
+      throw new Error(failed);
+    }
     pendingTitles.set(sessionId, title);
     applyTitles([sessionId]);
     return sessionId;
@@ -2322,8 +3565,42 @@ export function createEngine(options: EngineOptions): Engine {
 
   // --- Event triggers (#180) -----------------------------------------------------------------------------------------
   const triggers = new TriggerStore(cache.db, scheduleNow);
-  const triggersState = () => ({ triggers: triggers.list(), events: triggers.events(), sessions: triggers.sessions() });
+  const triggersState = () => ({ settings: automation.triggerSettings(), projectSwitches: automation.projectSwitches(), triggers: triggers.list(), events: triggers.events(), sessions: triggers.sessions() });
   const triggersBroadcast = () => broadcast('triggers.changed', triggersState());
+  /**
+   * Triggers deleted a moment ago, with their history and their events' item times, for Undo (`triggers.restore`);
+   * kept in memory only, for the last 500 deletes (enough for Undo of a bulk delete).
+   */
+  const deletedTriggers = new DeletedTriggers();
+  /**
+   * The one way a trigger is saved from a person, an agent or a restored version: the same checks, a version in its
+   * history (`by`), and a first look when it is new or its source changed. `expectedUpdatedAt`: the change the saver
+   * last saw (Undo); another one since refuses the save with CONFLICT, before anything changes.
+   */
+  const saveTrigger = (raw: TriggerSave, by: 'you' | 'agent' | 'restore', expectedUpdatedAt?: number): { trigger: Trigger } => {
+    const input = TriggerSave.parse(raw);
+    const stored = input.id ? triggers.get(input.id) : null;
+    if (input.id && !stored) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
+    if (stored && expectedUpdatedAt !== undefined && stored.updatedAt !== expectedUpdatedAt) {
+      throw new RpcError('CONFLICT', 'The trigger changed since. Look at it again first.', { updatedAt: stored.updatedAt });
+    }
+    const problem = triggerProblem({ ...input, draft: input.draft ?? {} });
+    if (problem) throw new RpcError('INVALID', problem);
+    if (input.start?.kind === 'pipeline') {
+      const unfit = pipelineProblem(pipelineStore.get(input.start.pipelineId), input.projectRoot);
+      if (unfit) throw new RpcError('INVALID', `${unfit}.`);
+    }
+    // A trigger belongs to a project, and lives on its Triggers tab: a folder that isn't one yet (Start when… in
+    // New session on any folder) becomes one.
+    if (!input.id && !projects.addedRoots().includes(input.projectRoot) && !questions.contains(input.projectRoot)) projects.add(input.projectRoot);
+    // Left out, a new trigger's waiting list is the one Triggers settings give new triggers; a changed one keeps its own.
+    // Resumed by the save: what came in while it was paused is dealt with as on Resume without a choice.
+    const trigger = triggers.save(input, { waiting: automation.triggerSettings().newTriggers.waiting, onResume: triggerWatcher?.resumeChoice() }, by);
+    triggersBroadcast();
+    // Its first look marks what is there as seen: at once, so new events count from now.
+    if (!trigger.paused) void triggerWatcher?.checkNow(trigger.id);
+    return { trigger };
+  };
   /**
    * What the smoke test's stand-in starts got (`stubQueueStarts` only), a JSON line each in the data folder, since it
    * never sends a prompt to Claude: the step reads the filled prompt there.
@@ -2341,11 +3618,51 @@ export function createEngine(options: EngineOptions): Engine {
       log('info', `Triggers: let ${result.released} go in ${folder}`);
     } else if (result.skipped !== 'MAIN' && result.skipped !== 'DETACHED') log('info', `Triggers: kept the branch in ${folder}: ${result.reason}`);
   };
+  /** Schedule runs whose session is being made now (the scheduler's, set once it exists). */
+  let launchingRuns = () => 0;
+  /**
+   * Schedule runs against Triggers settings' cap: the sessions schedules started that are busy (also those the queue
+   * started for them, and runs on their way), and the items of runs that wait in the queue, in its order.
+   */
+  const scheduleRuns = () => {
+    const busy = new Set(queueSessions().flatMap((s) => (s.busy ? [s.id] : [])));
+    return scheduleRunsOf({
+      queue: later.list(),
+      startedLinks: later.startedLinks(),
+      scheduleSessions: schedules.sessions().map((s) => s.sessionId),
+      schedules: schedules.list(),
+      busy: (id) => busy.has(id),
+      launching: launchingRuns(),
+    });
+  };
+  /**
+   * The queue's items for Triggers settings' cap, in its order: each may start now when auto start is on, its account's
+   * usage limit doesn't hold it, and the focus limit has a slot left for it (`queueReadiness`). Only those count.
+   */
+  const queueItems = () => {
+    const items = later.list();
+    const byId = new Map(items.map((item) => [item.id, item]));
+    // What the queue's starter would start but for the focus limit; one that waits on a session takes no focus slot.
+    const ready = autoStarter?.readyButForFocus() ?? new Set(items.map((item) => item.id));
+    return queueReadiness(
+      items,
+      { limit: queueFocus.limit, count: queueFocus.limit === null ? 0 : focusCount() },
+      (id) => {
+        const hit = queueLimit(byId.get(id)!);
+        return !!hit && limitAhead(hit);
+      },
+      (id) => !ready.has(id) || (triggerWatcher?.heldByOwnSettings(id) ?? false),
+    );
+  };
   triggerWatcher = new TriggerWatcher({
     store: triggers,
+    automation,
+    scheduleRuns,
+    queueItems,
     gh: ghIn,
     folderExists: (cwd) => !!statSafe(cwd)?.isDirectory(),
     sessionState: scheduledState,
+    startFailure: (id) => hosts.failedBeforeStart(id),
     lastActivity: (id) => sessions.get(id)?.updatedAt ?? null,
     // As Done in the sidebar (`sessions.setFlags`, `runs.archive`): the state label comes off, its checks stop being followed.
     markDone: (target) => {
@@ -2353,6 +3670,7 @@ export function createEngine(options: EngineOptions): Engine {
         const states = 'runId' in target && runner ? runner.archive(target.runId, true) : [];
         const ids = 'sessionId' in target ? (sessions.setFlags(target.sessionId, { archived: true }), [target.sessionId]) : states.map((s) => s.run.id);
         for (const id of ids) {
+          endBackgroundWork(id);
           triggerWatcher?.released(id);
           checksWatcher.release(id);
         }
@@ -2367,7 +3685,9 @@ export function createEngine(options: EngineOptions): Engine {
     // A pull request the session opened, or one on its branch that is still open or merged.
     sessionPr: (id) => linkStore.prsOf(id).find((pr) => pr.state !== 'closed') ?? null,
     queued: (itemId) => !!later.get(itemId),
+    queuedAt: (itemId) => later.get(itemId)?.createdAt ?? null,
     hold: scheduleHold,
+    usageAbove,
     start: async (draft, title) => {
       if (!options.stubQueueStarts) return startScheduled(draft, title);
       const sessionId = `smoke-triggered-${randomUUID()}`;
@@ -2380,7 +3700,9 @@ export function createEngine(options: EngineOptions): Engine {
     // A run row is the parent, as for a pipeline started from New session (#185).
     startRun: async ({ pipelineId, projectRoot, profileId, task, title, context, unattended, autoPush }) => {
       if (!runner) throw new Error('Pipelines aren’t ready yet');
-      const state = await runner.start({ pipelineId, task, projectRoot, profileId, trigger: { title, context, unattended, autoPush } });
+      // The profile its editor shows (its own, else the project's): a Copilot one runs the steps on Copilot.
+      const target = triggerRunTarget(profileId, projectRoot, profiles);
+      const state = await runner.start({ pipelineId, task, projectRoot, profileId: target.profileId, provider: target.provider, trigger: { title, context, unattended, autoPush } });
       return state.run.id;
     },
     projectName: (root) => listProjects().find((p) => p.root === root)?.name ?? basename(root),
@@ -2436,26 +3758,19 @@ export function createEngine(options: EngineOptions): Engine {
     if (changed) triggersBroadcast();
   };
   /** What the trigger editor shows about a project's repository; each part that gh can't answer is left empty. */
-  const triggerRepoInfo = async (root: string) => {
-    const repo = await readRepo(ghIn, root);
-    if (!repo.ok) return { repo: null, login: null, defaultBranch: null, workflows: [], collaborators: null, problem: repo.message };
-    const [login, workflows, collaborators] = await Promise.all([readLogin(ghIn, root), readWorkflows(ghIn, root), readCollaborators(ghIn, root)]);
-    return {
-      repo: repo.value.repo,
-      login: login.ok ? login.value : null,
-      defaultBranch: repo.value.defaultBranch,
-      workflows: workflows.ok ? workflows.value : [],
-      collaborators,
-      problem: login.ok ? null : login.message,
-    };
-  };
+  const triggerRepoInfo = (root: string) => readRepoInfo(ghIn, root);
+  // gh's sign-in and rate limit for the Triggers view's health line: asked at most every few minutes, from the home folder.
+  const ghHealth = new GhHealthReader({ gh: ghIn, cwd: homedir() });
 
   const scheduler = new Scheduler({
     store: schedules,
+    automation,
     folderExists: (cwd) => !!statSafe(cwd)?.isDirectory(),
     sessionState: scheduledState,
     queued: (itemId) => !!later.get(itemId),
     hold: scheduleHold,
+    // A run counts as High against Triggers settings' cap: at a full cap it waits in the queue for a slot.
+    capHold: () => triggerWatcher?.scheduleHold() ?? null,
     start: startScheduled,
     // At a limit it goes to the queue as an item that starts by itself (#172), once the slot frees or the limit resets.
     queue: queueHeld,
@@ -2463,8 +3778,13 @@ export function createEngine(options: EngineOptions): Engine {
     changed: schedulesBroadcast,
     ran: (runs) => broadcast('schedules.ran', { runs }),
     // Triggers share the schedules' timer: every tick (at least once a minute, on wake, after a clock jump) checks
-    // the triggers that are due.
-    tick: () => void triggerWatcher?.check(),
+    // the triggers that are due. The queue looks too: a trigger's held item may start once active hours begin.
+    tick: () => {
+      void triggerWatcher?.check();
+      void autoStarter?.check();
+    },
+    // Triggers are due on the clock (:00, :05, :10…): the timer wakes on their beat.
+    nextWake: () => triggerWatcher?.nextDue() ?? null,
     log,
     now: scheduleNow,
     // Node keeps the time zone it started with: writing TZ makes it look again, so a change is seen within a tick.
@@ -2472,6 +3792,7 @@ export function createEngine(options: EngineOptions): Engine {
       if (process.env.TZ === undefined) delete process.env.TZ;
     },
   });
+  launchingRuns = () => scheduler.launchingCount();
   /** Skip this run, or take it back. Only a run still to come that the schedule's rule has can be skipped. */
   const skipRun = (id: string, iso: string, skip: boolean) => {
     const stored = schedules.getStored(id);
@@ -2533,10 +3854,29 @@ export function createEngine(options: EngineOptions): Engine {
       throw error instanceof RpcError ? error : new RpcError('PIPELINE_FAILED', (error as Error).message);
     }
   };
+  /** The Claude Code profile a run's Claude Code work uses: never a provider's profile, whatever its parent session runs. */
+  const claudeProfileOf = (run: { cwd: string; profileId: string | null; parentSessionId?: string | null }): string => claudeProfileFor(run.profileId, folderProfile(run.cwd), isClaudeProfile, BUILTIN_PROFILE_ID, run.parentSessionId ? sessionProfile(run.parentSessionId) : null);
   /** What holds a run's next step: the focus limit (it never asks), or its profile's usage limit. */
-  const runHold = (run: { cwd: string; profileId: string | null }): StepHold | null => {
+  const runHold = (run: PipelineRun): StepHold | null => {
     if (queueFocus.limit !== null && focusCount() >= queueFocus.limit) return { kind: 'focus' };
-    const hit = limits.of(run.profileId && profiles.has(run.profileId) ? run.profileId : folderProfile(run.cwd));
+    // A step waits for the limit of the profile it runs on: Claude Code's, or the provider's it picks.
+    const step = run.pipeline.steps[run.step];
+    // A fork goes on in the forked session's profile (two Copilot profiles: the one that step ran on), as `forkProviderStep` does.
+    const fork = step?.kind === 'claude' && typeof step.start === 'object' ? step.start.fork : null;
+    const forked = fork ? runStore.steps(run.id).findLast((r) => r.index < run.step && r.step === fork && r.sessionId)?.sessionId : undefined;
+    const limitProfile = limitProfileFor(
+      step?.kind === 'claude' ? step : undefined,
+      claudeProfileOf(run),
+      (provider) => {
+        try {
+          return stepProviderProfile(provider, run.profileId);
+        } catch {
+          return null;
+        }
+      },
+      forked ? sessionProfile(forked) : null,
+    );
+    const hit = limitProfile ? limits.of(limitProfile) : null;
     return hit && limitAhead(hit) ? { kind: 'limit', resetsAt: hit.resetsAt } : null;
   };
   /** The project's own setup actions (npm install and the like), in a run's new worktree, before its first step. */
@@ -2587,9 +3927,9 @@ export function createEngine(options: EngineOptions): Engine {
     },
     create: async ({ cwd, prompt, attachments, profileId, model, effort, permissionMode, readOnly, provider }) => {
       if (options.stubQueueStarts) return smokeStep({ kind: 'fresh', cwd, text: prompt });
-      // A step another provider runs starts with its first profile, its own model and mode, in the run's folder.
-      if (provider) return (await createProviderSession({ cwd, prompt, attachments, model, effort, permissionMode, readOnly, profileId: stepProviderProfile(provider) })).sessionId;
-      return hosts.create({ cwd, prompt, attachments, model, effort, permissionMode, readOnly, worktree: null, profileId: requireProfile(profileId && profiles.has(profileId) ? profileId : folderProfile(cwd)) });
+      // A step another provider runs starts with the run's profile when it is that provider's, else its first, with its own model and mode, in the run's folder.
+      if (provider) return (await createProviderSession({ cwd, prompt, attachments, model, effort, permissionMode, readOnly, unattended: true, profileId: stepProviderProfile(provider, profileId) })).sessionId;
+      return hosts.create({ cwd, prompt, attachments, model, effort, permissionMode, readOnly, worktree: null, profileId: requireProfile(claudeProfileFor(profileId, folderProfile(cwd), isClaudeProfile, BUILTIN_PROFILE_ID)) });
     },
     fork: async ({ from, prompt, model, effort, permissionMode, readOnly, provider }) => {
       if (options.stubQueueStarts) return smokeStep({ kind: 'fork', from, cwd: smokeHosts.get(from)?.cwd ?? options.dataDir, text: prompt });
@@ -2597,7 +3937,7 @@ export function createEngine(options: EngineOptions): Engine {
       const fromProvider = providerAdapterOf(from)?.id;
       if ((fromProvider ?? null) !== (provider ?? null)) throw new Error(`A ${PROVIDER_NAMES[provider ?? 'claude']} step can't fork a ${PROVIDER_NAMES[fromProvider ?? 'claude']} step. Start it fresh instead.`);
       if (!provider) return hosts.fork({ from, text: prompt, model, effort, permissionMode, readOnly });
-      return forkProviderStep({ from, prompt, model, effort, permissionMode });
+      return forkProviderStep({ from, prompt, model, effort, permissionMode, readOnly });
     },
     send: async (sessionId, text) => {
       if (options.stubQueueStarts) {
@@ -2607,10 +3947,12 @@ export function createEngine(options: EngineOptions): Engine {
       await hosts.send({ sessionId, text, attachments: [], fork: false, mode: 'queue' });
       sessions.wake(sessionId);
     },
+    // Also for a session with no turn: a task Claude is told was stopped could wake it. Only a turn that works makes its end yours.
     interrupt: async (sessionId) => {
-      catchUp.interrupt(sessionId);
+      if (hosts.inTurn(sessionId)) catchUp.interrupt(sessionId);
       await hosts.interrupt(sessionId);
     },
+    stopBackground: (sessionId) => hosts.stopBackground(sessionId),
     title: (sessionId, title) => {
       pendingTitles.set(sessionId, title);
       applyTitles([sessionId]);
@@ -2619,7 +3961,7 @@ export function createEngine(options: EngineOptions): Engine {
     republishSessions: (sessionIds) => sessions.republishMany(sessionIds),
     archiveSessions: (sessionIds, archived) => {
       sessions.setArchivedMany(sessionIds, archived);
-      if (archived) for (const sessionId of sessionIds) checksWatcher.release(sessionId);
+      if (archived) for (const sessionId of sessionIds) (endBackgroundWork(sessionId), checksWatcher.release(sessionId));
     },
     hideSessions: (sessionIds) => sessions.hide(sessionIds),
     removed: (runId) => broadcast('runs.removed', { runId }),
@@ -2634,7 +3976,7 @@ export function createEngine(options: EngineOptions): Engine {
         expand: (action) => expandCommand(action.command, actionVars(sessionId, run.projectRoot, run.cwd), userShell),
         cwd: (action) => (action.cwd === 'project-root' ? run.projectRoot : run.cwd),
         shell: userShell,
-        env: { ...env, ...profileEnv(run.profileId && profiles.has(run.profileId) ? run.profileId : folderProfile(run.cwd)) },
+        env: { ...env, ...profileEnv(claudeProfileOf(run)) },
       });
     },
     lastReply: async (id) => smokeReplies.get(id) ?? lastTurn(await source.messages(id))?.finalText ?? null,
@@ -2644,13 +3986,17 @@ export function createEngine(options: EngineOptions): Engine {
       return state === 'starting' || state === 'running' ? 'working' : state === 'needs-you' ? 'waiting' : null;
     },
     asks: (id) => hosts.list().permissions.some((p) => p.sessionId === id),
-    backgroundWork: (id) => (hosts.list().hosts.find((h) => h.sessionId === id)?.backgroundTasks.length ?? 0) > 0,
+    // A Codex step doesn't wait for its terminals: they never report back to the step, and a dev server never ends. Copilot's agents and shells still write in the folder.
+    backgroundWork: (id) => {
+      const host = hosts.list().hosts.find((h) => h.sessionId === id);
+      return host?.provider !== 'codex' && (host?.backgroundTasks.length ?? 0) > 0;
+    },
     checkoutStamp: async (run) => (options.stubQueueStarts ? '' : checkoutStamp(run.cwd)),
     pushPreview: async (run) => {
       if (options.stubQueueStarts) return { message: stubCommitMessage(''), files: 0, branch: null, base: null, problem: null };
-      const profileId = run.profileId && profiles.has(run.profileId) ? run.profileId : folderProfile(run.cwd);
+      const profileId = claudeProfileOf(run);
       const about = run.parentSessionId ?? runStore.steps(run.id).findLast((s) => s.sessionId)?.sessionId ?? run.id;
-      return previewPush(run.cwd, async (context) => parseCommitMessage(await commitWriter.ask(profileId, about, commitMessageInput(context), COMMIT_SYSTEM_PROMPT)), {
+      return previewPush(run.cwd, async (context) => parseCommitMessage(await commitWriter.ask(profileId, about, commitMessageInput(context), COMMIT_SYSTEM_PROMPT, usableCommitMessage)), {
         env: (await shell.ready).env,
         gh: defaultGh(),
         projectBase: projectPrBase(listProjects().find((p) => p.root === run.projectRoot)?.defaults ?? {}),
@@ -2658,11 +4004,15 @@ export function createEngine(options: EngineOptions): Engine {
     },
     push: async (run, request) => {
       // The smoke test never commits or pushes.
-      if (options.stubQueueStarts) return null;
+      if (options.stubQueueStarts) return { kind: 'pushed', pr: null, renamed: null };
       await assertCheckoutIdle(run.cwd);
-      const pr = await commitAndOpen(run.cwd, request, { env: (await shell.ready).env, gh: defaultGh(), projectBase: projectPrBase(listProjects().find((p) => p.root === run.projectRoot)?.defaults ?? {}) });
-      void pullRequestsFor(run.projectRoot, true);
-      return pr;
+      const outcome = await commitAndOpen(run.cwd, request, { env: (await shell.ready).env, gh: defaultGh(), projectBase: projectPrBase(listProjects().find((p) => p.root === run.projectRoot)?.defaults ?? {}) });
+      if (outcome.kind === 'pushed') void pullRequestsFor(run.projectRoot, true);
+      return outcome;
+    },
+    nothingToPush: async (run) => {
+      if (options.stubQueueStarts) return false;
+      return nothingToPush(run.cwd, { projectBase: projectPrBase(listProjects().find((p) => p.root === run.projectRoot)?.defaults ?? {}) });
     },
     changed: (state) => {
       broadcast('runs.changed', { state });
@@ -2680,7 +4030,7 @@ export function createEngine(options: EngineOptions): Engine {
     const { run } = state;
     // The brief of the run first, so Claude knows what the steps did.
     const prompt = `${text.trim()}\n\n${writeRunStub(run.pipeline.name, run.id)}`;
-    const profileId = requireProfile(run.profileId && profiles.has(run.profileId) ? run.profileId : folderProfile(run.cwd));
+    const profileId = requireProfile(claudeProfileOf(run));
     const sessionId = await hosts.create({ cwd: run.cwd, prompt, attachments: [], model: null, effort: null, permissionMode: 'default', worktree: null, profileId });
     runner!.adopt(runId, sessionId);
     pendingTitles.set(sessionId, run.title);
@@ -2776,13 +4126,47 @@ export function createEngine(options: EngineOptions): Engine {
   memoryChangedHook = () => {
     // A burst of changes (Claude writing a memory and its index line) is indexed once.
     clearTimeout(memorySyncTimer);
-    memorySyncTimer = setTimeout(() => syncMemorySearch(), 500);
+    memorySyncTimer = setTimeout(() => {
+      syncMemorySearch();
+      // What Codex, Copilot and Antigravity read of the personal memory follows its index.
+      sharedMemory.refresh();
+    }, 500);
     memorySyncTimer.unref?.();
   };
   const startupMemorySync = setTimeout(() => syncMemorySearch(), 2_000);
   startupMemorySync.unref?.();
   /** Claude writes memory during sessions, and sync tools bring in other Macs': follow the folders that are on screen. */
-  const memoryWatcher = new MemoryWatcher((root) => broadcast('memory.changed', { root }));
+  // --- Shared memory for every tool (docs/device-sync.md): the personal folder in Codex, Copilot and Antigravity too ---------------
+  const sharedMemory = new SharedMemory({
+    appState,
+    personalDir: () => memory.personal().dir,
+    home: homedir(),
+    homes: (tool) => profiles.exportEntries().flatMap((e) => (e.provider === tool && e.dir ? [{ profileId: e.id, name: e.name, home: e.dir }] : [])),
+    trashCopilotFile: (path, copilotHome) => trash([path], { copilotMemoryFile: copilotHome }),
+  });
+  personalMemoryFor = (provider) => (provider === 'codex' || provider === 'copilot' || provider === 'antigravity' || provider === 'vibe' ? sharedMemory.forDriver(provider) : null);
+  // The index changed (a memory written, by Seshboard, Claude or a sync): what Codex, Copilot and Antigravity read follows it.
+  const sharedRefresh = setTimeout(() => sharedMemory.refresh(), 2_500);
+  sharedRefresh.unref?.();
+  /** Settings › Memory's switches: each tool, whether it uses the personal memory, and the smallest limit on the index. */
+  const sharedStatus = () => {
+    const claude = memory.personal().profiles;
+    const claudeOn = claude.some((p) => p.installed);
+    return {
+      tools: [
+        { tool: 'claude' as const, enabled: claudeOn, available: true, offerDismissed: true, files: claude.map((p) => ({ profileId: p.profileId, name: profiles.exportEntries().find((e) => e.id === p.profileId)?.name ?? p.profileId, path: p.claudeMd, installed: p.installed, upToDate: p.upToDate })) },
+        ...(['codex', 'copilot', 'antigravity', 'vibe'] as const).map((tool) => {
+          const files = sharedMemory.files(tool);
+          return { tool, enabled: sharedMemory.enabled(tool), available: files.length > 0, offerDismissed: sharedMemory.offerDismissed(tool), files };
+        }),
+      ],
+      limit: sharedMemory.limit(claudeOn),
+    };
+  };
+  const memoryWatcher = new MemoryWatcher((root) => {
+    if (root === null) sharedMemory.refresh();
+    broadcast('memory.changed', { root });
+  });
   memoryWatcher.watch(null, [memory.personal().dir]);
 
   /** Runs an action's command in a terminal tab of the session and returns the terminal id. */
@@ -2984,7 +4368,74 @@ export function createEngine(options: EngineOptions): Engine {
   };
 
   const defaultEditorKey = 'editor.default';
-  const settingsStores: SettingsStores = { db: cache.db, appState, projects, profiles, actions, schedules, triggers, pipelines: pipelineStore };
+  const settingsStores: SettingsStores = {
+    db: cache.db,
+    appState,
+    projects,
+    profiles,
+    actions,
+    schedules,
+    triggers,
+    automation,
+    // An import that turns triggers on goes the way Turn on does: Triggers settings say what happens with what came in.
+    triggerSwitch: (scope, on, offUntil) => void triggerWatcher?.setSwitch(scope, on, offUntil),
+    pipelines: pipelineStore,
+    prompts: savedPrompts,
+    later,
+    browser: { profiles: browserProfiles, bookmarks: browserBookmarks, favorites: browserFavorites },
+  };
+  /** After an import or a sync brought settings in: what keeps them in memory reads them again, and every window shows them. */
+  const settingsReloaded = () => {
+    schedulesBroadcast();
+    scheduler.rearm();
+    triggersBroadcast();
+    pipelineStore.showBuiltIns = appState.get('pipelines.showBuiltIns') !== false;
+    pipelinesBroadcast();
+    laterChanged();
+    broadcast('browser.profiles.changed', { profiles: browserProfiles.list() });
+    broadcast('projects.cloneSettings', clones.settings());
+    broadcast('actions.changed', { root: null });
+    broadcast('savedPrompts.changed', { root: null });
+    broadcast('settings.imported', {});
+  };
+  // --- Device sync (docs/device-sync.md): this device's side of the loop, through Seshboard's own format ------------
+  const sync = createSync({
+    dataDir: options.dataDir,
+    seshboardHome: seshboardDir,
+    db: cache.db,
+    home: homedir(),
+    profiles,
+    personalMemoryDir: () => memory.personal().dir,
+    projectMemoryDir: (root) => memory.dirs(root)[0] ?? null,
+    // Only the projects added in Seshboard (Settings › Projects and sessions), never the folders it only knows from sessions.
+    knownFolders: () => listProjects().filter((p) => p.added && p.exists).map((p) => p.root),
+    settingsStores,
+    trash: (paths, scope) => trash(paths, scope),
+    // The default folder is made when a canvas comes in; a folder you picked must be there (a drive that isn't
+    // plugged in is not a folder whose canvases were all deleted).
+    canvasesFolder: () => {
+      const picked = pickedCanvasesFolder();
+      if (picked) return picked;
+      return canvases.ensureMyFolder();
+    },
+    canvasesChanged: (folder) => broadcast('canvases.changed', { folder }),
+    appVersion: options.sync?.appVersion ?? options.remote?.appVersion ?? options.companion?.appVersion ?? pkg.version,
+    ...(options.sync?.secrets ? { secrets: options.sync.secrets } : {}),
+    gh: defaultGh(),
+    env: async () => Object.fromEntries(Object.entries((await shell.ready).env).filter((e): e is [string, string] => typeof e[1] === 'string')),
+    log,
+    broadcast: {
+      changed: (status) => broadcast('sync.changed', status),
+      applied: (summary) => broadcast('sync.applied', summary),
+      appSettings: (change) => broadcast('sync.appSettings', change),
+      settingsChanged: settingsReloaded,
+    },
+  });
+  linkedFolderOf = (projectId) => sync.linker.pathOf(projectId);
+  syncHook = () => sync.service.queue('saved');
+  // Once the app has settled: a sync on launch, then on its timer.
+  const syncStart = setTimeout(() => void sync.service.start().catch((error: Error) => log('warn', `Sync didn't start: ${error.message}`)), options.watchSessions === false ? 0 : 3_000);
+  syncStart.unref?.();
   const editorEnv = () => shell.forLookup();
 
   /** Session count and latest activity per project folder, for the project list. */
@@ -3010,15 +4461,27 @@ export function createEngine(options: EngineOptions): Engine {
   type CreateSessionParams = Parameters<Handlers<Contract>['session.create']>[0];
   /** `smokeStubCreate`: the starts the smoke test asked for, while it is on. */
   let stubCreate = false;
-  const createSession = async (params: CreateSessionParams, extra: { appendSystem?: string | null } = {}) => {
+  const createSession = async (params: CreateSessionParams, extra: { appendSystem?: string | null; title?: string | null; unattended?: boolean; linkTab?: (sessionId: string) => void } = {}) => {
+    // Another device's new settings, skills and memory: pulled in the background, never waited for (New session pulled already).
+    sync.service.pullSoon();
     // An orchestrator belongs to a project: the folder's repository, or the folder itself outside git.
     if (params.orchestrator && questions.contains(params.cwd)) throw new RpcError('INVALID', 'A quick question can\'t be an orchestrator');
+    if (questions.contains(params.cwd)) {
+      // A quick question has no checkout to branch from or switch.
+      if (params.worktree || params.checkoutBranch || params.checkoutPullRequest) throw new RpcError('INVALID', 'Quick questions have no git options');
+    }
+    // A new quick question (New session sends the questions folder itself) gets a folder of its own, named after its
+    // title or first prompt. One already in a folder of its own (a hand-off from it) stays there.
+    const questionFolder = questions.isRoot(params.cwd) ? questions.create(extra.title ?? params.prompt) : null;
+    if (questionFolder) params = { ...params, cwd: questionFolder };
     const orchestratorRoot = params.orchestrator ? resolver.resolve(params.cwd).root : null;
     if (stubCreate && options.stubQueueStarts) {
       const sessionId = `smoke-new-${randomUUID()}`;
+      extra.linkTab?.(sessionId);
       appendFileSync(join(options.dataDir, 'smoke-created.jsonl'), `${JSON.stringify({ sessionId, cwd: params.cwd, prompt: params.prompt, profileId: params.profileId ?? null, fastMode: params.fastMode ?? false, parentSessionId: params.parentSessionId ?? null })}\n`);
       standInHost({ sessionId, cwd: params.cwd, state: 'running', ...(params.fastMode ? { fast: { blocked: null, on: true } } : {}) });
       if (orchestratorRoot) orchestrator.mark(sessionId, orchestratorRoot);
+      if (questionFolder) questions.attach(questionFolder, sessionId);
       underParent(sessionId, params.parentSessionId);
       return { sessionId };
     }
@@ -3029,11 +4492,6 @@ export function createEngine(options: EngineOptions): Engine {
     if (provider !== 'claude') {
       if (params.worktree && !providerSupports(provider, 'worktree')) throw new RpcError('INVALID', `${PROVIDER_NAMES[provider]} can't start in a worktree yet`);
       if ((params.checkoutBranch || params.checkoutPullRequest) && !providerSupports(provider, 'branch')) throw new RpcError('INVALID', `${PROVIDER_NAMES[provider]} can't start on another branch yet`);
-    }
-    if (questions.contains(params.cwd)) {
-      // A quick question has no checkout to branch from or switch.
-      if (params.worktree || params.checkoutBranch || params.checkoutPullRequest) throw new RpcError('INVALID', 'Quick questions have no git options');
-      questions.ensure();
     }
     const folder = statSafe(params.cwd);
     if (!folder) throw new RpcError('NOT_FOUND', `Folder not found: ${params.cwd}`);
@@ -3128,15 +4586,17 @@ export function createEngine(options: EngineOptions): Engine {
         }
       : undefined;
     // An orchestrator is one before its first message goes, so its first tool call already finds it.
-    const setup = orchestratorRoot
+    const setup = orchestratorRoot || extra.linkTab
       ? (id: string) => {
-          orchestrator.mark(id, orchestratorRoot);
+          if (orchestratorRoot) orchestrator.mark(id, orchestratorRoot);
+          extra.linkTab?.(id);
           return worktreeSetupFor?.(id) ?? Promise.resolve();
         }
       : worktreeSetupFor;
     // What it reads after its agent's system prompt: an orchestrator its role, a session one started the project's instructions.
-    const appendSystem = orchestratorRoot ? orchestrator.systemTextForNew(orchestratorRoot) : (extra.appendSystem ?? null);
-    const own = { ...(orchestratorRoot ? { orchestrator: true } : {}), ...(appendSystem ? { appendSystem } : {}) };
+    // A quick question is told it runs in a scratch folder, so it asks before it builds a project there.
+    const appendSystem = orchestratorRoot ? orchestrator.systemTextForNew(orchestratorRoot) : [extra.appendSystem, questions.contains(cwd) ? QUESTION_SYSTEM_TEXT : null].filter(Boolean).join('\n\n') || null;
+    const own = { ...(orchestratorRoot ? { orchestrator: true } : {}), ...(appendSystem ? { appendSystem } : {}), ...(extra.unattended ? { unattended: true } : {}) };
     let sessionId: string;
     if (provider !== 'claude') {
       ({ sessionId } = await createProviderSession({ ...create, ...own, cwd, profileId, ...(setup ? { beforeFirstMessage: setup } : {}) }));
@@ -3153,7 +4613,7 @@ export function createEngine(options: EngineOptions): Engine {
         return { model: route.ok ? route.model : null, effort, autoPick: autoPickOf(route.ok ? { ...route, effort } : { ...route, model: null, effort: null }) };
       };
       const prepare = prepared ? prepared.then((done) => ({ cwd: done.path })) : undefined;
-      sessionId = await hosts.create({ ...create, ...own, cwd, worktree, profileId, ...(prepare ? { prepare } : {}), ...(routes ? { pickModel } : {}), ...(setup ? { beforeFirstMessage: setup } : {}) });
+      sessionId = await hosts.create({ ...create, ...own, ...(extra.title ? { title: extra.title } : {}), cwd, worktree, profileId, ...(prepare ? { prepare } : {}), ...(routes ? { pickModel } : {}), ...(setup ? { beforeFirstMessage: setup } : {}) });
     }
     if (origin) {
       // Where it works on the pull request (the checkout's top folder, as git status reports it), and on which branch.
@@ -3163,8 +4623,12 @@ export function createEngine(options: EngineOptions): Engine {
       const branch = where ? where.branch : checkoutPullRequest ? (await listBranches(cwd).catch(() => ({ current: null }))).current : null;
       githubOrigins.save(sessionId, origin, { cwd: top, branch });
     }
+    if (questionFolder) questions.attach(questionFolder, sessionId);
     underParent(sessionId, params.parentSessionId);
-    return { sessionId };
+    // When the worktree made here is there: null, or git's reason it couldn't be made (it never rejects, so callers that
+    // don't wait leave nothing unhandled). The session opens before it, so New session doesn't wait for git.
+    const ready: Promise<string | null> = prepared ? prepared.then(() => null, (error: Error) => `Could not make the worktree: ${error.message}`) : Promise.resolve(null);
+    return { sessionId, ready };
   };
 
   /** Sessions with an unsent message or a queued prompt (Up next too): the sidebar's lists keep them whatever their age. */
@@ -3172,11 +4636,13 @@ export function createEngine(options: EngineOptions): Engine {
 
   if (options.companion) {
     companion = new CompanionHub({
+      browserEnabled: () => !!browserBase && !!options.browser,
+      sharedTabsChanged: (event) => broadcast('companion.sharedTabsChanged', event),
       infoDir: join(options.dataDir, COMPANION_DIR),
       appVersion: options.companion.appVersion,
       ...(options.companion.socketParent ? { socketParent: options.companion.socketParent } : {}),
-      // Another provider's sessions (Copilot) take no context from the editor: Seshboard can't send to them.
-      sources: () => ({ summaries: sessions.snapshot().sessions.filter((s) => !isOtherProviderSession(s)), live: liveList(), ...hosts.list(), kept: keptSessions() }),
+      // A provider's session without a driver (it can't run here) takes no context from the editor: Seshboard can't send to it.
+      sources: () => ({ summaries: sessions.snapshot().sessions.filter((s) => !isOtherProviderSession(s) || providerHosts.handles(s.id)), live: liveList(), ...hosts.list(), kept: keptSessions() }),
       archiveAfterDays: () => retention.archiveAfterDays,
       windows: () => servers.size,
       // The browser extension's list of projects: the ones on disk, most recently active first.
@@ -3210,6 +4676,7 @@ export function createEngine(options: EngineOptions): Engine {
     };
     remote = new RemoteHub({
       db: cache.db,
+      holding,
       appState,
       appVersion: options.remote.appVersion,
       ...(options.remote.appUrl ? { appUrl: options.remote.appUrl } : {}),
@@ -3220,8 +4687,77 @@ export function createEngine(options: EngineOptions): Engine {
       ...(options.remote.runAppUpdate ? { runAppUpdate: options.remote.runAppUpdate } : {}),
       sources: () => ({ summaries: sessions.snapshot().sessions, live: liveList(), ...hosts.list(), kept: keptSessions() }),
       triggerSessions: () => triggers.sessions(),
+      looseEnds: () => looseEnds?.all() ?? new Map(),
+      // The phone's triggers and switches (`automation.*`): the engine's own requests, so their rules hold. Turning on sends
+      // no `onResume` and no `run`: Triggers settings decide, and each schedule follows its own Missed setting.
+      automation: {
+        read: async () => {
+          const [t, s] = await Promise.all([callRpc!('triggers.list', {}), callRpc!('schedules.list', {})]);
+          const names = new Map(listProjects().map((p) => [p.root, p.name]));
+          return remoteAutomation({ triggers: t.triggers, settings: t.settings, projectSwitches: t.projectSwitches, schedulesSwitch: s.switch, schedules: s.schedules.length, projectName: (root) => names.get(root) ?? basename(root), home: homedir(), now: Date.now() });
+        },
+        trigger: async (id) => {
+          const trigger = triggers.get(id);
+          return trigger ? { name: trigger.name, paused: trigger.paused, pausedReason: trigger.pausedReason } : null;
+        },
+        setTriggerPaused: async (id, paused) => void (await callRpc!('triggers.setPaused', { id, paused })),
+        setSwitch: async (what, on, offUntil) =>
+          void (what === 'triggers'
+            ? await callRpc!('triggers.setSwitch', { scope: { kind: 'all' }, on, ...(on ? {} : { offUntil }) })
+            : await callRpc!('schedules.setSwitch', { on, ...(on ? {} : { offUntil }) })),
+      },
       orchestrators: () => orchestrator.infos(),
-      startedChildren: () => orchestrator.startedChildren(),
+      companions: {
+        list: () => companions.infos(),
+        remoteStarted: (key) => {
+          const ref = parseRemoteKey(key);
+          return ref ? (computers?.lastSessionOf(ref.computerId, ref.sessionId) ?? null) : null;
+        },
+        start: async (id) => {
+          const companion = companionStore.get(id);
+          if (!companion) throw new RpcError('NOT_FOUND', 'That companion was deleted');
+          if (companion.sessionId && (sessions.get(companion.sessionId) ?? hostSession(companion.sessionId) ?? smokeHosts.get(companion.sessionId))) return companion.sessionId;
+          return companions.startOwn(companion, COMPANION_GREETING);
+        },
+        rename: (id, name) => companions.rename(id, name),
+        setPaused: (id, paused) => companions.setPaused(id, paused),
+        // Its cards and duties on the phone (#424, board 23): On/Off per duty, and a proposal tried and saved.
+        cards: (id) => companions.cards(id),
+        cardAction: (id, cardId, action, item) => companions.cardAction(id, cardId, action, item),
+        duties: (id) => {
+          const info = companions.infos().find((c) => c.id === id);
+          if (!info) throw new RpcError('NOT_FOUND', 'That companion was deleted');
+          return info.duties.map((d) => ({ id: d.id, name: d.name, sentence: d.sentence, when: whenLine(d.when, info.work.brief), sources: d.sources.map((s) => info.sources.find((x) => x.id === s)?.name ?? 'a removed source'), outcome: d.outcome, on: d.on, status: d.status }));
+        },
+        setDutyOn: (id, dutyId, on) => companions.setDutyOn(id, dutyId, on),
+        tryDuty: async (id, proposal) => {
+          const p = JSON.parse(proposal) as DutyProposal;
+          const run = await companions.runDuty(id, { name: p.name, sentence: p.sentence, when: p.when, sources: p.sources ?? [], outcome: p.outcome, id: null, on: true, runs: [] }, 'try');
+          return { result: run.result, summary: run.summary, tokens: run.tokens, ...(run.ms !== undefined ? { ms: run.ms } : {}), card: run.card ?? null, ...(run.error ? { error: run.error } : {}) };
+        },
+        saveDuty: (id, proposal) => {
+          const p = JSON.parse(proposal) as DutyProposal;
+          return companions.saveDuty(id, { name: p.name, sentence: p.sentence, when: p.when, sources: p.sources ?? [], outcome: p.outcome });
+        },
+        notes: (id, path) => companions.notes(id, path),
+        answer: (id, suggestionId, action) => companions.answer(id, suggestionId, action),
+        answerQuestion: (id, questionId, action, choice, text) => companions.answerQuestion(id, questionId, action, choice, text),
+        asks: (sessionId) => companions.asks(sessionId),
+        relays: (sessionId) => companions.relays(sessionId),
+        seen: (id) => companions.seen(id),
+        markSeen: (id, seen) => companions.markSeen(id, seen),
+        relay: async (id, sessionId, text, quote) => void (await relayToSession({ id, sessionId, text, quote })),
+        activity: (id) => {
+          const a = companions.activity(id);
+          return { today: a.own.today + a.started.today, week: a.own.week + a.started.week };
+        },
+      },
+      startedChildren: () => nestedChildren(),
+      links: () =>
+        orchestrator.linkInfos().map((link) => ({
+          ...link,
+          computer: link.peerComputerId ? (orchestratorComputers().find((c) => c.id === link.peerComputerId)?.name ?? null) : link.peerDeviceId ? (remote?.devices.list().find((d) => d.id === link.peerDeviceId)?.name ?? null) : null,
+        })),
       archiveAfterDays: () => retention.archiveAfterDays,
       scope: () => sidebarScope,
       projects: () => listProjects().map((p) => ({ root: p.root, name: p.name, exists: p.exists, added: p.added, order: p.order, defaults: p.defaults, profileId: p.profileId })),
@@ -3240,8 +4776,12 @@ export function createEngine(options: EngineOptions): Engine {
       send: async (sessionId, text, mode, images) => {
         // Send now stops the turn first: its end is yours, not news (as on this computer).
         if (mode === 'now') catchUp.interrupt(sessionId);
+        // A person's prompt from a phone or another computer counts as yours (`Orchestrator.prompted`).
+        orchestrator.prompted(sessionId);
+        companions.prompted(sessionId);
         const sent = await hosts.send({ sessionId, text, attachments: images, fork: false, mode });
         if (sent.sessionId === sessionId) sessions.wake(sessionId);
+        companions.noteTurnStart(sessionId, sent.messageUuid, text);
         return { messageUuid: sent.messageUuid, queued: sent.queued };
       },
       dequeue: (sessionId, id) => void hosts.dequeue(sessionId, id),
@@ -3276,8 +4816,8 @@ export function createEngine(options: EngineOptions): Engine {
         if (!driver) return { problem: "This profile can't start sessions here", models: [] };
         const status = await driver.status();
         if (status.problem) return { problem: status.problem, models: [] };
-        const models = await driver.models().catch(() => []);
-        return { problem: null, models: models.map(({ value, displayName, description, supportsEffort }) => ({ value, displayName, description, supportsEffort })) };
+        // The hidden ones come apart: a session already on one keeps its chips, New session lists the rest.
+        return { problem: null, ...providerModelLists(await driver.models().catch(() => []), profiles.defaultsOf(profileId).modelMenu) };
       },
       create: async (root, prompt, choice, images, orchestrator, title) => {
         const created = await createSession({
@@ -3297,7 +4837,7 @@ export function createEngine(options: EngineOptions): Engine {
           pendingTitles.set(created.sessionId, title);
           applyTitles([created.sessionId]);
         }
-        return created;
+        return { sessionId: created.sessionId };
       },
       repoOf: (root) => githubRepo(root),
       // The remote branches and what `fresh` starts from go with them, for a new worktree's Branch from.
@@ -3341,6 +4881,31 @@ export function createEngine(options: EngineOptions): Engine {
       ask: (sessionId, question, threadId, replaces) => asker.ask(sessionId, question, threadId, replaces),
       askThreads: (sessionId) => asker.list(sessionId),
       catchUp: (sessionId) => catchUp.get(sessionId),
+      findSessions,
+      brief: (sessionId, label) => links.briefElsewhere(label, sessionId),
+      followedSession: (sessionId) => continuedAs.resolve(sessionId),
+      agentMessage: async (sessionId, text) => {
+        // Queued as an agent's message: not a person's prompt, so it doesn't reset the target's message limits.
+        await hosts.send({ sessionId, text, attachments: [], fork: false, mode: 'queue' });
+        sessions.wake(sessionId);
+      },
+      lastReply: async (id) => lastTurn(await source.messages(id))?.finalText ?? null,
+      agentWaits: (agentSessionId, sessionId, waits) => orchestrator.remoteWaits(agentSessionId, sessionId, waits),
+      peerByKey: (key) => {
+        const found = computers?.idByEngineKey(key);
+        if (!found || !computers) return null;
+        // What agents here may do there: its level, or nothing while the switch over all computers is off.
+        return { deviceId: found.deviceId, out: remote?.status().settings.agents === false ? 'off' : computers.outLevel(found.id) };
+      },
+      pairBack: async (link) => {
+        if (!computers) throw new RpcError('UNSUPPORTED', 'This computer can’t pair with another computer');
+        return computers.pairBack(link);
+      },
+      agentLinks: {
+        create: (args) => orchestrator.linkFromAfar(args),
+        changed: (deviceId, sessionId, peerId, change) => orchestrator.linkChangedFromAfar(deviceId, sessionId, peerId, change),
+        allows: (sessionId, peerId, deviceId) => orchestrator.linkedFromAfar(sessionId, peerId, deviceId),
+      },
       changes: async (sessionId) => {
         const cwd = sessionCwd(sessionId);
         if (!cwd) return null;
@@ -3401,27 +4966,49 @@ export function createEngine(options: EngineOptions): Engine {
     void remote.start();
   }
 
+  /** Whether a companion started a session on that paired computer (any one, with null): the phone's panel shows those. */
+  const companionStartedOn = (computerId: string | null): boolean => {
+    const prefix = computerId === null ? 'remote:' : `remote:${computerId}:`;
+    return companionStore.list().some((c) => companionStore.sessionsOf(c.id).some((s) => s.sessionId.startsWith(prefix)));
+  };
+
   if (options.remote?.deviceKey) {
     computers = new ComputerHub({
       db: cache.db,
+      onPaired: (computerId) => void pairBackWanted.add(computerId),
       deviceKey: options.remote.deviceKey,
-      onStatus: (status) => broadcast('computers.changed', status),
+      engineKey: () => remote?.engineKey() ?? null,
+      onStatus: (status) => {
+        broadcast('computers.changed', status);
+        // A companion's session on a computer that came or went: its panel on the phone shows it (#424).
+        if (companionStartedOn(null)) remote?.sessionsChanged();
+        // A computer that connected gets the agents' messages that waited for it (#419).
+        for (const computer of status.computers) if (computer.state === 'connected') void orchestrator.flushOutbox(computer.id).catch((error: Error) => log('warn', `Orchestrator: ${error.message}`));
+        // One just paired with "Also let it reach this computer": once connected, it is asked to pair back (#419).
+        for (const computer of status.computers) if (computer.state === 'connected' && pairBackWanted.delete(computer.id)) void askPairBack(computer.id, computer.name, computer.features ?? []);
+      },
       onEvent: (event) => {
         broadcast('computers.event', event);
         for (const waiter of [...computerEventWaiters]) waiter(event);
+        // A session there that reports to one here (start_session with computer) ended a turn: its update (#419).
+        // A companion's session there changed: its panel on the phone follows it (#424).
+        if (event.name === 'sessions.changed' && companionStartedOn(event.computerId)) remote?.sessionsChanged();
+        // A companion's job there that left the list for its Done: the questions about it are settled.
+        if (event.name === 'sessions.changed') void companions.remoteListed(event.computerId, (event.payload as RemoteSessions).sessions, async () => ((await computers!.call(event.computerId, 'sessions.archived', {})) as { sessions: RemoteArchivedSession[] }).sessions);
+        if (event.name === 'sessions.changed') void orchestrator.remoteListed(event.computerId, (event.payload as RemoteSessions).sessions).catch((error: Error) => log('warn', `Orchestrator: ${error.message}`));
       },
       log,
     });
     void computers.start().catch((error: Error) => log('warn', `Other computers: ${error.message}`));
   }
 
-  // --- Archived sessions: Settings › Sessions -------------------------------------------------------------------
+  // --- Archived sessions: Settings › Projects and sessions -------------------------------------------------------------------
   /** Main sends the settings when the engine starts and after each change; until then, the defaults (deleting off). */
   let retention: RetentionPolicy = DEFAULT_RETENTION;
   /** Session files only ever go to the Trash: without a way to put them there, nothing is deleted. */
   /** The scope main checks another provider's session files against: its folder, named for its provider. */
   const providerTrashScope = (provider: OptionalProvider, home: string): TrashScope =>
-    provider === 'codex' ? { codexHome: home } : provider === 'antigravity' ? { agyHome: home } : { copilotHome: home };
+    provider === 'codex' ? { codexHome: home } : provider === 'antigravity' ? { agyHome: home } : provider === 'vibe' ? { vibeHome: home } : { copilotHome: home };
   const sessionTrash = () => {
     if (!options.trash) throw new RpcError('NO_TRASH', "Seshboard can't move sessions to the Trash here, so it won't delete them.");
     return options.trash;
@@ -3510,9 +5097,9 @@ export function createEngine(options: EngineOptions): Engine {
     if (!foregroundNow || mergedPending.length === 0) return;
     broadcast('sessions.mergedDone', { sessions: mergedPending.splice(0) });
   };
-  /** After a look at a repository: its merged pull requests move their session to Done (Settings › Sessions). */
+  /** After a look at a repository: its merged pull requests move their session to Done (Settings › Projects and sessions). */
   const moveMerged = (repo: RepoToCheck, facts: RepoFacts, loose: ReadonlySet<string>) => {
-    // Not before main sent Settings › Sessions: the switch may be off.
+    // Not before main sent Settings › Projects and sessions: the switch may be off.
     if (!policyReceived || !retention.doneOnMerge) return;
     const ids = new Set(repo.sessions.map((s) => s.id));
     const now = Date.now();
@@ -3536,15 +5123,33 @@ export function createEngine(options: EngineOptions): Engine {
       donePr: summary.donePr ?? null,
       looseEnds: loose.has(summary.id),
     }));
-    const moves = mergedMoves(facts, candidates, looseEndsOwner);
+    // A run row of its own (started from New session) takes the merge of its steps' branch, as a session does.
+    const byId = new Map(candidates.map((c) => [c.id, c]));
+    const runs = (runner?.list() ?? []).filter(({ run }) => !run.parentSessionId).flatMap(({ run, steps }) => {
+      const mine = steps.flatMap((step) => byId.get(step.sessionId ?? '') ?? []);
+      const goesOn = run.status === 'running' || run.status === 'waiting' || run.status === 'paused';
+      return mine.length ? [runCandidate({ ...run, goesOn }, mine, loose.has(run.id), now, retention.archiveAfterDays)] : [];
+    });
+    const moves = mergedMoves(facts, [...candidates, ...runs], looseEndsOwner);
     if (moves.length === 0) return;
-    sessions.markMerged(moves);
+    sessions.markMerged(moves.filter((m) => !isRunId(m.sessionId)));
     for (const { sessionId, pr } of moves) {
+      let title = sessions.get(sessionId)?.title ?? 'Untitled session';
+      if (isRunId(sessionId)) {
+        try {
+          runner?.archive(sessionId, true, pr);
+        } catch (error) {
+          log('warn', `Couldn't move run ${sessionId} to Done: ${error instanceof Error ? error.message : String(error)}`);
+          continue;
+        }
+        title = runner?.state(sessionId)?.run.title ?? title;
+      }
       // As Done by hand: a trigger's issue loses its labels, and the checks stop being followed.
+      endBackgroundWork(sessionId);
       triggerWatcher?.released(sessionId);
       checksWatcher.release(sessionId);
-      mergedPending.push({ id: sessionId, title: sessions.get(sessionId)?.title ?? 'Untitled session', pr });
-      log('info', `Moved session ${sessionId} to Done: pull request #${pr} merged`);
+      mergedPending.push({ id: sessionId, title, pr });
+      log('info', `Moved ${isRunId(sessionId) ? 'run' : 'session'} ${sessionId} to Done: pull request #${pr} merged`);
     }
     flushMerged();
   };
@@ -3567,6 +5172,7 @@ export function createEngine(options: EngineOptions): Engine {
       facts: async (root) => repoFacts(root, { env: (await shell.ready).env, pullRequests: pullRequestsFor(root, false), uncommitted: (path) => gitStatus.fresh(path, 'uncommitted', 30_000)?.files.length ?? null }),
       ownerOf: looseEndsOwner,
       merged: moveMerged,
+      pushed: (jobs) => companions.jobsPushed(jobs),
       emit: (map) => broadcast('sessions.looseEnds', { looseEnds: Object.fromEntries([...map].map(([owner, ends]) => [owner, [...ends]])) }),
       log: (message) => log('warn', message),
     },
@@ -3587,6 +5193,99 @@ export function createEngine(options: EngineOptions): Engine {
     stub: options.stubSideQuestions,
     log,
   });
+  // --- Fit with AI (Duplicate to…, Sync from…) ------------------------------------------------------------------------
+  /**
+   * The profiles Fit with AI runs on: Claude Code's, and a provider's whose driver answers one question with no tools
+   * (`ProviderDriver.answerOnce`, Copilot's). The other providers can't turn their tools off, so they get none.
+   */
+  const fitUsable = (id: string) => profiles.has(id) && (profiles.providerOf(id) === 'claude' || providerHosts.canAnswerOnce(id));
+  /**
+   * The profile Fit with AI runs on when the dialog picks none (Triggers settings', else the built-in one), and the
+   * model a profile runs with when the dialog picks no model: the settings' model on the settings' profile, else Haiku
+   * on Claude Code and the provider's own default on another.
+   */
+  const fitDefaults = () => {
+    const settings = automation.triggerSettings().fitWithAi;
+    // The saved model belongs to the saved profile ("Default profile" too): one that can't run Fit any more takes its
+    // model with it, so the built-in profile never runs another provider's model.
+    const savedHolds = settings.profileId === null || fitUsable(settings.profileId);
+    const profileId = settings.profileId && savedHolds ? settings.profileId : BUILTIN_PROFILE_ID;
+    const fallback = (id: string) => (profiles.providerOf(id) === 'claude' ? FIT_SMALL_MODEL : null);
+    return { profileId, modelFor: (id: string) => (id === profileId && savedHolds ? (settings.model ?? fallback(id)) : fallback(id)) };
+  };
+  const fitProfiles = async () => {
+    const defaults = fitDefaults();
+    // Claude Code reports one model list for all its profiles; each profile gets its own, with the model it runs on.
+    const listed = hosts.listModels().map((m) => m.value);
+    const all = profiles.snapshot().profiles;
+    const claude = all
+      .filter((p) => p.provider === 'claude')
+      .map((p) => {
+        const defaultModel = defaults.modelFor(p.id)!;
+        return { profileId: p.id, name: p.name, provider: p.provider, defaultModel, models: [...new Set([defaultModel, FIT_SMALL_MODEL, ...listed])] };
+      });
+    // Another provider's profile is listed too: with its own models where it can run Fit with AI, else unavailable.
+    const others = await Promise.all(
+      all
+        .filter((p) => p.provider !== 'claude')
+        .map(async (p) => {
+          if (!providerHosts.canAnswerOnce(p.id)) return { profileId: p.id, name: p.name, provider: p.provider, defaultModel: null, models: [], unavailable: `${PROVIDER_NAMES[p.provider]} can't answer with its tools off` };
+          const defaultModel = defaults.modelFor(p.id);
+          // A stuck provider never holds up the picker: past the wait it is listed on its own default model.
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const waited = new Promise<[]>((resolve) => (timer = setTimeout(() => resolve([]), options.fitModelsWaitMs ?? FIT_MODELS_WAIT_MS)));
+          const listedModels = providerProfiles.adapter(p.id)?.driver?.models().catch(() => []) ?? Promise.resolve([]);
+          const models = (await Promise.race([listedModels, waited]).finally(() => clearTimeout(timer))).map((m) => m.value);
+          return { profileId: p.id, name: p.name, provider: p.provider, defaultModel, models: [...new Set([...(defaultModel ? [defaultModel] : []), ...models])] };
+        }),
+    );
+    return [...claude, ...others];
+  };
+  /** Rewrites a trigger for another project with a short helper; nothing is saved. */
+  const fitTriggerFor = async (trigger: TriggerSave, targetRoot: string, profileId: string | null, model: string | null) => {
+    if (profileId && !fitUsable(profileId)) throw new RpcError('INVALID', 'Fit with AI isn’t available on that profile. Pick another profile.');
+    const defaults = fitDefaults();
+    const runOn = profileId ?? defaults.profileId;
+    if (!statSafe(targetRoot)?.isDirectory()) throw new RpcError('NOT_FOUND', 'That project’s folder isn’t there.');
+    const { projectRoot: fromRoot, start } = TriggerSave.parse(trigger);
+    const projectName = (root: string) => listProjects().find((p) => p.root === root)?.name ?? basename(root);
+    const input = {
+      trigger,
+      from: { name: projectName(fromRoot), pipelineName: start.kind === 'pipeline' ? (pipelineStore.get(start.pipelineId)?.name ?? null) : null },
+      target: {
+        name: projectName(targetRoot),
+        ...readProjectDocs(targetRoot),
+        repo: await readFitRepo(ghIn, targetRoot),
+        branchExists: (branch: string) => branchExists(ghIn, targetRoot, branch),
+        pipelines: pipelineStore.forProject(targetRoot).map((p) => ({ id: p.id, name: p.name })),
+      },
+    };
+    try {
+      return await fitTrigger(
+        {
+          // Another provider's profile answers through its own CLI and login, never through Claude Code.
+          ask: (params) => (profiles.providerOf(params.profileId) === 'claude' ? hosts.answerOnce(params) : providerHosts.answerOnce(params)),
+          // Kept as Ask about this session's are, on the profile's usage scope (a provider's: its folder): the helper
+          // leaves no transcript.
+          record: (usedProfile, usage) => {
+            const provider = profiles.providerProfiles().find((p) => p.id === usedProfile);
+            askStore.recordUsage(scopeOf(provider?.home ?? profiles.runtime(usedProfile).configDir), null, `fit-${randomUUID()}`, Date.now(), usage);
+            broadcast('usage.tokens', { profileIds: [usedProfile], scan: null });
+          },
+          stub: options.stubFit,
+          log,
+        },
+        input,
+        { profileId: runOn, model: model ?? defaults.modelFor(runOn) },
+      );
+    } catch (error) {
+      if (error instanceof FitError) {
+        log('warn', `Fit with AI for ${input.target.name} failed: ${error.message}`);
+        throw new RpcError('FIT_FAILED', error.message);
+      }
+      throw error;
+    }
+  };
   /** Moves one session's transcript and subagent transcripts (another provider's: its folder) to the Trash and forgets it. */
   const deleteSession = async (sessionId: string) => {
     assertClaudeSession(sessionId, 'Deleting', 'delete');
@@ -3606,9 +5305,13 @@ export function createEngine(options: EngineOptions): Engine {
       await hosts.release(sessionId);
       const transcript = sessions.pathFor(sessionId);
       if (!transcript) throw new RpcError('NOT_FOUND', 'No transcript found for this session');
-      // The same files Claude Code's own deleteSession removes: the transcript and its subagent folder.
-      const paths = [transcript, transcript.replace(/\.jsonl$/, '')].filter((p) => existsSync(p));
-      await toTrash(paths, { configDir: profiles.runtime(sessionProfile(sessionId)).configDir });
+      const configDir = profiles.runtime(sessionProfile(sessionId)).configDir;
+      // The session's files in its profile's other project folders go too: one left there would bring the session
+      // back, empty, at the next scan.
+      const transcripts = [transcript, ...sessions.filesOf(sessionId).filter((p) => p !== transcript && isSameOrInside(p, configDir))];
+      // The same files Claude Code's own deleteSession removes: each transcript and its subagent folder.
+      const paths = transcripts.flatMap((t) => [t, t.replace(/\.jsonl$/, '')]).filter((p) => existsSync(p));
+      await toTrash(paths, { configDir });
     }
     sessions.forget(sessionId);
     hosts.forget(sessionId);
@@ -3616,6 +5319,7 @@ export function createEngine(options: EngineOptions): Engine {
     signIns.forget(sessionId);
     triggerWatcher?.released(sessionId);
     orchestrator.sessionRemoved(sessionId);
+    companions.sessionRemoved(sessionId);
     catchUp.forget(sessionId);
     upNext.save(sessionId, []);
     askStore.forget(sessionId);
@@ -3624,6 +5328,7 @@ export function createEngine(options: EngineOptions): Engine {
     pinnedTabs.forget(sessionId);
     owned.delete(sessionId);
     startedFolders.delete(sessionId);
+    sessionFolders.forget(sessionId);
     unmarkOwned.run(sessionId);
     continued.delete(sessionId);
     unmarkContinued.run(sessionId);
@@ -3688,6 +5393,8 @@ export function createEngine(options: EngineOptions): Engine {
     }
     scanned = true;
     maybeRunOnLaunch();
+    // Questions about jobs that went to Done before their questions closed with them.
+    settleDoneQuestions?.();
     // Reminders that came due while Seshboard was closed.
     checkReminders();
     // Loose ends need the sessions: the first look waits for the first full scan.
@@ -3720,7 +5427,73 @@ export function createEngine(options: EngineOptions): Engine {
     return remote;
   };
 
+  /** Opens a file in an editor (the default one, without `editorId`); the environment it looked editors up in. */
+  const openPathInEditor = async (path: string, line?: number, editorId?: string) => {
+    const env = await editorEnv();
+    const stored = appState.get(defaultEditorKey);
+    const id = editorId ?? (typeof stored === 'string' ? stored : detectEditors(env).find((e) => e.kind === 'editor')?.id);
+    if (!id) throw new RpcError('NO_EDITOR', 'No editor found. Install one or pick one in the Open in menu.');
+    if (!existsSync(path)) throw new RpcError('NOT_FOUND', `Not found: ${path}`);
+    // A file opens in the window of its checkout (the worktree, or the repository), not whichever window was used last.
+    const location = resolver.resolve(dirname(path));
+    const folder = location.gitDir ? (location.worktree?.path ?? location.root) : undefined;
+    openInEditor(id, path, line, env, folder);
+    return env;
+  };
+
+  /** Your message to a session (the message box, and To the session from a companion's chat). */
+  const sendAsYou = async (request: Parameters<Handlers<Contract>['session.send']>[0]) => {
+    // In a companion's chat: what you told its sessions from their threads since its last turn goes with it (board 16).
+    const params = request.fork ? request : { ...request, text: companions.withRelayNote(request.sessionId, request.text) };
+    // The smoke test's stand-ins have no agent: what one would get goes to its log, never to Claude Code.
+    if (options.stubQueueStarts && smokeHosts.has(params.sessionId)) {
+      if (params.mode === 'queue') {
+        const queued = standInEnqueue(params.sessionId, params.text, params.attachments);
+        if (queued) return { sessionId: params.sessionId, messageUuid: queued, queued: true };
+      }
+      appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'send', sessionId: params.sessionId, text: params.text, from: 'you', attachments: params.attachments.length })}\n`);
+      const messageUuid = randomUUID();
+      companions.noteTurnStart(params.sessionId, messageUuid, request.text);
+      return { sessionId: params.sessionId, messageUuid, queued: false };
+    }
+    // Another provider's session that can run here goes to its driver (`RoutedHostManager`); one that can't is refused.
+    if (!providerHosts.handles(params.sessionId)) assertClaudeSession(params.sessionId, 'Sending');
+    // Send now stops the turn first: its end is yours, not news.
+    if (params.mode === 'now') catchUp.interrupt(params.sessionId);
+    // Your prompt: the messages its agent sends other sessions count from zero again.
+    orchestrator.prompted(params.sessionId);
+    companions.prompted(params.sessionId);
+    const sent = await hosts.send(params);
+    if (sent.sessionId === params.sessionId) sessions.wake(params.sessionId);
+    // In a companion's chat: a job it starts in this turn started from your message (board 16).
+    if (!params.fork) companions.noteTurnStart(params.sessionId, sent.messageUuid, request.text);
+    return sent;
+  };
+  /**
+   * To the session (#424, board 10): a reply from a companion's chat goes to one of the sessions it started as your
+   * prompt there (queued while it works), then the chat's row of it. The companion gets no prompt.
+   */
+  const relayToSession = async ({ id, sessionId, text, quote, attachments = [] }: { id: string; sessionId: string; text: string; quote?: { key: string; excerpt: string } | undefined; attachments?: Parameters<Handlers<Contract>['session.send']>[0]['attachments'] }) => {
+    try {
+      companions.relayTarget(id, sessionId);
+    } catch (error) {
+      throw new RpcError('INVALID', (error as Error).message);
+    }
+    // A job on a paired computer (`remote:<computer>:<session>`): your prompt there, through that computer's own send,
+    // as its page here sends it, so its Settings › Remote decides whether this computer may.
+    const there = parseRemoteKey(sessionId);
+    // The smoke test's sessions are stand-ins: what they would get goes to its log instead.
+    // A working stand-in also keeps it in its Up next, as a real session queues it.
+    if (options.stubQueueStarts) {
+      appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'send', sessionId, text, from: 'relay', attachments: attachments.length })}\n`);
+      if (!there) standInEnqueue(sessionId, text, attachments);
+    }
+    else if (there) await requireComputers().call(there.computerId, 'session.send', { sessionId: there.sessionId, text, mode: 'queue', images: attachments, files: [] });
+    else await sendAsYou({ sessionId, text, attachments, fork: false, mode: 'queue' });
+    return companions.recordRelay(id, sessionId, text, quote);
+  };
   const handlers: Handlers<Contract> = {
+    ...sync.handlers,
     'system.info': async (): Promise<SystemInfo> => {
       const described = await shell.describe();
       return {
@@ -3751,6 +5524,7 @@ export function createEngine(options: EngineOptions): Engine {
       });
       // Archived: a trigger's issue loses its working or needs input label, and its checks stop being followed.
       if (archived === true) {
+        endBackgroundWork(sessionId);
         triggerWatcher?.released(sessionId);
         checksWatcher.release(sessionId);
       }
@@ -3842,6 +5616,8 @@ export function createEngine(options: EngineOptions): Engine {
       return {};
     },
     'sessions.markViewed': ({ sessionId }) => {
+      // Opening a session that waits on you is a check-in.
+      if (attentionRecorder.waitingState(sessionId) !== null) attentionCheckIn();
       sessions.markViewed(sessionId);
       return {};
     },
@@ -3878,6 +5654,7 @@ export function createEngine(options: EngineOptions): Engine {
       projects.remove(root);
       pauseSchedulesIn(root, 'Project removed');
       pauseTriggersIn(root, 'Project removed');
+      automation.forgetProject(root);
       return {};
     },
     'projects.setIcon': ({ root, icon }) => {
@@ -3918,9 +5695,9 @@ export function createEngine(options: EngineOptions): Engine {
       return {};
     },
     'providers.list': () => ({ providers: providerCatalog(providerOptions) }),
-    'providers.status': async ({ profileId }) => {
+    'providers.status': async ({ profileId, open }) => {
       const adapter = providerProfiles.adapter(profileId);
-      const status = adapter && providerStatus(adapter);
+      const status = adapter && providerStatus(adapter, open);
       if (!status) return { binary: null, version: null, signedIn: false, account: null, login: null, problem: 'This profile is not one of a provider that can start sessions.' };
       return status;
     },
@@ -3956,13 +5733,13 @@ export function createEngine(options: EngineOptions): Engine {
         throw new RpcError('PROVIDER_FAILED', (error as Error).message);
       }
     },
-    'providers.signIn': async ({ profileId }) => {
+    'providers.signIn': async ({ profileId, sessionId }) => {
       const adapter = providerProfiles.adapter(profileId);
       if (!adapter?.signInCommand) throw new RpcError('NOT_FOUND', 'This profile has no sign in of its own');
       try {
         // The provider's own sign in, in its own CLI, with the profile's folder: Seshboard never sees the credential.
         const env = { ...(await shell.ready).env, ...adapter.homeEnv };
-        return await terminals.open({ sessionId: null, cwd: homedir(), kind: 'action', command: adapter.signInCommand, title: `Sign in to ${PROVIDER_NAMES[adapter.id]}`, cols: 100, rows: 20, fork: false, env });
+        return await terminals.open({ sessionId: sessionId ?? null, cwd: homedir(), kind: 'action', command: adapter.signInCommand, title: `Sign in to ${PROVIDER_NAMES[adapter.id]}`, cols: 100, rows: 20, fork: false, env });
       } catch (error) {
         throw new RpcError('TERMINAL_FAILED', (error as Error).message);
       }
@@ -3971,13 +5748,16 @@ export function createEngine(options: EngineOptions): Engine {
       questions.assertNotProject(root);
       // The orchestrator's and plan mode's instructions have their own editors: a save that doesn't name them (the
       // defaults editor, Save as project default) keeps them, and an empty text takes them away.
-      const { orchestratorInstructions: named, planModeInstructions: namedPlan, sessionTools: namedTools, ...rest } = defaults;
+      const { orchestratorInstructions: named, planModeInstructions: namedPlan, sessionTools: namedTools, canvasesOff: namedOff, ...rest } = defaults;
       const saved = projects.defaultsOf(root);
       const instructions = (named === undefined ? saved.orchestratorInstructions : named)?.trim();
       const planInstructions = (namedPlan === undefined ? saved.planModeInstructions : namedPlan)?.trim();
       // The same for which tools its sessions get: only the setting's own control names it.
       const toolSet = namedTools ?? saved.sessionTools;
-      projects.setDefaults(root, { ...rest, ...(instructions ? { orchestratorInstructions: instructions } : {}), ...(planInstructions ? { planModeInstructions: planInstructions } : {}), ...(toolSet === 'sessions' ? { sessionTools: 'sessions' as const } : {}) });
+      // And for its canvases turned off: only the project's Canvases switches name them.
+      const canvasesOff = namedOff ?? saved.canvasesOff ?? [];
+      projects.setDefaults(root, { ...rest, ...(instructions ? { orchestratorInstructions: instructions } : {}), ...(planInstructions ? { planModeInstructions: planInstructions } : {}), ...(toolSet === 'sessions' ? { sessionTools: 'sessions' as const } : {}), ...(canvasesOff.length ? { canvasesOff } : {}) });
+      if (namedOff !== undefined) broadcast('canvases.changed', { folder: root });
       // Its default branch is the base branch git status compares with.
       gitStatus.settingsChanged();
       return {};
@@ -3992,13 +5772,19 @@ export function createEngine(options: EngineOptions): Engine {
       return {};
     },
     'transcript.get': async ({ sessionId }) => ({ sessionId, messages: await transcripts.read(sessionId) }),
-    'transcript.subagent': async ({ sessionId, toolUseId }) => {
+    'transcript.subagent': async ({ sessionId, toolUseId, agentId: workflowAgent }) => {
       // Another provider's subagent is in the session's own events, by the tool call that started it.
       const adapter = providerAdapterOf(sessionId);
       if (adapter) {
         const found = adapter.subagent ? await adapter.subagent(sessionId, toolUseId) : { agentType: null, messages: [] };
         const sink = transcripts.images.sink(sessionId);
         return { agentId: found.messages.length ? toolUseId : null, agentType: found.agentType, messages: found.messages.map((m) => normaliseMessage(m, sink)) };
+      }
+      // A workflow's agent is named by its id (its transcript sits under subagents/workflows/<run>/, which the SDK finds).
+      if (workflowAgent) {
+        if (!source.subagentMessages) return { agentId: workflowAgent, agentType: null, messages: [] };
+        const sink = transcripts.images.sink(sessionId);
+        return { agentId: workflowAgent, agentType: null, messages: (await source.subagentMessages(sessionId, workflowAgent)).map((m) => normaliseMessage(m, sink)) };
       }
       // Each subagent leaves agent-<id>.meta.json next to its transcript, naming the tool call that started it.
       const transcript = sessions.pathFor(sessionId);
@@ -4020,6 +5806,13 @@ export function createEngine(options: EngineOptions): Engine {
       if (!agentId || !source.subagentMessages) return { agentId, agentType, messages: [] };
       const sink = transcripts.images.sink(sessionId);
       return { agentId, agentType, messages: (await source.subagentMessages(sessionId, agentId)).map((m) => normaliseMessage(m, sink)) };
+    },
+    'transcript.workflows': async ({ sessionId }) => {
+      if (providerAdapterOf(sessionId)) return { runs: [] };
+      const transcript = sessions.pathFor(sessionId);
+      if (!transcript) return { runs: [] };
+      const live = liveList().some((l) => l.sessionId === sessionId);
+      return { runs: readWorkflowRuns(transcript.replace(/\.jsonl$/, ''), live) };
     },
     'transcript.agentUsage': async ({ sessionId }) => ({ agents: await agentUsage(sessions.pathFor(sessionId)) }),
     'transcript.diagnose': async ({ sessionId }) =>
@@ -4045,6 +5838,7 @@ export function createEngine(options: EngineOptions): Engine {
       context.emit('session.stream', { sessionId, kind: 'clear', text: '' });
       const block = streamBlocks.get(sessionId);
       if (block) context.emit('session.stream', { sessionId, kind: block.kind, text: block.text });
+      for (const output of toolOutputs.current(sessionId)) context.emit('session.toolOutput', output);
       return {};
     },
     'stream.unwatch': ({ sessionId }, context) => {
@@ -4069,22 +5863,42 @@ export function createEngine(options: EngineOptions): Engine {
       const list = hosts.list();
       return { ...list, hosts: [...list.hosts, ...smokeHosts.values()].map(withAwake), permissions: [...list.permissions, ...[...smokePermissions].map(smokePermission)] };
     },
-    'session.create': (params) => createSession(params),
-    'session.send': async (params) => {
-      // Another provider's session that can run here goes to its driver (`RoutedHostManager`); one that can't is refused.
-      if (!providerHosts.handles(params.sessionId)) assertClaudeSession(params.sessionId, 'Sending');
-      // Send now stops the turn first: its end is yours, not news.
-      if (params.mode === 'now') catchUp.interrupt(params.sessionId);
-      const sent = await hosts.send(params);
-      if (sent.sessionId === params.sessionId) sessions.wake(params.sessionId);
-      return sent;
+    // Only the id goes out: `ready` is a promise, which can't cross the port.
+    'session.create': async ({ sharedTabDraft, ...params }, context) => {
+      if (sharedTabDraft && !companion) throw new RpcError('NOT_FOUND', 'Browser sharing is unavailable.');
+      const linkTab = sharedTabDraft ? companion?.tabs.bindDraft(context, sharedTabDraft, params.cwd) : undefined;
+      const { sessionId } = await createSession(params, { linkTab });
+      return { sessionId };
     },
-    'session.queue.remove': ({ sessionId, id }) => ({ message: hosts.dequeue(sessionId, id) }),
+    'session.send': (params) => sendAsYou(params),
+    'session.queue.remove': ({ sessionId, id }) => {
+      if (options.stubQueueStarts && smokeHosts.has(sessionId)) {
+        const message = standInDequeue(sessionId, id);
+        return { message: message && { text: message.text, attachments: [] } };
+      }
+      return { message: hosts.dequeue(sessionId, id) };
+    },
     'session.queue.move': ({ sessionId, id, toIndex }) => {
+      if (options.stubQueueStarts && smokeHosts.has(sessionId)) {
+        standInQueue(sessionId, (queue) => {
+          const from = queue.findIndex((m) => m.id === id);
+          if (from < 0) return queue;
+          const [moved] = queue.splice(from, 1);
+          queue.splice(Math.min(toIndex, queue.length), 0, moved!);
+          return queue;
+        });
+        return {};
+      }
       hosts.moveQueued(sessionId, id, toIndex);
       return {};
     },
     'session.queue.sendNow': async ({ sessionId, id }) => {
+      // A stand-in's: to its log, as what it would have got.
+      if (options.stubQueueStarts && smokeHosts.has(sessionId)) {
+        const message = standInDequeue(sessionId, id);
+        if (message) appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'send', sessionId, text: message.text, from: 'send-now', attachments: message.attachments.length })}\n`);
+        return {};
+      }
       catchUp.interrupt(sessionId);
       await hosts.sendQueuedNow(sessionId, id);
       sessions.wake(sessionId);
@@ -4103,7 +5917,17 @@ export function createEngine(options: EngineOptions): Engine {
     'browser.favorites.list': () => ({ favorites: browserFavorites.list() }),
     'browser.favorites.save': ({ favorite }) => (browserFavorites.save(favorite), {}),
     'browser.favorites.remove': ({ id }) => (browserFavorites.remove(id), {}),
-    'browser.history.visit': ({ url, title, counted, profileId }) => (browserHistory.visit(url, title, counted, Date.now(), profileId ?? null), {}),
+    'browser.history.visit': ({ url, title, counted, profileId, tabId, sessionId, project, byAgent }) => {
+      browserHistory.visit(url, title, counted, Date.now(), profileId ?? null);
+      // The History view's visits: a page opened is one (a reload or an anchor folds into the tab's last), a title names it.
+      if (tabId && counted) browserVisits.record({ url, title, tabId, sessionId: sessionId ?? null, project: project ?? null, byAgent: byAgent ?? false, profileId: profileId ?? null });
+      else if (tabId) browserVisits.title(tabId, url, title);
+      return {};
+    },
+    'browser.history.icon': ({ url, favicon }) => (browserVisits.icon(url, favicon), {}),
+    'browser.history.list': ({ query, sessionId, limit }) => ({ visits: browserVisits.list({ query, sessionId }, limit) }),
+    'browser.history.remove': ({ id }) => (browserVisits.remove(id), {}),
+    'browser.history.clear': ({ from, to, sessionId }) => ({ removed: browserVisits.clear({ from, to, sessionId }) }),
     'browser.history.search': ({ query, limit, profileId }) => ({ entries: browserHistory.search(query, limit, profileId ?? null) }),
     'browser.bookmarks.list': () => ({ bookmarks: browserBookmarks.list() }),
     'browser.bookmarks.save': ({ bookmark }) => (browserBookmarks.save(bookmark), {}),
@@ -4114,9 +5938,16 @@ export function createEngine(options: EngineOptions): Engine {
       return { profile };
     },
     'browser.profiles.update': ({ id, ...change }) => (browserProfileChange(() => browserProfiles.update(id, change)), {}),
-    'browser.profiles.delete': ({ id }) => (browserProfileChange(() => browserProfiles.remove(id)), {}),
+    'browser.profiles.delete': ({ id }) => {
+      browserProfileChange(() => browserProfiles.remove(id));
+      browserVisits.forget(id);
+      return {};
+    },
     'browser.profiles.reset': ({ id, history }) => {
-      if (history) browserHistory.forget(id);
+      if (history) {
+        browserHistory.forget(id);
+        browserVisits.forget(id);
+      }
       return {};
     },
     'limits.state': () => limits.state(),
@@ -4176,11 +6007,13 @@ export function createEngine(options: EngineOptions): Engine {
       }
       return result;
     },
-    'session.interrupt': async ({ sessionId }) => {
-      catchUp.interrupt(sessionId);
-      await hosts.interrupt(sessionId);
+    'session.interrupt': async ({ sessionId, stopTasks }) => {
+      // With no turn to stop, nothing ends: the next turn of Claude's own would otherwise end with no catch-up card.
+      if (hosts.inTurn(sessionId)) catchUp.interrupt(sessionId);
+      await hosts.interrupt(sessionId, 'hold', stopTasks ? 'stop' : 'spare');
       return {};
     },
+    'session.background': async ({ sessionId }) => ({ backgrounded: await hosts.background(sessionId) }),
     'session.stopTask': async ({ sessionId, taskId }) => {
       await hosts.stopTask(sessionId, taskId);
       return {};
@@ -4228,6 +6061,20 @@ export function createEngine(options: EngineOptions): Engine {
       hosts.close(sessionId);
       return {};
     },
+    'session.restart': async ({ sessionId }) => {
+      const standIn = smokeHosts.get(sessionId);
+      const state = (hosts.list().hosts.find((h) => h.sessionId === sessionId) ?? standIn)?.state;
+      if (state === 'running' || state === 'needs-you' || state === 'starting') throw new RpcError('SESSION_BUSY', 'It restarts after this turn.');
+      if (standIn) {
+        // The smoke test's stand-in (never a real session): stopped and started again, as a host restarts.
+        standInHost({ sessionId, cwd: standIn.cwd, state: 'closed' });
+        standInHost({ sessionId, cwd: standIn.cwd, state: 'idle' });
+        log('info', `Restarted the stand-in session ${sessionId}`);
+        return {};
+      }
+      await hosts.restart(sessionId);
+      return {};
+    },
     'session.retry': async ({ sessionId }) => {
       await hosts.retry(sessionId);
       return {};
@@ -4273,6 +6120,7 @@ export function createEngine(options: EngineOptions): Engine {
       return { mods: listMods(runtimes.map((p, i) => ({ profileId: p.id, configDir: p.configDir, env: envs[i]! }))) };
     },
     'session.respond': ({ requestId, decision }) => {
+      attentionCheckIn();
       if (respondStandIn(requestId, decision)) return {};
       hosts.respond(requestId, decision);
       return {};
@@ -4282,8 +6130,10 @@ export function createEngine(options: EngineOptions): Engine {
     }),
     'session.capabilities': ({ sessionId, cwd, refresh, reload, profileId }) =>
       hosts.capabilities(sessionId, cwd, refresh, profileId ?? (sessionId ? sessionProfile(sessionId) : folderProfile(cwd)), reload),
-    'skills.reload': () => {
+    'skills.reload': async () => {
       hosts.reloadSkills(profiles.runtimes().map((p) => p.id));
+      // Running sessions of other agents (Copilot) read their skills again too, before the windows ask for the lists.
+      await providerHosts.reloadSkills();
       broadcast('commands.changed', {});
       return {};
     },
@@ -4299,7 +6149,11 @@ export function createEngine(options: EngineOptions): Engine {
     'mcpApp.resource': async ({ sessionId, server, uri, callId }) => ({ contents: (await hosts.mcpAppResource(sessionId, server, uri, callId)) as never[] }),
     'mcpApp.callTool': async ({ sessionId, server, tool, arguments: args, confirmed }) => (await hosts.mcpAppCall(sessionId, server, tool, args, confirmed)) as never,
     'session.prewarm': ({ cwd, profileId, effort }) => {
-      if (questions.contains(cwd)) questions.ensure();
+      // Other devices' changes come in while you write the prompt, so Start needn't wait for them.
+      sync.service.pullSoon();
+      // A new quick question starts in a folder made for it when it starts: a process warmed in the questions folder
+      // would never be used.
+      if (questions.isRoot(cwd)) return (questions.ensure(), {});
       const profile = profileId && profiles.has(profileId) ? profileId : folderProfile(cwd);
       if (statSafe(cwd)?.isDirectory()) void hosts.prewarm(cwd, profile, effort).catch((error: Error) => log('debug', `Pre-warm failed: ${error.message}`));
       return {};
@@ -4320,10 +6174,10 @@ export function createEngine(options: EngineOptions): Engine {
       return {};
     },
     'models.list': () => ({ models: withStandInModel(hosts.listModels()) }),
-    'usage.get': async ({ refresh, profileId, maxAgeMs }) => {
+    'usage.get': async ({ refresh, profileId, maxAgeMs, open }) => {
       // Plan usage is Claude Code's, and a provider's whose driver reports windows of its own (Codex's rate limits).
       // Copilot's premium requests are `providers.quota`.
-      const usage = await planUsage(profileId && profiles.has(profileId) ? profileId : profiles.defaultId(), refresh, maxAgeMs);
+      const usage = await planUsage(profileId && profiles.has(profileId) ? profileId : profiles.defaultId(), refresh, maxAgeMs, open);
       if (!usage) throw new RpcError('NOT_CLAUDE_PROFILE', `${PROVIDER_NAMES[profiles.providerOf(profileId!)]} has premium requests, not plan usage`);
       return usage;
     },
@@ -4333,9 +6187,52 @@ export function createEngine(options: EngineOptions): Engine {
     'usage.sessionCost': ({ sessionId, profileId }) => ({ cost: insights.sessionCost(profileId && profiles.has(profileId) ? profileId : profiles.defaultId(), sessionId) }),
 
     'activity.range': async (params) => ({ entries: await activity.range(params) }),
+    'attention.waits': ({ from, to }) => attentionRecorder.range(from, to, (id) => sessions.get(id)?.title || null),
+    'attention.lastCheckIn': () => ({ at: attentionRecorder.lastCheckIn() }),
     'activity.summary': (params) => activity.summary(params),
 
-    'questions.folder': () => ({ path: questions.ensure() }),
+    'questions.folder': () => ({ path: questions.ensure(), legacy: questions.legacy }),
+    'questions.hint': ({ sessionId }) => {
+      const record = questions.ofSession(sessionId);
+      if (!record || record.hint || !isFolder(record.path)) return null;
+      return {
+        folder: record.path,
+        name: nameWithoutDay(basename(record.path)),
+        suggested: suggestedPlace(record.path, homedir()),
+        looksLikeProject: looksLikeProject(listQuestionFiles(record.path)),
+      };
+    },
+    'questions.dismissHint': ({ sessionId }) => {
+      const record = questions.ofSession(sessionId);
+      if (record && !record.hint) questions.dismiss(record.path);
+      return {};
+    },
+    'questions.move': async ({ sessionId, to, gitInit }) => {
+      const record = questions.ofSession(sessionId);
+      if (!record || record.hint === 'moved') throw new RpcError('NOT_FOUND', 'This session has no question folder of its own to move');
+      if (questions.contains(to)) throw new RpcError('INVALID', 'Pick a place outside the questions folder');
+      if (existsSync(to)) throw new RpcError('INVALID', `There is something at ${to} already. Pick another place.`);
+      const state = hosts.list().hosts.find((h) => h.sessionId === sessionId)?.state;
+      if (state === 'running' || state === 'needs-you' || state === 'starting') throw new RpcError('SESSION_BUSY', 'Wait for Claude to finish this turn, then move it.');
+      const from = record.path;
+      moveFolder(from, to);
+      questions.moved(from, to);
+      projects.add(to);
+      // The session goes on in the new place, at once (nothing else may find its folder gone first and send it elsewhere):
+      // a folder it went into inside the question's folder comes along.
+      const now = sessionCwd(sessionId) ?? from;
+      const cwd = isSameOrInside(now, from) ? join(to, relative(from, now)) : to;
+      await moveSession(sessionId, now, cwd, 'asked');
+      sessions.republish(sessionId);
+      let initialised: 'done' | 'failed' | 'skipped' = 'skipped';
+      if (gitInit) {
+        initialised = await git(to, ['init'], { env: (await shell.ready).env, timeout: 10_000 }).then(
+          () => 'done' as const,
+          (error: Error) => (log('warn', `git init in ${to} failed: ${error.message}`), 'failed' as const),
+        );
+      }
+      return { path: to, gitInit: initialised };
+    },
     'projects.inspect': ({ path }) => {
       // A file is not a folder to work in: it reports as missing, with `isFile` so the message can say why.
       const stat = statSafe(path);
@@ -4350,6 +6247,14 @@ export function createEngine(options: EngineOptions): Engine {
     'files.list': ({ cwd }) => {
       assertKnownFolder(cwd);
       return files.listAll(cwd);
+    },
+    'files.tree': ({ cwd }) => {
+      assertKnownFolder(cwd);
+      return fileTrees.tree(cwd);
+    },
+    'files.folder': ({ cwd, path }) => {
+      assertKnownFolder(cwd);
+      return readFolder(cwd, path);
     },
     'files.grep': async ({ cwd, searchId, ...query }) => {
       assertKnownFolder(cwd);
@@ -4377,15 +6282,7 @@ export function createEngine(options: EngineOptions): Engine {
       return { editors, defaultId };
     },
     'editors.open': async ({ path, line, editorId, keepDefault }) => {
-      const env = await editorEnv();
-      const stored = appState.get(defaultEditorKey);
-      const id = editorId ?? (typeof stored === 'string' ? stored : detectEditors(env).find((e) => e.kind === 'editor')?.id);
-      if (!id) throw new RpcError('NO_EDITOR', 'No editor found. Install one or pick one in the Open in menu.');
-      if (!existsSync(path)) throw new RpcError('NOT_FOUND', `Not found: ${path}`);
-      // A file opens in the window of its checkout (the worktree, or the repository), not whichever window was used last.
-      const location = resolver.resolve(dirname(path));
-      const folder = location.gitDir ? (location.worktree?.path ?? location.root) : undefined;
-      openInEditor(id, path, line, env, folder);
+      const env = await openPathInEditor(path, line, editorId);
       if (editorId && !keepDefault && detectEditors(env).find((e) => e.id === editorId)?.kind === 'editor') appState.set(defaultEditorKey, editorId);
       return {};
     },
@@ -4463,6 +6360,40 @@ export function createEngine(options: EngineOptions): Engine {
       return {};
     },
     'actions.suggest': ({ projectRoot }) => ({ suggestions: suggestActions(projectRoot) }),
+
+    'canvases.list': ({ cwd }) => canvases.list(cwd),
+    'canvases.trust': ({ cwd, id, hash }) => canvasCall(() => (canvases.trust(cwd, id, hash), {})),
+    'canvases.open': ({ cwd, id }) => canvasCall(() => canvases.open(cwd, id)),
+    'canvases.stop': async ({ cwd, id, hold }) => (await canvases.stop(cwd, id, hold === true), {}),
+    'canvases.view': ({ cwd, id, viewing }, context) => {
+      // The window's connection is who has it open: when the window goes, so does its hold on the canvas.
+      if (!canvasViewers.has(context)) {
+        canvasViewers.add(context);
+        context.onDispose(() => canvases.dropViewer(context));
+      }
+      canvases.view(cwd, id, context, viewing);
+      return {};
+    },
+    'canvases.log': ({ cwd, id }) => ({ lines: canvases.log(cwd, id) }),
+    'canvases.useProject': ({ sessionId, id, project }) => {
+      if (project) canvasSessionProjects.set(`${sessionId}\n${id}`, project);
+      else canvasSessionProjects.delete(`${sessionId}\n${id}`);
+      return {};
+    },
+    'canvases.startAnswer': ({ askId, allow }) => {
+      canvasStartAsks.get(askId)?.(allow);
+      return {};
+    },
+    'canvases.shown': ({ cwd, id, sessionId, title, theme }) => (canvases.shown(cwd, id, sessionId ? { id: sessionId, title } : null, theme), {}),
+    'canvases.mine': ({ create }) => {
+      if (create) canvases.ensureMyFolder();
+      return canvases.listMine();
+    },
+    'canvases.get': ({ cwd, id }) => canvasCall(() => canvases.get(cwd, id)),
+    'canvases.saveSettings': ({ id, settings }) => canvasCall(async () => (await canvases.saveSettings(id, settings), {})),
+    'canvases.ofProject': ({ root }) => ({ canvases: findCanvases(root).map((c) => ({ id: c.id, name: canvasNameFromId(c.id) })) }),
+    'canvases.copyToMine': ({ cwd, id }) => canvasCall(() => ({ id: canvases.copyToMine(cwd, id) })),
+    'canvases.checkFolder': ({ folder }) => ({ problem: folder ? myFolderProblem(folder, seshboardDir) : null }),
     'actions.run': async ({ sessionId, projectRoot, cwd, id }) => {
       const action = findAction(projectRoot, id);
       const vars = actionVars(sessionId, projectRoot, cwd);
@@ -4490,7 +6421,7 @@ export function createEngine(options: EngineOptions): Engine {
       if (startedAs) {
         later.started(id, startedAs);
         // Started from New session: a trigger's event follows the session, as when the queue starts it.
-        const title = triggerWatcher?.queuedStarted(id, startedAs) ?? orchestrator.itemStarted(id, startedAs);
+        const title = triggerWatcher?.queuedStarted(id, startedAs) ?? orchestrator.itemStarted(id, startedAs) ?? companions.itemStarted(id, startedAs);
         if (title) {
           pendingTitles.set(startedAs, title);
           applyTitles([startedAs]);
@@ -4499,6 +6430,7 @@ export function createEngine(options: EngineOptions): Engine {
         later.remove(id);
         triggerWatcher?.queueRemoved(id);
         orchestrator.itemRemoved(id);
+        companions.itemRemoved(id);
       }
       laterChanged();
       return {};
@@ -4515,13 +6447,269 @@ export function createEngine(options: EngineOptions): Engine {
       if (item.autoStart && item.waitFor.kind === 'slot') autoStarter?.armForLimit(item.id);
       return { item };
     },
-    'orchestrator.list': () => ({ orchestrators: orchestrator.infos(), started: orchestrator.startedChildren() }),
+    'orchestrator.list': () => ({ orchestrators: orchestrator.infos(), started: nestedChildren(), links: orchestrator.linkInfos() }),
+    'agentLinks.candidates': async ({ sessionId }) => ({ sessions: await orchestrator.linkCandidates(sessionId) }),
+    'agentLinks.create': async ({ sessionId, peerSessionId }) => {
+      if (parseRemoteKey(peerSessionId)) {
+        try {
+          return { link: await orchestrator.linkOn(sessionId, peerSessionId, 'you') };
+        } catch (error) {
+          throw new RpcError('INVALID', (error as Error).message);
+        }
+      }
+      const [own, peer] = [sessions.get(sessionId), sessions.get(peerSessionId)];
+      if (!own || !peer) throw new RpcError('NOT_FOUND', 'That session is gone');
+      if (!own.projectRoot || own.projectRoot !== peer.projectRoot) throw new RpcError('INVALID', 'Only sessions of the same project can be linked');
+      return { link: orchestrator.link(sessionId, peerSessionId, peer.title, 'you') };
+    },
+    'agentLinks.update': ({ id, paused }) => (orchestrator.pauseLink(id, paused), {}),
+    'agentLinks.remove': ({ id }) => (orchestrator.unlink(id), {}),
+    'companions.list': () => ({ companions: companions.infos() }),
+    'companions.create': async ({ draft }) => {
+      try {
+        return await companions.create(draft);
+      } catch (error) {
+        if (error instanceof RpcError) throw error;
+        throw new RpcError('INVALID', (error as Error).message);
+      }
+    },
+    'companions.update': ({ id, draft }) => {
+      try {
+        companions.update(id, draft);
+      } catch (error) {
+        throw new RpcError('INVALID', (error as Error).message);
+      }
+      return {};
+    },
+    'companions.message': async ({ id, text, fromSessionId, attachments }) => {
+      const from = fromSessionId ? { sessionId: fromSessionId, title: sessions.get(fromSessionId)?.title || 'A session' } : null;
+      try {
+        return await companions.messageFromUser(id, text, from, attachments);
+      } catch (error) {
+        if (error instanceof RpcError) throw error;
+        throw new RpcError('INVALID', (error as Error).message);
+      }
+    },
+    'companions.messageThere': async ({ computerId, companionId, name, text, fromSessionId }) => {
+      const session = sessions.get(fromSessionId);
+      const title = session?.title || 'A session';
+      const paired = (computers?.status().computers ?? []).find((c) => c.id === computerId);
+      if (!paired || !computers) throw new RpcError('NOT_FOUND', 'That computer is no longer paired with this one.');
+      const computer = { id: paired.id, name: paired.name, connected: paired.state === 'connected', features: paired.features ?? [] };
+      const here = computerName();
+      const agentsOn = remote?.status().settings.agents !== false;
+      const outgoing = agentAccess.get('out', computer.id);
+      // Both computers' settings, checked before anything goes: a refusal says which setting to turn on, and where.
+      const base = { computer, here, name, agentsOn, outgoing };
+      const ownSide = userHandOffBlock(base);
+      if (ownSide) throw new RpcError('FORBIDDEN', ownSide.text, blockedDetails(ownSide.blocked));
+      const row = (await askCompanionsThere([computer], { sessionId: fromSessionId, title: title.slice(0, 200) })).find((r) => r.computerId === computer.id);
+      const companion = row && 'companions' in row ? (row.companions.find((c) => c.name.toLowerCase() === name.toLowerCase()) ?? null) : null;
+      const refused = userHandOffBlock({ ...base, listed: row && 'refused' in row ? { refused: row.refused, ...(row.blocked ? { blocked: row.blocked } : {}) } : { companion } });
+      if (refused || !companion?.sessionId) throw new RpcError('FORBIDDEN', refused?.text ?? `${name} on ${computer.name} has no chat yet.`, blockedDetails(refused?.blocked));
+      // Whether its agents may read this session here, so the note says how to read more of it.
+      const policy = (await computers.call(computer.id, 'agents.policy', { engineKey: remote?.engineKey() ?? undefined }).catch(() => null)) as { out?: AgentLevel; deviceId?: string } | null;
+      const projectId = session?.projectRoot ? projectIdOf(session.projectRoot) : null;
+      const readable = readsHere(policy?.out, policy?.deviceId ? agentAccess.get('in', policy.deviceId) : null, agentsOn, projectId);
+      await links.warm(fromSessionId).catch(() => {});
+      const brief = await links.briefElsewhere(title, fromSessionId).catch(() => '');
+      const body = [companionMessageFrom(text, { title, sessionId: fromSessionId }, { computer: here, readable }), brief].filter(Boolean).join('\n\n');
+      const key = remoteSessionKey(computer.id, companion.sessionId);
+      try {
+        return await companions.messageThere({ computerId: computer.id, computerName: computer.name, companionId, name: companion.name }, text, fromSessionId, body, (message) => orchestrator.askThere(fromSessionId, key, message, REMOTE_ASK_WAIT_MS));
+      } catch (error) {
+        if (error instanceof RpcError) throw error;
+        const blocked = await orchestrator.blockedThere(computer.id, 'companion', {}, error);
+        throw new RpcError('FORBIDDEN', forYou((error as Error).message), blockedDetails(blocked));
+      }
+    },
+    'companions.setRule': ({ id, projectRoot, tool, choice }) => {
+      try {
+        companions.setRule(id, projectRoot, tool, choice);
+      } catch (error) {
+        throw new RpcError('INVALID', (error as Error).message);
+      }
+      return {};
+    },
+    'companions.activity': ({ id }) => {
+      try {
+        return companions.activity(id);
+      } catch (error) {
+        throw new RpcError('NOT_FOUND', (error as Error).message);
+      }
+    },
+    'companions.setReach': ({ id, reach, folders }) => {
+      try {
+        companions.setReach(id, reach, folders);
+      } catch (error) {
+        throw new RpcError('INVALID', (error as Error).message);
+      }
+      return {};
+    },
+    'companions.setWork': ({ id, work }) => {
+      try {
+        companions.setWork(id, work);
+      } catch (error) {
+        throw new RpcError('INVALID', (error as Error).message);
+      }
+      return {};
+    },
+    'companions.lookNow': async ({ id }) => ({ held: await companions.lookNow(id) }),
+    'companions.sourceOptions': async ({ id, refresh }) => {
+      try {
+        return { options: await companions.sourceOptions(id, refresh) };
+      } catch (error) {
+        throw new RpcError('INVALID', (error as Error).message);
+      }
+    },
+    'companions.addSource': async ({ id, ...input }) => {
+      try {
+        return { sourceId: await companions.addSource(id, input) };
+      } catch (error) {
+        throw new RpcError('INVALID', (error as Error).message);
+      }
+    },
+    'companions.updateSource': ({ id, sourceId, ...patch }) => {
+      try {
+        companions.updateSource(id, sourceId, patch);
+      } catch (error) {
+        throw new RpcError('INVALID', (error as Error).message);
+      }
+      return {};
+    },
+    'companions.removeSource': ({ id, sourceId }) => {
+      try {
+        companions.removeSource(id, sourceId);
+      } catch (error) {
+        throw new RpcError('INVALID', (error as Error).message);
+      }
+      return {};
+    },
+    'companions.testSource': async ({ id, sourceId }) => {
+      try {
+        return { status: await companions.testSource(id, sourceId) };
+      } catch (error) {
+        throw new RpcError('INVALID', (error as Error).message);
+      }
+    },
+    // The key goes from the window to the skill's own file, and nowhere else: not logged, not kept, not in an error.
+    'companions.setSourceKey': async ({ id, sourceId, key }) => {
+      try {
+        return { status: await companions.setSourceKey(id, sourceId, key) };
+      } catch (error) {
+        throw new RpcError('INVALID', (error as Error).message);
+      }
+    },
+    'companions.saveDuty': ({ id, duty, tries }) => {
+      try {
+        return { dutyId: companions.saveDuty(id, duty, tries) };
+      } catch (error) {
+        throw new RpcError('INVALID', (error as Error).message);
+      }
+    },
+    'companions.setDutyOn': ({ id, dutyId, on }) => {
+      try {
+        companions.setDutyOn(id, dutyId, on);
+      } catch (error) {
+        throw new RpcError('INVALID', (error as Error).message);
+      }
+      return {};
+    },
+    'companions.deleteDuty': ({ id, dutyId }) => {
+      try {
+        companions.deleteDuty(id, dutyId);
+      } catch (error) {
+        throw new RpcError('INVALID', (error as Error).message);
+      }
+      return {};
+    },
+    'companions.runDuty': async ({ id, duty, kind }) => {
+      try {
+        const stored = duty.id ? companions.infos().find((c) => c.id === id)?.duties.find((d) => d.id === duty.id) : undefined;
+        if (kind === 'run' && !stored) throw new Error('Save the duty first.');
+        return { run: await companions.runDuty(id, { ...(stored ?? { runs: [] }), ...duty, id: stored?.id ?? null, on: true, runs: stored?.runs ?? [] }, kind) };
+      } catch (error) {
+        throw new RpcError('INVALID', (error as Error).message);
+      }
+    },
+    'companions.proposeDuty': async ({ id, sentence }) => {
+      try {
+        return await companions.proposeDuty(id, sentence);
+      } catch (error) {
+        throw new RpcError('INVALID', (error as Error).message);
+      }
+    },
+    'companions.cardAction': async ({ id, cardId, action, item }) => {
+      try {
+        await companions.cardAction(id, cardId, action, item);
+      } catch (error) {
+        throw new RpcError('INVALID', (error as Error).message);
+      }
+      return {};
+    },
+    'companions.cards': ({ id }) => {
+      try {
+        return { cards: companions.cards(id) };
+      } catch (error) {
+        throw new RpcError('NOT_FOUND', (error as Error).message);
+      }
+    },
+    'companions.question': async ({ id, questionId, action, choice, text }) => {
+      try {
+        await companions.answerQuestion(id, questionId, action, choice, text);
+      } catch (error) {
+        throw new RpcError('INVALID', (error as Error).message);
+      }
+      return {};
+    },
+    'companions.suggestion': async ({ id, suggestionId, action }) => {
+      try {
+        await companions.answer(id, suggestionId, action);
+      } catch (error) {
+        throw new RpcError('INVALID', (error as Error).message);
+      }
+      return {};
+    },
+    'companions.asks': ({ sessionId }) => ({ asks: companions.asks(sessionId) }),
+    'companions.relays': ({ sessionId }) => ({ relays: companions.relays(sessionId) }),
+    'companions.seen': ({ id }) => ({ seen: companions.seen(id) }),
+    'companions.markSeen': ({ id, seen }) => (companions.markSeen(id, seen), {}),
+    'companions.relay': async (params) => ({ relay: await relayToSession(params) }),
+    'companions.setRailPins': ({ ids }) => {
+      try {
+        companions.setRailPins(ids);
+      } catch (error) {
+        throw new RpcError('INVALID', (error as Error).message);
+      }
+      return {};
+    },
+    'companions.setPaused': ({ id, paused }) => {
+      companions.setPaused(id, paused);
+      return {};
+    },
+    'companions.remove': ({ id }) => {
+      companions.remove(id);
+      return {};
+    },
+    'companions.start': async ({ id }) => {
+      const companion = companionStore.get(id);
+      if (!companion) throw new RpcError('NOT_FOUND', 'That companion was deleted');
+      // Its session is there: nothing to start.
+      if (companion.sessionId && (sessions.get(companion.sessionId) ?? hostSession(companion.sessionId) ?? smokeHosts.get(companion.sessionId))) return { sessionId: companion.sessionId };
+      return { sessionId: await companions.startOwn(companion, COMPANION_GREETING) };
+    },
     'later.start': async ({ id }) => {
       const item = later.get(id);
       if (!item) throw new RpcError('NOT_FOUND', 'That item is no longer in the queue');
-      return { sessionId: await startQueuedOrStub(item) };
+      try {
+        return { sessionId: await startQueuedOrStub(item) };
+      } finally {
+        // The queue's own start of it was refused meanwhile (ItemStartingAlready): if this one failed, it starts by
+        // itself now, not at the next tick.
+        void autoStarter?.check();
+      }
     },
-    'schedules.list': () => ({ schedules: schedules.list(), sessions: schedules.sessions() }),
+    'schedules.list': () => schedulesState(),
     'schedules.save': ({ schedule: input }) => {
       if (input.id && !schedules.get(input.id)) throw new RpcError('NOT_FOUND', 'That schedule was deleted');
       const schedule = schedules.save(input);
@@ -4556,47 +6744,89 @@ export function createEngine(options: EngineOptions): Engine {
       return { run };
     },
     'triggers.list': () => triggersState(),
-    'triggers.save': ({ trigger: input }) => {
-      if (input.id && !triggers.get(input.id)) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
-      const problem = triggerProblem({ ...input, draft: input.draft ?? {} });
-      if (problem) throw new RpcError('INVALID', problem);
-      if (input.start?.kind === 'pipeline') {
-        const unfit = pipelineProblem(pipelineStore.get(input.start.pipelineId), input.projectRoot);
-        if (unfit) throw new RpcError('INVALID', `${unfit}.`);
-      }
-      // A trigger belongs to a project, and lives on its Triggers tab: a folder that isn't one yet (Start when… in
-      // New session on any folder) becomes one.
-      if (!input.id && !projects.addedRoots().includes(input.projectRoot) && !questions.contains(input.projectRoot)) projects.add(input.projectRoot);
-      const trigger = triggers.save(input);
-      triggersBroadcast();
-      // Its first look marks what is there as seen: at once, so new events count from now.
-      if (!trigger.paused) void triggerWatcher?.checkNow(trigger.id);
-      return { trigger };
-    },
+    'triggers.save': ({ trigger: input, by, expectedUpdatedAt }) => saveTrigger(input, by ?? 'you', expectedUpdatedAt),
     'triggers.delete': ({ id }) => {
       const trigger = triggers.get(id);
-      const events = triggers.eventsOf(id).map((s) => s.event);
+      const stored = triggers.eventsOf(id);
+      const { events, queuedPrompts } = eventsForUndo(stored);
+      // Its history and its events' item times go with it; Undo brings them back from here.
+      if (trigger) deletedTriggers.keep(id, stored, triggers.history(id));
       triggers.remove(id);
       triggersBroadcast();
-      return { trigger, events };
+      return { trigger, events, queuedPrompts };
     },
-    'triggers.restore': ({ trigger: input, events }) => {
-      const trigger = triggers.restore(input, events.map((event) => ({ event, context: null })));
+    'triggers.restore': ({ trigger: input, events, queuedPrompts }) => {
+      // Taken only once it is back: a restore that throws leaves its history for the next try.
+      const kept = deletedTriggers.peek(input.id);
+      // The trigger, its events and its history go in together, or nothing does.
+      const trigger = triggers.atomically(() => {
+        const back = triggers.restore(input, eventsFromUndo(events, queuedPrompts, kept.itemAts));
+        if (kept.versions.length > 0 && triggers.history(back.id).length === 0) triggers.addVersions(kept.versions);
+        return back;
+      });
+      deletedTriggers.take(input.id);
       triggersBroadcast();
       if (!trigger.paused) void triggerWatcher?.checkNow(trigger.id);
       return { trigger };
     },
-    'triggers.setPaused': ({ id, paused }) => {
-      const trigger = triggers.setPaused(id, paused);
+    'triggers.setPriority': ({ id, priority }) => {
+      const trigger = triggers.setPriority(id, priority);
+      if (!trigger) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
+      triggersBroadcast();
+      return { trigger };
+    },
+    'triggers.setPaused': ({ id, paused, onResume, undo }) => {
+      // Resumed without a choice (an agent, the phone, the tray): Triggers settings say, where Ask starts. A trigger with
+      // its own `afterPause` follows that (the store), unless this is an Undo. A Skip covers the time a switch held it too.
+      const held = triggers.get(id);
+      const trigger = triggers.setPaused(id, paused, null, triggerWatcher?.resumeChoice(onResume) ?? onResume ?? 'start', {
+        undo: undo === true,
+        ...(held && triggerWatcher ? { heldSince: (pausedAt: number | null) => triggerWatcher!.heldSince(held, pausedAt) } : {}),
+      });
       if (!trigger) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
       triggersBroadcast();
       if (!paused) void triggerWatcher?.checkNow(id);
       return { trigger };
     },
+    'triggers.setSwitch': ({ scope, on, offUntil, onResume, undo }) => {
+      if (!triggerWatcher) throw new RpcError('INVALID', 'Triggers aren’t ready yet');
+      const problem = offUntilProblem(on, offUntil, scheduleNow());
+      if (problem) throw new RpcError('INVALID', problem);
+      const value = triggerWatcher.setSwitch(scope, on, offUntil ?? null, onResume, undo === true);
+      // A trigger's item held in the queue may start now.
+      if (on) void autoStarter?.check();
+      return { switch: value };
+    },
+    'triggers.look': async ({ scope }) => {
+      if (!triggerWatcher) throw new RpcError('INVALID', 'Triggers aren’t ready yet');
+      const now = scheduleNow();
+      // The triggers the switch would let run: all of them with a project that is on, a project's, or one paused one.
+      const targets = lookTargets(scope, { triggers, automation });
+      if (!targets) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
+      const { list, offSince } = targets;
+      const found = await triggerWatcher.look(list);
+      return { offForMs: offSince === null ? null : Math.max(0, now - offSince), ...found };
+    },
+    'triggers.saveSettings': ({ settings: change }) => {
+      const settings = automation.saveTriggerSettings(change);
+      triggersBroadcast();
+      void autoStarter?.check();
+      // A higher limit or a wider window may let waiting events start now.
+      void triggerWatcher?.check();
+      return { settings };
+    },
+    'schedules.setSwitch': async ({ on, offUntil, run }) => {
+      const problem = offUntilProblem(on, offUntil, scheduleNow());
+      if (problem) throw new RpcError('INVALID', problem);
+      return { switch: await scheduler.setSwitch(on, offUntil ?? null, run) };
+    },
+    'schedules.dueWhileOff': () => ({ offSince: automation.schedulesSwitch().offSince, due: scheduler.dueWhileOff() }),
     'triggers.checkNow': async ({ id }) => {
       const before = triggers.get(id);
       if (!before) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
       if (before.paused) throw new RpcError('INVALID', 'Resume the trigger first');
+      const offBy = triggerWatcher?.offBy(before) ?? null;
+      if (offBy) throw new RpcError('INVALID', offBy === 'all' ? 'All triggers are off. Turn them on first' : 'The triggers of this project are off. Turn them on first');
       const known = new Set(triggers.eventsOf(id).map((e) => e.event.id));
       await triggerWatcher?.checkNow(id);
       const found = triggers.eventsOf(id).filter((e) => !known.has(e.event.id)).length;
@@ -4606,7 +6836,50 @@ export function createEngine(options: EngineOptions): Engine {
       if (!triggers.event(eventId)) throw new RpcError('NOT_FOUND', 'That event is gone');
       return { event: (await triggerWatcher?.startEvent(eventId)) ?? null };
     },
+    'triggers.fitProfiles': async () => ({ profiles: await fitProfiles() }),
+    'triggers.fit': ({ trigger, targetRoot, profileId, model }) => fitTriggerFor(trigger, targetRoot, profileId ?? null, model ?? null),
+    'triggers.history': ({ id }) => ({ versions: triggers.history(id) }),
+    'triggers.outcome': ({ id, days }) => {
+      if (!triggers.get(id)) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
+      const since = scheduleNow() - days * 86_400_000;
+      const hostList = [...hosts.list().hosts, ...smokeHosts.values()];
+      const outcome = triggerOutcome(days, triggers.sessionsOf(id, since), triggers.failedSince(id, since), {
+        work: (linked) => {
+          // A pipeline run's id: its steps' sessions, Done with its row, failed when it stopped.
+          const run = runner?.state(linked);
+          if (run) return { sessionIds: run.steps.flatMap((step) => (step.sessionId ? [step.sessionId] : [])), done: run.run.archivedAt !== null, failed: run.run.status === 'stopped' };
+          const host = hostList.find((h) => h.sessionId === linked);
+          const session = sessions.get(linked);
+          // Neither running here nor on disk: deleted (or a run that was).
+          if (!host && !session) return null;
+          return { sessionIds: [linked], done: (session?.archivedAt ?? null) !== null, failed: host?.state === 'error' };
+        },
+        cost: (sessionId) => insights.sessionCost(sessionProfile(sessionId), sessionId),
+        prStates: (sessionId) => linkStore.prsOf(sessionId).map((pr) => pr.state),
+      });
+      return { outcome };
+    },
+    'triggers.clearHistory': ({ id }) => {
+      if (!triggers.get(id)) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
+      triggers.clearHistory(id);
+      // A window that shows the history reads it again.
+      triggersBroadcast();
+      return {};
+    },
+    'triggers.restoreVersion': ({ id, versionId }) => {
+      const current = triggers.get(id);
+      if (!current) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
+      const version = triggers.version(versionId);
+      if (!version) throw new RpcError('NOT_FOUND', 'That version is gone');
+      if (version.triggerId !== id) throw new RpcError('INVALID', 'That version belongs to another trigger');
+      // Its fields come back, through the same checks as a save. Its folder, its switch, its priority and its copy link
+      // stay as they are now: a restore never moves a trigger to another folder unseen, nor resumes a paused one. A
+      // version keeps no priority, but one from a backup or an older build may carry one.
+      // A version without active hours had none (they are only kept when set).
+      return saveTrigger({ ...version.trigger, activeHours: version.trigger.activeHours ?? null, id, projectRoot: current.projectRoot, paused: current.paused, priority: current.priority, copiedFrom: current.copiedFrom }, 'restore');
+    },
     'triggers.repoInfo': ({ root }) => triggerRepoInfo(root),
+    'triggers.ghHealth': ({ fresh }) => ghHealth.read(fresh),
     // --- Pipelines (#179) -------------------------------------------------------------------------------------------
     'pipelines.list': ({ root }) => ({ pipelines: root ? pipelineStore.forProject(root) : pipelineStore.list() }),
     'pipelines.showBuiltIns': ({ show }) => {
@@ -4637,11 +6910,12 @@ export function createEngine(options: EngineOptions): Engine {
       pipelinesBroadcast();
       return { pipeline: pipelineStore.get(pipeline.id) ?? pipeline };
     },
-    'pipelines.run': async ({ pipelineId, parentSessionId, task, attachments, project, profileId, choices }) => {
+    'pipelines.run': async ({ pipelineId, parentSessionId, task, attachments, project, profileId, runOn, choices }) => {
       if (parentSessionId && isRunId(parentSessionId)) throw new RpcError('INVALID', 'Run a pipeline from a session.');
       if (!parentSessionId && project && !statSafe(project)?.isDirectory()) throw new RpcError('NOT_FOUND', `Folder not found: ${project}`);
       try {
-        const state = await runner!.start({ pipelineId, parentSessionId, task, attachments, ...(project ? { projectRoot: resolver.resolve(project).root ?? project } : {}), profileId, choices });
+        // Without a pick the run stays on Claude Code, whatever its parent session runs (no login: Claude Code's own error).
+        const state = await runner!.start({ pipelineId, parentSessionId, task, attachments, ...(project ? { projectRoot: resolver.resolve(project).root ?? project } : {}), profileId, provider: runOn, choices });
         return { state };
       } catch (error) {
         throw new RpcError('PIPELINE_FAILED', (error as Error).message);
@@ -4821,7 +7095,7 @@ export function createEngine(options: EngineOptions): Engine {
         throw new RpcError('GIT_FAILED', error.message);
       });
       if (!context) throw new RpcError('NOTHING_TO_COMMIT', 'There is nothing to commit.');
-      const message = parseCommitMessage(await commitWriter.ask(sessionProfile(sessionId), sessionId, commitMessageInput(context), COMMIT_SYSTEM_PROMPT));
+      const message = parseCommitMessage(await commitWriter.ask(sessionProfile(sessionId), sessionId, commitMessageInput(context), COMMIT_SYSTEM_PROMPT, usableCommitMessage));
       if (!message) throw new RpcError('NO_MESSAGE', "Claude didn't write a commit message in time. Try again, or use Commit… to write one.");
       return { message };
     },
@@ -5079,7 +7353,8 @@ export function createEngine(options: EngineOptions): Engine {
           throw new RpcError('SESSION_BUSY_ELSEWHERE', 'This session is open in another Claude Code window. Close it there first, or open a fork.');
         }
       }
-      const cwd = params.cwd ?? homedir();
+      // A session's folder that is gone: the folder the session moved to (`moveIfGone`), never the removed one.
+      const cwd = params.sessionId && params.cwd && !isFolder(params.cwd) ? ((await moveIfGone(params.sessionId)) ?? params.cwd) : (params.cwd ?? homedir());
       const profileId = params.profileId ? requireProfile(params.profileId) : (params.sessionId ? sessionProfile(params.sessionId) : folderProfile(cwd));
       if (questions.contains(cwd)) questions.ensure();
       try {
@@ -5088,7 +7363,9 @@ export function createEngine(options: EngineOptions): Engine {
         throw new RpcError('TERMINAL_FAILED', (error as Error).message);
       }
     },
-    'terminal.run': async ({ sessionId, cwd, command, sendOutput }) => {
+    'terminal.run': async ({ sessionId, cwd: asked, command, sendOutput }) => {
+      // The run button of a session whose folder is gone runs where the session moved to (`moveIfGone`).
+      const cwd = isFolder(asked) ? asked : ((await moveIfGone(sessionId)) ?? asked);
       const firstLine = command.split('\n')[0]!.trim();
       const title = firstLine.length > 40 ? `${firstLine.slice(0, 39)}…` : firstLine;
       try {
@@ -5158,6 +7435,18 @@ export function createEngine(options: EngineOptions): Engine {
       log('info', 'Added the personal memory block to CLAUDE.md');
       broadcast('memory.changed', { root: null });
       return memory.personal();
+    },
+    'memory.shared': () => sharedStatus(),
+    'memory.sharedPreview': ({ tool }) => ({ files: sharedMemory.preview(tool) }),
+    'memory.dismissSharedOffer': ({ tool }) => {
+      sharedMemory.dismissOffer(tool);
+      return sharedStatus();
+    },
+    'memory.setShared': async ({ tool, enabled }) => {
+      await sharedMemory.set(tool, enabled);
+      log('info', `${enabled ? 'Gave' : 'Took'} ${tool === 'codex' ? 'Codex' : 'GitHub Copilot'} ${enabled ? '' : 'away '}the personal memory`);
+      broadcast('memory.changed', { root: null });
+      return sharedStatus();
     },
     'memory.removeBlock': () => {
       memory.removeBlock();
@@ -5274,6 +7563,15 @@ export function createEngine(options: EngineOptions): Engine {
       return {};
     },
     'companion.status': () => companion?.status() ?? { listening: false, clients: 0, browsers: 0, error: null },
+    'companion.sharedTabs': ({ sessionId }) => companion?.tabs.status(sessionId) ?? [],
+    'companion.cancelTabDraft': ({ id }, context) => {
+      companion?.tabs.cancelDraft(context, id);
+      return {};
+    },
+    'companion.stopSharing': ({ sessionId }) => {
+      companion?.tabs.revoke(sessionId);
+      return {};
+    },
     'catchup.get': ({ sessionId }) => ({ catchUp: catchUp.get(sessionId) }),
     'catchup.list': () => ({ catchUps: catchUp.list() }),
     'catchup.build': async ({ sessionId }) => {
@@ -5304,6 +7602,7 @@ export function createEngine(options: EngineOptions): Engine {
     },
     'remote.revoke': ({ deviceId }) => {
       requireRemote().revoke(deviceId);
+      orchestrator.peerGone({ deviceId });
       return {};
     },
     'remote.unblock': () => {
@@ -5314,25 +7613,41 @@ export function createEngine(options: EngineOptions): Engine {
       requireRemote().rename(deviceId, name);
       return {};
     },
+    'remote.setAgents': ({ deviceId, policy }) => {
+      requireRemote().setAgents(deviceId, policy);
+      return {};
+    },
     'remote.setTheme': (theme) => {
       remote?.setTheme(theme);
       return {};
     },
     'computers.status': () => computers?.status() ?? { available: false, computers: [], pairing: null },
-    'computers.add': async ({ link }) => {
-      await requireComputers().add(link);
+    'computers.add': async ({ link, pairBack }) => {
+      await requireComputers().add(link, { pairBack: pairBack === true });
       return {};
     },
     'computers.cancelPairing': () => {
       computers?.cancelPairing();
       return {};
     },
-    'computers.forget': ({ id }) => {
-      requireComputers().forget(id);
+    'computers.refreshPeers': () => (computers?.refreshPeers(), {}),
+    'computers.pairBack': async ({ id }) => {
+      const computer = computers?.status().computers.find((c) => c.id === id);
+      if (!computer || computer.state !== 'connected') throw new RpcError('NOT_FOUND', 'That computer isn’t connected now');
+      await askPairBack(computer.id, computer.name, computer.features);
       return {};
     },
-    'computers.update': ({ id, name, color, notify }) => {
-      requireComputers().update(id, { ...(name !== undefined ? { name } : {}), ...(color !== undefined ? { color } : {}), ...(notify !== undefined ? { notify } : {}) });
+    'computers.forget': ({ id }) => {
+      requireComputers().forget(id);
+      orchestrator.peerGone({ computerId: id });
+      return {};
+    },
+    'computers.update': ({ id, name, color, notify, agents }) => {
+      requireComputers().update(id, { ...(name !== undefined ? { name } : {}), ...(color !== undefined ? { color } : {}), ...(notify !== undefined ? { notify } : {}), ...(agents !== undefined ? { agents } : {}) });
+      return {};
+    },
+    'computers.setMine': ({ id, sessionId, mine }) => {
+      requireComputers().setMine(id, sessionId, mine);
       return {};
     },
     'computers.retry': ({ id }) => {
@@ -5351,6 +7666,8 @@ export function createEngine(options: EngineOptions): Engine {
       return {};
     },
     'settings.export': ({ path, sections, preferences, themes, appVersion }) => {
+      // A file you share leaves a trigger's history out: old prompts stay with this computer. Only the automatic backup
+      // before an import (below) keeps it.
       writeSettingsFile(path, exportSettings(settingsStores, { sections, preferences, themes, appVersion }));
       log('info', `Exported settings (${sections.join(', ')}) to ${path}`);
       return { path };
@@ -5359,7 +7676,7 @@ export function createEngine(options: EngineOptions): Engine {
       const plan = planImport(settingsStores, readSettingsFile(path), { sections, mode, relocate, preferences, themes });
       if (!apply) return { preview: plan.preview, backupPath: null, preferences: null, themes: [] };
       // Everything as it is now, so the import can be undone by importing this file with Replace.
-      const backupPath = writeBackup(join(options.dataDir, 'backups'), exportSettings(settingsStores, { sections: BACKUP_SECTIONS, preferences, themes, appVersion }));
+      const backupPath = writeBackup(join(options.dataDir, 'backups'), exportSettings(settingsStores, { sections: BACKUP_SECTIONS, preferences, themes, appVersion, withTriggerVersions: true }));
       const result = plan.apply();
       // Owned and continued sessions and session flags are also held in memory.
       for (const { id } of cache.db.prepare('SELECT id FROM owned_sessions').all() as Array<{ id: string }>) owned.add(id);
@@ -5367,10 +7684,7 @@ export function createEngine(options: EngineOptions): Engine {
       sessions.reloadFlags();
       // The allowed providers may have changed: their folders are read (or no longer) from now on.
       void sessions.rootsChanged();
-      schedulesBroadcast();
-      scheduler.rearm();
-      triggersBroadcast();
-      broadcast('settings.imported', {});
+      settingsReloaded();
       log('info', `Imported settings from ${path} (${mode}); backup at ${backupPath}`);
       return { preview: plan.preview, backupPath, preferences: result.preferences, themes: result.themes };
     },
@@ -5428,6 +7742,16 @@ export function createEngine(options: EngineOptions): Engine {
     },
   };
 
+  // Requests that change something sync carries, without an event of their own: a sync runs a moment later.
+  for (const name of SYNC_AFTER_REQUESTS) {
+    const handler = handlers[name] as (...args: unknown[]) => unknown;
+    (handlers as Record<string, unknown>)[name] = async (...args: unknown[]) => {
+      const result = await handler(...args);
+      syncHook();
+      return result;
+    };
+  }
+
   // The tools call the handlers as a window would, with no window to send events to.
   const ownContext: HandlerContext<Contract> = { emit: () => {}, onDispose: () => {} };
   callRpc = async (method, params) => {
@@ -5473,8 +7797,27 @@ export function createEngine(options: EngineOptions): Engine {
       globalFallbackModel = model;
     },
     smokeQueueHost: standInHost,
+    smokeAttentionWaits: (seed) => {
+      if (!options.stubQueueStarts) return;
+      smokeAttentionClear?.();
+      smokeAttentionClear = seed ? attentionRecorder.smokeSeed(seed.waits, seed.checkIns) : null;
+      // The seed comes on another port than the window's calls, so Waiting may have read before it: a check-in's event
+      // makes it read again, with this run's latest check-in (or the seed's, before the first).
+      const at = attentionRecorder.lastCheckIn() ?? (seed?.checkIns.length ? Math.max(...seed.checkIns) : null);
+      if (at !== null) broadcast('attention.checkedIn', { at });
+    },
     smokeStubCreate: (on) => {
       stubCreate = on;
+    },
+    smokeVibeProfile: (home, add) => {
+      if (!options.stubQueueStarts) return;
+      try {
+        if (add) return void profiles.add('Smoke Vibe', 'orange', home, 'vibe');
+        const profile = profiles.providerProfiles().find((p) => p.home === home);
+        if (profile) profiles.remove(profile.id);
+      } catch (error) {
+        log('warn', `Smoke Vibe profile: ${(error as Error).message}`);
+      }
     },
     smokeProject: (path, add) => {
       if (!options.stubQueueStarts) return;
@@ -5484,12 +7827,30 @@ export function createEngine(options: EngineOptions): Engine {
       const remembered = appState.get('newSession.defaults') as { cwd?: unknown } | null;
       if (remembered?.cwd === path) appState.set('newSession.defaults', { cwd: null });
     },
+    smokeLive: ({ sessionId, messages }) => {
+      if (!options.stubQueueStarts) return;
+      transcripts.pushLive(sessionId, messages.map((m) => ({ type: m.type, uuid: m.uuid, parent_tool_use_id: null, timestamp: m.timestamp, message: m.type === 'user' ? { role: 'user', content: m.content } : { role: 'assistant', model: 'claude-sonnet-4-5', content: m.content } })), true);
+    },
+    smokeCompanionJobs: async ({ name, remove, jobs = [] }) => {
+      if (!options.stubQueueStarts) return;
+      const existing = companionStore.list().find((c) => c.name === name);
+      if (remove) {
+        if (existing) companions.remove(existing.id);
+        return;
+      }
+      const id = existing?.id ?? (await companions.create({ name, projects: null, profileId: null, model: null, effort: null, instructions: '' })).id;
+      for (const job of jobs) companions.smokeAdopt(id, job.sessionId, job.title);
+    },
     smokePipelineTurn: async ({ sessionId, outcome, reply }) => {
       if (!options.stubQueueStarts) return;
       smokeReplies.set(sessionId, reply);
       const cwd = smokeHosts.get(sessionId)?.cwd ?? options.dataDir;
       standInHost({ sessionId, cwd, state: 'idle' });
       await runner?.turnEnded(sessionId, outcome, null);
+      // A session that reports back (one an orchestrator or a companion started) sends its update, as a real turn does.
+      orchestrator.turnEnded(sessionId, outcome, null);
+      // A companion's own stand-in answers what it was asked from a session (`@Nova …`).
+      companions.turnEnded(sessionId, outcome, null);
     },
     wake: () => {
       scheduler.wake();
@@ -5512,20 +7873,55 @@ export function createEngine(options: EngineOptions): Engine {
       skimMarksOn = enabled;
       hosts.setSkimMarks(enabled);
     },
+    setShowThinking: (enabled) => hosts.setShowThinking(enabled),
+    setHelperModel: (choice) => {
+      helperModel = choice;
+    },
     setVisuals: (server) => hosts.setVisuals(server),
-    setBrowserControl: (server) => {
+    setBrowserControl: (server, scripts = false) => {
+      browserScripts = scripts;
       if (JSON.stringify(server) === JSON.stringify(browserBase)) return;
       browserBase = server;
+      if (!server) companion?.tabs.revoke();
       hosts.browserChanged();
     },
     setOrchestratorServer: (server) => {
       orchestratorBase = server;
     },
+    setCanvasRunner: (runner) => {
+      canvasRunner = runner;
+      void canvases.startKept();
+    },
+    setCanvasPrefs: (prefs) => {
+      canvasPrefs = prefs;
+      broadcast('canvases.changed', { folder: '' });
+      void canvases.prefsChanged();
+    },
+    smokeCompanionEvent: async ({ companionId, event }) => {
+      if (!options.stubQueueStarts || !isWakeEvent(event)) return;
+      const companion = companionStore.get(companionId);
+      if (!companion) return;
+      await companions.handleFire(companion, { event, key: `smoke:${randomUUID()}`, title: 'A smoke job waits in To follow up', line: 'Not pushed, for 3 hours.', sessionId: null, projectRoot: null, url: null });
+    },
+    smokeProviderProfile: async ({ on, provider, dir }) => {
+      if (!options.stubQueueStarts || !callRpc) return;
+      const name = `Smoke ${provider}`;
+      const existing = profiles.snapshot().profiles.find((p) => p.name === name);
+      if (on && !existing) await callRpc('profiles.add', { name, color: 'blue', configDir: dir, provider });
+      else if (!on && existing) await callRpc('profiles.remove', { id: existing.id });
+    },
     smokeSessionTool: async ({ sessionId, tool, args }) => {
       if (!options.stubQueueStarts) return;
-      const server = await orchestratorBridge.serverFor({ command: '', args: [], env: {} }, () => sessionId, 'session');
+      // A companion's session calls its own tools, as its server would (`sessionsServer`).
+      const companion = companions.ofSession(sessionId);
+      const server = await orchestratorBridge.serverFor({ command: '', args: [], env: {} }, () => sessionId, companion ? 'companion' : 'session', 'all', companion?.id);
       const result = await orchestratorBridge.handle({ id: 0, token: server.env[ORCHESTRATOR_TOKEN_ENV] ?? '', tool, args });
       appendFileSync(join(options.dataDir, 'smoke-session-tools.jsonl'), `${JSON.stringify({ sessionId, tool, result })}\n`);
+    },
+    smokeElicitation: async ({ sessionId, request }) => {
+      if (!options.stubQueueStarts) return;
+      const reply = await hosts.elicit(sessionId, { serverName: String(request.serverName ?? ''), message: String(request.message ?? ''), ...request }, new AbortController().signal);
+      appendFileSync(join(options.dataDir, 'smoke-elicitations.jsonl'), `${JSON.stringify({ sessionId, reply })}\n`);
     },
     smokeOrchestrator: async ({ sessionId, projectRoot, tool, args }) => {
       if (!options.stubQueueStarts) return null;
@@ -5538,6 +7934,9 @@ export function createEngine(options: EngineOptions): Engine {
     setPresent: (present) => {
       presentNow = present;
       remote?.setPresent(present);
+    },
+    setDoNotDisturb: (until) => {
+      dndUntil = until;
     },
     setForeground: (foreground) => {
       gitStatus.setForeground(foreground);
@@ -5573,11 +7972,17 @@ export function createEngine(options: EngineOptions): Engine {
     },
     deleteArchivedNow: runCleanup,
     close() {
+      clearTimeout(syncStart);
+      clearTimeout(sharedRefresh);
+      sync.service.close();
       clearInterval(dailyCleanup);
       search.stop();
+      toolOutputs.stop();
       gitStatus.stop();
       browserBridge.close();
       orchestratorBridge.close();
+      clearInterval(companionLooks);
+      void canvases.dispose();
       clearInterval(providerLiveTimer);
       // Providers' runtimes (a headless `copilot`) stop with the engine.
       providerProfiles.dispose();
@@ -5616,6 +8021,7 @@ export function createEngine(options: EngineOptions): Engine {
       terminals.closeAll();
       clearTimeout(searchTimer);
       sessions.stop();
+      claudeApp.stop();
       for (const registry of registries.values()) registry.stop();
       accounts.stop();
       transcripts.stop();

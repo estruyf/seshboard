@@ -153,6 +153,17 @@ export class LinkService {
     return out.replace(/\n{3,}/g, '\n\n').trim();
   }
 
+  /**
+   * A session's brief for an agent on another computer (#419): as `expand` writes it, without its folder (a path on
+   * this computer) and without recording a link. Waits for what `warm` reads.
+   */
+  async briefElsewhere(label: string, sessionId: string): Promise<string> {
+    await this.warm(sessionId);
+    const brief = buildBrief(this.source(label, sessionId));
+    delete brief.fields.folder;
+    return writeBriefs([brief], 1)[0]!;
+  }
+
   /** The text without its stubs (all of them linked the session itself). */
   private drop(text: string): string {
     return replaceBriefs(text, (brief, block) => (brief.stub ? '' : block))

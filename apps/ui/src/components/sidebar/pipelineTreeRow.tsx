@@ -117,8 +117,9 @@ export const PipelineStepRow = memo(function PipelineStepRow({
   const status = rowStatus(data);
   const minimal = useMinimal();
   const projectName = useProjects((s) => s.projects.get(data.projectRoot)?.name) ?? basename(data.projectRoot);
-  // A session an orchestrator just started has no transcript yet: it goes by the title its orchestrator gave it.
-  const startedTitle = useOrchestrators((s) => (data.summary ? null : workerTitle(s.orchestrators, data.id, s.started)));
+  // A session an orchestrator just started has no transcript yet: it goes by the title its orchestrator gave it. A
+  // session on another computer never has a summary here: its computer's list brings its live title, once listed.
+  const startedTitle = useOrchestrators((s) => (data.summary || data.remote ? null : workerTitle(s.orchestrators, data.id, s.started)));
   const title = startedTitle ?? data.title;
   const meta = step ? stepMeta(step.state, step.row) : null;
   const tone = childTone(status, step?.row.status ?? null);

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { nextRuns, type Schedule, type ScheduleLastRun } from '@seshboard/protocol/client';
-import { formOf, formProblem, inOneHour, lastRunLine, newForm, nextRunLine, ruleOf, scheduleLabel, toggleDay } from './schedules.ts';
+import { nextRuns, type Schedule, type ScheduleLastRun, type ScheduleRule } from '@seshboard/protocol/client';
+import { formOf, formProblem, inOneHour, lastRunLine, newForm, nextRunLine, ruleOf, scheduleLabel, runsNote, toggleDay, untilAfter } from './schedules.ts';
 
 const savedTz = process.env.TZ;
 beforeAll(() => {
@@ -51,6 +51,8 @@ describe('schedule rows', () => {
     expect(nextRunLine(schedule({ rule: { kind: 'weekly', days: [1], time: '09:30' } }), NOW)).toEqual({ text: 'Next: Mon 26 Oct 09:30', tone: 'muted' });
     expect(nextRunLine(schedule({ paused: true }), NOW)).toEqual({ text: 'Paused', tone: 'caution' });
     expect(nextRunLine(schedule({ paused: true, pausedReason: 'Project removed' }), NOW)!.text).toBe('Paused · Project removed');
+    expect(nextRunLine(schedule({ rule: { kind: 'daily', time: '08:00', ends: { kind: 'after', runs: 3, done: 3 } } }), NOW)).toEqual({ text: 'Ended', tone: 'muted' });
+    expect(nextRunLine(schedule({ rule: { kind: 'daily', time: '08:00', ends: { kind: 'date', date: '2026-10-18' } } }), NOW)).toEqual({ text: 'Ended', tone: 'muted' });
   });
 
   it('read out the whole row', () => {
@@ -63,7 +65,57 @@ describe('schedule rows', () => {
 
 describe('the schedule dialog', () => {
   it('starts on Monday to Friday at 08:00 with today as the week day and month day', () => {
-    expect(newForm('Standup', NOW)).toEqual({ name: 'Standup', repeat: 'weekdays', days: [1], monthDay: '19', date: '2026-10-19', time: '08:00', missed: 'run' });
+    expect(newForm('Standup', NOW)).toEqual({ name: 'Standup', repeat: 'weekdays', days: [1], every: 1, from: '2026-10-19', keepFrom: false, monthMode: 'day', monthDay: '19', nth: 1, weekday: 'workday', date: '2026-10-19', time: '08:00', during: false, duringEvery: 120, duringUntil: '17:00', ends: 'never', endDate: '2026-11-19', endRuns: 10, missed: 'run' });
+  });
+
+  it('makes the new rules from its fields, and reads them back', () => {
+    const form = { ...newForm('Report', NOW), time: '10:00' };
+    expect(ruleOf({ ...form, repeat: 'weekly', days: [4], every: 2, from: '2026-10-22' })).toEqual({ kind: 'weekly', days: [4], every: 2, from: '2026-10-22', time: '10:00' });
+    expect(ruleOf({ ...form, repeat: 'monthly', monthMode: 'last' })).toEqual({ kind: 'monthly', day: -1, time: '10:00' });
+    const nth = ruleOf({ ...form, repeat: 'monthly', monthMode: 'nth', nth: -1, weekday: 5, ends: 'after', endRuns: 6 });
+    expect(nth).toEqual({ kind: 'monthlyNth', nth: -1, weekday: 5, time: '10:00', ends: { kind: 'after', runs: 6 } });
+    expect(ruleOf({ ...form, repeat: 'daily', ends: 'date', endDate: '2027-06-30' })).toEqual({ kind: 'daily', time: '10:00', ends: { kind: 'date', date: '2027-06-30' } });
+    const inbox = ruleOf({ ...form, repeat: 'weekdays', time: '09:00', during: true, duringEvery: 60, duringUntil: '12:00' });
+    expect(inbox).toEqual({ kind: 'weekdays', time: '09:00', repeatDuring: { everyMinutes: 60, until: '12:00' } });
+    expect(formOf({ name: 'Inbox', rule: inbox, missed: 'run' } as unknown as Parameters<typeof formOf>[0], NOW)).toMatchObject({ during: true, duringEvery: 60, duringUntil: '12:00' });
+    // Once never ends, and runs once.
+    expect(ruleOf({ ...form, repeat: 'once', during: true })).toEqual({ kind: 'once', date: form.date, time: '10:00' });
+    expect(ruleOf({ ...form, repeat: 'once', ends: 'after' })).toEqual({ kind: 'once', date: form.date, time: '10:00' });
+    const back = formOf({ name: 'Report', rule: nth, missed: 'run' } as unknown as Parameters<typeof formOf>[0], NOW);
+    expect(back).toMatchObject({ repeat: 'monthly', monthMode: 'nth', nth: -1, weekday: 5, ends: 'after', endRuns: 6 });
+    expect(formProblem({ ...form, repeat: 'daily', ends: 'date', endDate: '2026-10-18' }, NOW)).toBe('It ends before its next run.');
+    // An until time at or before the first run can't be saved.
+    expect(formProblem({ ...form, repeat: 'daily', time: '17:00', during: true, duringUntil: '17:00' }, NOW)).toBe('Pick an until time after the first run.');
+    expect(formProblem({ ...form, repeat: 'daily', time: '18:00', during: true, duringUntil: '17:00' }, NOW)).toBe('Pick an until time after the first run.');
+  });
+
+  it('saves an ended schedule whose end date stays, and says when a lower number ends it at once', () => {
+    const rule: ScheduleRule = { kind: 'daily', time: '08:00', ends: { kind: 'date', date: '2026-10-18' } };
+    const form = formOf(schedule({ rule }), NOW);
+    expect(formProblem({ ...form, name: 'Renamed' }, NOW, rule)).toBeNull();
+    expect(formProblem({ ...form, endDate: '2026-10-17' }, NOW, rule)).toBe('It ends before its next run.');
+    expect(runsNote({ kind: 'daily', time: '08:00', ends: { kind: 'after', runs: 6, done: 2 } })).toBe('4 left');
+    expect(runsNote({ kind: 'daily', time: '08:00', ends: { kind: 'after', runs: 2, done: 2 } })).toBe('It has already run 2 times, so it ends now.');
+    expect(runsNote({ kind: 'daily', time: '08:00', ends: { kind: 'after', runs: 1, done: 1 } })).toBe('It has already run once, so it ends now.');
+    expect(runsNote({ kind: 'daily', time: '08:00', ends: { kind: 'after', runs: 6 } })).toBeNull();
+  });
+
+  it('moves the until time past the first run when Repeat during the day is ticked', () => {
+    expect(untilAfter('09:00', '17:00')).toBe('17:00');
+    expect(untilAfter('18:00', '17:00')).toBe('20:00');
+    expect(untilAfter('17:00', '17:00')).toBe('19:00');
+    expect(untilAfter('22:30', '17:00')).toBe('23:59');
+    expect(untilAfter('23:50', '17:00')).toBe('23:59');
+  });
+
+  it('keeps a weekly rule\'s start date through an edit, also at every week', () => {
+    const rule: ScheduleRule = { kind: 'weekly', days: [1], from: '2027-03-01', time: '08:00' };
+    const form = formOf(schedule({ rule }), NOW);
+    expect(form.keepFrom).toBe(true);
+    expect(ruleOf(form)).toEqual(rule);
+    expect(ruleOf({ ...form, every: 2 })).toEqual({ ...rule, every: 2 });
+    // A new every-week schedule still has none.
+    expect(ruleOf({ ...newForm('x', NOW), repeat: 'weekly' })).not.toHaveProperty('from');
   });
 
   it('makes the rule from its fields, and keeps them for another repeat', () => {

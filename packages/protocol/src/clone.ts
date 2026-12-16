@@ -2,11 +2,11 @@ import { z } from 'zod';
 import { AbsolutePath } from './absolutePath.ts';
 
 /**
- * Clone from GitHub (Settings › Projects): a repository cloned into the folder set there, added as a project, and
+ * Clone from GitHub (Settings › Projects and sessions): a repository cloned into the folder set there, added as a project, and
  * New session's first prompt run in it. The URL rules are in `githubRepo.ts`.
  */
 
-/** Settings › Projects › Clone from GitHub, kept by each computer's engine. On only with a folder. */
+/** Settings › Projects and sessions › Clone from GitHub, kept by each computer's engine. On only with a folder. */
 export const CloneSettings = z.object({
   enabled: z.boolean(),
   /** The folder new clones go in (`~/Developer`); null until one is chosen. */

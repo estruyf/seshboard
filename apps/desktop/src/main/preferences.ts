@@ -1,5 +1,5 @@
 import { nativeTheme } from 'electron';
-import { DEFAULT_PREFERENCES, mergePreferences, sanitizePreferences, type ColorScheme, type Preferences } from '@seshboard/protocol/bridge';
+import { DEFAULT_PREFERENCES, NEW_USER_PREFERENCES, mergePreferences, preferencesFromDisk, sanitizePreferences, type ColorScheme, type Preferences } from '@seshboard/protocol/bridge';
 import { readJsonFile, writeFileAtomic } from './jsonFile.ts';
 
 /**
@@ -9,13 +9,18 @@ import { readJsonFile, writeFileAtomic } from './jsonFile.ts';
 export class PreferencesStore {
   #prefs: Preferences;
 
-  /** `forcedScheme` (SESHBOARD_COLOR_SCHEME) overrides the saved one for this run only. */
+  /**
+   * `forcedScheme` (SESHBOARD_COLOR_SCHEME) overrides the saved one for this run only. `newUser`: a fresh install (no
+   * file yet) starts with `NEW_USER_PREFERENCES`; scripted runs leave it off, so their steps see the plain defaults.
+   */
   constructor(
     private readonly file: string,
     private readonly forcedScheme?: ColorScheme,
+    newUser = false,
   ) {
-    // No preferences yet, or a damaged file (kept as preferences.json.bak): the defaults.
-    this.#prefs = { ...DEFAULT_PREFERENCES, ...sanitizePreferences(readJsonFile(file)) };
+    // No preferences yet, or a damaged file (kept as preferences.json.bak): the defaults, and the first launch setup.
+    const saved = readJsonFile(file);
+    this.#prefs = { ...DEFAULT_PREFERENCES, ...(newUser && saved === undefined ? NEW_USER_PREFERENCES : {}), ...preferencesFromDisk(saved) };
     nativeTheme.themeSource = forcedScheme ?? this.#prefs.colorScheme;
   }
 

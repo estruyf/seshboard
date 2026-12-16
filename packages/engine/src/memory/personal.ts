@@ -56,16 +56,24 @@ export function syncedBy(path: string, home: string, isRepo: (dir: string) => bo
 /** The one line that loads the personal folder: an import of its MEMORY.md (only the index; the files load on demand). */
 export const importLine = (personalDir: string, home: string) => `@${claudePath(`${personalDir}/MEMORY.md`, home)}`;
 
+/** A marked block's two lines: Claude Code's (`CLAUDE_MARKERS`), or another file's (Codex's AGENTS.md). */
+export interface BlockMarkers {
+  start: string;
+  end: string;
+}
+
+export const CLAUDE_MARKERS: BlockMarkers = { start: BLOCK_START, end: BLOCK_END };
+
 /** Where the block is in a file: the index of its first character and of the character after it (its newline included). */
-function findBlock(text: string): { start: number; end: number; body: string } | null {
-  const start = text.indexOf(BLOCK_START);
+function findBlock(text: string, markers: BlockMarkers = CLAUDE_MARKERS): { start: number; end: number; body: string } | null {
+  const start = text.indexOf(markers.start);
   if (start === -1) return null;
-  const close = text.indexOf(BLOCK_END, start);
+  const close = text.indexOf(markers.end, start);
   if (close === -1) return null;
-  let end = close + BLOCK_END.length;
+  let end = close + markers.end.length;
   if (text.startsWith('\r\n', end)) end += 2;
   else if (text[end] === '\n') end += 1;
-  return { start, end, body: text.slice(start + BLOCK_START.length, close) };
+  return { start, end, body: text.slice(start + markers.start.length, close) };
 }
 
 /** The import line inside the block, or null when there is no block. */
@@ -75,29 +83,40 @@ export function blockLine(text: string): string | null {
   return block.body.split(/\r?\n/).find((line) => line.trim().startsWith('@'))?.trim() ?? '';
 }
 
-/**
- * CLAUDE.md with the block holding `line`: the block replaced where it is, or added at the end after exactly one blank
- * line. Everything else stays byte for byte, in the file's line endings.
- */
-export function withBlock(text: string, line: string): string {
-  const eol = detectEol(text);
-  const block = `${BLOCK_START}${eol}${line}${eol}${BLOCK_END}${eol}`;
-  const found = findBlock(text);
-  if (found) return text.slice(0, found.start) + block + text.slice(found.end);
-  const kept = text.replace(/(?:\r?\n[ \t]*)+$/, '');
-  return kept === '' ? block : `${kept}${eol}${eol}${block}`;
+/** What is between a block's marks (its lines, without the marks), or null when there is no block. */
+export function blockBody(text: string, markers: BlockMarkers): string | null {
+  const block = findBlock(text, markers);
+  return block ? block.body.replace(/^\r?\n/, '').replace(/\r?\n$/, '') : null;
 }
 
 /**
- * CLAUDE.md without the block. A block at the end takes the blank line before it along (the one `withBlock` added), so
- * adding and removing gives the file back as it was.
+ * CLAUDE.md with the block holding `line`: the block replaced where it is, or added at the end after one line break
+ * (so a file that ends in a newline gets one blank line before it). Everything else stays byte for byte, in the file's
+ * line endings: nothing is trimmed, so `withoutBlock` gives back exactly what was there, a file without a final newline,
+ * blank lines at its end and an empty file included. `markers` puts another file's block (Codex's AGENTS.md), whose body
+ * can be several lines.
  */
-export function withoutBlock(text: string): string {
-  const found = findBlock(text);
+export function withBlock(text: string, line: string, markers: BlockMarkers = CLAUDE_MARKERS): string {
+  const eol = detectEol(text);
+  const body = line.replace(/\r?\n/g, eol);
+  const block = `${markers.start}${eol}${body}${eol}${markers.end}${eol}`;
+  const found = findBlock(text, markers);
+  if (found) return text.slice(0, found.start) + block + text.slice(found.end);
+  return text === '' ? block : `${text}${eol}${block}`;
+}
+
+/**
+ * CLAUDE.md without the block. A block at the end takes the line break before it along (the one `withBlock` added), so
+ * adding and removing gives the file back byte for byte.
+ */
+export function withoutBlock(text: string, markers: BlockMarkers = CLAUDE_MARKERS): string {
+  const found = findBlock(text, markers);
   if (!found) return text;
   let before = text.slice(0, found.start);
   const after = text.slice(found.end);
-  if (after === '') before = before.replace(/(\r?\n)\r?\n$/, '$1');
+  // The break `withBlock` added is the one the block itself uses, so a file that ends in a lone `\r` keeps it.
+  const eol = text.startsWith('\r\n', found.start + markers.start.length) ? '\r\n' : '\n';
+  if (after === '' && before.endsWith(eol)) before = before.slice(0, -eol.length);
   return before + after;
 }
 

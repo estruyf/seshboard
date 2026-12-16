@@ -18,7 +18,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { accountTag, BUILT_IN_PIPELINES, costOf, sharesOf, weightOf, type AskThread, type Pipeline, type PipelineRun, type PipelineRunState, type PipelineRunStep, type RemoteAppUpdate, type CatchUp, type GitChanges, type PermissionRequest, type QueuedMessage, type SessionHostInfo, type SessionSummary, type TokenCounts, type TranscriptMessage, type TranscriptUpdate, type UsageBreakdown, type UsageGroup, type UsagePeriod, type UsageRow } from '@seshboard/protocol';
+import { accountTag, BUILT_IN_PIPELINES, costOf, sharesOf, weightOf, type AskThread, type NamedCompanion, type Pipeline, type PipelineRun, type PipelineRunState, type PipelineRunStep, type RemoteAppUpdate, type CatchUp, type GitChanges, type PermissionRequest, type QueuedMessage, type SessionHostInfo, type SessionSummary, type TokenCounts, type TranscriptMessage, type TranscriptUpdate, type UsageBreakdown, type UsageGroup, type UsagePeriod, type UsageRow } from '@seshboard/protocol';
+import { blockedResult, markedText } from '@seshboard/protocol/bridge';
 import type { ThemeFile, ThemeModeFile } from '@seshboard/protocol/theme-format';
 import { createAppStateStore } from '../packages/engine/src/db/appState.ts';
 import { NO_GLOBAL_MODEL } from '../packages/engine/src/remote/remoteView.ts';
@@ -26,6 +27,7 @@ import { openCacheDatabase } from '../packages/engine/src/db/database.ts';
 import { RemoteHub, type RemotePipelines } from '../packages/engine/src/remote/remoteHub.ts';
 import { SessionOrigins } from '../packages/engine/src/remote/sessionOrigins.ts';
 import { CODEX_MODES } from '../packages/engine/src/providers/codex/codexModes.ts';
+import { VIBE_MODES } from '../packages/engine/src/providers/vibe/vibeModes.ts';
 
 const APP_URL = process.env.SESHBOARD_REMOTE_APP_URL ?? 'http://localhost:5199/remote/';
 const PORT = Number(process.env.PORT ?? 47699);
@@ -46,6 +48,8 @@ const PROFILES = [
   { id: 'copilot', name: 'Copilot', color: 'purple' as const, defaults: NO_DEFAULTS },
   // An OpenAI Codex profile, the same way.
   { id: 'codex', name: 'Codex', color: 'green' as const, defaults: NO_DEFAULTS },
+  // Mistral Vibe, the same way.
+  { id: 'vibe', name: 'Vibe', color: 'orange' as const, defaults: NO_DEFAULTS },
 ];
 /** The profile a demo session runs with: its project's. */
 const profileOf = (root: string) => PROJECTS.find((p) => p.root === root)?.profileId ?? 'default';
@@ -58,6 +62,8 @@ interface DemoSession {
   minutesAgo: number;
   state: 'needs-you' | 'running' | 'idle' | null;
   unread?: boolean;
+  /** Another provider's session (Mistral Vibe), whose transcript opens and whose message box continues it. */
+  provider?: 'vibe';
   /** A pipeline step's sub-session: the session (or run row) it sits under. */
   parentId?: string;
 }
@@ -66,6 +72,17 @@ interface DemoSession {
 const TOGGLE = 'a0000000-0000-4000-8000-000000000009';
 const ROW_RUN = 'run-demo-webhook-retries';
 
+/** The demo companion's own session (its chat). */
+const COMPANION_CHAT = 'a0000000-0000-4000-8000-00000000000f';
+const companionBase = { profileId: null, model: null, effort: null, instructions: '', paused: false, createdAt: Date.now() - 86_400_000 };
+let demoCompanions: NamedCompanion[] = [
+  { ...companionBase, id: 'demo-nova', name: 'Nova', projects: null, sessionId: COMPANION_CHAT, folder: '/demo/.seshboard/companions/nova', started: [
+    { sessionId: 'a0000000-0000-4000-8000-000000000004', title: 'Move the login form to the new API', projectRoot: '/demo/tideline', startedAt: Date.now() - 600_000, kind: 'worker' },
+    { sessionId: 'a0000000-0000-4000-8000-000000000003', title: 'Pick a cache for the tiles', projectRoot: '/demo/lighthouse', startedAt: Date.now() - 900_000, kind: 'worker' },
+  ], rules: [], agent: 'Claude Code', lookAvailable: true, look: { kind: 'every', hours: 4 }, lastLookAt: Date.now() - 3_600_000, nextLookAt: Date.now() + 3 * 3_600_000, looking: false, looks: [{ at: Date.now() - 3_600_000, tokens: 41_000, suggestions: 1, error: null }], appearance: 'face', body: 'blob', color: 'violet', voice: 'calm', persona: '', suggestions: [{ id: 'demo-suggestion-1', companionId: 'demo-nova', projectRoot: '/demo/harbor-api', text: 'The upload retry test failed three times this week. Make it wait for the upload instead of a fixed delay.', state: 'new', createdAt: Date.now() - 3_500_000 }],
+    questions: [{ id: 'demo-question-1', companionId: 'demo-nova', job: 'a0000000-0000-4000-8000-000000000004', question: 'Move the login form is ready on its branch, with the old endpoint still behind a flag for the mobile app. Push it to dev now, or wait until the mobile release on Friday so both go out together?', choices: ['Push to dev', 'Wait for Friday'], askedAt: Date.now() - 420_000, state: 'open' }] },
+  { ...companionBase, id: 'demo-atlas', name: 'Atlas', projects: ['/demo/harbor-api'], sessionId: null, folder: '/demo/.seshboard/companions/atlas', started: [], rules: [], agent: 'Mistral Vibe', lookAvailable: true, look: { kind: 'off' }, lastLookAt: null, nextLookAt: null, looking: false, looks: [], suggestions: [], appearance: 'face', body: 'screen', color: 'teal', voice: 'calm', persona: '' },
+];
 const SESSIONS: DemoSession[] = [
   { id: 'a0000000-0000-4000-8000-000000000001', title: 'Publish the beta', root: '/demo/tideline', branch: 'release/0.9', minutesAgo: 2, state: 'needs-you' },
   { id: 'a0000000-0000-4000-8000-000000000002', title: 'Fix the flaky upload test', root: '/demo/harbor-api', branch: 'fix/upload-retry', minutesAgo: 6, state: 'needs-you' },
@@ -81,6 +98,8 @@ const SESSIONS: DemoSession[] = [
   { id: 'a0000000-0000-4000-8000-00000000000c', title: 'Validate', root: '/demo/tideline', branch: 'feat/usage-cost', minutesAgo: 4, state: null, parentId: TOGGLE },
   { id: 'a0000000-0000-4000-8000-00000000000d', title: 'Plan', root: '/demo/harbor-api', branch: 'feat/webhook-retries', minutesAgo: 14, state: null, parentId: ROW_RUN },
   { id: 'a0000000-0000-4000-8000-00000000000e', title: 'Execute', root: '/demo/harbor-api', branch: 'feat/webhook-retries', minutesAgo: 0, state: 'running', parentId: ROW_RUN },
+  // A companion's chat (#424): its own session, in its folder; it sits in the Companions strip, not the list.
+  { id: COMPANION_CHAT, title: 'Nova', root: '/demo/.seshboard/companions/nova', branch: 'main', minutesAgo: 3, state: 'idle', unread: true },
 ];
 
 const HOUR = 60 * MINUTE;
@@ -182,9 +201,13 @@ const summaries = (): SessionSummary[] =>
         unread: !read.has(s.id) && (s.unread ?? false),
         inApp: true,
         profileId: profileOf(s.root),
+        ...(s.provider ? { provider: s.provider } : {}),
         parentId: s.parentId ?? null,
       }) as SessionSummary,
   );
+
+/** Claude Code's guess at the next message after a finished turn: the message box offers it. Sending anything takes it away. */
+const suggestions = new Map<string, string>([['a0000000-0000-4000-8000-000000000005', 'commit it']]);
 
 const hosts = (): SessionHostInfo[] =>
   SESSIONS.filter((s) => s.state).map(
@@ -209,6 +232,8 @@ const hosts = (): SessionHostInfo[] =>
         queueHold: null,
         profileId: profileOf(s.root),
         backgroundTasks: s.state === 'running' ? background : [],
+        ...(s.provider ? { provider: s.provider } : {}),
+        ...(suggestions.has(s.id) ? { suggestion: suggestions.get(s.id) } : {}),
       }) as unknown as SessionHostInfo,
   );
 
@@ -328,14 +353,19 @@ const result = (uuid: string, id: string, output: string, minutesAgo: number): T
 });
 
 /** The finished session's prompt, written as a Markdown brief (its catch-up shows the heading as the title). */
-const BRIEF = '# Rate limits for the webhooks\n\nAdd rate limits to the webhook endpoints: **100 requests a minute** per customer.\n\n- Answer `429` with `Retry-After` past the limit\n- Tell me what you changed';
+const BRIEF = '# Rate limits for the webhooks\n\nAdd rate limits to the webhook endpoints: **100 requests a minute** per customer.\n\n- Answer `429` with `Retry-After` past the limit\n- Tell me what you changed\n\nThe issue: https://github.com/acme/webhooks/issues/42.';
+
+/** "Explain the tile renderer": its last call was stopped, with scripts in pages off. */
+const SCRIPTS_OFF = 'a0000000-0000-4000-8000-000000000007';
 
 function transcript(sessionId: string): TranscriptMessage[] {
   const p = sessionId.slice(-2);
   // A file Claude wrote, by its absolute path: the reply names it, and the app previews it through `files.read`.
   const review = join(dir, 'review.md');
+  // Seshboard stopped its agent: the phone and a paired Mac show the card for it (docs/browser.md).
+  const stopped = sessionId === SCRIPTS_OFF ? [tool(`${p}-18`, `${p}-t9`, 'mcp__browser__evaluate', { script: 'document.title' }, 33), result(`${p}-19`, `${p}-t9`, markedText(blockedResult('scripts-off')), 33)] : [];
   return [
-    text(`${p}-1`, 'user', sessionId === CATCH_UP.sessionId ? BRIEF : 'Add rate limits to the webhook endpoints. 100 requests a minute per customer, and tell me what you changed.', 40),
+    text(`${p}-1`, 'user', sessionId === CATCH_UP.sessionId ? BRIEF : 'Add rate limits to the webhook endpoints. 100 requests a minute per customer, and tell me what you changed. The issue: https://github.com/acme/webhooks/issues/42.', 40),
     text(`${p}-2`, 'assistant', "I'll look at how the webhooks are routed first.", 39),
     tool(`${p}-3`, `${p}-t1`, 'Grep', { pattern: 'router.post\\(.*webhook', path: 'src' }, 39),
     result(`${p}-4`, `${p}-t1`, 'src/webhooks/router.ts:14', 39),
@@ -384,6 +414,7 @@ function transcript(sessionId: string): TranscriptMessage[] {
       ].join('\n'),
       34,
     ),
+    ...stopped,
   ];
 }
 
@@ -634,6 +665,7 @@ const setUpNext = (sessionId: string, queue: QueuedMessage[]) => {
 /** A message reaches the conversation, and Claude answers it. */
 const deliver = (sessionId: string, message: string): string => {
   const uuid = `sent-${Date.now()}`;
+  suggestions.delete(sessionId);
   for (const listener of watchers.get(sessionId) ?? []) listener({ sessionId, mode: 'append', messages: [text(uuid, 'user', message, 0)], error: null } as TranscriptUpdate);
   streamReply(sessionId);
   return uuid;
@@ -717,8 +749,8 @@ const hub: RemoteHub = new RemoteHub({
     setTimeout(() => hub.sessionsChanged(), 0);
     return { sessionId: id };
   },
-  // The Copilot profile is GitHub Copilot's and the Codex one OpenAI Codex's, each with its modes and two models; their
-  // sessions start like the others.
+  // The Copilot profile is GitHub Copilot's, the Codex one OpenAI Codex's and the Vibe one Mistral Vibe's, each with
+  // its own modes and models; their sessions start like the others.
   providerOfProfile: (profileId) =>
     profileId === 'codex'
       ? {
@@ -727,6 +759,14 @@ const hub: RemoteHub = new RemoteHub({
           // Codex's own modes, as this computer's catalog has them.
           modes: CODEX_MODES,
           supports: ['delete', 'effort', 'worktree', 'branch', 'later', 'schedule', 'trigger'],
+        }
+      : profileId === 'vibe'
+      ? {
+          id: 'vibe',
+          name: 'Mistral Vibe',
+          // The phone's modes are Claude Code's four: Bypass permissions (beyond them) isn't offered there, as the engine does.
+          modes: VIBE_MODES.filter((m): m is typeof m & { value: 'default' | 'acceptEdits' | 'plan' | 'auto' } => ['default', 'acceptEdits', 'plan', 'auto'].includes(m.value)),
+          supports: ['delete', 'effort', 'ask', 'worktree', 'branch', 'later', 'schedule', 'trigger'],
         }
       : profileId === 'copilot'
       ? {
@@ -746,6 +786,9 @@ const hub: RemoteHub = new RemoteHub({
     models: profileId === 'codex' ? [
       { value: 'gpt-5.3-codex', displayName: 'GPT-5.3 Codex', description: '', supportsEffort: true },
       { value: 'gpt-5.3-codex-mini', displayName: 'GPT-5.3 Codex Mini', description: '', supportsEffort: true },
+    ] : profileId === 'vibe' ? [
+      { value: 'mistral-large-latest', displayName: 'Mistral Large', description: '', supportsEffort: true },
+      { value: 'mistral-small-latest', displayName: 'Mistral Small', description: '', supportsEffort: true },
     ] : [
       { value: 'gpt-5-mini', displayName: 'GPT-5 mini', description: '', supportsEffort: false },
       { value: 'claude-sonnet-5', displayName: 'Claude Sonnet 5', description: '', supportsEffort: true },
@@ -805,6 +848,41 @@ const hub: RemoteHub = new RemoteHub({
   ],
   // An orchestrator (docs/orchestrator.md): Tidy up the release notes started Publish the beta, which waits on you, and
   // one start waits in the queue. Its workers are sessions the list has already, so no list gains a row.
+  // Companions (#424): Nova started Move the login form (working) and Pick a cache (which asks you); Atlas has no chat yet.
+  companions: {
+    list: () => demoCompanions,
+    start: async (id) => {
+      const companion = demoCompanions.find((c) => c.id === id);
+      if (!companion) throw new Error('No such companion.');
+      return companion.sessionId ?? COMPANION_CHAT;
+    },
+    rename: (id, name) => {
+      demoCompanions = demoCompanions.map((c) => (c.id === id ? { ...c, name } : c));
+      hub.sessionsChanged();
+    },
+    setPaused: (id, paused) => {
+      demoCompanions = demoCompanions.map((c) => (c.id === id ? { ...c, paused } : c));
+      hub.sessionsChanged();
+    },
+    answer: async (id, suggestionId) => {
+      demoCompanions = demoCompanions.map((c) => (c.id === id ? { ...c, suggestions: c.suggestions.filter((s) => s.id !== suggestionId) } : c));
+      hub.sessionsChanged();
+    },
+    answerQuestion: async (id, questionId, action, choice, text) => {
+      console.log(`Nova's question: ${action} ${choice ?? text ?? ''}`);
+      demoCompanions = demoCompanions.map((c) => (c.id === id ? { ...c, questions: (c.questions ?? []).flatMap((q) => (q.id !== questionId ? [q] : action === 'not-now' ? [{ ...q, state: 'later' as const }] : [])) } : c));
+      hub.sessionsChanged();
+    },
+    activity: (id) => (id === 'demo-nova' ? { today: 182_000, week: 2_400_000 } : { today: 0, week: 0 }),
+    // An index (notes.md) and its topic files, as a companion keeps them.
+    notes: (id, path) => {
+      if (id !== 'demo-nova') return '';
+      if (path === 'people/elio.md') return '# Elio\n\n- Likes small pull requests.\n- Reviews in the morning.\n';
+      if (path === 'projects/tideline.md') return '# Tideline\n\n- Releases go out on Fridays.\n';
+      if (path) throw new Error('That notes file is gone.');
+      return '# Nova’s notes\n- [Elio](people/elio.md): how Elio likes to work\n- [Tideline](projects/tideline.md): releases on Fridays\n';
+    },
+  },
   orchestrators: () => [
     {
       sessionId: 'a0000000-0000-4000-8000-000000000006',
@@ -835,13 +913,19 @@ console.log(`\nA browser paired before connects by itself at ${APP_URL}. To pair
 // For scripts (the smoke test pairs the app with it).
 console.log(`pairing-link: ${url}`);
 const linkFile = process.env.SESHBOARD_DEMO_LINK_FILE;
-if (linkFile) writeFileSync(linkFile, url);
-const renew = linkFile
-  ? setInterval(() => {
-      // Not while a pairing waits for Allow.
-      if (!hub.status().pairing.request) writeFileSync(linkFile, hub.startPairing().url);
-    }, 60_000)
-  : null;
+// A new link makes the one before it useless, so each lasts a full minute (a reader goes by the file's time).
+let renew: ReturnType<typeof setTimeout> | undefined;
+const writeLink = (link: string) => {
+  clearTimeout(renew);
+  writeFileSync(linkFile!, link);
+  renew = setTimeout(tryRenew, 60_000);
+};
+const tryRenew = () => {
+  // Not while a pairing waits for Allow.
+  if (hub.status().pairing.request) renew = setTimeout(tryRenew, 1_000);
+  else writeLink(hub.startPairing().url);
+};
+if (linkFile) writeLink(url);
 
 // Allow every phone that asks, as you would click Allow on the computer.
 const allow = setInterval(() => {
@@ -850,13 +934,13 @@ const allow = setInterval(() => {
     hub.decidePairing(asked.id, true);
     console.log(`Paired ${asked.name}. Press Ctrl+C to stop.`);
     // A link is good for one pairing: the next device (a later smoke step) gets a fresh one, once this one is done.
-    if (linkFile) setTimeout(() => writeFileSync(linkFile, hub.startPairing().url), 500);
+    if (linkFile) setTimeout(() => writeLink(hub.startPairing().url), 500);
   }
 }, 200);
 
 const stop = () => {
   clearInterval(allow);
-  if (renew) clearInterval(renew);
+  clearTimeout(renew);
   hub.stop();
   cache.close();
   process.exit(0);

@@ -20,7 +20,7 @@ export const usePreferences = create<PreferencesState>()((set) => ({
   replace: (prefs) => set({ prefs: { ...DEFAULT_PREFERENCES, ...prefs } }),
 }));
 
-/** Minimal mode is on (Settings › Theme, ⌘⇧.). Components read this; styles.css reads `data-minimal` only where a class would be clumsy. */
+/** Minimal mode is on (Settings › Appearance, ⌘⇧.). Components read this; styles.css reads `data-minimal` only where a class would be clumsy. */
 export const useMinimal = (): boolean => usePreferences((s) => s.prefs.minimalMode);
 
 // Minimal mode is also an attribute on the root, for styles.css: set before the first paint, and on every change.

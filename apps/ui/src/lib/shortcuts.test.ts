@@ -234,6 +234,7 @@ describe('the shortcut registry', () => {
       'browser.new-tab': [at({ view: 'browser' }), HOME],
       'browser.address': [SESSION, at({ view: 'usage' })],
       'browser.find': [at({ view: 'browser' }), HOME],
+      'browser.history': [at({ view: 'browser' }), HOME],
       'browser.move-tab': [at({ view: 'browser' }), HOME],
       'browser.reopen-tab': [at({ view: 'browser' }), SESSION],
       activity: [SESSION, at({ view: 'browser' })],
@@ -266,6 +267,7 @@ describe('the shortcut registry', () => {
       'read.reply': [SESSION, HOME],
       'editor.open': [SESSION, at({ view: 'new-session' })],
       'claude.stop': [{ ...SESSION, running: true }, SESSION],
+      'claude.background': [{ ...SESSION, running: true, canBackground: true }, { ...SESSION, running: true }],
       'composer.send-now': [{ ...SESSION, running: true }, SESSION],
       'composer.send-other': [{ ...SESSION, running: true }, SESSION],
       'upnext.edit': [{ ...SESSION, running: true }, SESSION],
@@ -282,6 +284,10 @@ describe('the shortcut registry', () => {
       'composer.next-blank': [SESSION, HOME],
       'composer.previous-blank': [at({ view: 'new-session' }), HOME],
       'composer.history': [SESSION, at({ view: 'new-session' })],
+      'companion.reply-pick': [SESSION, at({ view: 'new-session' })],
+      'companion.reply': [SESSION, at({ view: 'new-session' })],
+      'companion.thread-send-other': [SESSION, at({ view: 'new-session' })],
+      'companion.find-job': [SESSION, at({ view: 'new-session' })],
       'composer.add-context': [at({ view: 'new-session' }), HOME],
       'composer.screenshot': [at({ view: 'new-session' }), HOME],
       'composer.github': [SESSION, HOME],
@@ -306,6 +312,7 @@ describe('the shortcut registry', () => {
       'new-session.queue': [at({ view: 'new-session' }), SESSION],
       'settings.close': [at({ view: 'settings' }), SESSION],
       'settings.search': [at({ view: 'settings' }), SESSION],
+      'triggers.project-move': [at({ view: 'settings' }), SESSION],
       'usage.limits': [at({ view: 'usage' }), SESSION],
       'usage.tokens': [at({ view: 'usage' }), at({ view: 'new-session' })],
       'usage.period': [at({ view: 'usage' }), HOME],
@@ -337,6 +344,7 @@ const INTENDED_OVERLAPS: Record<string, string> = {
   'cmd+k': 'In the terminal ⌘K clears it, as in Terminal; the palette is ⌘⇧P there.',
   'shift+tab': 'In the text of the message box ⇧⇥ switches the permission mode; on the blanks of a saved prompt (above that text) it goes to the previous blank.',
   tab: 'In an empty message box after a turn ⇥ takes the suggested reply; on the blanks of a saved prompt (where no reply is offered) it goes to the next blank.',
+  'cmd+shift+enter': 'In a job\'s thread ⌘⇧↩ sends to the other target once (the session or the companion); in a session\'s own message box, while Claude works, it sends now.',
   'alt+enter': 'In the # list ⌥↩ starts a new session from the highlighted issue or pull request; with the list closed, while Claude works, it queues or steers the other way.',
 };
 
@@ -387,6 +395,22 @@ describe('shortcut collisions', () => {
       expect([...overlaps()].filter(([press]) => !intended.has(press)).map(([press, pairs]) => `${press}: ${[...pairs].join(', ')}`)).toEqual([]);
     } finally {
       vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe('Run in background', () => {
+  it('is Ctrl+B on a Mac, as in the CLI, and Ctrl+Alt+B elsewhere, where Ctrl+B is the sidebar', () => {
+    expect(keysFor('claude.background')).toBe('ctrl+b');
+    expect(shortcutById('claude.background').keys).toEqual(['ctrl+b']);
+    for (const platform of ['win32', 'linux']) {
+      vi.stubGlobal('window', { seshboard: { platform } });
+      try {
+        expect(keysFor('claude.background')).toBe('ctrl+alt+b');
+        expect(shortcutById('sidebar.toggle').keys).toEqual(['mod+b']);
+      } finally {
+        vi.unstubAllGlobals();
+      }
     }
   });
 });

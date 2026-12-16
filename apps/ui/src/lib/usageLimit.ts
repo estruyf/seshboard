@@ -8,7 +8,7 @@ import { resetLabel } from '../components/usageFormat.ts';
 export const limitName = limitKindName;
 
 // "15:16" or "Mon 15:16", and whether a limit still holds by the clock: shared with the queue's rules in the engine.
-export { clockTime, limitAhead } from '@seshboard/protocol/client';
+export { clockTime, limitAhead, noResumeLine } from '@seshboard/protocol/client';
 import { clockTime } from '@seshboard/protocol/client';
 
 /**

@@ -2,6 +2,189 @@
 
 All notable changes to Seshboard are listed here. Each release is also on the [releases page](https://github.com/estruyf/seshboard/releases), with the `.dmg` for macOS and, from the first release with Windows support, the installer for Windows to download.
 
+## [1.6.0] - 2026-12-16
+
+Companions that work for you, your own canvases, computers that work together, and Mistral Vibe. Everything below is compared with 1.5.0.
+
+### Highlights
+
+- **Meet companions.** A companion is an agent you name that stays in Seshboard. It starts and follows sessions in your projects, keeps notes across jobs, can give you a daily brief and takes on regular duties. Choose how much it may do without asking.
+- **Build your own canvases.** Dashboards and small tools inside Seshboard, for one project or all of them. Describe one with `/create-canvas`, an agent builds it, and you start work from it.
+- **Your computers work together.** Sync your setup through your own private Git repo. Sessions and companions can start, read and message sessions on a computer you paired, as far as each computer allows.
+- **Mistral Vibe joins Seshboard.** Start and follow Mistral AI's coding agent next to Claude Code, GitHub Copilot, OpenAI Codex and Google Antigravity.
+
+### What works differently
+
+- **Claude Code 2.1.326 or newer is needed.** Older versions of an agent's CLI now say which version you have and which you need. GitHub Copilot needs 1.0.113, OpenAI Codex 0.151.0 and Mistral Vibe 2.26.0.
+- **Catch-up summaries and Skim are off on a new install.** If you already use Seshboard, your settings stay as they are. Both are in **Settings › Conversation**.
+- **Finished sessions open on the conversation on your phone.** Turn on **Show catch-up first** in the remote app's Settings › Sessions to open on the catch-up again.
+- **Stop leaves background tasks running.** It ends Claude's turn only. Stop each task in the background tasks list, or use **Stop all**.
+- **Settings has a new menu.** It opens on an Overview of what you changed. Theme is now Appearance, Notifications is Attention, Backup is Sync and backup, and VS Code and Browser extension share Extensions.
+- **Do not disturb replaces Pause notifications.** It also holds sounds and pushes to your phone.
+- **Files and pasted text stay in your message.** What you pick with `@` or `#`, and a long paste, show as a tag where you put them. Files you drop still show above the box.
+
+### Added
+
+#### Companions
+
+- **Create a companion.** Run **New companion…** from the command palette. Give it a name, a persona and a face, pick its projects and the agent it runs on, and choose how much it does on its own. It can run on a Claude Code, GitHub Copilot, OpenAI Codex, Google Antigravity or Mistral Vibe profile.
+- **It starts sessions and follows them.** Tell it what you need. It starts sessions in the right project, hears when their turns end, and tells you what changed. A session it started says "Started by" with its name.
+- **You decide what it may do.** Pick **Ask me every time**, **Start and steer sessions on its own** or **Also run automation**. **Rules** in **Settings › Companions** sets Ask, Allow or Block per tool and per project. A companion never starts a session that bypasses permission prompts, and deleting automation or cleaning up worktrees always asks.
+- **Set how far it reaches.** Its projects, its projects and a few folders, or anywhere on this computer. A card for a folder outside its reach offers **Always allow** that folder.
+- **It works on its own terms.** **On demand** works only when you message it. **Check in** brings a daily brief and tells you about events, such as a CI step that failed twice. **Proactive** also acts on what it finds, within its rules. You can limit quiet hours, wake-ups and tokens a day, and see what it did on its own. Antigravity companions work on demand only.
+- **Duties and sources.** Give it a regular task in one sentence, try it, then save it. Pick the sources it may use, such as GitHub, a skill or an MCP server, and whether it may read, draft or act.
+- **Every job in one place.** Its overview shows each job as one card that updates in place, with the session itself in a thread beside it. A tray above the message box lists what needs you, what runs, what to review, what to follow up and what is done. Answer a job's question, approve a permission or reply about a job from there.
+- **Finished jobs wait in To review** with the companion's face, without a notification of their own. A job with work left, such as changes that aren't pushed, moves to **To follow up** once you read it.
+- **Pass on your approval.** Tell a companion "commit and push to dev" for a session it started. It asks you on a card with the exact words, and the session takes them as yours.
+- **Reach it from anywhere.** Start a message with `@` and its name in any session, pick it in Quick start, pin its face to the rail, or use a `seshboard://companion?name=…` link. On your phone, companions are at the top of Home.
+- **Tools beside its chat.** Terminal, Files, the browser, Ask and its projects' canvases sit on a rail there, as in a session.
+
+#### Canvases
+
+- **Your own web apps inside Seshboard.** Your canvases work in every project and open from the activity bar across the main area. A project can bring its own in `.seshboard/canvases`, on the rail of its sessions. Seshboard asks before a canvas runs for the first time, and again when its code changes.
+- **Ask an agent to build one.** Type `/create-canvas`, say what it does and send. **Change with an agent…** in its menu changes it later. It works with every agent Seshboard runs.
+- **Start work from a canvas.** A canvas can put text, files, a pull request or an issue in the message box beside it, start several sessions after you say yes, and hand work to a companion. The agent beside it can use the canvas too.
+- **Dashboards from your own numbers.** A canvas can read your sessions, your plan usage and your tokens, open files and web pages, put a count on its icon and send a notification.
+- **Settings for each canvas.** Its projects, companions, agent, model and mode, in **Settings › Canvases**. A canvas follows your theme, can have its own icon, and keeps a log. Copy a project's canvas to yours with **Promote to my canvases**.
+
+#### Sync and backup
+
+- **The same setup on every computer.** **Set up sync…** in **Settings › Sync and backup** keeps the settings, instructions, skills, agents, commands and memory of Claude Code, Codex and Copilot the same, with Seshboard's own preferences, themes, prompts, actions, schedules, triggers, pipelines and canvases. It uses a private Git repository you pick and your own Git login. Seshboard has no server.
+- **Logins, tokens and transcripts never sync.** A file that looks like it holds a secret is held back and shows where. Encryption is optional for a private repository and required for a public one.
+- **Changes on two computers don't clash.** Two changes to the same JSON settings file are both kept, key by key. For anything else the newer one wins, and **Restore mine** brings the other back. Canvases that changed on both ask you.
+- **See what it did.** The sidebar's footer shows the sync's state, and a running session offers a restart when its settings changed. Sync also works with one computer, as an automatic backup with earlier versions.
+- **Backups hold more.** The queue, saved prompts, browser profiles, bookmarks and favourites, action order and clone settings are in backups too. So are the commands you approved: after an import they run without asking.
+
+#### Agents across computers
+
+- **Work on another computer from here.** An agent can find and read this project's sessions on a paired computer, start one there, message it and wait for its answer. Each computer sets what agents may do, in which projects and in which mode, in **Settings › Remote**. If you paired a computer before 1.6.0, turn on **Let agents work across computers** there first, on both computers.
+- **Hand work to a companion on another computer.** It does the work with its own projects and rules, and its reply comes back. You turn this on for each computer. It is off by default.
+- **Link two sessions.** **Link with a session…** lets two sessions of one project message each other, on one computer or two. Agents that start a session hear back each time its turn ends, and can send it a follow-up. A limit stops two agents from going on for long without you.
+- **Pair both ways in one go.** "Also let it reach this computer" pairs the other way too. **Settings › Remote** shows each computer once.
+- **Every computer in the sidebar.** Group sessions by computer, pick which computers to list from the rail, and keep someone else's session in your list with **Add to my sessions**. Suggested replies work on sessions from another computer too.
+
+#### Mistral Vibe and other agents
+
+- **Mistral Vibe.** Add a Mistral Vibe profile in **Settings › Profiles**, then pick it in New session. Its models, modes, questions, permission cards, to-do lists, skills, MCP servers and monthly budget show in Seshboard. Rename, Fork, Rewind, Compact and Ask about this session work, on your phone too. Signing in stays Vibe's own, and Seshboard never sees your key. Fit with AI does not work with Vibe.
+- **GitHub Copilot.** Copilot asks its questions and shows its plan on the same cards as Claude. Pipelines can run on it. Its menus show every model your account has, in the order you set. Tools lists each server's tools, MCP Apps show in the conversation, and retries, warnings and compactions show too.
+- **OpenAI Codex.** Codex shows its plan to approve, a command's output while it runs, and its long-running commands as background tasks. `/review` works, and models that take it offer minimal effort.
+- **Google Antigravity.** Fork, Edit and resend, its task list and its weekly limit. Ask about this session only reads. These need a recent Antigravity CLI.
+- **More that worked only for Claude Code.** Note, Link, Start after, Keep awake and usage limit notices with Resume now work for the other agents. Your phone has their model, effort and mode chips.
+- **Your personal memory in the other agents.** Switches in **Settings › Memory** share it with Codex, Copilot, Antigravity and Vibe. You see what changes before anything is written.
+- **A helper model of your own.** Another profile's model, such as one of Copilot's, can write catch-ups and commit messages instead of Claude Haiku.
+- **MCP servers can ask you things.** When a server needs details or a page to sign in on, Claude Code, Copilot and Codex sessions show a card. A form that asks for a password is never shown.
+
+#### Triggers and schedules
+
+- **A view for all your triggers.** **Triggers** on the rail lists every trigger across projects, with search, filters, what each one did, its outcome and its cost. A line says whether `gh` is signed in and within its rate limit.
+- **Turn them off for a while.** One switch for all triggers, one per project and one for schedules, for an hour, until tomorrow or until you turn them on. They are on your phone and in the menu bar too.
+- **More control per trigger.** Set its active hours, its priority and whether it starts what came in while it was off. **Watch only** shows what it would start without starting anything. A new trigger keeps no waiting list: what doesn't fit is looked at again at the next check.
+- **Copy a trigger to other projects.** **Duplicate to…** checks each project first and saves the copy paused. **Sync copies** brings later changes over. **Fit with AI** can rewrite the prompt for the project, on a Claude Code or Copilot profile.
+- **Undo and history for triggers.** Changes end in a toast with Undo, and **History…** restores one of the last 20 versions.
+- **More ways to repeat a schedule.** Every 2, 3 or 4 weeks, the last day or the first Monday of the month, several times a day, and an end date or a number of runs.
+
+#### Attention
+
+- **Attention modes.** **All**, **Push**, **Quiet** or **Pull** decide how waiting sessions reach you: colours in the list, banners, sounds and the Dock count. Pick one in **Settings › Attention** or from the chip in the title bar, or set each state yourself. Your current notification and sound settings carry over.
+- **Do not disturb.** Hold notifications, sounds and pushes to your phone for a while. Sessions keep running. When it ends, one notification says what came in.
+- **How long agents waited.** **Activity › Waiting** shows the typical and the longest wait, and how often you checked in.
+
+#### Sessions and the message box
+
+- **Run in background.** While Claude runs a command or an agent, pick it in the send button's ▾ menu to let Claude go on.
+- **Show thinking.** A switch in **Settings › Conversation** shows the agent's thinking open in the conversation. It is off by default.
+- **Follow workflows and background agents.** The Agents panel shows a workflow's phases and agents. The background tasks list says what each agent does now and which commands it runs.
+- **Sub-sessions and forks under their parent** in the sidebar, also those the Claude app started.
+- **Pick a project with @.** Turn it on in **Settings › New sessions** to start typing without a project, and name one with `@`.
+- **A folder for each quick question.** What a question makes stays together in `~/.seshboard/questions`. When it starts to build something, Seshboard offers to move it to a project of its own.
+- **Go to the session a call started.** A call that starts a session links to it, on another computer too.
+- **Files shows ignored files too.** Files that git ignores, such as `.env`, are in the Files panel's tree, dimmed. Ignored folders, such as `node_modules`, stay closed and are read only when you open them. Outside a git repository, dotfiles show too. The eye at the top of the panel hides them again. Mentions, Quick open and Search still leave them out, and they are not listed on your phone.
+
+#### Browser
+
+- **Browser history.** **History…** in the browser's ⋯ menu lists the pages you opened by day, with a search. It keeps 90 days, on this computer only. Right-click Back or Forward for the pages of that tab.
+- **Local files and search.** Open a file on this computer in the browser, and search from the address bar with the engine you pick in **Settings › Browser**.
+- **Fix what stopped the agent.** When a setting stops an agent in the browser, a card in the conversation has the switch for it and **Try again**.
+- **Share a browser tab with a session.** With the browser extension in Chrome, Edge, Brave or another Chromium browser, right-click a page and pick **Seshboard → Share this tab…**. **Read only** lets the agent read the page. **Full control** also lets it click, type, run scripts and open tabs. Firefox gets this with the next version of the extension.
+
+#### Settings and setup
+
+- **See what you changed in Settings.** The Overview lists each setting that isn't on its default, with Reset. Three presets, **Quiet**, **Lean** and **Minimal**, change a few at once. **New sessions** shows which of Seshboard, the profile and the project decides.
+- **A first launch setup and What's new.** A new install finds your agents, projects and look in five steps. After an update, Seshboard shows the highlights once.
+- **Quick start does more.** Its actions follow your use, it lists your companions, and on a Mac it opens New session in the folder you have open in Finder.
+- **Log files.** **Show log files** in **Settings › Diagnostics** opens the app's and the engine's logs, which helps after a hang or a crash.
+
+### Changed
+
+#### On your computer
+
+- **Edit… on a schedule saves the schedule.** It starts nothing. **Save and run now** does both.
+- **Waiting for you** in the sidebar holds the sessions that need you and the ones to review, longest wait first.
+- **A session you read stays where it is** until you leave it. It no longer jumps out of the group while you read.
+- **A session that another agent starts uses your permission mode.** It used to always get Accept edits. If your mode is Ask before edits, it still gets Accept edits, so it doesn't stop at every file.
+- **Codex commands read like Claude Code's.** Reads, searches and folder lists show as cards, and other commands get a short label.
+- **Wider Settings.** Pages grow with the window, and long pages list their sections on the left.
+- **Close a tab from the Browser view's list** with its ×. The tab's menu is on a right click.
+- **The Always allow button is one short line.** The full rule is in its tooltip and under Show details.
+- **The + on a session starts in its project**, also for a session in a worktree. On a quick question it starts a new one. To start in the worktree, choose **New session in this worktree** in the session's right-click or ⋯ menu. New session tells you when another session is working there.
+
+#### On your phone
+
+- **Reminders have their own choice** of Away, Always or Off, next to Needs you and Finished.
+- **A shorter menu.** Triggers, Done and Settings sit side by side at the bottom.
+- **More on each row.** A session's note, and a mark when it left files or commits behind.
+
+### Fixed
+
+#### Sessions and conversations
+
+- **`/clear` keeps the session going.** The pane, its window and your phone follow the new conversation, with its settings, name, pin and queue.
+- **A session goes on after its folder is removed.** When an agent removes its worktree, the session moves to the main checkout and says so. Before, every command failed.
+- **A session that moved to another worktree** opens with its conversation again, not empty.
+- **Auto mode asks when it can't check an action**, for example behind a gateway.
+- **Allow from the phone, the menu bar or another computer** now uses the card's own defaults. An agent could set the card's choices before.
+- **Read-only git commands stay read-only.** In a repository whose git config makes `git status` or `git diff` run a program, read-only runs now refuse them.
+- **Ask about this session answers again** for a session with an unfinished background agent.
+- **Copying a reply with a quote** gives the quoted text without its markers.
+- **A file named before it was written** becomes a link once it exists.
+- **No raw tag in messages from another session.** The notice about Artifacts shows as a short note.
+- **The file editor takes your typing again** after a click where the text cursor already is. Before, it ignored every key until the cursor moved.
+- **Usage and Activity open** when Seshboard can't read the folder of one of your sessions. Before, one such folder kept both empty.
+
+#### Other agents
+
+- **GitHub Copilot sessions start again** with newer Copilot CLI versions, which refused Seshboard.
+- **Long Copilot sessions open at once.** Their images and thinking show in the conversation too.
+- **Codex shows its work while it runs**, and keeps the network and folder settings of your own sandbox config. Calls to your own MCP servers ask on a card instead of failing.
+- **Antigravity sessions follow the agent's own mode changes**, and Seshboard's tools no longer ask for approval there.
+- **Moving, context and Try again** work in Copilot, Codex and Antigravity sessions, and so does sending from VS Code.
+
+#### Triggers and pipelines
+
+- **A trigger no longer pauses because `gh` can't be reached.** When `gh` is missing, signed out or offline, the trigger says so and checks again. One that was paused this way needs **Resume** once.
+- **A start that fails is tried again.** The trigger shows git's message and tries up to three times. Reviews start after a rebase, and when you are asked again right after your review.
+- **CI triggers ignore forks.** A failed run of a fork's branch with the same name no longer starts a session.
+- **Push does what it can.** With nothing to push, a pipeline goes on. When the repository refuses the branch name, Push renames the branch and tries again.
+- **A read-only pipeline step stays read-only** when it forks an earlier step on another agent.
+- **A merged pull request** now moves its pipeline run to Done too, and cancelled checks no longer count as failing.
+
+#### Computers and phone
+
+- **Sessions on another computer wait for you when they finish**, until you read them here.
+- **Renamed GitHub repositories** are found on your other computers again.
+- **Rows stay put while you touch the phone's list**, Quote stays clear of the phone's own menu, and iOS 27 no longer blurs the top of the app.
+- **⌘F searches Settings** when a session on another computer is behind it.
+
+#### Windows, lists and the browser
+
+- **Pages keep going while the Browser panel is hidden**, so an agent's page no longer stalls. A screenshot brings its tab to the front first.
+- **Removing a big worktree** no longer stops after 20 seconds and leaves half a folder.
+- **The message box, cards and notes fit a narrow pane.** The side panel there has a clear way back to the conversation.
+- **Search finds the name you typed first**, in Quick start, the palette and the project pickers.
+- **Quick start keeps its first row selected** when it opens under a mouse pointer that rests there, so ↩ picks the row you expect.
+- **Release notes you can read.** Settings › About and the update message show headings, lists and bold text.
+- **Smaller fixes.** Text fields show the text cursor, Zoom In answers ⌘=, dialogs block the page behind them, the rail and tab strips show no scrollbars, and Add to message works right after a save in Files. Upcoming's header is one piece, and "Next:" no longer names a session in Done.
+
 ## [1.5.0] - 2026-11-27
 
 ### Added

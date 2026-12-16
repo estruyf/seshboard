@@ -5,13 +5,15 @@ import { keepAwakeDetail, keepAwakeLabel } from '../general/keepAwake.ts';
 import { BACKGROUND_LABEL, backgroundDetail, NEEDS_YOU_DETAIL, NEEDS_YOU_LABEL, QUICK_START_KEYWORDS, SHORTCUT_DETAIL } from '../general/quickStartCopy.ts';
 import { openAtLoginDetail } from '../general/openAtLogin.ts';
 import { shellCommandDetail } from '../general/shellCommand.ts';
+import { PROJECT_TAGS_DETAIL } from '../newSession/projectTags.ts';
 import { CODE_HIGHLIGHTING_DETAIL, FILE_ICONS_DETAIL, MINIMAL_MODE_DETAIL, PROJECT_COLORS_DETAIL } from '../theme/minimalCopy.ts';
 import { appIconDetail, DOCK_ACTIVITY_DETAIL, DOCK_ACTIVITY_LABEL } from '../theme/appIconCopy.ts';
 import { GLOBAL_EFFORT_DETAIL, GLOBAL_FALLBACK_DETAIL, GLOBAL_MODE_DETAIL, GLOBAL_MODEL_DETAIL } from '../../lib/modes.ts';
 import { SIDE_PANEL_DETAIL, SIDE_PANEL_HALF_DETAIL } from '../transcript/sidePanelCopy.ts';
 import { ESCAPE_TWICE_DETAIL } from '../composer/escapeStop.ts';
 import { QUICK_REPLY_DETAIL } from '../composer/quickReply.ts';
-import { BROWSER_CONTROL_DETAIL, BROWSER_SCRIPTS_DETAIL, BROWSER_DETAIL, SITE_ACTIONS_DETAIL, VISUALS_DETAIL, WEB_PREVIEW_DETAIL } from '../general/visualsCopy.ts';
+import { BROWSER_CONTROL_DETAIL, BROWSER_SCRIPTS_DETAIL } from '@seshboard/protocol/bridge';
+import { BROWSER_SEARCH_DETAIL, BROWSER_DETAIL, SITE_ACTIONS_DETAIL, VISUALS_DETAIL, WEB_PREVIEW_DETAIL } from '../general/visualsCopy.ts';
 import type { SettingEntry } from './searchSettings.ts';
 
 /**
@@ -24,9 +26,13 @@ export function settingsIndex(): SettingEntry[] {
   const quit = formatKeys(keysFor('quit'));
   const trash = trashName();
   return [
+    // Overview
+    { id: 'changed-settings', page: 'overview', label: 'Changed by you', detail: "What isn't on its default, with Reset.", keywords: 'reset defaults modified customised restore overview differences', target: '[data-settings-changed]' },
+    { id: 'settings-presets', page: 'overview', label: 'Presets', detail: 'Quiet, Lean or Minimal: a few settings at once.', keywords: 'preset quiet lean minimal save tokens calm profile bundle', target: '[data-settings-presets]' },
     // General
     { id: 'open-at-login', page: 'general', label: 'Open at login', detail: openAtLoginDetail(), keywords: 'launch start startup boot restart login item sign in automatically virtual machine vm', target: '[data-open-at-login]' },
     { id: 'startup', page: 'general', label: 'On startup', detail: 'What Seshboard shows when it opens: Home, the last session or New session.', keywords: 'launch open start', target: '[data-startup-view]' },
+    { id: 'setup-again', page: 'general', label: 'Run setup again', detail: 'The first launch setup: your agents, your sessions, the look and notifications.', keywords: 'first launch setup wizard onboarding welcome start over tour', target: '[data-setup-again]' },
     { id: 'keep-awake', page: 'general', label: keepAwakeLabel(), detail: keepAwakeDetail(), keywords: 'caffeinate sleep awake power insomnia prevent idle lid battery vm virtual machine schedules triggers remote', target: '[data-keep-awake]' },
     { id: 'menu-bar', page: 'general', label: menuBarLabel(), detail: menuBarDetail(), keywords: MENU_BAR_KEYWORDS, target: '[data-menu-bar-setting]' },
     { id: 'keep-running', page: 'general', label: KEEP_RUNNING_LABEL, detail: keepRunningDetail(), keywords: `${MENU_BAR_KEYWORDS} close window quit exit background`, target: '[data-keep-running]' },
@@ -37,7 +43,7 @@ export function settingsIndex(): SettingEntry[] {
     { id: 'shell-command', page: 'general', label: 'Shell command', detail: shellCommandDetail(), keywords: 'terminal cli command line path code . switchboard seshboard sesh open folder install bin', target: '[data-shell-command]' },
     {
       id: 'new-session-mode',
-      page: 'general',
+      page: 'newSessions',
       label: 'Global permission mode',
       detail: GLOBAL_MODE_DETAIL,
       keywords: 'new session default ask first before edits accept edits plan auto mode permissions profile project remember last',
@@ -45,7 +51,7 @@ export function settingsIndex(): SettingEntry[] {
     },
     {
       id: 'new-session-model',
-      page: 'general',
+      page: 'newSessions',
       label: 'Global model',
       detail: GLOBAL_MODEL_DETAIL,
       keywords: 'new session default model opus sonnet haiku auto claude code profile project',
@@ -53,7 +59,7 @@ export function settingsIndex(): SettingEntry[] {
     },
     {
       id: 'new-session-effort',
-      page: 'general',
+      page: 'newSessions',
       label: 'Global effort',
       detail: GLOBAL_EFFORT_DETAIL,
       keywords: 'new session default effort thinking reasoning low medium high extra max claude code profile project',
@@ -61,7 +67,7 @@ export function settingsIndex(): SettingEntry[] {
     },
     {
       id: 'new-session-fallback-model',
-      page: 'general',
+      page: 'newSessions',
       label: 'Global fallback model',
       detail: GLOBAL_FALLBACK_DETAIL,
       keywords: 'fallback backup model overloaded unavailable busy switch retry opus sonnet haiku claude code profile project',
@@ -69,7 +75,7 @@ export function settingsIndex(): SettingEntry[] {
     },
     {
       id: 'chrome',
-      page: 'general',
+      page: 'newSessions',
       label: 'Use Claude in Chrome',
       detail: 'Sessions get the browser tools of the Claude in Chrome extension, which needs to be installed in Chrome. Applies to sessions you start or resume after you change it.',
       keywords: 'browser chrome extension mcp tools claude-in-chrome --chrome web',
@@ -77,7 +83,7 @@ export function settingsIndex(): SettingEntry[] {
     },
     {
       id: 'agent-visuals',
-      page: 'general',
+      page: 'newSessions',
       label: 'Visuals in replies',
       detail: VISUALS_DETAIL,
       keywords: 'visual diagram chart widget draw mcp app show_widget visualize codex copilot antigravity',
@@ -85,11 +91,19 @@ export function settingsIndex(): SettingEntry[] {
     },
     {
       id: 'web-preview',
-      page: 'general',
+      page: 'newSessions',
       label: 'Allow browser previews',
       detail: WEB_PREVIEW_DETAIL,
       keywords: 'web preview dev server localhost site page',
       target: '[data-web-preview-setting]',
+    },
+    {
+      id: 'project-tags',
+      page: 'newSessions',
+      label: 'Pick a project with @',
+      detail: PROJECT_TAGS_DETAIL,
+      keywords: 'tag mention at sign project new session quick question start faster',
+      target: '[data-project-tags-setting]',
     },
     {
       id: 'browser',
@@ -117,6 +131,14 @@ export function settingsIndex(): SettingEntry[] {
       detail: BROWSER_SCRIPTS_DETAIL,
       keywords: 'agent evaluate javascript script run network requests responses fetch api devtools token sharepoint',
       target: '[data-browser-scripts-setting]',
+    },
+    {
+      id: 'browser-search',
+      page: 'browser',
+      label: 'Search from the address bar',
+      detail: BROWSER_SEARCH_DETAIL,
+      keywords: 'search engine address bar omnibox duckduckgo google bing brave ecosia kagi custom query words',
+      target: '[data-browser-search-setting]',
     },
     {
       id: 'browser-profiles',
@@ -159,10 +181,10 @@ export function settingsIndex(): SettingEntry[] {
     },
 
     // Sidebar
-    { id: 'sidebar-style', page: 'sidebar', label: 'Sidebar style', detail: 'Large icons, Standard or Compact. Large icons makes each session’s project easy to spot.', keywords: 'density rows size', target: '[data-sidebar-style]' },
+    { id: 'sidebar-style', page: 'theme', label: 'Sidebar style', detail: 'Large icons, Standard or Compact. Large icons makes each session’s project easy to spot.', keywords: 'density rows size', target: '[data-sidebar-style]' },
     {
       id: 'session-scope',
-      page: 'sidebar',
+      page: 'theme',
       label: 'Show sessions from other apps',
       detail: 'Also list sessions from Terminal, Claude desktop and your editor. Off shows only sessions you started or continued in Seshboard.',
       keywords: 'external vs code all sessions',
@@ -170,7 +192,7 @@ export function settingsIndex(): SettingEntry[] {
     },
     {
       id: 'quick-actions',
-      page: 'sidebar',
+      page: 'theme',
       label: 'Quick actions on hover',
       detail: 'Mark read, Pin and Done appear on a row under the pointer.',
       keywords: 'hover archive done quick actions mark as read unread pin unpin stop buttons row one click',
@@ -178,7 +200,7 @@ export function settingsIndex(): SettingEntry[] {
     },
     {
       id: 'quick-actions-show',
-      page: 'sidebar',
+      page: 'theme',
       label: 'Show',
       detail: 'Quick actions on hover: Done only, or New · Read · Pin · Done.',
       keywords: 'hover archive done quick actions mark as read pin buttons done only',
@@ -234,7 +256,7 @@ export function settingsIndex(): SettingEntry[] {
     // Projects
     {
       id: 'project-order',
-      page: 'projects',
+      page: 'sessions',
       label: 'Project order',
       detail: 'How New session, Home and the command palette list your projects: the ones you used last first, or the order you set in Projects.',
       keywords: 'sort recent your order',
@@ -242,13 +264,13 @@ export function settingsIndex(): SettingEntry[] {
     },
     {
       id: 'clone-github',
-      page: 'projects',
+      page: 'sessions',
       label: 'Clone from GitHub',
       detail: 'Start a project from a GitHub URL. New session clones it into the folder below, adds it to your projects and runs your first prompt there.',
       keywords: 'git clone repository repo url download',
       target: '[data-clone-enabled]',
     },
-    { id: 'clone-folder', page: 'projects', label: 'Clone into', detail: 'The folder new projects go in, such as ~/Developer.', keywords: 'clone folder developer code location', target: '[data-clone-folder-choose]' },
+    { id: 'clone-folder', page: 'sessions', label: 'Clone into', detail: 'The folder new projects go in, such as ~/Developer.', keywords: 'clone folder developer code location', target: '[data-clone-folder-choose]' },
 
     // Mods
     {
@@ -268,6 +290,11 @@ export function settingsIndex(): SettingEntry[] {
       target: '[data-mods-list]',
       fallback: '[data-mods-settings]',
     },
+
+    // Canvases
+    { id: 'canvases-folder', page: 'canvases', label: 'Your canvases folder', detail: 'Where your canvases live: ~/.seshboard/canvases unless you pick another folder.', keywords: 'canvas canvases folder apps dashboard seshboard', target: '[data-canvases-folder-change]' },
+    { id: 'canvas-idle', page: 'canvases', label: 'Stop a canvas after it is idle for', detail: 'A canvas nobody has open stops after this long.', keywords: 'canvas idle stop minutes keep running resources', target: '[data-canvas-idle-default]' },
+    { id: 'my-canvases', page: 'canvases', label: 'Your canvases', detail: 'Each canvas with Trust, On, Offer on the activity bar and Stop when idle.', keywords: 'canvas canvases trust on off activity bar pin', target: '[data-my-canvases]', fallback: '[data-canvases-settings]' },
 
     // Conversation
     {
@@ -293,6 +320,14 @@ export function settingsIndex(): SettingEntry[] {
       detail: 'In Skim, the agent ends a long reply with a hidden line that names its key sentences, and the rest fade. It costs a few tokens per turn.',
       keywords: 'skim fade highlight marks key sentences important reply system prompt keep',
       target: '[data-skim-marks-setting]',
+    },
+    {
+      id: 'show-thinking',
+      page: 'conversation',
+      label: 'Show thinking',
+      detail: "The agent's thinking shows open in the conversation, in faint italics, instead of folded into the activity line.",
+      keywords: 'thinking thoughts reasoning thought summary fold open italic claude codex copilot',
+      target: '[data-show-thinking-setting]',
     },
     {
       id: 'prompt-outline',
@@ -377,23 +412,35 @@ export function settingsIndex(): SettingEntry[] {
     {
       id: 'catchup-summaries',
       page: 'conversation',
-      label: 'Write catch-up summaries with Haiku',
+      label: 'Write catch-up summaries with the helper model',
       detail: 'A short briefing when a session finishes, and a plain answer to Why? on a permission.',
-      keywords: 'catch-up briefing banner summary what happened review why permission model tokens',
+      keywords: 'haiku catch-up briefing banner summary what happened review why permission model tokens',
       target: '[data-catchup-summaries]',
     },
     {
       id: 'activity-summaries',
       page: 'conversation',
-      label: 'Write the day in short with Haiku',
+      label: 'Write the day in short with the helper model',
       detail: 'A few lines on what you did each day, on Activity and Home.',
-      keywords: 'activity day summary yesterday standup model tokens',
+      keywords: 'haiku activity day summary yesterday standup model tokens',
       target: '[data-activity-summaries]',
     },
-    { id: 'auto-model', page: 'conversation', label: 'Auto model', detail: 'Shows Auto in the model menu. Haiku reads only your prompt, never your files or memory.', keywords: 'automatic routing pick choose', target: '[data-auto-model-enabled]' },
-    { id: 'auto-model-allowed', page: 'conversation', label: 'Models it can pick', detail: 'Haiku, Sonnet and Opus. At least one.', keywords: 'auto model', target: '[data-auto-model-allowed]' },
-    { id: 'auto-model-lean', page: 'conversation', label: 'When in doubt', detail: 'Which way to lean on a close call: Cheaper, Balanced or Stronger.', keywords: 'auto model cost', target: '[data-auto-model-lean]' },
-    { id: 'auto-model-suggest', page: 'conversation', label: 'Suggest a stronger model later', detail: 'More effort first, then the next model, when a session grows past its first prompt. Never switches by itself.', keywords: 'auto model upgrade', target: '[data-auto-model-suggest]' },
+    { id: 'what-wins', page: 'newSessions', label: 'What wins', detail: 'What a new session starts on: the project, its profile or Seshboard.', keywords: 'defaults project profile global override precedence inherit order model effort permission mode fallback', target: '[data-what-wins]' },
+    { id: 'auto-model', page: 'newSessions', label: 'Auto model', detail: 'Shows Auto in the model menu. The helper model (Claude Haiku by default) reads only your prompt, never your files or memory.', keywords: 'automatic routing pick choose', target: '[data-auto-model-enabled]' },
+    { id: 'auto-model-allowed', page: 'newSessions', label: 'Models it can pick', detail: 'Haiku, Sonnet and Opus. At least one.', keywords: 'auto model', target: '[data-auto-model-allowed]' },
+    { id: 'auto-model-lean', page: 'newSessions', label: 'When in doubt', detail: 'Which way to lean on a close call: Cheaper, Balanced or Stronger.', keywords: 'auto model cost', target: '[data-auto-model-lean]' },
+    { id: 'auto-model-suggest', page: 'newSessions', label: 'Suggest a stronger model later', detail: 'More effort first, then the next model, when a session grows past its first prompt. Never switches by itself.', keywords: 'auto model upgrade', target: '[data-auto-model-suggest]' },
+    { id: 'helper-model', page: 'conversation', label: 'Model for helper answers', detail: 'Claude Haiku by default; or a model from another profile, such as GitHub Copilot. For catch-ups, commit messages, the day in short and Auto model.', keywords: 'helper haiku catch-up commit message auto model copilot provider', target: '[data-helper-model-setting]' },
+
+    // Attention: the modes, the table per state, the waiting time and the nudge
+    { id: 'attention', page: 'notifications', label: 'Attention', detail: 'How Seshboard tells you a session is waiting: All, Push, Quiet or Pull.', keywords: 'attention mode waiting interrupt deep work focus banner sound dock count badge', target: '[data-attention-mode-card="push"]' },
+    { id: 'attention-all', page: 'notifications', label: 'All', detail: 'Colours in the list, banners, sounds and the Dock count.', keywords: 'attention mode all everything colours banners sounds dock count', target: '[data-attention-mode-card="all"]' },
+    { id: 'attention-push', page: 'notifications', label: 'Push', detail: 'Banners, sounds and the Dock count the moment a session waits. No colours in the list.', keywords: 'attention mode push banners sounds notify', target: '[data-attention-mode-card="push"]' },
+    { id: 'attention-quiet', page: 'notifications', label: 'Quiet', detail: 'No banners or sounds. Only the Dock count.', keywords: 'attention mode quiet dock count badge silent', target: '[data-attention-mode-card="quiet"]' },
+    { id: 'attention-pull', page: 'notifications', label: 'Pull', detail: 'Nothing moves or makes a sound. Colours in the list. You look when you choose.', keywords: 'attention mode pull deep work nothing silent focus', target: '[data-attention-mode-card="pull"]' },
+    { id: 'attention-per-state', page: 'notifications', label: 'Per state', detail: 'The colour in the list, a banner, a sound and the Dock count for a question, a needed OK, a review and an error.', keywords: 'attention table question permission review error colour color tint banner sound dock count custom', target: '[data-attention-table]' },
+    { id: 'attention-show-waiting', page: 'notifications', label: 'Show how long each session waited', detail: 'A timer on waiting sessions, and the longest wait first in the list.', keywords: 'attention waiting time timer longest wait', target: '[data-attention-show-waiting]' },
+    { id: 'attention-nudge', page: 'notifications', label: 'A gentle nudge after a long wait', detail: 'One quiet banner when a session has waited longer than you set.', keywords: 'attention nudge reminder long wait banner', target: '[data-attention-nudge]' },
 
     // Notifications and sounds
     {
@@ -405,9 +452,11 @@ export function settingsIndex(): SettingEntry[] {
       target: '[data-notifications-toggle]',
     },
     { id: 'notifications-reminders', page: 'notifications', label: 'Reminders', detail: 'When a session you asked to be reminded about comes back.', keywords: 'reminder remind later snooze notification', target: '[data-notifications-reminders]' },
+    { id: 'notifications-dnd', page: 'notifications', label: 'Do not disturb', detail: 'Holds notifications, sounds, the Dock bounce and phone pushes for a while.', keywords: 'focus quiet mute pause silence dnd snooze notifications sounds', target: '[data-dnd-toggle]' },
+    { id: 'notifications-companion-view', page: 'notifications', label: "While you're in a companion's view", detail: "Holds notifications and sounds from outside the companion's world.", keywords: 'companion view hold quiet focus held summary questions nova', target: '[data-companion-view-hold-card]' },
     { id: 'notifications-badge-reminders', page: 'notifications', label: 'Count reminders in the badge', detail: "Due reminders count with what needs you, on the app's icon.", keywords: 'badge dock taskbar count reminders', target: '[data-notifications-badge-reminders]' },
     { id: 'notifications-test', page: 'notifications', label: 'Check that they come through.', detail: 'Send a test notification', keywords: 'notification test try', target: '[data-notifications-test]' },
-    { id: 'sounds', page: 'notifications', label: 'Sounds', detail: 'A sound per moment. Works with notifications on or off.', keywords: 'sound audio chime alert mute notification', target: '[data-sounds-toggle]' },
+    { id: 'sounds', page: 'notifications', label: 'Sounds', detail: 'The sound for each moment. Sound in Per state picks which ones play.', keywords: 'sound audio chime alert mute notification', target: '[data-sounds-card] [data-setting-row]' },
     { id: 'sound-needs-you', page: 'notifications', label: 'Needs you', detail: 'Claude asks for a permission, has a question or a plan.', keywords: 'sound needs you permission question plan waiting', target: '[data-sound-event="needsYou"]' },
     { id: 'sound-finished', page: 'notifications', label: 'Finished', detail: 'Claude finished a turn.', keywords: 'sound finished done complete chime', target: '[data-sound-event="finished"]' },
     { id: 'sound-error', page: 'notifications', label: 'Stopped with an error', detail: 'Claude stopped because something failed.', keywords: 'sound error failed', target: '[data-sound-event="error"]' },
@@ -415,20 +464,20 @@ export function settingsIndex(): SettingEntry[] {
     { id: 'sound-volume', page: 'notifications', label: 'Volume', detail: 'For every sound.', keywords: 'sound volume loud quiet', target: '[data-sound-volume]' },
 
     // Focus
-    { id: 'focus-limit', page: 'focus', label: 'Focus limit', detail: 'Ask before going over a set number of sessions.', keywords: 'at once concurrent maximum', target: '[data-focus-limit-switch]' },
+    { id: 'focus-limit', page: 'notifications', label: 'Focus limit', detail: 'Ask before going over a set number of sessions.', keywords: 'at once concurrent maximum', target: '[data-focus-limit-switch]' },
     {
       id: 'focus-limit-count',
-      page: 'focus',
+      page: 'notifications',
       label: 'Sessions at the same time',
       detail: 'Working, waiting for you, or finished but not read yet.',
       keywords: 'focus limit number maximum',
       target: '[data-focus-limit-value]',
       fallback: '[data-focus-limit-switch]',
     },
-    { id: 'focus-mode', page: 'focus', label: 'When you reach it', detail: 'Nudge asks first. Strict waits until you finish, settle or stop one.', keywords: 'focus limit nudge strict', target: '[data-focus-mode]', fallback: '[data-focus-limit-switch]' },
+    { id: 'focus-mode', page: 'notifications', label: 'When you reach it', detail: 'Nudge asks first. Strict waits until you finish, settle or stop one.', keywords: 'focus limit nudge strict', target: '[data-focus-mode]', fallback: '[data-focus-limit-switch]' },
     {
       id: 'focus-external',
-      page: 'focus',
+      page: 'notifications',
       label: 'Count terminal and IDE sessions',
       detail: 'Also count live Claude Code sessions started outside Seshboard.',
       keywords: 'focus limit external vs code',
@@ -437,7 +486,7 @@ export function settingsIndex(): SettingEntry[] {
     },
     {
       id: 'focus-remote',
-      page: 'focus',
+      page: 'notifications',
       label: 'Count sessions on other computers',
       detail: 'Also count sessions that are working, need you or are unread on computers you paired.',
       keywords: 'focus limit remote computers paired',
@@ -560,6 +609,12 @@ export function settingsIndex(): SettingEntry[] {
     { id: 'prompts-new', page: 'prompts', label: 'New prompt', detail: 'Prompts with blanks you fill in when you use them. Type / in any message box.', keywords: 'prompts templates snippets saved blanks create add', target: '[data-saved-prompts-new]' },
     { id: 'prompts-list', page: 'prompts', label: 'Saved prompts', detail: 'Every project, just for you, or shared with the project.', keywords: 'prompts templates snippets saved blanks share move delete edit', target: '[data-saved-prompts-settings]', fallback: '[data-settings-page="prompts"] section' },
 
+    // Companions
+    { id: 'companions', page: 'companions', label: 'Companions', detail: 'Agents you name that start sessions in their projects and keep notes.', keywords: 'companion agent assistant named nova always pause model effort instructions persona face body colour color voice look initial', target: '[data-companions-settings]', fallback: '[data-settings-page="companions"] section' },
+    { id: 'companion-animations', page: 'companions', label: 'Companion animations', detail: 'Lively, Calm or Off: how much companions move.', keywords: 'companion face animation motion move lively calm off still bounce blink', target: '[data-companion-animations-setting]' },
+    { id: 'companions-look', page: 'companions', label: 'Background look', detail: 'When a companion looks over its projects and leaves suggestions.', keywords: 'companion background look schedule suggestions every hours away proactive', target: '[data-companion-look]', fallback: '[data-settings-page="companions"] section' },
+    { id: 'companions-rules', page: 'companions', label: 'Companion rules', detail: 'Ask, Allow or Block what a companion starts, messages and saves, per project.', keywords: 'companion rules allow block ask cards permissions approve automatic', target: '[data-companion-rules]', fallback: '[data-settings-page="companions"] section' },
+
     // Pipelines
     {
       id: 'pipelines',
@@ -602,27 +657,46 @@ export function settingsIndex(): SettingEntry[] {
     { id: 'pipelines-auto-push', page: 'pipelines', label: 'Push without asking', detail: 'Push commits, pushes and opens the pull request by itself. Only for your own pipelines.', keywords: 'pipeline push commit pull request pr auto', target: '[data-pipeline-auto-push]', fallback: '[data-pipeline-steps]' },
     { id: 'pipelines-tree', page: 'pipelines', label: 'The tree it makes', detail: 'Each step is a sub-session under the session you run it from.', keywords: 'pipeline tree sub-sessions parent preview', target: '[data-pipeline-tree]', fallback: '[data-pipelines-settings]' },
 
+    // Triggers
+    { id: 'triggers-switch', page: 'triggers', label: 'All triggers', detail: 'Off stops every check and start, for a while or until you turn them on. Sessions that already run keep going.', keywords: 'triggers switch off pause stop automation hour tomorrow turn on', target: '[data-off-switch="triggers-settings"]' },
+    { id: 'triggers-when-on-again', page: 'triggers', label: 'When turned on again', detail: 'What happens with what came in while triggers were off: start it oldest first (the default), ask, or skip it. Also when you resume one trigger, and when active hours begin. A trigger with its own choice follows that.', keywords: 'triggers resume on again meanwhile missed skip start oldest ask dialog after pause own choice', target: '[data-when-on-again]' },
+    { id: 'triggers-max-at-once', page: 'triggers', label: 'Most at once across triggers and schedules', detail: "Each trigger's own limit still holds. A schedule counts as High and waits in the queue when it's full. Run now still starts it.", keywords: 'triggers schedules limit concurrent parallel cap sessions queue high', target: '[data-triggers-max-at-once]' },
+    { id: 'triggers-max-per-day', page: 'triggers', label: 'Most starts per day', detail: 'All triggers together, by the local day.', keywords: 'triggers limit daily cap starts', target: '[data-triggers-max-per-day]' },
+    { id: 'triggers-active-hours', page: 'triggers', label: 'Active hours', detail: 'Only check and start in this window. What came in outside it follows When turned on again. A trigger with its own hours follows those.', keywords: 'triggers working hours schedule days weekdays night quiet window', target: '[data-active-hours]' },
+    { id: 'triggers-usage-guard', page: 'triggers', label: 'Usage guard', detail: "No new work above this share of the 5-hour or weekly limit of the trigger's account.", keywords: 'triggers usage limit percent plan budget tokens', target: '[data-triggers-usage-guard]' },
+    { id: 'triggers-project-order', page: 'triggers', label: 'Projects in order', detail: 'Which project goes first when something is short. Drag a project or move it with the arrows.', keywords: 'triggers priority project order sort rank first drag reorder', target: '[data-triggers-project-order]', fallback: '[data-triggers-project-order-section]' },
+    { id: 'triggers-high-slots', page: 'triggers', label: 'Keep slots for High', detail: 'Slots of the limit over all triggers that only High triggers can use. Needs Most at once.', keywords: 'triggers priority high reserve slots cap limit concurrent', target: '[data-triggers-high-slots]' },
+    { id: 'triggers-new-waiting', page: 'triggers', label: 'Waiting list for new triggers', detail: "No list: what doesn't fit is found again at the next check.", keywords: 'triggers new default waiting list queue skip', target: '[data-new-waiting]' },
+    { id: 'triggers-new-interval', page: 'triggers', label: 'Check every', detail: 'How often a new trigger looks for new events.', keywords: 'triggers new default interval minutes poll', target: '[data-new-interval]' },
+    { id: 'triggers-new-account', page: 'triggers', label: 'Account and model', detail: 'What a new trigger starts its sessions with.', keywords: 'triggers new default profile account model opus sonnet haiku', target: '[data-new-model]', fallback: '[data-new-profile]' },
+    { id: 'triggers-new-workspace', page: 'triggers', label: 'Workspace', detail: 'A new worktree lets several sessions run at once.', keywords: 'triggers new default worktree folder project', target: '[data-new-workspace]' },
+    { id: 'triggers-new-state-labels', page: 'triggers', label: 'State labels', detail: 'Put a label on the issue or pull request while it works.', keywords: 'triggers new default labels working needs input', target: '[data-new-state-labels]' },
+    { id: 'triggers-new-done', page: 'triggers', label: 'Done when finished', detail: 'What a trigger started goes to Done instead of To review.', keywords: 'triggers new default done review finish archive', target: '[data-new-done-when-finished]' },
+    { id: 'triggers-fit-with-ai', page: 'triggers', label: 'Fit with AI', detail: 'The profile and model that rewrite a trigger for another project in Duplicate to… and Sync from…. It costs a little.', keywords: 'triggers fit ai duplicate sync copy rewrite profile model haiku claude code helper', target: '[data-fit-settings-model]', fallback: '[data-triggers-settings-section="fit"]' },
+
     // VS Code
     {
       id: 'companion',
-      page: 'vscode',
+      page: 'extensions',
       label: 'VS Code',
       detail: 'The Seshboard extension sends what you’re looking at in the editor to a session, as chips above the message box.',
       keywords: 'cursor windsurf extension editor companion ide',
       target: '[data-companion-settings]',
     },
-    { id: 'companion-install', page: 'vscode', label: 'Visual Studio Marketplace', detail: 'Install the Seshboard extension.', keywords: 'install download extension open vsx cursor windsurf', target: '[data-companion-link="marketplace"]' },
+    { id: 'companion-install', page: 'extensions', label: 'Visual Studio Marketplace', detail: 'Install the Seshboard extension.', keywords: 'install download extension open vsx cursor windsurf', target: '[data-companion-link="marketplace"]' },
 
     // Browser extension
     {
       id: 'browser-extension',
-      page: 'browserExtension',
+      page: 'extensions',
       label: 'Browser extension',
       detail: 'The Seshboard extension sends what you select on a page to a session, or starts one in the page’s project.',
       keywords: 'chrome firefox edge brave browser extension web page selection companion',
       target: '[data-browser-extension-settings]',
     },
-    { id: 'browser-extension-connect', page: 'browserExtension', label: 'Connect browsers', detail: 'Lets the extension in each browser on this computer reach Seshboard.', keywords: 'install native messaging host chrome firefox edge brave', target: '[data-browser-extension-action]', fallback: '[data-browser-extension-settings]' },
+    { id: 'browser-extension-connect', page: 'extensions', label: 'Connect browsers', detail: 'Lets the extension in each browser on this computer reach Seshboard.', keywords: 'install native messaging host chrome firefox edge brave', target: '[data-browser-extension-action]', fallback: '[data-browser-extension-settings]' },
+    { id: 'browser-extension-install', page: 'extensions', label: 'Chrome Web Store', detail: 'Install the Seshboard extension.', keywords: 'install download extension chrome edge brave vivaldi arc chromium store', target: '[data-browser-extension-link="chrome-web-store"]' },
+    { id: 'browser-extension-install-firefox', page: 'extensions', label: 'Firefox Add-ons', detail: 'Install the Seshboard extension in Firefox.', keywords: 'install download extension firefox mozilla addons amo store', target: '[data-browser-extension-link="firefox-addons"]' },
 
     // Remote
     {
@@ -658,13 +732,26 @@ export function settingsIndex(): SettingEntry[] {
       keywords: 'another computer mac pc remote pair connect link machine sessions',
       target: '[data-remote-computers]',
     },
+    {
+      id: 'remote-agents',
+      page: 'remote',
+      label: 'Let agents work across computers',
+      detail: 'Claude in a session here can start sessions on a paired computer and read the ones it started, and agents there can here, as far as each computer allows. Read also lets them find and read any session there. Off stops every agent call, both ways.',
+      keywords: 'agents across computers read find start sessions claude policy allow off start read paired computer mode',
+      target: '[data-remote-agents-switch]',
+      fallback: '[data-remote-computers]',
+    },
     { id: 'computers-list', page: 'remote', label: 'Paired computers', detail: 'Open its sessions, or Remove it.', keywords: 'forget remove computers machines offline open', target: '[data-computers-list]', fallback: '[data-remote-computers]' },
     { id: 'computers-rename', page: 'remote', label: 'Rename or colour a computer', detail: 'Give a paired computer a name and a colour of its own here, to tell it apart.', keywords: 'rename name label colour color computer machine violet purple', target: '[data-computers-list]', fallback: '[data-remote-computers]' },
-    { id: 'computers-notify', page: 'remote', label: 'Notifications from a computer', detail: 'Show all of a paired computer’s notifications, only for yours, only when it needs you, or none. Which sessions show is a filter on its chip in the sidebar.', keywords: 'notifications notify bell mute silence alerts computer machine needs you finished only mine shared others filter', target: '[data-computers-list]', fallback: '[data-remote-computers]' },
+    { id: 'computers-notify', page: 'remote', label: 'Notifications from a computer', detail: 'Show all of a paired computer’s notifications, only for yours, only when it needs you, or none. Which sessions show is a filter in the Computers menu on the rail.', keywords: 'notifications notify bell mute silence alerts computer machine needs you finished only mine shared others filter', target: '[data-computers-list]', fallback: '[data-remote-computers]' },
 
     // Backup
-    { id: 'backup-export', page: 'backup', label: 'Export settings', detail: 'Choose what to include and save it to a file.', keywords: 'backup save move another computer', target: '[data-backup-export]' },
-    { id: 'backup-import', page: 'backup', label: 'Import settings', detail: 'See what a file would change before anything happens. Your current settings are backed up first.', keywords: 'restore backup', target: '[data-backup-import]' },
+    { id: 'backup-export', page: 'sync', label: 'Export settings', detail: 'Choose what to include and save it to a file.', keywords: 'backup save move another computer', target: '[data-backup-export]' },
+    { id: 'memory-shared', page: 'memory', label: 'Use your personal memory in Codex, Copilot, Antigravity and Vibe', detail: 'One switch per tool; each device writes its own, with its own paths.', keywords: 'personal memory codex copilot antigravity vibe mistral agents.md instructions shared every tool', target: '[data-memory-shared]' },
+    { id: 'sync-setup', page: 'sync', label: 'Set up sync', detail: 'Keep your setup the same on every device, through a private Git repo.', keywords: 'device sync devices computers git repo settings skills memory share laptop', target: '[data-sync-setup], [data-sync-now]' },
+    { id: 'sync-what', page: 'sync', label: 'What to sync', detail: 'Claude Code, Codex, Copilot, memory and Seshboard, each on or off.', keywords: 'device sync choose skills memory profiles', target: '[data-sync-open-what], [data-sync-setup]' },
+    { id: 'backup-sync', page: 'sync', label: 'Automatic backups', detail: 'Back up your setup to a private Git repo after every change, with sync. One device is enough.', keywords: 'backup automatic sync git repo history restore', target: '[data-backup-sync]' },
+    { id: 'backup-import', page: 'sync', label: 'Import settings', detail: 'See what a file would change before anything happens. Your current settings are backed up first.', keywords: 'restore backup', target: '[data-backup-import]' },
 
     // Diagnostics
     { id: 'diagnostics-mod-logs', page: 'diagnostics', label: 'Mod logs', detail: 'What mods wrote to their log in running sessions.', keywords: 'mods plugins log ui_log debug', target: '[data-diagnostics-card="Mod logs"]' },

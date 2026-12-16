@@ -8,9 +8,9 @@ import { TranscriptItem } from './TranscriptItem.tsx';
 /**
  * The subagent's own conversation, loaded from its transcript file when the
  * Task card is opened. Refreshes every 2 s while the subagent is still running.
- * `fill`: no height limit, for a panel that scrolls as a whole.
+ * `fill`: no height limit, for a panel that scrolls as a whole. `agentId`: a workflow's agent, which has no tool call of its own.
  */
-export function SubagentRun({ sessionId, toolUseId, running, cwd, fill = false }: { sessionId: string; toolUseId: string; running: boolean; cwd: string | null; fill?: boolean }) {
+export function SubagentRun({ sessionId, toolUseId, agentId, running, cwd, fill = false }: { sessionId: string; toolUseId: string; agentId?: string; running: boolean; cwd: string | null; fill?: boolean }) {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const [messages, setMessages] = useState<TranscriptMessage[] | null>(null);
@@ -20,7 +20,7 @@ export function SubagentRun({ sessionId, toolUseId, running, cwd, fill = false }
     let cancelled = false;
     const load = () =>
       client
-        .call('transcript.subagent', { sessionId, toolUseId })
+        .call('transcript.subagent', { sessionId, toolUseId, ...(agentId ? { agentId } : {}) })
         .then((r) => !cancelled && setMessages(r.messages))
         .catch(() => !cancelled && setMessages([]));
     void load();
@@ -29,7 +29,7 @@ export function SubagentRun({ sessionId, toolUseId, running, cwd, fill = false }
       cancelled = true;
       if (timer) clearInterval(timer);
     };
-  }, [client, sessionId, toolUseId, running]);
+  }, [client, sessionId, toolUseId, agentId, running]);
 
   const items = useMemo(() => buildDisplayItems(messages ?? []), [messages]);
   const galleries = useMemo(() => replyImageGalleries(items), [items]);

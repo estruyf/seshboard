@@ -3,6 +3,7 @@ import { BUILT_IN_PIPELINES, REMOTE_FEATURE_STARTED_BY, type RemoteArchivedSessi
 import { sidebarForest } from './pipelineTree.ts';
 import {
   filterBySource,
+  isRemoteCompanionChat,
   isRemoteProjectKey,
   offlineLine,
   offlineStartLine,
@@ -23,6 +24,7 @@ import {
   toggleOnly,
   toggleSource,
 } from './remoteRows.ts';
+import { pinComputers, pinOf, railRemoteCompanions, remoteCompanionEntries, remoteCompanionState } from './remoteCompanions.ts';
 import type { SessionRowData } from './sessionsStore.ts';
 import { archivedSince, buildListRows, buildSessionList, doneReason, doneReasonLabel, groupsFor, isActive, rowStatus } from './sidebarRows.ts';
 
@@ -368,4 +370,96 @@ describe('Mine and All on a shared computer', () => {
     // Needs you only had the others' session: no empty header for it.
     expect(list2.flatMap((r) => (r.kind === 'group' ? [`[${r.group} ${r.count}]`] : []))).toEqual(['[working 2]', '[open 4]']);
   });
+});
+
+describe('companions on another computer (#424)', () => {
+  const companion = (id: string, name: string, sessionId: string | null, extra: Partial<NonNullable<RemoteSessions['companions']>[number]> = {}): NonNullable<RemoteSessions['companions']>[number] => ({
+    id,
+    name,
+    sessionId,
+    projects: 'All projects',
+    paused: false,
+    state: 'idle',
+    working: 0,
+    needsYou: 0,
+    started: [],
+    ...extra,
+  });
+  const list: RemoteSessions = {
+    // A companion's chat runs in its own folder (`~/.seshboard/companions/<id>`), so it has its own projectId.
+    sessions: [session('chat', 'idle', { unread: true, projectId: 'c0c0c0c0c0c0c0c0', projectName: 'Innie' }), session('work', 'working')],
+    prompts: [],
+    companions: [companion('c1', 'Innie', 'chat', { appearance: 'face', body: 'cup', color: 'teal', working: 2, needsYou: 1, state: 'needs-you' }), companion('c2', 'Later', null)],
+  };
+
+  it("marks a companion's chat, so the session groups leave it out", () => {
+    const rows = remoteRows([mystic], new Map([['m1', list]]));
+    const chat = rows.find((r) => r.id === 'remote:m1:chat')!;
+    expect(chat.remote?.companionChat).toEqual({ id: 'c1', name: 'Innie' });
+    expect(isRemoteCompanionChat(chat)).toBe(true);
+    expect(rows.filter((r) => !isRemoteCompanionChat(r)).map((r) => r.id)).toEqual(['remote:m1:work']);
+  });
+
+  it("marks the companion's earlier chats in its folder too, and nothing else", () => {
+    const withOld: RemoteSessions = { ...list, sessions: [...list.sessions, session('old-chat', 'idle', { projectId: 'c0c0c0c0c0c0c0c0', projectName: 'Innie' }), session('innie-project', 'idle', { projectName: 'Innie' })] };
+    const rows = remoteRows([mystic], new Map([['m1', withOld]]));
+    expect(rows.filter(isRemoteCompanionChat).map((r) => r.id)).toEqual(['remote:m1:chat', 'remote:m1:old-chat']);
+    // A project that happens to share the companion's name stays a session.
+    expect(rows.find((r) => r.id === 'remote:m1:innie-project')?.remote?.companionChat).toBeUndefined();
+  });
+
+  it('keeps the chat out of the groups on Mine and on All alike', () => {
+    const rows = remoteRows([{ ...mystic, mineHere: [] }], new Map([['m1', list]]));
+    const split = splitByScope(rows, new Map([['m1', 'mine' as const]]));
+    expect([...split.shown, ...split.hidden].filter((r) => !isRemoteCompanionChat(r)).map((r) => r.id)).toEqual(['remote:m1:work']);
+  });
+
+  it('marks nothing on a computer from before companions', () => {
+    const { companions: _, ...old } = list;
+    expect(remoteRows([mystic], new Map([['m1', old]])).some(isRemoteCompanionChat)).toBe(false);
+  });
+
+  it("lists each followed computer's companions with its chat's row, face and counts", () => {
+    const [innie, later] = remoteCompanionEntries([mystic], new Map([['m1', list]]));
+    expect(innie).toMatchObject({ key: 'm1:c1', name: 'Innie', computerName: 'mystic', offline: false, rowId: 'remote:m1:chat', own: 'unread', look: { appearance: 'face', body: 'cup', color: 'teal' } });
+    expect(innie!.started).toEqual(['running', 'running', 'needs-you']);
+    // Its brief there made its chat unread; with a question of its own it needs you, and says so.
+    const quiet = { ...innie!, started: [] };
+    expect(remoteCompanionState(quiet, 'lively')).toMatchObject({ face: 'done', indicator: { ring: 'none', unread: true }, state: { status: 'unread', line: 'New reply', unread: true } });
+    expect(remoteCompanionState({ ...quiet, asks: true }, 'lively')).toMatchObject({ face: 'question', indicator: { ring: 'needs-you' }, state: { status: 'needs-you', line: 'Needs you', unread: true } });
+    // Not started yet: no chat to open; a computer from before faces gets the initial.
+    expect(later).toMatchObject({ rowId: null, own: undefined, started: [], look: { appearance: 'initial' } });
+  });
+
+  it('keeps an offline computer\'s companions, and leaves out a computer the filter hides', () => {
+    const offline = { ...mystic, state: 'offline' as const };
+    expect(remoteCompanionEntries([offline], new Map([['m1', list]])).map((e) => [e.name, e.offline])).toEqual([
+      ['Innie', true],
+      ['Later', true],
+    ]);
+    expect(remoteCompanionEntries([mystic], new Map([['m1', list]]), new Set(['m1']))).toEqual([]);
+    expect(remoteCompanionEntries([mystic], new Map())).toEqual([]);
+  });
+
+  describe('pinned to the rail', () => {
+  it('draws a pin from its computer’s list, and from the pin alone while the computer is offline with no list', () => {
+    const [innie] = remoteCompanionEntries([mystic], new Map([['m1', list]]));
+    const pin = pinOf(innie!);
+    expect(pin).toEqual({ computerId: 'm1', id: 'c1', name: 'Innie', computerName: 'mystic', appearance: 'face', body: 'cup', color: 'teal' });
+    const [live] = railRemoteCompanions([pin], [mystic], new Map([['m1', list]]));
+    expect(live).toMatchObject({ slot: '@m1:c1', key: 'm1:c1', offline: false, entry: { rowId: 'remote:m1:chat' } });
+    const [off] = railRemoteCompanions([pin], [{ ...mystic, state: 'offline' as const }], new Map());
+    expect(off).toMatchObject({ slot: '@m1:c1', offline: true, entry: null, computerName: 'mystic' });
+    // Shown even when the Computers filter hides that computer's sessions: the pin is your choice.
+    expect(railRemoteCompanions([pin], [], new Map())).toEqual([]);
+  });
+
+  it('tells the pins which companions each computer still has', () => {
+    const { companions: _, ...old } = list;
+    expect(pinComputers([mystic, { ...mystic, id: 'm2', state: 'offline' as const }], new Map<string, RemoteSessions>([['m1', list], ['m2', old as RemoteSessions]]))).toEqual([
+      { id: 'm1', name: 'mystic', connected: true, companions: [expect.objectContaining({ id: 'c1', name: 'Innie', color: 'teal' }), expect.objectContaining({ id: list.companions![1]!.id })] },
+      { id: 'm2', name: 'mystic', connected: false, companions: undefined },
+    ]);
+  });
+});
 });

@@ -38,7 +38,23 @@ function edgeMask(edges: { above: boolean; below: boolean }): string | undefined
  * sent now. They are not in the conversation yet, so none of this changes what Claude has seen. Memoised: it renders
  * again only when the queue, its state or its (stable) actions change.
  */
-export const UpNext = memo(function UpNext({ queue, hold, limited = false, actions }: { queue: readonly QueuedMessage[]; hold: SessionHostInfo['queueHold']; limited?: boolean; actions: UpNextActions }) {
+export const UpNext = memo(function UpNext({
+  queue,
+  hold,
+  limited = false,
+  actions,
+  compact = false,
+  fromThread,
+}: {
+  queue: readonly QueuedMessage[];
+  hold: SessionHostInfo['queueHold'];
+  limited?: boolean;
+  actions: UpNextActions;
+  /** In a narrow pane (a companion's job thread): three rows show before it scrolls, and Send now is its icon. */
+  compact?: boolean;
+  /** The messages sent from a companion's job thread: they say so, in the thread. */
+  fromThread?: ReadonlySet<string>;
+}) {
   const listRef = useRef<HTMLUListElement>(null);
   const idsRef = useRef<string[]>([]);
   idsRef.current = queue.map((m) => m.id);
@@ -121,7 +137,7 @@ export const UpNext = memo(function UpNext({ queue, hold, limited = false, actio
       */}
       <ul
         ref={listRef}
-        className="grid max-h-[calc(5*1.75rem+4px)] snap-y snap-mandatory grid-cols-[minmax(0,1fr)] gap-px overflow-x-hidden overflow-y-auto"
+        className={`grid ${compact ? 'max-h-[calc(3*1.75rem+2px)]' : 'max-h-[calc(5*1.75rem+4px)]'} snap-y snap-mandatory grid-cols-[minmax(0,1fr)] gap-px overflow-x-hidden overflow-y-auto`}
         style={{ maskImage: edgeMask(edges) }}
         aria-label="Messages waiting for Claude"
         data-queue-list
@@ -153,11 +169,20 @@ export const UpNext = memo(function UpNext({ queue, hold, limited = false, actio
               >
                 <span className="min-w-0 truncate text-ui text-text/90">{text || <span className="text-muted">{attachments ?? 'Message'}</span>}</span>
                 {text && attachments && <span className="shrink-0 rounded-full bg-border/60 px-1.5 text-meta text-muted">{attachments}</span>}
+                {fromThread?.has(message.id) && (
+                  <span className="shrink-0 text-meta text-muted" data-queue-from-thread={message.id}>
+                    from this thread
+                  </span>
+                )}
               </button>
               <div className="flex shrink-0 items-center gap-0.5">
-                <Button variant="quiet" size="sm" icon={<Zap size={11} aria-hidden />} onClick={() => leave(message, actions.sendNow)} data-tooltip="Stop Claude and send this now" aria-label={`Send now: ${text || 'message'}`} data-queue-send-now={message.id}>
-                  Send now
-                </Button>
+                {compact ? (
+                  <Button variant="quiet" size="sm" iconOnly icon={<Zap size={11} aria-hidden />} onClick={() => leave(message, actions.sendNow)} data-tooltip="Send now: stop Claude and send this" aria-label={`Send now: ${text || 'message'}`} data-queue-send-now={message.id} />
+                ) : (
+                  <Button variant="quiet" size="sm" icon={<Zap size={11} aria-hidden />} onClick={() => leave(message, actions.sendNow)} data-tooltip="Stop Claude and send this now" aria-label={`Send now: ${text || 'message'}`} data-queue-send-now={message.id}>
+                    Send now
+                  </Button>
+                )}
                 <Button variant="quiet" size="sm" iconOnly icon={<Pencil size={12} aria-hidden />} aria-label="Edit" onClick={() => actions.edit(message)} tabIndex={-1} className="opacity-0 group-hover/up:opacity-100 group-focus-within/up:opacity-100" />
                 <Button variant="quiet" size="sm" iconOnly icon={<X size={12} aria-hidden />} aria-label="Remove" onClick={() => leave(message, actions.remove)} tabIndex={-1} className="opacity-0 group-hover/up:opacity-100 group-focus-within/up:opacity-100" data-queue-remove={message.id} />
               </div>

@@ -15,14 +15,18 @@ import {
   PermissionMode,
   PermissionRequest,
   ProjectInspection,
+  FilesFolder,
+  FilesTree,
   FolderEntry,
   RewindResult,
   ContextUsage,
   QueuedMessage,
   SendMode,
   SessionHostInfo,
+  WorkflowRun,
   SlashCommand,
   StreamDelta,
+  ToolOutput,
   WorktreeRequest,
 } from './host.ts';
 import {
@@ -44,6 +48,8 @@ import { LimitsState } from './usageLimit.ts';
 import { SignInState } from './signIn.ts';
 import { PlanHistory, UsageBreakdown, UsageGroup, UsagePeriod, UsageScan, UsageSnapshot, WindowCost } from './usage.ts';
 import { ActionRunResult, ActionSuggestion, ListedAction, ProjectAction } from './actions.ts';
+import { CanvasListed, CanvasLogLine, CanvasSettings, MyCanvas } from './canvases.ts';
+import { CANVAS_ID } from './canvasPrefs.ts';
 import { ChangesBase, CheckLog, ChecksFinished, DiffImage, GithubStarStatus, GitChanges, GitSyncAction, PrChecks, PrDraft, PrProgress, WorktreeStatus } from './git.ts';
 import { Capabilities } from './capabilities.ts';
 import { WorktreeFacts, WorktreeList, WorktreePullRequest, WorktreeRemoveItem, WorktreeRemoveResult, WorktreeSize } from './worktrees.ts';
@@ -52,12 +58,22 @@ import { ProfileColor, ProfilesSnapshot } from './profiles.ts';
 import { OptionalProviderSchema, ProviderDetection, ProviderQuota, ProvidersSnapshot, ProviderStatus, SessionProviderSchema } from './providers.ts';
 import { ClaudeUpdateState, ProviderUpdateState } from './claudeUpdate.ts';
 import { BackupSectionSchema, FolderMapping, ImportMode, ImportPreview } from './backup.ts';
+import { SYNC_PASSPHRASE_MIN, SyncActivityEntry, SyncApplied, SyncBackendInput, SyncDevice, SyncGitCheck, SyncGroupSchema, SyncHistoryEntry, SyncPreview, SyncProject, SyncStatus, SyncUnlock, SyncWhatInfo } from './sync.ts';
 import { LaterDraft, LaterItem, QueueAuto, QueueStarted, QueueWaitFor } from './later.ts';
 import { Schedule, ScheduleRunEvent, ScheduleSave, ScheduleSession } from './scheduleSchema.ts';
-import { Trigger, TriggerEvent, TriggerNotice, TriggerRepoInfo, TriggerSave, TriggersState } from './triggerSchema.ts';
+import { AutomationSwitch, TRIGGER_OUTCOME_DAYS, Trigger, TriggerEvent, TriggerFitProfile, TriggerFitProposal, TriggerGhHealth, TriggerLookResult, TriggerNotice, TriggerOutcome, TriggerRepoInfo, TriggerSave, OffUntil, TriggerSettings, TriggerSettingsChange, TriggersState, TriggerSwitchScope, TriggerVersion } from './triggerSchema.ts';
 import { Pipeline, PipelineNotice, PipelineRunState, PipelineSave, PushPreview } from './pipelineSchema.ts';
 import { PROJECT_NAME_MAX } from './projectConstants.ts';
 import { MAX_WORKER_TITLE } from './orchestrator.ts';
+import { COMPANION_ASK_STATES, COMPANION_REACHES, MAX_COMPANION_FOLDERS, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, MAX_COMPANION_PERSONA, RAIL_PIN_LIMIT, RULE_TOOLS, type CompanionAskState } from './companions.ts';
+import { COMPANION_BODIES, COMPANION_COLOR_NAMES, COMPANION_VOICES, type CompanionColor } from './companionFaces.ts';
+import { MAX_SUGGESTION } from './companionLook.ts';
+import { MAX_TOKENS, MAX_WAKES, WAKE_EVENTS, WORK_MODES, type WakeEvent } from './companionWork.ts';
+import { CARD_ACTIONS, CARD_ICONS, CARD_KINDS } from './companionCards.ts';
+import { MAX_SOURCE_NOTES, SOURCE_KINDS, SOURCE_LEVELS } from './companionSources.ts';
+import { DUTY_EVENTS, DUTY_OUTCOMES, MAX_DUTY_HOURS, MAX_DUTY_NAME, MAX_DUTY_SENTENCE, MIN_DUTY_HOURS } from './companionDuties.ts';
+import { MAX_CHOICE, MAX_CHOICES, MAX_OWN_ANSWER, MAX_QUESTION } from './companionQuestion.ts';
+import { ScheduleRuleSchema } from './scheduleSchema.ts';
 import { AskEvent, AskThreadList } from './sideQuestions.ts';
 import { ActivityDay, ActivityEntry, ActivitySummary, ActivitySummaryExtra, ActivitySummaryState } from './activity.ts';
 import { CatchUp, RequestWhy } from './catchUp.ts';
@@ -67,8 +83,9 @@ import { ContextItem, ContextItems } from './context.ts';
 import { MAX_CONTEXT_ITEMS } from './companionConstants.ts';
 import { PromptScope, SavedPrompt, SavedPromptId, SavedPromptInput } from './savedPromptSchema.ts';
 import { GithubIssueDetail, GithubOrigin, GithubPrDetail, GithubReason, GithubSearchResult } from './github.ts';
-import { CompanionTarget } from './companion.ts';
-import { DeviceName, RemoteSettings, RemoteStatus, RemoteTheme } from './remote.ts';
+import { CompanionTarget, TabMode } from './companion.ts';
+import { AgentPolicySchema, DeviceName, RemoteSettings, RemoteStatus, RemoteTheme } from './remote.ts';
+import { AGENT_LEVELS } from './agentPolicy.ts';
 import { ComputerColorSchema, ComputerEvent, ComputerMethodSchema, ComputerNameSchema, ComputerNotifySchema, ComputersStatus } from './computers.ts';
 import { ClonePlan, CloneProgress, CloneSettings } from './clone.ts';
 import { CONTINUE_EDITORS } from './companionConstants.ts';
@@ -96,7 +113,11 @@ import {
   ModStatus,
   ModToast,
 } from './mods.ts';
-import { ExportCandidate, HealthFinding, LoadEntry, MemoryHit, MemoryImportPreview, MemoryList, PersonalMemory, SectionCopy, SharePreview, ShareTarget } from './memory.ts';
+import { ExportCandidate, HealthFinding, LoadEntry, MemoryHit, MemoryImportPreview, MemoryList, PersonalMemory, SharedMemoryStatus, SectionCopy, SharePreview, ShareTarget } from './memory.ts';
+
+
+/** A canvas's id: a project's by its folder name, one of yours with `~` before it. */
+const CanvasId = z.string().regex(CANVAS_ID);
 
 export const ClaudeInstall = z.object({
   path: z.string(),
@@ -155,13 +176,178 @@ const OrchestratorInfoSchema = z.object({
       title: z.string().max(MAX_WORKER_TITLE),
       startedAt: z.number(),
       pr: z.object({ number: z.number().int(), url: z.string(), state: z.enum(['open', 'merged', 'closed']) }).nullable().optional(),
+      /** The message of yours it started from (its uuid in the chat, its first line): "Started by Nova from your message". */
+      startedFrom: z.object({ key: z.string(), excerpt: z.string() }).nullable().optional(),
     }),
   ),
 });
 /** A session another session started (`StartedChild`): it goes under that session in the sidebar from the start. */
 const StartedChildSchema = z.object({ sessionId: z.string(), parentId: z.string(), title: z.string().max(MAX_WORKER_TITLE) });
+/** An agent link (`AgentLinkInfo`, #419): two sessions that may message each other. */
+const AgentLinkSchema = z.object({
+  id: z.number().int(),
+  sessionId: z.string(),
+  peerSessionId: z.string(),
+  peerTitle: z.string(),
+  peerComputerId: z.string().nullable(),
+  peerDeviceId: z.string().nullable(),
+  kind: z.enum(['started', 'link']),
+  direction: z.enum(['both', 'out', 'in']),
+  paused: z.boolean(),
+  createdBy: z.enum(['you', 'agent']),
+});
+/** One of a companion's rules: Ask, Allow or Block one tool in one project (null: all of them). */
+const CompanionRuleSchema = z.object({ companionId: z.string(), projectRoot: z.string().nullable(), tool: z.enum(RULE_TOOLS), choice: z.enum(['ask', 'allow', 'block']), lastAppliedAt: z.number().nullable() });
+/** When a companion looks for work: off, every few hours, or a schedule's rule (`companionLook.ts`). */
+const LookScheduleSchema = z.union([z.object({ kind: z.literal('off') }), z.object({ kind: z.literal('every'), hours: z.number().int().min(1).max(168) }), z.object({ kind: z.literal('at'), rule: ScheduleRuleSchema })]);
+/** A brief's days and time: every day, weekdays or some days (`companionWork.ts`). */
+const BriefRuleSchema = z.union([z.object({ kind: z.literal('daily'), time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/) }), z.object({ kind: z.literal('weekdays'), time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/) }), z.object({ kind: z.literal('weekly'), days: z.array(z.number().int().min(0).max(6)).min(1).max(7), time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/) })]);
+const WakeSettingSchema = z.object({ on: z.boolean(), threshold: z.number().int().min(1).max(500).optional(), act: z.enum(['tell', 'do']), computer: z.string().max(200).nullable().optional(), since: z.number().optional() });
+/** How a companion works for you (`CompanionWork`). */
+const CompanionWorkSchema = z.object({
+  mode: z.enum(WORK_MODES),
+  brief: BriefRuleSchema,
+  events: z.object(Object.fromEntries(WAKE_EVENTS.map((e) => [e, WakeSettingSchema])) as Record<WakeEvent, typeof WakeSettingSchema>),
+  limits: z.object({ quiet: z.object({ from: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), to: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), weekends: z.boolean() }).nullable(), wakes: z.number().int().min(1).max(MAX_WAKES).nullable(), tokens: z.number().int().min(10_000).max(MAX_TOKENS).nullable() }),
+});
+const CardActionSchema = z.object({ kind: z.enum(CARD_ACTIONS), label: z.string().max(80), arg: z.string().max(4000).optional() });
+/** A card in a companion's chat (`companionCards.ts`). */
+const CompanionCardSchema = z.object({
+  id: z.string(),
+  companionId: z.string(),
+  at: z.number(),
+  kind: z.enum(CARD_KINDS),
+  icon: z.enum(CARD_ICONS),
+  title: z.string(),
+  line: z.string(),
+  items: z.array(z.object({ icon: z.enum(CARD_ICONS), title: z.string(), line: z.string(), actions: z.array(CardActionSchema), before: z.string().optional() })),
+  footer: z.string().nullable(),
+  actions: z.array(CardActionSchema),
+  state: z.enum(['open', 'done', 'undone', 'discarded']),
+  ref: z.string().nullable(),
+  tokens: z.number().nullable(),
+});
+const SourceStatusSchema = z.object({ state: z.enum(['ok', 'key-missing', 'signed-out', 'failed', 'off', 'unknown']), word: z.string(), detail: z.string().nullable(), checkedAt: z.number().nullable() });
+const SourceToolSchema = z.object({ name: z.string(), description: z.string().nullable(), group: z.enum(SOURCE_LEVELS) });
+const SourceKeySchema = z.object({ path: z.string().nullable(), keychain: z.string().nullable(), readme: z.string().nullable() }).nullable();
+/** Something that can become a companion's source (`SourceOption`). */
+const SourceOptionSchema = z.object({ kind: z.enum(SOURCE_KINDS), ref: z.string(), name: z.string(), description: z.string().nullable(), status: SourceStatusSchema, serverTools: z.array(SourceToolSchema), comesWith: z.array(z.string()), key: SourceKeySchema, sender: z.boolean() });
+/** One of a companion's sources as Settings shows it (`SourceView`). */
+const SourceViewSchema = SourceOptionSchema.extend({ id: z.string(), on: z.boolean(), level: z.enum(SOURCE_LEVELS), notes: z.string(), tools: z.record(z.string(), z.boolean()).optional(), kindWord: z.string(), usedBy: z.array(z.object({ id: z.string(), name: z.string() })) });
+const DutyRunSchema = z.object({ at: z.number(), kind: z.enum(['run', 'try']), result: z.enum(['found', 'nothing', 'failed']), summary: z.string(), tokens: z.number().nullable(), error: z.string().optional(), ms: z.number().optional(), card: z.object({ title: z.string(), line: z.string() }).nullable().optional() });
+const DutyWhenSchema = z.union([z.object({ kind: z.literal('brief'), days: z.array(z.number().int().min(0).max(6)).max(7).optional() }), z.object({ kind: z.literal('at'), rule: BriefRuleSchema }), z.object({ kind: z.literal('every'), hours: z.number().int().min(MIN_DUTY_HOURS).max(MAX_DUTY_HOURS) }), z.object({ kind: z.literal('event'), event: z.enum(DUTY_EVENTS) })]);
+/** A duty as Save takes it (`CompanionDuty` without its runs). */
+const DutyInputSchema = z.object({ id: z.string().max(100).optional(), name: z.string().min(1).max(MAX_DUTY_NAME), sentence: z.string().min(1).max(MAX_DUTY_SENTENCE), when: DutyWhenSchema, sources: z.array(z.string().max(100)).max(20), outcome: z.enum(DUTY_OUTCOMES), on: z.boolean().optional() });
+/** One of a companion's duties as the windows show it (`DutyView`). */
+const DutyViewSchema = z.object({ id: z.string(), name: z.string(), sentence: z.string(), when: DutyWhenSchema, sources: z.array(z.string()), outcome: z.enum(DUTY_OUTCOMES), on: z.boolean(), runs: z.array(DutyRunSchema), paused: z.object({ sourceId: z.string(), reason: z.string(), at: z.number() }).nullable().optional(), since: z.number().optional(), skip: z.object({ at: z.number(), reason: z.string() }).nullable().optional(), nextAt: z.number().nullable(), status: z.string() });
+const DutyProposalSchema = z.object({ sentence: z.string(), name: z.string(), when: DutyWhenSchema, sources: z.array(z.string()), outcome: z.enum(DUTY_OUTCOMES), reasons: z.object({ name: z.string(), when: z.string(), sources: z.string(), outcome: z.string() }) });
+/** A suggestion of its background look. */
+const CompanionSuggestionSchema = z.object({ id: z.string(), companionId: z.string(), projectRoot: z.string().nullable(), text: z.string().max(MAX_SUGGESTION), state: z.enum(['new', 'started', 'not-now', 'never']), createdAt: z.number() });
+/** An open question of a companion's (ask_user, board 17): a card in its job tray. */
+const CompanionQuestionSchema = z.object({ id: z.string(), companionId: z.string(), job: z.string().nullable(), question: z.string().max(MAX_QUESTION), choices: z.array(z.string().max(MAX_CHOICE)).min(1).max(MAX_CHOICES), askedAt: z.number(), state: z.enum(['open', 'later', 'answered']) });
+/** A companion (#424), as the windows show it (`NamedCompanion`). */
+const NamedCompanionSchema = z.object({
+  id: z.string(),
+  name: z.string().max(MAX_COMPANION_NAME),
+  projects: z.array(z.string()).nullable(),
+  profileId: z.string().nullable(),
+  model: z.string().nullable(),
+  effort: z.string().nullable(),
+  instructions: z.string(),
+  instructionsAt: z.number().nullable().default(null),
+  sessionId: z.string().nullable(),
+  paused: z.boolean(),
+  folder: z.string(),
+  createdAt: z.number(),
+  started: z.array(
+    z.object({
+      sessionId: z.string(),
+      title: z.string(),
+      projectRoot: z.string(),
+      startedAt: z.number(),
+      kind: z.enum(['worker', 'orchestrator']),
+      lane: z.number().int().min(0).default(0),
+      /** Its pull request, as its session's (the one it opened first, else its branch's): the chip on its job card (board 16). */
+      pr: z.object({ number: z.number().int(), url: z.string(), state: z.enum(['open', 'merged', 'closed']) }).nullable().optional(),
+    }),
+  ),
+  rules: z.array(CompanionRuleSchema),
+  agent: z.string(),
+  lookAvailable: z.boolean(),
+  look: LookScheduleSchema,
+  work: CompanionWorkSchema,
+  usage: z.object({ wakes: z.number(), tokens: z.number() }),
+  lastLookAt: z.number().nullable(),
+  nextLookAt: z.number().nullable(),
+  lookSkip: z.object({ at: z.number(), reason: z.string(), waiting: z.boolean() }).nullable().default(null),
+  looking: z.boolean(),
+  looks: z.array(z.object({ at: z.number(), tokens: z.number().nullable(), suggestions: z.number(), error: z.string().nullable(), cards: z.number().default(0) })),
+  suggestions: z.array(CompanionSuggestionSchema),
+  questions: z.array(CompanionQuestionSchema),
+  newsAt: z.number().nullable().optional(),
+  appearance: z.enum(['face', 'initial']),
+  body: z.enum(COMPANION_BODIES),
+  color: z.enum(COMPANION_COLOR_NAMES as [CompanionColor, ...CompanionColor[]]),
+  voice: z.enum(COMPANION_VOICES),
+  persona: z.string().max(MAX_COMPANION_PERSONA),
+  reach: z.enum(COMPANION_REACHES),
+  folders: z.array(z.string()),
+  pinnedToRail: z.boolean(),
+  railOrder: z.number().int().nullable(),
+  sources: z.array(SourceViewSchema).default([]),
+  duties: z.array(DutyViewSchema).default([]),
+});
+/** A question you sent a companion from a session (`@Nova …`), and its answer (`CompanionAsk`). */
+const CompanionAskSchema = z.object({
+  id: z.string(),
+  companionId: z.string(),
+  companionName: z.string(),
+  fromSessionId: z.string(),
+  text: z.string(),
+  attachments: z.number().int(),
+  at: z.number(),
+  state: z.enum(COMPANION_ASK_STATES as [CompanionAskState, ...CompanionAskState[]]),
+  answer: z.string().nullable(),
+  error: z.string().nullable(),
+  doneAt: z.number().nullable(),
+  computer: z.object({ id: z.string(), name: z.string() }).nullable().optional(),
+});
+/** A reply sent from a companion's chat straight to one of its sessions (`CompanionRelay`). */
+/** What you have seen of a companion's jobs: by job (its session id), the time of the newest item you saw in it. */
+const CompanionSeenSchema = z.record(z.string().min(1).max(400), z.number().nonnegative()).refine((r) => Object.keys(r).length <= 500, 'Too many jobs');
+
+const CompanionRelaySchema = z.object({
+  id: z.string(),
+  companionId: z.string(),
+  chatSessionId: z.string(),
+  sessionId: z.string(),
+  title: z.string(),
+  text: z.string(),
+  quoteKey: z.string(),
+  excerpt: z.string(),
+  at: z.number(),
+});
+/** What New companion and Edit save; the engine checks the name against the others. */
+const CompanionDraftSchema = z.object({
+  name: z.string().trim().min(1).max(MAX_COMPANION_NAME),
+  projects: z.array(AbsolutePath).max(500).nullable(),
+  reach: z.enum(COMPANION_REACHES).optional(),
+  folders: z.array(AbsolutePath).max(MAX_COMPANION_FOLDERS).optional(),
+  profileId: z.string().min(1).max(100).nullable(),
+  model: z.string().max(200).nullable(),
+  effort: Effort.nullable(),
+  instructions: z.string().max(MAX_COMPANION_INSTRUCTIONS),
+  appearance: z.enum(['face', 'initial']).optional(),
+  body: z.enum(COMPANION_BODIES).nullable().optional(),
+  color: z.enum(COMPANION_COLOR_NAMES as [CompanionColor, ...CompanionColor[]]).nullable().optional(),
+  voice: z.enum(COMPANION_VOICES).optional(),
+  persona: z.string().max(MAX_COMPANION_PERSONA).optional(),
+  /** How it works for you, from New companion's last step; left out: On demand. Edit leaves it as it is. */
+  work: z.lazy(() => CompanionWorkSchema).optional(),
+});
 const AppStateKey = z.string().min(1).max(200);
 const SessionId = z.string().min(1).max(200);
+const SharedBrowserTabs = z.array(z.object({ origin: z.string(), mode: TabMode }));
 const Prompt = z.string().max(MAX_PROMPT_LENGTH);
 const ProfileId = z.string().min(1).max(100);
 const ProfileName = z.string().trim().min(1).max(60);
@@ -249,6 +435,23 @@ export const BrowserHistoryEntry = z.object({
 export type BrowserHistoryEntry = z.infer<typeof BrowserHistoryEntry>;
 
 /**
+ * One page a browser tab opened, for the History view: when, where (the Browser view, or a session and its project) and
+ * whether the session's agent opened it. Kept on this computer only.
+ */
+export const BrowserVisit = z.object({
+  id: z.number().int(),
+  url: z.string().min(1).max(8000),
+  title: z.string().max(500),
+  favicon: z.string().nullable(),
+  visitedAt: z.number().int(),
+  sessionId: z.string().nullable(),
+  project: z.string().nullable(),
+  byAgent: z.boolean(),
+  profileId: z.string().nullable(),
+});
+export type BrowserVisit = z.infer<typeof BrowserVisit>;
+
+/**
  * A browser bookmark: a link to find again (⌘D or the star), in a folder ('' for none), shown for one project (its
  * root) or everywhere (null). Not kept open, unlike a favourite. `favicon` as a favourite's.
  */
@@ -278,6 +481,17 @@ export const BrowserProfile = z.object({
   createdAt: z.number().int(),
 });
 export type BrowserProfile = z.infer<typeof BrowserProfile>;
+
+/** One recorded wait (`attention.waits`): a session in one attention state, from when it got it to when it lost it. */
+const AttentionWaitSchema = z.object({
+  id: z.number().int(),
+  sessionId: z.string(),
+  state: z.enum(['question', 'permission', 'review', 'error']),
+  startedAt: z.number(),
+  /** Null while it still waits. */
+  endedAt: z.number().nullable(),
+  title: z.string().nullable(),
+});
 
 export const contract = {
   requests: {
@@ -392,9 +606,9 @@ export const contract = {
      * sessions (most recently active first), with a git remote on that repository. Null when none has one.
      */
     'projects.findByRepo': { params: z.object({ repo: z.string().max(200).regex(/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/) }), result: z.object({ root: AbsolutePath.nullable() }) },
-    // --- Clone from GitHub (Settings › Projects) ------------------------------------------------------------
+    // --- Clone from GitHub (Settings › Projects and sessions) ------------------------------------------------------------
     'projects.cloneSettings': { params: z.object({}), result: CloneSettings },
-    /** Changes Settings › Projects › Clone from GitHub; turning it on needs a folder (INVALID). `projects.cloneSettings` follows. */
+    /** Changes Settings › Projects and sessions › Clone from GitHub; turning it on needs a folder (INVALID). `projects.cloneSettings` follows. */
     'projects.setCloneSettings': { params: CloneSettings.partial(), result: CloneSettings },
     /**
      * Where a clone of the repository a URL names would go (`name`: the folder's name, the repository's when left out),
@@ -433,13 +647,17 @@ export const contract = {
     // --- Providers: agents besides Claude Code that a profile can use -------------------------
     'providers.list': { params: z.object({}), result: ProvidersSnapshot },
     /** Whether a provider profile's CLI is installed and signed in there (it starts the profile's runtime to ask). */
-    'providers.status': { params: z.object({ profileId: ProfileId }), result: ProviderStatus },
-    /** The models a provider profile's account offers. */
+    'providers.status': {
+      /** `open`: Settings shows the profile: Vibe's account (its plan) is read then, else its last read is used. */
+      params: z.object({ profileId: ProfileId, open: z.boolean().optional() }),
+      result: ProviderStatus,
+    },
+    /** The models a provider profile's account offers: every one, in the provider's order. The UI puts them in the profile's menu order (`inMenuOrder`, `ProfileDefaults.modelMenu`). */
     'providers.models': { params: z.object({ profileId: ProfileId }), result: z.object({ models: z.array(ModelOption) }) },
     /** The slash commands a new session with a provider profile has (New session's `/` list). */
     'providers.commands': { params: z.object({ profileId: ProfileId }), result: z.object({ commands: z.array(SlashCommand) }) },
-    /** Opens a terminal that signs a provider profile in with its own CLI (`copilot login`), in its folder. */
-    'providers.signIn': { params: z.object({ profileId: ProfileId }), result: TerminalInfo },
+    /** Opens a terminal that signs a provider profile in with its own CLI (`copilot login`), in its folder. `sessionId`: in that session's terminal panel, not the window's own. */
+    'providers.signIn': { params: z.object({ profileId: ProfileId, sessionId: SessionId.optional() }), result: TerminalInfo },
     /**
      * Each provider's CLI on this computer, without a profile: installed, its own folder and sessions, signed in. Asked
      * once and kept; `refresh` asks again (Check again).
@@ -466,15 +684,26 @@ export const contract = {
       params: z.object({ sessionId: SessionId, imageId: z.string().min(1).max(300) }),
       result: z.object({ mediaType: z.string(), data: z.string() }),
     },
-    /** The transcript of the subagent a Task/Agent tool call started (null when it hasn't written one yet). */
+    /**
+     * The transcript of the subagent a Task/Agent tool call started (null when it hasn't written one yet). `agentId`
+     * names the subagent itself instead: a workflow's agents have no tool call of their own.
+     */
     'transcript.subagent': {
-      params: z.object({ sessionId: SessionId, toolUseId: z.string().min(1).max(200) }),
+      params: z.object({ sessionId: SessionId, toolUseId: z.string().min(1).max(200), agentId: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/).optional() }),
       result: z.object({ agentId: z.string().nullable(), agentType: z.string().nullable(), messages: z.array(TranscriptMessage) }),
     },
     /**
      * The tokens each subagent of a session used, from their own transcripts (the session's transcript doesn't have
      * them), counted the way the Usage view counts them. For the tokens of the turn that started each one.
      */
+    /**
+     * A session's workflow runs as Claude Code left them on disk, oldest first: for a session Seshboard doesn't run
+     * (started in a terminal), whose runs aren't in `SessionHostInfo.workflows`. A run's `taskId` is its run id here.
+     */
+    'transcript.workflows': {
+      params: z.object({ sessionId: SessionId }),
+      result: z.object({ runs: z.array(WorkflowRun) }),
+    },
     'transcript.agentUsage': {
       params: z.object({ sessionId: SessionId }),
       result: z.object({ agents: z.array(AgentUsage) }),
@@ -519,6 +748,7 @@ export const contract = {
     'session.create': {
       params: z.object({
         cwd: AbsolutePath,
+        sharedTabDraft: z.string().uuid().optional(),
         prompt: Prompt,
         attachments: z.array(ImageAttachment).max(20).default([]),
         model: z.string().max(200).nullable().default(null),
@@ -605,7 +835,40 @@ export const contract = {
     'browser.favorites.save': { params: z.object({ favorite: BrowserFavorite.omit({ createdAt: true }) }), result: z.object({}) },
     'browser.favorites.remove': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({}) },
     /** A page opened in the browser (`counted`), or its title as it changes (not counted again), for the history. */
-    'browser.history.visit': { params: z.object({ url: z.string().min(1).max(8000), title: z.string().max(500), counted: z.boolean(), profileId: z.string().max(100).nullable().optional() }), result: z.object({}) },
+    'browser.history.visit': {
+      params: z.object({
+        url: z.string().min(1).max(8000),
+        title: z.string().max(500),
+        counted: z.boolean(),
+        profileId: z.string().max(100).nullable().optional(),
+        /** The tab that opened it, for the History view's visits; without one only the suggestions keep it. */
+        tabId: z.string().min(1).max(100).optional(),
+        /** The session whose browser it is; null for the Browser view. */
+        sessionId: z.string().max(200).nullable().optional(),
+        /** That session's folder. */
+        project: z.string().max(4096).nullable().optional(),
+        /** The session's agent opened it (the `browser` tools' open). */
+        byAgent: z.boolean().optional(),
+      }),
+      result: z.object({}),
+    },
+    /** The site's icon, for the History view: kept once per site. */
+    'browser.history.icon': { params: z.object({ url: z.string().min(1).max(8000), favicon: z.string().max(65_536).regex(/^data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/=]+$/i) }), result: z.object({}) },
+    /** The History view's visits, newest first: those whose title or address holds `query`, of one session when given. */
+    'browser.history.list': {
+      params: z.object({ query: z.string().max(500).optional(), sessionId: z.string().max(200).optional(), limit: z.number().int().min(1).max(2000) }),
+      result: z.object({ visits: z.array(BrowserVisit) }),
+    },
+    /** Removes one visit from the history. */
+    'browser.history.remove': { params: z.object({ id: z.number().int() }), result: z.object({}) },
+    /**
+     * Clears the visits in [from, to) (a day), of one session when given; with neither, all history, the address bar's
+     * suggestions with it.
+     */
+    'browser.history.clear': {
+      params: z.object({ from: z.number().int().optional(), to: z.number().int().optional(), sessionId: z.string().max(200).optional() }),
+      result: z.object({ removed: z.number().int() }),
+    },
     /** The pages in the history whose address or title holds `query`, most opened and most recent first. */
     'browser.history.search': { params: z.object({ query: z.string().max(500), limit: z.number().int().min(1).max(100), profileId: z.string().max(100).nullable().optional() }), result: z.object({ entries: z.array(BrowserHistoryEntry) }) },
 
@@ -654,7 +917,13 @@ export const contract = {
     },
     /** The threads kept for a session, newest first. */
     'session.askThreads': { params: z.object({ sessionId: SessionId }), result: AskThreadList },
-    'session.interrupt': { params: z.object({ sessionId: SessionId }), result: z.object({}) },
+    /** Stops Claude's turn. Its background tasks keep running unless `stopTasks` (Stop and archive, Run again) ends them too; Stop all in the tasks list is `session.stopTask` for each. */
+    'session.interrupt': { params: z.object({ sessionId: SessionId, stopTasks: z.boolean().optional() }), result: z.object({}) },
+    /**
+     * Sends the shell command or subagent Claude waits for to the background, as Ctrl+B does in the terminal: the turn
+     * goes on and a notification comes when it ends. `backgrounded` is false when none of the calls Seshboard knew in the foreground was still there (it ended meanwhile). Throws when background tasks are turned off for the session.
+     */
+    'session.background': { params: z.object({ sessionId: SessionId }), result: z.object({ backgrounded: z.boolean() }) },
     /** Stops one of the session's background tasks (a shell command, subagent or workflow); Claude is told it was stopped. */
     'session.stopTask': { params: z.object({ sessionId: SessionId, taskId: z.string() }), result: z.object({}) },
     /**
@@ -700,6 +969,11 @@ export const contract = {
     'session.context': { params: z.object({ sessionId: SessionId }), result: ContextUsage },
     /** Stops the Claude Code process behind a session (the transcript stays; sending resumes it). */
     'session.close': { params: z.object({ sessionId: SessionId }), result: z.object({}) },
+    /**
+     * Stops the process behind a session and starts it again on the same session, so it reads new settings, skills and
+     * MCP servers (after a sync brought them). The conversation stays. Refused (SESSION_BUSY) during a turn.
+     */
+    'session.restart': { params: z.object({ sessionId: SessionId }), result: z.object({}) },
     /**
      * After Claude Code failed to start: starts it again and sends the messages it never got (`SessionHostInfo.unsent`).
      * Fails with START_FAILED when it fails again before it starts.
@@ -777,6 +1051,8 @@ export const contract = {
         profileId: ProfileId.optional(),
         /** Without `refresh`: how old cached numbers may be before this fetches again (default a minute). The window coming back into focus passes two minutes. */
         maxAgeMs: z.number().int().positive().optional(),
+        /** The Usage view is open on the profile: Vibe's plan is read then (else its last read answers, with its age in `fetchedAt`). */
+        open: z.boolean().optional(),
       }),
       result: z.object({ usage: UsageSnapshot.nullable(), error: z.string().nullable() }),
     },
@@ -835,10 +1111,33 @@ export const contract = {
 
     // --- Folders, files and editors -----------------------------------------------------------
     /**
-     * The scratch folder quick questions run in (created when missing), one for every question. It is never a
-     * project: `projects.list` leaves it out, and adding, renaming or setting defaults for it is refused (INVALID).
+     * The folder quick questions run in (created when missing): `path` in Seshboard's home folder, where a session
+     * started with it as its folder gets a folder of its own (`<day>-<slug>`), and `legacy`, the one folder questions
+     * shared before, whose sessions stay there. Neither is a project: `projects.list` leaves them out, and adding,
+     * renaming or setting defaults for either is refused (INVALID). Their sessions' `projectRoot` is `path`.
      */
-    'questions.folder': { params: z.object({}), result: z.object({ path: AbsolutePath }) },
+    'questions.folder': { params: z.object({}), result: z.object({ path: AbsolutePath, legacy: AbsolutePath }) },
+    /**
+     * The "This looks like a project" hint of a question with a folder of its own: null for any other session, one
+     * moved already, or one whose hint was turned off. `looksLikeProject` follows what is in the folder now;
+     * `suggested` is where Move offers to put it (`~/Developer/<slug>`).
+     */
+    'questions.hint': {
+      params: z.object({ sessionId: SessionId }),
+      result: z.object({ folder: AbsolutePath, name: z.string(), suggested: AbsolutePath, looksLikeProject: z.boolean() }).nullable(),
+    },
+    /** "Don't ask for this question": its hint stays off. */
+    'questions.dismissHint': { params: z.object({ sessionId: SessionId }), result: z.object({}) },
+    /**
+     * Moves a question's own folder to `to` (which must not exist yet; its parent is made), adds it as a project, runs
+     * `git init` there when `gitInit`, and moves the session along (its process starts again there, as `switch_folder`
+     * does). Refused while its turn runs (SESSION_BUSY), for a session without a folder of its own (NOT_FOUND), and for a
+     * place that is taken or inside the questions folders (INVALID).
+     */
+    'questions.move': {
+      params: z.object({ sessionId: SessionId, to: AbsolutePath, gitInit: z.boolean().default(false) }),
+      result: z.object({ path: AbsolutePath, gitInit: z.enum(['done', 'failed', 'skipped']) }),
+    },
     /** Whether `path` is a folder (`exists` is false for a file, with `isFile` set) and the git checkout it is in. */
     'projects.inspect': { params: z.object({ path: AbsolutePath }), result: ProjectInspection },
     /**
@@ -893,6 +1192,18 @@ export const contract = {
       params: z.object({ cwd: AbsolutePath }),
       result: z.object({ files: z.array(z.string()), truncated: z.boolean() }),
     },
+    /**
+     * The same folder for the Files panel with Show ignored files on: `files` as `files.list` gives them (outside git
+     * with the dotfiles too), the files git ignores, and the folders left `closed`, which nothing has looked into:
+     * ignored ones, heavy ones (`node_modules`), and the home folder's guarded ones. `files.folder` reads those.
+     * Never offered to a paired phone or computer, and never part of what an agent gets.
+     */
+    'files.tree': { params: z.object({ cwd: AbsolutePath }), result: FilesTree },
+    /**
+     * One level of a folder of the project, for one `files.tree` left closed. `path` is relative to `cwd`, with `/`. At
+     * most 5,000 entries (`truncated`). NOT_FOUND outside `cwd`, in `.git`, or when it is no folder.
+     */
+    'files.folder': { params: z.object({ cwd: AbsolutePath, path: z.string().min(1).max(4096) }), result: FilesFolder },
     /**
      * Searches inside the files of a folder Seshboard knows: `git grep` in a git checkout (respecting .gitignore,
      * skipping binary files), a scan of the folder's files elsewhere. `include` and `exclude` are comma-separated globs.
@@ -986,6 +1297,39 @@ export const contract = {
       params: z.object({ sessionId: SessionId, projectRoot: AbsolutePath, cwd: AbsolutePath, id: z.string() }),
       result: ActionRunResult,
     },
+
+    // --- Canvases (docs/canvases.md) -------------------------------------------------------------
+    // `cwd`: the session's folder, or the project picked on the activity bar's canvas view; null for no project.
+    /** The canvases a session in `cwd` can open (`.seshboard/canvases` in its checkout), with what each is doing. Nothing is run. */
+    'canvases.list': { params: z.object({ cwd: AbsolutePath }), result: z.object({ folder: z.string().nullable(), canvases: z.array(CanvasListed) }) },
+    /** You said yes to running this canvas, as `hash` showed it: CHANGED when its file is no longer that. */
+    'canvases.trust': { params: z.object({ cwd: AbsolutePath.nullable(), id: CanvasId, hash: z.string().max(128) }), result: z.object({}) },
+    /** Starts the canvas if it isn't running and returns its page. UNTRUSTED before you trusted it. */
+    'canvases.open': { params: z.object({ cwd: AbsolutePath.nullable(), id: CanvasId }), result: z.object({ url: z.string(), title: z.string().nullable() }) },
+    /** Stops the canvas's process; opening it again starts it fresh. `hold`: you stopped it, so no panel starts it again by itself. */
+    'canvases.stop': { params: z.object({ cwd: AbsolutePath.nullable(), id: CanvasId, hold: z.boolean().optional() }), result: z.object({}) },
+    /** This window has the canvas open in a session's panel (or no longer): a canvas no window has open stops after a while. */
+    'canvases.view': { params: z.object({ cwd: AbsolutePath.nullable(), id: CanvasId, viewing: z.boolean() }), result: z.object({}) },
+    /** This window shows the canvas in this session's panel, in this look: the canvas hears it (`host.context()`). */
+    'canvases.shown': { params: z.object({ cwd: AbsolutePath.nullable(), id: CanvasId, sessionId: SessionId.nullable(), title: z.string().max(300), theme: z.enum(['light', 'dark']) }), result: z.object({}) },
+    /** Your canvases (the ones that are off too), for Settings › Canvases and the activity bar. `create` makes the folder first. */
+    'canvases.mine': { params: z.object({ create: z.boolean().optional() }), result: z.object({ folder: z.string().nullable(), canvases: z.array(MyCanvas) }) },
+    /** Saves one of your canvases' settings.json (Settings › Canvases): its projects, what its sessions start with, its own settings. */
+    'canvases.saveSettings': { params: z.object({ id: CanvasId, settings: CanvasSettings }), result: z.object({}) },
+    /** A project's own canvases on disk (`.seshboard/canvases` in its root), the ones it turned off too, for its settings. */
+    /** One canvas as it is for `cwd` (a session's folder, a project picked on the activity bar, or null): NOT_FOUND when it is not there, off, or not for that project. */
+    'canvases.get': { params: z.object({ cwd: AbsolutePath.nullable(), id: CanvasId }), result: CanvasListed },
+    'canvases.ofProject': { params: z.object({ root: AbsolutePath }), result: z.object({ canvases: z.array(z.object({ id: z.string(), name: z.string() })) }) },
+    /** Copies a project's canvas into your canvases folder (Copy to my canvases); the copy's id. It asks for trust before it runs. */
+    'canvases.copyToMine': { params: z.object({ cwd: AbsolutePath, id: CanvasId }), result: z.object({ id: z.string() }) },
+    /** What is wrong with a folder for your canvases, or null when it is fine (Settings › Canvases › Change). */
+    'canvases.checkFolder': { params: z.object({ folder: z.string().max(1024) }), result: z.object({ problem: z.string().nullable() }) },
+    /** The end of the canvas's log: what it wrote (stdout, stderr, `host.log`) and what Seshboard did with it. */
+    'canvases.log': { params: z.object({ cwd: AbsolutePath.nullable(), id: CanvasId }), result: z.object({ lines: z.array(CanvasLogLine) }) },
+    /** A session's panel shows one of your canvases on another project (its picker), or on the session's own (null). */
+    'canvases.useProject': { params: z.object({ sessionId: SessionId, id: CanvasId, project: AbsolutePath.nullable() }), result: z.object({}) },
+    /** Your answer to a canvas's `host.startSessions` (`canvases.startAsk`): start them, or not. The first answer counts. */
+    'canvases.startAnswer': { params: z.object({ askId: z.string().max(100), allow: z.boolean() }), result: z.object({}) },
 
     // --- Saved prompts ---------------------------------------------------------------------------
     /**
@@ -1359,7 +1703,25 @@ export const contract = {
      * Every schedule, oldest first, with the sessions they started (for the repeat icon on their rows). The engine runs
      * them; the windows only show them.
      */
-    'schedules.list': { params: z.object({}), result: z.object({ schedules: z.array(Schedule), sessions: z.array(ScheduleSession) }) },
+    'schedules.list': { params: z.object({}), result: z.object({ schedules: z.array(Schedule), sessions: z.array(ScheduleSession), switch: AutomationSwitch }) },
+    /**
+     * Turns all schedules on or off (each schedule's own pause stays). Off: no schedule starts. `offUntil` turns it on
+     * by itself then. Turned on, `run` lists the schedules that run once now for what came due meanwhile (the dialog's
+     * ticks); left out (nobody answered), each follows its own Missed setting, as after Seshboard was closed. Kept on
+     * this computer, never synced.
+     */
+    'schedules.setSwitch': {
+      params: z.object({ on: z.boolean(), offUntil: OffUntil, run: z.array(z.string().min(1).max(100)).max(500).optional() }),
+      result: z.object({ switch: AutomationSwitch }),
+    },
+    /** What came due while schedules were off, for the dialog: each schedule once, with how often it was due. */
+    'schedules.dueWhileOff': {
+      params: z.object({}),
+      result: z.object({
+        offSince: z.number().nullable(),
+        due: z.array(z.object({ scheduleId: z.string(), name: z.string(), cwd: z.string(), firstDueAt: z.number(), count: z.number().int().min(1), runByDefault: z.boolean() })),
+      }),
+    },
     /**
      * Creates a schedule (no `id`) or changes one: its name, draft, rule, missed rule and paused. It keeps its last run.
      * Saving starts counting its runs from now, so a time already past today doesn't run at once.
@@ -1389,19 +1751,115 @@ export const contract = {
      * Creates a trigger (no `id`) or changes one. Never with bypass permissions. A new one, or one whose source changed,
      * looks at once and marks what is there as seen; only what comes after starts a session.
      */
-    'triggers.save': { params: z.object({ trigger: TriggerSave }), result: z.object({ trigger: Trigger }) },
-    /** Deletes a trigger and its events; what it was is returned for Undo. The sessions it started keep their bolt. */
-    'triggers.delete': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ trigger: Trigger.nullable(), events: z.array(TriggerEvent) }) },
-    /** Puts a deleted trigger back (Undo), with its events. It looks again before it starts anything. */
-    'triggers.restore': { params: z.object({ trigger: Trigger, events: z.array(TriggerEvent).max(1000) }), result: z.object({ trigger: Trigger }) },
-    /** Pauses or resumes. Resumed, it looks again first: what came while it was paused is marked as seen. */
-    'triggers.setPaused': { params: z.object({ id: z.string().min(1).max(100), paused: z.boolean() }), result: z.object({ trigger: Trigger }) },
+    'triggers.save': {
+      params: z.object({
+        trigger: TriggerSave,
+        /** Who saves, for the trigger's history: an agent's tools pass `agent`; left out, you. */
+        by: z.enum(['you', 'agent']).optional(),
+        /**
+         * The `updatedAt` the saver last saw (Undo): when the stored trigger's differs, the save is refused with CONFLICT
+         * and nothing changes, so a save the engine handled in between isn't overwritten. Left out, no check.
+         */
+        expectedUpdatedAt: z.number().int().nonnegative().optional(),
+      }),
+      result: z.object({ trigger: Trigger }),
+    },
+    /** What a trigger's sessions and runs of the last `days` cost and what came of them (merged, Done, open, failed). */
+    'triggers.outcome': {
+      params: z.object({ id: z.string().min(1).max(100), days: z.number().int().min(1).max(365).default(TRIGGER_OUTCOME_DAYS) }),
+      result: z.object({ outcome: TriggerOutcome }),
+    },
+    /** A trigger's earlier versions, newest first (the last `TRIGGER_VERSIONS_KEPT`). */
+    'triggers.history': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ versions: z.array(TriggerVersion) }) },
+    /**
+     * Removes every earlier version of a trigger; the trigger itself stays as it is. Backups made before keep theirs.
+     * The windows hear `triggers.changed`. No agent tool calls it.
+     */
+    'triggers.clearHistory': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({}) },
+    /**
+     * Puts an earlier version back: saves its fields as a new version (`restore`), so it can be undone the same way.
+     * The trigger's own switch (`paused`) and its copy link stay as they are now; a restore never resumes a trigger.
+     */
+    'triggers.restoreVersion': { params: z.object({ id: z.string().min(1).max(100), versionId: z.string().min(1).max(100) }), result: z.object({ trigger: Trigger }) },
+    /**
+     * Deletes a trigger and its events; what it was is returned for Undo. The sessions it started keep their bolt.
+     * `queuedPrompts`: the prompt each of its queued events went on the queue with, by event id, for `triggers.restore`.
+     */
+    'triggers.delete': {
+      params: z.object({ id: z.string().min(1).max(100) }),
+      result: z.object({ trigger: Trigger.nullable(), events: z.array(TriggerEvent), queuedPrompts: z.record(z.string(), z.string()).optional() }),
+    },
+    /**
+     * Puts a deleted trigger back (Undo), with its events. It looks again before it starts anything. `queuedPrompts`, as
+     * `triggers.delete` gave them, keep a queued event's prompt as it was queued, so an edit of its item stays yours.
+     */
+    'triggers.restore': {
+      params: z.object({ trigger: Trigger, events: z.array(TriggerEvent).max(1000), queuedPrompts: z.record(z.string(), z.string().max(200_000)).optional() }),
+      result: z.object({ trigger: Trigger }),
+    },
+    /**
+     * Changes only a trigger's priority (High, Normal, Low): no check, and nothing else about it is reset, unlike a
+     * save. The windows hear `triggers.changed`.
+     */
+    'triggers.setPriority': { params: z.object({ id: z.string().min(1).max(100), priority: Trigger.shape.priority.unwrap() }), result: z.object({ trigger: Trigger }) },
+    /**
+     * Pauses or resumes. Resumed, it looks again first. What came in while it was paused: `start` keeps its seen
+     * list, so the next check finds it (oldest first); `skip` marks it as seen. A trigger whose `afterPause` is `start`
+     * or `skip` follows that, whatever `onResume` says. On `default` it follows `onResume`; left out, Triggers settings'
+     * `whenOnAgain`, where `ask` starts (an agent, the phone or the tray can't answer a dialog, and nothing is skipped
+     * unless someone asked). Resuming one that isn't paused changes nothing. `undo`: an Undo of the pause, meant as if
+     * it was never paused: `onResume` then holds whatever the trigger's `afterPause` says.
+     */
+    'triggers.setPaused': { params: z.object({ id: z.string().min(1).max(100), paused: z.boolean(), onResume: z.enum(['start', 'skip']).optional(), undo: z.boolean().optional() }), result: z.object({ trigger: Trigger }) },
+    /**
+     * Turns all triggers, or one project's, on or off. Off: no checks and no starts; what runs keeps going, waiting
+     * events stay. `offUntil` turns it on by itself then (null or left out: until you turn it on). Turned on,
+     * `onResume` says what happens with what came in meanwhile, as for `triggers.setPaused`: for the triggers on
+     * `afterPause: 'default'`; the others follow their own. Left out (and when a time off ends by itself), Triggers
+     * settings' `whenOnAgain`, where `ask` starts. `undo`: an Undo of the off, meant as if it never went off:
+     * `onResume` then holds for every trigger, whatever its `afterPause`. A trigger that another switch held off too
+     * goes on with the last of them, and a Skip covers the time of both. Each trigger's own `paused` is never changed.
+     * Kept on this computer, never synced.
+     */
+    'triggers.setSwitch': {
+      params: z.object({ scope: TriggerSwitchScope, on: z.boolean(), offUntil: OffUntil, onResume: z.enum(['start', 'skip']).optional(), undo: z.boolean().optional() }),
+      result: z.object({ switch: AutomationSwitch }),
+    },
+    /**
+     * Looks without starting, for the turn-on dialog: what the triggers behind a switch (or one paused trigger) would
+     * find now. One check per trigger through gh; nothing is recorded or marked as seen. Only triggers on
+     * `afterPause: 'default'` are counted, since the dialog decides only for them; `ownChoice` says how many follow
+     * their own.
+     */
+    'triggers.look': {
+      params: z.object({ scope: z.union([TriggerSwitchScope, z.object({ kind: z.literal('trigger'), id: z.string().min(1).max(100) })]) }),
+      result: TriggerLookResult,
+    },
+    /** Changes Triggers settings; the switch has its own call. */
+    'triggers.saveSettings': { params: z.object({ settings: TriggerSettingsChange }), result: z.object({ settings: TriggerSettings }) },
     /** Checks a trigger now, whether due or not: the trigger after it, and how many new events the check found. */
     'triggers.checkNow': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ trigger: Trigger, found: z.number().int().min(0) }) },
     /** Start now (a waiting event) or Start anyway (a skipped one), past `maxAtOnce`; the focus and usage limits still hold it. */
     'triggers.startEvent': { params: z.object({ eventId: z.string().min(1).max(100) }), result: z.object({ event: TriggerEvent.nullable() }) },
     /** The editor's facts about a project's repository: gh's account, the default branch, the workflows, the collaborators. */
     'triggers.repoInfo': { params: z.object({ root: AbsolutePath }), result: TriggerRepoInfo },
+    /**
+     * Whether gh is signed in (and as whom) and what is left of its rate limit, for the Triggers view's health line.
+     * The engine keeps an answer for a few minutes; `fresh` asks again, but never more than once every 15 seconds.
+     */
+    'triggers.ghHealth': { params: z.object({ fresh: z.boolean().optional() }), result: TriggerGhHealth },
+    /** The profiles Fit with AI can run on (a provider that answers one question without a session), for its picker. */
+    'triggers.fitProfiles': { params: z.object({}), result: z.object({ profiles: z.array(TriggerFitProfile) }) },
+    /**
+     * Fit with AI: a short helper (no session, nothing kept, tokens recorded) rewrites a trigger for another project:
+     * its prompt, branch, workflows, labels and pipeline. It reads the target's README, AGENTS.md or CLAUDE.md,
+     * workflows, labels and pipelines. Profile and model left out: Triggers settings' `fitWithAi`. Nothing is saved;
+     * `notes` says what it couldn't fit ("no workflow called CI").
+     */
+    'triggers.fit': {
+      params: z.object({ trigger: TriggerSave, targetRoot: AbsolutePath, profileId: z.string().min(1).max(100).nullable().optional(), model: z.string().max(200).nullable().optional() }),
+      result: z.object({ proposal: TriggerFitProposal, notes: z.array(z.string().max(300)).max(20), inputTokens: z.number().int().min(0), outputTokens: z.number().int().min(0) }),
+    },
 
     // --- Pipelines (#179) ------------------------------------------------------------------------
     /** The built-ins, then your pipelines; with `root`, only the ones that project can run. */
@@ -1427,6 +1885,12 @@ export const contract = {
         attachments: z.array(ImageAttachment).max(20).default([]),
         project: AbsolutePath.nullable().default(null),
         profileId: z.string().min(1).max(100).nullable().default(null),
+        /**
+         * The provider the user put the run on (New session on a Copilot profile, Run pipeline in a Copilot session): the
+         * steps that name no tool of their own run there. Null: they stay as the pipeline has them (Claude Code), whatever
+         * the parent session or profile is.
+         */
+        runOn: OptionalProviderSchema.nullable().default(null),
         /** New session's model, effort and mode: the steps that don't set their own take them. Null: none. */
         choices: z.object({ model: z.string().max(200).nullable(), effort: Effort.nullable(), permissionMode: PermissionMode.nullable() }).nullable().default(null),
       }),
@@ -1465,8 +1929,184 @@ export const contract = {
      * brief of the run before your text, and its sub-sessions go under that session.
      */
     /** The orchestrators (docs/orchestrator.md) and the sessions each started. */
-    'orchestrator.list': { params: z.object({}), result: z.object({ orchestrators: z.array(OrchestratorInfoSchema), started: z.array(StartedChildSchema).optional() }) },
+    'orchestrator.list': { params: z.object({}), result: z.object({ orchestrators: z.array(OrchestratorInfoSchema), started: z.array(StartedChildSchema).optional(), links: z.array(AgentLinkSchema).optional() }) },
+    /**
+     * The sessions Link with a session… offers on the connected computers that take links: this project's there, newest
+     * first, keyed `remote:<computer>:<id>`. This computer's own the window has already.
+     */
+    'agentLinks.candidates': { params: z.object({ sessionId: z.string().min(1) }), result: z.object({ sessions: z.array(z.object({ id: z.string(), title: z.string(), updatedAt: z.number(), computer: z.string() })) }) },
+    /**
+     * Links two sessions of a project so their agents may message each other (Link with a session…, #419), here or with
+     * one on a paired computer (`remote:<computer>:<id>`). No card: you asked.
+     */
+    'agentLinks.create': { params: z.object({ sessionId: z.string().min(1), peerSessionId: z.string().min(1) }), result: z.object({ link: AgentLinkSchema }) },
+    /** Pauses or resumes an agent link: while paused, neither side may message the other. */
+    'agentLinks.update': { params: z.object({ id: z.number().int(), paused: z.boolean() }), result: z.object({}) },
+    'agentLinks.remove': { params: z.object({ id: z.number().int() }), result: z.object({}) },
+    /** Companions (#424): agents you name, with one long-lived session each, that work across your projects. */
+    'companions.list': { params: z.object({}), result: z.object({ companions: z.array(NamedCompanionSchema) }) },
+    /** New companion: stored, then its session starts with a hello (null when it could not start; Start tries again). */
+    'companions.create': { params: z.object({ draft: CompanionDraftSchema }), result: z.object({ id: z.string(), sessionId: z.string().nullable() }) },
+    'companions.update': { params: z.object({ id: z.string().min(1).max(100), draft: CompanionDraftSchema }), result: z.object({}) },
+    /**
+     * You address a companion (`@Nova …` in a session's message box): your words go to its session, with that session
+     * linked (`fromSessionId`). Its session's id (one starts when it has none).
+     */
+    'companions.message': { params: z.object({ id: z.string().min(1).max(100), text: Prompt, fromSessionId: SessionId.nullable(), attachments: z.array(ImageAttachment).max(20).default([]) }), result: z.object({ sessionId: z.string(), askId: z.string().nullable() }) },
+    /**
+     * You address a companion on another paired computer (`@Innie@involv-elio …` in a session's box): your words go to its
+     * chat there, with the session's brief, through the agents' channel (#419), and its reply comes back as the ask's
+     * answer. Refused with the setting to turn on, on which computer, when either computer's settings don't allow it.
+     */
+    'companions.messageThere': { params: z.object({ computerId: z.string().min(1).max(200), companionId: z.string().min(1).max(100), name: z.string().min(1).max(100), text: Prompt, fromSessionId: SessionId }), result: z.object({ askId: z.string() }) },
+    /** The questions you sent companions from a session (`@Nova …`) and their answers, oldest first. */
+    'companions.asks': { params: z.object({ sessionId: SessionId }), result: z.object({ asks: z.array(CompanionAskSchema) }) },
+    /**
+     * To the session (#424 board 10): a reply from a companion's chat goes straight to one of the sessions it started, as
+     * your prompt there (queued while it works), and the chat keeps a row of it. The companion gets no prompt.
+     */
+    // `quote`: the session update it replies to; none from a job's thread (board 16).
+    // `attachments`: pictures that go with your words to the session (a job's thread, board 16).
+    'companions.relay': { params: z.object({ id: z.string().min(1).max(100), sessionId: SessionId, text: Prompt, quote: z.object({ key: z.string().min(1).max(200), excerpt: z.string().max(2000) }).optional(), attachments: z.array(ImageAttachment).max(20).default([]) }), result: z.object({ relay: CompanionRelaySchema }) },
+    /** The replies sent from a companion's chat straight to its sessions, oldest first. */
+    'companions.relays': { params: z.object({ sessionId: SessionId }), result: z.object({ relays: z.array(CompanionRelaySchema) }) },
+    /** What you have seen of a companion's jobs (#424, board 14): by job, the time of the newest item you saw in it. */
+    'companions.seen': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ seen: CompanionSeenSchema }) },
+    /** Marks jobs seen up to a time each (never back in time); every window and phone hears `companions.seen`. */
+    'companions.markSeen': { params: z.object({ id: z.string().min(1).max(100), seen: CompanionSeenSchema }), result: z.object({}) },
+    /** Pauses or resumes a companion: paused, it starts no sessions. */
+    /** The companions pinned to the nav rail, in order (at most `RAIL_PIN_LIMIT`); the others are unpinned. */
+    'companions.setRailPins': { params: z.object({ ids: z.array(z.string().min(1).max(100)).max(RAIL_PIN_LIMIT) }), result: z.object({}) },
+    'companions.setPaused': { params: z.object({ id: z.string().min(1).max(100), paused: z.boolean() }), result: z.object({}) },
+    /** Sets one of a companion's rules; `choice` null removes it (Ask, as without a rule). */
+    'companions.setRule': { params: z.object({ id: z.string().min(1).max(100), projectRoot: AbsolutePath.nullable(), tool: z.enum(RULE_TOOLS), choice: z.enum(['ask', 'allow', 'block']).nullable() }), result: z.object({}) },
+    /** Its Activity's numbers: the tokens of its own sessions and of those it started, today and over the last 7 days. */
+    'companions.activity': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ own: z.object({ today: z.number(), week: z.number() }), started: z.object({ today: z.number(), week: z.number() }) }) },
+    /**
+     * Sets its reach and its folders at once (Settings › Companions › Reach), leaving the rest as it is. Folders are
+     * normalised; a disk's root or the home folder is refused.
+     */
+    'companions.setReach': { params: z.object({ id: z.string().min(1).max(100), reach: z.enum(COMPANION_REACHES), folders: z.array(AbsolutePath).max(MAX_COMPANION_FOLDERS) }), result: z.object({}) },
+    /** Sets how it works for you: On demand, Check in or Proactive, its brief, the events it wakes on and its limits. */
+    'companions.setWork': { params: z.object({ id: z.string().min(1).max(100), work: CompanionWorkSchema }), result: z.object({}) },
+    /** What can become its sources: installed skills, MCP servers and connectors (`refresh` asks Claude Code again), built-ins. */
+    'companions.sourceOptions': { params: z.object({ id: z.string().min(1).max(100), refresh: z.boolean().default(false) }), result: z.object({ options: z.array(SourceOptionSchema) }) },
+    /** Adds a source (a skill brings what it builds on), tested right away. */
+    'companions.addSource': { params: z.object({ id: z.string().min(1).max(100), kind: z.enum(SOURCE_KINDS), ref: z.string().min(1).max(300), level: z.enum(SOURCE_LEVELS), notes: z.string().max(MAX_SOURCE_NOTES).default(''), tools: z.record(z.string().max(200), z.boolean()).optional(), anyway: z.boolean().optional() }), result: z.object({ sourceId: z.string() }) },
+    /** Turns a source on or off, or changes its level, notes or tool overrides. */
+    'companions.updateSource': { params: z.object({ id: z.string().min(1).max(100), sourceId: z.string().min(1).max(100), on: z.boolean().optional(), level: z.enum(SOURCE_LEVELS).optional(), notes: z.string().max(MAX_SOURCE_NOTES).optional(), tools: z.record(z.string().max(200), z.boolean()).optional() }), result: z.object({}) },
+    'companions.removeSource': { params: z.object({ id: z.string().min(1).max(100), sourceId: z.string().min(1).max(100) }), result: z.object({}) },
+    /** Tests a source again (Test again). */
+    'companions.testSource': { params: z.object({ id: z.string().min(1).max(100), sourceId: z.string().min(1).max(100) }), result: z.object({ status: SourceStatusSchema }) },
+    /** Set up: writes a skill's key where it expects it, then tests it. The key is never kept in Seshboard. */
+    'companions.setSourceKey': { params: z.object({ id: z.string().min(1).max(100), sourceId: z.string().min(1).max(100), key: z.string().min(1).max(4000) }), result: z.object({ status: SourceStatusSchema }) },
+    /** Save: makes a duty live (a new one with `tries` from before Save, or the changes to one). Only this does. */
+    'companions.saveDuty': { params: z.object({ id: z.string().min(1).max(100), duty: DutyInputSchema, tries: z.array(DutyRunSchema).max(20).default([]) }), result: z.object({ dutyId: z.string() }) },
+    'companions.setDutyOn': { params: z.object({ id: z.string().min(1).max(100), dutyId: z.string().min(1).max(100), on: z.boolean() }), result: z.object({}) },
+    'companions.deleteDuty': { params: z.object({ id: z.string().min(1).max(100), dutyId: z.string().min(1).max(100) }), result: z.object({}) },
+    /** Runs a duty once now: `try` a draft (or a saved one) and see what you'd get; `run` a saved one for real. */
+    'companions.runDuty': { params: z.object({ id: z.string().min(1).max(100), duty: DutyInputSchema, kind: z.enum(['run', 'try']) }), result: z.object({ run: DutyRunSchema }) },
+    /** One sentence, the rest proposed (name, when, sources, outcome, with why): a short turn of the companion's. Saves nothing. */
+    'companions.proposeDuty': { params: z.object({ id: z.string().min(1).max(100), sentence: z.string().min(1).max(MAX_DUTY_SENTENCE) }), result: z.object({ proposal: DutyProposalSchema, duplicate: z.object({ id: z.string(), name: z.string() }).nullable() }) },
+    /** A button on one of its cards (Later, Just this once, Change it, Undo, Stop doing this, Discard…). */
+    'companions.cardAction': { params: z.object({ id: z.string().min(1).max(100), cardId: z.string().min(1).max(100), action: z.enum(CARD_ACTIONS), item: z.number().int().min(0).max(50).optional() }), result: z.object({}) },
+    /** Its cards in its chat (the brief, events, what it did on its own, drafts, notices), newest first. */
+    'companions.cards': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ cards: z.array(CompanionCardSchema) }) },
+    /** Runs its brief now (Run it now): null when it ran, else why it couldn't (paused, Do not disturb, a usage limit). */
+    'companions.lookNow': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ held: z.string().nullable() }) },
+    /** Answers a suggestion: Start sends it to the companion, Not now and Never put it away. */
+    /** Answers one of its questions (ask_user): a choice, or `text` in your own words, sends it the answer and the card goes; Not now moves it under Later. */
+    'companions.question': { params: z.object({ id: z.string().min(1).max(100), questionId: z.string().min(1).max(100), action: z.enum(['answer', 'not-now']), choice: z.string().max(MAX_CHOICE).optional(), text: z.string().trim().min(1).max(MAX_OWN_ANSWER).optional() }), result: z.object({}) },
+    'companions.suggestion': { params: z.object({ id: z.string().min(1).max(100), suggestionId: z.string().min(1).max(100), action: z.enum(['start', 'not-now', 'never']) }), result: z.object({}) },
+    /** Deletes a companion. Its folder, notes and the sessions it started stay. */
+    'companions.remove': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({}) },
+    /** Its session, started again when it has none (deleted): its id. */
+    'companions.start': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ sessionId: z.string() }) },
     'runs.write': { params: z.object({ runId: z.string().min(1).max(100), text: z.string().min(1).max(MAX_PROMPT_LENGTH) }), result: z.object({ sessionId: z.string() }) },
+
+    // --- Device sync (docs/device-sync.md) ------------------------------------------------------------------------
+    /** Where sync stands on this device: on or off, the location, the last sync, what needs the person. */
+    'sync.status': { params: z.object({}), result: SyncStatus },
+    /** Checks a Git repository with this device's own Git sign-in: reachable, empty or holding a sync, public or private. */
+    'sync.checkGit': { params: z.object({ url: z.string().trim().min(1).max(2048) }), result: SyncGitCheck },
+    /** The first sync on this device, before it is set up: what is different, new, only here and the same. */
+    'sync.preview': { params: z.object({ backend: SyncBackendInput, unlock: SyncUnlock.nullable().default(null) }), result: SyncPreview },
+    /**
+     * Turns sync on: a new sync in an empty repository (`encryption` sets a passphrase), or joining one
+     * another device made (`unlock` opens an encrypted one). `mode` settles what both sides have. A public repository
+     * is refused unless the sync is encrypted. `recoveryKey` is set once, for a new encrypted sync: show it then.
+     */
+    'sync.setUp': {
+      params: z.object({
+        backend: SyncBackendInput,
+        deviceName: z.string().trim().max(60).optional(),
+        mode: z.enum(['merge', 'replace']).default('merge'),
+        encryption: z.object({ passphrase: z.string().min(SYNC_PASSPHRASE_MIN).max(1024) }).nullable().default(null),
+        unlock: SyncUnlock.nullable().default(null),
+      }),
+      result: z.object({ status: SyncStatus, recoveryKey: z.string().nullable() }),
+    },
+    /** Syncs now (Sync now, and before a session starts); answers when it is done. */
+    'sync.now': { params: z.object({}), result: z.object({}) },
+    /** Syncs an item held back for what looks like a secret, as it is now. A later change to it holds it back again. */
+    'sync.includeHeld': { params: z.object({ itemId: z.string().min(1).max(2000) }), result: SyncStatus },
+    /** Turns sync off on this device; the sync location and the other devices stay as they are. */
+    'sync.turnOff': { params: z.object({}), result: SyncStatus },
+    /** Opens an encrypted sync this device has no key for any more (after a keychain reset). */
+    'sync.unlock': { params: z.object({ unlock: SyncUnlock }), result: SyncStatus },
+    /** Setup's Protect step: the keys for this passphrase, made before Start syncing writes them, so the recovery key shows first. */
+    'sync.prepareEncryption': { params: z.object({ passphrase: z.string().min(SYNC_PASSPHRASE_MIN).max(1024) }), result: z.object({ recoveryKey: z.string() }) },
+    /** A new recovery key (the old one stops working), opened with the passphrase or the old key. Shown once. */
+    'sync.newRecoveryKey': { params: z.object({ current: SyncUnlock }), result: z.object({ recoveryKey: z.string() }) },
+    /** A new passphrase: the same data key wrapped again; the recovery key stays the same. */
+    'sync.changePassphrase': { params: z.object({ current: SyncUnlock, next: z.string().min(SYNC_PASSPHRASE_MIN).max(1024) }), result: z.object({}) },
+    /** The devices in the sync, from the device registry: name, OS, Seshboard version, last sync. */
+    'sync.devices': { params: z.object({}), result: z.object({ devices: z.array(SyncDevice) }) },
+    'sync.renameDevice': { params: z.object({ name: z.string().trim().min(1).max(60) }), result: z.object({}) },
+    /** Takes a device that is gone out of the device list (its record; its items stay). A device that syncs again comes back. */
+    'sync.removeDevice': { params: z.object({ deviceId: z.string().min(1).max(100) }), result: z.object({}) },
+    /** Synced projects and how each stands here (linked, two clones, not here, moved, kept here, no remote). */
+    /** With `scan`, git is asked about the folders this device knows first (setup's Projects step). */
+    'sync.projects': { params: z.object({ scan: z.boolean().default(false) }), result: z.object({ projects: z.array(SyncProject) }) },
+    /**
+     * Links a project id to a folder here (pick one of two clones, a moved folder, a repository without a remote).
+     * Refused (PROJECT_MISMATCH) for a folder whose remote is another repository's, with why.
+     */
+    'sync.linkProject': { params: z.object({ projectId: z.string().min(1).max(1000), path: AbsolutePath }), result: z.object({}) },
+    /** A synced project that isn't to be on this device: its items stay in the sync, untouched here. */
+    'sync.unlinkProject': { params: z.object({ projectId: z.string().min(1).max(1000) }), result: z.object({}) },
+    /** A project kept on this device only: nothing of it is synced. */
+    'sync.keepProjectHere': { params: z.object({ projectId: z.string().min(1).max(1000), path: AbsolutePath.nullable().default(null) }), result: z.object({}) },
+    /** Syncs a repository without a remote under a made-up id, which other devices link by hand. */
+    'sync.syncWithoutRemote': { params: z.object({ path: AbsolutePath }), result: z.object({ projectId: z.string() }) },
+    /** What sync did, newest first. */
+    'sync.activity': { params: z.object({ limit: z.number().int().min(1).max(500).default(100) }), result: z.object({ entries: z.array(SyncActivityEntry) }) },
+    /** An item's versions, newest first: the current one and its history. */
+    'sync.history': { params: z.object({ itemId: z.string().min(1).max(2000) }), result: z.object({ versions: z.array(SyncHistoryEntry) }) },
+    /** Brings back this device's own last version of an item another device's newer change replaced (Restore mine). */
+    'sync.restoreMine': { params: z.object({ itemId: z.string().min(1).max(2000) }), result: z.object({}) },
+    /** Makes an older version the current one again, on every device. */
+    'sync.restore': { params: z.object({ itemId: z.string().min(1).max(2000), version: z.string().min(1).max(100) }), result: z.object({}) },
+    /**
+     * Settles one of your canvases that changed here and on another device: `mine` keeps this one, `theirs` takes the
+     * other, `both` keeps the other as a canvas of its own (`id`), `aside` writes the other to a folder (`folder`) for
+     * the agent to merge from and leaves the clash until you choose.
+     */
+    'sync.resolveCanvas': { params: z.object({ itemId: z.string().min(1).max(200), choice: z.enum(['mine', 'theirs', 'both', 'aside']) }), result: z.object({ id: z.string().optional(), folder: z.string().optional() }) },
+    /** What to sync: each group with its items, size and held items here, and each profile's "Sync as" name. */
+    'sync.what': { params: z.object({}), result: SyncWhatInfo },
+    /** Turns groups on or off, and sets profiles' "Sync as" names (null leaves a profile out). */
+    'sync.setWhat': {
+      params: z.object({
+        groups: z.partialRecord(SyncGroupSchema, z.boolean()).default({}),
+        profiles: z.record(z.string(), z.string().trim().min(1).max(60).nullable()).default({}),
+        /** What to sync's single lines, by part key (`seshboard:trigger`): false turns one off. */
+        parts: z.record(z.string().max(100), z.boolean()).default({}),
+      }),
+      result: SyncWhatInfo,
+    },
+    /** Seshboard's preferences and imported themes, which main keeps: the renderer reports them so they sync. */
+    'sync.setAppSettings': { params: z.object({ preferences: PreferencesRecord, themes: ThemeFiles }), result: z.object({}) },
 
     // --- Settings backup -----------------------------------------------------------------------
     /** Writes the chosen kinds of user choices (never the cache) to a settings file. */
@@ -1522,6 +2162,9 @@ export const contract = {
     /** Whether the companion socket is listening, and how many editors are connected to it. */
     /** The companion socket: whether it listens, and how many editor windows (`clients`) and browsers are connected. */
     'companion.status': { params: z.object({}), result: z.object({ listening: z.boolean(), clients: z.number(), browsers: z.number().default(0), error: z.string().nullable() }) },
+    'companion.sharedTabs': { params: z.object({ sessionId: SessionId }), result: SharedBrowserTabs },
+    'companion.stopSharing': { params: z.object({ sessionId: SessionId }), result: z.object({}) },
+    'companion.cancelTabDraft': { params: z.object({ id: z.string().uuid() }), result: z.object({}) },
 
     // --- Remote: follow and steer sessions from a phone (docs/remote-access.md) --------------------------------
     'remote.status': { params: z.object({}), result: RemoteStatus },
@@ -1543,6 +2186,8 @@ export const contract = {
     'remote.rename': { params: z.object({ deviceId: z.string().min(1).max(100), name: DeviceName }), result: z.object({}) },
     /** The theme the app shows now, resolved, for paired phones that look like this computer (`theme.get` there). */
     'remote.setTheme': { params: RemoteTheme, result: z.object({}) },
+    /** What agents on a paired computer may do here (#419): its level, projects and highest mode. */
+    'remote.setAgents': { params: z.object({ deviceId: z.string().min(1).max(100), policy: AgentPolicySchema }), result: z.object({}) },
 
     // --- Other computers: this app paired with Remote on another computer (docs/remote-access.md) -------------------
     'computers.status': { params: z.object({}), result: ComputersStatus },
@@ -1550,21 +2195,34 @@ export const contract = {
      * A link copied from another computer's Pair a device: pairs with it (the progress and the code to compare come
      * with `computers.changed`). A link from Reconnect a paired device tells a paired computer's new address.
      */
-    'computers.add': { params: z.object({ link: z.string().trim().min(1).max(2_000) }), result: z.object({}) },
+    /** `pairBack`: once paired, ask that computer to pair with this one too (#419 phase 4), which waits for Allow here. */
+    'computers.add': { params: z.object({ link: z.string().trim().min(1).max(2_000), pairBack: z.boolean().optional() }), result: z.object({}) },
     /** Stops pairing (the other computer's question goes away with the connection). */
     'computers.cancelPairing': { params: z.object({}), result: z.object({}) },
     /** Forgets a paired computer here (that computer still lists this one until you revoke it there). */
     'computers.forget': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({}) },
+    /** Asks each connected computer again what it allows agents here and its own agents (Settings › Remote opened, #419). */
+    'computers.refreshPeers': { params: z.object({}), result: z.object({}) },
+    /** Asks a paired computer to pair with this one too, so its agents can reach this one (#419); Allow is clicked here. */
+    'computers.pairBack': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({}) },
     /**
      * Names or colours a paired computer here, or picks which of its notifications show, only for this app (the other
      * computer keeps its own name). An empty `name` goes back to what it calls itself; a field left out stays.
      */
     'computers.update': {
-      params: z.object({ id: z.string().min(1).max(100), name: ComputerNameSchema.optional(), color: ComputerColorSchema.optional(), notify: ComputerNotifySchema.optional() }),
+      params: z.object({ id: z.string().min(1).max(100), name: ComputerNameSchema.optional(), color: ComputerColorSchema.optional(), notify: ComputerNotifySchema.optional(), agents: z.enum(AGENT_LEVELS).optional() }),
+      result: z.object({}),
+    },
+    /**
+     * Adds a session (or a run row's run) on a paired computer to mine here (`Computer.mineHere`, `isMine`), or takes it
+     * out again: someone else started it there, but it works on your task. Only this app's view changes.
+     */
+    'computers.setMine': {
+      params: z.object({ id: z.string().min(1).max(100), sessionId: z.string().min(1).max(200), mine: z.boolean() }),
       result: z.object({}),
     },
     /** Try again now to reach a computer that is offline. */
-    'computers.retry': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({}) },
+    'computers.retry':{ params: z.object({ id: z.string().min(1).max(100) }), result: z.object({}) },
     /**
      * A request to another computer, in its remote contract (`COMPUTER_METHODS`). That computer checks the params;
      * the result is its, unchecked here: show it as text, as the remote app does. UNAVAILABLE while not connected.
@@ -1659,6 +2317,17 @@ export const contract = {
     },
     /** Adds (or updates) the marked block that loads the personal folder in every profile's CLAUDE.md. */
     'memory.installBlock': { params: z.object({}), result: PersonalMemory },
+    /** Each tool's use of the personal memory, and the smallest limit on its index (Settings › Memory). */
+    'memory.shared': { params: z.object({}), result: SharedMemoryStatus },
+    /** What turning a tool's use of the personal memory on would change in each of its profiles' files, before anything is written. */
+    'memory.sharedPreview': {
+      params: z.object({ tool: z.enum(['codex', 'copilot', 'antigravity', 'vibe']) }),
+      result: z.object({ files: z.array(z.object({ profileId: z.string(), path: z.string(), exists: z.boolean(), diff: z.string() })) }),
+    },
+    /** Not now on Settings › Memory's one-time card ("Use your personal memory in Codex too"): it isn't offered again here. */
+    'memory.dismissSharedOffer': { params: z.object({ tool: z.enum(['codex', 'copilot', 'antigravity', 'vibe']) }), result: SharedMemoryStatus },
+    /** Codex, Copilot or Antigravity uses the personal memory, or stops: its files written, or taken out again (Copilot's file to the Trash). */
+    'memory.setShared': { params: z.object({ tool: z.enum(['codex', 'copilot', 'antigravity', 'vibe']), enabled: z.boolean() }), result: SharedMemoryStatus },
     /** Remove from Claude Code: takes only the marked block out of every profile's CLAUDE.md; the memory files stay. */
     'memory.removeBlock': { params: z.object({}), result: PersonalMemory },
     /** Moves a memory between the project's folder and the personal one, with both MEMORY.md lines. NAME_TAKEN when the name is. */
@@ -1761,6 +2430,14 @@ export const contract = {
      * The day in short. A past day's is written once, after the day is over, and kept; today's again when its sessions
      * changed. `fresh` (Regenerate) always writes it again. `others`: sessions on other computers to count too.
      */
+    // --- Attention (Settings › Attention, Activity › Waiting) ---------------------------------------------
+    /** The waits (each session's time in an attention state) that overlap `from`–`to`, and your check-ins in it. */
+    'attention.waits': {
+      params: z.object({ from: z.number(), to: z.number() }),
+      result: z.object({ waits: z.array(AttentionWaitSchema), checkIns: z.array(z.number()) }),
+    },
+    /** When you last checked in: answered a question or an OK, or opened a waiting session. Null before the first. */
+    'attention.lastCheckIn': { params: z.object({}), result: z.object({ at: z.number().nullable() }) },
     'activity.summary': {
       params: z.object({ day: ActivityDay, timeZone: z.string().max(100).default('UTC'), fresh: z.boolean().default(false), others: z.array(ActivitySummaryExtra).max(200).default([]) }),
       result: z.object({ summary: ActivitySummary.nullable(), state: ActivitySummaryState }),
@@ -1837,6 +2514,8 @@ export const contract = {
   },
   events: {
     'engine.log': LogEntry,
+    /** You checked in (Settings › Attention): the title bar's chip says when you last looked. */
+    'attention.checkedIn': z.object({ at: z.number() }),
     'sessions.changed': SessionsChanged,
     /** Full replacement of the live-session list whenever the registry changes. */
     'sessions.live': z.object({ live: z.array(LiveSession) }),
@@ -1856,9 +2535,16 @@ export const contract = {
     /** A watched checkout's changes (`git.watch`), for the cwd and base it was watched with; null and `error` outside git. */
     'git.changed': z.object({ cwd: z.string(), base: ChangesBase, changes: GitChanges.nullable(), error: z.string().nullable() }),
     'session.host': SessionHostInfo,
+    /**
+     * A running session went on under another id: /clear (and leaving plan mode with a clean context) starts a new
+     * transcript. Its windows follow it from `from` to `to`; `from` stays listed as a session of its own.
+     */
+    'session.idChanged': z.object({ from: SessionId, to: SessionId }),
     /** Claude Code reported a new model list (replaces the one from `models.list`). */
     'models.changed': z.object({ models: z.array(ModelOption) }),
     'session.stream': StreamDelta,
+    /** A running tool's live output, to the views that watch the session's stream (`stream.watch`), at most a few times a second. */
+    'session.toolOutput': ToolOutput,
     /** An answer coming in (`session.ask`), and its end. */
     'session.ask': AskEvent,
     'session.permission': PermissionRequest,
@@ -1900,7 +2586,7 @@ export const contract = {
      */
     'later.autoSkipped': z.object({ itemId: z.string(), prompt: z.string(), sessionId: z.string(), title: z.string(), outcome: z.enum(['error', 'stopped']) }),
     /** Every schedule, after any change and after each run. */
-    'schedules.changed': z.object({ schedules: z.array(Schedule), sessions: z.array(ScheduleSession) }),
+    'schedules.changed': z.object({ schedules: z.array(Schedule), sessions: z.array(ScheduleSession), switch: AutomationSwitch }),
     /**
      * Schedules ran (at their time, as missed runs at a start or a wake, or Run now): main's notifier says so, one
      * notification for several missed runs.
@@ -1912,7 +2598,14 @@ export const contract = {
     'triggers.notice': z.object({ notices: z.array(TriggerNotice) }),
     /** Pipelines were saved, deleted or imported: the built-ins and yours. */
     /** An orchestrator was started, or one started, queued or lost a session. */
-    'orchestrator.changed': z.object({ orchestrators: z.array(OrchestratorInfoSchema), started: z.array(StartedChildSchema).optional() }),
+    'orchestrator.changed': z.object({ orchestrators: z.array(OrchestratorInfoSchema), started: z.array(StartedChildSchema).optional(), links: z.array(AgentLinkSchema).optional() }),
+    'companions.changed': z.object({ companions: z.array(NamedCompanionSchema) }),
+    /** A session's asks of companions changed (one was sent, picked up, answered, failed or stopped): all of them. */
+    'companions.asks': z.object({ sessionId: z.string(), asks: z.array(CompanionAskSchema) }),
+    'companions.relays': z.object({ sessionId: z.string(), relays: z.array(CompanionRelaySchema) }),
+    'companions.seen': z.object({ id: z.string(), seen: CompanionSeenSchema }),
+    /** A companion's cards changed: all of them again, newest first. */
+    'companions.cards': z.object({ id: z.string(), cards: z.array(CompanionCardSchema) }),
     'pipelines.changed': z.object({ pipelines: z.array(Pipeline) }),
     /** A run changed: a step started or ended, it waits for you, or it ended. */
     'runs.changed': z.object({ state: PipelineRunState }),
@@ -1936,17 +2629,60 @@ export const contract = {
     'actions.changed': z.object({ root: z.string().nullable() }),
     /** Saved prompts changed (saved, moved, deleted, or the shared file changed, as after a pull): `root` null for global ones. */
     'savedPrompts.changed': z.object({ root: z.string().nullable() }),
+    /** A canvas of this folder started, stopped, failed or was trusted. */
+    'canvases.changed': z.object({ folder: z.string() }),
+    /** The agent opened a canvas (`open_canvas`): the session's panel shows it. */
+    'canvases.show': z.object({ sessionId: z.string(), id: z.string(), cwd: z.string(), /** The project it shows, when not the session's own. */ project: z.string().nullable().default(null) }),
+    /** A canvas's log has new lines. */
+    'canvases.logged': z.object({ folder: z.string(), id: z.string() }),
+    /** A canvas asked for text and chips in the message box of the session that shows it (`host.compose`). Nothing is sent. */
+    'canvases.compose': z.object({
+      folder: z.string(),
+      id: z.string(),
+      text: z.string(),
+      items: z.array(ContextItem).max(MAX_CONTEXT_ITEMS),
+      /** For a new session in another project (its folder), or a repository none of your projects is (`repo`, to clone). */
+      /** Or to one of your companions' chats (`companion`). */
+      target: z.object({ folder: z.string().nullable(), repo: z.string().nullable(), companion: z.object({ id: z.string(), name: z.string() }).nullable().default(null) }).nullable().default(null),
+    }),
+    /** A canvas asked to open a web page in Seshboard's browser (`host.openUrl`), beside the session that shows it. */
+    'canvases.openUrl': z.object({ folder: z.string(), id: z.string(), url: z.string().max(4096) }),
+    /** A canvas asked to bring a session to the front (`host.showSession`): the window that shows the canvas does. */
+    'canvases.showSession': z.object({ folder: z.string(), id: z.string(), sessionId: z.string() }),
+    /**
+     * A canvas asks to start sessions (`host.startSessions`): the window that shows it asks you, and answers with
+     * `canvases.startAnswer`. Nothing starts without it.
+     */
+    'canvases.startAsk': z.object({
+      askId: z.string(),
+      folder: z.string(),
+      id: z.string(),
+      name: z.string(),
+      starts: z.array(z.object({ cwd: z.string(), projectName: z.string(), text: z.string(), title: z.string().nullable(), pullRequest: z.object({ repo: z.string(), number: z.number(), title: z.string().nullable() }).nullable() })),
+    }),
+    /** A `canvases.startAsk` was answered (or timed out): every window closes its dialog. */
+    'canvases.startDone': z.object({ askId: z.string() }),
+    /** A canvas's notification (`host.notify`), for main to show with Seshboard's notification settings. */
+    'canvases.notice': z.object({ folder: z.string(), id: z.string(), name: z.string(), title: z.string(), body: z.string() }),
     /** Settings were imported: reload projects and actions. */
     'settings.imported': z.object({}),
+    /** Sync's state on this device changed (a sync ran, it went offline, it needs the person). */
+    'sync.changed': SyncStatus,
+    /** A sync brought in other devices' changes: for the restart banner of the sessions they touch. */
+    'sync.applied': SyncApplied,
+    /** Synced Seshboard preferences or themes, for the renderer to hand to main (null: not changed). */
+    'sync.appSettings': z.object({ preferences: PreferencesRecord.nullable(), themes: z.array(z.unknown()).nullable() }),
     /** A clone (`projects.clone`) moved on: its progress, then done, failed or cancelled. */
     'projects.cloneProgress': CloneProgress,
-    /** Settings › Projects › Clone from GitHub changed (in any window). */
+    /** Settings › Projects and sessions › Clone from GitHub changed (in any window). */
     'projects.cloneSettings': CloneSettings,
     /**
      * Context from the VS Code companion, for this window to add as chips (to a session's message box, or New session
      * on a folder) and confirm with `companion.received`. Sent to the window that reported focus last.
      */
     'companion.context': z.object({ deliveryId: z.string(), target: CompanionTarget, items: z.array(ContextItem).max(MAX_CONTEXT_ITEMS), images: z.array(ImageAttachment).optional(), reveal: z.boolean() }),
+    'companion.sharedTabsChanged': z.object({ sessionId: SessionId, tabs: SharedBrowserTabs }),
+    'companion.tabDraft': z.object({ id: z.string().uuid(), cwd: AbsolutePath, origin: z.string(), mode: TabMode }).nullable(),
     /** The companion asked to show a session (its status bar item): select it and bring the window forward. */
     'companion.reveal': z.object({ sessionId: z.string() }),
     /** A session's catch-up was made, refreshed or cleared (null: a new message or turn started). */

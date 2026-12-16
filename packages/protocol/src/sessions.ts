@@ -5,6 +5,7 @@ import { Effort, PermissionMode, WorktreeBaseSchema } from './host.ts';
 import { SESSION_PROVIDERS } from './providerConstants.ts';
 import { MAX_ORCHESTRATOR_INSTRUCTIONS } from './orchestrator.ts';
 import { MAX_PLAN_MODE_INSTRUCTIONS } from './projectConstants.ts';
+import type { ModelMenuOrder } from './modelMenu.ts';
 
 /** Where a session was started, derived from Claude Code's `entrypoint`. */
 export const SessionOrigin = z.enum(['cli', 'desktop', 'ide', 'sdk', 'app', 'unknown']);
@@ -50,8 +51,10 @@ export const SessionSummary = z.object({
   remindAt: z.number().nullable().optional(),
   /** When the reminder came due: the session shows under Reminders until you open it, mark it done or snooze it again. */
   remindedAt: z.number().nullable().optional(),
-  /** The pull request whose merge moved it to Done ("Merged #123"); also how a merge is known to be handled. */
+  /** The pull request whose merge was handled (moved it to Done once), so Reopen sticks. Stays after a reopen. */
   donePr: z.number().nullable().optional(),
+  /** The pull request that put it in Done, while it is still there from that merge ("Merged #123"); null after a reopen. */
+  mergedPr: z.number().nullable().optional(),
   /** What's left to do, in your words ("push after review"), one line. Kept in Seshboard's database; null or left out: none. */
   note: z.string().max(SESSION_NOTE_MAX).nullable().optional(),
   /** Started, forked or continued in Seshboard (the default sidebar shows only these). */
@@ -63,6 +66,31 @@ export const SessionSummary = z.object({
    * from (#179). Kept in Seshboard's database; Claude Code doesn't know about it.
    */
   parentId: z.string().nullable().optional(),
+  /**
+   * The session it was forked from, as its transcript says (`forkedFrom`, written by Claude Code's forks and the
+   * SDK's). Without a parent Seshboard or the Claude app set, it is the parent. Null: not a fork; left out: not read yet.
+   */
+  forkedFrom: z.string().nullable().optional(),
+  /**
+   * The paired device that started it from afar (a phone, or another computer sharing this one), by its name; null or
+   * left out: started here. Inherited from the session or run it sits under.
+   */
+  startedBy: z.string().max(200).nullable().optional(),
+  /** The session on that device whose agent started it (#419, start_session with computer), by its id there; null when a person did. */
+  startedByAgent: z.string().max(200).nullable().optional(),
+  /**
+   * The companion that started it (#424), by its id; null or left out: none did. A finished turn makes it unread (To
+   * review) as any session, but sends no notification, sound or Dock badge of its own: the companion reports back.
+   */
+  startedByCompanion: z.string().max(200).nullable().optional(),
+  /**
+   * Only on a companion's own chat, while a card it put there on its own (its brief, an event, a duty's result; #424) is
+   * newer than your last look: `decision` when one asks you to decide (a proposed duty, a change), else `new`.
+   * `unread` is set with it.
+   */
+  companionNews: z.enum(['new', 'decision']).optional(),
+  /** It is unread only for such a card: no turn ended. It stays out of the Dock's badge and the nudges. */
+  unreadCardOnly: z.boolean().optional(),
   /** The agent that ran it (missing: Claude Code). Other providers' sessions are read-only (`isOtherProviderSession`). */
   provider: z.enum(SESSION_PROVIDERS).optional(),
 });
@@ -87,7 +115,7 @@ export type ProjectIconChoice = z.infer<typeof ProjectIconChoice>;
 
 /**
  * What a new session in a project starts with. Null fields fall back to the profile's defaults,
- * then to the global ones in Settings › General. A project can skip its profile's model, effort or permission mode.
+ * then to the global ones in Settings › New sessions. A project can skip its profile's model, effort or permission mode.
  */
 export const ProjectDefaults = z.object({
   model: z.string().max(200).nullable().default(null),
@@ -136,14 +164,23 @@ export const ProjectDefaults = z.object({
    * when a session starts. Fewer tools leave more context for agents without tool search.
    */
   sessionTools: z.enum(['sessions', 'all']).optional(),
+  /** The project's canvases (`.seshboard/canvases`) turned off in its settings: they run nowhere and show on no rail. */
+  canvasesOff: z.array(z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/)).max(50).optional(),
 });
 export type ProjectDefaults = z.infer<typeof ProjectDefaults>;
+
+/** A provider profile's model menu: values in your order, and the hidden ones (`ModelMenuOrder`). */
+export const ModelMenu: z.ZodType<ModelMenuOrder> = z.object({ order: z.array(z.string().max(200)).max(500), hidden: z.array(z.string().max(200)).max(500) });
 
 /**
  * What a new session with a Claude profile starts with, where its project sets nothing. Null fields
  * fall back to the global defaults. No branch, no default branch and no branch to start a worktree from: branches belong to a repository.
  */
-export const ProfileDefaults = ProjectDefaults.omit({ branch: true, defaultBranch: true, globalModel: true, globalEffort: true, globalPermissionMode: true, globalFallbackModel: true, browserSites: true, browserScriptSites: true, orchestratorInstructions: true, planModeInstructions: true, sessionTools: true }).extend({ baseRef: z.enum(['fresh', 'head']).nullable().default(null) });
+export const ProfileDefaults = ProjectDefaults.omit({ branch: true, defaultBranch: true, globalModel: true, globalEffort: true, globalPermissionMode: true, globalFallbackModel: true, browserSites: true, browserScriptSites: true, orchestratorInstructions: true, planModeInstructions: true, sessionTools: true, canvasesOff: true }).extend({
+  baseRef: z.enum(['fresh', 'head']).nullable().default(null),
+  /** A provider profile's model menu (Settings › Profiles): its models in your order, some hidden (`inMenuOrder`). */
+  modelMenu: ModelMenu.nullable().optional(),
+});
 export type ProfileDefaults = z.infer<typeof ProfileDefaults>;
 
 export const ProjectInfo = z.object({

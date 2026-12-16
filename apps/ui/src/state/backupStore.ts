@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 
-/** The settings export or import dialog, opened from Settings → Backup or the command palette. */
+/** The settings export or import dialog, opened from Settings → Sync and backup or the command palette. */
 interface BackupState {
   open: 'export' | 'import' | null;
   show(which: 'export' | 'import'): void;

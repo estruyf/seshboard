@@ -90,7 +90,7 @@ When a branch that would be deleted has commits that aren't pushed anywhere, a w
 
 **Cancel** has the focus, so <Kbd keys="escape" /> or <Kbd keys="enter" /> backs out.
 
-The worktrees are removed one at a time, and each row in the dialog shows **Removing…**, **Removed** or the error, so a slow one doesn't hide the rest. **Stop after this one** ends the run once the current worktree is done. If one doesn't answer in time, the run stops and the list is read again, so it shows what is really left. When the removal is done, a toast says how many worktrees went and how much space was freed. Worktrees that couldn't be removed are listed at the top of the tab with the reason.
+The worktrees are removed one at a time, and each row in the dialog shows **Removing…** with how long it has been going, **Removed in 0:12** or the error. A big worktree can take minutes, and Seshboard waits for it. **Stop after this one** ends the run once the current worktree is done. When the removal is done, a toast says how many worktrees went and how much space was freed. Worktrees that couldn't be removed are listed at the top of the tab with the reason.
 
 ### Prune stale entries
 

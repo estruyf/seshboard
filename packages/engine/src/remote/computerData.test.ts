@@ -29,6 +29,33 @@ describe('What another computer sends', () => {
     expect(checked).toMatchObject({ ok: true, value: { orchestrators: [{ sessionId: 's1', workers: [{ itemId: 'q1', title: 'Then this' }] }] }, dropped: 1 });
   });
 
+  describe('companions (#424)', () => {
+    // As 1.6.0-beta.16 and .17 send one: no panel (`startedSessions`) yet.
+    const older = { id: 'c1', name: 'Innie', sessionId: 'chat', projects: 'All projects', paused: false, state: 'idle', working: 0, needsYou: 0, started: [], suggestions: [], appearance: 'face', body: 'cup', color: 'teal' };
+    // As a current computer sends one: with its panel.
+    const current = { ...older, startedSessions: [{ id: 'work', title: 'Fix it', startedAt: 1 }] };
+
+    it.each([
+      ['an older computer', older],
+      ['a current one', current],
+    ])('passes on the companions of %s, so the window can tell its chat from the sessions', (_, companion) => {
+      const checked = checkSessions({ sessions: [session('chat'), session('work')], prompts: [], companions: [companion] });
+      expect(checked).toMatchObject({ ok: true, dropped: 0, value: { companions: [{ id: 'c1', name: 'Innie', sessionId: 'chat' }] } });
+    });
+
+    it('keeps a companion whose look it can’t read, without the look, and drops one it can’t read at all', () => {
+      const checked = checkSessions({ sessions: [], prompts: [], companions: [{ ...current, body: 'a-body-from-later' }, { id: 'c2' }] });
+      expect(checked).toMatchObject({ ok: true, dropped: 1 });
+      const [kept] = (checked as { value: { companions: Array<Record<string, unknown>> } }).value.companions;
+      expect(kept).toMatchObject({ id: 'c1', sessionId: 'chat' });
+      expect(kept!.body).toBeUndefined();
+    });
+
+    it('sends none for a computer from before companions', () => {
+      expect((checkSessions({ sessions: [], prompts: [] }) as { value: object }).value).not.toHaveProperty('companions');
+    });
+  });
+
   it('refuses a list that isn’t one, and says where, without the data', () => {
     const checked = checkResult('sessions.list', { sessions: 'secret', prompts: [] });
     expect(checked).toEqual({ ok: false, issue: expect.stringMatching(/^sessions: /) });

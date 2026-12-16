@@ -1,8 +1,10 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, session, shell, webContents, type DownloadItem, type Session, type WebContents } from 'electron';
+import { pathToFileURL } from 'node:url';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, session, shell, webContents, type DownloadItem, type Session, type WebContents } from 'electron';
 import { IpcChannel, type WebPreviewEvent, type WebPreviewKeys } from '@seshboard/protocol/bridge';
-import { isBrowserPartition, localPreviewUrl, siteActionsFor, webPageUrl, WEB_PREVIEW_PARTITION, type SiteAction, type StartFromPageRequest } from '@seshboard/protocol/client';
+import { isBrowserPartition, isCanvasPartition, isLocalAbsolutePath, LOCAL_FILE_SCHEME, localPreviewUrl, opensInBrowser, siteActionsFor, webPageUrl, WEB_PREVIEW_PARTITION, type SiteAction, type StartFromPageRequest } from '@seshboard/protocol/client';
+import type { LocalFilePages } from './localFilePages.ts';
 import { cancelPick, elementAt, pickElement, PICKER_WORLD } from './pagePicker.ts';
 import { acceptsLocalCertificate, audibleHold, cookieOfSite, downloadFileName, faviconCap, partitionClearing, iconTooLarge, keyForWindow, CANVAS_CSS, needsCanvas, pageMenuEntries, type PageMenuEntryId, pagePermissionAllowed, popupTarget, previewKeyAction, previewNavigation, webviewAllowed } from './webPreviewRules.ts';
 
@@ -28,7 +30,7 @@ export interface WebPreviewGuardDeps {
   openExternal(url: string): void;
   /** Settings › General › Enable browser: any web page and tabs. Read on every check, so a change applies at once. */
   browser(): boolean;
-  /** Settings › General › New sessions › Allow browser previews: a session's dev server beside the conversation. */
+  /** Settings › New sessions › Allow browser previews: a session's dev server beside the conversation. */
   preview(): boolean;
   /** Ask before a page opens another app (`slack:`, `vscode:`): off in a smoke run, where nobody answers. */
   askFirst: boolean;
@@ -38,6 +40,8 @@ export interface WebPreviewGuardDeps {
   siteActions(): SiteAction[];
   /** The page menu's site action: New session in the main window, from the page. */
   startFromPage(request: StartFromPageRequest): void;
+  /** Files on this computer in the browser (`localFilePages.ts`): served on `seshboard-file:` in every browser profile's partition. */
+  localFiles: LocalFilePages;
 }
 
 /** Files pages downloaded this run: the only paths Show in Finder will reveal. */
@@ -76,8 +80,11 @@ export const isBrowserSession = (candidate: Session): boolean => [...guardedSess
  * The guards a partition's session needs before its first page (`installWebPreviewGuards`): a few harmless permissions
  * (`pagePermissionAllowed`), downloads into the Downloads folder, and Chromium's verdict on certificates except a dev server's on this computer.
  * Run once per partition: the Default profile's at start, a browser profile's the first time one of its pages attaches.
- * Only for a partition `isBrowserPartition` accepts.
+ * Only for a partition `isBrowserPartition` or `isCanvasPartition` accepts.
  */
+/** The sessions of canvases' partitions (docs/canvases.md), to tell a canvas's page from a browser tab's when it attaches. */
+const canvasSessions = new WeakSet<Session>();
+
 function guardPartition(partition: string, deps: WebPreviewGuardDeps): Session {
   const known = guardedSessions.get(partition);
   if (known) return known;
@@ -94,7 +101,22 @@ function guardPartition(partition: string, deps: WebPreviewGuardDeps): Session {
   });
   // A dev server's self-signed certificate on this computer is fine; anywhere else Chromium's verdict stands (-3).
   pageSession.setCertificateVerifyProc((request, callback) => callback(request.errorCode !== 0 && acceptsLocalCertificate(request.hostname) ? 0 : -3));
+  // Files on this computer, in the browser's partitions only (a canvas's page never reads files this way).
+  if (isBrowserPartition(partition)) pageSession.protocol.handle(LOCAL_FILE_SCHEME, (request) => localFileResponse(request, deps));
   return pageSession;
+}
+
+/**
+ * A request a page makes on `seshboard-file:`: the file, when its tag is that of a folder it is in (`LocalFilePages`),
+ * with the browser on; never from the cache, so a page the agent just rewrote shows its changes on a reload.
+ */
+async function localFileResponse(request: Request, deps: WebPreviewGuardDeps): Promise<Response> {
+  const file = deps.browser() ? await deps.localFiles.fileFor(request.url) : null;
+  if (!file) return new Response('Not found', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+  const found = await net.fetch(pathToFileURL(file).href);
+  const headers = new Headers(found.headers);
+  headers.set('cache-control', 'no-store');
+  return new Response(found.body, { status: found.status, headers });
 }
 
 /**
@@ -107,6 +129,21 @@ function guardPartition(partition: string, deps: WebPreviewGuardDeps): Session {
  */
 export function installWebPreviewGuards(deps: WebPreviewGuardDeps): void {
   guardPartition(WEB_PREVIEW_PARTITION, deps);
+
+  // A file on this computer, from the address bar or a file link: its page's address (`seshboard-file:`), or why not.
+  ipcMain.handle(IpcChannel.browserFilePage, async (event, path: unknown) => {
+    if (event.sender.getType() !== 'window') return { error: 'Not from a window.' };
+    if (!deps.browser()) return { error: 'The browser is off. Turn it on in Settings › General.' };
+    if (typeof path !== 'string' || !isLocalAbsolutePath(path, process.platform)) return { error: 'That isn’t a full path to a file on this computer.' };
+    return deps.localFiles.pageFor(path);
+  });
+  // A file link's Open in system browser: only pages and pictures (`opensInBrowser`), never a program the system would run.
+  ipcMain.handle(IpcChannel.browserFileExternal, async (event, path: unknown) => {
+    if (event.sender.getType() !== 'window' || typeof path !== 'string' || !isLocalAbsolutePath(path, process.platform) || !opensInBrowser(path)) return false;
+    if (!existsSync(path)) return false;
+    await shell.openExternal(pathToFileURL(path).href);
+    return true;
+  });
 
   // A page's keys go to its window (the palette took the focus from it), or, with null, every page of that window's are its own again.
   ipcMain.on(IpcChannel.webPreviewKeysToWindow, (event, contentsId: unknown) => {
@@ -137,6 +174,13 @@ export function installWebPreviewGuards(deps: WebPreviewGuardDeps): void {
   });
   ipcMain.on(IpcChannel.webPreviewCancelPick, (event, contentsId: unknown) => {
     if (event.sender.getType() === 'window' && guestOf(event.sender, contentsId)) cancelPick(contentsId as number);
+  });
+  // A page's back and forward list, for the menus on Back and Forward (a long press or a right click).
+  ipcMain.handle(IpcChannel.webPreviewNavigation, (event, contentsId: unknown) => {
+    const guest = event.sender.getType() === 'window' ? guestOf(event.sender, contentsId) : null;
+    if (!guest || guest.isDestroyed()) return null;
+    const history = guest.navigationHistory;
+    return { entries: history.getAllEntries().map((entry) => ({ url: entry.url, title: entry.title })), index: history.getActiveIndex() };
   });
 
   ipcMain.on(IpcChannel.webPreviewShowDownload, (event, path: unknown) => {
@@ -202,13 +246,15 @@ export function installWebPreviewGuards(deps: WebPreviewGuardDeps): void {
       preferences.nodeIntegrationInSubFrames = false;
       preferences.webSecurity = true;
       // The tab's browser profile, checked by `webviewAllowed`; its session is guarded before the page's first request.
-      const partition = isBrowserPartition(params.partition) ? params.partition : WEB_PREVIEW_PARTITION;
-      guardPartition(partition, deps);
+      const partition = isBrowserPartition(params.partition) || isCanvasPartition(params.partition) ? params.partition : WEB_PREVIEW_PARTITION;
+      const pageSession = guardPartition(partition, deps);
+      if (isCanvasPartition(partition)) canvasSessions.add(pageSession);
       preferences.partition = partition;
       // A video's full screen stays in the panel instead of taking the window.
       preferences.disableHtmlFullscreenWindowResize = true;
     });
-    contents.on('did-attach-webview', (_event, guest) => guardPage(contents, guest, deps));
+    // A canvas's page is guarded as a preview with the browser off: it stays on this computer, and other links open in the browser.
+    contents.on('did-attach-webview', (_event, guest) => guardPage(contents, guest, canvasSessions.has(guest.session) ? { ...deps, browser: () => false } : deps));
     const id = contents.id;
     contents.on('destroyed', () => addressFocus.delete(id));
     // A reload drops the window's state: the address bar that had the focus is gone too.

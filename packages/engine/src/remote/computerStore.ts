@@ -41,7 +41,7 @@ interface Row {
  * device key is in the system's keychain, so a copy of the database connects to nothing.
  */
 export class ComputerStore {
-  private readonly statements: Record<'list' | 'byKey' | 'insert' | 'replace' | 'address' | 'name' | 'label' | 'color' | 'notify' | 'remove' | 'mine' | 'hasMine' | 'addMine' | 'trimMine' | 'removeMine', StatementSync>;
+  private readonly statements: Record<'list' | 'byKey' | 'insert' | 'replace' | 'address' | 'name' | 'label' | 'color' | 'notify' | 'remove' | 'mine' | 'hasMine' | 'addMine' | 'trimMine' | 'removeMine' | 'dropMine', StatementSync>;
 
   constructor(
     db: DatabaseSync,
@@ -66,6 +66,7 @@ export class ComputerStore {
         'DELETE FROM remote_started_sessions WHERE computer_id = ? AND rowid NOT IN (SELECT rowid FROM remote_started_sessions WHERE computer_id = ? ORDER BY started_at DESC, rowid DESC LIMIT ?)',
       ),
       removeMine: db.prepare('DELETE FROM remote_started_sessions WHERE computer_id = ?'),
+      dropMine: db.prepare('DELETE FROM remote_started_sessions WHERE computer_id = ? AND session_id = ?'),
     };
   }
 
@@ -130,6 +131,11 @@ export class ComputerStore {
     this.statements.addMine.run(id, sessionId, this.now());
     this.statements.trimMine.run(id, id, COMPUTER_STARTED_MAX);
     return !known;
+  }
+
+  /** No longer mine there (Remove from my sessions). Whether it was, so the windows only hear of a change. */
+  dropMine(id: string, sessionId: string): boolean {
+    return Number(this.statements.dropMine.run(id, sessionId).changes) > 0;
   }
 
   remove(id: string): boolean {

@@ -28,7 +28,7 @@ export function CloneProjectDialog() {
       placement="top"
       width="md"
       title="Clone from GitHub"
-      subtitle="Clones a repository into the folder set in Settings › Projects and adds it to your projects."
+      subtitle="Clones a repository into the folder set in Settings › Projects and sessions and adds it to your projects."
       onClose={close}
       onSubmit={ready ? start : undefined}
       data-clone-dialog
