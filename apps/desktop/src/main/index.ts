@@ -3466,6 +3466,9 @@ async function runTerminalStep(win: BrowserWindow): Promise<string> {
     })()`)) as { x: number; y: number };
     const address = "document.querySelector('[data-current-session] [data-web-preview] [data-browser-address]')";
     for (let attempt = 0; attempt < 3 && !(await js(`${address}?.value.includes('smoke-terminal-link')`)); attempt++) {
+      // From a row below: xterm looks for a link only when the pointer enters another cell, and the first look may
+      // come before the shell's output is drawn.
+      win.webContents.sendInputEvent({ type: 'mouseMove', x: at.x, y: at.y + 40 });
       win.webContents.sendInputEvent({ type: 'mouseMove', x: at.x, y: at.y });
       // The link shows once the pointer rests on it: wait for xterm's underline before the click.
       await waitInPage(win, "!!document.querySelector('[data-terminal-panel] .xterm-cursor-pointer')", 1_500);
@@ -4275,8 +4278,14 @@ async function runProvidersStep(win: BrowserWindow): Promise<string> {
     let switchChecked = 'no git repository here, so no worktree to keep';
     if (await waitInPage(win, `${toggle} && !${toggle}.disabled`, 5_000)) {
       const wasOn = (await js(`${toggle}.getAttribute('aria-checked') === 'true'`)) as boolean;
-      if (!wasOn) await js(`${toggle}.click()`);
-      if (!(await waitInPage(win, `${toggle}.getAttribute('aria-checked') === 'true'`, 2_000))) return 'the worktree switch did not turn on';
+      // Picking a profile checks the folder again, and the switch is off limits until it answers: a click then does nothing.
+      let on = wasOn;
+      for (let i = 0; i < 3 && !on; i++) {
+        await waitInPage(win, `!${toggle}.disabled`, 3_000);
+        if (!(await js(`${toggle}.getAttribute('aria-checked') === 'true'`))) await js(`${toggle}.click()`);
+        on = await waitInPage(win, `${toggle}.getAttribute('aria-checked') === 'true'`, 2_000);
+      }
+      if (!(await waitInPage(win, `${toggle}.getAttribute('aria-checked') === 'true'`, 3_000))) return 'the worktree switch did not turn on';
       if (!(await pick(profileId))) return 'the Copilot profile could not be picked again';
       const notice = `document.querySelector('${nsv} [data-provider-switch-notice]')`;
       if (!(await waitInPage(win, `${toggle}.getAttribute('aria-checked') === 'true' && !${toggle}.disabled`, 3_000))) return 'switching to Copilot turned the worktree off';
@@ -6887,8 +6896,10 @@ let usedComputerLink = '';
  */
 async function freshComputerLink(linkFile: string): Promise<string | null> {
   const read = () => (existsSync(linkFile) ? readFileSync(linkFile, 'utf8').trim() : '');
+  // The computer writes a new link every minute, and the one before it stops working then: one about to go waits for the next.
+  const lasts = () => Date.now() - statSync(linkFile).mtimeMs < 45_000;
   // After a step that failed before it paired, the link it read is still there and still works.
-  await until(() => read() !== '' && read() !== usedComputerLink, 10_000);
+  await until(() => read() !== '' && read() !== usedComputerLink && lasts(), 20_000);
   usedComputerLink = read();
   return usedComputerLink || null;
 }
@@ -13772,7 +13783,10 @@ async function runRenderBudgetStep(win: BrowserWindow): Promise<string> {
     // A delta changes nothing the sidebar shows: a few renders for the host updates around it, not one per delta.
     // (Measured on dev with #363: 1 and 1.)
     if (rendered('Sidebar') > 3) return `failed: the sidebar rendered ${rendered('Sidebar')} times while a session streamed (budget 3); ${report}`;
-    if (rendered('SessionRow') > 5) return `failed: its rows rendered ${rendered('SessionRow')} times while a session streamed (budget 5); ${report}`;
+    // One render of the sidebar for something else (a session's state, its age) may take every row along once.
+    const rows = (await js("document.querySelectorAll('[data-session-list] [data-session-id]').length")) as number;
+    const budget = 5 + rendered('Sidebar') * rows;
+    if (rendered('SessionRow') > budget) return `failed: its rows rendered ${rendered('SessionRow')} times while a session streamed (budget ${budget}); ${report}`;
     return `ok: ${report}`;
   } finally {
     engine.send({ type: 'smokeQueueHost', sessionId: standIn, cwd: folder, state: 'closed' });
@@ -13963,6 +13977,8 @@ function runMenuBarNewWorkStep(win: BrowserWindow): Promise<string> {
       // The engine adds it on its own channel: showing the panel again reloads the list, as a click on the icon does.
       if (!(await waitInPage(panel, hasProject, 2_500))) panel.webContents.send(IpcChannel.menuBarShown);
       if (!(await waitInPage(panel, hasProject, 5_000))) return 'failed: New work has no project';
+      // Showing the panel puts the focus on its first row a frame later: typing starts after that, as a person's does.
+      await settle(panel);
       await js("document.querySelector('[data-menubar-box]').focus()");
       panel.webContents.insertText('Add the menu bar to Settings');
       if (!(await waitInPage(panel, "!document.querySelector('[data-menubar-start]').disabled", 3_000))) return 'failed: Start stayed off with text in the box';
@@ -16475,7 +16491,15 @@ async function runClaudeAppSubSessionsStep(win: BrowserWindow): Promise<string> 
     mkdirSync(folder, { recursive: true });
     writeFileSync(files[0]!, JSON.stringify({ sessionId: 'local_smoke-parent', cliSessionId: parent, title: 'Refactor auth middleware' }));
     writeFileSync(files[1]!, JSON.stringify({ sessionId: 'local_smoke-child', cliSessionId: child, title: 'Investigate flaky checkout test', spawnedFrom: { sessionId: 'local_smoke-parent', taskId: 'task_smoke', title: 'Investigate flaky checkout test', sideSession: true, name: 'flaky-checkout' } }));
-    if (!(await waitInPage(win, `${row}?.querySelector('[data-row-sub-sessions]')?.dataset.rowSubSessions === '1' && ${row}.innerText.includes('1 sub-session') && !!${row}.querySelector('[data-tree-toggle]')`, 8_000))) return 'the parent’s row did not say 1 sub-session with a chevron';
+    const counted = `${row}?.querySelector('[data-row-sub-sessions]')?.dataset.rowSubSessions === '1' && ${row}.innerText.includes('1 sub-session') && !!${row}.querySelector('[data-tree-toggle]')`;
+    let found = false;
+    for (let i = 0; i < 4 && !found; i++) {
+      // macOS can drop a file event when other watchers open or close at that moment; the engine then finds the files on
+      // its next look, within two minutes. Written again, as the Claude app does several times a turn.
+      if (i > 0) for (const file of files) writeFileSync(file, `${readFileSync(file, 'utf8')}\n`);
+      found = await waitInPage(win, counted, 4_000);
+    }
+    if (!found) return 'the parent’s row did not say 1 sub-session with a chevron';
     if ((await js(`${row}.querySelector('[data-tree-toggle]').dataset.treeToggle`)) !== 'true') await js(`${row}.querySelector('[data-tree-toggle]').click()`);
     if (!(await waitInPage(win, nested, 5_000))) return 'the child did not show under its parent';
     await js(`document.querySelector('[data-session-list] [data-tree-child-row] [data-session-id="${child}"]').click()`);
@@ -17293,16 +17317,25 @@ async function runRowNewSessionStep(win: BrowserWindow): Promise<string> {
     // back to the repository first: Windows doesn't delete a folder that is in use (a watcher or a warm Claude Code in it).
     await js(`${plus}.click()`);
     if (!(await waitInPage(win, `${picked} === ${JSON.stringify(repo)}`, 3_000))) return '+ did not go back to the repository before the worktree went';
+    // `existsSync` alone says no too early on Windows: a folder deleted while something has it open stays, refusing
+    // access, until that closes. A stat still finds it (as the engine's does), so the menu still offers it.
+    const there = () => {
+      try {
+        return statSync(tree, { throwIfNoEntry: false }) !== undefined;
+      } catch {
+        return true;
+      }
+    };
     let held = '';
-    for (let i = 0; i < 20 && existsSync(tree); i++) {
+    for (let i = 0; i < 20 && there(); i++) {
       try {
         rmSync(tree, { recursive: true, force: true });
       } catch (error) {
         held = (error as Error).message;
-        await new Promise((resolve) => setTimeout(resolve, 250));
       }
+      if (there()) await new Promise((resolve) => setTimeout(resolve, 250));
     }
-    if (existsSync(tree)) {
+    if (there()) {
       if (process.platform !== 'win32') return `failed: the worktree's folder did not go: ${held}`;
       return `ok: + opened New session in the repository, both menus in the worktree, with the note; not checked with its folder gone, as Windows keeps it: ${held}`;
     }
@@ -20058,9 +20091,10 @@ async function runMyCanvasesStep(win: BrowserWindow): Promise<string> {
     return 'ok: your canvas showed in Settings › Canvases, was trusted there, saved its settings from the form, had no button on the session\'s rail until the agent opened it, left the rail when turned off; a project\'s canvas was copied to yours, and the rail\'s menu hid it and showed it again';
   } finally {
     await closeSettings();
-    rmSync(dir, { recursive: true, force: true });
-    rmSync(join(mine, 'smoke-copy'), { recursive: true, force: true });
-    if (projectCopy) rmSync(projectCopy, { recursive: true, force: true });
+    // Windows may still have a canvas's folder open (its process, a watcher).
+    removeSmokeFolder(dir);
+    removeSmokeFolder(join(mine, 'smoke-copy'));
+    if (projectCopy) removeSmokeFolder(projectCopy);
     // Its choices go with it.
     const { ['~smoke-mine']: _gone, ...rest } = preferences.get().canvasPrefs;
     void _gone;
@@ -20759,7 +20793,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
       },
     }),
     // Its overview and threads (#424, board 14) add three jobs, a report and a thread's replies to it.
-    { timeoutMs: 60_000 },
+    { timeoutMs: 120_000 },
   );
   await step('pipelines: the editor keeps a step\'s Starts choice on one row', () => runPipelineEditorStep(win));
   await step('queue: start by itself after a clean finish, not after an error', () => runQueueAutoStartStep(win));

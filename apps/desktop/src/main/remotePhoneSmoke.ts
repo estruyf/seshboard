@@ -337,6 +337,8 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     await js(`document.querySelector('[data-remote-sheet="companion-notes"] [data-remote-companion-note="people/elio.md"]').click()`);
     if (!(await waitInPage(win, `document.querySelector('[data-remote-sheet="companion-notes"] [data-remote-companion-notes="people/elio.md"]')?.innerText.includes('small pull requests')`, 5_000))) return 'a line of the index did not open its notes file';
     await js(`document.querySelector('[data-remote-sheet="companion-notes"] button[aria-label="Close"], [data-remote-sheet="companion-notes"] [data-remote-sheet-done]')?.click()`);
+    // Closed by its button, a sheet takes its history entry back a moment later: a reload before that lands on Nova's chat.
+    if (!(await waitInPage(win, "!document.querySelector('[data-remote-sheet]') && !history.state?.sheet", 3_000))) return 'Notes did not close';
     await js("history.replaceState({ kind: 'list' }, ''); location.reload()");
     if (!(await waitInPage(win, `document.querySelector('[data-remote-computer-title][data-remote-connection="connected"]')`, 15_000))) return 'the phone did not come back to Home';
     const row = `[...document.querySelectorAll('[data-remote-list] [data-remote-session]')].find((r) => r.innerText.includes('Move the login form'))`;
