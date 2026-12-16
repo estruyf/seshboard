@@ -24,8 +24,19 @@ Each reader turns its provider's records into the messages Seshboard reads from 
 2. Write its adapter in `packages/engine/src/providers/<id>/`: a `SessionSource` (list, info, messages), its `ProviderFiles`, and a pure converter to `RawSessionMessage` with tests next to it. Use real temporary folders in the tests, with records copied from the agent's own files.
 3. Add it to `providerCatalog()` and `createProvider()` in `registry.ts`, with its `installCommand` and its capability list, `supports`: which of Claude Code's own features (`PROVIDER_FEATURES`: fork, rewind, rename, delete, effort, Ask, worktrees, branches, pipelines, the queue, schedules, triggers) it has. The rest stay off for its profiles: New session turns them off with a notice and a "Not with <provider> yet" tooltip (`switchLosses`, `notWithYet`), and its session's ⋯ menu ends with one faint line that names the session actions it doesn't have yet (`claudeOnlyLine`). The list grows as it gets them. Its profiles then work like Copilot's: Add profile offers it, and its adapter gets the profile's folder.
 4. Give `detectProvider()` what it needs (it uses `files()` and the driver's `status()`, or the adapter's own `status()` for a provider without a driver, so a provider with both gets the offer in Settings › Profiles), and add a line to `CHANGELOG.md`. Set `homeEnv` (`{ COPILOT_HOME: home }`): a terminal of the profile and its Sign in run the CLI with it. Anything the adapter runs to read (Codex's app-server) stops in its `dispose()`.
+5. Add where it publishes its releases to `scripts/upstream-watch/sources.ts`, and its row to the table in `scripts/upstream-watch/PROMPT.md` (a test checks both). See [Watching for changes](#watching-for-changes).
 
 Read through the agent's own API where it has one that only reads. Parse its files where it doesn't, and degrade quietly: a missing or changed field leaves a session with less (no title, the folder from another record), never an error. Never write to the agent's folder.
+
+## Watching for changes
+
+The agents release almost every day. The **upstream watch** (`scripts/upstream-watch/`) is a Seshboard schedule on the maintainer's computer: every night a session reads what they released, compares it with the code here, and opens an issue for what breaks Seshboard (`breaking`) or what it could use (`enhancement`), all with the label `upstream`. Close one as not planned and it isn't opened again.
+
+- **`collect.ts`** gets the stable releases and news since the last run that ended (two weeks at most), from the places in `sources.ts`, into `.upstream-watch/` in the project's folder, with the newest `dev` from GitHub to compare with (`repo/`). The checkout itself is left alone. A release page that can't be read fails the run, and the next one reads those days.
+- **`PROMPT.md`** is what the session does with it. The schedule's own prompt only points there.
+- **`post.ts`** posts the issues the session drafted and ends the run. The session reads text from outside, so the limits are in this script: at most six issues and four comments, only on the watch's own open issues, with mentions and links to other repositories' issues taken out. `--dry-run` shows them instead.
+- **The copy that runs** is `.upstream-watch/bin/`, so another branch or a removed worktree doesn't stop it. Each run brings it up to date with `dev`, for the next one. A first install copies `scripts/upstream-watch/` there.
+- **The session** runs in Don't ask mode, which refuses what no rule allows. The rules are in `.claude/settings.local.json` on that computer: the two scripts, the drafts folder and the agents' documentation sites.
 
 ## GitHub Copilot CLI
 
