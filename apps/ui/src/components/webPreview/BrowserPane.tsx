@@ -54,7 +54,7 @@ interface BrowserPaneProps {
 
 /**
  * A browser tab's toolbar (back, forward, reload, the address bar, pin, open in browser), its tab strip and the slot its
- * page is drawn over. The page itself lives at the end of the window (`webPreviewPages.ts`), so it keeps running while
+ * page is drawn over. The page itself lives at the end of the window (`webPreviewPages.ts`), so it stays loaded while
  * another tab, view or session is in front. Shared by a session's Browser panel and the Browser view. With Browser
  * (preview) off, it is the web preview as it always was: local addresses only, one page, no strip or pin.
  */

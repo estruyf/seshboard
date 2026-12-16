@@ -19,6 +19,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { accountTag, BUILT_IN_PIPELINES, costOf, sharesOf, weightOf, type AskThread, type NamedCompanion, type Pipeline, type PipelineRun, type PipelineRunState, type PipelineRunStep, type RemoteAppUpdate, type CatchUp, type GitChanges, type PermissionRequest, type QueuedMessage, type SessionHostInfo, type SessionSummary, type TokenCounts, type TranscriptMessage, type TranscriptUpdate, type UsageBreakdown, type UsageGroup, type UsagePeriod, type UsageRow } from '@seshboard/protocol';
+import { blockedResult, markedText } from '@seshboard/protocol/bridge';
 import type { ThemeFile, ThemeModeFile } from '@seshboard/protocol/theme-format';
 import { createAppStateStore } from '../packages/engine/src/db/appState.ts';
 import { NO_GLOBAL_MODEL } from '../packages/engine/src/remote/remoteView.ts';
@@ -353,10 +354,15 @@ const result = (uuid: string, id: string, output: string, minutesAgo: number): T
 /** The finished session's prompt, written as a Markdown brief (its catch-up shows the heading as the title). */
 const BRIEF = '# Rate limits for the webhooks\n\nAdd rate limits to the webhook endpoints: **100 requests a minute** per customer.\n\n- Answer `429` with `Retry-After` past the limit\n- Tell me what you changed\n\nThe issue: https://github.com/acme/webhooks/issues/42.';
 
+/** "Explain the tile renderer": its last call was stopped, with scripts in pages off. */
+const SCRIPTS_OFF = 'a0000000-0000-4000-8000-000000000007';
+
 function transcript(sessionId: string): TranscriptMessage[] {
   const p = sessionId.slice(-2);
   // A file Claude wrote, by its absolute path: the reply names it, and the app previews it through `files.read`.
   const review = join(dir, 'review.md');
+  // Seshboard stopped its agent: the phone and a paired Mac show the card for it (docs/browser.md).
+  const stopped = sessionId === SCRIPTS_OFF ? [tool(`${p}-18`, `${p}-t9`, 'mcp__browser__evaluate', { script: 'document.title' }, 33), result(`${p}-19`, `${p}-t9`, markedText(blockedResult('scripts-off')), 33)] : [];
   return [
     text(`${p}-1`, 'user', sessionId === CATCH_UP.sessionId ? BRIEF : 'Add rate limits to the webhook endpoints. 100 requests a minute per customer, and tell me what you changed. The issue: https://github.com/acme/webhooks/issues/42.', 40),
     text(`${p}-2`, 'assistant', "I'll look at how the webhooks are routed first.", 39),
@@ -407,6 +413,7 @@ function transcript(sessionId: string): TranscriptMessage[] {
       ].join('\n'),
       34,
     ),
+    ...stopped,
   ];
 }
 

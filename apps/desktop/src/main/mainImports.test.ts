@@ -83,6 +83,7 @@ const PROTOCOL_FILES_MAIN_REACHES = [
   'automationSwitch.ts',
   'backgroundNesting.ts',
   'backupConstants.ts',
+  'blocked.ts',
   'bridge.ts',
   'browserProfiles.ts',
   'browserSearch.ts',

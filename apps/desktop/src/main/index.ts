@@ -7,7 +7,7 @@ import { homedir, tmpdir } from 'node:os';
 import { createConnection } from 'node:net';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, ipcMain, Menu, MessageChannelMain, nativeImage, Notification, nativeTheme, powerMonitor, powerSaveBlocker, protocol, screen, shell, systemPreferences, Tray, webContents as electronWebContents, type MenuItemConstructorOptions, type NativeImage } from 'electron';
-import { APP_ICONS, DEFAULT_PREFERENCES, IMAGE_EXTENSIONS, IpcChannel, MENU_BAR_QUERY, isPaused, pauseUntil, untilTurnedOff, QUICK_START_QUERY, REMOTE_LOG_FILE, isSoundId, isThemeId, POPOUT_QUERY, BROWSER_POPOUT_QUERY, resolveSound, sanitizePreferences, withSoundColumn, type AppInfo, type DeepLinkMessage, type StartFromPageRequest, type MainWindowRequest, type MenuBarCommand, type NotificationPause, type NotificationPermission, type OpenAtLogin, type Preferences, type RendererReadyReport, type SessionView, type BrowserTabsHandoff, type ShellCommandResult, type BrowserExtensionHostResult, type ThemeCommand, type UpdateCommand, type UpdateState, type BrowserToolRequest, type QuickStartScreenshot, BROWSER_SCRIPTS_ENV } from '@seshboard/protocol/bridge';
+import { APP_ICONS, DEFAULT_PREFERENCES, IMAGE_EXTENSIONS, IpcChannel, MENU_BAR_QUERY, isPaused, pauseUntil, untilTurnedOff, QUICK_START_QUERY, REMOTE_LOG_FILE, isSoundId, isThemeId, POPOUT_QUERY, BROWSER_POPOUT_QUERY, resolveSound, sanitizePreferences, withSoundColumn, type AppInfo, type DeepLinkMessage, type StartFromPageRequest, type MainWindowRequest, type MenuBarCommand, type NotificationPause, type NotificationPermission, type OpenAtLogin, type Preferences, type RendererReadyReport, type SessionView, type BrowserTabsHandoff, type ShellCommandResult, type BrowserExtensionHostResult, type ThemeCommand, type UpdateCommand, type UpdateState, type BrowserToolRequest, type QuickStartScreenshot } from '@seshboard/protocol/bridge';
 import { isAbsolutePath, isLocalAbsolutePath, isSameOrInside } from '@seshboard/protocol/paths';
 import type { RemoteContract } from '@seshboard/protocol';
 import { mainPortTransport } from '../shared/mainPortTransport.ts';
@@ -43,7 +43,7 @@ import { runDiffCommentsStep } from './diffCommentsSmoke.ts';
 import { runFieldsEdgeStep, runMinimalCodeHighlightingStep, runMinimalFieldsStep, runMinimalLayoutStep, runMinimalPreferenceStep, runMinimalSettingsStep, runMinimalThemeStep, type MinimalSmoke } from './minimalSmoke.ts';
 import { runFilesEditStep, runFilesFromLinkStep, runFilesIconsStep, runFilesQuickOpenStep, runFilesSearchStep, runFilesToMessageStep, runFilesTreeStep } from './filesSmoke.ts';
 import { checkCodexMcpApp, runVisualizeServerStep, runVisualsStep } from './visualsSmoke.ts';
-import { closeRemotePhone, runPhoneCatchUpStep, runPhoneComposerStep, runPhoneDoneStep, runPhoneDrawerNewStep, runPhoneDrawerStep, runPhoneFileStep, runPhoneMoreStep, runPhoneOptionsStep, runPhoneProviderStep, runPhoneQuoteStep, runPhoneSessionMoreStep, runPhoneSettingsThemeStep, runPhoneStartStep, runPhoneTriggerStep, runPhoneOrchestratorStep, runPhoneCompanionsStep } from './remotePhoneSmoke.ts';
+import { closeRemotePhone, runPhoneBlockedStep, runPhoneCatchUpStep, runPhoneComposerStep, runPhoneDoneStep, runPhoneDrawerNewStep, runPhoneDrawerStep, runPhoneFileStep, runPhoneMoreStep, runPhoneOptionsStep, runPhoneProviderStep, runPhoneQuoteStep, runPhoneSessionMoreStep, runPhoneSettingsThemeStep, runPhoneStartStep, runPhoneTriggerStep, runPhoneOrchestratorStep, runPhoneCompanionsStep } from './remotePhoneSmoke.ts';
 import { PreferencesStore } from './preferences.ts';
 import { QuitGuard } from './quitGuard.ts';
 import { ReloadLimiter } from './reloadLimiter.ts';
@@ -52,7 +52,7 @@ import { LocalFilePages, localFilePagesSecret } from './localFilePages.ts';
 import { installWebPreviewGuards } from './webPreview.ts';
 import { runWebPreviewStep } from './webPreviewSmoke.ts';
 import { installBrowserAgent } from './browserAgent.ts';
-import { runBrowserAgentStep, runBrowserFileStep, runBrowserScriptsStep, runBrowserServerStep } from './browserAgentSmoke.ts';
+import { runBrowserAgentStep, runBrowserBlockedStep, runBrowserFileStep, runBrowserScriptsStep, runBrowserServerStep } from './browserAgentSmoke.ts';
 import { runPanelLauncherStep, runToolRailAppsStep, runToolRailBadgesStep, runToolRailOrderStep, runToolRailStep } from './toolRailSmoke.ts';
 import { runNavRailCustomizeStep, runNavRailHeadersStep, runNavRailLayoutStep, runNavRailMinimalStep, runNavRailPanelStep, runNavRailPeekStep, runNavRailStateStep, runTitleBarStep, type NavRailSmoke } from './navRailSmoke.ts';
 import { runAttentionChipStep, runAttentionListStep, runAttentionPrefsStep, runAttentionPushStep, runAttentionSettingsStep, runAttentionWaitingStep, runAttentionWizardStep, type AttentionSmokeDeps } from './attentionSmoke.ts';
@@ -381,9 +381,9 @@ function updatePreferences(patch: unknown): void {
 const visualizeServer = () => ({ command: process.execPath, args: [join(here, 'visualize.js')], env: { ELECTRON_RUN_AS_NODE: '1' } });
 /**
  * Seshboard's `browser` MCP server (`src/browserMcp/`), started the same way; the engine adds its socket and a session's
- * token. `scripts`: Settings › Browser › Allow scripts in pages, so it lists evaluate and network.
+ * token.
  */
-const browserMcpServer = (scripts = false) => ({ command: process.execPath, args: [join(here, 'browser-mcp.js')], env: { ELECTRON_RUN_AS_NODE: '1', ...(scripts ? { [BROWSER_SCRIPTS_ENV]: '1' } : {}) } });
+const browserMcpServer = () => ({ command: process.execPath, args: [join(here, 'browser-mcp.js')], env: { ELECTRON_RUN_AS_NODE: '1' } });
 /** Seshboard's `orchestrator` MCP server (`src/orchestratorMcp/`), started the same way by an orchestrator's agent (docs/orchestrator.md). */
 const orchestratorMcpServer = () => ({ command: process.execPath, args: [join(here, 'orchestrator-mcp.js')], env: { ELECTRON_RUN_AS_NODE: '1' } });
 
@@ -424,8 +424,8 @@ function sendEngineSettings(prefs: Preferences): void {
   // Settings › New sessions › Visuals in replies: sessions started or resumed from now on get the visualize server.
   engine?.sendStanding({ type: 'visuals', server: prefs.agentVisuals ? visualizeServer() : null });
   // Settings › Browser › Allow Seshboard to control the browser: sessions started or resumed from now on get
-  // the browser server, whatever their agent; with Allow scripts in pages, its evaluate and network too.
-  engine?.sendStanding({ type: 'browserControl', server: prefs.browserEnabled && prefs.browserControl ? browserMcpServer(prefs.browserScripts) : null });
+  // the browser server, whatever their agent. Allow scripts in pages counts at once, in every session.
+  engine?.sendStanding({ type: 'browserControl', server: prefs.browserEnabled && prefs.browserControl ? browserMcpServer() : null, scripts: prefs.browserScripts });
   // The orchestrator's tools: a session started or resumed as an orchestrator gets its server, whatever its agent.
   engine?.sendStanding({ type: 'orchestratorServer', server: orchestratorMcpServer() });
   engine?.sendStanding({ type: 'canvasRunner', runner: canvasRunner() });
@@ -7428,6 +7428,9 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   if (!(await waitInPage(win, `Boolean(${theirs}?.querySelector('[data-row-started-by="other"]'))`, 5_000))) return 'the other computer’s own session does not say who started it';
   await js(`${theirs}.click()`);
   if (!(await waitInPage(win, "document.querySelector('[data-remote-composer] [data-computer-composer]') && !document.querySelector('[data-remote-composer] [data-computer-composer]').disabled", 5_000))) return 'someone else’s session on the other computer has no message box';
+  // Seshboard there stopped its agent: the card says where to turn the setting on, and has no switch for it here.
+  const stopped = "document.querySelector('[data-blocked-card=\"scripts-off\"][data-blocked-state=\"open\"]')";
+  if (!(await waitInPage(win, `(${stopped}?.querySelector('[data-blocked-elsewhere]')?.innerText ?? '').startsWith('Do this on Smoke Mac: turn on Settings') && !${stopped}.querySelector('[data-blocked-switch]')`, 5_000))) return `a call stopped on the other computer has no card that says so (${String(await js(`${stopped}?.innerText ?? 'no card'`))})`;
   await js("document.querySelector('[data-remote-composer] [data-computer-composer]').focus()");
   await win.webContents.insertText('Smoke: what does the tile renderer cache?');
   if (!(await waitInPage(win, "document.querySelector('[data-computer-send]') && !document.querySelector('[data-computer-send]').disabled", 3_000))) return 'Send stayed disabled in someone else’s session';
@@ -20635,12 +20638,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   const browserDeps: BrowserSmokeDeps = { shot: bothSchemes, setBrowser: (on) => updatePreferences({ browserEnabled: on }), setPrefs: (patch) => updatePreferences(patch), outside: webPreviewOutside, reload: () => reloadForSmoke(win), agent: (request) => browserAgent.run(request), downloadsDir: smokeDownloads(), openLink: openDeepLink };
   await step('browser intro: the sidebar card opens the browser, no page with previews off', () => runBrowserIntroStep(win, browserDeps));
   await step('browser view: Browser in the sidebar, a tab on a local page, its title in the list', () => runBrowserViewStep(win, browserDeps));
-  await step('browser server: runs as this app, lists its tools, and says when it has no session', async () => {
-    const plain = await runBrowserServerStep(browserMcpServer());
-    if (!plain.startsWith('ok')) return plain;
-    const scripts = await runBrowserServerStep(browserMcpServer(true));
-    return scripts.startsWith('ok') ? `${plain}; with scripts on, it lists evaluate and network too` : `with scripts on: ${scripts}`;
-  });
+  await step('browser server: runs as this app, lists its tools, and says when it has no session', () => runBrowserServerStep(browserMcpServer()));
   await step('browser control: open, snapshot, type, click, screenshot and console on a local page, in the session’s own tab', () =>
     runBrowserAgentStep(win, { run: (request) => browserAgent.run(request), setPrefs: updatePreferences, prefs: () => preferences.get(), shot: bothSchemes }),
   );
@@ -20650,6 +20648,27 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('browser scripts: scripts off refused, read in parts and an XML source, evaluate and network on a local page', () =>
     runBrowserScriptsStep(win, { run: (request) => browserAgent.run(request), setPrefs: updatePreferences, prefs: () => preferences.get(), shot: bothSchemes }),
   );
+  await step('browser blocked: a card per reason in the conversation, its switch, Try again and Show browser, and a hidden page that goes on', () =>
+    runBrowserBlockedStep(win, {
+      run: (request) => browserAgent.run(request),
+      setPrefs: updatePreferences,
+      prefs: () => preferences.get(),
+      shot: bothSchemes,
+      host: (sessionId, state) => engine.send({ type: 'smokeQueueHost', sessionId, cwd: app.getPath('userData'), state, ...(state === 'idle' ? { outcome: 'clean' } : {}) }),
+      live: (sessionId, messages) => engine.send({ type: 'smokeLive', sessionId, messages }),
+      sent: (sessionId) => {
+        try {
+          return readFileSync(join(app.getPath('userData'), 'smoke-orchestrator.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as { kind: string; sessionId: string; text?: string }).flatMap((e) => (e.kind === 'send' && e.sessionId === sessionId && e.text ? [e.text] : []));
+        } catch {
+          return []; // Nothing was sent to any stand-in yet.
+        }
+      },
+      home: async () => {
+        if (!smokeSessionId) return;
+        await win.webContents.executeJavaScript(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
+        await waitInPage(win, `!!document.querySelector('[data-current-session="${smokeSessionId}"]')`, 5_000);
+      },
+    }), { timeoutMs: 60_000 });
   // Needs "browser view" first: its tab and its pages in the history.
   await step('browser stop: the ✕ stops a new tab\'s first load', () => runBrowserStopStep(win, browserDeps));
   await step('browser text page: JSON and XML get a dark canvas in the dark', () => runBrowserTextPageStep(win, browserDeps));
@@ -20718,6 +20737,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step("remote app on a phone: a finished session's catch-up shows the prompt's title without #, and with Show catch-up first off opens on the conversation", runPhoneCatchUpStep, { timeoutMs: 75_000 });
   await step("remote app on a phone: a session's ⋯ has Ask about this session", runPhoneSessionMoreStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: Quote under a reply, over a selection and in Read', runPhoneQuoteStep, { timeoutMs: 75_000 });
+  await step('remote app on a phone: a call Seshboard stopped has a card that says what to do on the computer', () => runPhoneBlockedStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: a path to a file Claude wrote opens in a sheet', runPhoneFileStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: ⇧↵ continues a list, a suggested reply, an image alone can be sent', runPhoneComposerStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: New session, a model picked in Options shows in the accent colour', runPhoneOptionsStep, { timeoutMs: 75_000 });

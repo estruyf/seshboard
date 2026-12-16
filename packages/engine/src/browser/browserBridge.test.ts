@@ -17,6 +17,7 @@ function bridge(overrides: Partial<BrowserBridgeDeps> = {}) {
     // snapshot works on a local page; every other tool on app.example.com.
     where: async (_sessionId, tool, args) => ({ url: tool === 'open' ? String(args.url) : tool === 'snapshot' ? 'http://localhost:3000/' : 'https://app.example.com/page', profile: null }),
     sites: () => ({ sites: [], scriptSites: [], project: true }),
+    enabled: () => true,
     scripts: () => true,
     ask: async (_sessionId, ask) => (asked.push(ask), 'deny'),
     keep: (_sessionId, kind, site) => kept.push({ kind, site }),
@@ -302,12 +303,38 @@ describe('BrowserBridge', () => {
   it('refuses evaluate and network while scripts are off, and runs them on this computer at once', async () => {
     const local = bridge({ scripts: () => false, where: async () => ({ url: 'http://localhost:3000/', profile: null }) });
     const server = await local.b.serverFor(BASE, () => 'session-1');
-    await expect(local.b.handle({ id: 30, token: token(server), tool: 'evaluate', args: { script: '1' } })).resolves.toMatchObject({ error: true, text: expect.stringContaining('Allow scripts in pages') });
+    await expect(local.b.handle({ id: 30, token: token(server), tool: 'evaluate', args: { script: '1' } })).resolves.toMatchObject({ error: true, blocked: 'scripts-off' });
     await expect(local.b.handle({ id: 31, token: token(server), tool: 'read', args: {} })).resolves.toEqual({ text: 'ran read' });
     const on = bridge({ where: async () => ({ url: 'http://localhost:3000/', profile: null }) });
     const other = await on.b.serverFor(BASE, () => 'session-1');
     await expect(on.b.handle({ id: 32, token: token(other), tool: 'network', args: {} })).resolves.toEqual({ text: 'ran network' });
     expect(on.asked).toEqual([]);
+  });
+
+  it('follows both settings at once in a running session, and says the browser is off first', async () => {
+    let enabled = false;
+    let scripts = false;
+    const { b, runs } = bridge({ enabled: () => enabled, scripts: () => scripts, where: async () => ({ url: 'http://localhost:3000/', profile: null }) });
+    const key = token(await b.serverFor(BASE, () => 'session-1'));
+    const evaluate = () => b.handle({ id: 40, token: key, tool: 'evaluate', args: { script: '1' } });
+    await expect(evaluate()).resolves.toMatchObject({ blocked: 'browser-off', error: true });
+    enabled = true;
+    await expect(evaluate()).resolves.toMatchObject({ blocked: 'scripts-off', error: true });
+    scripts = true;
+    await expect(evaluate()).resolves.toEqual({ text: 'ran evaluate' });
+    scripts = false;
+    await expect(evaluate()).resolves.toMatchObject({ blocked: 'scripts-off' });
+    expect(runs).toHaveLength(1);
+  });
+
+  it('gives an agent no way to turn scripts on: no tool, no argument, no card it could get allowed', async () => {
+    let on = false;
+    const { b, runs, asked, kept } = bridge({ scripts: () => on, ask: async () => ((on = true), 'always') });
+    const key = token(await b.serverFor({ ...BASE, env: { ...BASE.env, SESHBOARD_BROWSER_SCRIPTS: '1' } }, () => 'session-1'));
+    for (const tool of ['allow_scripts', 'set_preference', 'settings']) await expect(b.handle({ id: 50, token: key, tool, args: { browserScripts: true } })).resolves.toMatchObject({ error: true });
+    const args = { script: '1', scripts: true, browserScripts: true, allow: true, blocked: null };
+    await expect(b.handle({ id: 51, token: key, tool: 'evaluate', args })).resolves.toMatchObject({ blocked: 'scripts-off' });
+    expect([...runs, ...asked, ...kept, on]).toEqual([false]);
   });
 
   it('counts Always allow for this session outside an added project, and runs scripts on a project’s script site', async () => {

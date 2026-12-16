@@ -4782,6 +4782,11 @@
       "page": "browser/agents"
     },
     {
+      "id": "feature:browser-blocked-card",
+      "name": "A card in the conversation when a setting or a hidden panel stops the agent in the browser: the switch for Allow scripts in pages or the browser, Show browser and Try again, one per reason, folded to a line once fixed. The phone and another computer's session say what to turn on",
+      "page": "browser/agents"
+    },
+    {
       "id": "feature:browser-scripts-any-site",
       "name": "Any site in Scripts in pages: the agent runs scripts and reads requests on every site without asking",
       "page": "browser/agents"

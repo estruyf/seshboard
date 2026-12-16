@@ -33,7 +33,6 @@ import {
   whenLine,
   isWakeEvent,
   type DutyProposal,
-  BROWSER_SCRIPTS_ENV,
   withSite,
   type BrowserToolRequest,
   type BrowserToolResult,
@@ -603,8 +602,9 @@ export interface Engine {
   /**
    * Settings › Browser › Allow Seshboard to control the browser: the `browser` MCP server (Seshboard's binary
    * and its script, from main) that sessions started or resumed from now on get, whatever their agent; null when off.
+   * `scripts`: Allow scripts in pages, which counts at once in every session.
    */
-  setBrowserControl(server: McpStdioServer | null): void;
+  setBrowserControl(server: McpStdioServer | null, scripts?: boolean): void;
   /**
    * The orchestrator's `orchestrator` MCP server (Seshboard's binary and its script, from main), which a session
    * started or resumed as an orchestrator gets, whatever its agent (docs/orchestrator.md).
@@ -1757,6 +1757,8 @@ export function createEngine(options: EngineOptions): Engine {
   // The browser tools (docs/browser.md): every agent's `browser` server reaches this bridge, which checks the site,
   // asks you for one the project doesn't allow, and has main drive the page. Off until main sends the server to start.
   let browserBase: McpStdioServer | null = null;
+  /** Settings › Browser › Allow scripts in pages, as main last sent it: running sessions follow it at once. */
+  let browserScripts = false;
   const browserBridge = new BrowserBridge({
     sharedTabs: () => browserBase ? companion?.tabs : undefined,
     run: (request) => options.browser?.(request) ?? Promise.resolve({ text: 'The browser is not available here.', error: true }),
@@ -1773,8 +1775,8 @@ export function createEngine(options: EngineOptions): Engine {
       return { url: where?.url ?? null, profile: browserProfileName(where?.profileId), target: where?.target ?? null };
     },
     sites: browserSitesOf,
-    // Main starts the server with the scripts flag while Settings › Browser › Allow scripts in pages is on.
-    scripts: () => browserBase?.env[BROWSER_SCRIPTS_ENV] === '1',
+    enabled: () => browserBase !== null,
+    scripts: () => browserScripts,
     ask: (sessionId, ask) => hosts.askBrowser(sessionId, ask),
     keep: keepBrowserSite,
     log,
@@ -7838,7 +7840,8 @@ export function createEngine(options: EngineOptions): Engine {
       helperModel = choice;
     },
     setVisuals: (server) => hosts.setVisuals(server),
-    setBrowserControl: (server) => {
+    setBrowserControl: (server, scripts = false) => {
+      browserScripts = scripts;
       if (JSON.stringify(server) === JSON.stringify(browserBase)) return;
       browserBase = server;
       if (!server) companion?.tabs.revoke();

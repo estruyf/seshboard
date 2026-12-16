@@ -1,4 +1,5 @@
 import { parsePeerMessage, skimMarks, VISUAL_TOOL, type CompanionAsk, type CompanionRelay, type ImageRef, type McpAppCall, type PeerMessage, type PermissionRequest, type TranscriptMessage } from '@seshboard/protocol/client';
+import { withBlocked, type BlockedNotice } from '@seshboard/protocol/bridge';
 import type { AnsweredQuestion } from '../../state/companionQuestions.ts';
 import { answeredQuestions } from './questionAnswers.ts';
 
@@ -237,7 +238,18 @@ export type CompanionJobItem = { kind: 'companion-job'; key: string; at: number 
  * draft, a notice, a proposed duty or a change to one. Kept apart from its transcript, drawn where it happened.
  */
 export type CompanionCardItem = { kind: 'companion-card'; key: string; at: number; card: import('@seshboard/protocol/client').CompanionCard };
-export type RenderItem = DisplayItem | ActivityGroup | CompanionAskItem | CompanionQuestionItem | CompanionRelayItem | CompanionJobItem | CompanionCardItem;
+/** Seshboard stopped a call of the agent's (`blocked.ts`): the card that fixes it, under the call (`withBlockedCards`). */
+export type BlockedItem = { kind: 'blocked'; key: string; at: number | null; notice: BlockedNotice };
+export type RenderItem = DisplayItem | ActivityGroup | BlockedItem | CompanionAskItem | CompanionQuestionItem | CompanionRelayItem | CompanionJobItem | CompanionCardItem;
+
+/** The items with each reason's card right under the call (or the run of steps) it stopped, whichever way the steps show. */
+export const withBlockedCards = (items: readonly RenderItem[], notices: readonly BlockedNotice[]): RenderItem[] =>
+  withBlocked(
+    items,
+    notices,
+    (item) => (item.kind === 'tool' ? [item.id] : item.kind === 'activity' ? item.items.flatMap((i) => (i.kind === 'tool' ? [i.id] : [])) : []),
+    (notice): BlockedItem => ({ kind: 'blocked', key: `blocked:${notice.code}`, at: notice.at, notice }),
+  );
 
 /** When an item was written (an activity group: its first step), or null when it isn't known. */
 const renderAt = (item: RenderItem): number | null => (item.kind === 'activity' ? (item.items.find((i) => i.at !== null)?.at ?? null) : item.at);

@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { blockedNotices } from '@seshboard/protocol/bridge';
 import type { CompanionRelay } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { useSecondClock } from '../../lib/secondClock.ts';
@@ -15,7 +16,7 @@ import type { RowStatus } from '../../state/sidebarRows.ts';
 import { PROVIDER_ICONS } from '../providers/ProviderMark.tsx';
 import { agentNameOf } from '../sidebar/rowLabel.ts';
 import { formatDuration } from '../transcript/ActivityGroup.tsx';
-import { buildDisplayItems, groupActivity, type RenderItem } from '../transcript/displayItems.ts';
+import { buildDisplayItems, groupActivity, withBlockedCards, type RenderItem } from '../transcript/displayItems.ts';
 import { FileLinksProvider } from '../transcript/FileLink.tsx';
 import { TranscriptItem } from '../transcript/TranscriptItem.tsx';
 import { useMarkRead } from '../transcript/useMarkRead.ts';
@@ -58,7 +59,7 @@ export function JobSessionThread({ job, status, relays, onReply }: { job: string
   // In place of the conversation: its computer away or refusing it, as a line that says why and where to change it.
   const blocked = source.kind === 'blocked' ? source.line : source.kind === 'remote' && remote.error ? remoteReadRefusal(source.computerName, remote.error) : null;
   const display = useMemo(() => buildDisplayItems(messages), [messages]);
-  const grouped = useMemo<RenderItem[]>(() => groupActivity(display), [display]);
+  const grouped = useMemo<RenderItem[]>(() => withBlockedCards(groupActivity(display), blockedNotices(messages)), [display, messages]);
   const [turns, setTurns] = useState(THREAD_TURNS);
   const shown = useMemo(() => compactThread(grouped, turns), [grouped, turns]);
   // What it does now, in the same words as its card (`liveLine`): the call its host says it is in.

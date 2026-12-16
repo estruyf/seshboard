@@ -25,6 +25,7 @@ export * from "./retention.ts";
 export * from "./autoModel.ts";
 export * from "./appIcons.ts";
 export * from "./browserSites.ts";
+export * from "./blocked.ts";
 export * from "./orchestrator.ts";
 export * from "./companions.ts";
 export * from "./companionFaces.ts";
@@ -661,10 +662,10 @@ export interface Preferences {
    */
   browserControl: boolean;
   /**
-   * Settings › Browser › Agents: "Allow scripts in pages". On (with browser control), sessions started or resumed
-   * after the change also get `evaluate` (a script in the page, with its globals and your login) and `network` (the
-   * page's requests and their bodies). Pages on this computer run them at once; any other site asks on a card of its
-   * own. Off by default; turning it off refuses both at once, even in sessions that list them.
+   * Settings › Browser › Agents: "Allow scripts in pages". On (with browser control), agents may run `evaluate` (a
+   * script in the page, with its globals and your login) and `network` (the page's requests and their bodies). Pages on
+   * this computer run them at once; any other site asks on a card of its own. Off by default. It counts at once, on and
+   * off: every session lists both tools, and off, they are refused.
    */
   browserScripts: boolean;
   /**

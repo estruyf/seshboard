@@ -3,7 +3,7 @@ import { chmodSync, mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BROWSER_SOCKET_ENV, BROWSER_TOKEN_ENV, BROWSER_TOOLS, SharedTabAction, browserAccess, siteLabel, type BrowserAnswer, type BrowserAsk, type BrowserBridgeRequest, type BrowserTool, type BrowserToolRequest, type BrowserToolResult } from '@seshboard/protocol';
+import { BROWSER_SOCKET_ENV, BROWSER_TOKEN_ENV, BROWSER_TOOLS, SharedTabAction, blockedResult, browserAccess, siteLabel, type BrowserAnswer, type BrowserAsk, type BrowserBridgeRequest, type BrowserTool, type BrowserToolRequest, type BrowserToolResult } from '@seshboard/protocol';
 import type { McpStdioServer } from '../providers/provider.ts';
 import type { SharedTabs } from '../companion/sharedTabs.ts';
 
@@ -31,7 +31,9 @@ export interface BrowserBridgeDeps {
   where(sessionId: string, tool: BrowserTool, args: Record<string, unknown>): Promise<{ url: string | null; profile: string | null; target?: string | null }>;
   /** The sites the session's project allows, for the tools and for scripts; `project` is false outside an added project. */
   sites(sessionId: string): { sites: readonly string[]; scriptSites: readonly string[]; project: boolean };
-  /** Settings › Browser › Allow scripts in pages, now: off, evaluate and network are refused even in sessions that list them. */
+  /** Agents may use the browser, now: off, every tool is refused, also in sessions that started with them. */
+  enabled(): boolean;
+  /** Settings › Browser › Allow scripts in pages, now: every session lists evaluate and network, and off, they are refused. */
   scripts(): boolean;
   /** Asks you in the session's permission card: to use a site, or to run scripts on it. */
   ask(sessionId: string, ask: BrowserAsk): Promise<BrowserAnswer>;
@@ -96,6 +98,8 @@ export class BrowserBridge {
     if (!sessionId) return fail('These browser tools are not tied to a session in Seshboard.');
     if (!(BROWSER_TOOLS as readonly string[]).includes(request.tool)) return fail(`No browser tool called ${request.tool}.`);
     const tool = request.tool as BrowserTool;
+    // Before the other checks: with the browser off, that is what the agent and the conversation's card should say.
+    if (!this.deps.enabled()) return blockedResult('browser-off');
     // `profileId` and `profileName` are the bridge's own, never the agent's: it names a profile, the bridge finds it.
     const { profileId: _id, profileName: _name, ...given } = request.args && typeof request.args === 'object' ? request.args : {};
     let args: Record<string, unknown> = given;
@@ -152,7 +156,7 @@ export class BrowserBridge {
     const { sites, scriptSites, project } = this.deps.sites(sessionId);
     const ours = this.sessionAllowed.get(sessionId);
     const access = browserAccess({ tool, url: where.url, scripts: this.deps.scripts(), sites, scriptSites, sessionSites: [...(ours?.site ?? [])], sessionScriptSites: [...(ours?.scripts ?? [])] });
-    if ('refuse' in access) return fail(access.refuse);
+    if ('blocked' in access) return blockedResult(access.blocked);
     if ('ask' in access) {
       const answer = await this.deps.ask(sessionId, { kind: access.ask, site: access.site, tool, input: given, profile: where.profile, ...(where.target ? { target: where.target } : {}), project });
       if (answer === 'deny') {

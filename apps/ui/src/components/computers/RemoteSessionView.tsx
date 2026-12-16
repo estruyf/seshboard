@@ -46,6 +46,8 @@ import { useTaskStrip } from '../../state/taskStripStore.ts';
 import { Menu, type MenuEntry } from '../Menu.tsx';
 import { ProjectIcon } from '../ProjectIcon.tsx';
 import { OVERLAY_SELECTOR } from '../session/permissionKeys.ts';
+import { blockedNotices, withBlocked } from '@seshboard/protocol/bridge';
+import { BlockedCard } from '../transcript/BlockedCard.tsx';
 import { ClampedPrompt } from '../transcript/ClampedPrompt.tsx';
 import { LinkedText } from '../transcript/LinkedText.tsx';
 import { WorkingPanel } from '../ui/WorkingPanel.tsx';
@@ -312,7 +314,17 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   // A companion's chat there: its cards between the messages, by time, as in its chat there (#424, board 23).
   const companion = useRemoteCompanionOf(computer.id, session.id);
   const companionCards = useRemoteCompanionCards(client, computer, companion?.id ?? null);
-  const rows = useMemo(() => withCompanionCards(items, messages, companionCards, !hasMore), [items, messages, companionCards, hasMore]);
+  // What Seshboard stopped there: its card says what to do on that computer.
+  const rows = useMemo(
+    () =>
+      withBlocked(
+        withCompanionCards(items, messages, companionCards, !hasMore),
+        blockedNotices(messages),
+        (row) => (row.kind === 'tools' ? row.tools.map((t) => t.id) : []),
+        (notice) => ({ kind: 'blocked' as const, key: `blocked:${notice.code}`, notice }),
+      ),
+    [items, messages, companionCards, hasMore],
+  );
   const cardCompanion = useMemo(() => (companion ? cardCompanionOf(companion) : null), [companion]);
   /** Claude's last reply, for Copy last reply in the ⋯ menu. */
   const lastReply = items.findLast((item) => item.kind === 'text')?.text ?? null;
@@ -639,7 +651,9 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
               </Button>
             )}
             {rows.map((item) =>
-              item.kind === 'card' ? (
+              item.kind === 'blocked' ? (
+                <BlockedCard key={item.key} notice={item.notice} sessionId={rowId} />
+              ) : item.kind === 'card' ? (
                 cardCompanion && (
                   <RemoteCardHandlers key={item.key} client={client} computerId={id} companionId={cardCompanion.id}>
                     <CompanionCardView companion={cardCompanion} card={item.card} />

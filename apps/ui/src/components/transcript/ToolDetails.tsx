@@ -4,6 +4,7 @@ import { languageFromPath } from '../../lib/highlight.ts';
 import { useContext } from 'react';
 import { openAgents } from '../../state/agentsPanelStore.ts';
 import { openCommands } from '../../state/commandsPanelStore.ts';
+import { withoutMarker } from '@seshboard/protocol/bridge';
 import { backgroundTaskOf } from './commandRuns.ts';
 import { Button } from '../ui/Button.tsx';
 import { DiffView } from './DiffView.tsx';
@@ -89,7 +90,7 @@ export function ToolDetails({ item, cwd, sessionId, withDiffAndImages = false }:
             item.result.isError ? 'bg-error/10 text-error' : 'bg-code text-text/85'
           }`}
         >
-          {item.result.text || '(no output)'}
+          {withoutMarker(item.result.text) || '(no output)'}
           {item.result.truncated && '\n… (output shortened)'}
         </pre>
       )}

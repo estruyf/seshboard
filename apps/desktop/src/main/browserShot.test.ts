@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { shotAttempts, shotFailure, shotFailureText } from './browserShot.ts';
+import { shotAttempts, shotFailure, shotFailureText, shotRefusal } from './browserShot.ts';
 
 const onScreen = { onScreen: true, windowHidden: false };
 const parked = { onScreen: false, windowHidden: false };
@@ -29,6 +29,16 @@ describe('shotFailure', () => {
   it('knows a page held by another debugger, and anything else', () => {
     expect(shotFailure('debugger')).toBe('busy');
     expect(shotFailure('Something new')).toBe('other');
+  });
+});
+
+describe('shotRefusal', () => {
+  it('carries the panel’s code only when the panel is what is missing', () => {
+    expect(shotRefusal(parked, ['UnknownVizError', 'timeout'])).toMatchObject({ error: true, blocked: 'browser-hidden' });
+    for (const result of [shotRefusal(parked, ['Frame Gone']), shotRefusal({ onScreen: false, windowHidden: true }, ['UnknownVizError']), shotRefusal(onScreen, ['UnknownVizError'])]) {
+      expect(result.error).toBe(true);
+      expect(result.blocked).toBeUndefined();
+    }
   });
 });
 

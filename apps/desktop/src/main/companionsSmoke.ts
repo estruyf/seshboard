@@ -2,6 +2,7 @@ import type { BrowserWindow } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { blockedResult, toCallToolResult } from '@seshboard/protocol/bridge';
 import { setFieldValue, settle, until, waitInPage } from './pageDriver.ts';
 import { MOD_MODIFIER } from './smokeKeys.ts';
 
@@ -965,7 +966,13 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
   records.push(second1, record('assistant', [{ type: 'text', text: 'The second one finished too.' }]));
   deps.live(ownId, records);
   // The first job's own conversation, as its agent would have written it: its thread shows the session itself (board 16).
-  deps.live(first, [record('user', 'Fix the smoke redirect.'), record('assistant', [{ type: 'text', text: 'I fixed the redirect in sso/redirect.ts.' }])]);
+  // One of its calls was stopped, with scripts in pages off: the thread has the card, as the session itself does.
+  deps.live(first, [
+    record('user', 'Fix the smoke redirect.'),
+    record('assistant', [{ type: 'text', text: 'I fixed the redirect in sso/redirect.ts.' }]),
+    record('assistant', [{ type: 'tool_use', id: 'toolu_smoke_stopped', name: 'mcp__browser__evaluate', input: { script: 'document.title' } }]),
+    record('user', [{ type: 'tool_result', tool_use_id: 'toolu_smoke_stopped', content: toCallToolResult(blockedResult('scripts-off')).content, is_error: true }]),
+  ]);
   const chat = `document.querySelector('[data-current-session="${ownId}"]')`;
   const card = (id: string) => `${chat}?.querySelector('[data-transcript] [data-companion-job-card="${id}"]')`;
   const thread = (id: string) => `${chat}?.querySelector('[data-companion-thread="${id}"]')`;
@@ -1018,6 +1025,7 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     if (!(await waitInPage(win, `${sessionShown} && !${chat}.querySelector('[data-companion-job-echo="${first}"]') && !${chat}.querySelector('[data-job-tray-card="${first}"] [data-job-tray-new]')`, 5_000))) return `the echo did not open its thread on the session’s own messages, or stayed (${String(await js(win, `JSON.stringify({ thread: !!${thread(first)}, body: ${thread(first)}?.querySelector('[data-job-thread-session]')?.innerText.slice(0, 200) ?? null, echo: !!${chat}.querySelector('[data-companion-job-echo="${first}"]') })`))})`;
     const startedLine = `${thread(first)}?.querySelector('[data-job-thread-started="${opening.uuid}"]')`;
     if (!(await waitInPage(win, `(${startedLine}?.innerText ?? '').includes('Started by ${name} from your message:') && (${startedLine}?.innerText ?? '').includes('Fix the smoke redirect, start') && !!${startedLine}?.querySelector('[data-job-thread-see]')`, 3_000))) return `the thread has no "Started by ${name} from your message" line with See (${String(await js(win, `${thread(first)}?.querySelector('[data-job-thread-started]')?.outerHTML.slice(0, 300) ?? 'none'`))})`;
+    if (!(await waitInPage(win, `!!${thread(first)}?.querySelector('[data-blocked-card="scripts-off"] [data-blocked-switch]')`, 3_000))) return 'the thread has no card for the call Seshboard stopped';
     await deps.shotBoth('companion-thread');
     // At 1280px: the thread sits beside the overview only with 1000px for both, counting a panel the rail opened.
     const room = `(() => { const s = ${chat}; const col = s.querySelector('[data-chat-column]'); const t = s.querySelector('[data-companion-thread]'); const body = col.parentElement; const parts = [...body.children].flatMap((el) => (getComputedStyle(el).display === 'contents' ? [...el.children] : [el])); const beside = parts.filter((el) => el !== col && el !== t).reduce((w, el) => w + el.getBoundingClientRect().width, 0); return { mode: t?.dataset.companionThreadMode ?? null, room: Math.round(body.getBoundingClientRect().width - beside), beside: Math.round(beside), overflow: body.scrollWidth > body.clientWidth + 1, rail: !!s.querySelector('[data-tool-rail]') }; })()`;

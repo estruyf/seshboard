@@ -342,11 +342,11 @@ process.parentPort.on('message', (event) => {
     engine.setHelperModel(sanitizeHelperModel((data as { choice?: unknown }).choice));
     return;
   }
-  // Settings › Browser › Allow Seshboard to control the browser: the `browser` server to start, or null.
+  // Settings › Browser › Allow Seshboard to control the browser: the `browser` server to start, or null; and Allow scripts in pages.
   if (data?.type === 'browserControl') {
     const server = (data as { server?: { command?: unknown; args?: unknown; env?: unknown } | null }).server;
     const valid = server && typeof server.command === 'string' && Array.isArray(server.args) && server.args.every((a) => typeof a === 'string') && server.env && typeof server.env === 'object';
-    engine.setBrowserControl(valid ? { command: server.command as string, args: server.args as string[], env: server.env as Record<string, string> } : null);
+    engine.setBrowserControl(valid ? { command: server.command as string, args: server.args as string[], env: server.env as Record<string, string> } : null, (data as { scripts?: unknown }).scripts === true);
     return;
   }
   // The orchestrator's `orchestrator` server (docs/orchestrator.md), for sessions started or resumed as one.

@@ -132,7 +132,8 @@ import { commandForTask } from './commandRuns.ts';
 import { useCommandRuns } from './useCommandRuns.ts';
 import { backgroundSummary } from './backgroundTasks.ts';
 import { PromptExpansionContext, type PromptExpansion } from './ClampedPrompt.tsx';
-import { buildDisplayItems, groupActivity, isOwnThinking, withCompanionAsks, withTimed, type DisplayItem, type RenderItem } from './displayItems.ts';
+import { blockedNotices } from '@seshboard/protocol/bridge';
+import { buildDisplayItems, groupActivity, isOwnThinking, withBlockedCards, withCompanionAsks, withTimed, type DisplayItem, type RenderItem } from './displayItems.ts';
 import { useCompanionAnswers } from '../../state/companionAnswersStore.ts';
 import { inlineQuestions, showsInline } from '../../state/companionQuestions.ts';
 import { useCompanionRelays, useCompanionReplies } from '../../state/companionReplyStore.ts';
@@ -551,6 +552,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     }
   }, [actionTerminals, sessionId]);
   const items = useMemo(() => buildDisplayItems(messages), [messages]);
+  /** What Seshboard stopped in this session, one card per reason. */
+  const blocked = useMemo(() => blockedNotices(messages), [messages]);
   const replyImages = useMemo(() => replyImageGalleries(items), [items]);
   /** What Auto picked when this session started (null: it didn't). */
   const autoPick = useSessionAutoPick(sessionId);
@@ -1001,8 +1004,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const companionCards = useCompanionCards(chatCompanion?.id ?? null, chatCompanion !== null);
   const cardItems = useMemo(() => companionCards.map((card) => ({ kind: 'companion-card' as const, key: `companion-card:${card.id}`, at: card.at, card })), [companionCards]);
   const allRenderItems = useMemo<RenderItem[]>(
-    () => withTimed(withCompanionAsks(toolActivity === 'summary' ? groupActivity(items, (item) => opensThinking(item) || (item.kind === 'tool' && memoryWriteOf(item.name, item.input, memoryFolders) !== null), folded) : items, companionAsks), [...inlineItems, ...relayItems, ...cardItems]),
-    [items, toolActivity, opensThinking, memoryFolders, folded, companionAsks, inlineItems, relayItems, cardItems],
+    () => withTimed(withCompanionAsks(withBlockedCards(toolActivity === 'summary' ? groupActivity(items, (item) => opensThinking(item) || (item.kind === 'tool' && memoryWriteOf(item.name, item.input, memoryFolders) !== null), folded) : items, blocked), companionAsks), [...inlineItems, ...relayItems, ...cardItems]),
+    [items, blocked, toolActivity, opensThinking, memoryFolders, folded, companionAsks, inlineItems, relayItems, cardItems],
   );
   const started = chatCompanion?.started;
   const jobs = useMemo(() => {
@@ -1077,7 +1080,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   }, [renderItems, autoPick]);
 
   // The run of steps Claude is on now (summary mode).
-  const lastRender = renderItems.at(-1);
+  // A blocked card sits under the run it stopped, which the agent may go on with.
+  const lastRender = renderItems.findLast((item) => item.kind !== 'blocked');
   const activeGroupKey = working && lastRender?.kind === 'activity' ? lastRender.key : null;
   const finishedByReply = useMemo(() => {
     const map = new Map<string, Turn>();

@@ -528,6 +528,27 @@ export function runPhoneQuoteStep(): Promise<string> {
 }
 
 /**
+ * A call Seshboard stopped (scripts in pages off, scripts/remote-demo.ts) has a card in the session: what the agent
+ * wanted, what to turn on at the computer, and no switch, since a phone can't change the computer's settings.
+ */
+export function runPhoneBlockedStep(shot?: (win: BrowserWindow, name: string) => Promise<void>): Promise<string> {
+  return onPhone(async (js, win) => {
+    const row = "[...document.querySelectorAll('[data-remote-list] [data-remote-session]')].find((r) => r.innerText.includes('Explain the tile renderer'))";
+    if (!(await waitInPage(win, `Boolean(${row})`, 10_000))) return 'the session with the stopped call is not in the list';
+    await js(`${row}.click()`);
+    const card = "document.querySelector('[data-remote-session-view] [data-remote-blocked=\"scripts-off\"][data-blocked-state=\"open\"]')";
+    if (!(await waitInPage(win, `Boolean(${card})`, 5_000))) return 'the stopped call has no card';
+    await js(`${card}.scrollIntoView({ block: 'center' })`);
+    const text = ((await js(`${card}.innerText`)) as string).replace(/\s+/g, ' ');
+    if (!text.includes('Do this on the computer: turn on Settings › Browser › Allow scripts in pages.')) return `the card says "${text}"`;
+    if (await js(`Boolean(${card}.querySelector('button, [role=switch]'))`)) return 'the card has a button, which a phone cannot back up';
+    if (await js("document.querySelector('[data-remote-session-view]').innerText.includes('[seshboard:')")) return 'the marker shows in the conversation';
+    await shot?.(win, 'phone-blocked.png');
+    return `ok: "${text}"`;
+  });
+}
+
+/**
  * A path in a finished reply to a file Claude wrote on the computer (scripts/remote-demo.ts writes `review.md`) is a
  * link: a tap opens the file in a sheet, read by the computer (`files.read`), and the back gesture closes it.
  */
