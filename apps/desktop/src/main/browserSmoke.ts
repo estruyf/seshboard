@@ -850,7 +850,9 @@ export async function runBrowserPaletteStep(win: BrowserWindow, deps: BrowserSmo
 
   // A page whose process stops loads again by itself.
   const stopped = page;
-  stopped.forcefullyCrashRenderer();
+  // On Linux that call can leave the old process running, stuck. A kill is what a page ended for its memory gets.
+  if (process.platform === 'linux') process.kill(stopped.getOSProcessId(), 'SIGKILL');
+  else stopped.forcefullyCrashRenderer();
   const answers = async (contents: WebContents) => (await Promise.race([contents.executeJavaScript('document.title').catch(() => ''), new Promise((resolve) => setTimeout(() => resolve(''), 500))])) === 'Smoke browser two';
   let back = false;
   for (const started = Date.now(); !back && Date.now() - started < 8_000; await new Promise((resolve) => setTimeout(resolve, 200))) {
@@ -862,7 +864,7 @@ export async function runBrowserPaletteStep(win: BrowserWindow, deps: BrowserSmo
     }
   }
   if (!back) {
-    // What there is to see (only on Linux in CI so far): the stopped page, the other pages, and what the tab shows.
+    // What there is to see: the stopped page, the other pages, and what the tab shows.
     const pages = webContents.getAllWebContents().filter((c) => c.getType() === 'webview' && !c.isDestroyed()).map((c) => `${JSON.stringify(c.getTitle())}${c.isCrashed() ? ' (stopped)' : ''}${c.isLoading() ? ' (loading)' : ''}`);
     const shown = (await js(`${q('[data-browser-view] [data-web-preview-crashed]')} ? 'the stopped notice' : ${q('[data-browser-view] [data-web-preview-stop]')} ? 'loading' : 'the page'`)) as string;
     return `a stopped page did not load again by itself (the page ${stopped.isDestroyed() ? 'is gone' : stopped.isCrashed() ? 'is still stopped' : 'runs again'}, the tab shows ${shown}; pages: ${pages.join(', ') || 'none'})`;
