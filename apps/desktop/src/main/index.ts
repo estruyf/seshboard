@@ -7,7 +7,7 @@ import { homedir, tmpdir } from 'node:os';
 import { createConnection } from 'node:net';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, ipcMain, Menu, MessageChannelMain, nativeImage, Notification, nativeTheme, powerMonitor, powerSaveBlocker, protocol, screen, shell, systemPreferences, Tray, webContents as electronWebContents, type MenuItemConstructorOptions, type NativeImage } from 'electron';
-import { APP_ICONS, DEFAULT_PREFERENCES, IMAGE_EXTENSIONS, IpcChannel, MENU_BAR_QUERY, isPaused, pauseUntil, untilTurnedOff, QUICK_START_QUERY, REMOTE_LOG_FILE, isSoundId, isThemeId, POPOUT_QUERY, BROWSER_POPOUT_QUERY, resolveSound, sanitizePreferences, withSoundColumn, type AppInfo, type DeepLinkMessage, type StartFromPageRequest, type MainWindowRequest, type MenuBarCommand, type NotificationPause, type NotificationPermission, type OpenAtLogin, type Preferences, type RendererReadyReport, type SessionView, type BrowserTabsHandoff, type ShellCommandResult, type BrowserExtensionHostResult, type ThemeCommand, type UpdateCommand, type UpdateState, type BrowserToolRequest, type QuickStartScreenshot } from '@seshboard/protocol/bridge';
+import { APP_ICONS, asksSkimMarks, DEFAULT_PREFERENCES, IMAGE_EXTENSIONS, IpcChannel, MENU_BAR_QUERY, isPaused, pauseUntil, untilTurnedOff, QUICK_START_QUERY, REMOTE_LOG_FILE, isSoundId, isThemeId, POPOUT_QUERY, BROWSER_POPOUT_QUERY, resolveSound, sanitizePreferences, withSoundColumn, type AppInfo, type DeepLinkMessage, type StartFromPageRequest, type MainWindowRequest, type MenuBarCommand, type NotificationPause, type NotificationPermission, type OpenAtLogin, type Preferences, type RendererReadyReport, type SessionView, type BrowserTabsHandoff, type ShellCommandResult, type BrowserExtensionHostResult, type ThemeCommand, type UpdateCommand, type UpdateState, type BrowserToolRequest, type QuickStartScreenshot } from '@seshboard/protocol/bridge';
 import { isAbsolutePath, isLocalAbsolutePath, isSameOrInside } from '@seshboard/protocol/paths';
 import type { RemoteContract } from '@seshboard/protocol';
 import { mainPortTransport } from '../shared/mainPortTransport.ts';
@@ -416,8 +416,8 @@ function sendEngineSettings(prefs: Preferences): void {
   engine?.sendStanding({ type: 'mods', show: prefs.showMods });
   // Settings › New sessions › Use Claude in Chrome: sessions started or resumed from now on get --chrome.
   engine?.sendStanding({ type: 'chrome', enabled: prefs.chrome });
-  // Settings › Conversation › Let the agent mark its key sentences: sessions started or resumed from now on.
-  engine?.sendStanding({ type: 'skimMarks', enabled: prefs.skimMarks });
+  // Settings › Conversation › Let the agent mark its key sentences, in Skim only: sessions started or resumed from now on.
+  engine?.sendStanding({ type: 'skimMarks', enabled: asksSkimMarks(prefs) });
   // Settings › Conversation › Show thinking: Claude Code sessions started or resumed from now on send their thinking as text.
   engine?.sendStanding({ type: 'showThinking', enabled: prefs.showThinking });
   // Settings › Conversation › Helper model: the provider model the helpers ask in place of Haiku (null: Haiku).
@@ -6692,7 +6692,12 @@ async function remoteSessionExtras(win: BrowserWindow, row: string): Promise<str
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const click = (selector: string) => js(`document.querySelector(${JSON.stringify(selector)})?.click()`);
   const view = '[data-remote-session="a0000000-0000-4000-8000-000000000005"]';
-  if (!(await waitInPage(win, `document.querySelector('${view} [data-catchup-slot]')`, 5_000))) return 'the finished remote session shows no catch-up';
+  // Catch-up summaries are off by default: on for this check only.
+  const summaries = preferences.get().catchUpSummaries;
+  updatePreferences({ catchUpSummaries: true });
+  const caughtUp = await waitInPage(win, `document.querySelector('${view} [data-catchup-slot]')`, 5_000);
+  updatePreferences({ catchUpSummaries: summaries });
+  if (!caughtUp) return 'the finished remote session shows no catch-up';
 
   // Changes: the files there, a diff, and a commit the hook turns down.
   await click(`${view} [data-remote-changes]`);
@@ -10356,15 +10361,22 @@ async function runSkimMarksStep(win: BrowserWindow): Promise<string> {
   const back = (await js(`document.querySelector('${view}')?.dataset.currentSession ?? null`)) as string | null;
   const id = (await js(`[...document.querySelectorAll('[data-session-id]')].find((row) => row.textContent.includes('Speed up the checkout page'))?.dataset.sessionId ?? null`)) as string | null;
   if (!id) return 'ok: not the demo home, so no marked reply';
-  if (preferences.get().conversationView !== 'skim') return `failed: the view is ${preferences.get().conversationView}`;
+  // Full is the default: Skim is on for this step only.
+  const wasView = preferences.get().conversationView;
   try {
+    updatePreferences({ conversationView: 'skim' });
     await open(id);
     if (!(await waitInPage(win, `document.querySelector('${view}')?.dataset.currentSession === ${JSON.stringify(id)} && document.querySelector('${view} [data-skim-fade-row]')`, 5_000))) return 'failed: the marked reply did not fade by its marks';
     if (((await js(`document.querySelector('${view} [data-transcript]')?.innerText ?? ''`)) as string).includes('keep:')) return 'failed: the keep line shows';
     if (await js(`${faded}.some((el) => el.innerText.includes('One more thing changed'))`)) return 'failed: a quoted sentence faded';
     if (!(await js(`${faded}.some((el) => el.innerText.includes('I kept the hook small'))`))) return 'failed: a sentence the line left out did not fade';
-    return `ok: ${await js(`${faded}.length`)} faded by the keep line, the line hidden`;
+    const count = (await js(`${faded}.length`)) as number;
+    updatePreferences({ conversationView: 'full' });
+    if (!(await waitInPage(win, `${faded}.length === 0`, 3_000))) return 'failed: Full still fades';
+    if (((await js(`document.querySelector('${view} [data-transcript]')?.innerText ?? ''`)) as string).includes('keep:')) return 'failed: the keep line shows in Full';
+    return `ok: ${count} faded by the keep line, none in Full, the line hidden in both`;
   } finally {
+    updatePreferences({ conversationView: wasView });
     if (back && back !== id) await open(back);
   }
 }
@@ -10474,12 +10486,14 @@ async function runConversationViewStep(win: BrowserWindow): Promise<string> {
   const back = (await js(`document.querySelector('${view}')?.dataset.currentSession ?? null`)) as string | null;
   const hero = (await js(`[...document.querySelectorAll('[data-session-id]')].find((row) => row.innerText.includes('Add dark mode toggle'))?.dataset.sessionId ?? null`)) as string | null;
   if (!hero) return 'ok: not the demo home, so no session to skim';
-  if (preferences.get().conversationView !== 'skim') return `failed: the default is ${preferences.get().conversationView}`;
+  const wasView = preferences.get().conversationView;
   const openReply = async () => {
     await open(hero);
     return waitInPage(win, `document.querySelector('${view}')?.dataset.currentSession === ${JSON.stringify(hero)} && document.querySelector('${view} [data-folded-messages]')`, 5_000);
   };
   try {
+    // Full is the default: Skim is on for this step only, and Full and Skim are both switched to below.
+    updatePreferences({ conversationView: 'skim' });
     if (!(await openReply())) return 'failed: the finished turn did not fold';
     // A side panel an earlier step left open (Files) covers the conversation in the narrow window below: Hide panel.
     await hideSidePanel(win);
@@ -10579,7 +10593,7 @@ async function runConversationViewStep(win: BrowserWindow): Promise<string> {
 
     return `ok: stats "${stats}", faded by its keep line, folded and opened, the fade in light and dark and a narrow pane, Show all text kept, find and reading mode on the whole text, Full and Skim switched`;
   } finally {
-    if (preferences.get().conversationView !== 'skim') updatePreferences({ conversationView: 'skim' });
+    updatePreferences({ conversationView: wasView });
     if (back && back !== hero) await open(back);
   }
 }
@@ -16860,6 +16874,50 @@ async function runHomeStartStep(win: BrowserWindow): Promise<string> {
  * sidebar's Quickest to unblock groups the sessions. Read-only: nothing is committed, archived, marked read or sent.
  */
 async function runCatchUpStep(win: BrowserWindow): Promise<string> {
+  const was = preferences.get().catchUpSummaries;
+  try {
+    updatePreferences({ catchUpSummaries: true });
+    const on = await checkCatchUpOn(win);
+    if (!on.startsWith('ok') || on.includes('skipped')) return on;
+    updatePreferences({ catchUpSummaries: false });
+    const off = await checkCatchUpOff(win);
+    return off.startsWith('ok') ? `${on}; with summaries off, ${off.slice('ok: '.length)}` : `with summaries off, ${off}`;
+  } finally {
+    updatePreferences({ catchUpSummaries: was });
+  }
+}
+
+/**
+ * Summaries off (the default): no banner or strip by itself, Catch up on this session still opens the banner, made from
+ * the tool calls, Space works its Details, and folding it takes it away. Leaves the banner open, as the checks with
+ * summaries on do.
+ */
+async function checkCatchUpOff(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const view = `[data-current-session="${smokeSessionId}"]`;
+  const banner = `document.querySelector('${view} [data-catchup-banner]')`;
+  const details = `document.querySelector('${view} [data-catchup-banner] [data-catchup-details]')`;
+  const none = `!document.querySelector('${view} [data-catchup-banner], ${view} [data-catchup-strip]')`;
+  await js(`document.querySelector('${view} [data-catchup-collapse]')?.click()`);
+  if (!(await waitInPage(win, none, 3_000))) return 'a folded catch-up still shows its strip';
+  if (!(await openPalette(win, 'K', ['meta'], 'commands'))) return '⌘K did not open the commands';
+  await setFieldValue(win, '[data-palette-input]', 'Catch up on this session');
+  if (!(await waitInPage(win, "document.querySelector('[data-palette-command=\"build-catch-up\"]')", 3_000))) {
+    await closePalette(win);
+    return 'the palette did not offer Catch up on this session';
+  }
+  await js("document.querySelector('[data-palette-command=\"build-catch-up\"]').click()");
+  if (!(await waitInPage(win, `${banner} && ${details}`, 15_000))) return 'Catch up on this session opened no banner with its Details';
+  if (!(await js(`${details}.innerText.trim().length > 0`))) return 'the banner has no lines';
+  await js('document.activeElement?.blur?.(); true');
+  pressKey(win, 'Space');
+  if (!(await waitInPage(win, `${banner} && !${details}`, 3_000))) return 'Space did not close the Details';
+  pressKey(win, 'Space');
+  if (!(await waitInPage(win, details, 3_000))) return 'Space did not open the Details again';
+  return 'ok: no strip once folded, Catch up on this session opened the banner, Space closed and opened its Details';
+}
+
+async function checkCatchUpOn(win: BrowserWindow): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const has = (selector: string) => js(`!!document.querySelector(${JSON.stringify(selector)})`) as Promise<boolean>;
   if (!smokeSessionId) return 'failed: no smoke session was opened';
@@ -20777,7 +20835,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('remote app on a phone: what a trigger started has the bolt and says which trigger', () => runPhoneTriggerStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: an orchestrator’s bar opens its overview, a session in it opens, and the way back', () => runPhoneOrchestratorStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: companions in a strip on Home, a chat with Rename, Pause and Notes, Started by Nova', () => runPhoneCompanionsStep(shot), { timeoutMs: 75_000 });
-  await step("remote app on a phone: a finished session's catch-up shows the prompt's title without #, and with Show catch-up first off opens on the conversation", runPhoneCatchUpStep, { timeoutMs: 75_000 });
+  await step("remote app on a phone: a finished session's catch-up shows the prompt's title without #, and it opens on the conversation unless Show catch-up first is on", runPhoneCatchUpStep, { timeoutMs: 75_000 });
   await step("remote app on a phone: a session's ⋯ has Ask about this session", runPhoneSessionMoreStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: Quote under a reply, over a selection and in Read', runPhoneQuoteStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: a call Seshboard stopped has a card that says what to do on the computer', () => runPhoneBlockedStep(shot), { timeoutMs: 75_000 });

@@ -1,4 +1,4 @@
-import { parsePeerMessage, withoutContext } from '@seshboard/protocol';
+import { parsePeerMessage, skimMarks, withoutContext } from '@seshboard/protocol';
 import type { RawSessionMessage } from '../claude/transcript.ts';
 
 /** One tool call of a turn, as much of it as the catch-up needs. */
@@ -25,7 +25,7 @@ export interface Turn {
   id: string;
   /** The prompt that started this piece of work (see `askOf`). */
   ask: string;
-  /** Claude's last reply in the turn. */
+  /** Claude's last reply in the turn, without Skim's keep line: the rules read how it ends (a question). */
   finalText: string;
   tools: ToolCall[];
   /** The last plan of the session (ExitPlanMode), if it had one. */
@@ -139,7 +139,7 @@ export function lastTurn(messages: readonly RawSessionMessage[]): Turn | null {
   let finalText = '';
   for (const message of turn) {
     for (const block of blocksOf(message)) {
-      if (message.type === 'assistant' && block.type === 'text' && typeof block.text === 'string' && block.text.trim()) finalText = block.text.trim();
+      if (message.type === 'assistant' && block.type === 'text' && typeof block.text === 'string' && block.text.trim()) finalText = skimMarks(block.text).text.trim();
       if (message.type === 'assistant' && block.type === 'tool_use') {
         const input = (block.input ?? {}) as Record<string, unknown>;
         const str = (v: unknown) => (typeof v === 'string' && v ? v : null);

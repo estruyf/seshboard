@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { sanitizeHelperModel } from './autoModel.ts';
-import { DEFAULT_PREFERENCES, NAV_RAIL_ITEMS, DEFAULT_SOUNDS, FILE_LINK_CLICK_REVISION, mergePreferences, preferencesFromDisk, resolveSound, sanitizePreferences, type SoundList, type SoundPrefs } from './bridge.ts';
+import { asksSkimMarks, DEFAULT_PREFERENCES, NAV_RAIL_ITEMS, NEW_USER_PREFERENCES, DEFAULT_SOUNDS, FILE_LINK_CLICK_REVISION, mergePreferences, preferencesFromDisk, resolveSound, sanitizePreferences, type SoundList, type SoundPrefs } from './bridge.ts';
 
 describe('contextWarning preference', () => {
   it('warns about a large context from 60%, and asks on quitting only once until turned on', () => {
@@ -484,5 +484,24 @@ describe('the helper model preference', () => {
     expect(sanitizePreferences({ helperModel: { profileId: 'p' } })).toEqual({ helperModel: null });
     expect(sanitizePreferences({})).toEqual({});
     expect(DEFAULT_PREFERENCES.helperModel).toBeNull();
+  });
+});
+
+describe('catch-up and Skim, off by default', () => {
+  it('a fresh install has no catch-up summaries and the conversation in full', () => {
+    const fresh = { ...DEFAULT_PREFERENCES, ...NEW_USER_PREFERENCES, ...preferencesFromDisk(undefined) };
+    expect(fresh).toMatchObject({ catchUpSummaries: false, conversationView: 'full', skimMarks: true });
+  });
+
+  it('what was saved stays, on as well as off', () => {
+    for (const saved of [{ catchUpSummaries: true, conversationView: 'skim' }, { catchUpSummaries: false, conversationView: 'full' }]) {
+      expect({ ...DEFAULT_PREFERENCES, ...preferencesFromDisk({ minimalMode: false, ...saved }) }).toMatchObject(saved);
+    }
+  });
+
+  it('asks for the keep line only in Skim, with the switch on', () => {
+    expect(asksSkimMarks({ conversationView: 'skim', skimMarks: true })).toBe(true);
+    expect(asksSkimMarks({ conversationView: 'skim', skimMarks: false })).toBe(false);
+    expect(asksSkimMarks({ conversationView: 'full', skimMarks: true })).toBe(false);
   });
 });

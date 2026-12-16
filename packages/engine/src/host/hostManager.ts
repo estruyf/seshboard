@@ -369,7 +369,7 @@ export class HostManager {
   private chrome = false;
   /** Visuals in replies (Settings › New sessions): the `visualize` server sessions, and the pre-warmed process, start with. */
   private visualize: McpStdioServer | null = null;
-  private skimMarks = true;
+  private skimMarks = false;
   private showThinking = false;
   private readonly modAsks = new Map<string, (answer: ModPromptAnswer | null) => void>();
 

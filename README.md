@@ -37,7 +37,7 @@ It uses the Claude Code you already have installed, with your login, settings, c
 - One list of all your sessions, newest first, across every project. Sessions you haven't touched for a while move to **Done**, out of the way, and each says why ("Done" or "Inactive 3 days"). You can mark one done yourself too, even while it works: it comes back when it needs you or has finished. Nothing is deleted; to remove a session for good, delete it (it goes to the Trash).
 - Select several sessions with ⌘-click or ⇧-click to mark them done or reopen them together.
 - See at a glance which sessions are **working**, **waiting for you**, **finished** or **unread**. Sort the sidebar by **Quickest to unblock** to see the sessions that wait for you first, then the unread ones by how long they take to review.
-- **Catch-up:** when a session finishes, a short briefing says what you asked, the one thing it needs from you next, whether the tests passed and how much changed, with a key for every action.
+- **Catch-up (off by default, in Settings › Conversation):** when a session finishes, a short briefing says what you asked, the one thing it needs from you next, whether the tests passed and how much changed, with a key for every action.
 - Filter by one of your projects, filter by title, and pin the sessions you keep coming back to.
 - Close a section of the sidebar (Working, Queue, Pinned, Open) by clicking its header, or ← and → on it; ⌥-click closes or opens them all. A closed section keeps its count and says what's unread, and the session you have open stays visible under it.
 - **Search every conversation** (⌘⇧F): your prompts and Claude's replies across all sessions, with the matching words highlighted. Pick a result to jump straight to that message.

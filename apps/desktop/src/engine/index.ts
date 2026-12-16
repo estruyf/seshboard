@@ -172,7 +172,7 @@ process.parentPort.on('message', (event) => {
   }
   // Settings › Conversation › Catch-up's "Write catch-up summaries with Haiku".
   if (data?.type === 'catchUp') {
-    engine.setCatchUpSummaries((data as { summaries?: unknown }).summaries !== false);
+    engine.setCatchUpSummaries((data as { summaries?: unknown }).summaries === true);
     return;
   }
   // Settings › Conversation › Activity's "Write the day in short with Haiku".
@@ -329,7 +329,7 @@ process.parentPort.on('message', (event) => {
   }
   // Settings › Conversation › Let the agent mark its key sentences.
   if (data?.type === 'skimMarks') {
-    engine.setSkimMarks((data as { enabled?: unknown }).enabled !== false);
+    engine.setSkimMarks((data as { enabled?: unknown }).enabled === true);
     return;
   }
   // Settings › Conversation › Show thinking.

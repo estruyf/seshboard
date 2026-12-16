@@ -2635,8 +2635,8 @@ export function createEngine(options: EngineOptions): Engine {
     return profileId ? providerProfiles.adapter(profileId) : undefined;
   };
   /** Other providers' sessions (GitHub Copilot), run through their drivers, reporting like Claude Code's hosts. */
-  /** Main sends Settings › Conversation › Let the agent mark its key sentences at start and after each change. */
-  let skimMarksOn = true;
+  /** Main sends Settings › Conversation › Let the agent mark its key sentences (on only in Skim) at start and after each change. */
+  let skimMarksOn = false;
   /** Set once shared memory exists (it needs the memory service): what a Codex or Copilot session gets of the personal memory. */
   let personalMemoryFor: (provider: OptionalProvider) => { text: string; dir: string } | null = () => null;
   const providerHosts = new ProviderHosts({
@@ -2786,7 +2786,7 @@ export function createEngine(options: EngineOptions): Engine {
 
   // --- Catch-up -----------------------------------------------------------------------------------------------------
   /** Main sends Settings › Conversation › Catch-up's "Write catch-up summaries with Haiku" at start and after each change. */
-  let catchUpSummaries = true;
+  let catchUpSummaries = false;
   const catchUpUsage = new CatchUpUsageStore(cache.db);
   /** When Claude Code can't run, a provider session's own agent writes the helper's answer (`Summarizer.fallback`). */
   const catchUpFallback = providerFallback({

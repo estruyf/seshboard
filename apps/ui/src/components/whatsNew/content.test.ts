@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { compareVersions } from '@seshboard/protocol/client';
-import { QUESTIONS } from './content.ts';
+import { QUESTIONS, welcome } from './content.ts';
 import { sentenceCount, type Highlight, type Release } from './whatsNew.ts';
 
 // The files themselves, as the release step leaves them (content.ts reads the same globs).
@@ -31,7 +31,7 @@ describe('What’s new files', () => {
   });
 
   it('has the welcome tour’s pictures', () => {
-    for (const image of ['home', 'new-session', 'catch-up-banner', 'palette']) expect(problems({ title: 'x', text: 'One.', image }), image).toEqual([]);
+    for (const page of welcome()) expect(problems(page), page.title).toEqual([]);
   });
 
   it('keeps no release ahead of the app', async () => {

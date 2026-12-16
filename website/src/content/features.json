@@ -2423,7 +2423,7 @@
     },
     {
       "id": "feature:remote-catch-up-first",
-      "name": "Remote app: Settings › Sessions › Show catch-up first, on this phone. Off, a finished session opens on the conversation with its catch-up in one line at the top, which opens the card",
+      "name": "Remote app: Settings › Sessions › Show catch-up first, on this phone. Off (the default), a finished session opens on the conversation with its catch-up in one line at the top, which opens the card",
       "page": "remote-access"
     },
     {

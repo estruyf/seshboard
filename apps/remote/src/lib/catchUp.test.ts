@@ -65,8 +65,8 @@ describe('commit hashes in What it did', () => {
 });
 
 describe('show catch-up first', () => {
-  it('is on unless it was turned off', () => {
-    expect(cleanCatchUpFirst(null)).toBe(true);
+  it('is off unless it was turned on', () => {
+    expect(cleanCatchUpFirst(null)).toBe(false);
     expect(cleanCatchUpFirst('on')).toBe(true);
     expect(cleanCatchUpFirst('off')).toBe(false);
   });

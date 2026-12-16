@@ -358,8 +358,8 @@ export async function closeRemotePhone(): Promise<void> {
   phone = null;
 }
 
-/** Opens the demo's finished session from Home ("Add rate limits to the webhooks"), on its catch-up. */
-async function openFinished(js: (code: string) => Promise<unknown>, win: BrowserWindow, card = true): Promise<string | null> {
+/** Opens the demo's finished session from Home ("Add rate limits to the webhooks"), with its catch-up: the line over the conversation, or the card. */
+async function openFinished(js: (code: string) => Promise<unknown>, win: BrowserWindow): Promise<string | null> {
   if (!(await waitInPage(win, "document.querySelector('[data-remote-list] [data-remote-session]')", 10_000))) return 'the list has no sessions';
   // Tap it as a finger does: the list holds its rows while touched (#261), so marking it read can't move it under the tap.
   await js(`(() => {
@@ -371,7 +371,7 @@ async function openFinished(js: (code: string) => Promise<unknown>, win: Browser
   })()`);
   const opened = await waitInPage(win, "document.querySelector('[data-remote-session-view]')", 5_000);
   if (!opened) return 'the finished session did not open';
-  if (card && !(await waitInPage(win, "document.querySelector('[data-remote-catchup-title]')", 5_000))) return 'the finished session has no catch-up';
+  if (!(await waitInPage(win, "document.querySelector('[data-remote-catchup-title], [data-remote-catchup-strip]')", 5_000))) return 'the finished session has no catch-up';
   return null;
 }
 
@@ -425,18 +425,27 @@ export function runPhoneComposerStep(): Promise<string> {
 }
 
 /**
- * A finished session's catch-up says what you asked as the prompt's title, without its Markdown `#`, over the folded
- * conversation. With Settings › Projects and sessions › Show catch-up first off, the session opens on the whole conversation at its
- * end, with the catch-up's one line on top, which opens the card. The switch is put back on after.
+ * Show catch-up first is off by default: a finished session opens on the whole conversation at its end, with the
+ * catch-up's one line on top, which opens the card; the card says what you asked as the prompt's title, without its
+ * Markdown `#`. Turned on in Settings, it opens on the card with the conversation folded under it. Put back after.
  */
 export function runPhoneCatchUpStep(): Promise<string> {
   return onPhone(async (js, win) => {
+    const view = '[data-remote-session-view]';
     const failed = await openFinished(js, win);
     if (failed) return failed;
+    if (!(await waitInPage(win, `document.querySelector('${view} [data-remote-catchup-strip]')`, 5_000))) return 'by default, no catch-up line over the conversation';
+    if (await js(`Boolean(document.querySelector('${view} [data-remote-catchup], ${view} [data-remote-unfold]'))`)) return 'by default, the card or the folded conversation shows';
+    const atEnd = `(() => { const item = [...document.querySelectorAll('${view} [data-remote-item]')].at(-1); let el = item?.parentElement; while (el && getComputedStyle(el).overflowY !== 'auto') el = el.parentElement; return Boolean(el) && el.scrollHeight - el.scrollTop - el.clientHeight < 80; })()`;
+    if (!(await waitInPage(win, atEnd, 5_000))) return 'by default, the conversation is not shown at its end';
+    if (!(await js(`Boolean(document.querySelector('${view} [data-remote-message]'))`))) return 'by default, no message box';
+    const line = (await js(`document.querySelector('${view} [data-remote-catchup-strip]').innerText.replace(/\\s+/g, ' ')`)) as string;
+    await js(`document.querySelector('${view} [data-remote-catchup-strip]').click()`);
+    if (!(await waitInPage(win, `document.querySelector('${view} [data-remote-catchup-title]')`, 3_000))) return 'the catch-up line did not open the card';
+    if (await js(`Boolean(document.querySelector('${view} [data-remote-unfold]'))`)) return 'opening the card folded the conversation';
     const title = (await js("document.querySelector('[data-remote-catchup-title]').textContent")) as string;
     if (title.includes('#')) return `the catch-up shows the prompt's Markdown: "${title}"`;
     if (title !== 'Rate limits for the webhooks') return `the catch-up's title is "${title}", not the prompt's heading`;
-    if (!(await js("Boolean(document.querySelector('[data-remote-unfold]')) && !document.querySelector('[data-remote-catchup-strip]')"))) return 'with Show catch-up first on, the conversation is not folded under the card';
     await js("document.querySelector('[data-remote-catchup-prompt]').click()");
     if (!(await waitInPage(win, "document.querySelector('[data-remote-sheet=\"prompt\"] h1, [data-remote-sheet=\"prompt\"] h2')", 3_000))) return 'Show the prompt did not show it as Markdown';
 
@@ -450,27 +459,20 @@ export function runPhoneCatchUpStep(): Promise<string> {
       if (!(await waitInPage(win, "document.querySelector('[data-remote-drawer=\"open\"] [data-remote-drawer-settings]')", 3_000))) return 'the drawer did not open';
       await js("document.querySelector('[data-remote-drawer-settings]').click()");
       const toggle = "document.querySelector('[data-remote-settings-switch=\"catch-up-first\"]')";
-      if (!(await waitInPage(win, `${toggle}?.getAttribute('aria-checked') === 'true'`, 3_000))) return 'Settings has no Show catch-up first switch, on';
+      if (!(await waitInPage(win, `${toggle}?.getAttribute('aria-checked') === 'false'`, 3_000))) return 'Settings has no Show catch-up first switch, off';
       await js(`${toggle}.click()`);
-      if (!(await waitInPage(win, `${toggle}.getAttribute('aria-checked') === 'false'`, 2_000))) return 'Show catch-up first did not turn off';
+      if (!(await waitInPage(win, `${toggle}.getAttribute('aria-checked') === 'true'`, 2_000))) return 'Show catch-up first did not turn on';
       await js("document.querySelector('[data-remote-settings-back]').click()");
       if (!(await waitInPage(win, "!document.querySelector('[data-remote-settings]')", 3_000))) return 'Back did not leave Settings';
+      // The choice is kept over a reload.
+      if (!(await home())) return 'the phone did not come back to Home with Show catch-up first on';
 
-      const off = await openFinished(js, win, false);
-      if (off) return off;
-      const view = '[data-remote-session-view]';
-      if (!(await waitInPage(win, `document.querySelector('${view} [data-remote-catchup-strip]')`, 5_000))) return 'with Show catch-up first off, no catch-up line over the conversation';
-      if (await js(`Boolean(document.querySelector('${view} [data-remote-catchup], ${view} [data-remote-unfold]'))`)) return 'with Show catch-up first off, the card or the folded conversation still shows';
-      const atEnd = `(() => { const item = [...document.querySelectorAll('${view} [data-remote-item]')].at(-1); let el = item?.parentElement; while (el && getComputedStyle(el).overflowY !== 'auto') el = el.parentElement; return Boolean(el) && el.scrollHeight - el.scrollTop - el.clientHeight < 80; })()`;
-      if (!(await waitInPage(win, atEnd, 5_000))) return 'with Show catch-up first off, the conversation is not shown at its end';
-      if (!(await js(`Boolean(document.querySelector('${view} [data-remote-message]'))`))) return 'with Show catch-up first off, no message box';
-      const line = (await js(`document.querySelector('${view} [data-remote-catchup-strip]').innerText.replace(/\\s+/g, ' ')`)) as string;
-      await js(`document.querySelector('${view} [data-remote-catchup-strip]').click()`);
-      if (!(await waitInPage(win, `document.querySelector('${view} [data-remote-catchup-title]')`, 3_000))) return 'the catch-up line did not open the card';
-      if (await js(`Boolean(document.querySelector('${view} [data-remote-unfold]'))`)) return 'opening the card folded the conversation';
-      return `ok: "${title}" over the folded conversation, Show the prompt renders it; off, "${line}" over the whole conversation at its end, and it opens the card`;
+      const on = await openFinished(js, win);
+      if (on) return on;
+      if (!(await waitInPage(win, `document.querySelector('${view} [data-remote-catchup-title]') && document.querySelector('${view} [data-remote-unfold]') && !document.querySelector('${view} [data-remote-catchup-strip]')`, 5_000))) return 'with Show catch-up first on, the session does not open on the card with the conversation folded';
+      return `ok: "${line}" over the whole conversation at its end, and it opens the card "${title}", Show the prompt renders it; on, the card over the folded conversation`;
     } finally {
-      // Back to the default for the steps after: on.
+      // Back to the default for the steps after: off.
       await js("localStorage.removeItem('switchboard-remote:catch-up-first')");
       await home();
     }

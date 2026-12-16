@@ -959,6 +959,8 @@ const screens: Screen[] = [
   {
     name: 'catch-up-banner',
     async take(t) {
+      // Catch-up is off by default: on for these pictures only.
+      await t.page.evaluate('window.seshboard.setPreferences({ catchUpSummaries: true })');
       await t.openSession(CATCH_UP);
       // Read sessions show the strip; Show catch-up opens the banner.
       await t.need('[data-current-session] [data-catchup-strip]', 'the catch-up strip did not show');
@@ -973,9 +975,10 @@ const screens: Screen[] = [
       await t.click('[data-current-session] [data-catchup-details-toggle]');
       await t.need('[data-current-session] [data-catchup-details]', 'Details did not open');
       await t.shot('catch-up-banner-details', { clip: '[data-current-session] [data-catchup-banner]', pad: 12 });
-      // Folded again, so the session opens on its strip in the other screens.
+      // Folded again and back to the default, so the session opens without it in the other screens.
       await t.click('[data-current-session] [data-catchup-collapse]');
       await t.need('[data-current-session] [data-catchup-strip]', 'the banner did not fold into the strip');
+      await t.page.evaluate('window.seshboard.setPreferences({ catchUpSummaries: false })');
     },
   },
   {

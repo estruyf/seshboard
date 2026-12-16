@@ -457,7 +457,7 @@ function SectionPage({ section, scrollRef }: { section: SettingsSection; scrollR
             </div>
             <Toggle
               label="Let the agent mark its key sentences"
-              detail="In Skim, the agent ends a long reply with a hidden line that names its key sentences, and the rest fade. It costs a few tokens per turn, and applies to sessions started or resumed from now on. In a terminal, the line shows as a comment."
+              detail="In Skim, the agent ends a long reply with a hidden line that names its key sentences, and the rest fade. It costs a few tokens per turn, and applies to sessions started or resumed from now on. In Full, the agent isn't asked for it. In a terminal, the line shows as a comment."
               checked={prefs.skimMarks}
               attr="data-skim-marks-setting"
               onChange={(skimMarks) => update({ skimMarks })}

@@ -10,6 +10,8 @@ import Related from '../../../components/Related.astro';
 
 When a session finishes a turn, Seshboard puts a short briefing over the conversation: what you asked, what Claude did, what it skipped, and the one thing it needs from you next. It comes with the signals you would otherwise look up yourself: did the tests pass, how much changed, and did Claude stay inside what you asked for. You decide what to do next in a few seconds, without reading the whole conversation.
 
+Catch-up is off by default. Turn on **Write catch-up summaries with the helper model** in [Settings › Conversation](/settings/#conversation) to get one for every session that finishes.
+
 <Screenshot name="catch-up-banner" alt="The catch-up banner above the conversation: Finished, the ask, about 3 minutes to review, Commit and Details; under it Commit the changes in green, why, and the chips 14 tests passed, +120 −40 · 6 files and Followed the plan" eager />
 
 ## When it shows
@@ -95,7 +97,7 @@ The Queue and Pinned only show in **Recent**. In both orders, a session with a c
 
 In [Settings](/settings/#conversation), under **Conversation**, **Catch-up**:
 
-- **Write catch-up summaries with Haiku** turns the catch-up on and off. It is on by default.
+- **Write catch-up summaries with the helper model** turns the catch-up on and off. It is off by default.
 - **Show catch-ups folded** (off by default): a finished session shows the one-line strip instead of the full briefing, also when you haven't read it. Press <Kbd shortcut="catchup.expand" /> to open it. A turn that stopped with an error still opens in full. In the [command palette](/command-palette/), *Catch-ups: show folded* and *Catch-ups: show in full* switch it.
 
 With summaries off, no banner shows and Haiku is never called. You can still ask for one: run **Catch up on this session** from the [command palette](/command-palette/), and its lines come from the tool calls ("Edited 6 files", "Ran the tests").

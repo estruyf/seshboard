@@ -784,7 +784,8 @@ export interface Preferences {
   autoModel: AutoModelPrefs;
   /**
    * Settings › Conversation: "Write catch-up summaries with Haiku". On, a finished session shows the catch-up banner and
-   * Haiku writes its lines (and explains a permission when you ask why); off, there is no banner and no Haiku call.
+   * Haiku writes its lines (and explains a permission when you ask why); off, there is no banner and no Haiku call. The
+   * card is made either way, without a model when off: the sidebar, Home, companions and pipelines read it. Off by default.
    */
   catchUpSummaries: boolean;
   /**
@@ -794,7 +795,8 @@ export interface Preferences {
   activitySummaries: boolean;
   /**
    * Settings › Conversation: "Let the agent mark its key sentences". On, sessions Seshboard starts or resumes get
-   * `SKIM_MARKS_PROMPT` appended to their system prompt, and Skim fades what a reply's keep line leaves out.
+   * `SKIM_MARKS_PROMPT` appended to their system prompt, and Skim fades what a reply's keep line leaves out. Only while
+   * `conversationView` is Skim (`asksSkimMarks`): Full has no use for the line, so it isn't paid for there.
    */
   skimMarks: boolean;
   /**
@@ -917,7 +919,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   colorScheme: "system",
   sidebarStyle: "standard",
   toolActivity: "summary",
-  conversationView: "skim",
+  conversationView: "full",
   fileLinkClick: "switchboard",
   fileLinkClickRevision: FILE_LINK_CLICK_REVISION,
   promptOutline: true,
@@ -980,7 +982,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   escapeTwiceToStop: true,
   quickReplies: true,
   autoModel: DEFAULT_AUTO_MODEL,
-  catchUpSummaries: true,
+  catchUpSummaries: false,
   activitySummaries: true,
   skimMarks: true,
   showThinking: false,
@@ -1022,6 +1024,9 @@ export const DEFAULT_PREFERENCES: Preferences = {
   attention: DEFAULT_ATTENTION,
   setupCompletedAt: null,
 };
+
+/** Whether agents are asked for Skim's keep line: only while the conversation shows in Skim, the one view that uses it. */
+export const asksSkimMarks = (prefs: Pick<Preferences, "conversationView" | "skimMarks">): boolean => prefs.conversationView === "skim" && prefs.skimMarks;
 
 /**
  * What a fresh install starts with besides the defaults (the first launch setup shows them): the calm version first.
