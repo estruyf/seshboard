@@ -197,6 +197,11 @@
       "page": "sessions/files"
     },
     {
+      "id": "feature:files-ignored",
+      "name": "Show ignored files in the Files panel",
+      "page": "sessions/files"
+    },
+    {
       "id": "feature:files-quick-open",
       "name": "Quick open a file by name",
       "page": "sessions/files"

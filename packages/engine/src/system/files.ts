@@ -10,7 +10,12 @@ export const MAX_FILES = 50_000;
 const CACHE_MS = 30_000;
 /** How long a folder outside git may be walked for one listing. */
 const WALK_BUDGET_MS = 1_500;
-const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'out', 'build', '.next', '.turbo', '.cache', 'coverage', '.venv', '__pycache__']);
+/** Dependencies, build output and caches, left out of a listing outside git. */
+export const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'out', 'build', '.next', '.turbo', '.cache', 'coverage', '.venv', '__pycache__']);
+/** Never in the Files panel: git's own folder, and what Finder and Explorer leave behind. */
+export const NEVER_SHOWN = new Set(['.git', '.DS_Store', 'Thumbs.db']);
+/** Whether any part of `path` (with `/`) is never shown. */
+export const neverShown = (path: string): boolean => path.split('/').some((name) => NEVER_SHOWN.has(name));
 /** Folders in the home folder that are huge, or that macOS guards with a privacy prompt. */
 export const HOME_SKIP_DIRS = new Set(['Library', 'Desktop', 'Documents', 'Downloads', 'Pictures', 'Movies', 'Music']);
 
@@ -94,12 +99,12 @@ export class FileIndex {
   private readonly cache = new Map<string, { at: number; files: Promise<string[]> }>();
 
   /**
-   * Every file of the folder, relative to `cwd`, sorted, for the Files panel's tree. `truncated` when the listing
+   * Every file of the folder, relative to `cwd`, sorted, for the Files panel's tree without ignored files. `truncated` when the listing
    * stopped at `MAX_FILES`.
    */
   async listAll(cwd: string): Promise<{ files: string[]; truncated: boolean }> {
     const files = await this.list(cwd);
-    return { files: [...files].sort(), truncated: files.length >= MAX_FILES };
+    return { files: files.filter((path) => !neverShown(path)).sort(), truncated: files.length >= MAX_FILES };
   }
 
   /** The folder's files, relative to `cwd`, cached for a while. */

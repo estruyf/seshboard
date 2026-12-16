@@ -98,6 +98,7 @@ Companions that work for you, your own canvases, computers that work together, a
 - **Pick a project with @.** Turn it on in **Settings › New sessions** to start typing without a project, and name one with `@`.
 - **A folder for each quick question.** What a question makes stays together in `~/.seshboard/questions`. When it starts to build something, Seshboard offers to move it to a project of its own.
 - **Go to the session a call started.** A call that starts a session links to it, on another computer too.
+- **Files shows ignored files too.** Files that git ignores, such as `.env`, are in the Files panel's tree, dimmed. Ignored folders, such as `node_modules`, stay closed and are read only when you open them. Outside a git repository, dotfiles show too. The eye at the top of the panel hides them again. Mentions, Quick open and Search still leave them out, and they are not listed on your phone.
 
 #### Browser
 

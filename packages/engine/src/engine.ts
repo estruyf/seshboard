@@ -285,6 +285,7 @@ import { ComputerHub } from './remote/computerHub.ts';
 import { SessionTools } from './sessionTools/sessionTools.ts';
 import { simpleCard } from './sessionTools/cards.ts';
 import { FileIndex } from './system/files.ts';
+import { readFolder, TreeListings } from './system/treeListing.ts';
 import { readPreview, readPreviewImage } from './system/filePreview.ts';
 import { writeFileContent } from './system/fileWrite.ts';
 import { IconThemes } from './system/iconThemes.ts';
@@ -1270,6 +1271,8 @@ export function createEngine(options: EngineOptions): Engine {
   providerUpdates = providerChecks;
   providerChecks.sync();
   const files = new FileIndex();
+  // The Files panel's own, with ignored files: nothing that reaches an agent or another device reads it.
+  const fileTrees = new TreeListings();
   /** The search running for each `searchId` (one per window), so a newer one can cancel it. */
   const grepSearches = new Map<string, AbortController>();
   // VS Code's file icon themes for the Files tree, read from the editors' extensions folders.
@@ -6244,6 +6247,14 @@ export function createEngine(options: EngineOptions): Engine {
     'files.list': ({ cwd }) => {
       assertKnownFolder(cwd);
       return files.listAll(cwd);
+    },
+    'files.tree': ({ cwd }) => {
+      assertKnownFolder(cwd);
+      return fileTrees.tree(cwd);
+    },
+    'files.folder': ({ cwd, path }) => {
+      assertKnownFolder(cwd);
+      return readFolder(cwd, path);
     },
     'files.grep': async ({ cwd, searchId, ...query }) => {
       assertKnownFolder(cwd);

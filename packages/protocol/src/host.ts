@@ -552,6 +552,31 @@ export const FolderEntry = z.object({
 });
 export type FolderEntry = z.infer<typeof FolderEntry>;
 
+/**
+ * Why the Files panel leaves a folder closed, or dims an entry: git ignores it, it is dependencies or build output that
+ * git doesn't ignore (`heavy`), or neither (`plain`, a guarded folder in the home folder or a repository in this one).
+ */
+export const FilesEntryKind = z.enum(['ignored', 'heavy', 'plain']);
+export type FilesEntryKind = z.infer<typeof FilesEntryKind>;
+
+/** The Files panel's tree (`files.tree`): paths relative to the folder, with `/`. */
+export const FilesTree = z.object({
+  files: z.array(z.string()),
+  /** Files git ignores, outside the closed folders. */
+  ignored: z.array(z.string()),
+  /** Folders nothing has looked into: `files.folder` reads one when the user opens it. */
+  closed: z.array(z.object({ path: z.string(), kind: FilesEntryKind })),
+  truncated: z.boolean(),
+});
+export type FilesTree = z.infer<typeof FilesTree>;
+
+/** One level of a closed folder (`files.folder`). */
+export const FilesFolder = z.object({
+  entries: z.array(z.object({ name: z.string(), dir: z.boolean(), kind: FilesEntryKind })),
+  truncated: z.boolean(),
+});
+export type FilesFolder = z.infer<typeof FilesFolder>;
+
 export const EditorInfo = z.object({
   id: z.string(),
   name: z.string(),

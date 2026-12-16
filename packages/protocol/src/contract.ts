@@ -15,6 +15,8 @@ import {
   PermissionMode,
   PermissionRequest,
   ProjectInspection,
+  FilesFolder,
+  FilesTree,
   FolderEntry,
   RewindResult,
   ContextUsage,
@@ -1190,6 +1192,18 @@ export const contract = {
       params: z.object({ cwd: AbsolutePath }),
       result: z.object({ files: z.array(z.string()), truncated: z.boolean() }),
     },
+    /**
+     * The same folder for the Files panel with Show ignored files on: `files` as `files.list` gives them (outside git
+     * with the dotfiles too), the files git ignores, and the folders left `closed`, which nothing has looked into:
+     * ignored ones, heavy ones (`node_modules`), and the home folder's guarded ones. `files.folder` reads those.
+     * Never offered to a paired phone or computer, and never part of what an agent gets.
+     */
+    'files.tree': { params: z.object({ cwd: AbsolutePath }), result: FilesTree },
+    /**
+     * One level of a folder of the project, for one `files.tree` left closed. `path` is relative to `cwd`, with `/`. At
+     * most 5,000 entries (`truncated`). NOT_FOUND outside `cwd`, in `.git`, or when it is no folder.
+     */
+    'files.folder': { params: z.object({ cwd: AbsolutePath, path: z.string().min(1).max(4096) }), result: FilesFolder },
     /**
      * Searches inside the files of a folder Seshboard knows: `git grep` in a git checkout (respecting .gitignore,
      * skipping binary files), a scan of the folder's files elsewhere. `include` and `exclude` are comma-separated globs.

@@ -1,5 +1,6 @@
+import { execFileSync } from 'node:child_process';
 import { createDecipheriv, createECDH, hkdfSync } from 'node:crypto';
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -1427,6 +1428,31 @@ describe('Remote hub', () => {
     await expect(remote.call('files.image', { sessionId: SESSION, path: secret })).rejects.toMatchObject({ code: 'NOT_FOUND' });
     await expect(remote.call('files.read', { sessionId: SESSION, path: '/etc/hosts' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
     await expect(remote.call('files.read', { sessionId: HIDDEN, path: report })).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'No such session' });
+  });
+
+  it('opens an ignored page the session wrote, and no .env or other ignored file', async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-remote-ignored-')));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    execFileSync('git', ['init', '-q'], { cwd: dir });
+    mkdirSync(join(dir, 'dist'));
+    writeFileSync(join(dir, '.gitignore'), 'dist/\n.env*\n');
+    const page = join(dir, 'dist', 'page.html');
+    const other = join(dir, 'dist', 'other.html');
+    const env = join(dir, '.env');
+    const local = join(dir, '.env.local');
+    for (const path of [page, other]) writeFileSync(path, '<p>Hi</p>');
+    for (const path of [env, local]) writeFileSync(path, 'MADE_UP_KEY=not-a-secret');
+    const wrote = (id: string, path: string): TranscriptMessage[] => [
+      { uuid: `${id}-call`, role: 'assistant', timestamp: 1, parentToolUseId: null, model: null, blocks: [{ type: 'tool_use', id, name: 'Write', input: { file_path: path, content: '' }, truncated: false }] },
+      { uuid: `${id}-done`, role: 'user', timestamp: 2, parentToolUseId: null, model: null, blocks: [{ type: 'tool_result', toolUseId: id, isError: false, text: '', truncated: false, images: [] }] },
+    ];
+    const { hub, port, on } = await setup({ transcript: [...wrote('t1', page), ...wrote('t2', env)] });
+    await on();
+    const { remote } = await pair(hub, port);
+    expect(await remote.call('files.read', { sessionId: SESSION, path: page })).toMatchObject({ kind: 'html' });
+    // Written by the session, but not a kind a phone shows; the others it did not write.
+    await expect(remote.call('files.read', { sessionId: SESSION, path: env })).rejects.toMatchObject({ code: 'UNSUPPORTED' });
+    for (const path of [local, other]) await expect(remote.call('files.read', { sessionId: SESSION, path })).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 
   it('lists changes, diffs only listed files with a cap, and commits without a terminal', async () => {

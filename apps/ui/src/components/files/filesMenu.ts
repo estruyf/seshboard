@@ -3,11 +3,11 @@ import { lineSpan } from './viewerModel.ts';
 /**
  * What a right-click (or Shift+F10) in the Files panel is on: a file or folder of the tree (or a file of Search's
  * results), the viewer with the lines picked in it, or a tab. On the viewer, `copy` says text is selected and `link` is
- * the web or mail link under the pointer.
+ * the web or mail link under the pointer. `unsearched`: an ignored or closed folder, which Search in files leaves out.
  */
 export type FilesMenuTarget =
   | { kind: 'file'; path: string }
-  | { kind: 'folder'; path: string }
+  | { kind: 'folder'; path: string; unsearched?: boolean }
   | { kind: 'viewer'; path: string; lines: { start: number; end: number } | null; copy?: boolean; link?: string | null }
   | { kind: 'tab'; path: string; tabs: number };
 
@@ -39,7 +39,7 @@ export function filesMenu(target: FilesMenuTarget): Array<FilesAction | 'separat
     case 'file':
       return ['add-file', 'separator', 'open', 'open-full', 'open-editor', 'reveal', 'separator', 'copy-path', 'copy-relative-path'];
     case 'folder':
-      return ['add-folder', 'search-folder', 'separator', 'reveal', 'separator', 'copy-path', 'copy-relative-path'];
+      return ['add-folder', ...(target.unsearched ? [] : (['search-folder'] as const)), 'separator', 'reveal', 'separator', 'copy-path', 'copy-relative-path'];
     case 'viewer': {
       // What the browser's own menu would offer comes first: the link, then the selected text.
       const copying = [...(target.link ? (['copy-link'] as const) : []), ...(target.copy ? (['copy'] as const) : [])];

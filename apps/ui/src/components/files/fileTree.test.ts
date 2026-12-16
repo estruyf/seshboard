@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildTree, parentFolders, treeKey, visibleRows } from './fileTree.ts';
+import { buildTree, openLazyFolders, parentFolders, treeKey, visibleRows, type FolderContents, type TreeExtra } from './fileTree.ts';
 
 const FILES = ['src/cart/CartButton.tsx', 'README.md', 'src/cart/useCart.ts', 'package.json', 'src/i18n/en.json', 'src/App.tsx', 'tests/cart.test.ts'];
 
@@ -44,5 +44,50 @@ describe('the file tree', () => {
     expect(treeKey('ArrowLeft', rows, 0)).toEqual({ kind: 'toggle', path: 'src', open: false });
     expect(treeKey('ArrowLeft', rows, 3)).toEqual({ kind: 'move', index: 0 });
     expect(treeKey('Enter', rows, 3)).toEqual({ kind: 'open', path: 'src/App.tsx' });
+  });
+});
+
+describe('the file tree with ignored files', () => {
+  const extra = (contents: FolderContents = new Map()): TreeExtra => ({
+    ignored: ['.env', 'src/.env.local'],
+    closed: [{ path: 'node_modules', kind: 'ignored' }, { path: 'coverage', kind: 'heavy' }, { path: 'vendor/lib', kind: 'plain' }],
+    contents,
+  });
+  const folder = (entries: Array<[name: string, dir: boolean]>) => ({ entries: entries.map(([name, dir]) => ({ name, dir, kind: 'plain' as const })), truncated: false });
+
+  it('dims ignored files and closed folders, among the others', () => {
+    const rows = visibleRows(buildTree(FILES, extra()), new Set(['src', 'vendor']));
+    expect(rows.filter((r) => r.dim).map((r) => [r.path, r.dim])).toEqual([['coverage', 'heavy'], ['node_modules', 'ignored'], ['src/.env.local', 'ignored'], ['.env', 'ignored']]);
+    expect(rows.find((r) => r.path === 'vendor/lib')).toMatchObject({ dir: true, open: false, lazy: { state: 'unread' } });
+    expect(rows.find((r) => r.path === 'vendor/lib')!.dim).toBeUndefined();
+  });
+
+  it('reads only the closed folders that are open and on screen', () => {
+    const root = buildTree(FILES, extra());
+    expect(openLazyFolders(root, new Set())).toEqual([]);
+    // Open inside a folder that is closed: not on screen, so not read.
+    expect(openLazyFolders(root, new Set(['src', 'vendor/lib']))).toEqual([]);
+    expect(openLazyFolders(root, new Set(['src', 'node_modules'])).map((n) => n.path)).toEqual(['node_modules']);
+  });
+
+  it('shows one level of an opened folder, all of it ignored, with its folders closed', () => {
+    const root = buildTree(FILES, extra(new Map([['node_modules', folder([['zod', true], ['.package-lock.json', false]])]])));
+    const rows = visibleRows(root, new Set(['node_modules'])).filter((r) => r.path.startsWith('node_modules'));
+    expect(rows.map((r) => [r.path, r.depth, r.dim, r.lazy?.state])).toEqual([
+      ['node_modules', 0, 'ignored', 'read'],
+      ['node_modules/zod', 1, 'ignored', 'unread'],
+      ['node_modules/.package-lock.json', 1, 'ignored', undefined],
+    ]);
+    expect(openLazyFolders(root, new Set(['node_modules', 'node_modules/zod'])).map((n) => n.lazy!.state)).toEqual(['read', 'unread']);
+  });
+
+  it('says a folder is being read, or why it could not be', () => {
+    const contents: FolderContents = new Map<string, 'loading' | { failed: string }>([['node_modules', 'loading'], ['coverage', { failed: 'No access' }]]);
+    const rows = visibleRows(buildTree([], extra(contents)), new Set());
+    expect(rows.filter((r) => r.lazy).map((r) => [r.path, r.lazy!.state])).toEqual([['coverage', 'failed'], ['node_modules', 'loading']]);
+  });
+
+  it('finds an ignored file with the filter', () => {
+    expect(visibleRows(buildTree(FILES, extra()), new Set(), 'env').map((r) => r.path)).toEqual(['src', 'src/.env.local', '.env']);
   });
 });

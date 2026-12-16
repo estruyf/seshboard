@@ -3,6 +3,7 @@ import { Check, Code, Copy, Folder, Globe, RotateCw, WrapText } from 'lucide-rea
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { basename, dirnameOf } from '../../lib/format.ts';
+import { languageFromPath } from '../../lib/highlight.ts';
 import { fileManagerName } from '../../lib/platform.ts';
 import { openFileInBrowser } from '../../state/browserActions.ts';
 import { useFilePreview, type PreviewTarget, type PreviewView } from '../../state/filePreviewStore.ts';
@@ -276,7 +277,7 @@ export function useFilePreviewContent(target: PreviewTarget, options: FilePrevie
       <SourceView
         code={file.content}
         wrap={wrap}
-        language={file.content.length > HIGHLIGHT_LIMIT || file.kind === 'text' ? undefined : file.kind === 'code' || file.kind === 'image' ? extensionOf(path) : file.kind}
+        language={file.content.length > HIGHLIGHT_LIMIT ? undefined : file.kind === 'text' ? (languageFromPath(path) === 'dotenv' ? 'dotenv' : undefined) : file.kind === 'code' || file.kind === 'image' ? extensionOf(path) : file.kind}
         line={target.line}
         endLine={target.endLine}
         seq={target.seq}

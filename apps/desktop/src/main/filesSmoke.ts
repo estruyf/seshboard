@@ -1,5 +1,6 @@
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync, type Dirent } from 'node:fs';
-import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync, type Dirent } from 'node:fs';
+import { join, resolve } from 'node:path';
 import type { BrowserWindow } from 'electron';
 import { isAbsolutePath, isSameOrInside } from '@seshboard/protocol/paths';
 import { setFieldValue, settle, until, waitInPage } from './pageDriver.ts';
@@ -145,6 +146,66 @@ export async function runFilesTreeStep(win: BrowserWindow, pics?: FilesPictures)
   await pictures(win, pics, 'files-tree');
   await pictures(win, pics, 'files-full', 'full');
   return `ok: the tree lists ${top.length} entries at the top, ${opened}, ${file.path} opened in the viewer with "${expected.slice(0, 40)}", and ${filtered}`;
+}
+
+/**
+ * Ignored files in the tree: a made-up env file shows dimmed, an ignored folder shows closed and is read when it opens,
+ * the switch hides and shows both, and the env file opens coloured. It writes files, so it runs only in the demo home,
+ * and takes them away after.
+ */
+export async function runFilesIgnoredStep(win: BrowserWindow, pics?: FilesPictures): Promise<string> {
+  if (!process.env.SESHBOARD_SMOKE_DEMO) return 'ok: skipped, only in the demo home (it writes files)';
+  const cwd = await sessionCwd(win);
+  const home = process.env.HOME ?? process.env.USERPROFILE ?? '';
+  if (!cwd || !home || !isSameOrInside(cwd, home)) return 'ok: skipped, the session folder is not in the demo home';
+  const file = '.env.smoke';
+  const folder = 'seshboard-smoke-ignored';
+  const inside = `${folder}/made-up.js`;
+  // git's own list of what to ignore in this checkout only, so no tracked file changes.
+  const exclude = resolve(cwd, execFileSync('git', ['rev-parse', '--git-path', 'info/exclude'], { cwd, encoding: 'utf8' }).trim());
+  const before = existsSync(exclude) ? readFileSync(exclude, 'utf8') : null;
+  const node = (path: string) => `${PANEL}?.querySelector('[data-files-node=${JSON.stringify(path)}]')`;
+  const toggle = `${PANEL}?.querySelector('[data-files-ignored-toggle]')`;
+  try {
+    mkdirSync(resolve(exclude, '..'), { recursive: true });
+    writeFileSync(exclude, `${before ?? ''}\n/${file}\n/${folder}/\n`);
+    writeFileSync(join(cwd, file), '# Made up\nMADE_UP_KEY="not-a-secret"\nPORT=3000\n');
+    mkdirSync(join(cwd, folder), { recursive: true });
+    writeFileSync(join(cwd, folder, 'made-up.js'), '');
+    if (!(await openFiles(win))) return 'Files did not open';
+    if (!(await js(win, `${toggle}?.getAttribute('aria-pressed') === 'true'`))) return 'Show ignored files is not on from the start';
+    // The tree is read again when the window comes back.
+    const shows = `${node(file)}?.dataset.filesDim === 'ignored' && ${node(folder)}?.dataset.filesDim === 'ignored'`;
+    let shown = false;
+    for (let i = 0; i < 10 && !shown; i++) {
+      await js(win, "window.dispatchEvent(new Event('focus'))");
+      shown = await waitInPage(win, shows, 1_000);
+    }
+    if (!shown) return `the tree does not show ${file} and ${folder}/ dimmed`;
+    if (!(await js(win, `${node(file)}.dataset.tooltip === 'Ignored by git' && ${node(file)}.textContent.includes('Ignored by git')`))) return `${file} does not say it is ignored by git`;
+    if (await js(win, `${node(folder)}.getAttribute('aria-expanded') !== 'false' || !!${node(inside)}`)) return `${folder}/ is not closed`;
+    await js(win, `${node(folder)}.click()`);
+    if (!(await waitInPage(win, `${node(inside)}?.dataset.filesDim === 'ignored'`, 5_000))) return `${folder}/ did not show what is in it`;
+    await pictures(win, pics, 'files-ignored');
+    await js(win, `${node(folder)}.click()`);
+    await js(win, `${toggle}.click()`);
+    if (!(await waitInPage(win, `${toggle}.getAttribute('aria-pressed') === 'false' && !!${PANEL}.querySelector('[data-files-node]') && !${node(file)} && !${node(folder)}`, 5_000))) return 'the switch did not hide the ignored files';
+    await js(win, `${toggle}.click()`);
+    if (!(await waitInPage(win, shows, 5_000))) return 'the switch did not show the ignored files again';
+    await js(win, `${node(file)}.click()`);
+    const v = `(${viewer(join(cwd, file))})`;
+    if (!(await waitInPage(win, `${v}?.querySelector('[data-file-preview-source]')?.innerText.includes('MADE_UP_KEY')`, 5_000))) return `${file} did not open in the viewer`;
+    const colours = `new Set([...${v}.querySelectorAll('[data-file-preview-source] .line span')].map((s) => getComputedStyle(s).color)).size`;
+    if (!(await waitInPage(win, `${colours} > 1`, 5_000))) return `${file} is not coloured (${await js(win, colours)} colours)`;
+    return `ok: ${file} and ${folder}/ show dimmed, the folder is read when it opens, the switch hides and shows them, and ${file} opens in ${await js(win, colours)} colours`;
+  } finally {
+    await js(win, `${toggle}?.getAttribute('aria-pressed') === 'false' && ${toggle}.click()`);
+    await js(win, `${PANEL}?.querySelector('[data-files-tab-front] button[aria-label^="Close"]')?.click()`);
+    rmSync(join(cwd, file), { force: true });
+    rmSync(join(cwd, folder), { recursive: true, force: true });
+    if (before === null) rmSync(exclude, { force: true });
+    else writeFileSync(exclude, before);
+  }
 }
 
 /** Quick open (⌘⌥P): part of a name opens the file in Files, and `name:3` opens it at line 3. */
