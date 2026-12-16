@@ -103,7 +103,8 @@ import { appendQuote, applyEdit, editKey } from '../composer/editing.ts';
 import { RemoteToolList } from './RemoteToolList.tsx';
 import { useRemoteFind } from './useRemoteFind.ts';
 import { FindBar } from '../transcript/FindBar.tsx';
-import { remoteSessionEntries, respondRemote } from './remoteActions.ts';
+import { waitingThere, waitingThereLine } from './computerApprovals.ts';
+import { approvalTextOf, remoteSessionEntries, respondRemote } from './remoteActions.ts';
 import { paneHandle, paneHeader, remoteLine, type PaneProps } from './ComputerView.tsx';
 import { PaneClose } from '../split/PaneClose.tsx';
 import { RemoteTriggerOriginBar } from '../triggers/TriggerOriginBar.tsx';
@@ -311,6 +312,9 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     });
 
   const items = useMemo(() => remoteItems(messages), [messages]);
+  // What it waits for that has no card here (an older Seshboard there, a web page to open): said, never silent.
+  const waitingList = useComputers((s) => s.lists.get(id)?.waiting);
+  const there = useMemo(() => waitingThere(session.id, status === 'needs-you', prompts.length, waitingList, items), [session.id, status, prompts.length, waitingList, items]);
   // A companion's chat there: its cards between the messages, by time, as in its chat there (#424, board 23).
   const companion = useRemoteCompanionOf(computer.id, session.id);
   const companionCards = useRemoteCompanionCards(client, computer, companion?.id ?? null);
@@ -525,7 +529,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   const collapsed = useCatchUp((s) => (catchUp ? (s.collapsed.get(turnKey(catchUp)) ?? null) : null));
   const catchUpEnabled = usePreferences((s) => s.prefs.catchUpSummaries);
   const catchUpFolded = usePreferences((s) => s.prefs.catchUpFolded);
-  const show = catchUpShow(catchUp, { enabled: catchUpEnabled, folded: catchUpFolded, unread: session.unread, working, waiting: prompts.length > 0, collapsed });
+  const show = catchUpShow(catchUp, { enabled: catchUpEnabled, folded: catchUpFolded, unread: session.unread, working, waiting: status === 'needs-you', collapsed });
   const catchUpActions = useRemoteCatchUpActions({
     card: catchUp,
     client,
@@ -709,12 +713,12 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
                 <RemoteText text={streaming.text} />
               </div>
             )}
-            {working && connected && (
+            {(working || status === 'needs-you') && connected && (
               <p className="flex h-6.5 items-center gap-2 text-ui text-text/85" role="status" data-computer-working>
                 <span className="flex w-4 shrink-0 justify-center">
-                  <WorkingPanel state={prompts.length ? 'waiting' : 'working'} />
+                  <WorkingPanel state={status === 'needs-you' ? 'waiting' : 'working'} />
                 </span>
-                <span className="min-w-0 truncate">{prompts.length ? 'Waiting for you' : retry ? apiRetryLine(retry, retryNow) : streaming.kind === 'tool' ? `Using ${streaming.text}…` : streaming.kind === 'thinking' ? 'Thinking…' : 'Working…'}</span>
+                <span className="min-w-0 truncate">{status === 'needs-you' ? 'Waiting for you' : retry ? apiRetryLine(retry, retryNow) : streaming.kind === 'tool' ? `Using ${streaming.text}…` : streaming.kind === 'thinking' ? 'Thinking…' : 'Working…'}</span>
                 <LiveTurnParts live={live} startedAt={null} />
               </p>
             )}
@@ -801,10 +805,16 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
           {connected && prompts.length > 0 && (
             <div className="-m-1 grid max-h-[55vh] gap-2 overflow-y-auto p-1" data-permissions>
               {prompts.map((prompt) => (
-                <ComputerPrompt key={prompt.requestId} prompt={prompt} respond={(decision) => respond(prompt, decision)} agent={agentName(session.provider)} />
+                <ComputerPrompt key={prompt.requestId} prompt={prompt} respond={(decision) => respond(prompt, decision)} agent={agentName(session.provider)} computerName={name} loadText={approvalTextOf(client, id, prompt.requestId)} />
               ))}
             </div>
           )}
+          {connected &&
+            there.map((waits) => (
+              <Notice key={waits.key} tone="warn" data-waiting-there={id}>
+                {waitingThereLine(waits, name, computer.features)}
+              </Notice>
+            ))}
           {connected && <RemoteLimitNotice client={client} computer={computer} sessionId={session.id} limit={limit} held={queue.length} busy={working || prompts.length > 0} />}
           {connected && <RemoteUpNext client={client} computer={computer} sessionId={session.id} queue={queue} limited={limit?.stopped === true} />}
           {session.readOnly ? (

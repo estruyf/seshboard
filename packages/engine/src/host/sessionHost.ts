@@ -931,9 +931,15 @@ export class SessionHost {
    * as Claude Code's own prompts do, and goes back to working after.
    */
   waitingOnYou(on: boolean): void {
+    this.ownCards = Math.max(0, this.ownCards + (on ? 1 : -1));
     if (on && this.info.state === 'running') this.update({ state: 'needs-you' });
-    else if (!on && this.info.state === 'needs-you') this.update({ state: 'running' });
+    else if (this.ownCards === 0 && !this.sdkAsks && this.info.state === 'needs-you') this.update({ state: 'running' });
   }
+
+  /** How many of Seshboard's own cards are open: parallel calls can raise more than one. */
+  private ownCards = 0;
+  /** Claude Code's own state is a prompt of its own. */
+  private sdkAsks = false;
 
   /**
    * The session goes on in another folder (its own was removed, or the agent asked to move): the header, the terminal
@@ -1320,7 +1326,9 @@ export class SessionHost {
     if (message.subtype === 'session_state_changed') {
       const state = STATE_FROM_SDK[(message as { state: string }).state];
       if (!state || this.closing) return;
-      this.update({ state, ...(state === 'idle' && this.info.compacting ? { compacting: false } : {}) });
+      this.sdkAsks = state === 'needs-you';
+      // Claude Code doesn't know about Seshboard's own cards: its "running" must not hide that one is open.
+      this.update({ state: state === 'running' && this.ownCards > 0 ? 'needs-you' : state, ...(state === 'idle' && this.info.compacting ? { compacting: false } : {}) });
       if (state !== 'idle') this.turnOpen = true;
       if (state === 'running' && this.nowPhase === 'sent') this.nowStarted();
       if (state === 'idle') this.becameIdle();

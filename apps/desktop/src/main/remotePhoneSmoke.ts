@@ -205,6 +205,30 @@ export function runPhoneTriggerStep(shot?: (win: BrowserWindow, name: string) =>
 }
 
 /**
+ * Seshboard's approval card on the phone ("Publish the beta" asks to save a schedule): its card in the list opens the
+ * session, never allows from there; the docked card has its lines, its whole prompt and Save, which answers it.
+ */
+export function runPhoneApprovalStep(shot?: (win: BrowserWindow, name: string) => Promise<void>): Promise<string> {
+  return onPhone(async (js, win) => {
+    const listed = "document.querySelector('[data-remote-prompt-card$=\"r-schedule\"]')";
+    if (!(await waitInPage(win, `Boolean(${listed})`, 5_000))) return 'the schedule’s card is not under Needs you';
+    if (await js(`Boolean(${listed}.querySelector('[data-remote-allow]'))`)) return 'the list offers Allow on an approval card';
+    await js(`${listed}.click()`);
+    if (!(await waitInPage(win, "document.querySelector('[data-remote-prompt] [data-remote-prompt-pager] [aria-label=\"Next prompt\"]')", 5_000))) return 'the session does not show both of its questions';
+    if (!(await js("Boolean(document.querySelector('[data-remote-approval]'))"))) await js("document.querySelector('[data-remote-prompt-pager] [aria-label=\"Next prompt\"]').click()");
+    if (!(await waitInPage(win, "document.querySelector('[data-remote-approval=\"schedule\"]')?.dataset.remoteApprovalReady === 'true'", 5_000))) return 'the schedule’s card did not show with all of its text';
+    const seen = (await js("(() => { const c = document.querySelector('[data-remote-approval]'); return { lines: c.querySelectorAll('[data-remote-approval-line]').length, text: c.querySelector('[data-remote-approval-block=\"Prompt\"] pre').textContent.length, allow: c.querySelector('[data-remote-allow]').innerText.trim() }; })()")) as { lines: number; text: number; allow: string };
+    if (seen.lines !== 2 || seen.text < 20_000 || seen.allow !== 'Save') return `the card has ${seen.lines} lines, ${seen.text} characters and "${seen.allow}"`;
+    await shot?.(win, 'phone-approval-card.png');
+    await js("document.querySelector('[data-remote-approval-option=\"now\"]').click()");
+    if (!(await waitInPage(win, "document.querySelector('[data-remote-approval-option=\"now\"]')?.getAttribute('aria-checked') === 'true'", 2_000))) return 'its option could not be ticked';
+    await js("document.querySelector('[data-remote-approval] [data-remote-allow]').click()");
+    if (!(await waitInPage(win, "!document.querySelector('[data-remote-approval]') && document.querySelector('[data-remote-prompt]')", 5_000))) return 'Save did not take the card away, or took the other question too';
+    return `ok: the schedule’s card with ${seen.lines} lines and ${seen.text} characters, its option ticked, Save answered it`;
+  });
+}
+
+/**
  * An orchestrator on the computer (Tidy up the release notes, scripts/remote-demo.ts): a bar under its header says
  * "1 waiting on you" and opens the overview, which groups Publish the beta under Waiting on you and a queued start under
  * Queued. A tap on a session opens it, with a bar back to the orchestrator.

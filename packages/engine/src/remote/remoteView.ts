@@ -26,7 +26,12 @@ import { looseEndText, markHidden, menuChoices, type GitLooseEnd, type ModelMenu
   type RemoteOrchestrator,
   type RemoteBlock,
   type RemoteMessage,
+  type RemoteApproval,
   type RemotePrompt,
+  type RemoteWaiting,
+  REMOTE_FEATURE_APPROVAL_CARDS,
+  REMOTE_FEATURE_APPROVAL_CHOICES,
+  REMOTE_FEATURE_ELICITATION_FORMS,
   type RemoteSession,
   type RemoteSessionProfile,
   type RemoteSessionOptions,
@@ -195,7 +200,10 @@ export function remoteSessions(sources: SessionSources, options: ListOptions): R
       if (links.length) session.agentLinks = links.slice(0, 20);
     }
   }
-  const prompts = promptsFor(sources.permissions ?? [], listed, { withChoices: true }).map(remotePrompt);
+  const prompts = promptsFor(sources.permissions ?? [], listed, { cards: true }).map(remotePrompt);
+  // A card not every device can be sent: its session says it needs you, whatever its process last said.
+  const asking = new Set(prompts.filter((p) => p.approval || p.elicitation).map((p) => p.sessionId));
+  for (const session of sessions) if (asking.has(session.id)) session.status = 'needs-you';
   const origins = triggerOrigins(options.triggers);
   for (const session of sessions) {
     const origin = origins.get(session.id);
@@ -424,8 +432,54 @@ export function approvalText(card: ApprovalCard): string {
   return [...card.lines.map((l) => `${'  '.repeat(l.depth)}${l.text}${l.detail ? ` (${l.detail})` : ''}`), ...card.blocks.map((b) => `${b.label}: ${b.text}`)].join('\n');
 }
 
+/** The text cut for a phone from before `REMOTE_FEATURE_APPROVAL_CARDS`, and how much of a card's texts goes with the list. */
 const APPROVAL_TEXT_MAX = 8_000;
 
+/** An approval card for another device: whole, but for the texts past the first 8,000 characters, which it loads (`session.approvalText`). */
+export function remoteApproval(card: ApprovalCard, description: string | null): RemoteApproval {
+  let room = APPROVAL_TEXT_MAX;
+  return {
+    kind: card.kind,
+    description,
+    allowLabel: card.allowLabel,
+    lines: card.lines,
+    blocks: card.blocks.map(({ label, text }) => {
+      const fits = text.length <= room;
+      if (fits) room -= text.length;
+      return { label, length: text.length, text: fits ? text : null };
+    }),
+    options: card.options,
+    ...(card.choices?.length ? { choices: card.choices } : {}),
+    ...(card.icon ? { icon: card.icon } : {}),
+    editor: card.editor !== null && card.draft !== null,
+  };
+}
+
+/** What a request waits for, for a device that can't show it: "save a schedule: “Upstream watch”". Seshboard's words, never the server's or the agent's. */
+function waitingWords(p: RemotePrompt): string {
+  if (p.elicitation) return p.elicitation.mode === 'url' ? 'open a page for an MCP server' : 'answer an MCP server’s question';
+  return p.title?.replace(/^.*? wants to /, '') ?? 'answer a card';
+}
+
+/**
+ * What one connection is sent, by what it said it shows: the approval cards and forms it can draw, the Run pipeline
+ * card with its picker as one text to a phone from before, and the rest as `waiting`, so it never waits silently.
+ */
+export function promptsForClient(prompts: readonly RemotePrompt[], features: ReadonlySet<string>): { prompts: RemotePrompt[]; waiting: RemoteWaiting[] } {
+  const shown: RemotePrompt[] = [];
+  const waiting: RemoteWaiting[] = [];
+  for (const prompt of prompts) {
+    const { approval, elicitation, choices, truncated, ...rest } = prompt;
+    if (approval && features.has(REMOTE_FEATURE_APPROVAL_CARDS)) shown.push({ ...rest, input: {}, approval });
+    else if (approval && choices && features.has(REMOTE_FEATURE_APPROVAL_CHOICES)) shown.push({ ...rest, ...(truncated ? { truncated } : {}), choices });
+    else if (elicitation && (elicitation.mode === 'form' || elicitation.refused) && features.has(REMOTE_FEATURE_ELICITATION_FORMS)) shown.push(prompt);
+    else if (approval || elicitation) waiting.push({ requestId: prompt.requestId, sessionId: prompt.sessionId, what: waitingWords(prompt), createdAt: prompt.createdAt });
+    else shown.push(prompt);
+  }
+  return { prompts: shown, waiting };
+}
+
+/** A request as `promptsForClient` takes it: with everything any device can show, so it is never sent as it is. */
 export const remotePrompt = (p: PermissionRequest): RemotePrompt => {
   const text = p.approval ? approvalText(p.approval) : null;
   return {
@@ -440,6 +494,8 @@ export const remotePrompt = (p: PermissionRequest): RemotePrompt => {
     alwaysLabel: p.alwaysLabel,
     ...(p.detail ? { detail: p.detail } : {}),
     ...(p.approval?.choices?.length ? { choices: p.approval.choices } : {}),
+    ...(p.approval ? { approval: remoteApproval(p.approval, p.description) } : {}),
+    ...(p.elicitation ? { elicitation: p.elicitation } : {}),
     createdAt: p.createdAt,
   };
 };

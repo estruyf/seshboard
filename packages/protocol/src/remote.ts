@@ -9,7 +9,7 @@ import { AGENT_LEVELS, AGENT_MODE_CAPS } from './agentPolicy.ts';
 import { AGENT_MESSAGE_APPROVALS } from './agentMessage.ts';
 import { ChangedFile } from './git.ts';
 import { ClonePlan, CloneProgress } from './clone.ts';
-import { ApiRetry, ApprovalChoice, AutoTierSchema, BackgroundTask, Effort, ImageAttachment, LiveStepSchema, ModelOption, PermissionDecision, PermissionMode, QueuedMessage, SendMode, SlashCommand, StreamDelta, WorktreeBaseSchema } from './host.ts';
+import { ApiRetry, ApprovalCard, ApprovalChoice, AutoTierSchema, BackgroundTask, Effort, ElicitationCard, ImageAttachment, LiveStepSchema, ModelOption, PermissionDecision, PermissionMode, QueuedMessage, SendMode, SlashCommand, StreamDelta, WorktreeBaseSchema } from './host.ts';
 import { Pipeline, PipelineRun, PipelineRunStep, PushPreview } from './pipelineSchema.ts';
 import { ProfileColor } from './profiles.ts';
 import { MAX_WORKER_TITLE } from './orchestrator.ts';
@@ -207,6 +207,31 @@ export type RemoteRunStep = z.infer<typeof RemoteRunStep>;
 export const RemoteRunState = z.object({ run: RemoteRun, steps: z.array(RemoteRunStep) });
 export type RemoteRunState = z.infer<typeof RemoteRunState>;
 
+/**
+ * Seshboard's approval card (`ApprovalCard`) as another device gets it, with `REMOTE_FEATURE_APPROVAL_CARDS`: the same
+ * card without its draft, which only the editor on that computer reads. Every text is the engine's. A block's `text` is
+ * null when it is too long for the list: `session.approvalText` sends it whole, and Allow waits for it. `kind` is any
+ * word, so a newer computer's card still shows.
+ */
+export const RemoteApproval = z.object({
+  kind: z.string().max(40),
+  description: z.string().nullable(),
+  allowLabel: z.string().max(40),
+  lines: z.array(z.object({ text: z.string(), detail: z.string().nullable(), depth: z.number().int().min(0).max(3) })),
+  /** `length`: how long the whole text is, so a device can tell that it has all of it. */
+  blocks: z.array(z.object({ label: z.string(), length: z.number().int().min(0), text: z.string().nullable() })),
+  options: z.array(z.object({ key: z.string(), label: z.string(), detail: z.string().nullable(), checked: z.boolean() })),
+  choices: ApprovalCard.shape.choices,
+  icon: ApprovalCard.shape.icon,
+  /** It can be changed first in an editor, on the computer it runs on only. */
+  editor: z.boolean(),
+});
+export type RemoteApproval = z.infer<typeof RemoteApproval>;
+
+/** Something a session waits on you for that this device can't be shown: what, in Seshboard's words ("save a schedule"). */
+export const RemoteWaiting = z.object({ requestId: z.string(), sessionId: z.string(), what: z.string(), createdAt: z.number() });
+export type RemoteWaiting = z.infer<typeof RemoteWaiting>;
+
 /** A permission prompt, question or plan waiting for an answer, as the card on the Mac shows it. */
 export const RemotePrompt = z.object({
   requestId: z.string(),
@@ -223,6 +248,10 @@ export const RemotePrompt = z.object({
   detail: z.string().optional(),
   /** The pickers of an approval card (Run pipeline's tool for the steps), with `REMOTE_FEATURE_APPROVAL_CHOICES`; answered in `updatedInput.choices`. */
   choices: z.array(ApprovalChoice).max(4).optional(),
+  /** Seshboard's approval card, with `REMOTE_FEATURE_APPROVAL_CARDS`; `input` is empty then, and the picks are in it. */
+  approval: RemoteApproval.optional(),
+  /** An MCP server's form, with `REMOTE_FEATURE_ELICITATION_FORMS`: its answer is `updatedInput`, as the computer's card sends it. */
+  elicitation: ElicitationCard.optional(),
   createdAt: z.number(),
 });
 export type RemotePrompt = z.infer<typeof RemotePrompt>;
@@ -408,6 +437,8 @@ export const RemoteSessions = z.object({
   sessions: z.array(RemoteSession),
   /** What those sessions wait on you for, oldest first. */
   prompts: z.array(RemotePrompt),
+  /** What they wait for that can only be answered on the computer itself. Left out when there is nothing, and by an older one. */
+  waiting: z.array(RemoteWaiting).optional(),
   /**
    * The pipeline runs of the sessions listed, and the run rows (runs started from New session) the sidebar lists,
    * newest first. With `REMOTE_FEATURE_PIPELINES`.
@@ -811,8 +842,13 @@ export const remoteContract = {
     'session.interrupt': { params: z.object({ sessionId: SessionId }), result: z.object({}) },
     /** Stops one of the session's background tasks (`RemoteSession.background`); Claude is told it was stopped. */
     'session.stopTask': { params: z.object({ sessionId: SessionId, taskId: z.string().min(1).max(200) }), result: z.object({}) },
-    /** Answers a permission prompt, question or plan. NOT_FOUND when it was already answered. */
-    'session.respond': { params: z.object({ requestId: z.string().min(1).max(200), decision: PermissionDecision }), result: z.object({}) },
+    /**
+     * Answers a permission prompt, question, plan or approval card. NOT_FOUND when it was already answered. Only a
+     * person's click: a call that says it is an agent's (`agent`) is refused, whatever the agents' level.
+     */
+    'session.respond': { params: z.object({ requestId: z.string().min(1).max(200), decision: PermissionDecision, agent: RemoteAgentOrigin.optional() }), result: z.object({}) },
+    /** One text of an approval card in full (`RemoteApproval.blocks` with a null `text`). With `REMOTE_FEATURE_APPROVAL_CARDS`. */
+    'session.approvalText': { params: z.object({ requestId: z.string().min(1).max(200), block: z.number().int().min(0).max(100) }), result: z.object({ text: z.string() }) },
     /** A new session in a project Seshboard knows. What it leaves out of the options is the project's default. */
     'session.create': {
       params: z

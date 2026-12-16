@@ -1,0 +1,69 @@
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import type { PermissionDecision, RemoteApproval } from '@seshboard/protocol/client';
+import { ApprovalBody } from '../session/ApprovalCard.tsx';
+import { approvalInput, initialChoices } from '../session/approvalChoices.ts';
+import { DenyButton, FeedbackField, useCardShortcuts } from '../session/PermissionCard.tsx';
+import { Button } from '../ui/Button.tsx';
+import { Notice } from '../ui/Notice.tsx';
+import { allTextHere, withLoadedText } from './computerApprovals.ts';
+import { DECLINED } from './computerPrompts.ts';
+
+/**
+ * Seshboard's approval card of a session on another computer: the local card's body (`ApprovalBody`) and answers. Its
+ * long texts come when it opens, and Allow stays off until all of them are here, so nothing is approved unseen. That
+ * computer checks the same. Its editor and draft are there, so Open in editor is only said.
+ */
+export function ComputerApproval({ card, computerName, loadText, cardRef, busy, respond, agent }: { card: RemoteApproval; computerName: string; loadText(block: number): Promise<string>; cardRef: RefObject<HTMLElement | null>; busy: boolean; respond(decision: PermissionDecision): Promise<boolean>; agent: string }) {
+  const [loaded, setLoaded] = useState<ReadonlyMap<number, string>>(new Map());
+  const [failed, setFailed] = useState(false);
+  const [ticked, setTicked] = useState<Record<string, boolean>>(() => Object.fromEntries(card.options.map((o) => [o.key, o.checked])));
+  const [picked, setPicked] = useState<Record<string, string>>(() => initialChoices(card));
+  const [feedback, setFeedback] = useState('');
+  const latest = useRef(loadText);
+  useEffect(() => void (latest.current = loadText));
+  // The card of a request never changes: its texts are asked for once, and again with Try again.
+  const missing = card.blocks.flatMap((b, i) => (b.text === null ? [i] : [])).join(' ');
+  const load = useCallback(() => {
+    setFailed(false);
+    for (const block of missing.split(' ').filter(Boolean).map(Number)) latest.current(block).then((text) => setLoaded((all) => new Map(all).set(block, text)), () => setFailed(true));
+  }, [missing]);
+  useEffect(load, [load]);
+  const blocks = withLoadedText(card.blocks, loaded);
+  const ready = allTextHere(blocks);
+  const allow = () => ready && void respond({ behavior: 'allow', always: false, updatedInput: approvalInput(ticked, picked) });
+  const deny = () => void respond({ behavior: 'deny', message: feedback.trim() || DECLINED, interrupt: false });
+  useCardShortcuts(cardRef, 'tool', 0, busy, { allow, deny });
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-2.5" data-approval-card={card.kind} data-approval-ready={ready}>
+      {card.description && <p className="text-ui text-muted [overflow-wrap:anywhere]">{card.description}</p>}
+      <ApprovalBody card={{ ...card, blocks }} ticked={ticked} onTick={(key, on) => setTicked((t) => ({ ...t, [key]: on }))} picked={picked} onPick={(key, value) => setPicked((p) => ({ ...p, [key]: value }))} />
+      {!ready && (
+        <Notice
+          tone="caution"
+          data-approval-incomplete
+          actions={
+            failed ? (
+              <Button size="sm" onClick={load}>
+                Try again
+              </Button>
+            ) : undefined
+          }
+        >
+          {failed ? `Some of the text didn’t arrive from ${computerName}.` : `Loading the rest of the text from ${computerName}…`} {card.allowLabel} works once all of it is here.
+        </Notice>
+      )}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Button variant="primary" size="lg" shortcut="permission.allow" disabled={busy || !ready} onClick={allow} data-computer-allow>
+          {card.allowLabel}
+        </Button>
+        {card.editor && (
+          <span className="text-meta text-muted" data-approval-editor-there>
+            Open in editor on {computerName}
+          </span>
+        )}
+        <DenyButton label="Deny" busy={busy} onClick={deny} />
+      </div>
+      <FeedbackField value={feedback} onChange={setFeedback} onSubmit={deny} busy={busy} agent={agent} />
+    </div>
+  );
+}

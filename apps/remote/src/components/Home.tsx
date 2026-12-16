@@ -8,7 +8,7 @@ import { promptTag } from '../lib/prompts.ts';
 import { answer } from './answer.ts';
 import type { Client } from './Connected.tsx';
 import type { ListComputer } from './SessionList.tsx';
-import { PromptBody } from './PermissionCard.tsx';
+import { approvalTextFrom, PromptBody } from './PermissionCard.tsx';
 import { TriggerBolt } from './TriggerOrigin.tsx';
 import { useNow } from './SessionList.tsx';
 import { UsageSection } from './Usage.tsx';
@@ -165,7 +165,7 @@ function PromptCard({ prompt, session, client, computer, now, onOpen, onAnswered
         <span className="truncate">{title}</span>
         <TriggerBolt value={session?.trigger} />
       </h2>
-      <PromptBody prompt={prompt} disabled={busy || !client} respond={respond} hints compact />
+      <PromptBody prompt={prompt} disabled={busy || !client} respond={respond} loadText={approvalTextFrom(client, prompt.original.requestId)} computer={computer} hints compact />
     </article>
   );
 }

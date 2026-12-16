@@ -133,7 +133,7 @@ const computerDir = mkdtempSync(join(tmpdir(), 'seshboard-smoke-computer-'));
 const computerLink = join(computerDir, 'link.txt');
 const otherComputer = spawn(process.execPath, ['--experimental-transform-types', '--no-warnings', join(appDir, '..', '..', 'scripts', 'remote-demo.ts')], {
   // An older Seshboard than this app's, so Settings › Remote offers to update it.
-  env: { ...process.env, SESHBOARD_DEMO_DIR: computerDir, SESHBOARD_DEMO_NAME: 'Smoke Mac', SESHBOARD_DEMO_LINK_FILE: computerLink, SESHBOARD_DEMO_VERSION: '1.0.0', PORT: String(freePort) },
+  env: { ...process.env, SESHBOARD_DEMO_DIR: computerDir, SESHBOARD_DEMO_NAME: 'Smoke Mac', SESHBOARD_DEMO_LINK_FILE: computerLink, SESHBOARD_DEMO_VERSION: '1.0.0', SESHBOARD_DEMO_APPROVAL: '1', PORT: String(freePort) },
   stdio: 'ignore',
 });
 childEnv.SESHBOARD_SMOKE_COMPUTER_LINK = computerLink;
@@ -161,7 +161,7 @@ const remoteApp = spawn(process.execPath, [join(appDir, '..', '..', 'node_module
 const phoneDir = mkdtempSync(join(tmpdir(), 'seshboard-smoke-phone-'));
 const phoneLink = join(phoneDir, 'link.txt');
 const phoneComputer = spawn(process.execPath, ['--experimental-transform-types', '--no-warnings', join(appDir, '..', '..', 'scripts', 'remote-demo.ts')], {
-  env: { ...process.env, SESHBOARD_DEMO_DIR: phoneDir, SESHBOARD_DEMO_NAME: 'Phone Mac', SESHBOARD_DEMO_LINK_FILE: phoneLink, SESHBOARD_REMOTE_APP_URL: phoneAppUrl, PORT: String(phoneHubPort) },
+  env: { ...process.env, SESHBOARD_DEMO_DIR: phoneDir, SESHBOARD_DEMO_NAME: 'Phone Mac', SESHBOARD_DEMO_APPROVAL: '1', SESHBOARD_DEMO_LINK_FILE: phoneLink, SESHBOARD_REMOTE_APP_URL: phoneAppUrl, PORT: String(phoneHubPort) },
   stdio: 'ignore',
 });
 childEnv.SESHBOARD_SMOKE_PHONE_LINK = phoneLink;

@@ -125,6 +125,9 @@ export class CompanionHub {
           return {};
         },
         'prompt.respond': async ({ requestId, decision, acceptEdits }) => {
+          // An approval card or a form was never listed here: only Seshboard's own card answers it, never a socket client.
+          const asked = this.options.sources().permissions?.find((p) => p.requestId === requestId);
+          if (asked?.approval || asked?.elicitation) throw new RpcError('FORBIDDEN', 'Answer this in Seshboard');
           await this.options.respond(requestId, decision, acceptEdits);
           return {};
         },

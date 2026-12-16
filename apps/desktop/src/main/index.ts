@@ -43,7 +43,7 @@ import { runDiffCommentsStep } from './diffCommentsSmoke.ts';
 import { runFieldsEdgeStep, runMinimalCodeHighlightingStep, runMinimalFieldsStep, runMinimalLayoutStep, runMinimalPreferenceStep, runMinimalSettingsStep, runMinimalThemeStep, type MinimalSmoke } from './minimalSmoke.ts';
 import { runFilesEditStep, runFilesFromLinkStep, runFilesIconsStep, runFilesIgnoredStep, runFilesQuickOpenStep, runFilesSearchStep, runFilesToMessageStep, runFilesTreeStep } from './filesSmoke.ts';
 import { checkCodexMcpApp, runVisualizeServerStep, runVisualsStep } from './visualsSmoke.ts';
-import { closeRemotePhone, runPhoneBlockedStep, runPhoneCatchUpStep, runPhoneComposerStep, runPhoneDoneStep, runPhoneDrawerNewStep, runPhoneDrawerStep, runPhoneFileStep, runPhoneMoreStep, runPhoneOptionsStep, runPhoneProviderStep, runPhoneQuoteStep, runPhoneSessionMoreStep, runPhoneSettingsThemeStep, runPhoneStartStep, runPhoneTriggerStep, runPhoneOrchestratorStep, runPhoneCompanionsStep } from './remotePhoneSmoke.ts';
+import { closeRemotePhone, runPhoneApprovalStep, runPhoneBlockedStep, runPhoneCatchUpStep, runPhoneComposerStep, runPhoneDoneStep, runPhoneDrawerNewStep, runPhoneDrawerStep, runPhoneFileStep, runPhoneMoreStep, runPhoneOptionsStep, runPhoneProviderStep, runPhoneQuoteStep, runPhoneSessionMoreStep, runPhoneSettingsThemeStep, runPhoneStartStep, runPhoneTriggerStep, runPhoneOrchestratorStep, runPhoneCompanionsStep } from './remotePhoneSmoke.ts';
 import { PreferencesStore } from './preferences.ts';
 import { QuitGuard } from './quitGuard.ts';
 import { ReloadLimiter } from './reloadLimiter.ts';
@@ -7088,6 +7088,51 @@ async function runRemoteDoneStep(win: BrowserWindow): Promise<string> {
   const removed = await waitInPage(win, "!document.querySelector('[data-computer]')", 5_000);
   pressKey(win, 'Escape');
   if (!removed && result.startsWith('ok:')) return 'the computer did not go after Remove';
+  return result;
+}
+
+/**
+ * Seshboard's approval card of a session on another computer (the demo's "Publish the beta" asks to save a schedule):
+ * its session there shows the card with its lines, its long prompt in full, its tick and where its editor is; Save
+ * answers it there, and the card goes while the session's other question stays.
+ */
+async function runRemoteApprovalStep(win: BrowserWindow): Promise<string> {
+  const linkFile = process.env.SESHBOARD_SMOKE_COMPUTER_LINK;
+  if (!linkFile) return 'ok: skipped, no second computer (run through npm run smoke)';
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const click = (selector: string) => js(`document.querySelector(${JSON.stringify(selector)})?.click()`);
+  const check = async (): Promise<string> => {
+    const link = await freshComputerLink(linkFile);
+    if (!link) return 'the second computer wrote no pairing link';
+    if (!(await js("Boolean(document.querySelector('[data-settings]'))"))) await click('[data-open-settings]');
+    if (!(await waitInPage(win, `document.querySelector('[data-settings-section="remote"]')`, 3_000))) return 'Settings has no Remote section';
+    await click('[data-settings-section="remote"]');
+    if (!(await waitInPage(win, "document.querySelector('[data-computers-link]')", 5_000))) return 'Settings › Remote has no field for another computer’s link';
+    await setFieldValue(win, '[data-computers-link]', link);
+    await click('[data-computers-add]');
+    if (!(await waitInPage(win, "document.querySelector('[data-computer][data-computer-state=\"connected\"]')", 20_000))) return 'the second computer did not connect';
+    const computerId = (await js("document.querySelector('[data-computer]').dataset.computer")) as string;
+    pressKey(win, 'Escape');
+    if (!(await waitInPage(win, "!document.querySelector('[data-settings]')", 3_000))) await click('[data-close-settings]');
+    openSession(`remote:${computerId}:a0000000-0000-4000-8000-000000000001`);
+    const card = "[data-remote-session] [data-approval-card=\"schedule\"]";
+    if (!(await waitInPage(win, `document.querySelector('${card}')?.dataset.approvalReady === 'true'`, 15_000))) return `the schedule’s card did not show with all of its text (${await js(`document.querySelector('[data-remote-session] [data-permissions]')?.innerText.replace(/\\s+/g, ' ').slice(0, 300) ?? 'no cards'`)})`;
+    const prompt = `document.querySelector('${card}').closest('[data-computer-prompt]')`;
+    const seen = (await js(`(() => {
+      const card = document.querySelector('${card}');
+      return { title: ${prompt}.innerText.includes('wants to save a schedule: "Upstream watch"'), lines: card.querySelectorAll('[data-approval-line]').length, text: card.querySelector('[data-approval-block="Prompt"] pre').textContent, allow: card.querySelector('[data-computer-allow]').innerText, editor: card.querySelector('[data-approval-editor-there]')?.innerText };
+    })()`)) as { title: boolean; lines: number; text: string; allow: string; editor: string };
+    if (!seen.title || seen.lines !== 2 || seen.text.length < 20_000 || !seen.text.endsWith('Then stop.')) return `the card is not the one on that computer (title ${seen.title}, ${seen.lines} lines, ${seen.text.length} characters)`;
+    if (seen.allow !== 'Save' || seen.editor !== 'Open in editor on Smoke Mac') return `the card’s buttons say "${seen.allow}" and "${seen.editor}"`;
+    await shot(win, 'remote-approval-card.png');
+    await click(`${card} [data-approval-option="now"]`);
+    await click(`${card} [data-computer-allow]`);
+    if (!(await waitInPage(win, `!document.querySelector('${card}')`, 5_000))) return 'Save did not take the card away';
+    if (!(await js("Boolean(document.querySelector('[data-remote-session] [data-computer-prompt]'))"))) return 'Save took the session’s other question too';
+    return `ok: the schedule’s card with ${seen.lines} lines and ${seen.text.length} characters, Save answered it on Smoke Mac, its other question stayed`;
+  };
+  const result = await check().catch((error: unknown) => `failed: ${error instanceof Error ? error.message : String(error)}`);
+  await forgetSmokeComputers(win, '[data-saved-prompt-row="smoke-remote-prompt"]');
   return result;
 }
 
@@ -20999,6 +21044,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('other computers: Settings › Remote updates an older computer, asks with sessions working, waits for idle, checks for updates', () => runComputerUpdateStep(win), { timeoutMs: 45_000 });
   await step('agents across computers: the switch, and Read in a computer’s Agents menu, Off while the switch is off', () => runAgentsAcrossComputersStep(win), { timeoutMs: 45_000 });
   await step('other computers: Done on a remote session shows it under this Done, Reopen in its menu, a click reopens and opens it', () => runRemoteDoneStep(win), { timeoutMs: 60_000 });
+  await step('other computers: a schedule’s approval card of a session there shows whole, and Save answers it', () => runRemoteApprovalStep(win), { timeoutMs: 60_000 });
   await step('computers list: a row per computer, the summary, Show all and the rail’s mark, keys', () => runComputersStripStep(win), { timeoutMs: 75_000 });
   // The remote app on a phone, in a window of its own (remotePhoneSmoke.ts). The first of these to run pairs it, which
   // waits for Vite's first build of the app on a fresh runner.
@@ -21008,6 +21054,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('remote app on a phone: ⋯ › All settings opens Settings', runPhoneMoreStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: Done takes a session out of the list, the Done page lists it, Reopen puts it back', runPhoneDoneStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: what a trigger started has the bolt and says which trigger', () => runPhoneTriggerStep(shot), { timeoutMs: 75_000 });
+  await step('remote app on a phone: a schedule’s approval card shows whole, and Save answers it', () => runPhoneApprovalStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: an orchestrator’s bar opens its overview, a session in it opens, and the way back', () => runPhoneOrchestratorStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: companions in a strip on Home, a chat with Rename, Pause and Notes, Started by Nova', () => runPhoneCompanionsStep(shot), { timeoutMs: 75_000 });
   await step("remote app on a phone: a finished session's catch-up shows the prompt's title without #, and it opens on the conversation unless Show catch-up first is on", runPhoneCatchUpStep, { timeoutMs: 75_000 });

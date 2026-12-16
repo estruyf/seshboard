@@ -2302,6 +2302,11 @@
       "page": "other-computers"
     },
     {
+      "id": "feature:remote-approval-cards",
+      "name": "Approval cards of a session on another computer, such as saving a schedule, show and can be answered from this one and from the phone",
+      "page": "other-computers"
+    },
+    {
       "id": "feature:agent-messages",
       "name": "A session messages a session it started and waits for its reply; the message shows as a row from that agent, not as yours",
       "page": "other-computers"

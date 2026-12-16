@@ -60,7 +60,9 @@ An orchestrator keeps its own four tools and gets `run_pipeline` (a run row of i
 - **Open in editor** opens the pipeline editor (in a dialog), the trigger editor, the schedule dialog or the action editor, filled in from `card.draft` (`{ root, isNew, value }`, the value shaped as the editor reads a saved one). Saving there answers the card with `{ saved: { id, name } }`, and the tool returns what you saved; closing it denies the card. While it is open the card's buttons wait.
 - **The editor starts where the card does:** with the risky choices off (`applyPipelineOptions` and `applyTriggerOptions` with nothing ticked), so turning one on is your own edit.
 - The answer goes back as the decision's `updatedInput` (`ApprovalReply`); `approvalReplyOf` reads it.
-- **Only in the session, on the computer, for now.** Phones, other computers and the VS Code companion don't list the card (`promptsFor` leaves out a request with `approval`), a push about it has no Allow (`promptAnswers`), and the menu bar has no Allow for it (`canAllow`). The session shows Needs you everywhere, so you know to go to it.
+- **On your other computers and your phone too.** A paired Seshboard and the remote app get the whole card (`RemotePrompt.approval`, [remote-access.md](remote-access.md#approval-cards-on-another-device)), drawn there with the same `ApprovalBody`, and any person's answer counts: the first one wins. Open in editor stays on the computer the session runs on, and the card says so. A push about a card still has no Allow (`promptAnswers`), the menu bar has none for it (`canAllow`), and the VS Code companion isn't sent it.
+- **An agent never answers one.** `session.respond` refuses a call with `agent`, the engine's path for agents across computers takes only `AGENT_COMPUTER_METHODS`, and the VS Code companion's socket refuses a request with `approval` or `elicitation`.
+- **The session needs you while a card is open**, whatever Claude Code says about its turn (`SessionHost.waitingOnYou` counts them: parallel calls can raise more than one).
 
 ## Session folders
 

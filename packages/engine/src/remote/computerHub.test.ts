@@ -347,6 +347,17 @@ describe('Other computers', () => {
     expect(first.db.prepare('SELECT COUNT(*) AS n FROM agent_access WHERE peer_id = ?').get(id)).toEqual({ n: 0 });
   });
 
+  it('lets no agent or companion here answer a card there, only a window', async () => {
+    const b = await otherComputer();
+    const a = thisComputer();
+    b.answerNext(true);
+    await a.hub.add(b.pairLink());
+    const { id } = (await a.until((s) => s.computers[0]?.state === 'connected')).computers[0]!;
+    for (const method of ['session.respond', 'session.approvalText', 'companion.question'] as const) await expect(a.hub.callForAgent(id, method as never, { requestId: 'r1', decision: { behavior: 'allow' } })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(a.hub.callForAgent(id, 'sessions.list', {})).resolves.toBeDefined();
+    await expect(a.hub.call(id, 'session.respond', { requestId: 'r1', decision: { behavior: 'allow' } })).resolves.toEqual({});
+  });
+
   it('makes a session mine when this computer acts on it there: a message, an answer, a resume', async () => {
     const b = await otherComputer();
     const a = thisComputer();

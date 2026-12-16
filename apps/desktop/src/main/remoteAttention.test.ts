@@ -18,6 +18,18 @@ describe('RemoteAttention', () => {
     expect(events).toEqual([{ kind: 'needs-you', sessionId: 'remote:c1:b', title: 'Claude has a question', body: 'Session b · on studio' }]);
   });
 
+  it('names an approval card by its title, and says once what can only be answered there', () => {
+    const attention = new RemoteAttention();
+    attention.onList(studio, list([session('a', 'working'), session('b', 'working')]));
+    const card = { ...prompt('p1', 'a', 'mcp__seshboard__save_schedule'), title: 'Claude Code wants to save a schedule: “Upstream watch”', approval: {} } as Prompt;
+    const now = { ...list([session('a', 'needs-you'), session('b', 'needs-you')], [card]), waiting: [{ requestId: 'w1', sessionId: 'b', what: 'open a page for an MCP server', createdAt: 1 }] };
+    expect(attention.onList(studio, now).map((e) => [e.sessionId, e.title, e.body])).toEqual([
+      ['remote:c1:a', 'Claude Code wants to save a schedule: “Upstream watch”', 'Session a · on studio'],
+      ['remote:c1:b', 'Waiting for you on studio: open a page for an MCP server', 'Session b'],
+    ]);
+    expect(attention.onList(studio, now)).toEqual([]);
+  });
+
   it('says a turn finished or failed, but not for a pipeline step', () => {
     const attention = new RemoteAttention();
     attention.onList(studio, list([session('a', 'working'), session('b', 'working'), session('s', 'working', 'a')]));

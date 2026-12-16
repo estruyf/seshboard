@@ -100,7 +100,7 @@ import {
   type CompanionRelay,
   type GitLooseEnd,
   type RemotePrompt,
-  REMOTE_FEATURE_APPROVAL_CHOICES,
+  approvalReplyOf,
 } from '@seshboard/protocol';
 import type { AppStateStore } from '../db/appState.ts';
 import type { SessionSources } from '../companion/companionSessions.ts';
@@ -119,7 +119,7 @@ import { generateVapidKeys, isPushEndpoint, sendPush, validVapidKeys, type Vapid
 import { SessionOrigins } from './sessionOrigins.ts';
 import { computerName } from './computerName.ts';
 import { AgentAccess } from './agentAccess.ts';
-import { capDiff, lastSegment, projectIdOf, remoteCatchUp, remoteRun, remoteUsage, remoteDefaults, remoteMessage, remoteArchived, remoteSessions, NO_GLOBAL_MODEL, sessionChoice, transcriptPage, type GlobalModel, type LinkWithComputer, type RemoteStarted, type SessionChoice } from './remoteView.ts';
+import { capDiff, lastSegment, projectIdOf, promptsForClient, remoteCatchUp, remoteRun, remoteUsage, remoteDefaults, remoteMessage, remoteArchived, remoteSessions, NO_GLOBAL_MODEL, sessionChoice, transcriptPage, type GlobalModel, type LinkWithComputer, type RemoteStarted, type SessionChoice } from './remoteView.ts';
 
 const SETTINGS_KEY = 'remote.settings';
 /** The app's theme, kept so a phone that connects before a window opened gets it too. */
@@ -697,10 +697,36 @@ export class RemoteHub {
     this.statusChanged();
   }
 
-  /** What one connection is sent: an approval card with pickers only to a client that said it shows them (an older one has no way to), the rest as is. */
-  private forClient<T extends { prompts: RemotePrompt[] }>(snapshot: T, features: ReadonlySet<string>): T {
-    if (!snapshot.prompts.some((p) => p.choices) || features.has(REMOTE_FEATURE_APPROVAL_CHOICES)) return snapshot;
-    return { ...snapshot, prompts: snapshot.prompts.filter((p) => !p.choices) };
+  /** What one connection is sent: the cards it said it shows, and what else waits for you (`promptsForClient`). */
+  private forClient(snapshot: RemoteSessions, features: ReadonlySet<string>): RemoteSessions {
+    const { prompts, waiting } = promptsForClient(snapshot.prompts, features);
+    return { ...snapshot, prompts, ...(waiting.length ? { waiting } : {}) };
+  }
+
+  /** The long texts of an approval card each device loaded, by request: Allow from it is taken once it has them all. */
+  private readonly approvalTexts = new Map<string, Map<string, Set<number>>>();
+
+  /** The open request itself, behind what a device was sent of it. */
+  private openRequest(requestId: string): PermissionRequest | undefined {
+    const open = this.options.sources().permissions ?? [];
+    for (const id of this.approvalTexts.keys()) if (!open.some((p) => p.requestId === id)) this.approvalTexts.delete(id);
+    return open.find((p) => p.requestId === requestId);
+  }
+
+  /**
+   * A device's answer to an approval card, checked before it counts as a click on the card here: nothing is approved
+   * that wasn't all sent to it, only what the card offered is ticked, and `saved` (the editor's answer) only comes from
+   * a window here. The tool then checks the picks, as it does for this computer's own card.
+   */
+  private approvalDecision(deviceId: string, request: PermissionRequest, shown: RemotePrompt, decision: PermissionDecision): PermissionDecision {
+    if (decision.behavior !== 'allow' || !request.approval) return decision;
+    const loaded = this.approvalTexts.get(request.requestId)?.get(deviceId);
+    if (shown.approval?.blocks.some((b, i) => b.text === null && !loaded?.has(i))) throw new RpcError('FORBIDDEN', 'Some of this card’s text hasn’t arrived on your device yet. Nothing was approved.');
+    // A remote app from before whole cards got this one cut: it can deny it, not allow what it can't show.
+    if (!shown.approval && shown.truncated) throw new RpcError('FORBIDDEN', 'This card is too long to show in full here. Reload the remote app, or answer it on your computer. Nothing was approved.');
+    const { options = {}, choices } = approvalReplyOf(decision.updatedInput);
+    const offered = Object.fromEntries(request.approval.options.filter((o) => o.key in options).map((o) => [o.key, options[o.key]!]));
+    return { behavior: 'allow', always: false, updatedInput: { options: offered, ...(choices ? { choices } : {}) } };
   }
 
   /** Sessions changed somewhere: phones hear about it shortly, when their list changed. */
@@ -1493,13 +1519,27 @@ export class RemoteHub {
         await this.options.stopTask(sessionId, taskId);
         return {};
       },
-      'session.respond': ({ requestId, decision }) => {
-        // Only a prompt this connection was shown: one with a picker is not its to answer if it can't show it.
+      'session.respond': ({ requestId, decision, agent }) => {
+        if (agent) {
+          this.log('warn', `Remote: refused an answer to a card from "${agent.title}" on ${device.name}: only a person answers it`);
+          throw new RpcError('FORBIDDEN', 'Only the user can answer this, in Seshboard.');
+        }
+        // Only a prompt this connection was shown: one it can't show is not its to answer.
         const prompt = this.forClient(this.list(), features()).prompts.find((p) => p.requestId === requestId);
         if (!prompt) throw new RpcError('NOT_FOUND', 'That was already answered');
-        this.options.respond(requestId, decision);
+        const request = this.openRequest(requestId);
+        this.options.respond(requestId, request ? this.approvalDecision(device.id, request, prompt, decision) : decision);
+        if (prompt.approval) this.log('info', `Remote: ${device.name} ${decision.behavior === 'allow' ? 'allowed' : 'denied'} an approval card (${prompt.approval.kind})`);
         this.options.onFromDevice?.({ sessionId: prompt.sessionId, messageUuid: null, requestId, device: device.name, deviceId: device.id, answer: { toolName: prompt.toolName, allowed: decision.behavior === 'allow' } });
         return {};
+      },
+      'session.approvalText': ({ requestId, block }) => {
+        const shown = this.forClient(this.list(), features()).prompts.find((p) => p.requestId === requestId);
+        const text = shown?.approval ? this.openRequest(requestId)?.approval?.blocks[block]?.text : undefined;
+        if (text === undefined) throw new RpcError('NOT_FOUND', 'That was already answered');
+        const devices = this.approvalTexts.get(requestId) ?? new Map<string, Set<number>>();
+        this.approvalTexts.set(requestId, devices.set(device.id, (devices.get(device.id) ?? new Set<number>()).add(block)));
+        return { text };
       },
       'session.create': async ({ projectId, prompt, images, files, orchestrator, title, agent, ...options }) => {
         const project = this.project(projectId);

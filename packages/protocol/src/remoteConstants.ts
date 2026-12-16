@@ -242,6 +242,16 @@ export const REMOTE_FEATURE_PROVIDER_EFFORT = 'providers.effort';
 export const REMOTE_FEATURE_APPROVAL_CHOICES = 'approval.choices';
 
 /**
+ * In both `hello`s' `features`: every approval card crosses with its own structure (`RemotePrompt.approval`), its long
+ * texts by `session.approvalText`, and `session.respond` takes the ticks and picks. A client that doesn't say it keeps
+ * what it had (`approval.choices`); one that does also hears what it can't be shown (`RemoteSessions.waiting`).
+ */
+export const REMOTE_FEATURE_APPROVAL_CARDS = 'approval.cards';
+
+/** In `hello`'s `features`: an MCP server's form crosses as `RemotePrompt.elicitation`. A page to open never does: it opens on the computer it runs on. */
+export const REMOTE_FEATURE_ELICITATION_FORMS = 'elicitation.forms';
+
+/**
  * The most text of a file `files.read` sends (1 MB) and the largest image `files.image` sends (2.5 MB, 3.4 MB as
  * base64), so an answer stays under the channel's 4 MB line. A bigger text file comes with its size and no content.
  */

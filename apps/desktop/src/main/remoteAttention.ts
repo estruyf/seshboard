@@ -25,9 +25,9 @@ export class RemoteAttention {
   private readonly seen = new Map<string, Seen>();
 
   /** A computer's list, now: the events since the last one. */
-  onList(computer: { id: string; name: string; notify?: ComputerNotify; mineHere?: readonly string[] }, list: Pick<RemoteSessions, 'sessions' | 'prompts' | 'companions'>): AttentionEvent[] {
+  onList(computer: { id: string; name: string; notify?: ComputerNotify; mineHere?: readonly string[] }, list: Pick<RemoteSessions, 'sessions' | 'prompts' | 'companions' | 'waiting'>): AttentionEvent[] {
     const before = this.seen.get(computer.id);
-    const now: Seen = { status: new Map(list.sessions.map((s) => [s.id, s.status])), prompts: new Set(list.prompts.map((p) => p.requestId)) };
+    const now: Seen = { status: new Map(list.sessions.map((s) => [s.id, s.status])), prompts: new Set([...list.prompts, ...(list.waiting ?? [])].map((p) => p.requestId)) };
     this.seen.set(computer.id, now);
     if (!before || computer.notify === 'off') return [];
     const titles = new Map(list.sessions.map((s) => [s.id, s.title]));
@@ -42,7 +42,12 @@ export class RemoteAttention {
     const events: AttentionEvent[] = [];
     for (const prompt of list.prompts) {
       if (before.prompts.has(prompt.requestId) || !kept(prompt.sessionId)) continue;
-      events.push({ kind: 'needs-you', sessionId: remoteRowId(computer.id, prompt.sessionId), title: askWords(prompt, agent(prompt.sessionId)), body: where(prompt.sessionId) });
+      events.push({ kind: 'needs-you', sessionId: remoteRowId(computer.id, prompt.sessionId), title: (prompt.approval && prompt.title) || askWords(prompt, agent(prompt.sessionId)), body: where(prompt.sessionId) });
+    }
+    // What can only be answered there still says so, once.
+    for (const waits of list.waiting ?? []) {
+      if (before.prompts.has(waits.requestId) || !kept(waits.sessionId)) continue;
+      events.push({ kind: 'needs-you', sessionId: remoteRowId(computer.id, waits.sessionId), title: `Waiting for you on ${computer.name}: ${waits.what}`, body: titles.get(waits.sessionId) ?? 'A session' });
     }
     if (computer.notify === 'needs-you') return events;
     // A job a companion there started: its companion tells you it finished, so its end sends nothing of its own (as here).

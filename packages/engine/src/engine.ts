@@ -1898,7 +1898,7 @@ export function createEngine(options: EngineOptions): Engine {
     // `computers` is set up later on; until then, and without Remote, there are none.
     computers: {
       list: () => orchestratorComputers(),
-      call: (computerId, method, params) => requireComputers().call(computerId, method, params),
+      call: (computerId, method, params) => requireComputers().callForAgent(computerId, method, params),
       next: (computerId, name, match, timeoutMs) =>
         new Promise((resolve) => {
           const waiter = (event: ComputerEvent) => {

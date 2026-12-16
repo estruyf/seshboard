@@ -1,4 +1,4 @@
-import type { PermissionDecision, RemotePrompt } from '@seshboard/protocol/remote-client';
+import type { PermissionDecision, RemoteApproval, RemotePrompt, RemoteSessions } from '@seshboard/protocol/remote-client';
 import { toolSummary } from './transcript.ts';
 
 /** What the computer's card says when you decline (apps/ui PermissionCard). */
@@ -13,10 +13,17 @@ export function promptKind(prompt: Pick<RemotePrompt, 'toolName'>): PromptKind {
   return 'tool';
 }
 
+/** What the short wordings read: an approval card is named by its title, which the computer wrote. */
+type Asked = Pick<RemotePrompt, 'toolName'> & Partial<Pick<RemotePrompt, 'title' | 'approval'>>;
+
+/** "save a schedule: “Upstream watch”" from "Claude Code wants to save a schedule: “Upstream watch”". */
+const approvalWhat = (title: string | null | undefined): string => title?.replace(/^.*? wants to /, '') ?? 'a card to approve';
+
 const EDITS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit']);
 
 /** The tag on a prompt's card: "Allow a command", "Allow an edit", "Question". */
-export function promptTag(prompt: Pick<RemotePrompt, 'toolName'>): string {
+export function promptTag(prompt: Asked): string {
+  if (prompt.approval) return 'Approve';
   const kind = promptKind(prompt);
   if (kind === 'question') return 'Question';
   if (kind === 'plan') return 'Plan';
@@ -34,7 +41,8 @@ export function toolLabel(name: string): string {
 }
 
 /** The one line a card shows in its code box: the command, the file or the address. */
-export function promptSubject(prompt: Pick<RemotePrompt, 'toolName' | 'input'>): string {
+export function promptSubject(prompt: Pick<RemotePrompt, 'toolName' | 'input'> & Partial<Pick<RemotePrompt, 'title' | 'approval'>>): string {
+  if (prompt.approval) return prompt.title ?? 'A card to approve';
   return toolSummary(prompt.toolName, prompt.input);
 }
 
@@ -49,7 +57,9 @@ export function promptText(prompt: Pick<RemotePrompt, 'toolName' | 'input'>): st
 }
 
 /** Whether the one line of a home card shows all of what a tool prompt asks, so Allow can sit under it. */
-export function promptFitsLine(prompt: Pick<RemotePrompt, 'toolName' | 'input' | 'truncated' | 'choices'>): boolean {
+export function promptFitsLine(prompt: Pick<RemotePrompt, 'toolName' | 'input' | 'truncated' | 'choices' | 'approval'>): boolean {
+  // Seshboard's approval card: never allowed from one line, whatever it asks.
+  if (prompt.approval) return false;
   const text = promptText(prompt);
   // A card with a picker (the tool a pipeline's steps run with) is answered in its own panel, never with one tap on the home card.
   return !prompt.truncated && !prompt.choices?.length && !text.includes('\n') && text.length <= 120;
@@ -77,7 +87,8 @@ export function promptLine(prompt: Pick<RemotePrompt, 'toolName' | 'input'>): st
 }
 
 /** What a prompt asks, for the one line the docked prompt folds to while you type: "Allow Bash?", "A question". */
-export function promptAsk(prompt: Pick<RemotePrompt, 'toolName'>): string {
+export function promptAsk(prompt: Asked): string {
+  if (prompt.approval) return prompt.title ?? 'A card to approve';
   const kind = promptKind(prompt);
   if (kind === 'question') return 'A question';
   if (kind === 'plan') return 'A plan to start';
@@ -85,9 +96,32 @@ export function promptAsk(prompt: Pick<RemotePrompt, 'toolName'>): string {
 }
 
 /** What a prompt asks, in a few words, for its row in the wide sidebar: "Allow Bash", "a question", "a plan". */
-export function promptShort(prompt: Pick<RemotePrompt, 'toolName'>): string {
+export function promptShort(prompt: Asked): string {
+  if (prompt.approval) return approvalWhat(prompt.title);
   const kind = promptKind(prompt);
   if (kind === 'question') return 'a question';
   if (kind === 'plan') return 'a plan';
   return `Allow ${toolLabel(prompt.toolName)}`;
+}
+
+/** An approval card's texts with those that came after it; one that isn't as long as the card says is still missing (null). */
+export function approvalBlocks(card: RemoteApproval, loaded: ReadonlyMap<number, string>): Array<{ label: string; text: string | null }> {
+  return card.blocks.map((block, i) => {
+    const text = block.text ?? loaded.get(i) ?? null;
+    return { label: block.label, text: text?.length === block.length ? text : null };
+  });
+}
+
+/** Allow on an approval card: what was ticked and picked, as the computer's own card sends it. */
+export const allowApproval = (options: Record<string, boolean>, picks: Record<string, string>): PermissionDecision => ({ behavior: 'allow', updatedInput: { options, ...(Object.keys(picks).length ? { choices: picks } : {}) } });
+
+/**
+ * What a session waits for that this phone has no card for, as lines for its view: a form or a page of an MCP server,
+ * or, with a computer too old to say it, only that it needs you. Empty while a card shows, or nothing waits.
+ */
+export function waitingLines(sessionId: string, needsYou: boolean, shown: number, waiting: RemoteSessions['waiting'], computer: string | undefined): string[] {
+  const where = computer ? `Waiting for you on ${computer}` : 'Waiting for you on your computer';
+  const said = (waiting ?? []).filter((w) => w.sessionId === sessionId);
+  if (said.length) return said.map((w) => `${where}: ${w.what}${/[.?!…]$/.test(w.what) ? '' : '.'} Answer it there.`);
+  return needsYou && shown === 0 ? [`${where}. Answer it there.`] : [];
 }

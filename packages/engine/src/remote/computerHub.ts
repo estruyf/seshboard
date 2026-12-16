@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import {
+  AGENT_COMPUTER_METHODS,
   REMOTE_FEATURE_AGENTS_PEER,
   fromBase64Url,
   type AgentLevel,
@@ -227,6 +228,15 @@ export class ComputerHub {
 
   retry(id: string): void {
     this.links.get(id)?.link.retryNow();
+  }
+
+  /**
+   * A request for an agent or companion here (the orchestrator's tools): only what those may ask (`AGENT_COMPUTER_METHODS`).
+   * Answering a card there is a person's click in a window (`computers.call`), never an agent's.
+   */
+  async callForAgent(id: string, method: ComputerMethod, params: unknown): Promise<unknown> {
+    if (!AGENT_COMPUTER_METHODS.has(method)) throw new RpcError('FORBIDDEN', 'Agents can’t do this on another computer. The user does it in Seshboard.');
+    return this.call(id, method, params);
   }
 
   /** A request to a connected computer; it checks the params itself, and this one checks its answer. */

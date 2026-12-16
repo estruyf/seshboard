@@ -13,6 +13,7 @@
  * and key in a throwaway folder, `SESHBOARD_DEMO_NAME` names the computer, `PORT` picks the port, and the line
  * `pairing-link: …` is the link to paste. A pairing link is good for two minutes, so with `SESHBOARD_DEMO_LINK_FILE`
  * a fresh one is written there every minute. New session there adds a session with the prompt as its title.
+ * `SESHBOARD_DEMO_APPROVAL=1` has "Publish the beta" also ask to save a schedule, on Seshboard's approval card.
  * `SESHBOARD_DEMO_THEME` names the built-in theme it shows (`catppuccin`, `nord`…; Demo Time without it).
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -269,6 +270,26 @@ let permissions: PermissionRequest[] = [
       },
     ],
   }),
+  ...(process.env.SESHBOARD_DEMO_APPROVAL
+    ? [
+        request('r-schedule', 0, 'mcp__seshboard__save_schedule', {}, {
+          title: 'Claude Code wants to save a schedule: "Upstream watch"',
+          description: 'Seshboard starts a session with this prompt each time, without asking again.',
+          // After the publish, so that stays the first thing the session asks.
+          createdAt: now - MINUTE,
+          approval: {
+            kind: 'schedule',
+            allowLabel: 'Save',
+            lines: [{ text: 'Runs', detail: 'Every weekday at 9:00', depth: 0 }, { text: 'Project', detail: 'tideline', depth: 0 }],
+            // Longer than goes with the list, so it loads when the card opens.
+            blocks: [{ label: 'Prompt', text: `Look at what changed upstream.\n${'Read each release note and say what it means for us.\n'.repeat(400)}Then stop.` }],
+            options: [{ key: 'now', label: 'Also run it now', detail: null, checked: false }],
+            editor: 'schedule',
+            draft: { name: 'Upstream watch' },
+          },
+        }),
+      ]
+    : []),
 ];
 
 /** Archived sessions and when; reopened ones and when, so they stay listed however old (as the engine's flags). */

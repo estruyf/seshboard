@@ -1,9 +1,13 @@
 import { useId, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { ClipboardList, MessageCircleQuestion, ShieldQuestion, SquareTerminal } from 'lucide-react';
-import type { PermissionDecision, RemotePrompt } from '@seshboard/protocol/client';
+import { ClipboardList, MessageCircleQuestion, Plug, ShieldQuestion, SquareTerminal } from 'lucide-react';
+import type { ElicitationCard, PermissionDecision, RemotePrompt } from '@seshboard/protocol/client';
 import { DenyButton, ErrorLine, FeedbackField, OptionRow, useCardShortcuts, Waiting } from '../session/PermissionCard.tsx';
+import { ElicitationBody } from '../session/ElicitationCard.tsx';
+import { formAnswer, initialValues, type FormValues } from '../session/elicitationForm.ts';
 import { Button } from '../ui/Button.tsx';
+import { Notice } from '../ui/Notice.tsx';
 import { RadioGroup } from '../ui/Radio.tsx';
+import { ComputerApproval } from './ComputerApproval.tsx';
 import { DECLINED, promptKind, promptQuestions, promptSubject, promptTitle, questionDecision } from './computerPrompts.ts';
 import { RemoteText } from './RemoteText.tsx';
 
@@ -11,18 +15,20 @@ type Respond = (decision: PermissionDecision) => Promise<boolean>;
 
 /**
  * What a session on another computer waits on, in the local permission card's layout and with its keys (⌘↵ allows,
- * Esc denies, number keys pick an answer): a command or an edit to allow, questions to answer, or a plan to start.
+ * Esc denies, number keys pick an answer): a command or an edit to allow, questions to answer, a plan to start,
+ * Seshboard's approval card, or an MCP server's form.
  * The decisions are the ones the card on that computer sends; `respond` sends them there. The plan is shown as
  * remote text: nothing in it acts here.
  */
-export function ComputerPrompt({ prompt, respond, agent = 'Claude' }: { prompt: RemotePrompt; respond(decision: PermissionDecision): Promise<boolean>; /** Who asks, by its short name (Codex); Claude by default. */ agent?: string }) {
+export function ComputerPrompt({ prompt, respond, agent = 'Claude', computerName, loadText }: { prompt: RemotePrompt; /** The computer it runs on, for what can only be done there. */ computerName: string; /** One text of its approval card in full (`approvalTextOf`). */ loadText(block: number): Promise<string>; respond(decision: PermissionDecision): Promise<boolean>; /** Who asks, by its short name (Codex); Claude by default. */ agent?: string }) {
   const titleId = useId();
   const cardRef = useRef<HTMLElement>(null);
   const [busy, setBusy] = useState(false);
   const send: Respond = async (decision) => {
     setBusy(true);
     const ok = await respond(decision);
-    setBusy(false);
+    // Taken: the card goes with the next list, and a second click meanwhile would only say it was answered.
+    if (!ok) setBusy(false);
     return ok;
   };
   const kind = promptKind(prompt);
@@ -35,7 +41,14 @@ export function ComputerPrompt({ prompt, respond, agent = 'Claude' }: { prompt: 
       data-permission-session={prompt.sessionId}
       data-computer-prompt={prompt.requestId}
     >
-      {kind === 'question' ? (
+      {prompt.approval ? (
+        <div className="grid gap-2.5">
+          <Header prompt={prompt} titleId={titleId} agent={agent} icon={<ShieldQuestion size={15} />} wrap />
+          <ComputerApproval key={prompt.requestId} card={prompt.approval} computerName={computerName} loadText={loadText} cardRef={cardRef} busy={busy} respond={send} agent={agent} />
+        </div>
+      ) : prompt.elicitation ? (
+        <Form key={prompt.requestId} card={prompt.elicitation} prompt={prompt} titleId={titleId} cardRef={cardRef} busy={busy} respond={send} agent={agent} />
+      ) : kind === 'question' ? (
         <Questions prompt={prompt} titleId={titleId} cardRef={cardRef} busy={busy} respond={send} agent={agent} />
       ) : kind === 'plan' ? (
         <Plan prompt={prompt} titleId={titleId} cardRef={cardRef} busy={busy} respond={send} agent={agent} />
@@ -55,13 +68,13 @@ interface CardProps {
   agent: string;
 }
 
-function Header({ icon, prompt, titleId, agent }: { icon: ReactNode; prompt: RemotePrompt; titleId: string; agent: string }) {
+function Header({ icon, prompt, titleId, agent, wrap = false }: { /** An approval card's title says what and which: never cut. */ wrap?: boolean; icon: ReactNode; prompt: RemotePrompt; titleId: string; agent: string }) {
   return (
     <div className="flex items-center gap-2.5">
       <span className="flex size-6.5 shrink-0 items-center justify-center rounded-md bg-warn/15 text-warn" aria-hidden>
         {icon}
       </span>
-      <h2 id={titleId} className="min-w-0 flex-1 truncate text-body font-semibold">
+      <h2 id={titleId} className={`min-w-0 flex-1 text-body font-semibold ${wrap ? '[overflow-wrap:anywhere]' : 'truncate'}`}>
         {promptTitle(prompt, agent)}
       </h2>
       <Waiting since={prompt.createdAt} />
@@ -80,6 +93,11 @@ function Tool({ prompt, titleId, cardRef, busy, respond, agent }: CardProps) {
     <div className="grid gap-2.5">
       <Header prompt={prompt} titleId={titleId} agent={agent} icon={command ? <SquareTerminal size={15} /> : <ShieldQuestion size={15} />} />
       {subject && <pre className="max-h-40 overflow-auto rounded-lg border border-border bg-bg px-3 py-2 font-mono text-ui whitespace-pre-wrap break-all select-text">{subject}</pre>}
+      {prompt.truncated && (
+        <Notice tone="caution" data-permission-truncated>
+          This is too long to show in full. Allow approves all of it.
+        </Notice>
+      )}
       {prompt.description && prompt.description.trim() !== subject.trim() && <p className="text-ui text-muted">{prompt.description}</p>}
       <div className="flex flex-wrap items-center gap-1.5">
         <Button variant="primary" size="lg" shortcut="permission.allow" disabled={busy} onClick={allow} data-computer-allow>
@@ -93,6 +111,44 @@ function Tool({ prompt, titleId, cardRef, busy, respond, agent }: CardProps) {
         <DenyButton label="Deny" busy={busy} onClick={deny} />
       </div>
       <FeedbackField value={feedback} onChange={setFeedback} onSubmit={deny} busy={busy} agent={agent} />
+    </div>
+  );
+}
+
+/** An MCP server's form, as the card on that computer (`ElicitationPermission`): its answer is checked again there. */
+function Form({ card, prompt, titleId, cardRef, busy, respond, agent }: CardProps & { card: ElicitationCard }) {
+  const [values, setValues] = useState<FormValues>(() => initialValues(card.fields));
+  const [problem, setProblem] = useState<string | null>(null);
+  const accept = () => {
+    if (card.refused) return;
+    const answer = formAnswer(card.fields, values);
+    if ('problem' in answer) return setProblem(answer.problem);
+    void respond({ behavior: 'allow', always: false, updatedInput: answer.content });
+  };
+  const decline = () => void respond({ behavior: 'deny', message: DECLINED, interrupt: false });
+  useCardShortcuts(cardRef, card.refused ? 'tool' : 'question', 0, busy, { allow: accept, deny: decline });
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-2.5" data-elicitation-card={card.mode}>
+      <Header prompt={prompt} titleId={titleId} agent={agent} icon={card.source === 'command' ? <SquareTerminal size={15} /> : <Plug size={15} />} wrap />
+      {prompt.description && <p className="text-ui text-muted [overflow-wrap:anywhere]">{prompt.description}</p>}
+      <ElicitationBody
+        card={card}
+        values={values}
+        busy={busy}
+        onChange={(key, value) => {
+          setProblem(null);
+          setValues((v) => ({ ...v, [key]: value }));
+        }}
+      />
+      <div className="flex flex-wrap items-center gap-1.5">
+        {!card.refused && (
+          <Button variant="primary" size="lg" shortcut="permission.allow" disabled={busy} onClick={accept} data-computer-allow>
+            Accept
+          </Button>
+        )}
+        <DenyButton label="Decline" busy={busy} onClick={decline} />
+      </div>
+      <ErrorLine error={problem} />
     </div>
   );
 }

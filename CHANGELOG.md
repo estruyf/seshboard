@@ -2,6 +2,16 @@
 
 All notable changes to Seshboard are listed here. Each release is also on the [releases page](https://github.com/estruyf/seshboard/releases), with the `.dmg` for macOS and, from the first release with Windows support, the installer for Windows to download.
 
+## [Unreleased]
+
+### Added
+
+- **Answer approval cards from another computer or your phone.** When a session on a paired computer asks to save a schedule, run a pipeline, remove worktrees or set up anything else in Seshboard, the whole card now shows where you are, with its choices. Forms from MCP servers show on your other computers too. Both computers need this version.
+
+### Fixed
+
+- **A session on another computer no longer waits silently.** When something can only be answered there, it says **Waiting for you on** that computer, and what for.
+
 ## [1.6.0] - 2026-12-16
 
 Companions that work for you, your own canvases, computers that work together, and Mistral Vibe. Everything below is compared with 1.5.0.

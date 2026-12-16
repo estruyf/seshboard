@@ -32,7 +32,7 @@ export interface PushPayload {
  * than one line, or too long for it): Allow would approve what the notification left out.
  */
 export function promptAnswers(request: Pick<PermissionRequest, 'requestId' | 'toolName' | 'input' | 'truncated' | 'approval' | 'elicitation'>): { requestId: string; answers: boolean } {
-  // An approval card, and an MCP server's form or page, are answered on the computer only (docs/seshboard-tools.md, docs/providers.md).
+  // An approval card, and an MCP server's form or page, need all of them read first: never one tap on a notification.
   if (request.toolName === 'AskUserQuestion' || request.toolName === 'ExitPlanMode' || request.truncated || request.approval || request.elicitation) return { requestId: request.requestId, answers: false };
   const line = toolLine(request);
   return { requestId: request.requestId, answers: short(line) === line.trim() };
@@ -51,7 +51,7 @@ function toolLine(request: Pick<PermissionRequest, 'toolName' | 'input'>): strin
 }
 
 /** What a prompt asks, in one line. `agent`: who asks, by its short name (`agentName`: "Codex"); Claude by default. */
-export function needsYouLine(request: Pick<PermissionRequest, 'toolName' | 'input'> & { elicitation?: PermissionRequest['elicitation'] }, agent = 'Claude'): string {
+export function needsYouLine(request: Pick<PermissionRequest, 'toolName' | 'input'> & Partial<Pick<PermissionRequest, 'elicitation' | 'approval' | 'title'>>, agent = 'Claude'): string {
   const input = (request.input ?? {}) as Record<string, unknown>;
   if (request.toolName === 'AskUserQuestion') {
     const first = (input.questions as Array<{ question?: unknown }> | undefined)?.find((q) => typeof q?.question === 'string')?.question;
@@ -59,6 +59,8 @@ export function needsYouLine(request: Pick<PermissionRequest, 'toolName' | 'inpu
   }
   if (request.toolName === 'ExitPlanMode') return `${agent} has a plan. Ready to start?`;
   if (request.elicitation || request.toolName === ELICITATION_TOOL) return elicitationWords(request.elicitation);
+  // Seshboard's own words for its card, never the agent's arguments.
+  if (request.approval) return short(request.title ?? `${agent} asks you to approve something`);
   return short(toolLine(request));
 }
 

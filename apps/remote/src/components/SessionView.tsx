@@ -41,6 +41,7 @@ import { lastReply, turnPrompt } from '../lib/promptTitle.ts';
 import { continueListKey } from '../lib/listEdit.ts';
 import { offeredReply, replyLabel, takesReply } from '../lib/quickReply.ts';
 import { startState } from '../lib/newOptions.ts';
+import { waitingLines } from '../lib/prompts.ts';
 import { DockedPrompt } from './PermissionCard.tsx';
 import { WorkingPanel } from './WorkingPanel.tsx';
 import { toast } from './Toasts.tsx';
@@ -807,7 +808,13 @@ export function SessionView({
             />
           )}
           {tasks.length > 0 && <BackgroundTasks tasks={tasks} onStop={client ? stopTask : null} />}
-          <DockedPrompt prompts={prompts} client={client} sessionTitle={session?.title} onGone={onRefresh} hints={wide} typing={typing && !fine} agent={agentName(session?.provider)} />
+          <DockedPrompt prompts={prompts} client={client} sessionTitle={session?.title} onGone={onRefresh} hints={wide} typing={typing && !fine} agent={agentName(session?.provider)} computer={computerName} />
+          {client &&
+            waitingLines(sessionId, session?.status === 'needs-you', prompts.length, sessions.waiting, computerName).map((line, i) => (
+              <p key={i} role="status" className="px-3 pt-2 sm:px-6" data-remote-waiting-there>
+                <span className="mx-auto block w-full max-w-3xl rounded-lg bg-warn/10 px-3 py-2 text-ui">{line}</span>
+              </p>
+            ))}
           {/* A companion's job tray, just above the message box (under the prompts and Up next), in its column. */}
           {chat && (chat.jobs.length > 0 || questions.length > 0) && <PhoneTrayRow counts={tray.counts} news={trayNews.states} onOpen={setTraySheet} wide={wide} />}
           {/* A job's own chat: the box sends to the session, or to its companion (board 16). */}

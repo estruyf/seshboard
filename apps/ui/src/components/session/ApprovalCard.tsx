@@ -4,11 +4,14 @@ import { FIELD } from '../ui/fieldStyles.ts';
 import { Select } from '../ui/Select.tsx';
 import { CanvasIcon } from '../canvas/CanvasIcon.tsx';
 
+/** What the body draws of a card. A text is null while it is still on its way from another computer (`ComputerApproval`). */
+export type ApprovalBodyCard = Pick<ApprovalCard, 'lines' | 'options' | 'choices' | 'icon'> & { blocks: ReadonlyArray<{ label: string; text: string | null }> };
+
 /**
  * What Seshboard's approval card shows (docs/seshboard-tools.md): a short preview as a tree, every prompt and command in
  * full, and the risky choices, unticked unless you tick them. The buttons are the permission card's (`PermissionCard`).
  */
-export function ApprovalBody({ card, ticked, onTick, picked = {}, onPick }: { card: ApprovalCard; ticked: Record<string, boolean>; onTick(key: string, on: boolean): void; picked?: Record<string, string>; onPick?(key: string, value: string): void }) {
+export function ApprovalBody({ card, ticked, onTick, picked = {}, onPick }: { card: ApprovalBodyCard; ticked: Record<string, boolean>; onTick(key: string, on: boolean): void; picked?: Record<string, string>; onPick?(key: string, value: string): void }) {
   return (
     <>
       {card.icon && (
@@ -46,7 +49,12 @@ export function ApprovalBody({ card, ticked, onTick, picked = {}, onPick }: { ca
         <div key={i} className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1" data-approval-block={block.label}>
           <span className="text-meta text-muted">{block.label}</span>
           {/* Keeps its line breaks and indents, and wraps long lines and words: it only scrolls when it is tall. */}
-          <pre className="max-h-48 overflow-auto rounded-lg bg-bg px-3 py-2 font-mono text-ui whitespace-pre-wrap select-text [overflow-wrap:anywhere]">{block.text}</pre>
+          {block.text === null && (
+            <p className="rounded-lg bg-bg px-3 py-2 text-ui text-muted" data-approval-block-missing>
+              This text hasn’t arrived yet.
+            </p>
+          )}
+          {block.text !== null && <pre className="max-h-48 overflow-auto rounded-lg bg-bg px-3 py-2 font-mono text-ui whitespace-pre-wrap select-text [overflow-wrap:anywhere]">{block.text}</pre>}
         </div>
       ))}
       {card.choices?.map((choice) => (

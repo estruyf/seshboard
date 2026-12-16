@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { allowWithPicks, initialPicks, promptAsk, promptFitsLine, promptKind, promptLine, promptShort, promptSubject, promptTag, promptText, toolLabel } from './prompts.ts';
+import { allowApproval, approvalBlocks, waitingLines, allowWithPicks, initialPicks, promptAsk, promptFitsLine, promptKind, promptLine, promptShort, promptSubject, promptTag, promptText, toolLabel } from './prompts.ts';
 
 describe('what a tool prompt shows', () => {
   it('shows every line of the command Allow approves', () => {
@@ -82,5 +82,34 @@ describe('a prompt with pickers', () => {
 
   it('shows the task of a run_pipeline prompt as its text', () => {
     expect(promptText({ toolName: 'mcp__seshboard__run_pipeline', input: { pipeline: 'p', task: 'Add dark mode' } })).toBe('Add dark mode');
+  });
+});
+
+describe('an approval card', () => {
+  const approval = { kind: 'schedule', description: null, allowLabel: 'Save', lines: [], blocks: [{ label: 'Prompt', length: 4, text: null }], options: [], editor: true };
+  const prompt = { toolName: 'mcp__seshboard__save_schedule', input: {}, title: 'Claude Code wants to save a schedule: “Upstream watch”', approval };
+
+  it('is named by its title, and never allowed from one line', () => {
+    expect([promptTag(prompt), promptAsk(prompt), promptShort(prompt), promptSubject(prompt)]).toEqual(['Approve', prompt.title, 'save a schedule: “Upstream watch”', prompt.title]);
+    expect(promptFitsLine(prompt)).toBe(false);
+  });
+
+  it('has a text only once all of it is here', () => {
+    expect(approvalBlocks(approval, new Map())[0]!.text).toBeNull();
+    expect(approvalBlocks(approval, new Map([[0, 'abc']]))[0]!.text).toBeNull();
+    expect(approvalBlocks(approval, new Map([[0, 'abcd']]))[0]!.text).toBe('abcd');
+  });
+
+  it('answers with the ticks and picks', () => {
+    expect(allowApproval({ enabled: true }, {})).toEqual({ behavior: 'allow', updatedInput: { options: { enabled: true } } });
+    expect(allowApproval({}, { runOn: 'claude' })).toEqual({ behavior: 'allow', updatedInput: { options: {}, choices: { runOn: 'claude' } } });
+  });
+
+  it('says what waits that the phone has no card for', () => {
+    const waiting = [{ requestId: 'w', sessionId: 's', what: 'open a page for an MCP server', createdAt: 1 }];
+    expect(waitingLines('s', true, 0, waiting, 'mystic')).toEqual(['Waiting for you on mystic: open a page for an MCP server. Answer it there.']);
+    expect(waitingLines('s', true, 0, undefined, undefined)).toEqual(['Waiting for you on your computer. Answer it there.']);
+    expect(waitingLines('s', true, 1, undefined, 'mystic')).toEqual([]);
+    expect(waitingLines('s', false, 0, undefined, 'mystic')).toEqual([]);
   });
 });

@@ -310,11 +310,11 @@ describe('prompts', () => {
     expect(promptsFor([prompt('a', 's1', 1), card], [{ id: 's1' }]).map((p) => p.requestId)).toEqual(['a']);
   });
 
-  it('keeps a card with a picker for the phone, which can answer it, and still leaves out the rest', () => {
+  it('keeps every card for the remote contract, which sends each device what it can show, and none for the editor companion', () => {
     const card = (choices?: ApprovalChoice[]): ApprovalCard => ({ kind: 'pipeline', allowLabel: 'Run', lines: [], blocks: [], options: [], ...(choices ? { choices } : {}), editor: null, draft: null });
     const picker = { key: 'runOn', label: 'Steps run with', value: 'claude', options: [{ value: 'claude', label: 'Claude Code', detail: null }] };
     const prompts = [prompt('a', 's1', 1), { ...prompt('run', 's1', 2), approval: card([picker]) }, { ...prompt('save', 's1', 3), approval: card() }];
-    expect(promptsFor(prompts, [{ id: 's1' }], { withChoices: true }).map((p) => p.requestId)).toEqual(['a', 'run']);
+    expect(promptsFor(prompts, [{ id: 's1' }], { cards: true }).map((p) => p.requestId)).toEqual(['a', 'run', 'save']);
     expect(promptsFor(prompts, [{ id: 's1' }]).map((p) => p.requestId)).toEqual(['a']);
   });
 

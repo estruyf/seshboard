@@ -79,6 +79,12 @@ export async function respondRemote(client: RpcClient<Contract>, computerId: str
   }
 }
 
+/** Loads one text of an approval card on another computer in full, for `ComputerPrompt`. */
+export const approvalTextOf =
+  (client: RpcClient<Contract>, computerId: string, requestId: string) =>
+  async (block: number): Promise<string> =>
+    (await callComputer(client, computerId, 'session.approvalText', { requestId, block })).text;
+
 /** Opens New session with another computer picked in Run on, and one of its projects when given. */
 export function newSessionOn(computerId: string, projectId?: string | null): void {
   const runOn = useRunOn.getState();

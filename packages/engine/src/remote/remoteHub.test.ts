@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  APPROVAL_KINDS,
   BUILT_IN_PIPELINES,
   REMOTE_DESKTOP_ORIGIN,
   generateKeyPair,
@@ -631,6 +632,116 @@ describe('Remote hub', () => {
     expect(decisions).toEqual([]);
     await remote.call('session.respond', { requestId: 'run', decision: { behavior: 'allow' } });
     expect(decisions).toHaveLength(1);
+  });
+
+  describe('approval cards on another device', () => {
+    const CARDS = { client: { version: '1', features: ['approval.choices', 'approval.cards', 'elicitation.forms'] } };
+    const cardOf = (over: Partial<ApprovalCard> = {}): ApprovalCard => ({ kind: 'schedule', allowLabel: 'Save', lines: [{ text: 'Every day at 9:00', detail: 'This project', depth: 0 }], blocks: [{ label: 'Prompt', text: 'Look at upstream' }], options: [{ key: 'enabled', label: 'Turn it on', detail: null, checked: true }], editor: 'schedule', draft: { name: 'Upstream watch' }, ...over });
+    const runOn = [{ key: 'runOn', label: 'Steps run with', value: 'claude', options: [{ value: 'claude', label: 'Claude Code', detail: null }, { value: 'work-copilot', label: 'GitHub Copilot', detail: null }] }];
+    const asks = (base: PermissionRequest, approval: ApprovalCard, requestId = 'card'): PermissionRequest => ({ ...base, requestId, toolName: 'mcp__seshboard__save_schedule', input: { secret: 'what the agent passed' }, title: 'Claude Code wants to save a schedule: “Upstream watch”', description: 'Seshboard runs it without asking again.', approval });
+
+    it.each(APPROVAL_KINDS)('shows a %s card as it is here, and takes Allow with its ticks and picks, and Deny with what to do instead', async (kind) => {
+      const { hub, port, on, permissions, decisions } = await setup();
+      await on();
+      const { remote } = await pair(hub, port);
+      await remote.call('hello', CARDS);
+      const card = cardOf({ kind, choices: runOn });
+      permissions.push(asks(permissions[0]!, card));
+      const list = await remote.call('sessions.list', {});
+      const shown = list.prompts.find((p) => p.requestId === 'card')!;
+      expect(shown).toMatchObject({ title: 'Claude Code wants to save a schedule: “Upstream watch”', approval: { kind, description: 'Seshboard runs it without asking again.', allowLabel: 'Save', lines: card.lines, blocks: [{ label: 'Prompt', length: 16, text: 'Look at upstream' }], options: card.options, choices: runOn, editor: true } });
+      // Seshboard's words only: neither the tool's arguments nor the editor's draft go along.
+      expect(JSON.stringify(shown)).not.toMatch(/what the agent passed|"draft"/);
+      expect(list.waiting ?? []).toEqual([]);
+      await remote.call('session.respond', { requestId: 'card', decision: { behavior: 'allow', updatedInput: { options: { enabled: false }, choices: { runOn: 'work-copilot' } } } });
+      expect(decisions.at(-1)).toEqual({ behavior: 'allow', always: false, updatedInput: { options: { enabled: false }, choices: { runOn: 'work-copilot' } } });
+      await remote.call('session.respond', { requestId: 'card', decision: { behavior: 'deny', message: 'Weekly instead', interrupt: false } });
+      expect(decisions.at(-1)).toMatchObject({ behavior: 'deny', message: 'Weekly instead' });
+    });
+
+    it('keeps long texts for when the card opens, and allows nothing before this device has all of them', async () => {
+      const { hub, port, on, permissions, decisions } = await setup();
+      await on();
+      const { remote } = await pair(hub, port);
+      await remote.call('hello', CARDS);
+      const long = ['a', 'b'].map((c) => c.repeat(40_000));
+      permissions.push(asks(permissions[0]!, cardOf({ blocks: [{ label: 'One', text: long[0]! }, { label: 'Short', text: 'short' }, { label: 'Two', text: long[1]! }] })));
+      const shown = (await remote.call('sessions.list', {})).prompts.find((p) => p.requestId === 'card')!;
+      expect(shown.approval!.blocks).toEqual([{ label: 'One', length: 40_000, text: null }, { label: 'Short', length: 5, text: 'short' }, { label: 'Two', length: 40_000, text: null }]);
+      const allow = () => remote.call('session.respond', { requestId: 'card', decision: { behavior: 'allow' } });
+      await expect(allow()).rejects.toMatchObject({ code: 'FORBIDDEN', message: expect.stringMatching(/Nothing was approved/) });
+      expect((await remote.call('session.approvalText', { requestId: 'card', block: 0 })).text).toBe(long[0]);
+      await expect(allow()).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      expect((await remote.call('session.approvalText', { requestId: 'card', block: 2 })).text).toBe(long[1]);
+      await expect(remote.call('session.approvalText', { requestId: 'card', block: 9 })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+      // What one device loaded says nothing about another.
+      const other = (await pair(hub, port)).remote;
+      await other.call('hello', CARDS);
+      await expect(other.call('session.respond', { requestId: 'card', decision: { behavior: 'allow' } })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      expect(decisions).toEqual([]);
+      await allow();
+      expect(decisions).toHaveLength(1);
+    });
+
+    it('takes the first answer of two devices, and says to the second that it was answered', async () => {
+      const { hub, port, on, permissions, decisions } = await setup();
+      await on();
+      const [one, two] = [(await pair(hub, port)).remote, (await pair(hub, port)).remote];
+      for (const remote of [one, two]) await remote.call('hello', CARDS);
+      permissions.push(asks(permissions[0]!, cardOf()));
+      await one.call('session.respond', { requestId: 'card', decision: { behavior: 'allow' } });
+      permissions.splice(permissions.findIndex((p) => p.requestId === 'card'), 1);
+      await expect(two.call('session.respond', { requestId: 'card', decision: { behavior: 'deny' } })).rejects.toMatchObject({ code: 'NOT_FOUND', message: expect.stringMatching(/already answered/) });
+      expect(decisions).toHaveLength(1);
+    });
+
+    it('takes no answer for an agent, whatever agents may do here, nor what only the editor here or no card offered', async () => {
+      const { hub, port, on, permissions, decisions } = await setup();
+      await on();
+      const { remote } = await pair(hub, port);
+      await remote.call('hello', CARDS);
+      const deviceId = hub.status().devices[0]!.id;
+      permissions.push(asks(permissions[0]!, cardOf()));
+      const agent = { sessionId: 'agent-session', title: 'Nova' };
+      for (const level of ['off', 'start', 'read', 'message'] as const) {
+        hub.agentAccess.set('in', deviceId, { level, projects: 'all', modeCap: 'auto', relayApprovals: true, companionWork: true });
+        await expect(remote.call('session.respond', { requestId: 'card', decision: { behavior: 'allow' }, agent })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+        await expect(remote.call('session.respond', { requestId: 'r1', decision: { behavior: 'allow' }, agent })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      }
+      expect(decisions).toEqual([]);
+      // A person's click counts at each of those levels: they only say what agents may do.
+      hub.agentAccess.set('in', deviceId, { level: 'off', projects: 'all', modeCap: 'default' });
+      await remote.call('session.respond', { requestId: 'card', decision: { behavior: 'allow', always: true, updatedInput: { saved: { id: 'x' }, options: { enabled: true, never: true } } } });
+      expect(decisions).toEqual([{ behavior: 'allow', always: false, updatedInput: { options: { enabled: true } } }]);
+    });
+
+    it('says what waits to a device that can’t show it, and sends an MCP form only to one that can', async () => {
+      const { hub, port, on, permissions } = await setup();
+      await on();
+      const { remote, reconnect } = await pair(hub, port);
+      const computer = (await reconnect()).remote;
+      await computer.call('hello', CARDS);
+      const elicitation = { server: 'tickets', source: 'mcp' as const, message: 'Which project?', mode: 'form' as const, fields: [], url: null, host: null, refused: null };
+      permissions.push(asks(permissions[0]!, cardOf()), { ...permissions[0]!, requestId: 'form', toolName: 'McpElicitation', input: {}, elicitation } as PermissionRequest, { ...permissions[0]!, requestId: 'page', toolName: 'McpElicitation', input: {}, elicitation: { ...elicitation, mode: 'url', url: 'https://example.com/' } } as PermissionRequest);
+      const old = await remote.call('sessions.list', {});
+      expect(old.prompts.map((p) => p.requestId)).toEqual(['r1']);
+      expect(old.waiting?.map((w) => w.what)).toEqual(['save a schedule: “Upstream watch”', 'answer an MCP server’s question', 'open a page for an MCP server']);
+      expect(old.sessions.find((s) => s.id === SESSION)!.status).toBe('needs-you');
+      const list = await computer.call('sessions.list', {});
+      expect(list.prompts.map((p) => p.requestId).sort()).toEqual(['card', 'form', 'r1']);
+      expect(list.waiting?.map((w) => w.requestId)).toEqual(['page']);
+    });
+
+    it('lets a remote app from before whole cards deny a cut one, not allow it', async () => {
+      const { hub, port, on, permissions, decisions } = await setup();
+      await on();
+      const { remote } = await pair(hub, port);
+      await remote.call('hello', { client: { version: '1', features: ['approval.choices'] } });
+      permissions.push(asks(permissions[0]!, cardOf({ kind: 'run', choices: runOn, blocks: [{ label: 'Task', text: 'x'.repeat(9_000) }] })));
+      await expect(remote.call('session.respond', { requestId: 'card', decision: { behavior: 'allow' } })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      await remote.call('session.respond', { requestId: 'card', decision: { behavior: 'deny' } });
+      expect(decisions.map((d) => (d as { behavior: string }).behavior)).toEqual(['deny']);
+    });
   });
 
   it('says which device sent a prompt, answered or started a session, by its id', async () => {

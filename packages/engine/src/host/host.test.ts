@@ -811,6 +811,29 @@ describe('HostManager', () => {
     t.manager.closeAll();
   });
 
+  it('says it needs you until the last of its approval cards is answered, whatever Claude Code says meanwhile', async () => {
+    const t = setup();
+    const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'Say hi' });
+    await until(() => lastState(t.infos, id) === 'idle');
+    // A turn that goes on, as while its tool waits for your answer.
+    const running = () => void (t.queries[0] as unknown as { out: { push(message: unknown): void } }).out.push({ type: 'system', subtype: 'session_state_changed', state: 'running', session_id: id });
+    running();
+    await until(() => lastState(t.infos, id) === 'running');
+    const ask = { tool: 'mcp__seshboard__save_schedule', input: {}, title: 'wants to save a schedule', description: '', card: { kind: 'schedule' as const, allowLabel: 'Save', lines: [], blocks: [], options: [], editor: null, draft: null } };
+    const both = [t.manager.askApproval(id, ask), t.manager.askApproval(id, ask)];
+    await until(() => t.permissions.length === 2);
+    expect(lastState(t.infos, id)).toBe('needs-you');
+    t.manager.respond(t.permissions[0]!.requestId, { behavior: 'allow' });
+    await both[0];
+    running();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(lastState(t.infos, id)).toBe('needs-you');
+    t.manager.respond(t.permissions[1]!.requestId, { behavior: 'deny' });
+    await both[1];
+    expect(lastState(t.infos, id)).toBe('running');
+    t.manager.closeAll();
+  });
+
   it('shows an MCP server’s form on the session’s card through onElicitation, and takes it away when Claude Code withdraws it', async () => {
     const t = setup();
     const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'Say hi' });
