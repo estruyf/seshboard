@@ -148,6 +148,8 @@ Companions that work for you, your own canvases, computers that work together, a
 - **Copying a reply with a quote** gives the quoted text without its markers.
 - **A file named before it was written** becomes a link once it exists.
 - **No raw tag in messages from another session.** The notice about Artifacts shows as a short note.
+- **The file editor takes your typing again** after a click where the text cursor already is. Before, it ignored every key until the cursor moved.
+- **Usage and Activity open** when Seshboard can't read the folder of one of your sessions. Before, one such folder kept both empty.
 
 #### Other agents
 

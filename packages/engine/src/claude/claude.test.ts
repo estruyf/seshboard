@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -266,6 +266,21 @@ describe('project resolver', () => {
   it('still recognises a deleted Claude worktree by its path', () => {
     const location = createProjectResolver('/nonexistent-home').resolve('/gone/repo/.claude/worktrees/old-wt/src');
     expect(location).toEqual({ root: '/gone/repo', gitDir: null, worktree: { name: 'old-wt', path: '/gone/repo/.claude/worktrees/old-wt' } });
+  });
+
+  // Windows has no such permission bits, and root reads everything.
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('takes a folder that refuses a look for one outside git, and asks again later', () => {
+    const dir = tempDir();
+    const repo = join(dir, 'locked', 'shop');
+    mkdirSync(join(repo, '.git'), { recursive: true });
+    const resolver = createProjectResolver('/nonexistent-home');
+    chmodSync(join(dir, 'locked'), 0);
+    try {
+      expect(resolver.resolve(join(repo, 'src'))).toEqual({ root: join(repo, 'src'), gitDir: null, worktree: null });
+    } finally {
+      chmodSync(join(dir, 'locked'), 0o755);
+    }
+    expect(resolver.resolve(join(repo, 'src')).root).toBe(repo);
   });
 
   it('does not treat a git repo in the home folder as the root of everything below it', () => {

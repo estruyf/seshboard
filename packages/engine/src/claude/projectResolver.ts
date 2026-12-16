@@ -32,7 +32,21 @@ function readGitFile(dotGit: string, dir: string): string | null {
   }
 }
 
-function locate(cwd: string, home: string): ProjectLocation {
+/**
+ * `path`'s stat, or undefined when it is missing. A folder that refuses a look (no access, or on Windows one deleted
+ * while something still has it open) counts as missing too, and `refused` hears of it: one such folder among the
+ * sessions must not stop what reads them all, such as Usage and Activity.
+ */
+function look(path: string, refused: () => void) {
+  try {
+    return statSync(path, { throwIfNoEntry: false });
+  } catch {
+    refused();
+    return undefined;
+  }
+}
+
+function locate(cwd: string, home: string, refused: () => void): ProjectLocation {
   // Claude Code worktrees are recognised by path, so they still group correctly after being deleted.
   const claudeWorktree = CLAUDE_WORKTREE.exec(cwd);
 
@@ -40,7 +54,7 @@ function locate(cwd: string, home: string): ProjectLocation {
     // Never treat the home directory as a project root for something below it (dotfile repos).
     if (dir === home && cwd !== home) break;
     const dotGit = join(dir, '.git');
-    const stat = statSync(dotGit, { throwIfNoEntry: false });
+    const stat = look(dotGit, refused);
     if (stat?.isDirectory()) {
       return { root: dir, gitDir: dotGit, worktree: null };
     }
@@ -101,8 +115,10 @@ export function createProjectResolver(home = homedir()): ProjectResolver {
     resolve(cwd) {
       let location = cache.get(cwd);
       if (!location) {
-        location = locate(cwd, home);
-        cache.set(cwd, location);
+        let sure = true;
+        location = locate(cwd, home, () => (sure = false));
+        // A folder that refused may answer later (access given in System Settings), so it is asked again.
+        if (sure) cache.set(cwd, location);
       }
       return location;
     },
