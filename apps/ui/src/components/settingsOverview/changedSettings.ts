@@ -179,7 +179,7 @@ export const SETTINGS: readonly Setting[] = [
   field('large-context-percent', 'contextWarning', 'percent', (percent) => `${percent}%`),
   field('large-context-notify', 'contextWarning', 'notifyExpiry', onOff),
   field('large-context-quit', 'contextWarning', 'onQuit', onOff),
-  // Remote, the Library and About
+  // Remote, Create and About
   toggle('remote-idle-line', 'remoteIdleLine'),
   choice('companion-animations', 'companionAnimations', { lively: 'Lively', calm: 'Calm', off: 'Off' }),
   whole('canvases-folder', 'canvasesFolder', (folder) => folder || '~/.seshboard/canvases'),

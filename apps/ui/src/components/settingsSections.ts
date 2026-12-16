@@ -3,10 +3,10 @@ import type { SettingsSection } from '../state/sessionsStore.ts';
 
 /**
  * What a Settings page is about: `top` is the Overview, then Seshboard itself, the agents it runs, and what it talks
- * to. `library` is the things you make (prompts, pipelines, triggers…): lists you add to rather than preferences,
- * folded until you open it or one of its pages. `bottom` is the rarely used ones under a line.
+ * to. `create` is the things you make (prompts, pipelines, triggers…): lists you add to rather than preferences. It is
+ * open until you fold it, and stays folded then (`state/settingsFold.ts`). `bottom` is the rarely used ones under a line.
  */
-export type SettingsGroup = 'top' | 'app' | 'agents' | 'connect' | 'library' | 'bottom';
+export type SettingsGroup = 'top' | 'app' | 'agents' | 'connect' | 'create' | 'bottom';
 
 export interface SettingsPage {
   id: SettingsSection;
@@ -21,11 +21,11 @@ export const SETTINGS_GROUP_LABEL: Record<SettingsGroup, string> = {
   app: 'App',
   agents: 'Agents',
   connect: 'Connect',
-  library: 'Library',
+  create: 'Create',
   bottom: 'System',
 };
 
-const GROUP_ORDER: readonly SettingsGroup[] = ['top', 'app', 'agents', 'connect', 'library', 'bottom'];
+const GROUP_ORDER: readonly SettingsGroup[] = ['top', 'app', 'agents', 'connect', 'create', 'bottom'];
 
 /** Settings' pages, in the order its menu lists them; the command palette's Settings pages follow it too. */
 export const SETTINGS_SECTIONS: readonly SettingsPage[] = [
@@ -43,18 +43,18 @@ export const SETTINGS_SECTIONS: readonly SettingsPage[] = [
   { id: 'remote', label: 'Remote', icon: Smartphone, group: 'connect' },
   { id: 'extensions', label: 'Extensions', icon: AppWindow, group: 'connect' },
   { id: 'sync', label: 'Sync and backup', icon: RefreshCw, group: 'connect' },
-  { id: 'prompts', label: 'Prompts', icon: Bookmark, group: 'library' },
-  { id: 'pipelines', label: 'Pipelines', icon: ListTree, group: 'library' },
-  { id: 'triggers', label: 'Triggers', icon: Zap, group: 'library' },
-  { id: 'companions', label: 'Companions', icon: Bot, group: 'library' },
-  { id: 'canvases', label: 'Canvases', icon: LayoutDashboard, group: 'library' },
-  { id: 'mods', label: 'Mods', icon: Puzzle, group: 'library' },
+  { id: 'prompts', label: 'Prompts', icon: Bookmark, group: 'create' },
+  { id: 'pipelines', label: 'Pipelines', icon: ListTree, group: 'create' },
+  { id: 'triggers', label: 'Triggers', icon: Zap, group: 'create' },
+  { id: 'companions', label: 'Companions', icon: Bot, group: 'create' },
+  { id: 'canvases', label: 'Canvases', icon: LayoutDashboard, group: 'create' },
+  { id: 'mods', label: 'Mods', icon: Puzzle, group: 'create' },
   { id: 'diagnostics', label: 'Diagnostics', icon: Activity, group: 'bottom' },
   { id: 'about', label: 'About', icon: Info, group: 'bottom' },
 ];
 
-/** Whether a page is one of the Library's, which the menu folds. */
-export const inLibrary = (page: SettingsSection): boolean => SETTINGS_SECTIONS.some((s) => s.id === page && s.group === 'library');
+/** Whether a page is one of Create's, which the menu can fold. */
+export const inCreate = (page: SettingsSection): boolean => SETTINGS_SECTIONS.some((s) => s.id === page && s.group === 'create');
 
 /** Pages shown only while something is on: Browser with the browser (Settings › General › Allow browser). */
 export function settingsPageShown(page: SettingsSection, options: { browser: boolean }): boolean {

@@ -345,10 +345,10 @@ class Tour {
     await (await this.need(selector, what)).click();
   }
 
-  /** A page under the Library in Settings' menu, which is folded until one of its pages is open. */
-  async libraryPage(page: string): Promise<void> {
-    await this.need('[data-settings-library]', 'Settings has no Library');
-    if ((await this.q('[data-settings-library]').getAttribute('aria-expanded')) === 'false') await this.click('[data-settings-library]');
+  /** A page under Create in Settings' menu, which can be folded. */
+  async createPage(page: string): Promise<void> {
+    await this.need('[data-settings-create]', 'Settings has no Create group');
+    if ((await this.q('[data-settings-create]').getAttribute('aria-expanded')) === 'false') await this.click('[data-settings-create]');
     await this.click(`[data-settings-section="${page}"]`);
   }
 
@@ -1454,7 +1454,7 @@ const screens: Screen[] = [
     name: 'saved-prompt-editor',
     async take(t) {
       await t.click('[data-open-settings]');
-      await t.libraryPage('prompts');
+      await t.createPage('prompts');
       await t.click('[data-saved-prompts-new]', 'Settings › Prompts has no New prompt');
       await (await t.need('[data-prompt-editor-name]', 'New prompt did not open')).fill('Ship a fix');
       await t.click('[data-prompt-editor]');
@@ -1471,7 +1471,7 @@ const screens: Screen[] = [
     name: 'settings-prompts',
     async take(t) {
       await t.click('[data-open-settings]');
-      await t.libraryPage('prompts');
+      await t.createPage('prompts');
       await t.need('[data-saved-prompt-row="fix-failing-test"]', 'Settings › Prompts did not list the shared prompts');
       await t.click('[data-saved-prompt-row="fix-failing-test"] [data-saved-prompt-menu]');
       await t.need('[role="menu"] [data-prompt-move]', 'the prompt menu has no Use in');
@@ -1664,7 +1664,7 @@ const screens: Screen[] = [
     async take(t) {
       // Settings › Pipelines with the built-in Plan, execute, validate, push, its Validate step open.
       await t.click('[data-open-settings]');
-      await t.libraryPage('pipelines');
+      await t.createPage('pipelines');
       await t.click('[data-pipelines-settings] [data-pipeline-row="builtin-plan-execute-validate-push"]', 'Settings › Pipelines has no built-in pipeline');
       await t.need('[data-pipeline-editor="builtin-plan-execute-validate-push"]', 'the built-in pipeline did not open');
       const validate = '[data-pipeline-editor] [data-pipeline-step-card="Validate"]';
@@ -2129,7 +2129,7 @@ async function openNewSession(t: Tour, project: string): Promise<void> {
 /** Makes a saved prompt in Settings › Prompts, the text pasted in (its blanks become chips). */
 async function makePrompt(t: Tour, name: string, text: string, useIn: 'global' | 'personal'): Promise<void> {
   await t.click('[data-open-settings]');
-  await t.libraryPage('prompts');
+  await t.createPage('prompts');
   await t.click('[data-saved-prompts-new]', 'Settings › Prompts has no New prompt');
   await (await t.need('[data-prompt-editor-name]', 'New prompt did not open')).fill(name);
   await t.click(`[data-prompt-use-in="${useIn}"]`);

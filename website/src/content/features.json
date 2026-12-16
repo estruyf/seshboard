@@ -2103,7 +2103,7 @@
     },
     {
       "id": "feature:settings-groups",
-      "name": "Settings: the pages grouped under App, Claude, Your work and Connect, with Backup, Diagnostics and About at the bottom",
+      "name": "Settings: the pages grouped under App, Agents, Connect and Create (which folds), with Overview at the top, and Diagnostics and About at the bottom",
       "page": "settings"
     },
     {

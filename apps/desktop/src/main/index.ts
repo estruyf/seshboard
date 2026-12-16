@@ -4123,10 +4123,10 @@ async function runSettingsSearchStep(win: BrowserWindow): Promise<string> {
 }
 
 /**
- * Settings' menu starts with Overview, then groups its pages under App, Agents, Connect and a folded Library, with
- * Diagnostics and About under a line at the bottom. ↓ skips the headers and the folded pages, the Library opens on its
- * header and folds again, Pipelines opens its page, search keeps the groups with its results in the
- * menu's order, and a short window scrolls the menu without the bottom block overlapping the Library. Read-only.
+ * Settings' menu starts with Overview, then groups its pages under App, Agents, Connect and Create, with
+ * Diagnostics and About under a line at the bottom. Create is open at first, folds on its header and stays folded when
+ * Settings opens again; ↓ skips the headers and the folded pages, Pipelines opens its page, search keeps the groups with its results in the
+ * menu's order, and a short window scrolls the menu down to About, without the bottom block overlapping Create. Read-only.
  */
 /**
  * GitHub Copilot from start to use (#199). Settings › Profiles offers Copilot CLI found on this computer; Add Copilot
@@ -5085,7 +5085,7 @@ async function runSettingsGroupsStep(win: BrowserWindow): Promise<string> {
     }));
   })()`)) as Array<{ group: string; role: string | null; label: string | undefined; pages: string[]; border: string }>;
   const order = layout.map((g) => `${g.group}:${g.label}`).join(', ');
-  if (order !== 'top:Overview, app:App, agents:Agents, connect:Connect, library:Library, bottom:System') return `the groups were ${order}`;
+  if (order !== 'top:Overview, app:App, agents:Agents, connect:Connect, create:Create, bottom:System') return `the groups were ${order}`;
   if (layout.some((g) => g.role !== 'group')) return 'a group is not a role="group"';
   const bottom = layout.at(-1)!;
   if (bottom.pages.join(',') !== 'diagnostics,about') return `the bottom block holds ${bottom.pages.join(', ')}`;
@@ -5102,22 +5102,27 @@ async function runSettingsGroupsStep(win: BrowserWindow): Promise<string> {
   key('Up');
   if (!(await waitInPage(win, "document.activeElement?.dataset.settingsSection === 'sessions'", 2_000))) return '↑ from New sessions did not move back to Projects and sessions';
 
-  // The Library: its header unfolds it and folds it again, and ↓ passes over its pages while it is folded.
-  const header = `document.querySelector('${nav} [data-settings-library]')`;
+  // Create: open until you fold it, its header folds and unfolds it, and ↓ passes over its pages while it is folded.
+  const header = `document.querySelector('${nav} [data-settings-create]')`;
   const shown = `document.querySelector('${nav} [data-settings-section="prompts"]').offsetParent !== null`;
   await js(`document.querySelector('${nav} [data-settings-section="general"]').click()`);
-  if (await js(`${header}.getAttribute('aria-expanded') === 'true'`)) await js(`${header}.click()`);
-  if (!(await waitInPage(win, `!(${shown})`, 2_000))) return 'the Library did not fold';
+  if (!(await waitInPage(win, `${shown} && ${header}.getAttribute('aria-expanded') === 'true'`, 2_000))) return 'Create was not open at first';
+  await js(`${header}.click()`);
+  if (!(await waitInPage(win, `!(${shown})`, 2_000))) return 'Create did not fold';
+  await js("document.querySelector('[data-close-settings]').click()");
+  if (!(await waitInPage(win, "!document.querySelector('[data-settings]')", 2_000))) return 'Settings did not close with Create folded';
+  await js("document.querySelector('[data-open-settings]').click()");
+  if (!(await waitInPage(win, `document.querySelector('[data-settings]') && ${header}?.getAttribute('aria-expanded') === 'false' && !(${shown})`, 3_000))) return 'Create did not stay folded when Settings opened again';
   await js(`document.querySelector('${nav} [data-settings-section="sync"]').focus()`);
   key('Down');
-  if (!(await waitInPage(win, "document.activeElement?.dataset.settingsSection === 'diagnostics'", 2_000))) return '↓ from Sync and backup did not pass over the folded Library';
+  if (!(await waitInPage(win, "document.activeElement?.dataset.settingsSection === 'diagnostics'", 2_000))) return '↓ from Sync and backup did not pass over the folded Create';
   await js(`${header}.click()`);
-  if (!(await waitInPage(win, `${shown} && ${header}.getAttribute('aria-expanded') === 'true'`, 2_000))) return 'the Library did not unfold';
+  if (!(await waitInPage(win, `${shown} && ${header}.getAttribute('aria-expanded') === 'true'`, 2_000))) return 'Create did not unfold';
   await js(`${header}.click()`);
 
   await js(`document.querySelector('${nav} [data-settings-section="pipelines"]').click()`);
   if (!(await waitInPage(win, `document.querySelector('[data-settings-page="pipelines"]') && document.querySelector('${nav} [aria-current="page"]')?.dataset.settingsSection === 'pipelines'`, 3_000))) return 'Pipelines did not open its page';
-  if (!(await waitInPage(win, shown, 2_000))) return 'the Library stayed folded on one of its pages';
+  if (!(await waitInPage(win, shown, 2_000))) return 'Create stayed folded on one of its pages';
   await shot(win, 'settings-groups.png');
 
   // Search: the headers stay, and the results follow the menu's order.
@@ -5134,23 +5139,40 @@ async function runSettingsGroupsStep(win: BrowserWindow): Promise<string> {
   await setFieldValue(win, '[data-settings-search]', '');
   if (!(await waitInPage(win, "document.querySelector('[data-settings-page]')", 2_000))) return 'emptying the search did not bring the page back';
 
-  // A short window: the menu scrolls as one list, and the bottom block comes after the Library without overlapping it.
+  // The smallest window: the menu scrolls as one list, the bottom block comes after Create without overlapping it, and
+  // About scrolls into view.
   const [width, height] = win.getSize();
-  win.setSize(width!, 560);
+  win.setSize(width!, WINDOW_MIN.height);
   try {
     const short = `(() => {
       const nav = document.querySelector('${nav}');
-      const library = nav.querySelector('[data-settings-group="library"]').getBoundingClientRect();
+      const create = nav.querySelector('[data-settings-group="create"]').getBoundingClientRect();
       const bottom = nav.querySelector('[data-settings-group="bottom"]').getBoundingClientRect();
-      return nav.scrollHeight > nav.clientHeight && bottom.top >= library.bottom;
+      return nav.scrollHeight > nav.clientHeight && bottom.top >= create.bottom;
     })()`;
-    if (!(await waitInPage(win, short, 3_000))) return 'in a short window the menu did not scroll, or the bottom block overlapped the Library';
+    if (!(await waitInPage(win, short, 3_000))) return 'in a short window the menu did not scroll, or the bottom block overlapped Create';
+    const about = `(() => {
+      const nav = document.querySelector('${nav}');
+      nav.scrollTop = nav.scrollHeight;
+      const box = nav.getBoundingClientRect();
+      return ${shown} && ['diagnostics', 'about'].every((id) => {
+        const row = nav.querySelector('[data-settings-section="' + id + '"]').getBoundingClientRect();
+        return row.top >= box.top && row.bottom <= Math.min(box.bottom, innerHeight);
+      });
+    })()`;
+    if (!(await waitInPage(win, about, 3_000))) return 'in the smallest window, with Create open, Diagnostics and About did not scroll into view';
+    await shot(win, 'settings-groups-short.png');
   } finally {
     win.setSize(width!, height!);
   }
+  // Left open, as a new profile has it: Pipelines only showed the folded group, so its header folds it, then opens it.
+  await js(`${header}.click()`);
+  if (!(await waitInPage(win, `!(${shown})`, 2_000))) return 'Create did not fold again with one of its pages open';
+  await js(`${header}.click()`);
+  if (!(await waitInPage(win, shown, 2_000))) return 'Create did not open again at the end';
   await js("document.querySelector('[data-close-settings]')?.click()");
   if (!(await waitInPage(win, "!document.querySelector('[data-settings]')", 2_000))) return 'Settings did not close';
-  return `ok: ${order}; ${pageCount} pages, ↓ skips headers and the folded Library, Pipelines opens, "archive" keeps the groups with results in menu order (${searching.results.join(', ')}), a short window scrolls`;
+  return `ok: ${order}; ${pageCount} pages, ↓ skips headers and the folded Create, which stays folded, Pipelines opens, "archive" keeps the groups with results in menu order (${searching.results.join(', ')}), a short window scrolls`;
 }
 
 /**
@@ -20629,7 +20651,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('settings search: ⌘F, results per page, Enter and Escape, and every setting opens at its row', () => runSettingsSearchStep(win), { timeoutMs: 90_000 });
   await step('settings outline: a page lists its sections under its row, the one on screen marked, a click scrolls to it', () => runSettingsOutlineStep(win));
   await step('settings overview: a changed setting shows with its default, Reset and Undo, a preset previews first, and What wins says who decides', () => runSettingsOverviewStep(win));
-  await step('settings groups: four headers and the bottom block, the Library folds, ↓ skips headers, Pipelines opens, search keeps the groups in order, a short window scrolls', () => runSettingsGroupsStep(win));
+  await step('settings groups: four headers and the bottom block, Create is open and folds, ↓ skips headers, Pipelines opens, search keeps the groups in order, a short window scrolls', () => runSettingsGroupsStep(win));
   await step('focus limit', () => runFocusStep(win));
   await step('settings › sessions: archive days, deleting asks first, overview picks a month (nothing deleted)', () => runSessionsSettingsStep(win));
   await step('terminal panel opened a shell', () => runTerminalStep(win));

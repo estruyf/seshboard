@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import sessionsStore from '../state/sessionsStore.ts?raw';
-import { inLibrary, navGroups, SETTINGS_SECTIONS, settingsPageOrder, settingsPageShown } from './settingsSections.ts';
+import { inCreate, navGroups, SETTINGS_GROUP_LABEL, SETTINGS_SECTIONS, settingsPageOrder, settingsPageShown } from './settingsSections.ts';
 
 /** Every page the app routes on, from the `SettingsSection` union. */
 const PAGES = [.../export type SettingsSection = ([^;]+);/.exec(sessionsStore)![1]!.matchAll(/'([^']+)'/g)].map((m) => m[1]!);
@@ -14,9 +14,13 @@ describe('navGroups', () => {
       ['app', ['general', 'theme', 'notifications', 'browser', 'sessions']],
       ['agents', ['newSessions', 'conversation', 'profiles', 'usage', 'memory']],
       ['connect', ['remote', 'extensions', 'sync']],
-      ['library', ['prompts', 'pipelines', 'triggers', 'companions', 'canvases', 'mods']],
+      ['create', ['prompts', 'pipelines', 'triggers', 'companions', 'canvases', 'mods']],
       ['bottom', ['diagnostics', 'about']],
     ]);
+  });
+
+  it('names the lists you make Create', () => {
+    expect(SETTINGS_GROUP_LABEL.create).toBe('Create');
   });
 
   // A new page without a group, or one missing from the menu, fails here.
@@ -43,11 +47,11 @@ describe('settingsPageShown', () => {
   });
 });
 
-describe('inLibrary', () => {
-  it('is true for the lists you make, which the menu folds', () => {
-    expect(inLibrary('pipelines')).toBe(true);
-    expect(inLibrary('general')).toBe(false);
-    expect(inLibrary('about')).toBe(false);
+describe('inCreate', () => {
+  it('is true for the lists you make, which the menu can fold', () => {
+    expect(inCreate('pipelines')).toBe(true);
+    expect(inCreate('general')).toBe(false);
+    expect(inCreate('about')).toBe(false);
   });
 });
 

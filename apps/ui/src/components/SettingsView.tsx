@@ -22,6 +22,7 @@ import { AttentionSettings } from './attention/AttentionSettings.tsx';
 import { PipelinesSettings } from './pipelines/editor/PipelinesSettings.tsx';
 import { SessionsSettings } from './sessions/SessionsSettings.tsx';
 import { useSessions, type SettingsSection } from '../state/sessionsStore.ts';
+import { createShown, readCreateFolded, toggleCreate, writeCreateFolded, type CreateFold } from '../state/settingsFold.ts';
 import { usePanelView } from '../state/panelSlotStore.ts';
 import { listForView, useSidebarList } from '../state/browserViewStore.ts';
 import { createPortal } from 'react-dom';
@@ -62,7 +63,7 @@ import { groupByPage, searchSettings, type SettingEntry } from './settingsSearch
 import { jumpToSetting, resultId, SettingsSearchField, SettingsSearchResults } from './settingsSearch/SettingsSearch.tsx';
 import { settingsIndex } from './settingsSearch/settingsIndex.ts';
 import { BrowserSearchSettings } from './webPreview/BrowserSearchSettings.tsx';
-import { inLibrary, navGroups, SETTINGS_GROUP_LABEL, SETTINGS_SECTIONS, settingsPageOrder, settingsPageShown, settingsSectionLabel, type SettingsPage } from './settingsSections.ts';
+import { inCreate, navGroups, SETTINGS_GROUP_LABEL, SETTINGS_SECTIONS, settingsPageOrder, settingsPageShown, settingsSectionLabel, type SettingsPage } from './settingsSections.ts';
 import { BrowserProfilesSettings } from './webPreview/BrowserProfilesSettings.tsx';
 import { SiteActionsSettings } from './webPreview/SiteActionsSettings.tsx';
 import { SectionHeader } from './ui/SectionHeader.tsx';
@@ -820,11 +821,18 @@ export function SettingsNav({ search, inPanel = false }: { search: SearchState; 
   const section = useSessions((s) => s.settingsSection);
   const openSettings = useSessions((s) => s.openSettings);
   const searching = search.query.trim() !== '';
-  // Folded until you open it or one of its pages, from anywhere (the palette, a link), then it stays open.
-  const [library, setLibrary] = useState(() => inLibrary(section));
+  // Create is open until you fold it. Folded, it still shows when you open one of its pages from anywhere (the palette,
+  // a link), until the menu closes; only its header changes what is stored.
+  const [fold, setFold] = useState<CreateFold>(() => ({ folded: readCreateFolded(), revealed: inCreate(section) }));
   useEffect(() => {
-    if (inLibrary(section)) setLibrary(true);
+    if (inCreate(section)) setFold((f) => ({ ...f, revealed: true }));
   }, [section]);
+  const create = createShown(fold);
+  const onToggleCreate = () => {
+    const next = toggleCreate(fold);
+    writeCreateFolded(next.folded);
+    setFold(next);
+  };
   const row = ({ id, label, icon: Icon }: SettingsPage) => {
     // While searching, no page is the one on screen: each says how many results it has.
     const current = !searching && section === id;
@@ -873,9 +881,9 @@ export function SettingsNav({ search, inPanel = false }: { search: SearchState; 
       {groups
         .filter((g) => g.group !== 'bottom')
         .map(({ group, pages }) => {
-          // Search looks in every page, so a search shows the Library's too.
-          const folds = group === 'library' && !searching;
-          const open = !folds || library;
+          // Search looks in every page, so a search shows Create's too.
+          const folds = group === 'create' && !searching;
+          const open = !folds || create;
           return (
             <div key={group} role="group" {...(group === 'top' ? { 'aria-label': SETTINGS_GROUP_LABEL.top } : { 'aria-labelledby': `settings-group-${group}` })} className={`flex shrink-0 flex-col gap-0.5 ${group === 'top' ? '' : 'mt-3'}`} data-settings-group={group}>
               {group !== 'top' && (
@@ -883,7 +891,7 @@ export function SettingsNav({ search, inPanel = false }: { search: SearchState; 
                   headingId={`settings-group-${group}`}
                   level={3}
                   className="h-6 shrink-0 px-2.5 pt-1"
-                  toggle={folds ? { expanded: library, onToggle: () => setLibrary(!library), tooltip: library ? 'Fold the Library' : 'Prompts, pipelines, triggers and more', data: { 'data-settings-library': true } } : undefined}
+                  toggle={folds ? { expanded: create, onToggle: onToggleCreate, tooltip: create ? 'Fold these pages' : 'Prompts, pipelines, triggers and more', data: { 'data-settings-create': true } } : undefined}
                 >
                   {SETTINGS_GROUP_LABEL[group]}
                 </SectionHeader>
@@ -895,7 +903,7 @@ export function SettingsNav({ search, inPanel = false }: { search: SearchState; 
             </div>
           );
         })}
-      {/* The rarely used pages, under a line at the bottom; in a short window they follow the Library and the list scrolls. */}
+      {/* The rarely used pages, under a line at the bottom; in a short window they follow Create and the list scrolls. */}
       <div className="mt-auto flex shrink-0 flex-col pt-3">
         {bottom && (
           <div role="group" aria-label={SETTINGS_GROUP_LABEL.bottom} className="flex flex-col gap-0.5 border-t border-border pt-2" data-settings-group="bottom">
