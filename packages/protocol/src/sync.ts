@@ -4,7 +4,7 @@ import { SYNC_GROUPS } from './syncConstants.ts';
 export { SYNC_GROUPS, SYNC_PASSPHRASE_MIN } from './syncConstants.ts';
 
 /**
- * Device sync (docs/device-sync.md): what the engine says about it and what Settings › Sync sends. The engine owns the
+ * Device sync (docs/device-sync.md): what the engine says about it and what Settings › Sync and backup sends. The engine owns the
  * format and the loop; the UI only asks and shows.
  */
 
@@ -62,7 +62,7 @@ export const SyncStatus = z.object({
 });
 export type SyncStatus = z.infer<typeof SyncStatus>;
 
-/** Settings › Sync's check of a Git repository before it is used. */
+/** Settings › Sync and backup's check of a Git repository before it is used. */
 export const SyncGitCheck = z.object({
   url: z.string(),
   reachable: z.boolean(),
@@ -141,7 +141,7 @@ export const SyncHistoryEntry = z.object({
 });
 export type SyncHistoryEntry = z.infer<typeof SyncHistoryEntry>;
 
-/** Settings › Sync › What to sync: each group with what it holds here, and each profile's "Sync as" name. */
+/** Settings › Sync and backup › What to sync: each group with what it holds here, and each profile's "Sync as" name. */
 export const SyncWhatInfo = z.object({
   groups: z.array(
     z.object({

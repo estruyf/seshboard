@@ -221,7 +221,7 @@ describe('seen and read are two things (board 16)', () => {
     // Not at the end yet: nothing to read.
     expect(threadReadSummary({ loaded: true, atEnd: false, summary })).toBeNull();
     expect(threadReadSummary({ loaded: false, atEnd: true, summary })).toBeNull();
-    // At the end: the session view's own rule reads it (Settings › Sessions, after the seconds set).
+    // At the end: the session view's own rule reads it (Settings › Projects and sessions, after the seconds set).
     const handed = threadReadSummary({ loaded: true, atEnd: true, summary });
     expect(handed).toEqual(summary);
     expect(markReadDelay({ unread: handed!.unread, keptUnread: false, unreadWhenLooked: true, lookedFor: 2_000, setting: { enabled: true, seconds: 2 } })).toBe(0);

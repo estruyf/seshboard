@@ -141,7 +141,7 @@ function LocalNewSession() {
   const newSessionMode = usePreferences((s) => s.prefs.newSessionMode);
   const newSessionModel = usePreferences((s) => s.prefs.newSessionModel);
   const newSessionEffort = usePreferences((s) => s.prefs.newSessionEffort);
-  /** The model and effort Settings › General sets, where the project and profile set none. */
+  /** The model and effort Settings › New sessions sets, where the project and profile set none. */
   const globals = globalChoices({ newSessionModel, newSessionEffort });
   const view = useSessions((s) => s.view);
   const [cwd, setCwd] = useState<string | null>(null);
@@ -151,7 +151,7 @@ function LocalNewSession() {
   const [fastStart, setFastStart] = useState(false);
   // Before a folder is picked, the mode is already the one Settings sets.
   const [d, setD] = useState<Choices>(() => newSessionChoices(null, newSessionMode, INITIAL_CHOICES.permissionMode, globals));
-  /** The permission mode last picked here or in the palette, for Settings › General › Permission mode › Remember last. */
+  /** The permission mode last picked here or in the palette, for Settings › New sessions › Permission mode › Remember last. */
   const [lastMode, setLastMode] = useState<PermissionMode>(INITIAL_CHOICES.permissionMode);
   const [loaded, setLoaded] = useState(false);
   const [inspection, setInspection] = useState<ProjectInspection | null>(null);

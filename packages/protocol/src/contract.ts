@@ -603,9 +603,9 @@ export const contract = {
      * sessions (most recently active first), with a git remote on that repository. Null when none has one.
      */
     'projects.findByRepo': { params: z.object({ repo: z.string().max(200).regex(/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/) }), result: z.object({ root: AbsolutePath.nullable() }) },
-    // --- Clone from GitHub (Settings › Projects) ------------------------------------------------------------
+    // --- Clone from GitHub (Settings › Projects and sessions) ------------------------------------------------------------
     'projects.cloneSettings': { params: z.object({}), result: CloneSettings },
-    /** Changes Settings › Projects › Clone from GitHub; turning it on needs a folder (INVALID). `projects.cloneSettings` follows. */
+    /** Changes Settings › Projects and sessions › Clone from GitHub; turning it on needs a folder (INVALID). `projects.cloneSettings` follows. */
     'projects.setCloneSettings': { params: CloneSettings.partial(), result: CloneSettings },
     /**
      * Where a clone of the repository a URL names would go (`name`: the folder's name, the repository's when left out),
@@ -2659,7 +2659,7 @@ export const contract = {
     'sync.appSettings': z.object({ preferences: PreferencesRecord.nullable(), themes: z.array(z.unknown()).nullable() }),
     /** A clone (`projects.clone`) moved on: its progress, then done, failed or cancelled. */
     'projects.cloneProgress': CloneProgress,
-    /** Settings › Projects › Clone from GitHub changed (in any window). */
+    /** Settings › Projects and sessions › Clone from GitHub changed (in any window). */
     'projects.cloneSettings': CloneSettings,
     /**
      * Context from the VS Code companion, for this window to add as chips (to a session's message box, or New session

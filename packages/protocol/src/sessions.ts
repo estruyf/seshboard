@@ -107,7 +107,7 @@ export type ProjectIconChoice = z.infer<typeof ProjectIconChoice>;
 
 /**
  * What a new session in a project starts with. Null fields fall back to the profile's defaults,
- * then to the global ones in Settings › General. A project can skip its profile's model, effort or permission mode.
+ * then to the global ones in Settings › New sessions. A project can skip its profile's model, effort or permission mode.
  */
 export const ProjectDefaults = z.object({
   model: z.string().max(200).nullable().default(null),

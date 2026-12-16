@@ -722,8 +722,13 @@
       "page": "settings"
     },
     {
-      "id": "palette:settings-backup",
-      "name": "settings-backup",
+      "id": "palette:settings-overview",
+      "name": "Settings: Overview",
+      "page": "settings"
+    },
+    {
+      "id": "palette:settings-newSessions",
+      "name": "Settings: New sessions",
       "page": "settings"
     },
     {
@@ -734,11 +739,6 @@
     {
       "id": "palette:settings-diagnostics",
       "name": "settings-diagnostics",
-      "page": "settings"
-    },
-    {
-      "id": "palette:settings-focus",
-      "name": "settings-focus",
       "page": "settings"
     },
     {
@@ -772,33 +772,18 @@
       "page": "settings"
     },
     {
-      "id": "palette:settings-sidebar",
-      "name": "settings-sidebar",
-      "page": "settings"
-    },
-    {
       "id": "palette:settings-sessions",
-      "name": "Settings: Sessions",
+      "name": "Settings: Projects and sessions",
       "page": "settings/sessions"
     },
     {
-      "id": "palette:settings-projects",
-      "name": "Settings: Projects",
-      "page": "settings"
-    },
-    {
       "id": "palette:settings-theme",
-      "name": "settings-theme",
+      "name": "Settings: Appearance",
       "page": "settings"
     },
     {
-      "id": "palette:settings-vscode",
-      "name": "settings-vscode",
-      "page": "settings"
-    },
-    {
-      "id": "palette:settings-browserExtension",
-      "name": "settings-browserExtension",
+      "id": "palette:settings-extensions",
+      "name": "Settings: Extensions",
       "page": "settings"
     },
     {
@@ -2107,13 +2092,18 @@
       "page": "settings"
     },
     {
-      "id": "feature:settings-groups",
-      "name": "Settings: the pages grouped under App, Claude, Your work and Connect, with Backup, Diagnostics and About at the bottom",
+      "id": "settings:overview",
+      "name": "Settings: Overview (what you changed, with Reset, and the Quiet, Lean and Minimal presets)",
       "page": "settings"
     },
     {
-      "id": "settings:backup",
-      "name": "Settings: Backup",
+      "id": "settings:newSessions",
+      "name": "Settings: New sessions (the global model, effort and mode, What wins, Auto model)",
+      "page": "settings"
+    },
+    {
+      "id": "feature:settings-groups",
+      "name": "Settings: the pages grouped under App, Claude, Your work and Connect, with Backup, Diagnostics and About at the bottom",
       "page": "settings"
     },
     {
@@ -2137,11 +2127,6 @@
       "page": "sessions/mods"
     },
     {
-      "id": "settings:focus",
-      "name": "Settings: Focus",
-      "page": "focus-limit"
-    },
-    {
       "id": "feature:settings-outline",
       "name": "Settings outline: the open page's sections under its row, the one on screen marked, a click scrolls to it",
       "page": "settings"
@@ -2158,12 +2143,12 @@
     },
     {
       "id": "settings:notifications",
-      "name": "Settings: Attention (All, Push, Quiet or Pull, the table per state, the waiting time and the nudge), with notifications and sounds",
+      "name": "Settings: Attention (All, Push, Quiet or Pull, the table per state, the waiting time and the nudge), with notifications, sounds and the focus limit",
       "page": "settings/notifications"
     },
     {
       "id": "settings:profiles",
-      "name": "Settings: Claude profiles (project's profile)",
+      "name": "Settings: Profiles (project's profile)",
       "page": "projects/settings"
     },
     {
@@ -2177,23 +2162,13 @@
       "page": "settings"
     },
     {
-      "id": "settings:sidebar",
-      "name": "Settings: Sidebar",
-      "page": "sessions/sidebar"
-    },
-    {
       "id": "settings:sessions",
-      "name": "Settings: Sessions",
+      "name": "Settings: Projects and sessions (Project order, Clone from GitHub, Done, All sessions)",
       "page": "settings/sessions"
     },
     {
-      "id": "settings:projects",
-      "name": "Settings: Projects (Project order, Clone from GitHub)",
-      "page": "projects/clone-from-github"
-    },
-    {
       "id": "settings:theme",
-      "name": "Settings: Theme",
+      "name": "Settings: Appearance (with the sidebar)",
       "page": "settings"
     },
     {
@@ -2307,13 +2282,8 @@
       "page": "settings/other-agents"
     },
     {
-      "id": "settings:vscode",
-      "name": "Settings: VS Code",
-      "page": "settings"
-    },
-    {
-      "id": "settings:browserExtension",
-      "name": "Settings: Browser extension",
+      "id": "settings:extensions",
+      "name": "Settings: Extensions (the VS Code and the browser extension)",
       "page": "settings"
     },
     {
@@ -6558,7 +6528,7 @@
     },
     {
       "id": "settings:sync",
-      "name": "Settings: Sync",
+      "name": "Settings: Sync and backup",
       "page": "settings"
     },
     {
@@ -6593,7 +6563,7 @@
     },
     {
       "id": "palette:settings-sync",
-      "name": "Settings: Sync",
+      "name": "Settings: Sync and backup",
       "page": "settings"
     },
     {

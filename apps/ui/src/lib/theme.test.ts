@@ -305,7 +305,7 @@ describe('built-in themes', () => {
   it("Black and white keeps every pair readable with Demo Time's code colours, and faint text at 3:1", async () => {
     const theme = BUILT_IN_THEMES.find((b) => b.id === 'black-and-white')!.raw as ThemeFile;
     const resolved = resolveTheme(theme);
-    // No code colours of its own: Code highlighting (Settings › Theme) decides between colour and one colour.
+    // No code colours of its own: Code highlighting (Settings › Appearance) decides between colour and one colour.
     expect([theme.light!.syntax, theme.dark!.syntax]).toEqual([undefined, undefined]);
     const syntax = { light: await syntaxOf(undefined, 'light'), dark: await syntaxOf(undefined, 'dark') };
     expect(contrastIssues(theme, resolved, syntax, AA)).toEqual([]);

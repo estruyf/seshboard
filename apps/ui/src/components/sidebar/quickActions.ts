@@ -7,7 +7,7 @@ import { runGoesOn, treeRunsOf } from '../../state/runTree.ts';
 import type { SessionRowData } from '../../state/sessionsStore.ts';
 import { rowStatus, type RowStatus } from '../../state/sidebarRows.ts';
 
-// The buttons a session row shows under the pointer (Settings › Sidebar, "Quick actions on hover"), and which of the
+// The buttons a session row shows under the pointer (Settings › Appearance, "Quick actions on hover"), and which of the
 // session menu's actions each one runs. Pure, so the rules can be tested without React or the stores.
 
 /** A quick action, as its `data-row-action` hook names it. Read covers Mark as read and Mark as unread. */

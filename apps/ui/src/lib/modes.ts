@@ -9,10 +9,10 @@ export const MODE_LABEL: Record<PermissionMode, string> = {
   bypassPermissions: 'Bypass permissions',
 };
 
-/** The line under Settings › General › Global permission mode, also what Settings' search shows. */
+/** The line under Settings › New sessions › Global permission mode, also what Settings' search shows. */
 export const GLOBAL_MODE_DETAIL = 'What new sessions start in, unless their Claude profile or project sets a mode. A session can still change it. A link never starts in Auto mode.';
 
-/** The lines under Settings › General › Global model and Global effort, also what Settings' search shows. */
+/** The lines under Settings › New sessions › Global model and Global effort, also what Settings' search shows. */
 export const GLOBAL_MODEL_DETAIL = 'What new sessions start on, unless their Claude profile or project sets a model. A session can still change it.';
 export const GLOBAL_EFFORT_DETAIL = 'How hard new sessions think, unless their Claude profile or project sets an effort. A session can still change it.';
 export const GLOBAL_FALLBACK_DETAIL = 'Claude Code switches to this model when the main one is overloaded or unavailable, unless the Claude profile or project sets one. The main model is tried again on each turn.';

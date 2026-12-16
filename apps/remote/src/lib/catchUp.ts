@@ -58,7 +58,7 @@ export function withHashes(line: string): Array<{ text: string; hash: boolean }>
 }
 
 /**
- * Settings › Sessions › Show catch-up first, kept on this device: on (the default), a finished session opens on the
+ * Settings › Projects and sessions › Show catch-up first, kept on this device: on (the default), a finished session opens on the
  * catch-up card with the conversation folded under it; off, it opens on the conversation with a one-line strip.
  */
 export const cleanCatchUpFirst = (value: unknown): boolean => value !== 'off';

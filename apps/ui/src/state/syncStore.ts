@@ -11,7 +11,7 @@ export interface RestartNotice {
   at: number;
 }
 
-/** The dialogs Settings › Sync opens. */
+/** The dialogs Settings › Sync and backup opens. */
 export type SyncDialog = 'setup' | 'what' | 'profiles' | 'passphrase' | 'recovery' | 'turnOff' | 'unlock';
 
 interface SyncState {
@@ -91,7 +91,7 @@ export async function restartForSync(client: RestartClient | null, sessionId: st
   }
 }
 
-/** Restart idle sessions (Settings › Sync): every session the new settings reached that isn't in a turn. */
+/** Restart idle sessions (Settings › Sync and backup): every session the new settings reached that isn't in a turn. */
 export async function restartIdleForSync(client: RestartClient | null): Promise<number> {
   const hosts = useHosts.getState().hosts;
   const idle = [...useSync.getState().notices.keys()].filter((id) => !hostBusy(hosts.get(id)));

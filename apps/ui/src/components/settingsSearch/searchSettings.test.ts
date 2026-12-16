@@ -7,10 +7,10 @@ const ENTRIES: SettingEntry[] = [
   { id: 'startup', page: 'general', label: 'On startup', detail: 'What Seshboard shows when it opens.', target: '[data-startup-view]' },
   { id: 'quit', page: 'general', label: 'Ask before quitting', detail: 'Shows a prompt first.', keywords: 'close exit', target: '[data-confirm-quit]' },
   { id: 'appearance', page: 'theme', label: 'Appearance', detail: 'Match System, Light or Dark.', keywords: 'dark mode light mode', target: '[data-appearance]' },
-  { id: 'scope', page: 'sidebar', label: 'Show sessions from other apps', detail: 'Also list sessions from Terminal.', target: '[data-session-scope]' },
+  { id: 'scope', page: 'sessions', label: 'Show sessions from other apps', detail: 'Also list sessions from Terminal.', target: '[data-session-scope]' },
   { id: 'windows-only', page: 'general', label: 'Close to tray', target: '[data-tray]', os: 'win32' },
 ];
-const LABELS: Record<string, string> = { general: 'General', theme: 'Theme', sidebar: 'Sidebar' };
+const LABELS: Record<string, string> = { general: 'General', theme: 'Theme', sessions: 'Projects and sessions' };
 const pageLabel = (page: SettingsSection) => LABELS[page] ?? page;
 const ids = (query: string, platform = 'darwin') => searchSettings(query, ENTRIES, pageLabel, platform).map((m) => m.entry.id);
 
@@ -59,14 +59,14 @@ describe('searchSettings', () => {
 
   it('groups by page, in the order of the menu, best first within a page', () => {
     // "s" scores best on General, but the menu lists Theme first here.
-    const order: SettingsSection[] = ['theme', 'sidebar', 'general'];
+    const order: SettingsSection[] = ['theme', 'sessions', 'general'];
     const groups = groupByPage(searchSettings('s', ENTRIES, pageLabel, 'darwin'), (page) => order.indexOf(page));
-    expect(groups.map((g) => g.page)).toEqual(['theme', 'sidebar', 'general']);
+    expect(groups.map((g) => g.page)).toEqual(['theme', 'sessions', 'general']);
     expect(groups.at(-1)!.matches.map((m) => m.entry.id)).toEqual(['startup', 'quit']);
   });
 
   it('groups by page in the order of Settings’ own menu', () => {
     const groups = groupByPage(searchSettings('s', ENTRIES, pageLabel, 'darwin'), settingsPageOrder);
-    expect(groups.map((g) => g.page)).toEqual(['general', 'theme', 'sidebar']);
+    expect(groups.map((g) => g.page)).toEqual(['general', 'theme', 'sessions']);
   });
 });

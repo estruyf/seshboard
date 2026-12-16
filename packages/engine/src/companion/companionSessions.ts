@@ -49,7 +49,7 @@ interface Listing {
 
 /**
  * Whether Seshboard's sidebar shows the session in its main list rather than under Archived: the sidebar's own rule
- * (`listedInMainList`, which its `isActive` uses too), with the archive days from Settings › Sessions.
+ * (`listedInMainList`, which its `isActive` uses too), with the archive days from Settings › Projects and sessions.
  */
 export function listedInSidebar(s: Listing, now: number, archiveAfterDays: number): boolean {
   return listedInMainList(
@@ -77,7 +77,7 @@ export interface ListingOptions {
   keepAll?: ReadonlySet<string>;
   /** The sidebar's choice: only sessions from Seshboard (the default), or every session. */
   scope?: 'switchboard' | 'all';
-  /** Settings › Sessions: finished sessions are archived after this many days. */
+  /** Settings › Projects and sessions: finished sessions are archived after this many days. */
   archiveAfterDays: number;
 }
 

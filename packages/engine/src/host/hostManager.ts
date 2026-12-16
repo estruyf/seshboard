@@ -135,7 +135,7 @@ export interface HostManagerDeps {
   /** What each session last ran with; without it, resumes only remember it until the engine restarts. */
   sessionSettings?: SessionSettingsStore;
   /**
-   * The fallback model for a session in `cwd` under `profileId` (project, then profile, then Settings › General), or
+   * The fallback model for a session in `cwd` under `profileId` (project, then profile, then Settings › New sessions), or
    * null for none. Asked each time a Claude Code process starts, whoever starts it (a window, a phone, a schedule, a
    * pipeline step, an orchestrator): they all come through here.
    */
@@ -365,9 +365,9 @@ export class HostManager {
 
   /** Show mods (Settings › Mods); every session follows it, without a restart. */
   private showMods = true;
-  /** Use Claude in Chrome (Settings › General): sessions, and the pre-warmed process, start with `--chrome`. */
+  /** Use Claude in Chrome (Settings › New sessions): sessions, and the pre-warmed process, start with `--chrome`. */
   private chrome = false;
-  /** Visuals in replies (Settings › General): the `visualize` server sessions, and the pre-warmed process, start with. */
+  /** Visuals in replies (Settings › New sessions): the `visualize` server sessions, and the pre-warmed process, start with. */
   private visualize: McpStdioServer | null = null;
   private skimMarks = true;
   private showThinking = false;

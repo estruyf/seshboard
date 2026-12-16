@@ -40,7 +40,7 @@ function IconTile({ icon, selected, onSelect }: { icon: (typeof APP_ICONS)[numbe
 }
 
 /**
- * Settings › Theme › App icon: nine colourways of the icon in the Dock (macOS) or on the windows and the taskbar. A
+ * Settings › Appearance › App icon: nine colourways of the icon in the Dock (macOS) or on the windows and the taskbar. A
  * pick applies at once, through main (`appIcon` in Preferences), which every window hears; with Remote set up, the
  * remote app can follow it. On macOS, the Dock's icon can also show when Claude is working.
  */

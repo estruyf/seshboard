@@ -19,7 +19,7 @@ const addFolder = () => useProjects.getState().showAdd(true);
 /**
  * Step 2: the projects found in the sessions so far, to add to Seshboard, one by one or all at once. A box saves at
  * once; unchecking removes only a project this setup added. Seshboard lists only the sessions you start or continue
- * in it; one switch lists the ones from other apps too (Settings › Sidebar's Show sessions from other apps).
+ * in it; one switch lists the ones from other apps too (Settings › Appearance's Show sessions from other apps).
  */
 export function SessionsStep() {
   const connection = useEngineConnection();

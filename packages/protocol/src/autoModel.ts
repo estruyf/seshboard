@@ -20,7 +20,7 @@ export const isAutoEffort = (value: unknown): value is AutoEffort => AUTO_EFFORT
 /** Which way Auto leans on a close call. */
 export type AutoLean = 'cheaper' | 'balanced' | 'stronger';
 
-/** Settings › Conversation › Auto model. */
+/** Settings › New sessions › Auto model. */
 export interface AutoModelPrefs {
   /** Shows Auto in the model menus. Off: anything saved as Auto starts on the default model. */
   enabled: boolean;

@@ -73,7 +73,7 @@ export function withAttentionMode(prefs: AttentionPrefs, mode: Exclude<Attention
 }
 
 /**
- * Whether a mode needs Settings › Notifications' switch on: a mode with banners does, or picking All would show none.
+ * Whether a mode needs Settings › Attention's Notifications switch on: a mode with banners does, or picking All would show none.
  * A mode without banners leaves the switch as it is.
  */
 export function attentionModeNeedsNotifications(mode: Exclude<AttentionMode, "custom">): boolean {

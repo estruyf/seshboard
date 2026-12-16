@@ -71,7 +71,7 @@ export function rowListing(row: SessionRowData): ListingState {
 /**
  * Main list or "Archived"? Anything that wants attention (working, waiting, failed, unread, open in Seshboard) or
  * is pinned stays up. Archiving by hand hides a session until it has new activity; otherwise sessions are archived
- * after `archiveAfterDays` (Settings › Sessions). Unarchiving by hand keeps a session up until it has new activity;
+ * after `archiveAfterDays` (Settings › Projects and sessions). Unarchiving by hand keeps a session up until it has new activity;
  * then the days count from there.
  */
 export function isActive(row: SessionRowData, now: number, archiveAfterDays: number): boolean {
@@ -85,7 +85,7 @@ export function isActive(row: SessionRowData, now: number, archiveAfterDays: num
 export const archivedSince = (row: SessionRowData, now: number, archiveAfterDays: number): number | null => (row.remote ? (row.remote.done ? row.archivedAt : null) : archivedSinceOf(rowListing(row), now, archiveAfterDays));
 
 /**
- * Why a session is in Done, for its row: you marked it done, or it was inactive for the days set in Settings › Sessions.
+ * Why a session is in Done, for its row: you marked it done, or it was inactive for the days set in Settings › Projects and sessions.
  * Phase by phase more reasons join (a merged pull request), so the row reads one value instead of the flags.
  */
 export type DoneReason = { kind: 'done' } | { kind: 'merged'; pr: number } | { kind: 'inactive'; days: number };
@@ -125,7 +125,7 @@ export interface SessionListOptions {
   /** Only this project folder; null = all. */
   project: string | null;
   now: number;
-  /** Settings › Sessions: finished sessions are archived after this many days. */
+  /** Settings › Projects and sessions: finished sessions are archived after this many days. */
   archiveAfterDays: number;
   /** Default: every session. */
   scope?: SessionScope;

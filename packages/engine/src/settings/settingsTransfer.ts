@@ -191,7 +191,7 @@ const PREFERENCE_LABELS: Record<Exclude<keyof Preferences, InternalPreference>, 
   attention: 'Attention',
 };
 
-/** The sounds' moments as Settings › Notifications names them. */
+/** The sounds' moments as Settings › Attention names them. */
 const SOUND_LABELS: Record<SoundEvent, string> = { question: 'Asks a question', needsYou: 'Needs your OK', finished: 'Finished', error: 'Stopped with an error', actionEnded: 'Project action ended' };
 
 /** What the settings file is read from and written to. */

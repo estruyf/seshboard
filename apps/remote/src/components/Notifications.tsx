@@ -6,7 +6,7 @@ import { Sheet } from './Sheet.tsx';
 import { toast } from './Toasts.tsx';
 import { Button } from './ui.tsx';
 
-/** The moments, worded as Settings › Notifications on the computer. */
+/** The moments, worded as Settings › Attention on the computer. */
 const MOMENTS = [
   { key: 'needsYou', label: 'Needs you', detail: 'Claude asks for a permission, has a question or a plan.', dot: 'bg-warn' },
   { key: 'finished', label: 'Finished', detail: 'Claude finished a turn.', dot: 'bg-unread' },

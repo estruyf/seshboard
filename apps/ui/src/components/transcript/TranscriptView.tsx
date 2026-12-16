@@ -588,7 +588,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const { card: catchUp, show: catchUpShow } = useCatchUpShow(sessionId);
   const replying = useCatchUp((s) => s.replying === sessionId);
 
-  // Looking at a session marks it read, after the seconds set in Settings › Sessions when you opened it unread. The
+  // Looking at a session marks it read, after the seconds set in Settings › Projects and sessions when you opened it unread. The
   // catch-up you came back to stays open once it is read, until you fold it.
   useMarkRead(client, sessionId, summary ?? null, () => {
     holdRead(sessionId);

@@ -104,7 +104,7 @@ function mergeItemFiles(base: ItemFiles | null, local: ItemFiles, remote: ItemFi
 
 /**
  * Device sync, this device's side (docs/device-sync.md): the loop (pull, read both sides, reconcile, write, publish),
- * setup and turning it off, encryption, and what Settings › Sync lists. One sync runs at a time; a request for another
+ * setup and turning it off, encryption, and what Settings › Sync and backup lists. One sync runs at a time; a request for another
  * while one runs is folded into one more after it.
  */
 export class SyncService {
@@ -922,7 +922,7 @@ export class SyncService {
     this.emit();
   }
 
-  // --- What Settings › Sync lists ------------------------------------------------------------------------------------
+  // --- What Settings › Sync and backup lists ------------------------------------------------------------------------------------
 
   devices(): SyncDevice[] {
     const store = this.store;

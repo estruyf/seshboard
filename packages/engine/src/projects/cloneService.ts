@@ -49,7 +49,7 @@ interface Job {
 }
 
 /**
- * Clone from GitHub (Settings › Projects): the setting, kept per computer in the engine; where a clone goes; the clone
+ * Clone from GitHub (Settings › Projects and sessions): the setting, kept per computer in the engine; where a clone goes; the clone
  * itself as a job that reports `projects.cloneProgress`; and Cancel. A finished clone becomes a project here, so a
  * clone started from another computer shows there as a tile too.
  */
@@ -145,7 +145,7 @@ export class CloneService {
   async start(jobId: string, url: string, name: string, { askTrust = true }: { askTrust?: boolean } = {}): Promise<void> {
     const repo = this.repoOf(url);
     const { enabled, folder } = this.settings();
-    if (!enabled || !folder) throw new RpcError('CLONE_OFF', 'Clone from GitHub is off. Turn it on in Settings › Projects.');
+    if (!enabled || !folder) throw new RpcError('CLONE_OFF', 'Clone from GitHub is off. Turn it on in Settings › Projects and sessions.');
     const target = this.targetOf(folder, name.trim());
     if (this.jobs.has(jobId)) throw new RpcError('BUSY', 'That clone has started already.');
     if ([...this.jobs.values()].some((job) => isSameOrInside(job.target, target) || isSameOrInside(target, job.target))) throw new RpcError('BUSY', `${this.where(target)} is being cloned already.`);

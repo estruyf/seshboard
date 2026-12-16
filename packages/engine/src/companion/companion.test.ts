@@ -436,7 +436,7 @@ describe('which sessions are listed', () => {
     expect(ids(list)).toEqual(['recent', 'news-since-archived', 'old-unread', 'old-pinned', 'old-unarchived']);
   });
 
-  it('archives after the days set in Settings › Sessions, like the sidebar', () => {
+  it('archives after the days set in Settings › Projects and sessions, like the sidebar', () => {
     const day = 24 * 60 * 60 * 1000;
     const list = [summary('two-days', { updatedAt: now - 2 * day }), summary('five-days', { updatedAt: now - 5 * day })];
     expect(ids(list, { archiveAfterDays: 1 })).toEqual([]);

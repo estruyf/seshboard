@@ -745,7 +745,7 @@ export const remoteContract = {
         /** What it takes beyond what every version does (`REMOTE_FEATURE_ATTACHMENTS`); missing from an older one. */
         features: z.array(z.string().max(50)).max(50).default([]),
         /**
-         * The app icon colourway the remote app shows (`AppIconKey`; Settings › Theme › App icon there), Graphite
+         * The app icon colourway the remote app shows (`AppIconKey`; Settings › Appearance › App icon there), Graphite
          * while "Use it on your phone too" is off. Missing from an older one, and a key the phone doesn't know, is Graphite.
          */
         appIcon: z.string().max(50).optional(),

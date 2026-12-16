@@ -256,7 +256,7 @@ export function SyncSetup({ onClose }: { onClose(): void }) {
     if (!projects) return <p className="text-ui text-muted">Looking at your projects…</p>;
     const matched = projects.filter((p) => p.state === 'linked');
     const choose = projects.filter((p) => p.state === 'choose');
-    // An ignored project is `notHere` with a link (`how` set): it leaves the list, as in Settings › Sync.
+    // An ignored project is `notHere` with a link (`how` set): it leaves the list, as in Settings › Sync and backup.
     const missing = projects.filter((p) => (p.state === 'notHere' && p.how === null) || p.state === 'moved');
     const loose = projects.filter((p) => p.state === 'noRemote');
     return (
@@ -316,7 +316,7 @@ export function SyncSetup({ onClose }: { onClose(): void }) {
             ))}
           </Group>
         )}
-        {!firstDevice && <p className="text-meta text-muted">You can match the rest later in Settings › Sync. Their memory waits in the sync.</p>}
+        {!firstDevice && <p className="text-meta text-muted">You can match the rest later in Settings › Sync and backup. Their memory waits in the sync.</p>}
       </div>
     );
   };

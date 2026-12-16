@@ -72,7 +72,7 @@ export function attentionChannels(state: AttentionState, prefs: Pick<AlertPrefs,
  */
 export function alertFor(kind: AttentionEvent['kind'], suppressed: boolean, prefs: AlertPrefs, now = Date.now(), state: AttentionState | null = null): Alert {
   if (suppressed || isPaused(prefs.notificationsPausedUntil ?? null, now)) return { notify: false, sound: null };
-  // Settings › Notifications › Reminders off: neither the notification nor its sound.
+  // Settings › Attention › Reminders off: neither the notification nor its sound.
   if (kind === 'reminder' && prefs.notifications.reminders === false) return { notify: false, sound: null };
   if (kind === 'nudge') return { notify: prefs.notifications.enabled, sound: null };
   // A question has its own sound; a needed OK keeps Needs you's.

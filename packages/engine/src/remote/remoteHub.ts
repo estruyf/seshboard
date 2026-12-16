@@ -346,11 +346,11 @@ export interface RemoteHubOptions {
   setEffort(sessionId: string, effort: Effort | null): Promise<void>;
   setPermissionMode(sessionId: string, mode: PermissionMode): Promise<void>;
   models(): ModelOption[];
-  /** Settings › Conversation › Auto model: whether New session offers Auto, and the models it may pick. */
+  /** Settings › New sessions › Auto model: whether New session offers Auto, and the models it may pick. */
   autoModel(): { enabled: boolean; allowed: AutoTier[] };
-  /** Settings › General › Global permission mode: what a session starts in where its profile and project set none. */
+  /** Settings › New sessions › Global permission mode: what a session starts in where its profile and project set none. */
   globalPermissionMode(): PermissionMode;
-  /** Settings › General › Global model and Global effort: what a session starts with where its profile and project set none. */
+  /** Settings › New sessions › Global model and Global effort: what a session starts with where its profile and project set none. */
   globalModel(): GlobalModel;
   /**
    * A profile's plan usage, as `usage.get` on the computer (`refresh`: check now). Null for a profile without plan usage
@@ -510,7 +510,7 @@ export class RemoteHub {
     return archived !== undefined && archived.deviceId === device.id && Date.now() - archived.at < UNDO_ARCHIVE_MS;
   }
   private applying: Promise<void> = Promise.resolve();
-  /** Settings › Theme › App icon's colourway for phones, from main (`setAppIcon`). */
+  /** Settings › Appearance › App icon's colourway for phones, from main (`setAppIcon`). */
   private appIcon: string = DEFAULT_APP_ICON;
   /** The theme the app shows (`remote.setTheme`), for phones that look like this computer. */
   private theme: RemoteTheme | null;
@@ -776,7 +776,7 @@ export class RemoteHub {
     if (event.done) this.askedBy.delete(event.id);
   }
 
-  /** Settings › Theme › App icon changed (Graphite with "Use it on your phone too" off): connected phones swap their icons. */
+  /** Settings › Appearance › App icon changed (Graphite with "Use it on your phone too" off): connected phones swap their icons. */
   setAppIcon(key: string): void {
     if (key === this.appIcon) return;
     this.appIcon = key;
@@ -1243,7 +1243,7 @@ export class RemoteHub {
    */
   private async choiceFor(project: RemoteProject, options: RemoteSessionOptions): Promise<SessionChoice> {
     const profile = this.profileFor(project, options.profileId);
-    // Settings › General's model and effort are Claude Code's: another provider's profile starts on its own default.
+    // Settings › New sessions's model and effort are Claude Code's: another provider's profile starts on its own default.
     const globals = this.options.providerOfProfile?.(profile.id) ? NO_GLOBAL_MODEL : this.options.globalModel();
     const choice = sessionChoice(options, project.defaults, profile, this.options.globalPermissionMode(), globals);
     const base = options.worktreeBase;

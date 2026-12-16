@@ -11,7 +11,7 @@ const POLL_MS = 3000;
 const SENDS = ['The text you select on a page, with its address', 'A page, to start a session in the project it belongs to', 'Nothing goes to Claude until you send it in Seshboard'];
 
 /**
- * Settings › Browser extension: connects the browsers on this computer to Seshboard (main installs the extension's
+ * Settings › Extensions: connects the browsers on this computer to Seshboard (main installs the extension's
  * native messaging host for each one), and shows whether a browser is connected right now.
  */
 export function BrowserExtensionSettings() {

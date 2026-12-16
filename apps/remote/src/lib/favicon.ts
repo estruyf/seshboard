@@ -78,7 +78,7 @@ export async function setFaviconDot(on: boolean): Promise<void> {
 }
 
 /**
- * The computer's app icon colourway (Settings › Theme › App icon there): the tab's icon at once, and the Home Screen
+ * The computer's app icon colourway (Settings › Appearance › App icon there): the tab's icon at once, and the Home Screen
  * icons a new Add to Home Screen takes (the manifest for Android, apple-touch-icon for iOS). An app already on the Home
  * Screen keeps the icon it was added with. Kept for the next load.
  */

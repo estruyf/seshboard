@@ -590,7 +590,7 @@ export class ProviderHosts {
     await host.session.mcp(server, action);
   }
 
-  /** Visuals in replies (Settings › General): the `visualize` server sessions start or resume with, or null. */
+  /** Visuals in replies (Settings › New sessions): the `visualize` server sessions start or resume with, or null. */
   private visualize: McpStdioServer | null = null;
 
   setVisuals(server: McpStdioServer | null): void {

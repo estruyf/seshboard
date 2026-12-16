@@ -6,7 +6,7 @@ import { useProjects } from './projectsStore.ts';
 import { useSessions } from './sessionsStore.ts';
 
 interface CloneState {
-  /** Settings › Projects › Clone from GitHub on this computer; null until the engine has said. */
+  /** Settings › Projects and sessions › Clone from GitHub on this computer; null until the engine has said. */
   settings: CloneSettings | null;
   /**
    * A repository New session should clone (the palette's step, a link's Clone, the folder field): `start` clones at

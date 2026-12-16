@@ -17,7 +17,7 @@ export type SkipsProfile = { [K in keyof Inheritable as (typeof SKIPS_PROFILE)[K
 /**
  * What a new session in a project inherits for `field`, before the session's own choice: the project's, else its
  * Claude profile's. A project can skip its profile's (`globalModel`, `globalEffort`, `globalPermissionMode`, `globalFallbackModel`). Null
- * means neither sets one, so the session starts with the global one (Settings › General).
+ * means neither sets one, so the session starts with the global one (Settings › New sessions).
  */
 export function inheritedDefault<K extends keyof Inheritable>(
   field: K,
@@ -41,7 +41,7 @@ export function inheritedPermissionMode(
 
 /**
  * The fallback model a Claude Code session starts with: its project's, else its profile's (unless the project skips
- * it, `globalFallbackModel`), else the global one (Settings › General). Null: none, which is the default.
+ * it, `globalFallbackModel`), else the global one (Settings › New sessions). Null: none, which is the default.
  */
 export function fallbackModelFor(
   project: { fallbackModel?: string | null; globalFallbackModel?: boolean } | null | undefined,

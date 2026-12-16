@@ -106,7 +106,7 @@ function ProjectTile({ project, root, size, name: given, letters }: { project: P
   // A companion's folder: its mark and its name, never the folder's id.
   const companion = useProjects((s) => (given === undefined ? (companionOfFolder(root, s.companionFolders)?.name ?? null) : null));
   const name = given ?? companion ?? project?.name ?? basename(root);
-  // Project colours off (Settings › Theme): pictures and emoji in grey, letters in grey on a neutral tile.
+  // Project colours off (Settings › Appearance): pictures and emoji in grey, letters in grey on a neutral tile.
   const colored = usePreferences((s) => s.prefs.projectColors);
   if (companion !== null) return <CompanionFolderAvatar root={root} size={size} fallback={<ProjectTileView project={project} name={name} size={size} letters={letters} colored={colored} companion />} />;
   return <ProjectTileView project={project} name={name} size={size} letters={letters} colored={colored} question={question} />;

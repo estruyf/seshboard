@@ -35,7 +35,7 @@ export function ActionPills({ actions: menu }: { actions: ActionsMenu }) {
   const [context, setContext] = useState<{ action: ListedAction; at: ContextMenuPoint } | null>(null);
   const { openEditor, sessionId } = menu;
   const terminals = useTerminals((s) => s.terminals);
-  // Settings › General › New sessions › Allow browser previews (or the browser) off: no Open preview.
+  // Settings › New sessions › Allow browser previews (or the browser) off: no Open preview.
   const allowed = usePreviewAllowed();
   /** The address of the server an action started in this session, while it runs. */
   const offerOf = (action: ListedAction) => {

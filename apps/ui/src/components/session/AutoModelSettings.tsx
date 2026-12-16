@@ -7,7 +7,7 @@ import { Notice } from '../ui/Notice.tsx';
 import { SegmentedControl } from '../ui/SegmentedControl.tsx';
 import { Toggle } from '../ui/Toggle.tsx';
 
-/** Settings › Conversation › Auto model. */
+/** Settings › New sessions › Auto model. */
 export function AutoModelSettings() {
   const prefs = usePreferences((s) => s.prefs.autoModel);
   const updatePrefs = usePreferences((s) => s.update);

@@ -521,9 +521,9 @@ export interface Engine {
   /** Serves the contract over a transport (one per window). Returns a detach function. */
   attach(transport: Transport): () => void;
   log(level: LogLevel, message: string): void;
-  /** Settings › Sessions, from main: the archive days and deleting archived sessions. */
+  /** Settings › Projects and sessions, from main: the archive days and deleting archived sessions. */
   setRetention(policy: RetentionPolicy): void;
-  /** Settings › Conversation › Auto model, from main. */
+  /** Settings › New sessions › Auto model, from main. */
   setAutoModel(prefs: AutoModelPrefs): void;
   /** Settings › Conversation › Catch-up: write the summaries with Haiku (else from the tool calls), from main. */
   setCatchUpSummaries(enabled: boolean): void;
@@ -531,14 +531,14 @@ export interface Engine {
   setActivitySummaries(enabled: boolean): void;
   /** Settings › Conversation › Resume after a usage limit resets, from main. */
   setResumeAtLimit(mode: ResumeAtLimit): void;
-  /** Settings › General › Global permission mode, from main: what a phone's new session starts in where its profile and project set none. */
+  /** Settings › New sessions › Global permission mode, from main: what a phone's new session starts in where its profile and project set none. */
   setGlobalPermissionMode(mode: PermissionMode): void;
-  /** Settings › General › Global model and Global effort, from main: what a phone's new session starts with where its profile and project set none. */
+  /** Settings › New sessions › Global model and Global effort, from main: what a phone's new session starts with where its profile and project set none. */
   setGlobalModel(globals: GlobalModel): void;
-  /** Settings › General › Global fallback model, from main (null: off): Claude Code sessions started or resumed after it changes use it where their project and profile set none. */
+  /** Settings › New sessions › Global fallback model, from main (null: off): Claude Code sessions started or resumed after it changes use it where their project and profile set none. */
   setGlobalFallbackModel(model: string | null): void;
   /**
-   * Settings › Focus, from main: the focus limit (null when off) and whether terminal and IDE sessions count. A
+   * Settings › Attention, from main: the focus limit (null when off) and whether terminal and IDE sessions count. A
    * queued item that starts by itself never asks at the limit; it waits for a free slot.
    */
   setQueueFocus(focus: { limit: number | null; countExternal: boolean }): void;
@@ -590,7 +590,7 @@ export interface Engine {
   advanceScheduleClock(ms: number): void;
   /** Settings › Mods › Show mods, from main: sessions attach or detach their mods at once. */
   setShowMods(enabled: boolean): void;
-  /** Settings › General › Use Claude in Chrome, from main: sessions started or resumed after it changes get `--chrome`. */
+  /** Settings › New sessions › Use Claude in Chrome, from main: sessions started or resumed after it changes get `--chrome`. */
   setChrome(enabled: boolean): void;
   /** Settings › Conversation › Let the agent mark its key sentences: for sessions started or resumed from now on. */
   setSkimMarks(enabled: boolean): void;
@@ -636,7 +636,7 @@ export interface Engine {
   smokeElicitation(call: { sessionId: string; request: Record<string, unknown> }): Promise<void>;
   /** The smoke test (`stubQueueStarts` only): one event a companion wakes on happens now, as its check would find it. */
   smokeCompanionEvent(call: { companionId: string; event: string }): Promise<void>;
-  /** Settings › Theme › App icon, from main: the colourway paired phones show (an `AppIconKey`, Graphite with the phone's switch off). */
+  /** Settings › Appearance › App icon, from main: the colourway paired phones show (an `AppIconKey`, Graphite with the phone's switch off). */
   setAppIcon(key: string): void;
   /** Whether paired phones may use the preview's remote app, from main: development and beta builds, or the Beta update channel. */
   setRemotePreview(enabled: boolean): void;
@@ -990,7 +990,7 @@ export function createEngine(options: EngineOptions): Engine {
   };
   // Every base branch question (changes, worktrees, branches, pull requests) asks the project first.
   setProjectDefaultBranch(projectDefaultBranch);
-  // --- Clone from GitHub: Settings › Projects ----------------------------------------------------------------------
+  // --- Clone from GitHub: Settings › Projects and sessions ----------------------------------------------------------------------
   /** Clones started from a phone or another computer, by job id: their progress goes back to that connection too. */
   const cloneListeners = new Map<string, (progress: CloneProgress) => void>();
   const clones = new CloneService({
@@ -1412,7 +1412,7 @@ export function createEngine(options: EngineOptions): Engine {
   const preferred = preferredHelper({ asker: providerAsker, choice: () => helperModel });
   /** A helper's usage scope: a provider profile's folder, or a Claude profile's config folder, as Fit with AI's tokens are. */
   const helperScope = (profileId: string) => scopeOf(profiles.providerProfiles().find((p) => p.id === profileId)?.home ?? profiles.runtime(profileId).configDir);
-  /** Main sends Settings › Conversation › Auto model when the engine starts and after each change. */
+  /** Main sends Settings › New sessions › Auto model when the engine starts and after each change. */
   let autoModel: AutoModelPrefs = DEFAULT_AUTO_MODEL;
   const routing = new RoutingStore(cache.db);
   const router = new ModelRouter({
@@ -1459,7 +1459,7 @@ export function createEngine(options: EngineOptions): Engine {
   let globalModel: GlobalModel = NO_GLOBAL_MODEL;
   // Auto, while it is off in Settings, starts on Claude Code's default, as in New session.
   const currentGlobalModel = (): GlobalModel => ({ ...globalModel, model: globalModel.model === AUTO_MODEL && !autoModel.enabled ? null : globalModel.model });
-  /** Settings › General › Global fallback model, from main: null is off. */
+  /** Settings › New sessions › Global fallback model, from main: null is off. */
   let globalFallbackModel: string | null = null;
   const limits = new UsageLimits({
     store: new LimitStore(cache.db),
@@ -4381,7 +4381,7 @@ export function createEngine(options: EngineOptions): Engine {
     profiles,
     personalMemoryDir: () => memory.personal().dir,
     projectMemoryDir: (root) => memory.dirs(root)[0] ?? null,
-    // Only the projects added in Seshboard (Settings › Projects), never the folders it only knows from sessions.
+    // Only the projects added in Seshboard (Settings › Projects and sessions), never the folders it only knows from sessions.
     knownFolders: () => listProjects().filter((p) => p.added && p.exists).map((p) => p.root),
     settingsStores,
     trash: (paths, scope) => trash(paths, scope),
@@ -4974,7 +4974,7 @@ export function createEngine(options: EngineOptions): Engine {
     void computers.start().catch((error: Error) => log('warn', `Other computers: ${error.message}`));
   }
 
-  // --- Archived sessions: Settings › Sessions -------------------------------------------------------------------
+  // --- Archived sessions: Settings › Projects and sessions -------------------------------------------------------------------
   /** Main sends the settings when the engine starts and after each change; until then, the defaults (deleting off). */
   let retention: RetentionPolicy = DEFAULT_RETENTION;
   /** Session files only ever go to the Trash: without a way to put them there, nothing is deleted. */
@@ -5069,9 +5069,9 @@ export function createEngine(options: EngineOptions): Engine {
     if (!foregroundNow || mergedPending.length === 0) return;
     broadcast('sessions.mergedDone', { sessions: mergedPending.splice(0) });
   };
-  /** After a look at a repository: its merged pull requests move their session to Done (Settings › Sessions). */
+  /** After a look at a repository: its merged pull requests move their session to Done (Settings › Projects and sessions). */
   const moveMerged = (repo: RepoToCheck, facts: RepoFacts, loose: ReadonlySet<string>) => {
-    // Not before main sent Settings › Sessions: the switch may be off.
+    // Not before main sent Settings › Projects and sessions: the switch may be off.
     if (!policyReceived || !retention.doneOnMerge) return;
     const ids = new Set(repo.sessions.map((s) => s.id));
     const now = Date.now();

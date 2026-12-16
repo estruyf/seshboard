@@ -232,7 +232,7 @@ export interface DockActivityHost<Image> {
   bitmap(file: string, size: number): Buffer | undefined;
   image(bitmap: Buffer, size: number): Image;
   show(image: Image): void;
-  /** Back to the still icon, the colourway Settings › Theme › App icon set. */
+  /** Back to the still icon, the colourway Settings › Appearance › App icon set. */
   restore(): void;
   /** System Settings › Accessibility › Display › Reduce motion. */
   reducedMotion(): boolean;
@@ -241,7 +241,7 @@ export interface DockActivityHost<Image> {
 }
 
 /**
- * Settings › Theme › App icon › Show when Claude is working: animates the Dock's icon while a session works (main's
+ * Settings › Appearance › App icon › Show when Claude is working: animates the Dock's icon while a session works (main's
  * Notifier says when), and puts the colourway back when none does. The frames are made when the animation starts and
  * let go when it stops, so they take no memory while nothing works. The colourway's file and Reduce motion are read
  * when it starts and again on `refresh()`, not on every frame.

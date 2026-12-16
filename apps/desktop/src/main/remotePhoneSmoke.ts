@@ -406,7 +406,7 @@ export function runPhoneComposerStep(): Promise<string> {
 
 /**
  * A finished session's catch-up says what you asked as the prompt's title, without its Markdown `#`, over the folded
- * conversation. With Settings › Sessions › Show catch-up first off, the session opens on the whole conversation at its
+ * conversation. With Settings › Projects and sessions › Show catch-up first off, the session opens on the whole conversation at its
  * end, with the catch-up's one line on top, which opens the card. The switch is put back on after.
  */
 export function runPhoneCatchUpStep(): Promise<string> {

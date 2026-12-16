@@ -258,7 +258,7 @@ function ArchivedHeader({ count, open, onToggle, onMenu, action }: { count: numb
   );
 }
 
-/** The Done header's menu: every session in Settings › Sessions (showing Done), or the settings for Done. */
+/** The Done header's menu: every session in Settings › Projects and sessions (showing Done), or the settings for Done. */
 const archivedMenu = (at: { x: number; y: number }): { x: number; y: number; entries: MenuEntry[]; label: string } => ({
   ...at,
   label: 'Done',
@@ -387,7 +387,7 @@ export const SessionRow = memo(function SessionRow({
   onTogglePick(id: string): void;
   onMenu(at: { x: number; y: number }, data: SessionRowData): void;
   onMiddleClick(data: SessionRowData): void;
-  /** Quick actions on hover (Settings › Sidebar): without it, the row has no buttons. */
+  /** Quick actions on hover (Settings › Appearance): without it, the row has no buttons. */
   onQuickAction?(method: QuickActionMethod, data: SessionRowData): void;
 }) {
   if (RENDER_COUNTS) countRender('SessionRow');
@@ -435,7 +435,7 @@ export const SessionRow = memo(function SessionRow({
   const runShown = run && (runRow || expanded !== undefined || runIsActive(run)) ? run : null;
   // An orchestrator (docs/orchestrator.md) says so on its second line, with how many sessions it started.
   const orchestrated = useOrchestrators((s) => (remote ? null : orchestratorInfo(s.orchestrators, data.id)));
-  // Quick actions on hover (Settings › Sidebar): small buttons take the age's place while the pointer is on the row, or
+  // Quick actions on hover (Settings › Appearance): small buttons take the age's place while the pointer is on the row, or
   // once Tab moves into them, and the lines make room for them only then, so titles don't jump. None while picking.
   const quickOn = usePreferences((s) => s.prefs.quickActions);
   const quickShow = usePreferences((s) => s.prefs.quickActionsShow);
@@ -1861,7 +1861,7 @@ export function Sidebar() {
 
       <footer className="flex h-10 shrink-0 items-center gap-2 px-3 text-meta text-muted">
         <div className={showTabs ? 'hidden' : 'contents'}>
-        {/* The count opens every session, in Settings › Sessions. */}
+        {/* The count opens every session, in Settings › Projects and sessions. */}
         <button type="button" onClick={() => openSessionManager()} className="min-w-0 flex-1 truncate rounded text-left hover:text-text" data-tooltip="Manage sessions" data-footer-sessions>
           {all.length} {all.length === 1 ? 'session' : 'sessions'}{liveCount > 0 && ` · ${liveCount} running`}
           {running && <span data-footer-pipelines>{` · ${running}`}</span>}

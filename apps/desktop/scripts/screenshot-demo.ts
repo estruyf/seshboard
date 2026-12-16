@@ -256,11 +256,11 @@ class Transcript {
   }
 }
 
-/** The id of the demo's VS Code icon theme, as Settings › Theme › File icons saves it. */
+/** The id of the demo's VS Code icon theme, as Settings › Appearance › File icons saves it. */
 export const DEMO_ICON_THEME = 'seshboard-demo.file-icons/demo-icons';
 
 /**
- * A small VS Code file icon theme, installed in the demo's `~/.vscode/extensions`, so Settings › Theme › File icons
+ * A small VS Code file icon theme, installed in the demo's `~/.vscode/extensions`, so Settings › Appearance › File icons
  * has one to offer and the Files tree draws its icons: a folder, `src`, TypeScript (by language), Markdown, JSON,
  * README and a plain file, each a coloured square with a letter.
  */

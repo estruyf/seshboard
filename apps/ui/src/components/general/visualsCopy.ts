@@ -1,4 +1,4 @@
-/** Settings › General › Visuals in replies, shared with Settings search. */
+/** Settings › New sessions › Visuals in replies, shared with Settings search. */
 export const VISUALS_DETAIL =
   'Claude, Codex and Copilot can draw a diagram, a chart or a small tool in their reply. Adds two tools to sessions you start or resume after you change it, which uses a few more tokens in each turn.';
 
@@ -22,5 +22,5 @@ export const BROWSER_SCRIPTS_DETAIL =
 export const BROWSER_SEARCH_DETAIL =
   'Pick an engine, and words you type in the address bar open its results, in a session’s Browser panel and the Browser view. Off, the address bar takes only addresses.';
 
-/** Settings › General › New sessions › Allow browser previews, shared with Settings search. */
+/** Settings › New sessions › Allow browser previews, shared with Settings search. */
 export const WEB_PREVIEW_DETAIL = 'When a session runs a dev server, show its page in a Web tab beside the conversation. Only addresses on this computer open there.';

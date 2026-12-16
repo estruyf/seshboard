@@ -17,7 +17,7 @@ export type SyncClient = NonNullable<ReturnType<typeof useSyncClient>>;
 
 export const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** A titled block of Settings › Sync (or a setup step): the heading, a line under it, and its content. */
+/** A titled block of Settings › Sync and backup (or a setup step): the heading, a line under it, and its content. */
 export function SyncBlock({ title, description, action, children, attr }: { title: string; description?: ReactNode; action?: ReactNode; children?: ReactNode; attr?: `data-${string}` }) {
   return (
     <section className="grid grid-cols-[minmax(0,1fr)] gap-3 py-5" {...(attr ? { [attr]: true } : {})}>
@@ -33,7 +33,7 @@ export function SyncBlock({ title, description, action, children, attr }: { titl
   );
 }
 
-/** A row of a list in Settings › Sync: a label, what is under it, and actions on the right (they wrap in a narrow pane). */
+/** A row of a list in Settings › Sync and backup: a label, what is under it, and actions on the right (they wrap in a narrow pane). */
 export function SyncRow({ title, detail, actions, children, attr }: { title: ReactNode; detail?: ReactNode; actions?: ReactNode; children?: ReactNode; attr?: Record<`data-${string}`, string | boolean | undefined> }) {
   return (
     <li className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg px-2 py-1.5 hover:bg-border/45" {...attr}>

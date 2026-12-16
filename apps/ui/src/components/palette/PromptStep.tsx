@@ -71,14 +71,14 @@ export function PromptStep({ root, from, worktree, chip, onBack, onChangeProject
   const newSessionMode = usePreferences((s) => s.prefs.newSessionMode);
   const newSessionModel = usePreferences((s) => s.prefs.newSessionModel);
   const newSessionEffort = usePreferences((s) => s.prefs.newSessionEffort);
-  /** The model and effort Settings › General sets, where the project and profile set none. */
+  /** The model and effort Settings › New sessions sets, where the project and profile set none. */
   const globals = globalChoices({ newSessionModel, newSessionEffort });
   const [profileOverride, setProfileOverride] = useState<string | null>(null);
   const projectProfile = project?.profileId && profiles.some((p) => p.id === project.profileId) ? project.profileId : null;
   const profileId = (profileOverride && profiles.some((p) => p.id === profileOverride) ? profileOverride : null) ?? projectProfile ?? defaultProfile;
   /** The project's defaults, then the profile's. */
   const sessionDefaults = layeredDefaults(isProject ? project!.defaults : null, profiles.find((p) => p.id === profileId)?.defaults);
-  /** The permission mode last picked here or in New session, for Settings › General › Permission mode › Remember last. */
+  /** The permission mode last picked here or in New session, for Settings › New sessions › Permission mode › Remember last. */
   const [lastMode, setLastMode] = useState<PermissionMode>(INITIAL_CHOICES.permissionMode);
   const [d, setD] = useState<Choices>(() => ({ ...newSessionChoices(sessionDefaults, newSessionMode, INITIAL_CHOICES.permissionMode, globals), ...(worktree ? { workspace: 'worktree' as const } : {}) }));
   const [inspection, setInspection] = useState<ProjectInspection | null>(null);

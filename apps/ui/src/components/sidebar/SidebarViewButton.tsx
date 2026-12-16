@@ -46,7 +46,7 @@ export function SidebarViewButton({ projects, withProjects = false }: { /** The 
     'separator',
     { heading: 'Show' },
     { label: 'Done', checkbox: true, checked: prefs.sidebarShowDone, data: option('show-done'), onSelect: () => update({ sidebarShowDone: !prefs.sidebarShowDone }) },
-    // Compact rows is the Compact sidebar style (Settings › Sidebar): one line per session.
+    // Compact rows is the Compact sidebar style (Settings › Appearance): one line per session.
     { label: 'Compact rows', checkbox: true, checked: prefs.sidebarStyle === 'compact', data: option('compact'), onSelect: () => update({ sidebarStyle: prefs.sidebarStyle === 'compact' ? 'standard' : 'compact' }) },
     ...(((prefs.sidebarGroup === 'project' && !filtered) || prefs.sidebarGroup === 'computer') && projects.length > 0
       ? (['separator', { label: `${allFolded ? 'Expand' : 'Collapse'} all ${prefs.sidebarGroup === 'computer' ? 'computers' : 'projects'}`, hint: formatKeys(keysFor('sidebar.fold-projects')), data: option('fold-all'), onSelect: () => useSidebarFolds.getState().foldAll(projects, !allFolded) }] as MenuEntry[])

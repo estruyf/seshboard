@@ -759,7 +759,7 @@ function Empty({ state, ctx }: { state: PaletteState; ctx: PaletteContext }) {
         : step?.kind === 'clone'
           ? typed
             ? [parseGithubRepo(typed)?.ok === false ? (parseGithubRepo(typed) as { error: string }).error : 'That isn’t a GitHub repository.', 'Paste its URL, such as https://github.com/owner/name, or type owner/name.']
-            : ['Paste a GitHub URL, or type owner/name.', 'It is cloned into the folder set in Settings › Projects, then New session starts there.']
+            : ['Paste a GitHub URL, or type owner/name.', 'It is cloned into the folder set in Settings › Projects and sessions, then New session starts there.']
         : state.mode === 'actions'
           ? [ctx.session ? 'This session’s project has no actions.' : 'Open a session to run its project actions.', '"!" lists them; ⌫ goes back.']
           : state.mode === 'goto'

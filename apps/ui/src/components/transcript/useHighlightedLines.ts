@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { highlight, highlightedLines } from '../../lib/highlight.ts';
 
 /**
- * A diff's lines in the code colours of the active theme (one colour with Settings › Theme › Code highlighting off),
+ * A diff's lines in the code colours of the active theme (one colour with Settings › Appearance › Code highlighting off),
  * as HTML per line, or null until they are highlighted (or when the language has no grammar). The lines are
  * highlighted together, so a string or comment over several lines keeps its colour; removed and added lines are mixed,
  * which is close enough for a diff. `syntaxKey` is the theme store's: a new one highlights again. It is a parameter, so

@@ -5,7 +5,7 @@ import { DEFAULT_THEME_ID, type ThemeMode } from '@seshboard/protocol/theme-form
 export const BLACK_AND_WHITE = 'black-and-white';
 
 /**
- * The three cards at the top of Settings › Theme: Seshboard (the colour themes, picked from the grid under it), and
+ * The three cards at the top of Settings › Appearance: Seshboard (the colour themes, picked from the grid under it), and
  * Black and white in dark or in light.
  */
 export type AppearanceChoice = 'seshboard' | 'bw-dark' | 'bw-light';

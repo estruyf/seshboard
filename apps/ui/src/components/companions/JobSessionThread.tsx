@@ -85,7 +85,7 @@ export function JobSessionThread({ job, status, relays, onReply }: { job: string
     if (el && following.current) el.scrollTop = el.scrollHeight;
   }, [shown.items, liveText]);
 
-  // Reading it in the thread counts as reading the session, through the session view's own rule (Settings › Sessions):
+  // Reading it in the thread counts as reading the session, through the session view's own rule (Settings › Projects and sessions):
   // only once the session's last turn shows (it always does) and you are at its end. Held in To review until you leave.
   const loaded = loadStatus === 'ready';
   // A remote one is read on its computer, as its page does (`session.markRead`); the overview's hold works the same.

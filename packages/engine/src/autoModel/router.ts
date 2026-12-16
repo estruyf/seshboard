@@ -125,7 +125,7 @@ export interface ModelRouterOptions {
   env: (profileId: string) => Promise<Record<string, string>>;
   claudePath: () => Promise<string | undefined>;
   ephemeral: { add(id: string): void; delete(id: string): void };
-  /** Settings › Conversation › Auto model, as main last sent them. */
+  /** Settings › New sessions › Auto model, as main last sent them. */
   prefs: () => AutoModelPrefs;
   /** Keeps a call's tokens for Usage, on the profile it ran on. */
   record: (profileId: string, entry: Omit<RoutingRecord, 'scope'>) => void;

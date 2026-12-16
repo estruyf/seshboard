@@ -183,7 +183,7 @@ export interface PaletteApi {
   /** The Unsent messages list. */
   showUnsent(): void;
   openSettings(section?: SettingsSection): void;
-  /** Settings › Sessions: every session, or with the delete switch focused. */
+  /** Settings › Projects and sessions: every session, or with the delete switch focused. */
   manageSessions(options?: { focus?: 'archive' | 'delete' }): void;
   setPreferences(patch: PreferencesPatch): void;
   setSidebar(state: SidebarState): void;
@@ -221,7 +221,7 @@ export interface PaletteApi {
   backup(kind: 'export' | 'import'): void;
   /** Device sync: sync now, and say when it is done or failed. */
   syncNow(): void;
-  /** Settings › Sync with its setup open. */
+  /** Settings › Sync and backup with its setup open. */
   setUpSync(): void;
   /** The first launch setup again, on step 1 with what is set now. */
   runSetup(): void;
@@ -697,8 +697,8 @@ export const COMMANDS: PaletteCommand[] = [
   { id: 'setup-again', title: 'Run setup again', group: 'general', icon: Sparkles, keywords: 'first launch setup wizard onboarding welcome start agents notifications minimal', when: always, run: (api) => api.runSetup() },
   { id: 'import-settings', title: 'Import settings…', group: 'general', icon: Download, keywords: 'backup restore move mac projects actions preferences', when: always, run: (api) => api.backup('import') },
   { id: 'connect-computer', title: 'Connect to another computer…', group: 'general', icon: Monitor, keywords: 'pair remote machine mac pc other computers sessions link', when: always, run: (api) => api.openSettings('remote') },
-  { id: 'vscode-extension', title: 'VS Code extension', group: 'general', icon: SquareCode, keywords: 'companion cursor windsurf install marketplace settings', when: always, run: (api) => api.openSettings('vscode') },
-  { id: 'browser-extension', title: 'Browser extension', group: 'general', icon: AppWindow, keywords: 'chrome firefox edge brave web page selection connect install settings', when: always, run: (api) => api.openSettings('browserExtension') },
+  { id: 'vscode-extension', title: 'VS Code extension', group: 'general', icon: SquareCode, keywords: 'companion cursor windsurf install marketplace settings', when: always, run: (api) => api.openSettings('extensions') },
+  { id: 'browser-extension', title: 'Browser extension', group: 'general', icon: AppWindow, keywords: 'chrome firefox edge brave web page selection connect install settings', when: always, run: (api) => api.openSettings('extensions') },
   { id: 'manage-sessions', title: 'Manage sessions', group: 'general', icon: Archive, keywords: 'archived archive done delete trash clean up old all sessions overview size disk', when: always, run: (api) => api.manageSessions() },
   {
     id: 'delete-archived-sessions',

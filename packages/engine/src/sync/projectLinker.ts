@@ -59,7 +59,7 @@ export async function folderForProject(projectId: string, path: string, git: Git
   throw new RpcError('PROJECT_MISMATCH', `${path} ${has}. Pick the folder of ${remote}.`);
 }
 
-/** A synced project as Settings › Sync › Projects lists it. */
+/** A synced project as Settings › Sync and backup › Projects lists it. */
 export interface ProjectRow {
   projectId: string;
   label: string;
@@ -76,7 +76,7 @@ export interface ProjectRow {
 
 export interface LinkerOptions {
   state: SyncStateStore;
-  /** The folders this device links: the projects added in Seshboard (Settings › Projects), nothing else. */
+  /** The folders this device links: the projects added in Seshboard (Settings › Projects and sessions), nothing else. */
   knownFolders(): string[];
   git?: GitRunner;
   /** How many folders are asked about at once. */

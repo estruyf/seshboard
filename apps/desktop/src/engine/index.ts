@@ -165,7 +165,7 @@ process.on('unhandledRejection', (reason) =>
 
 process.parentPort.on('message', (event) => {
   const data = event.data as { type?: unknown; id?: number; error?: string; archiveAfterDays?: unknown; deleteArchived?: { enabled?: unknown; afterDays?: unknown }; prefs?: unknown } | null;
-  // Settings › Conversation › Auto model, from main's preferences.
+  // Settings › New sessions › Auto model, from main's preferences.
   if (data?.type === 'autoModel') {
     engine.setAutoModel(sanitizeAutoModel(data.prefs) ?? DEFAULT_AUTO_MODEL);
     return;
@@ -304,7 +304,7 @@ process.parentPort.on('message', (event) => {
     engine.setShowMods((data as { show?: unknown }).show !== false);
     return;
   }
-  // Settings › Theme › App icon, for paired phones.
+  // Settings › Appearance › App icon, for paired phones.
   if (data?.type === 'appIcon') {
     engine.setAppIcon(appIconKey((data as { key?: unknown }).key));
     return;
@@ -320,7 +320,7 @@ process.parentPort.on('message', (event) => {
     engine.setRemotePreview((data as { enabled?: unknown }).enabled === true);
     return;
   }
-  // Settings › General › Visuals in replies: the `visualize` server to start, or null.
+  // Settings › New sessions › Visuals in replies: the `visualize` server to start, or null.
   if (data?.type === 'visuals') {
     const server = (data as { server?: { command?: unknown; args?: unknown; env?: unknown } | null }).server;
     const valid = server && typeof server.command === 'string' && Array.isArray(server.args) && server.args.every((a) => typeof a === 'string') && server.env && typeof server.env === 'object';
@@ -379,12 +379,12 @@ process.parentPort.on('message', (event) => {
     pendingBrowser.delete(data.id);
     return;
   }
-  // Settings › General › Use Claude in Chrome.
+  // Settings › New sessions › Use Claude in Chrome.
   if (data?.type === 'chrome') {
     engine.setChrome((data as { enabled?: unknown }).enabled === true);
     return;
   }
-  // Settings › General › Global model and Global effort, for sessions started from a phone.
+  // Settings › New sessions › Global model and Global effort, for sessions started from a phone.
   if (data?.type === 'globalModel') {
     const { model, effort } = data as { model?: unknown; effort?: unknown };
     engine.setGlobalModel({
@@ -393,13 +393,13 @@ process.parentPort.on('message', (event) => {
     });
     return;
   }
-  // Settings › General › Global fallback model: Claude Code sessions use it where their project and profile set none.
+  // Settings › New sessions › Global fallback model: Claude Code sessions use it where their project and profile set none.
   if (data?.type === 'fallbackModel') {
     const model = (data as { model?: unknown }).model;
     engine.setGlobalFallbackModel(typeof model === 'string' && model ? model : null);
     return;
   }
-  // Settings › General › Global permission mode, for sessions started from a phone.
+  // Settings › New sessions › Global permission mode, for sessions started from a phone.
   if (data?.type === 'permissionMode') {
     const mode = (data as { mode?: unknown }).mode;
     engine.setGlobalPermissionMode(mode === 'acceptEdits' || mode === 'plan' || mode === 'auto' ? mode : 'default');
@@ -410,13 +410,13 @@ process.parentPort.on('message', (event) => {
     engine.setResumeAtLimit((data as { resume?: unknown }).resume === 'always' ? 'always' : 'ask');
     return;
   }
-  // Settings › Focus: a queued item that starts by itself waits for a free slot at the limit.
+  // Settings › Attention: a queued item that starts by itself waits for a free slot at the limit.
   if (data?.type === 'focus') {
     const { limit, countExternal } = data as { limit?: unknown; countExternal?: unknown };
     engine.setQueueFocus({ limit: typeof limit === 'number' && Number.isFinite(limit) && limit >= 1 ? Math.round(limit) : null, countExternal: countExternal === true });
     return;
   }
-  // Settings › Sessions, from main's preferences (sent at start and after each change).
+  // Settings › Projects and sessions, from main's preferences (sent at start and after each change).
   if (data?.type === 'retention') {
     const archiveAfterDays = clampDays(data.archiveAfterDays, ARCHIVE_AFTER_DAYS) ?? ARCHIVE_AFTER_DAYS.default;
     const afterDays = clampDays(data.deleteArchived?.afterDays, DELETE_AFTER_DAYS) ?? DELETE_AFTER_DAYS.default;

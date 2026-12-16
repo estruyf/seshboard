@@ -472,7 +472,7 @@ describe('when(): New session and Settings', () => {
   it('jumps to every other Settings page while Settings is open', () => {
     expect(groupIds(context(), 'settings')).toEqual([]);
     const pages = groupIds(context({ view: 'settings', settingsSection: 'theme' }), 'settings');
-    expect(pages).toEqual(expect.arrayContaining(['settings-general', 'settings-sidebar', 'settings-profiles', 'settings-focus', 'settings-backup', 'settings-diagnostics']));
+    expect(pages).toEqual(expect.arrayContaining(['settings-overview', 'settings-general', 'settings-profiles', 'settings-notifications', 'settings-sync', 'settings-diagnostics']));
     expect(pages).not.toContain('settings-theme');
   });
 });

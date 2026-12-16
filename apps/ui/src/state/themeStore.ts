@@ -91,7 +91,7 @@ export const useThemes = create<ThemesState>()((set, get) => ({
 // A new theme id (from Settings, the palette, the menu bar or another window) applies at once.
 usePreferences.subscribe((state, previous) => {
   if (state.prefs.themeId !== previous.prefs.themeId || state.prefs.codeHighlighting !== previous.prefs.codeHighlighting) useThemes.setState(resolveActive(useThemes.getState().themes, state.prefs.themeId));
-  // Remember the colour theme, so Settings › Theme › Seshboard can go back to it after Black and white.
+  // Remember the colour theme, so Settings › Appearance › Seshboard can go back to it after Black and white.
   const { themeId, colorThemeId } = state.prefs;
   if (themeId !== previous.prefs.themeId && themeId !== BLACK_AND_WHITE && themeId !== colorThemeId) usePreferences.getState().update({ colorThemeId: themeId });
 });

@@ -2,7 +2,7 @@ import { isPathQuery } from '../composer/sessionLinks.ts';
 import { filterFolders } from './projectTiles.ts';
 
 /**
- * Project tags (Settings › General › New sessions, "Tag a project with @"): New session opens on a quick question,
+ * Project tags (Settings › New sessions, "Tag a project with @"): New session opens on a quick question,
  * and the `@` list offers your projects above sessions and files. Picking one works in that project. Pure, for testing.
  */
 

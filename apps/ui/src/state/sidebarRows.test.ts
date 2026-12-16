@@ -90,7 +90,7 @@ describe('isActive', () => {
     expect(isActive(row('a', { updatedAt: old, restoredAt: old - HOUR }), NOW, DAYS)).toBe(false);
   });
 
-  it('archives after the days set in Settings › Sessions', () => {
+  it('archives after the days set in Settings › Projects and sessions', () => {
     const day = 24 * HOUR;
     const quiet = row('a', { updatedAt: NOW - 4 * day });
     expect(isActive(quiet, NOW, 3)).toBe(false);

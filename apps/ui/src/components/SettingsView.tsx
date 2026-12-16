@@ -61,10 +61,12 @@ import { groupByPage, searchSettings, type SettingEntry } from './settingsSearch
 import { jumpToSetting, resultId, SettingsSearchField, SettingsSearchResults } from './settingsSearch/SettingsSearch.tsx';
 import { settingsIndex } from './settingsSearch/settingsIndex.ts';
 import { BrowserSearchSettings } from './webPreview/BrowserSearchSettings.tsx';
-import { navGroups, SETTINGS_GROUP_LABEL, SETTINGS_SECTIONS, settingsPageOrder, settingsPageShown, settingsSectionLabel, type SettingsPage } from './settingsSections.ts';
+import { inLibrary, navGroups, SETTINGS_GROUP_LABEL, SETTINGS_SECTIONS, settingsPageOrder, settingsPageShown, settingsSectionLabel, type SettingsPage } from './settingsSections.ts';
 import { BrowserProfilesSettings } from './webPreview/BrowserProfilesSettings.tsx';
 import { SiteActionsSettings } from './webPreview/SiteActionsSettings.tsx';
 import { SectionHeader } from './ui/SectionHeader.tsx';
+import { ChangedSettings, OwnDefaultsNote, PresetsSettings } from './settingsOverview/OverviewSettings.tsx';
+import { WhatWinsSettings } from './general/WhatWinsSettings.tsx';
 import { CompanionsSettings, NewCompanionButton } from './companions/CompanionsSettings.tsx';
 
 /** A session row in miniature, drawn with the live theme tokens. */
@@ -277,55 +279,153 @@ function SectionPage({ section, scrollRef }: { section: SettingsSection; scrollR
   const panelSizing = useRightPanel((s) => s.sizing);
 
   switch (section) {
-    case 'theme':
-      return <ThemeSettings />;
-    case 'sidebar':
+    case 'overview':
       return (
-        <Section title="Sidebar" description="How sessions are listed. Large icons makes each session's project easy to spot.">
-          <RadioGroup label="Sidebar style" className="grid grid-cols-3 gap-4">
-            {STYLES.map(({ value, label }) => (
-              <Choice key={value} value={value} current={prefs.sidebarStyle} label={label} attr="data-sidebar-style" onSelect={(sidebarStyle) => update({ sidebarStyle })}>
-                <RowPreview style={value} />
-              </Choice>
-            ))}
-          </RadioGroup>
-          <Toggle
-            label="Show sessions from other apps"
-            detail="Also list sessions from Terminal, Claude desktop, your editor, GitHub Copilot, OpenAI Codex and Google Antigravity. Off shows only sessions you started or continued in Seshboard."
-            checked={prefs.sessionScope === 'all'}
-            attr="data-session-scope"
-            onChange={(all) => update({ sessionScope: all ? 'all' : 'switchboard' })}
-          />
-          <Toggle
-            label="Quick actions on hover"
-            detail="Mark read, Pin and Done appear on a row under the pointer."
-            checked={prefs.quickActions}
-            attr="data-quick-actions-setting"
-            onChange={(quickActions) => update({ quickActions })}
-          />
-          {prefs.quickActions && (
-            <div className="-mt-2 flex items-center justify-between gap-4 pl-4" data-setting-row>
+        <>
+          <Section title="Changed by you" description="What isn't on its default. Click a setting to go to it.">
+            <ChangedSettings />
+          </Section>
+          <Section title="Presets" description="A few settings at once. You see what changes first, and can undo it.">
+            <PresetsSettings />
+          </Section>
+          <Section title="Projects and profiles">
+            <OwnDefaultsNote />
+          </Section>
+        </>
+      );
+    case 'theme':
+      return (
+        <>
+          <ThemeSettings />
+          <Section title="Sidebar" description="How sessions are listed. Large icons makes each session's project easy to spot.">
+            <RadioGroup label="Sidebar style" className="grid grid-cols-3 gap-4">
+              {STYLES.map(({ value, label }) => (
+                <Choice key={value} value={value} current={prefs.sidebarStyle} label={label} attr="data-sidebar-style" onSelect={(sidebarStyle) => update({ sidebarStyle })}>
+                  <RowPreview style={value} />
+                </Choice>
+              ))}
+            </RadioGroup>
+            <Toggle
+              label="Show sessions from other apps"
+              detail="Also list sessions from Terminal, Claude desktop, your editor, GitHub Copilot, OpenAI Codex and Google Antigravity. Off shows only sessions you started or continued in Seshboard."
+              checked={prefs.sessionScope === 'all'}
+              attr="data-session-scope"
+              onChange={(all) => update({ sessionScope: all ? 'all' : 'switchboard' })}
+            />
+            <Toggle
+              label="Quick actions on hover"
+              detail="Mark read, Pin and Done appear on a row under the pointer."
+              checked={prefs.quickActions}
+              attr="data-quick-actions-setting"
+              onChange={(quickActions) => update({ quickActions })}
+            />
+            {prefs.quickActions && (
+              <div className="-mt-2 flex items-center justify-between gap-4 pl-4" data-setting-row>
+                <span>
+                  <span className="block text-ui">Show</span>
+                  <span className="block text-meta text-muted">Working sessions show Stop too.</span>
+                </span>
+                <SegmentedControl<QuickActionsShow>
+                  mode="radio"
+                  label="Quick actions to show"
+                  value={prefs.quickActionsShow}
+                  onChange={(quickActionsShow) => update({ quickActionsShow })}
+                  segments={[
+                    { value: 'archive', label: 'Done only', data: { 'data-quick-actions-show': 'archive' } },
+                    { value: 'all', label: 'New · Read · Pin · Done', data: { 'data-quick-actions-show': 'all' } },
+                  ]}
+                  className="shrink-0"
+                />
+              </div>
+            )}
+          </Section>
+        </>
+      );
+    case 'sessions':
+      return (
+        <>
+          <Section title="Order">
+            <div className="flex items-center justify-between gap-4" data-setting-row>
               <span>
-                <span className="block text-ui">Show</span>
-                <span className="block text-meta text-muted">Working sessions show Stop too.</span>
+                <span className="block text-ui">Project order</span>
+                <span className="block text-meta text-muted">How New session, Home and the command palette list your projects: the ones you used last first, or the order you set in Projects.</span>
               </span>
-              <SegmentedControl<QuickActionsShow>
+              <SegmentedControl<ProjectOrder>
                 mode="radio"
-                label="Quick actions to show"
-                value={prefs.quickActionsShow}
-                onChange={(quickActionsShow) => update({ quickActionsShow })}
+                label="Project order"
+                value={prefs.projectOrder}
+                onChange={(projectOrder) => update({ projectOrder })}
                 segments={[
-                  { value: 'archive', label: 'Done only', data: { 'data-quick-actions-show': 'archive' } },
-                  { value: 'all', label: 'New · Read · Pin · Done', data: { 'data-quick-actions-show': 'all' } },
+                  { value: 'recent', label: 'Recent', data: { 'data-project-order': 'recent' } },
+                  { value: 'yours', label: 'Your order', data: { 'data-project-order': 'yours' } },
                 ]}
                 className="shrink-0"
               />
             </div>
-          )}
-        </Section>
+          </Section>
+          <Section title="Clone from GitHub" description="Paste a GitHub URL in New session, and Seshboard clones it, adds it as a project and starts the session there. Each computer has its own setting and folder.">
+            <CloneSettings />
+          </Section>
+          <SessionsSettings scrollRef={scrollRef} />
+        </>
       );
-    case 'sessions':
-      return <SessionsSettings scrollRef={scrollRef} />;
+    case 'newSessions':
+      return (
+        <>
+          <Section title="New sessions">
+            <div className="flex items-center justify-between gap-4" data-setting-row>
+              <span>
+                <span className="block text-ui">Global permission mode</span>
+                <span className="block text-meta text-muted">{GLOBAL_MODE_DETAIL}</span>
+              </span>
+              <Select<NewSessionMode>
+                label="Global permission mode"
+                value={prefs.newSessionMode}
+                onChange={(newSessionMode) => update({ newSessionMode })}
+                options={NEW_SESSION_MODE_OPTIONS}
+                menuWidth={200}
+                className="field h-7 shrink-0 px-2.5 text-ui outline-none"
+                dataAttrs={{ 'data-new-session-mode': true }}
+              />
+            </div>
+            <GlobalModelSettings />
+            <Toggle
+              label="Use Claude in Chrome"
+              detail="Sessions get the browser tools of the Claude in Chrome extension, which needs to be installed in Chrome. Applies to sessions you start or resume after you change it."
+              checked={prefs.chrome}
+              attr="data-chrome-setting"
+              onChange={(chrome) => update({ chrome })}
+            />
+            <Toggle
+              label="Visuals in replies"
+              detail={VISUALS_DETAIL}
+              checked={prefs.agentVisuals}
+              attr="data-agent-visuals-setting"
+              onChange={(agentVisuals) => update({ agentVisuals })}
+            />
+            <Toggle
+              label="Allow browser previews"
+              detail={WEB_PREVIEW_DETAIL}
+              checked={prefs.webPreview}
+              attr="data-web-preview-setting"
+              onChange={(webPreview) => update({ webPreview })}
+            />
+            <Toggle
+              label="Pick a project with @"
+              detail={PROJECT_TAGS_DETAIL}
+              checked={prefs.projectTags}
+              attr="data-project-tags-setting"
+              onChange={(projectTags) => update({ projectTags, projectTagsIntro: 'done' })}
+            />
+          </Section>
+          <Section title="What wins" description="What a new session starts on. A project beats its profile, and a profile beats Seshboard. A session can still change it.">
+            <WhatWinsSettings />
+          </Section>
+          <Section title="Auto model" description="The helper model (Claude Haiku by default) reads the first prompt of a new session and picks the model it starts on. Picked once; after that, Auto only suggests.">
+            <AutoModelSettings />
+          </Section>
+        </>
+      );
     case 'conversation':
       return (
         <>
@@ -482,9 +582,6 @@ function SectionPage({ section, scrollRef }: { section: SettingsSection; scrollR
           <Section title="Catch-up">
             <CatchUpSettings />
           </Section>
-          <Section title="Auto model" description="The helper model (Claude Haiku by default) reads the first prompt of a new session and picks the model it starts on. Picked once; after that, Auto only suggests.">
-            <AutoModelSettings />
-          </Section>
           <Section title="Helper model" description="Claude Haiku writes the small helper answers by default. Pick a model from another profile to use it instead.">
             <HelperModelSettings />
           </Section>
@@ -499,13 +596,10 @@ function SectionPage({ section, scrollRef }: { section: SettingsSection; scrollR
           <Section title="Notifications and sounds" description="The switches over every banner and sound, the sound for each moment, reminders and Do not disturb. Nothing for the session you are looking at.">
             <NotificationsSettings />
           </Section>
+          <Section title="Focus">
+            <FocusSettings />
+          </Section>
         </>
-      );
-    case 'focus':
-      return (
-        <Section title="Focus">
-          <FocusSettings />
-        </Section>
       );
     case 'profiles':
       return (
@@ -596,52 +690,6 @@ function SectionPage({ section, scrollRef }: { section: SettingsSection; scrollR
           <Section title="Terminal">
             <ShellCommandSetting />
           </Section>
-          <Section title="New sessions">
-            <div className="flex items-center justify-between gap-4" data-setting-row>
-              <span>
-                <span className="block text-ui">Global permission mode</span>
-                <span className="block text-meta text-muted">{GLOBAL_MODE_DETAIL}</span>
-              </span>
-              <Select<NewSessionMode>
-                label="Global permission mode"
-                value={prefs.newSessionMode}
-                onChange={(newSessionMode) => update({ newSessionMode })}
-                options={NEW_SESSION_MODE_OPTIONS}
-                menuWidth={200}
-                className="field h-7 shrink-0 px-2.5 text-ui outline-none"
-                dataAttrs={{ 'data-new-session-mode': true }}
-              />
-            </div>
-            <GlobalModelSettings />
-            <Toggle
-              label="Use Claude in Chrome"
-              detail="Sessions get the browser tools of the Claude in Chrome extension, which needs to be installed in Chrome. Applies to sessions you start or resume after you change it."
-              checked={prefs.chrome}
-              attr="data-chrome-setting"
-              onChange={(chrome) => update({ chrome })}
-            />
-            <Toggle
-              label="Visuals in replies"
-              detail={VISUALS_DETAIL}
-              checked={prefs.agentVisuals}
-              attr="data-agent-visuals-setting"
-              onChange={(agentVisuals) => update({ agentVisuals })}
-            />
-            <Toggle
-              label="Allow browser previews"
-              detail={WEB_PREVIEW_DETAIL}
-              checked={prefs.webPreview}
-              attr="data-web-preview-setting"
-              onChange={(webPreview) => update({ webPreview })}
-            />
-            <Toggle
-              label="Pick a project with @"
-              detail={PROJECT_TAGS_DETAIL}
-              checked={prefs.projectTags}
-              attr="data-project-tags-setting"
-              onChange={(projectTags) => update({ projectTags, projectTagsIntro: 'done' })}
-            />
-          </Section>
           {/* The rest of the browser's settings are on its own page, Settings › Browser, shown while it is on. */}
           <Section title="Browser">
             <Toggle
@@ -663,66 +711,39 @@ function SectionPage({ section, scrollRef }: { section: SettingsSection; scrollR
           </Section>
         </>
       );
-    case 'projects':
+    case 'extensions':
       return (
         <>
-          <Section title="Order">
-            <div className="flex items-center justify-between gap-4" data-setting-row>
-              <span>
-                <span className="block text-ui">Project order</span>
-                <span className="block text-meta text-muted">How New session, Home and the command palette list your projects: the ones you used last first, or the order you set in Projects.</span>
-              </span>
-              <SegmentedControl<ProjectOrder>
-                mode="radio"
-                label="Project order"
-                value={prefs.projectOrder}
-                onChange={(projectOrder) => update({ projectOrder })}
-                segments={[
-                  { value: 'recent', label: 'Recent', data: { 'data-project-order': 'recent' } },
-                  { value: 'yours', label: 'Your order', data: { 'data-project-order': 'yours' } },
-                ]}
-                className="shrink-0"
-              />
-            </div>
+          <Section
+            title="VS Code"
+            description="The Seshboard extension for VS Code (also Cursor and Windsurf) sends what you're looking at in the editor to a session, as chips above the message box. Nothing goes to Claude until you send."
+          >
+            <CompanionSettings />
           </Section>
-          <Section title="Clone from GitHub" description="Paste a GitHub URL in New session, and Seshboard clones it, adds it as a project and starts the session there. Each computer has its own setting and folder.">
-            <CloneSettings />
+          <Section
+            title="Browser extension"
+            description="The Seshboard extension for Chrome, Edge, Brave and Firefox sends what you select on a page to a session, or starts one in the page's project, as chips above the message box. Nothing goes to Claude until you send."
+          >
+            <BrowserExtensionSettings />
           </Section>
         </>
-      );
-    case 'vscode':
-      return (
-        <Section
-          title="VS Code"
-          description="The Seshboard extension for VS Code (also Cursor and Windsurf) sends what you're looking at in the editor to a session, as chips above the message box. Nothing goes to Claude until you send."
-        >
-          <CompanionSettings />
-        </Section>
-      );
-    case 'browserExtension':
-      return (
-        <Section
-          title="Browser extension"
-          description="The Seshboard extension for Chrome, Edge, Brave and Firefox sends what you select on a page to a session, or starts one in the page's project, as chips above the message box. Nothing goes to Claude until you send."
-        >
-          <BrowserExtensionSettings />
-        </Section>
       );
     case 'remote':
       // Its own header: the switch sits on the title's row.
       return <RemoteSettings />;
-    case 'backup':
-      return (
-        <Section
-          title="Backup"
-          description="Move your setup to another Mac, restore it after a reset, or share your actions: preferences, projects with their icons, and project actions. Your sessions stay in ~/.claude."
-        >
-          <BackupSettings />
-        </Section>
-      );
     case 'sync':
       // Its own header: Sync now sits on the title's row.
-      return <SyncSettings />;
+      return (
+        <>
+          <SyncSettings />
+          <Section
+            title="Backup"
+            description="Move your setup to another Mac, restore it after a reset, or share your actions: preferences, projects with their icons, and project actions. Your sessions stay in ~/.claude."
+          >
+            <BackupSettings />
+          </Section>
+        </>
+      );
     case 'mods':
       return (
         <Section title="Mods" description="Plugins that add UI to your sessions. Claude Code loads them from your enabled plugins. Seshboard only draws what they return.">
@@ -798,6 +819,11 @@ export function SettingsNav({ search, inPanel = false }: { search: SearchState; 
   const section = useSessions((s) => s.settingsSection);
   const openSettings = useSessions((s) => s.openSettings);
   const searching = search.query.trim() !== '';
+  // Folded until you open it or one of its pages, from anywhere (the palette, a link), then it stays open.
+  const [library, setLibrary] = useState(() => inLibrary(section));
+  useEffect(() => {
+    if (inLibrary(section)) setLibrary(true);
+  }, [section]);
   const row = ({ id, label, icon: Icon }: SettingsPage) => {
     // While searching, no page is the one on screen: each says how many results it has.
     const current = !searching && section === id;
@@ -845,15 +871,30 @@ export function SettingsNav({ search, inPanel = false }: { search: SearchState; 
       {search.field}
       {groups
         .filter((g) => g.group !== 'bottom')
-        .map(({ group, pages }, index) => (
-          <div key={group} role="group" aria-labelledby={`settings-group-${group}`} className={`flex shrink-0 flex-col gap-0.5 ${index > 0 ? 'mt-3' : ''}`} data-settings-group={group}>
-            <SectionHeader headingId={`settings-group-${group}`} level={3} className="h-6 shrink-0 px-2.5 pt-1">
-              {SETTINGS_GROUP_LABEL[group]}
-            </SectionHeader>
-            {pages.map(row)}
-          </div>
-        ))}
-      {/* The rarely used pages, under a line at the bottom; in a short window they follow Connect and the list scrolls. */}
+        .map(({ group, pages }) => {
+          // Search looks in every page, so a search shows the Library's too.
+          const folds = group === 'library' && !searching;
+          const open = !folds || library;
+          return (
+            <div key={group} role="group" {...(group === 'top' ? { 'aria-label': SETTINGS_GROUP_LABEL.top } : { 'aria-labelledby': `settings-group-${group}` })} className={`flex shrink-0 flex-col gap-0.5 ${group === 'top' ? '' : 'mt-3'}`} data-settings-group={group}>
+              {group !== 'top' && (
+                <SectionHeader
+                  headingId={`settings-group-${group}`}
+                  level={3}
+                  className="h-6 shrink-0 px-2.5 pt-1"
+                  toggle={folds ? { expanded: library, onToggle: () => setLibrary(!library), tooltip: library ? 'Fold the Library' : 'Prompts, pipelines, triggers and more', data: { 'data-settings-library': true } } : undefined}
+                >
+                  {SETTINGS_GROUP_LABEL[group]}
+                </SectionHeader>
+              )}
+              {/* Folded rows stay in the page: the keys skip them, and nothing else has to know the group folds. */}
+              <div className="flex flex-col gap-0.5" hidden={!open}>
+                {pages.map(row)}
+              </div>
+            </div>
+          );
+        })}
+      {/* The rarely used pages, under a line at the bottom; in a short window they follow the Library and the list scrolls. */}
       <div className="mt-auto flex shrink-0 flex-col pt-3">
         {bottom && (
           <div role="group" aria-label={SETTINGS_GROUP_LABEL.bottom} className="flex flex-col gap-0.5 border-t border-border pt-2" data-settings-group="bottom">
@@ -866,11 +907,11 @@ export function SettingsNav({ search, inPanel = false }: { search: SearchState; 
   );
 }
 
-/** ↑ ↓ Home and End move between the pages in the menu, in its order; the headers are skipped, as they aren't buttons. */
+/** ↑ ↓ Home and End move between the pages in the menu, in its order; the headers and the folded pages are skipped. */
 function moveBetweenPages(event: ReactKeyboardEvent<HTMLElement>) {
   if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
   if (!(event.target instanceof HTMLElement) || !event.target.matches('[data-settings-section]')) return;
-  const rows = [...event.currentTarget.querySelectorAll<HTMLElement>('[data-settings-section]')];
+  const rows = [...event.currentTarget.querySelectorAll<HTMLElement>('[data-settings-section]')].filter((row) => !row.closest('[hidden]'));
   const at = rows.indexOf(event.target);
   const next = event.key === 'Home' ? 0 : event.key === 'End' ? rows.length - 1 : Math.min(Math.max(at + (event.key === 'ArrowDown' ? 1 : -1), 0), rows.length - 1);
   event.preventDefault();

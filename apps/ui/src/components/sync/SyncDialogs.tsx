@@ -9,7 +9,7 @@ import { filled, NewPassphrase, passphraseReady, ProfilesEditor, UnlockFields, W
 import { message, RecoveryKeyBox, useSyncClient, type SyncClient } from './syncParts.tsx';
 import { reportAppSettings } from '../../state/useSyncSync.ts';
 
-/** The dialog Settings › Sync has open, if any. */
+/** The dialog Settings › Sync and backup has open, if any. */
 export function SyncDialogs() {
   const dialog = useSync((s) => s.dialog);
   const open = useSync((s) => s.open);

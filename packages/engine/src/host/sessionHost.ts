@@ -123,9 +123,9 @@ export interface HostConfig {
   limitPrefixes?: readonly string[];
   /** Show mods (Settings › Mods): attach when Claude Code can draw mods. On unless said otherwise. */
   showMods?: boolean;
-  /** Use Claude in Chrome (Settings › General): start Claude Code with `--chrome`. Off unless said otherwise. */
+  /** Use Claude in Chrome (Settings › New sessions): start Claude Code with `--chrome`. Off unless said otherwise. */
   chrome?: boolean;
-  /** Visuals in replies (Settings › General): Seshboard's `visualize` MCP server, with its two tools allowed. */
+  /** Visuals in replies (Settings › New sessions): Seshboard's `visualize` MCP server, with its two tools allowed. */
   visualize?: McpStdioServer | null;
   /** The browser tools: Seshboard's `browser` MCP server, tied to this session. Its bridge checks sites and asks. */
   browser?: McpStdioServer | null;

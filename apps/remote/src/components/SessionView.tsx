@@ -224,7 +224,7 @@ export function SessionView({
   const panelOpen = panelFits && panel && !ask.open;
   const [sheet, setSheet] = useState<'changes' | 'commit' | null>(() => (initialChanges && !(wide && window.matchMedia('(min-width: 1280px)').matches) ? 'changes' : null));
   const [unfolded, setUnfolded] = useState(false);
-  /** Settings › Sessions › Show catch-up first (this device); off, the strip opens the card. */
+  /** Settings › Projects and sessions › Show catch-up first (this device); off, the strip opens the card. */
   const catchUpFirst = useCatchUpFirst();
   const [catchUpOpen, setCatchUpOpen] = useState(false);
   /** The turn committed from here, so its card says Committed. */

@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { cleanCatchUpFirst } from './catchUp.ts';
 
-/** Settings › Sessions › Show catch-up first, in localStorage on this device only (not synced, not secret). */
+/** Settings › Projects and sessions › Show catch-up first, in localStorage on this device only (not synced, not secret). */
 const KEY = 'switchboard-remote:catch-up-first';
 
 const read = (): string | null => {

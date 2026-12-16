@@ -296,7 +296,7 @@ export async function runFilesFromLinkStep(win: BrowserWindow): Promise<string> 
 const DEMO_ICON_THEME = 'seshboard-demo.file-icons/demo-icons';
 
 /**
- * File icons: with the demo's VS Code icon theme picked in Settings › Theme › File icons, the tree draws README.md,
+ * File icons: with the demo's VS Code icon theme picked in Settings › Appearance › File icons, the tree draws README.md,
  * package.json and the `src` folder with that theme's icons; with None, it draws none.
  */
 export async function runFilesIconsStep(win: BrowserWindow, deps: { fileIconTheme(): string; update(patch: { fileIconTheme: string }): void }, pics?: FilesPictures): Promise<string> {

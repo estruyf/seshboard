@@ -98,7 +98,7 @@ export function useNotificationPermission(): NotificationPermission {
 }
 
 /**
- * Settings › Notifications: a card for the system notifications and one for the sounds, each with its own switch.
+ * Settings › Attention: a card for the system notifications and one for the sounds, each with its own switch.
  * Each moment has its own sound. Sounds off keeps the sounds picked, dimmed, for when they are turned on again.
  */
 export function NotificationsSettings() {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import sessionsStore from '../state/sessionsStore.ts?raw';
-import { navGroups, SETTINGS_SECTIONS, settingsPageOrder, settingsPageShown } from './settingsSections.ts';
+import { inLibrary, navGroups, SETTINGS_SECTIONS, settingsPageOrder, settingsPageShown } from './settingsSections.ts';
 
 /** Every page the app routes on, from the `SettingsSection` union. */
 const PAGES = [.../export type SettingsSection = ([^;]+);/.exec(sessionsStore)![1]!.matchAll(/'([^']+)'/g)].map((m) => m[1]!);
@@ -10,11 +10,12 @@ describe('navGroups', () => {
 
   it('lists the groups and their pages in the menu order', () => {
     expect(groups.map((g) => [g.group, g.pages.map((p) => p.id)])).toEqual([
-      ['app', ['general', 'browser', 'theme', 'sidebar', 'notifications', 'focus']],
-      ['claude', ['conversation', 'profiles', 'companions', 'usage', 'memory']],
-      ['work', ['projects', 'sessions', 'prompts', 'pipelines', 'triggers']],
-      ['connect', ['vscode', 'browserExtension', 'remote', 'mods', 'canvases']],
-      ['bottom', ['backup', 'sync', 'diagnostics', 'about']],
+      ['top', ['overview']],
+      ['app', ['general', 'theme', 'notifications', 'browser', 'sessions']],
+      ['agents', ['newSessions', 'conversation', 'profiles', 'usage', 'memory']],
+      ['connect', ['remote', 'extensions', 'sync']],
+      ['library', ['prompts', 'pipelines', 'triggers', 'companions', 'canvases', 'mods']],
+      ['bottom', ['diagnostics', 'about']],
     ]);
   });
 
@@ -42,9 +43,17 @@ describe('settingsPageShown', () => {
   });
 });
 
+describe('inLibrary', () => {
+  it('is true for the lists you make, which the menu folds', () => {
+    expect(inLibrary('pipelines')).toBe(true);
+    expect(inLibrary('general')).toBe(false);
+    expect(inLibrary('about')).toBe(false);
+  });
+});
+
 describe('settingsPageOrder', () => {
   it('is the page’s place in the menu', () => {
-    expect(settingsPageOrder('general')).toBe(0);
+    expect(settingsPageOrder('overview')).toBe(0);
     expect(settingsPageOrder('about')).toBe(SETTINGS_SECTIONS.length - 1);
     expect(settingsPageOrder('conversation')).toBeLessThan(settingsPageOrder('pipelines'));
   });

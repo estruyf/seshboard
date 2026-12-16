@@ -11,7 +11,7 @@ export interface MarkReadInput {
   unreadWhenLooked: boolean;
   /** How long you have been looking at it, in ms. */
   lookedFor: number;
-  /** Settings › Sessions: "Mark as read after". */
+  /** Settings › Projects and sessions: "Mark as read after". */
   setting: MarkReadAfter;
 }
 

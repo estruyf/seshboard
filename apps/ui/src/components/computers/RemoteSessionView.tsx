@@ -210,7 +210,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     };
   }, [client, id, session.id, rowId, connected]);
 
-  // Looking at it reads it, as a session here: after the seconds set in Settings › Sessions when you opened it unread,
+  // Looking at it reads it, as a session here: after the seconds set in Settings › Projects and sessions when you opened it unread,
   // only while this window is in front, and never just because the connection came back. Read while open, its row
   // keeps its section until you leave it. This computer keeps a turn you sent from here unread until then
   // (`RemoteReadState`), whatever that computer says.

@@ -12,7 +12,7 @@ export type CloneStage = 'idle' | 'running' | 'done' | 'failed';
 export function planLine(plan: ClonePlan, computer: string | null): { text: string; tone: 'muted' | 'warn' | 'ok' } {
   switch (plan.state) {
     case 'off':
-      return { text: computer ? `Turn on Clone from GitHub in Settings on ${computer} to clone there.` : 'Turn on Clone from GitHub in Settings › Projects.', tone: 'warn' };
+      return { text: computer ? `Turn on Clone from GitHub in Settings on ${computer} to clone there.` : 'Turn on Clone from GitHub in Settings › Projects and sessions.', tone: 'warn' };
     case 'taken':
       return { text: `${plan.where} already exists. Choose another name.`, tone: 'warn' };
     case 'cloned':

@@ -9,7 +9,7 @@ import { Button } from '../ui/Button.tsx';
 import { Toggle } from '../ui/Toggle.tsx';
 
 /**
- * Settings › Projects › Clone from GitHub: the switch, and the folder new clones go in. The switch can't be on without
+ * Settings › Projects and sessions › Clone from GitHub: the switch, and the folder new clones go in. The switch can't be on without
  * a folder, so turning it on first asks for one. Each computer keeps its own (the engine stores it).
  */
 export function CloneSettings() {

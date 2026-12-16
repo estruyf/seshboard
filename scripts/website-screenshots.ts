@@ -345,6 +345,13 @@ class Tour {
     await (await this.need(selector, what)).click();
   }
 
+  /** A page under the Library in Settings' menu, which is folded until one of its pages is open. */
+  async libraryPage(page: string): Promise<void> {
+    await this.need('[data-settings-library]', 'Settings has no Library');
+    if ((await this.q('[data-settings-library]').getAttribute('aria-expanded')) === 'false') await this.click('[data-settings-library]');
+    await this.click(`[data-settings-section="${page}"]`);
+  }
+
   async press(keys: string): Promise<void> {
     await this.page.keyboard.press(keys);
   }
@@ -1237,9 +1244,9 @@ const screens: Screen[] = [
     name: 'auto-model-settings',
     async take(t) {
       await t.click('[data-open-settings]');
-      await t.click('[data-settings-section="conversation"]');
-      // Below Catch-up on the page: bring it into view for its picture.
-      await (await t.need('[data-auto-model-settings]', 'Settings › Conversation has no Auto model block')).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      await t.click('[data-settings-section="newSessions"]');
+      // Below What wins on the page: bring it into view for its picture.
+      await (await t.need('[data-auto-model-settings]', 'Settings › New sessions has no Auto model block')).evaluate((el) => el.scrollIntoView({ block: 'center' }));
       await t.shot('auto-model-settings', { clip: '[data-auto-model-settings]', pad: 16 });
       await t.click('[data-close-settings]');
     },
@@ -1288,7 +1295,7 @@ const screens: Screen[] = [
         process.env.SESHBOARD_PICK_FOLDER = dir;
       }, folder);
       await t.click('[data-open-settings]');
-      await t.click('[data-settings-section="projects"]');
+      await t.click('[data-settings-section="sessions"]');
       await t.click('[data-clone-enabled]');
       await t.until(`document.querySelector('[data-clone-enabled]')?.getAttribute('aria-checked') === 'true'`, 'Clone from GitHub did not turn on');
       await t.click('[data-close-settings]');
@@ -1307,7 +1314,7 @@ const screens: Screen[] = [
       // Back as it was: the form closed, the project removed, the setting off, the clone gone.
       await t.click('[data-clone-close]');
       await t.click('[data-open-settings]');
-      await t.click('[data-settings-section="projects"]');
+      await t.click('[data-settings-section="sessions"]');
       await t.click('[data-clone-enabled]');
       await t.until(`document.querySelector('[data-clone-enabled]')?.getAttribute('aria-checked') === 'false'`, 'Clone from GitHub did not turn off');
       await t.click('[data-close-settings]');
@@ -1447,7 +1454,7 @@ const screens: Screen[] = [
     name: 'saved-prompt-editor',
     async take(t) {
       await t.click('[data-open-settings]');
-      await t.click('[data-settings-section="prompts"]');
+      await t.libraryPage('prompts');
       await t.click('[data-saved-prompts-new]', 'Settings › Prompts has no New prompt');
       await (await t.need('[data-prompt-editor-name]', 'New prompt did not open')).fill('Ship a fix');
       await t.click('[data-prompt-editor]');
@@ -1464,7 +1471,7 @@ const screens: Screen[] = [
     name: 'settings-prompts',
     async take(t) {
       await t.click('[data-open-settings]');
-      await t.click('[data-settings-section="prompts"]');
+      await t.libraryPage('prompts');
       await t.need('[data-saved-prompt-row="fix-failing-test"]', 'Settings › Prompts did not list the shared prompts');
       await t.click('[data-saved-prompt-row="fix-failing-test"] [data-saved-prompt-menu]');
       await t.need('[role="menu"] [data-prompt-move]', 'the prompt menu has no Use in');
@@ -1657,7 +1664,7 @@ const screens: Screen[] = [
     async take(t) {
       // Settings › Pipelines with the built-in Plan, execute, validate, push, its Validate step open.
       await t.click('[data-open-settings]');
-      await t.click('[data-settings-section="pipelines"]');
+      await t.libraryPage('pipelines');
       await t.click('[data-pipelines-settings] [data-pipeline-row="builtin-plan-execute-validate-push"]', 'Settings › Pipelines has no built-in pipeline');
       await t.need('[data-pipeline-editor="builtin-plan-execute-validate-push"]', 'the built-in pipeline did not open');
       const validate = '[data-pipeline-editor] [data-pipeline-step-card="Validate"]';
@@ -1821,7 +1828,7 @@ const screens: Screen[] = [
     async take(t) {
       await t.click('[data-open-settings]');
       await t.click('[data-settings-section="notifications"]');
-      await t.need('[data-sound-event="finished"]', 'Settings › Notifications has no sound per moment');
+      await t.need('[data-sound-event="finished"]', 'Settings › Attention has no sound per moment');
       await t.click('[data-sounds-toggle]');
       await t.until(`!document.querySelector('[data-sound-picker="finished"]')?.disabled`, 'turning sounds on did not enable the rows');
       await t.settle();
@@ -2028,7 +2035,7 @@ const screens: Screen[] = [
     },
   },
   {
-    // Settings › Theme › App icon with another colourway picked, so the chosen tile and Reset to Graphite show; put back after.
+    // Settings › Appearance › App icon with another colourway picked, so the chosen tile and Reset to Graphite show; put back after.
     name: 'settings-app-icon',
     async take(t) {
       await t.click('[data-open-settings]');
@@ -2122,7 +2129,7 @@ async function openNewSession(t: Tour, project: string): Promise<void> {
 /** Makes a saved prompt in Settings › Prompts, the text pasted in (its blanks become chips). */
 async function makePrompt(t: Tour, name: string, text: string, useIn: 'global' | 'personal'): Promise<void> {
   await t.click('[data-open-settings]');
-  await t.click('[data-settings-section="prompts"]');
+  await t.libraryPage('prompts');
   await t.click('[data-saved-prompts-new]', 'Settings › Prompts has no New prompt');
   await (await t.need('[data-prompt-editor-name]', 'New prompt did not open')).fill(name);
   await t.click(`[data-prompt-use-in="${useIn}"]`);
@@ -2652,7 +2659,7 @@ async function setUp(t: Tour): Promise<void> {
 
   // The focus limit, counting terminal sessions too, so the counter has something to show.
   await t.click('[data-open-settings]');
-  await t.click('[data-settings-section="focus"]');
+  await t.click('[data-settings-section="notifications"]');
   await t.click('[data-focus-limit-switch]');
   await t.need('[data-focus-options]', 'the focus options did not show');
   if (await t.page.locator('[data-focus-count-external]').count()) {

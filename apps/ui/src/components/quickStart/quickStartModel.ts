@@ -27,7 +27,7 @@ export interface QuickProject {
 }
 
 /**
- * Your projects (added, and still there) in the order New session lists them (Settings › Projects' order), filtered
+ * Your projects (added, and still there) in the order New session lists them (Settings › Projects and sessions' order), filtered
  * by what was typed as New session's full list filters (`filterFolders`): the best matches first.
  */
 export function quickStartProjects(input: {

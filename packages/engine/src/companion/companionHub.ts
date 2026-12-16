@@ -22,7 +22,7 @@ export interface CompanionHubOptions {
   appVersion: string;
   /** Everything the engine knows about sessions right now. */
   sources(): SessionSources;
-  /** Settings › Sessions: the archive days, so the editor lists what the sidebar lists. */
+  /** Settings › Projects and sessions: the archive days, so the editor lists what the sidebar lists. */
   archiveAfterDays(): number;
   /** Seshboard windows attached to the engine. */
   windows(): number;

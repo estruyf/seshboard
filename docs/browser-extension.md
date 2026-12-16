@@ -35,7 +35,7 @@ The background connection owns `tabs.share` and `tabs.stop`. The agent's `shared
 
 A browser extension can't open the engine's Unix socket, and a port on `localhost` would be open to every page. So the extension talks to a **native messaging host**: a small program the browser starts for it, and only for it, over stdin and stdout.
 
-1. **Settings › Browser extension › Connect browsers** (`browserExtensionHost` in the bridge, `main/browserExtensionHost.ts`) writes the host to `<app data>/browser-extension/`:
+1. **Settings › Extensions › Browser extension › Connect browsers** (`browserExtensionHost` in the bridge, `main/browserExtensionHost.ts`) writes the host to `<app data>/browser-extension/`:
    - `host.mjs`: the host (`src/browserHost/`, built as `out/main/browser-host.js`). It imports nothing but Node, so the copy runs on its own, also after an AppImage's mount is gone.
    - `host.json`: the `engine.json` files to try (this app's first, then the installed app and a dev build) and how to open Seshboard (`open` on the bundle, or the binary; none for a dev build).
    - `seshboard-host.sh` (`.bat` on Windows): runs `host.mjs` with Seshboard's own binary as Node (`ELECTRON_RUN_AS_NODE`).
@@ -83,7 +83,7 @@ npm run dev:firefox -w @seshboard/browser-extension  # Firefox
 npm run build -w @seshboard/browser-extension        # dist/chrome and dist/firefox
 ```
 
-First press **Connect browsers** in Settings › Browser extension of the Seshboard you run (`npm run dev` writes to `Seshboard Dev`). Chrome reads a user's native messaging hosts from its profile folder, and Extension.js runs Chrome with a profile of its own, so `npm run dev` copies the manifest there first (`scripts/dev-host.mjs`). Firefox reads one folder for every profile.
+First press **Connect browsers** in Settings › Extensions › Browser extension of the Seshboard you run (`npm run dev` writes to `Seshboard Dev`). Chrome reads a user's native messaging hosts from its profile folder, and Extension.js runs Chrome with a profile of its own, so `npm run dev` copies the manifest there first (`scripts/dev-host.mjs`). Firefox reads one folder for every profile.
 
 If the installed app and Seshboard Dev are both running, connect browsers in **Seshboard Dev** before starting the Chrome extension. If Chrome already connected to the installed app, restart `npm run dev -w @seshboard/browser-extension` after connecting in Dev. Reloading the popup alone does not change the background connection.
 

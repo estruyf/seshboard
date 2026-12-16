@@ -3,7 +3,7 @@ import { elicitationWords, ELICITATION_TOOL, type CatchUp, type HostState, type 
 /**
  * When a paired phone gets a push, and what it says. Pure, so it is tested without a push service: a session starts
  * needing you (a new prompt), or a turn ends (a session this app runs goes from working to idle), the same moments as
- * Settings › Notifications on the computer.
+ * Settings › Attention on the computer.
  */
 
 /** What a push carries: small, and encrypted for the phone's browser. */

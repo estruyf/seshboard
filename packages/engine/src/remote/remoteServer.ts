@@ -96,7 +96,7 @@ export interface RemoteServerOptions {
   appVersion: string;
   /** What the phone calls this computer ("Elio's iMac"); asked once, at the first connection. */
   computerName?: () => string;
-  /** The app icon colourway the phone shows (Settings › Theme › App icon), for hello; Graphite without it. */
+  /** The app icon colourway the phone shows (Settings › Appearance › App icon), for hello; Graphite without it. */
   appIcon?: () => string;
   /** This engine has companions (#424): hello lists `REMOTE_FEATURE_COMPANIONS`. */
   companions?: boolean;

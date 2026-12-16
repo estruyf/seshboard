@@ -23,7 +23,7 @@ const POINTS = [
 ];
 
 /**
- * Settings › Sync (docs/device-sync.md): while off, what sync does and Set up sync…; while on, the status with Sync
+ * Settings › Sync and backup (docs/device-sync.md): while off, what sync does and Set up sync…; while on, the status with Sync
  * now on top, and a list on the left of its parts: Overview (what needs you and the sync's settings), Projects,
  * Devices and Activity, one at a time, so a long list never hides the rest.
  */
@@ -97,7 +97,7 @@ function useSettledIssues(issues: SyncIssue[]): { issues: SyncIssue[]; settle: I
   return { issues: useMemo(() => visibleIssues(issues, settling), [issues, settling]), settle };
 }
 
-/** The parts of Settings › Sync, in the list on the left. */
+/** The parts of Settings › Sync and backup, in the list on the left. */
 type SyncTab = 'overview' | 'projects' | 'devices' | 'activity';
 
 /** Project issues shown on the overview; the rest are one row that opens Projects. */
@@ -330,7 +330,7 @@ function SyncProjects({ projects, toFix, client, onChanged }: { projects: SyncPr
 }
 
 /**
- * A device in Settings › Sync: its name, OS and profiles, Seshboard's version, when it last synced, and the line saying
+ * A device in Settings › Sync and backup: its name, OS and profiles, Seshboard's version, when it last synced, and the line saying
  * it needs an update. This device can be renamed; one that is gone can be taken out of the list (after a confirm).
  */
 function DeviceRow({ device, now, lastSyncAt, client, onChanged }: { device: SyncDevice; now: number; lastSyncAt: number | null; client: SyncClient | null; onChanged(): void }) {
@@ -499,7 +499,7 @@ function IncludeHeld({ itemId, label, client, onChanged }: { itemId: string; lab
 }
 
 /**
- * Sync needs you, in Settings › Sync: every issue with what fixes it. Projects not on this device show the first few;
+ * Sync needs you, in Settings › Sync and backup: every issue with what fixes it. Projects not on this device show the first few;
  * the rest are one row that opens Projects, so a long list never pushes the rest of the page away.
  */
 function IssueList({ issues, settle, projects, client, onChanged, onShowProjects }: { issues: SyncIssue[]; settle: IssueSettle; projects: SyncProject[]; client: SyncClient | null; onChanged(): void; onShowProjects(): void }) {

@@ -279,7 +279,7 @@ ipcMain.on(IpcChannel.updateCommand, (_event, command: unknown) => {
 });
 
 /**
- * Settings › Theme › App icon, in the Dock or on the windows; applied on `ready`, before the first window, and on every
+ * Settings › Appearance › App icon, in the Dock or on the windows; applied on `ready`, before the first window, and on every
  * change. The colourways ship with the app (extraResources), from resources/app-icons in development.
  */
 const appIcon = new AppIcon({
@@ -299,7 +299,7 @@ function rememberDockIcon(key: string): void {
   systemPreferences.postNotification('SeshboardAppIconChanged', {}, true);
 }
 /**
- * Settings › Theme › App icon › Show when Claude is working: the Dock's icon lights its jacks in turn while a session
+ * Settings › Appearance › App icon › Show when Claude is working: the Dock's icon lights its jacks in turn while a session
  * works (macOS only; the Notifier says when). Frames are drawn from the colourway's own Dock file.
  */
 const dockActivity = new DockActivity<NativeImage>({
@@ -373,7 +373,7 @@ function updatePreferences(patch: unknown): void {
   for (const win of BrowserWindow.getAllWindows()) win.webContents.send(IpcChannel.preferencesChanged, next);
 }
 
-/** Settings the engine acts on: Settings › Sessions (the archive days, which the VS Code companion lists by, and deleting), Auto model, catch-up summaries, mods and Claude in Chrome. */
+/** Settings the engine acts on: Settings › Projects and sessions (the archive days, which the VS Code companion lists by, and deleting), Auto model, catch-up summaries, mods and Claude in Chrome. */
 /**
  * Seshboard's `visualize` MCP server (`src/visualize/`), as an agent starts it: this app's own binary run as Node, so
  * it needs no Node on the computer, on its bundle next to this one (inside the app's archive when packaged).
@@ -397,23 +397,23 @@ function sendEngineSettings(prefs: Preferences): void {
   // Do not disturb: the engine holds phone pushes (and notify_me) until then.
   engine?.sendStanding({ type: 'doNotDisturb', until: prefs.notificationsPausedUntil });
   engine?.sendStanding({ type: 'retention', archiveAfterDays: prefs.archiveAfterDays, deleteArchived: prefs.deleteArchived, doneOnMerge: prefs.doneOnMerge });
-  // Settings › Conversation › Auto model: the queue routes its prompts in the engine, with these.
+  // Settings › New sessions › Auto model: the queue routes its prompts in the engine, with these.
   engine?.sendStanding({ type: 'autoModel', prefs: prefs.autoModel });
   // Settings › Conversation › Catch-up: whether Haiku writes the summaries.
   engine?.sendStanding({ type: 'catchUp', summaries: prefs.catchUpSummaries });
   engine?.sendStanding({ type: 'activity', summaries: prefs.activitySummaries });
   // Settings › Conversation › Resume after a usage limit resets: Always arms a session the moment a limit stops it.
   engine?.sendStanding({ type: 'limits', resume: prefs.resumeAtLimit });
-  // Settings › General › Global permission mode: a phone's new session starts in it where its profile and project set
+  // Settings › New sessions › Global permission mode: a phone's new session starts in it where its profile and project set
   // none. Remember last counts as Ask before edits there: the mode picked last is kept in the window.
   engine?.sendStanding({ type: 'permissionMode', mode: prefs.newSessionMode === 'remember' ? 'default' : prefs.newSessionMode });
-  // Settings › General › Global model and Global effort: the same, for the model and effort (empty: Claude Code's own).
+  // Settings › New sessions › Global model and Global effort: the same, for the model and effort (empty: Claude Code's own).
   engine?.sendStanding({ type: 'globalModel', model: prefs.newSessionModel, effort: prefs.newSessionEffort });
-  // Settings › General › Global fallback model: Claude Code sessions switch to it when their own model is overloaded (empty: off).
+  // Settings › New sessions › Global fallback model: Claude Code sessions switch to it when their own model is overloaded (empty: off).
   engine?.sendStanding({ type: 'fallbackModel', model: prefs.newSessionFallbackModel });
   // Settings › Mods › Show mods: sessions attach or detach their mods without a restart.
   engine?.sendStanding({ type: 'mods', show: prefs.showMods });
-  // Settings › General › Use Claude in Chrome: sessions started or resumed from now on get --chrome.
+  // Settings › New sessions › Use Claude in Chrome: sessions started or resumed from now on get --chrome.
   engine?.sendStanding({ type: 'chrome', enabled: prefs.chrome });
   // Settings › Conversation › Let the agent mark its key sentences: sessions started or resumed from now on.
   engine?.sendStanding({ type: 'skimMarks', enabled: prefs.skimMarks });
@@ -421,7 +421,7 @@ function sendEngineSettings(prefs: Preferences): void {
   engine?.sendStanding({ type: 'showThinking', enabled: prefs.showThinking });
   // Settings › Conversation › Helper model: the provider model the helpers ask in place of Haiku (null: Haiku).
   engine?.sendStanding({ type: 'helperModel', choice: prefs.helperModel });
-  // Settings › General › Visuals in replies: sessions started or resumed from now on get the visualize server.
+  // Settings › New sessions › Visuals in replies: sessions started or resumed from now on get the visualize server.
   engine?.sendStanding({ type: 'visuals', server: prefs.agentVisuals ? visualizeServer() : null });
   // Settings › Browser › Allow Seshboard to control the browser: sessions started or resumed from now on get
   // the browser server, whatever their agent; with Allow scripts in pages, its evaluate and network too.
@@ -433,7 +433,7 @@ function sendEngineSettings(prefs: Preferences): void {
   engine?.sendStanding({ type: 'canvasPrefs', folder: prefs.canvasesFolder, idleMinutes: prefs.canvasIdleMinutes, prefs: prefs.canvasPrefs });
   // The focus limit: a queued item that starts by itself waits for a free slot instead of asking.
   engine?.sendStanding({ type: 'focus', limit: prefs.focusLimit, countExternal: prefs.focusCountExternal });
-  // Settings › Theme › App icon: the colourway paired phones show, or Graphite with "Use it on your phone too" off.
+  // Settings › Appearance › App icon: the colourway paired phones show, or Graphite with "Use it on your phone too" off.
   engine?.sendStanding({ type: 'appIcon', key: prefs.appIconOnRemote ? prefs.appIcon : DEFAULT_PREFERENCES.appIcon });
   // Settings › About › Channel: Beta also lets paired phones use the preview's remote app, Stable only the website's.
   engine?.sendStanding({ type: 'remotePreview', enabled: acceptsPreviewRemote({ packaged: app.isPackaged, version: app.getVersion(), channel: prefs.updateChannel }) });
@@ -2579,11 +2579,11 @@ async function runAutoModelStep(win: BrowserWindow): Promise<string> {
     pressKey(win, 'Escape');
     updatePreferences({ autoModel: { ...before, enabled: true } });
 
-    // Settings › Conversation: the block, and the last model to pick can't be unchecked.
+    // Settings › New sessions: the block, and the last model to pick can't be unchecked.
     await js("document.querySelector('[data-open-settings]').click()");
     await waitInPage(win, "document.querySelector('[data-settings]')", 3_000);
-    await js("document.querySelector('[data-settings-section=\"conversation\"]').click()");
-    if (!(await waitInPage(win, "document.querySelectorAll('[data-auto-model-settings] [data-auto-model-allowed]').length === 4", 3_000))) return 'Settings › Conversation has no Auto model block with Haiku, Sonnet, Opus and Fable';
+    await js("document.querySelector('[data-settings-section=\"newSessions\"]').click()");
+    if (!(await waitInPage(win, "document.querySelectorAll('[data-auto-model-settings] [data-auto-model-allowed]').length === 4", 3_000))) return 'Settings › New sessions has no Auto model block with Haiku, Sonnet, Opus and Fable';
     updatePreferences({ autoModel: { ...before, enabled: true, allowed: ['sonnet'] } });
     if (!(await waitInPage(win, "document.querySelector('[data-auto-model-allowed=\"sonnet\"]')?.disabled === true", 2_000))) return 'the last model to pick could be unchecked';
     await js("document.querySelector('[data-auto-model-allowed=\"opus\"]').click()");
@@ -3759,10 +3759,10 @@ async function settingsStepChecks(win: BrowserWindow): Promise<string> {
   if (!(await waitInPage(win, "document.querySelector('[data-settings]') && document.querySelector('[data-sidebar-open] [data-settings-nav=\"panel\"] [data-settings-section]')", 3_000))) {
     return 'settings did not open with its sections in the panel';
   }
-  if (!(await section('theme'))) return 'the Theme section did not open';
+  if (!(await section('theme'))) return 'Appearance did not open';
   await click('[data-color-scheme="light"]');
   if (!(await waitInPage(win, `${background} === 'rgb(255, 255, 255)'`, 2_000))) return 'Light did not apply';
-  if (!(await section('sidebar'))) return 'the Sidebar section did not open';
+  if (!(await section('theme'))) return 'Appearance did not open';
   await click('[data-sidebar-style="large"]');
   if (!(await withSettingsClosed(`${rowHeight} === 48 && [...document.querySelectorAll('[data-session-id] > *')].some((el) => el.offsetWidth === 24)`))) return 'Large icons did not apply';
   await shot(win, 'settings-light.png');
@@ -3782,7 +3782,7 @@ async function settingsStepChecks(win: BrowserWindow): Promise<string> {
   if (mono) await shot(win, 'settings-black-and-white.png');
   await click('[data-appearance-card="seshboard"]');
   if (!mono || !(await waitInPage(win, `!document.documentElement.hasAttribute('data-monochrome') && ${background} === 'rgb(21, 24, 31)'`, 2_000))) return 'the Black and white theme did not apply, or Seshboard did not bring Demo Time back';
-  await section('sidebar');
+  await section('theme');
   await click('[data-sidebar-style="compact"]');
   if (!(await withSettingsClosed(`${rowHeight} === 32`))) return 'Compact did not apply';
   await shot(win, 'settings-dark.png');
@@ -3798,12 +3798,12 @@ async function settingsStepChecks(win: BrowserWindow): Promise<string> {
   if (!everyStep) return 'Every step did not show the tool cards, or Close did not leave Settings';
 
   // Turning off "sessions from other apps" leaves only Seshboard's own in the sidebar.
-  await section('sidebar');
+  await section('theme');
   await click('[data-session-scope]');
   const scoped = await withSettingsClosed("document.querySelector('[data-session-list]') && !document.querySelector('[data-session-id][data-in-app=\"false\"]')");
-  await section('sidebar');
+  await section('theme');
 
-  await section('projects');
+  await section('sessions');
   await click('[data-project-order="yours"]');
   await section('general');
   // Open at login goes to the faked login item (scripted runs never touch the real one), and back off.
@@ -3830,9 +3830,9 @@ async function settingsStepChecks(win: BrowserWindow): Promise<string> {
 
   await click('[data-confirm-quit]');
   await click('[data-startup-view="home"]');
-  await section('projects');
+  await section('sessions');
   await click('[data-project-order="recent"]');
-  await section('sidebar');
+  await section('theme');
   await click('[data-session-scope]');
   await click('[data-sidebar-style="standard"]');
   await section('theme');
@@ -3857,7 +3857,7 @@ async function settingsStepChecks(win: BrowserWindow): Promise<string> {
 }
 
 /**
- * Settings › Notifications, read-only: notifications on and sounds off to start with, with the sound rows dimmed and
+ * Settings › Attention, read-only: notifications on and sounds off to start with, with the sound rows dimmed and
  * disabled, and the attention events recorded so far (the project action that finished) say so. The blocked notice
  * shows when the system says notifications are off, checked again when the window is focused. The test button
  * sends a Needs you notification (recorded, never shown). With sounds on, changing the Finished sound saves only
@@ -4072,7 +4072,7 @@ async function runSettingsSearchStep(win: BrowserWindow): Promise<string> {
   await search('dark mode');
   if (!(await waitInPage(win, "document.querySelector('[data-setting-result]')?.dataset.settingResult === 'appearance'", 2_000))) return '"dark mode" did not find Appearance first';
   if (await js("Boolean(document.querySelector('[data-settings-page]'))")) return 'the page stayed on screen next to the results';
-  if (!(await js("document.querySelector('[data-settings-section=\"theme\"] [data-settings-section-count]')?.textContent.startsWith('1')"))) return 'Theme in the list did not say it has 1 result';
+  if (!(await js("document.querySelector('[data-settings-section=\"theme\"] [data-settings-section-count]')?.textContent.startsWith('1')"))) return 'Appearance in the list did not say it has 1 result';
   await search('zzzqx');
   if (!(await waitInPage(win, "document.querySelector('[data-settings-search-empty]')", 2_000))) return 'no "No settings match" for a query that matches nothing';
   await shot(win, 'settings-search-empty.png');
@@ -4093,7 +4093,7 @@ async function runSettingsSearchStep(win: BrowserWindow): Promise<string> {
   if (!(await waitInPage(win, `document.querySelector('${field}').value === '' && document.querySelector('[data-settings-page]')`, 2_000))) return 'Escape did not empty the field and bring the page back';
 
   // Every setting: find it by its page's name, click its result, and check it lands on its row.
-  const pages = (await js("[...document.querySelectorAll('[data-settings-section]')].map((b) => [b.dataset.settingsSection, b.innerText.trim()])")) as Array<[string, string]>;
+  const pages = (await js("[...document.querySelectorAll('[data-settings-section]')].map((b) => [b.dataset.settingsSection, b.querySelector('span').textContent.trim()])")) as Array<[string, string]>;
   const missed: string[] = [];
   let landed = 0;
   for (const [page, label] of pages) {
@@ -4121,9 +4121,10 @@ async function runSettingsSearchStep(win: BrowserWindow): Promise<string> {
 }
 
 /**
- * Settings' menu groups its pages under App, Claude, Your work and Connect, with Backup, Diagnostics and About under
- * a line at the bottom. ↓ skips the headers, Pipelines opens its page, search keeps the groups with its results in the
- * menu's order, and a short window scrolls the menu without the bottom block overlapping Connect. Read-only.
+ * Settings' menu starts with Overview, then groups its pages under App, Agents, Connect and a folded Library, with
+ * Diagnostics and About under a line at the bottom. ↓ skips the headers and the folded pages, the Library opens on its
+ * header and folds again, Pipelines opens its page, search keeps the groups with its results in the
+ * menu's order, and a short window scrolls the menu without the bottom block overlapping the Library. Read-only.
  */
 /**
  * GitHub Copilot from start to use (#199). Settings › Profiles offers Copilot CLI found on this computer; Add Copilot
@@ -4154,7 +4155,7 @@ async function runProvidersStep(win: BrowserWindow): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const demo = !!process.env.SESHBOARD_SMOKE_DEMO;
   const markedRow = "document.querySelector('[data-session-id]:has([data-provider-mark=\"copilot\"])')";
-  const scope = "document.querySelector('[data-settings-page=\"sidebar\"] [data-session-scope]')";
+  const scope = "document.querySelector('[data-settings-page=\"theme\"] [data-session-scope]')";
   const page = "document.querySelector('[data-settings-page=\"profiles\"]')";
   const offer = `${page}?.querySelector('[data-provider-offer="copilot"]')`;
   const openPage = async (section: string) => {
@@ -4168,7 +4169,7 @@ async function runProvidersStep(win: BrowserWindow): Promise<string> {
     return demo ? why : `ok: skipped, ${why}`;
   };
   // Copilot sessions started outside Seshboard follow Claude Code's rule: only with sessions from other apps shown.
-  if (!(await openPage('sidebar'))) return 'no Sidebar page in Settings';
+  if (!(await openPage('theme'))) return 'no Appearance page in Settings';
   if (!(await waitInPage(win, `!!${scope}`, 3_000))) return 'no Show sessions from other apps switch';
   const scopeWasAll = (await js(`${scope}.getAttribute('aria-checked') === 'true'`)) as boolean;
   if (!scopeWasAll) await js(`${scope}.click()`);
@@ -4425,7 +4426,7 @@ async function runProvidersStep(win: BrowserWindow): Promise<string> {
       if (await waitInPage(win, `!!${confirm}`, 3_000)) await js(`${confirm}.click()`);
       await waitInPage(win, `!${markedRow}`, 10_000);
     }
-    if (!scopeWasAll && (await openPage('sidebar'))) {
+    if (!scopeWasAll && (await openPage('theme'))) {
       if (await waitInPage(win, `${scope}?.getAttribute('aria-checked') === 'true'`, 3_000)) await js(`${scope}?.click()`);
     }
     await js("document.querySelector('[data-close-settings]')?.click()");
@@ -4447,7 +4448,7 @@ async function runCodexStep(win: BrowserWindow): Promise<string> {
   if (!process.env.SESHBOARD_SMOKE_DEMO || process.env.SESHBOARD_STUB_CODEX !== '1') return 'ok: skipped, only with the demo\'s made-up Codex (npm run smoke:demo)';
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const markedRow = "document.querySelector('[data-session-id]:has([data-provider-mark=\"codex\"])')";
-  const scope = "document.querySelector('[data-settings-page=\"sidebar\"] [data-session-scope]')";
+  const scope = "document.querySelector('[data-settings-page=\"theme\"] [data-session-scope]')";
   const page = "document.querySelector('[data-settings-page=\"profiles\"]')";
   const offer = `${page}?.querySelector('[data-provider-offer="codex"]')`;
   const openPage = async (section: string) => {
@@ -4457,7 +4458,7 @@ async function runCodexStep(win: BrowserWindow): Promise<string> {
     return waitInPage(win, `!!document.querySelector('[data-settings-page="${section}"]')`, 3_000);
   };
   // Codex's sessions started outside Seshboard show only with sessions from other apps shown.
-  if (!(await openPage('sidebar'))) return 'no Sidebar page in Settings';
+  if (!(await openPage('theme'))) return 'no Appearance page in Settings';
   if (!(await waitInPage(win, `!!${scope}`, 3_000))) return 'no Show sessions from other apps switch';
   const scopeWasAll = (await js(`${scope}.getAttribute('aria-checked') === 'true'`)) as boolean;
   if (!scopeWasAll) await js(`${scope}.click()`);
@@ -4673,7 +4674,7 @@ async function runCodexStep(win: BrowserWindow): Promise<string> {
       if (await waitInPage(win, `!!${confirm}`, 3_000)) await js(`${confirm}.click()`);
       await waitInPage(win, `!${markedRow}`, 10_000);
     }
-    if (!scopeWasAll && (await openPage('sidebar'))) {
+    if (!scopeWasAll && (await openPage('theme'))) {
       if (await waitInPage(win, `${scope}?.getAttribute('aria-checked') === 'true'`, 3_000)) await js(`${scope}?.click()`);
     }
     await js("document.querySelector('[data-close-settings]')?.click()");
@@ -4694,7 +4695,7 @@ async function runAntigravityStep(win: BrowserWindow): Promise<string> {
   if (!process.env.SESHBOARD_SMOKE_DEMO || process.env.SESHBOARD_STUB_AGY !== '1') return 'ok: skipped, only with the demo\'s made-up Antigravity (npm run smoke:demo)';
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const markedRow = "document.querySelector('[data-session-id]:has([data-provider-mark=\"antigravity\"])')";
-  const scope = "document.querySelector('[data-settings-page=\"sidebar\"] [data-session-scope]')";
+  const scope = "document.querySelector('[data-settings-page=\"theme\"] [data-session-scope]')";
   const page = "document.querySelector('[data-settings-page=\"profiles\"]')";
   const offer = `${page}?.querySelector('[data-provider-offer="antigravity"]')`;
   const openPage = async (section: string) => {
@@ -4703,7 +4704,7 @@ async function runAntigravityStep(win: BrowserWindow): Promise<string> {
     await js(`document.querySelector('[data-settings-nav] [data-settings-section="${section}"]').click()`);
     return waitInPage(win, `!!document.querySelector('[data-settings-page="${section}"]')`, 3_000);
   };
-  if (!(await openPage('sidebar'))) return 'no Sidebar page in Settings';
+  if (!(await openPage('theme'))) return 'no Appearance page in Settings';
   if (!(await waitInPage(win, `!!${scope}`, 3_000))) return 'no Show sessions from other apps switch';
   const scopeWasAll = (await js(`${scope}.getAttribute('aria-checked') === 'true'`)) as boolean;
   if (!scopeWasAll) await js(`${scope}.click()`);
@@ -4828,7 +4829,7 @@ async function runAntigravityStep(win: BrowserWindow): Promise<string> {
       if (await waitInPage(win, `!!${confirm}`, 3_000)) await js(`${confirm}.click()`);
       await waitInPage(win, `!${markedRow}`, 10_000);
     }
-    if (!scopeWasAll && (await openPage('sidebar'))) {
+    if (!scopeWasAll && (await openPage('theme'))) {
       if (await waitInPage(win, `${scope}?.getAttribute('aria-checked') === 'true'`, 3_000)) await js(`${scope}?.click()`);
     }
     await js("document.querySelector('[data-close-settings]')?.click()");
@@ -4849,7 +4850,7 @@ async function runVibeStep(win: BrowserWindow): Promise<string> {
   if (!process.env.SESHBOARD_SMOKE_DEMO || process.env.SESHBOARD_STUB_VIBE !== '1') return 'ok: skipped, only with the demo\'s made-up Mistral Vibe (npm run smoke:demo)';
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const markedRow = "document.querySelector('[data-session-id]:has([data-provider-mark=\"vibe\"])')";
-  const scope = "document.querySelector('[data-settings-page=\"sidebar\"] [data-session-scope]')";
+  const scope = "document.querySelector('[data-settings-page=\"theme\"] [data-session-scope]')";
   const page = "document.querySelector('[data-settings-page=\"profiles\"]')";
   const offer = `${page}?.querySelector('[data-provider-offer="vibe"]')`;
   const openPage = async (section: string) => {
@@ -4858,7 +4859,7 @@ async function runVibeStep(win: BrowserWindow): Promise<string> {
     await js(`document.querySelector('[data-settings-nav] [data-settings-section="${section}"]').click()`);
     return waitInPage(win, `!!document.querySelector('[data-settings-page="${section}"]')`, 3_000);
   };
-  if (!(await openPage('sidebar'))) return 'no Sidebar page in Settings';
+  if (!(await openPage('theme'))) return 'no Appearance page in Settings';
   if (!(await waitInPage(win, `!!${scope}`, 3_000))) return 'no Show sessions from other apps switch';
   const scopeWasAll = (await js(`${scope}.getAttribute('aria-checked') === 'true'`)) as boolean;
   if (!scopeWasAll) await js(`${scope}.click()`);
@@ -4972,7 +4973,7 @@ async function runVibeStep(win: BrowserWindow): Promise<string> {
       if (await waitInPage(win, `!!${confirm}`, 3_000)) await js(`${confirm}.click()`);
       await waitInPage(win, `!${markedRow}`, 10_000);
     }
-    if (!scopeWasAll && (await openPage('sidebar'))) {
+    if (!scopeWasAll && (await openPage('theme'))) {
       if (await waitInPage(win, `${scope}?.getAttribute('aria-checked') === 'true'`, 3_000)) await js(`${scope}?.click()`);
     }
     await js("document.querySelector('[data-close-settings]')?.click()");
@@ -5004,6 +5005,62 @@ async function runSettingsOutlineStep(win: BrowserWindow): Promise<string> {
   return `ok: General listed ${labels.length} sections (${labels.slice(0, 3).join(', ')}…), the last was scrolled to and marked, About showed none`;
 }
 
+/**
+ * Settings › Overview: a setting you change is listed with its value and default, Reset puts it back and the toast's
+ * Undo brings it again. A preset shows what would change and changes nothing on Cancel. See what wins opens New
+ * sessions at its table, which follows the global mode. Only the throwaway profile's preferences change, put back after.
+ */
+async function runSettingsOverviewStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const { confirmQuit, newSessionMode, minimalMode, projectColors, fileIconTheme } = preferences.get();
+  const row = (id: string) => `document.querySelector('[data-settings-page="overview"] [data-settings-changed-row="${id}"]')`;
+  try {
+    await js("document.querySelector('[data-settings]') || document.querySelector('[data-open-settings]').click()");
+    if (!(await waitInPage(win, "document.querySelector('[data-settings-nav] [data-settings-section=\"overview\"]')", 3_000))) return 'Settings has no Overview page';
+    await js("document.querySelector('[data-settings-nav] [data-settings-section=\"overview\"]').click()");
+    if (!(await waitInPage(win, "document.querySelector('[data-settings-page=\"overview\"] [data-settings-changed]')", 3_000))) return 'Overview did not open';
+
+    updatePreferences({ confirmQuit: false });
+    if (!(await waitInPage(win, `${row('confirm-quit')}?.querySelector('[data-settings-changed-value]').textContent === 'Off' && ${row('confirm-quit')}.textContent.includes('App › General · default: On')`, 3_000))) return 'a changed Ask before quitting is not listed with its place and default';
+    await shot(win, 'settings-overview.png');
+    await js(`${row('confirm-quit')}.querySelector('[data-settings-reset]').click()`);
+    if (!(await until(() => preferences.get().confirmQuit)) || !(await waitInPage(win, `!${row('confirm-quit')}`, 2_000))) return 'Reset did not put Ask before quitting back';
+    const undo = "[...document.querySelectorAll('[data-toast] button')].find((b) => b.textContent.trim().startsWith('Undo'))";
+    if (!(await waitInPage(win, undo, 2_000))) return 'Reset has no Undo';
+    await js(`${undo}.click()`);
+    if (!(await until(() => !preferences.get().confirmQuit))) return 'Undo did not bring the change back';
+    updatePreferences({ confirmQuit });
+
+    updatePreferences({ minimalMode: false, projectColors: true });
+    await js("document.querySelector('[data-settings-preset=\"minimal\"]').click()");
+    const dialog = "document.querySelector('[data-settings-preset-dialog=\"minimal\"]')";
+    if (!(await waitInPage(win, `${dialog}?.querySelector('[data-settings-preset-change="minimal-mode"]') && ${dialog}.querySelector('[data-settings-preset-change="project-colors"]')`, 3_000))) return 'the Minimal preset did not say what changes';
+    await shot(win, 'settings-preset.png');
+    if (preferences.get().minimalMode) return 'the preset changed something before you said so';
+    await js(`[...${dialog}.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Cancel').click()`);
+    if (!(await waitInPage(win, `!${dialog}`, 2_000)) || preferences.get().minimalMode) return 'Cancel did not leave the settings alone';
+    await js("document.querySelector('[data-settings-preset=\"minimal\"]').click()");
+    await waitInPage(win, dialog, 3_000);
+    await js(`${dialog}.querySelector('[data-settings-preset-apply]').click()`);
+    if (!(await until(() => preferences.get().minimalMode && !preferences.get().projectColors))) return 'the Minimal preset did not change the settings';
+    updatePreferences({ minimalMode, projectColors, fileIconTheme });
+
+    updatePreferences({ newSessionMode: 'plan' });
+    await js("document.querySelector('[data-settings-what-wins-open]').click()");
+    const mode = "document.querySelector('[data-settings-page=\"newSessions\"] [data-what-wins] [data-what-wins-row=\"permissionMode\"]')";
+    if (!(await waitInPage(win, mode, 3_000))) return 'See what wins did not open the table on New sessions';
+    if (!(await chooseOption(win, '[data-what-wins-project]', ''))) return 'could not pick No project';
+    // The profile may set a mode of its own, which then wins.
+    if (!(await waitInPage(win, `${mode}.dataset.from === 'profile' || (${mode}.dataset.from === 'seshboard' && ${mode}.querySelector('[data-what-wins-result]').textContent.trim() === 'Plan mode')`, 2_000))) return `the table says ${await js(`${mode}.textContent`)}`;
+    await settle(win);
+    await shot(win, 'settings-what-wins.png');
+    return 'ok: listed, reset and undone; Minimal previewed, cancelled and used; What wins follows the global mode';
+  } finally {
+    updatePreferences({ confirmQuit, newSessionMode, minimalMode, projectColors, fileIconTheme });
+    await js("document.querySelector('[data-close-settings]')?.click()");
+  }
+}
+
 async function runSettingsGroupsStep(win: BrowserWindow): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const key = (keyCode: string) => {
@@ -5026,24 +5083,39 @@ async function runSettingsGroupsStep(win: BrowserWindow): Promise<string> {
     }));
   })()`)) as Array<{ group: string; role: string | null; label: string | undefined; pages: string[]; border: string }>;
   const order = layout.map((g) => `${g.group}:${g.label}`).join(', ');
-  if (order !== 'app:App, claude:Claude, work:Your work, connect:Connect, bottom:More') return `the groups were ${order}`;
+  if (order !== 'top:Overview, app:App, agents:Agents, connect:Connect, library:Library, bottom:System') return `the groups were ${order}`;
   if (layout.some((g) => g.role !== 'group')) return 'a group is not a role="group"';
   const bottom = layout.at(-1)!;
-  if (bottom.pages.join(',') !== 'backup,sync,diagnostics,about') return `the bottom block holds ${bottom.pages.join(', ')}`;
+  if (bottom.pages.join(',') !== 'diagnostics,about') return `the bottom block holds ${bottom.pages.join(', ')}`;
   if (bottom.border !== '1px') return `the bottom block's top border is ${bottom.border}`;
   const pageCount = layout.reduce((n, g) => n + g.pages.length, 0);
-  // 22 with Canvases (#384), 23 with Triggers, 24 with Companions.
-  if (pageCount !== 24) return `the menu lists ${pageCount} pages, not 24`;
+  // Browser is listed only while the browser is on.
+  const expected = preferences.get().browserEnabled ? 22 : 21;
+  if (pageCount !== expected) return `the menu lists ${pageCount} pages, not ${expected}`;
 
-  // ↓ from the last page of App lands on Conversation: the Claude header is skipped.
-  await js(`document.querySelector('${nav} [data-settings-section="focus"]').focus()`);
+  // ↓ from the last page of App lands on New sessions: the Agents header is skipped.
+  await js(`document.querySelector('${nav} [data-settings-section="sessions"]').focus()`);
   key('Down');
-  if (!(await waitInPage(win, "document.activeElement?.dataset.settingsSection === 'conversation'", 2_000))) return '↓ from Focus did not move to Conversation';
+  if (!(await waitInPage(win, "document.activeElement?.dataset.settingsSection === 'newSessions'", 2_000))) return '↓ from Projects and sessions did not move to New sessions';
   key('Up');
-  if (!(await waitInPage(win, "document.activeElement?.dataset.settingsSection === 'focus'", 2_000))) return '↑ from Conversation did not move back to Focus';
+  if (!(await waitInPage(win, "document.activeElement?.dataset.settingsSection === 'sessions'", 2_000))) return '↑ from New sessions did not move back to Projects and sessions';
+
+  // The Library: its header unfolds it and folds it again, and ↓ passes over its pages while it is folded.
+  const header = `document.querySelector('${nav} [data-settings-library]')`;
+  const shown = `document.querySelector('${nav} [data-settings-section="prompts"]').offsetParent !== null`;
+  await js(`document.querySelector('${nav} [data-settings-section="general"]').click()`);
+  if (await js(`${header}.getAttribute('aria-expanded') === 'true'`)) await js(`${header}.click()`);
+  if (!(await waitInPage(win, `!(${shown})`, 2_000))) return 'the Library did not fold';
+  await js(`document.querySelector('${nav} [data-settings-section="sync"]').focus()`);
+  key('Down');
+  if (!(await waitInPage(win, "document.activeElement?.dataset.settingsSection === 'diagnostics'", 2_000))) return '↓ from Sync and backup did not pass over the folded Library';
+  await js(`${header}.click()`);
+  if (!(await waitInPage(win, `${shown} && ${header}.getAttribute('aria-expanded') === 'true'`, 2_000))) return 'the Library did not unfold';
+  await js(`${header}.click()`);
 
   await js(`document.querySelector('${nav} [data-settings-section="pipelines"]').click()`);
   if (!(await waitInPage(win, `document.querySelector('[data-settings-page="pipelines"]') && document.querySelector('${nav} [aria-current="page"]')?.dataset.settingsSection === 'pipelines'`, 3_000))) return 'Pipelines did not open its page';
+  if (!(await waitInPage(win, shown, 2_000))) return 'the Library stayed folded on one of its pages';
   await shot(win, 'settings-groups.png');
 
   // Search: the headers stay, and the results follow the menu's order.
@@ -5055,32 +5127,32 @@ async function runSettingsGroupsStep(win: BrowserWindow): Promise<string> {
     return { groups: document.querySelectorAll('${nav} [data-settings-group]').length, results, places: results.map((p) => menu.indexOf(p)) };
   })()`)) as { groups: number; results: string[]; places: number[] };
   await shot(win, 'settings-groups-search.png');
-  if (searching.groups !== 5) return `while searching the menu showed ${searching.groups} groups`;
+  if (searching.groups !== 6) return `while searching the menu showed ${searching.groups} groups`;
   if (searching.places.some((place, i) => place < 0 || (i > 0 && place < searching.places[i - 1]!))) return `the results for "archive" were not in the menu's order: ${searching.results.join(', ')}`;
   await setFieldValue(win, '[data-settings-search]', '');
   if (!(await waitInPage(win, "document.querySelector('[data-settings-page]')", 2_000))) return 'emptying the search did not bring the page back';
 
-  // A short window: the menu scrolls as one list, and the bottom block comes after Connect without overlapping it.
+  // A short window: the menu scrolls as one list, and the bottom block comes after the Library without overlapping it.
   const [width, height] = win.getSize();
   win.setSize(width!, 560);
   try {
     const short = `(() => {
       const nav = document.querySelector('${nav}');
-      const connect = nav.querySelector('[data-settings-group="connect"]').getBoundingClientRect();
+      const library = nav.querySelector('[data-settings-group="library"]').getBoundingClientRect();
       const bottom = nav.querySelector('[data-settings-group="bottom"]').getBoundingClientRect();
-      return nav.scrollHeight > nav.clientHeight && bottom.top >= connect.bottom;
+      return nav.scrollHeight > nav.clientHeight && bottom.top >= library.bottom;
     })()`;
-    if (!(await waitInPage(win, short, 3_000))) return 'in a short window the menu did not scroll, or the bottom block overlapped Connect';
+    if (!(await waitInPage(win, short, 3_000))) return 'in a short window the menu did not scroll, or the bottom block overlapped the Library';
   } finally {
     win.setSize(width!, height!);
   }
   await js("document.querySelector('[data-close-settings]')?.click()");
   if (!(await waitInPage(win, "!document.querySelector('[data-settings]')", 2_000))) return 'Settings did not close';
-  return `ok: ${order}; ${pageCount} pages, ↓ skips headers, Pipelines opens, "archive" keeps the groups with results in menu order (${searching.results.join(', ')}), a short window scrolls`;
+  return `ok: ${order}; ${pageCount} pages, ↓ skips headers and the folded Library, Pipelines opens, "archive" keeps the groups with results in menu order (${searching.results.join(', ')}), a short window scrolls`;
 }
 
 /**
- * Settings › General › Global permission mode: Ask before edits (the default) doesn't keep a mode picked in New
+ * Settings › New sessions › Global permission mode: Ask before edits (the default) doesn't keep a mode picked in New
  * session, Remember last brings it back, and a fixed mode is what New session's mode chip starts on, where the
  * project and its profile set none (else theirs wins). Runs before any step types in New session, since an unsent
  * prompt there keeps the choices it was written with. Starts no session; only the throwaway profile's preference
@@ -5104,8 +5176,8 @@ async function runNewSessionModeStep(win: BrowserWindow): Promise<string> {
   };
   const setMode = async (mode: string) => {
     await js("document.querySelector('[data-open-settings]').click()");
-    if (!(await waitInPage(win, "document.querySelector('[data-settings-section=\"general\"]')", 3_000))) return false;
-    await js("document.querySelector('[data-settings-section=\"general\"]').click()");
+    if (!(await waitInPage(win, "document.querySelector('[data-settings-section=\"newSessions\"]')", 3_000))) return false;
+    await js("document.querySelector('[data-settings-section=\"newSessions\"]').click()");
     if (!(await waitInPage(win, "document.querySelector('[data-new-session-mode]')", 2_000))) return false;
     const picked = await chooseOption(win, '[data-new-session-mode]', mode);
     if (mode === 'remember') await shot(win, 'settings-new-session-mode.png');
@@ -5124,11 +5196,11 @@ async function runNewSessionModeStep(win: BrowserWindow): Promise<string> {
   if (!(await chooseChoice(win, 'mode', picked, view))) return `could not pick ${picked} in New session's mode chip`;
   const afterPick = await freshMode();
   if (afterPick !== base) return `with Ask before edits, New session kept ${afterPick} instead of starting on ${base}`;
-  if (!(await setMode('remember'))) return 'could not set the global permission mode to Remember last in Settings › General';
+  if (!(await setMode('remember'))) return 'could not set the global permission mode to Remember last in Settings › New sessions';
   const remembered = await freshMode(expect(picked));
   if (remembered !== expect(picked)) return `with Remember last, New session's mode chip starts on ${remembered}, not ${expect(picked)}`;
   const fixed = picked === 'plan' ? 'acceptEdits' : 'plan';
-  if (!(await setMode(fixed))) return `could not set the global permission mode to ${fixed} in Settings › General`;
+  if (!(await setMode(fixed))) return `could not set the global permission mode to ${fixed} in Settings › New sessions`;
   const withFixed = await freshMode(expect(fixed));
   if (withFixed !== expect(fixed)) return `with ${fixed} set, New session's mode chip starts on ${withFixed}, not ${expect(fixed)}`;
   if (!(await setMode('default'))) return 'could not set the global permission mode back to Ask before edits';
@@ -5142,7 +5214,7 @@ async function runNewSessionModeStep(win: BrowserWindow): Promise<string> {
 }
 
 /**
- * Settings › General › Global model and Global effort: both lead with Claude Code's default, and an effort set there is
+ * Settings › New sessions › Global model and Global effort: both lead with Claude Code's default, and an effort set there is
  * what New session's effort chip starts on, where the project and its profile set none (else theirs wins). Runs before
  * any step types in New session, as the permission mode's. Starts no session; only the throwaway profile's preferences
  * change, and they are put back, with the session that was open.
@@ -5160,17 +5232,17 @@ async function runGlobalModelStep(win: BrowserWindow): Promise<string> {
     await settle(win);
     return (await js(`${chip}.dataset.value ?? ''`)) as string;
   };
-  /** Sets the global effort in Settings › General; `model` also checks the model menu offers Claude Code's default. */
+  /** Sets the global effort in Settings › New sessions; `model` also checks the model menu offers Claude Code's default. */
   const setEffort = async (effort: string, model = false) => {
     await js("document.querySelector('[data-open-settings]').click()");
-    if (!(await waitInPage(win, "document.querySelector('[data-settings-section=\"general\"]')", 3_000))) return 'Settings did not open';
-    await js("document.querySelector('[data-settings-section=\"general\"]').click()");
-    if (!(await waitInPage(win, "document.querySelector('[data-new-session-effort]') && document.querySelector('[data-new-session-model]')", 2_000))) return 'Settings › General has no Global model and Global effort';
+    if (!(await waitInPage(win, "document.querySelector('[data-settings-section=\"newSessions\"]')", 3_000))) return 'Settings did not open';
+    await js("document.querySelector('[data-settings-section=\"newSessions\"]').click()");
+    if (!(await waitInPage(win, "document.querySelector('[data-new-session-effort]') && document.querySelector('[data-new-session-model]')", 2_000))) return 'Settings › New sessions has no Global model and Global effort';
     if (model && !(await chooseOption(win, '[data-new-session-model]', ''))) return "the Global model menu has no Claude Code's default";
     if (model) {
       // The Global fallback model is off until one is picked, and Off puts it back.
       const fallback = '[data-new-session-fallback-model]';
-      if (!(await waitInPage(win, `document.querySelector('${fallback}')?.dataset.value === ''`, 2_000))) return 'Settings › General has no Global fallback model, or it is not off';
+      if (!(await waitInPage(win, `document.querySelector('${fallback}')?.dataset.value === ''`, 2_000))) return 'Settings › New sessions has no Global fallback model, or it is not off';
       await js(`document.querySelector('${fallback}').click()`);
       if (!(await waitInPage(win, "document.querySelectorAll('[data-select-list] [data-option-value]').length > 1", 3_000))) return 'the Global fallback model menu lists no models';
       const picked = (await js("document.querySelectorAll('[data-select-list] [data-option-value]')[1].dataset.optionValue")) as string;
@@ -5208,12 +5280,12 @@ async function runGlobalModelStep(win: BrowserWindow): Promise<string> {
 }
 
 /**
- * The focus limit: turning it on in Settings › Focus shows the counter in the sidebar footer, in both
+ * The focus limit: turning it on in Settings › Attention shows the counter in the sidebar footer, in both
  * themes, with its list of the sessions that count; turning it off hides it again. Only preferences in
  * the throwaway profile change: no session is started and nothing is saved for later.
  */
 /**
- * Settings › Sessions, read-only on real sessions: the archive days apply and are saved, turning deleting on asks first
+ * Settings › Projects and sessions, read-only on real sessions: the archive days apply and are saved, turning deleting on asks first
  * (cancelled: it stays off), the overview filters to Archived, a month's checkbox picks its sessions, and the Trash
  * confirmation opens (cancelled). Nothing is ever deleted: the step refuses to run with deleting on.
  */
@@ -5306,7 +5378,7 @@ async function runFocusStep(win: BrowserWindow): Promise<string> {
   if (preferences.get().focusLimit !== null) return 'the focus limit was already on in a new profile';
   await click('[data-open-settings]');
   if (!(await waitInPage(win, "document.querySelector('[data-settings]')", 3_000))) return 'settings did not open';
-  if (!(await section('focus'))) return 'the Focus section did not open';
+  if (!(await section('notifications'))) return 'Attention did not open';
   if (!(await waitInPage(win, "document.querySelector('[data-focus-settings]') && document.querySelector('[data-focus-why]')?.href.startsWith('https://')", 2_000))) return 'Focus did not show its intro and link';
   if (await js(`!!document.querySelector('[data-focus-options]') || !!${counter}`)) return 'the limit looked on before it was turned on';
 
@@ -5348,7 +5420,7 @@ async function runFocusStep(win: BrowserWindow): Promise<string> {
 
   // Back to how it was: the system theme, Nudge, and the limit off.
   await click('[data-color-scheme="system"]');
-  await section('focus');
+  await section('notifications');
   await click('[data-focus-mode="nudge"]');
   await click('[data-focus-limit-switch]');
   const hidden = await waitInPage(win, `!document.querySelector('[data-focus-options]') && !${counter}`, 2_000);
@@ -5467,7 +5539,7 @@ async function runProjectsStep(win: BrowserWindow): Promise<string> {
   if (!(await chooseOption(win, `${pageSelector} [data-default-mode]`, 'global'))) return 'could not pick Global default for the permission mode';
   if (!(await waitInPage(win, page('[data-default-mode-hint="global"]'), 2_000))) return 'Global default says nothing about where it is set';
   await js(`${page('[data-default-mode-open="global"]')}.click()`);
-  if (!(await waitInPage(win, "document.querySelector('[data-settings-page=\"general\"] [data-new-session-mode]')", 3_000))) return "Global default's Change did not open Settings › General";
+  if (!(await waitInPage(win, "document.querySelector('[data-settings-page=\"newSessions\"] [data-new-session-mode]')", 3_000))) return "Global default's Change did not open Settings › New sessions";
   await click('[data-close-settings]');
   if (!(await waitInPage(win, page('[data-default-mode]'), 3_000))) return 'closing Settings did not go back to the project';
   if (!(await chooseOption(win, `${pageSelector} [data-default-mode]`, ''))) return 'could not put the permission mode back on Profile default';
@@ -7570,7 +7642,7 @@ async function runComputersStripStep(win: BrowserWindow): Promise<string> {
 }
 
 /**
- * Settings → Backup: exports to a file in the throwaway profile (main skips the save dialog in a smoke run)
+ * Settings → Sync and backup: exports to a file in the throwaway profile (main skips the save dialog in a smoke run)
  * and checks it parses, then opens the import preview of that file and cancels. Nothing is imported.
  */
 async function runBackupStep(win: BrowserWindow): Promise<string> {
@@ -7579,8 +7651,8 @@ async function runBackupStep(win: BrowserWindow): Promise<string> {
   const file = smokeSettingsFile();
   rmSync(file, { force: true });
   if (!(await js("Boolean(document.querySelector('[data-settings]'))"))) await click('[data-open-settings]');
-  if (!(await waitInPage(win, "document.querySelector('[data-settings-section=\"backup\"]')", 3_000))) return 'Settings has no Backup section';
-  await click('[data-settings-section="backup"]');
+  if (!(await waitInPage(win, "document.querySelector('[data-settings-section=\"sync\"]')", 3_000))) return 'Settings has no Sync and backup page';
+  await click('[data-settings-section="sync"]');
   if (!(await waitInPage(win, "document.querySelector('[data-backup-export]')", 2_000))) return 'the Backup section did not open';
   await click('[data-backup-export]');
   if (!(await waitInPage(win, "document.querySelector('[data-export-dialog] [data-export-section=\"sessions\"][aria-checked=\"false\"]')", 2_000))) return 'the export dialog did not open with sessions left out';
@@ -7706,7 +7778,7 @@ function initSyncRepo(repo: string): void {
   execFileSync('git', ['init', '--quiet', '--bare', '--initial-branch=main', repo]);
 }
 
-/** Drives Settings › Sync in the page: clicks, typing into a field as React reads it, and waits. */
+/** Drives Settings › Sync and backup in the page: clicks, typing into a field as React reads it, and waits. */
 function syncDriver(win: BrowserWindow) {
   const js = (code: string) => win.webContents.executeJavaScript(code) as Promise<unknown>;
   const click = (selector: string) => js(`document.querySelector(${JSON.stringify(selector)})?.click()`);
@@ -7807,7 +7879,7 @@ async function runSyncRestartStep(win: BrowserWindow): Promise<string> {
     pushAsOtherDevice(repo, join(root, 'other'), [{ id: `${prefix}/skills/smoke-skill`, kind: 'claude', files: { 'SKILL.md': '---\nname: smoke-skill\ndescription: A skill from the smoke test\n---\n\nNothing to do.\n' }, label: 'skills/smoke-skill' }]);
     if (!(await d.openSync())) return 'Settings has no Sync section';
     await d.click('[data-sync-now]');
-    if (!(await d.wait(d.has('[data-sync-restart-notice]'), 30_000))) return 'Settings › Sync says no new settings reached a running session';
+    if (!(await d.wait(d.has('[data-sync-restart-notice]'), 30_000))) return 'Settings › Sync and backup says no new settings reached a running session';
     await d.click('[data-close-settings]');
     const banner = `[data-sync-restart-banner="${session.id}"]`;
     if (!(await d.wait(`document.querySelector(${JSON.stringify(banner)})?.textContent.includes('New settings from Smoke PC: a skill. Restart to use them.')`, 5_000))) return `the session shows no restart banner: ${String(await d.js(`document.querySelector(${JSON.stringify(banner)})?.textContent ?? 'none'`))}`;
@@ -7829,7 +7901,7 @@ async function runSyncRestartStep(win: BrowserWindow): Promise<string> {
 }
 
 /**
- * Settings › Sync, set up on the first device: a bare Git repository in the throwaway profile, every step (Where with
+ * Settings › Sync and backup, set up on the first device: a bare Git repository in the throwaway profile, every step (Where with
  * its live check, This device, What, Projects, Protect with a passphrase and the recovery key, Review), then Start
  * syncing pushes encrypted data there. Leaves sync on for the next step (join), which turns it off.
  */
@@ -7888,7 +7960,7 @@ async function runSyncSetupStep(win: BrowserWindow): Promise<string> {
   // The clone is in Seshboard's folder, which a scripted run keeps in its throwaway profile (never the real ~/.seshboard).
   const clone = join(app.getPath('userData'), '.seshboard', 'sync');
   if (!existsSync(join(clone, '.git'))) return `the clone is not in the throwaway profile's .seshboard/sync`;
-  if (!(await d.js(`(document.querySelector('[data-sync-clone-dir]')?.getAttribute('data-tooltip') ?? '') === ${JSON.stringify(clone)} && !!document.querySelector('[data-sync-show-clone]')`))) return 'Settings › Sync does not show where the clone is, with Show in the file manager';
+  if (!(await d.js(`(document.querySelector('[data-sync-clone-dir]')?.getAttribute('data-tooltip') ?? '') === ${JSON.stringify(clone)} && !!document.querySelector('[data-sync-show-clone]')`))) return 'Settings › Sync and backup does not show where the clone is, with Show in the file manager';
   const items = files.filter((f) => f.startsWith('items/'));
   if (items.some((f) => !/^items\/[0-9a-f]{32}\.json$/.test(f))) return `an item file has a readable name: ${items.find((f) => !/^items\/[0-9a-f]{32}\.json$/.test(f))}`;
   const author = execFileSync('git', ['--git-dir', repo, 'log', '-1', '--format=%an <%ae>'], { encoding: 'utf8' }).trim();
@@ -7900,7 +7972,7 @@ async function runSyncSetupStep(win: BrowserWindow): Promise<string> {
 }
 
 /**
- * Settings › Sync, joining: turns sync off on this device (the repository stays), then sets it up again on the same
+ * Settings › Sync and backup, joining: turns sync off on this device (the repository stays), then sets it up again on the same
  * repository, which now has sync data, so the dialog joins it: the passphrase, Profiles and first sync with Merge, Join,
  * and the projects. Needs "sync: set up" first. Turns sync off again at the end.
  */
@@ -7961,7 +8033,7 @@ async function runSyncNoticesStep(win: BrowserWindow): Promise<string> {
   if (!(await d.wait(`${d.has('[data-footer-sync="fix"]')} && document.querySelector('[data-footer-sync]').textContent === '1 to fix'`, 30_000))) return `the footer doesn't say 1 to fix: ${String(await d.js("document.querySelector('[data-footer-sync]')?.textContent ?? 'none'"))}`;
   const caution = (await d.js("getComputedStyle(document.querySelector('[data-footer-sync]')).color === getComputedStyle(document.documentElement).getPropertyValue('--sb-caution').trim() || document.querySelector('[data-footer-sync]').className.includes('text-caution')")) as boolean;
   if (!caution) return 'the footer state is not in the caution colour';
-  if (!(await d.wait(`${d.has('[data-sync-issue="projectNotHere"] [data-sync-project-locate]')} && ${d.has('[data-sync-issue="projectNotHere"] [data-sync-project-ignore]')}`, 5_000))) return 'Settings › Sync lists no project to fix with Locate… and Ignore';
+  if (!(await d.wait(`${d.has('[data-sync-issue="projectNotHere"] [data-sync-project-locate]')} && ${d.has('[data-sync-issue="projectNotHere"] [data-sync-project-ignore]')}`, 5_000))) return 'Settings › Sync and backup lists no project to fix with Locate… and Ignore';
   await shot(win, 'sync-needs-you-settings.png');
   await d.click('[data-sync-tab="devices"]');
   if (!(await d.wait(`[...document.querySelectorAll('[data-sync-device]')].some((r) => r.textContent.includes('Smoke PC') && /Last synced [34] min ago/.test(r.textContent))`, 5_000))) return 'Devices does not list the other device with when it last synced';
@@ -7986,8 +8058,8 @@ async function runSyncNoticesStep(win: BrowserWindow): Promise<string> {
   await shot(win, 'sync-needs-you-home.png');
   await lightShot(win, 'sync-needs-you-home-light.png');
   await d.click('[data-home-sync-open]');
-  if (!(await d.wait(d.has('[data-settings-page="sync"]'), 3_000))) return 'Open Sync did not open Settings › Sync';
-  if (!(await d.wait(d.has('[data-sync-issue="projectNotHere"] [data-sync-project-ignore]'), 5_000))) return 'Settings › Sync from Home shows no Ignore on the issue';
+  if (!(await d.wait(d.has('[data-settings-page="sync"]'), 3_000))) return 'Open Sync did not open Settings › Sync and backup';
+  if (!(await d.wait(d.has('[data-sync-issue="projectNotHere"] [data-sync-project-ignore]'), 5_000))) return 'Settings › Sync and backup from Home shows no Ignore on the issue';
   await d.click('[data-sync-issue="projectNotHere"] [data-sync-project-ignore]');
   if (!(await d.wait(`!${d.has('[data-sync-issues]')} && ${d.has('[data-footer-sync="synced"]')}`, 30_000))) return `Ignore did not clear the issue: ${String(await d.js("document.querySelector('[data-footer-sync]')?.textContent ?? ''"))}`;
   if (!(await d.turnOff())) return 'Turn off sync… did not turn it off';
@@ -8000,7 +8072,7 @@ async function runSyncNoticesStep(win: BrowserWindow): Promise<string> {
 const rgbOf = (hex: string) => `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
 
 /**
- * Themes, in Settings › Theme: export Demo Time, import that file again (a copy, as Demo Time is built
+ * Themes, in Settings › Appearance: export Demo Time, import that file again (a copy, as Demo Time is built
  * in), pick it, and remove it; import a minimal canvas-and-accent theme from a folder of the throwaway
  * profile, check the sidebar and a code block's background in light and dark, and remove it; then pick
  * every built-in in both modes and check the sidebar and code block follow it. Ends on Demo Time and
@@ -8056,8 +8128,8 @@ async function runThemeStep(win: BrowserWindow): Promise<string> {
   };
 
   if (!(await js("Boolean(document.querySelector('[data-settings]'))"))) await click('[data-open-settings]');
-  if (!(await waitInPage(win, "document.querySelector('[data-settings-section=\"theme\"]')", 3_000))) return 'Settings has no Theme section';
-  if (!(await section('theme'))) return 'the Theme section did not open';
+  if (!(await waitInPage(win, "document.querySelector('[data-settings-section=\"theme\"]')", 3_000))) return 'Settings has no Appearance page';
+  if (!(await section('theme'))) return 'Appearance did not open';
   const cards = (await js("[...document.querySelectorAll('[data-theme-picker] [data-theme-card]')].map((c) => c.dataset.themeCard)")) as string[];
   // Black and white has its own cards above the grid, so the grid lists the other built-ins.
   const builtIns = BUILT_IN_THEMES.map((t) => t.id).filter((id) => id !== 'black-and-white');
@@ -8160,11 +8232,11 @@ async function runThemeStep(win: BrowserWindow): Promise<string> {
 }
 
 /**
- * Settings › Theme › App icon: pick Signal yellow (checked, saved, applied in main), the keys, both modes, the saved
+ * Settings › Appearance › App icon: pick Signal yellow (checked, saved, applied in main), the keys, both modes, the saved
  * file as the next launch reads it, then Reset to Graphite.
  */
 /**
- * Settings › Theme › App icon › Show when Claude is working: Light by default on macOS, where it animates the Dock's icon
+ * Settings › Appearance › App icon › Show when Claude is working: Light by default on macOS, where it animates the Dock's icon
  * (held here, as nothing works in the demo); Smooth animates it too, Off stops it; no choice elsewhere. Leaves it on Light.
  */
 async function runDockActivityStep(win: BrowserWindow): Promise<string> {
@@ -8175,7 +8247,7 @@ async function runDockActivityStep(win: BrowserWindow): Promise<string> {
 
   if (!(await js("Boolean(document.querySelector('[data-settings]'))"))) await click('[data-open-settings]');
   await click('[data-settings-section="theme"]');
-  if (!(await waitInPage(win, "document.querySelector('[data-app-icon-picker]')", 3_000))) return 'failed: Settings › Theme has no App icon';
+  if (!(await waitInPage(win, "document.querySelector('[data-app-icon-picker]')", 3_000))) return 'failed: Settings › Appearance has no App icon';
   if (process.platform !== 'darwin') {
     const shown = await js("Boolean(document.querySelector('[data-dock-activity]'))");
     await click('[data-close-settings]');
@@ -11582,7 +11654,7 @@ async function runAddFolderStep(win: BrowserWindow): Promise<string> {
 }
 
 /**
- * Clone from GitHub, never from the network and never starting a session: Settings › Projects turns it on with a
+ * Clone from GitHub, never from the network and never starting a session: Settings › Projects and sessions turns it on with a
  * throwaway Clone into folder (the folder dialog answered here), a GitHub URL in New session's folder field offers
  * Clone owner/name, and ↩ clones a local bare repository (the engine clones from SESHBOARD_CLONE_SOURCE in a smoke
  * run), which is added as a project and picked, without a worktree. Start then asks about the hook the repository
@@ -11621,11 +11693,11 @@ async function runCloneStep(win: BrowserWindow): Promise<string> {
   git(sandbox, ['clone', '-q', '--bare', work, bare]);
   mkdirSync(folder);
 
-  // Settings › Projects: turning it on asks for the folder first.
+  // Settings › Projects and sessions: turning it on asks for the folder first.
   await js(`${one('[data-open-settings]')}.click()`);
-  if (!(await waitInPage(win, one('[data-settings-section="projects"]'), 3_000))) return (cleanUp(), 'Settings has no Projects page');
-  await js(`${one('[data-settings-section="projects"]')}.click()`);
-  if (!(await waitInPage(win, `${one('[data-settings-page="projects"]')} && ${one('[data-clone-enabled]')} && ${one('[data-project-order]')}`, 3_000))) return (cleanUp(), 'Settings › Projects has no Clone from GitHub or Project order');
+  if (!(await waitInPage(win, one('[data-settings-section="sessions"]'), 3_000))) return (cleanUp(), 'Settings has no Projects page');
+  await js(`${one('[data-settings-section="sessions"]')}.click()`);
+  if (!(await waitInPage(win, `${one('[data-settings-page="sessions"]')} && ${one('[data-clone-enabled]')} && ${one('[data-project-order]')}`, 3_000))) return (cleanUp(), 'Settings › Projects and sessions has no Clone from GitHub or Project order');
   process.env.SESHBOARD_PICK_FOLDER = folder;
   await js(`${one('[data-clone-enabled]')}.click()`);
   if (!(await waitInPage(win, `${one('[data-clone-enabled]')}.getAttribute('aria-checked') === 'true' && ${one(`[data-clone-folder-path=${JSON.stringify(folder)}]`)}`, 3_000))) {
@@ -11636,7 +11708,7 @@ async function runCloneStep(win: BrowserWindow): Promise<string> {
 
   const turnOff = async () => {
     await js(`${one('[data-open-settings]')}.click()`);
-    await waitInPage(win, one('[data-settings-page="projects"] [data-clone-enabled]'), 3_000);
+    await waitInPage(win, one('[data-settings-page="sessions"] [data-clone-enabled]'), 3_000);
     if ((await js(`${one('[data-clone-enabled]')}?.getAttribute('aria-checked')`)) === 'true') await js(`${one('[data-clone-enabled]')}.click()`);
     const off = await waitInPage(win, `${one('[data-clone-enabled]')}?.getAttribute('aria-checked') === 'false'`, 3_000);
     await js(`${one('[data-close-settings]')}?.click()`);
@@ -11690,7 +11762,7 @@ async function runCloneStep(win: BrowserWindow): Promise<string> {
   if (removed) return fail(removed === 'the project is not in Projects' ? 'the clone is not in Projects' : removed);
   if (!(await turnOff())) return (cleanUp(), 'Clone from GitHub did not turn off again');
   cleanUp();
-  return 'ok: Settings › Projects asked for the folder and turned it on, a URL in the folder field offered the clone, ↩ cloned the local repository and picked it without a worktree, Start asked about its hook and Cancel kept the prompt; removed and turned off again';
+  return 'ok: Settings › Projects and sessions asked for the folder and turned it on, a URL in the folder field offered the clone, ↩ cloned the local repository and picked it without a worktree, Start asked about its hook and Cancel kept the prompt; removed and turned off again';
 }
 
 /**
@@ -12283,15 +12355,15 @@ async function runCompanionStep(win: BrowserWindow): Promise<string> {
       return `removing the chips left an unsent New session prompt behind: ${left}`;
     }
 
-    // Settings › VS Code counts this step's socket as a connected editor and links to the extension.
+    // Settings › Extensions counts this step's socket as a connected editor and links to the extension.
     await js("document.querySelector('[data-open-settings]').click()");
-    if (!(await waitInPage(win, "document.querySelector('[data-settings-section=\"vscode\"]')", 3_000))) return 'Settings has no VS Code section';
-    await js("document.querySelector('[data-settings-section=\"vscode\"]').click()");
+    if (!(await waitInPage(win, "document.querySelector('[data-settings-section=\"extensions\"]')", 3_000))) return 'Settings has no Extensions page';
+    await js("document.querySelector('[data-settings-section=\"extensions\"]').click()");
     const connected = await waitInPage(win, "document.querySelector('[data-companion-status]')?.dataset.companionStatus === 'connected' && document.querySelectorAll('[data-companion-link]').length === 3", 5_000);
     const status = (await js("document.querySelector('[data-companion-status]')?.innerText.trim() ?? 'no status'")) as string;
     await js("document.querySelector('[data-close-settings]').click()");
-    if (!connected) return `Settings › VS Code did not show the connected editor (${status})`;
-    return `ok: hello with the token, chips from the socket showed in New session on the folder (${labels}), Start ready but not pressed, ⌘⇧A added notes.md, a long paste made a Pasted text tag that opens, all removed again; Settings › VS Code says "${status}"`;
+    if (!connected) return `Settings › Extensions did not show the connected editor (${status})`;
+    return `ok: hello with the token, chips from the socket showed in New session on the folder (${labels}), Start ready but not pressed, ⌘⇧A added notes.md, a long paste made a Pasted text tag that opens, all removed again; Settings › Extensions says "${status}"`;
   } finally {
     client.dispose();
     socket.destroy();
@@ -12300,7 +12372,7 @@ async function runCompanionStep(win: BrowserWindow): Promise<string> {
 }
 
 /**
- * The browser extension: Settings › Browser extension connects the browsers of a made-up home in the throwaway profile
+ * The browser extension: Settings › Extensions connects the browsers of a made-up home in the throwaway profile
  * (never the real one's), then the native messaging host is started from the manifest it wrote, as a browser would,
  * with this app's binary. It reaches the engine, a page sent through it lands as a chip in New session on a folder of
  * this step, and Settings counts the connected browser. Chips removed, Disconnect takes the host out again.
@@ -12328,8 +12400,8 @@ async function runBrowserExtensionStep(win: BrowserWindow): Promise<string> {
   };
   const openPage = async () => {
     await js("document.querySelector('[data-open-settings]').click()");
-    if (!(await waitInPage(win, "document.querySelector('[data-settings-section=\"browserExtension\"]')", 3_000))) return false;
-    await js("document.querySelector('[data-settings-section=\"browserExtension\"]').click()");
+    if (!(await waitInPage(win, "document.querySelector('[data-settings-section=\"extensions\"]')", 3_000))) return false;
+    await js("document.querySelector('[data-settings-section=\"extensions\"]').click()");
     return waitInPage(win, "document.querySelector('[data-browser-extension-action]')", 3_000);
   };
   try {
@@ -12476,7 +12548,7 @@ async function runBrowserExtensionStep(win: BrowserWindow): Promise<string> {
     }
 
     // Settings counts the browser while its host is connected; Disconnect takes the host out.
-    if (!(await openPage())) return 'Settings › Browser extension did not open again';
+    if (!(await openPage())) return 'Settings › Extensions did not open again';
     if (!(await waitInPage(win, `${status} === 'connected'`, 6_000))) return `Settings did not count the connected browser (${String(await js(status))})`;
     const label = (await js("document.querySelector('[data-browser-extension-label]')?.innerText.trim()")) as string;
     await js("document.querySelector('[data-browser-extension-action=\"remove\"]').click()");
@@ -20530,7 +20602,8 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('settings: theme, sidebar style, session scope, tool activity, open at login, keep awake, startup and quit prompt apply at once and are saved', () => runSettingsStep(win));
   await step('settings search: ⌘F, results per page, Enter and Escape, and every setting opens at its row', () => runSettingsSearchStep(win), { timeoutMs: 90_000 });
   await step('settings outline: a page lists its sections under its row, the one on screen marked, a click scrolls to it', () => runSettingsOutlineStep(win));
-  await step('settings groups: four headers and the bottom block, ↓ skips headers, Pipelines opens, search keeps the groups in order, a short window scrolls', () => runSettingsGroupsStep(win));
+  await step('settings overview: a changed setting shows with its default, Reset and Undo, a preset previews first, and What wins says who decides', () => runSettingsOverviewStep(win));
+  await step('settings groups: four headers and the bottom block, the Library folds, ↓ skips headers, Pipelines opens, search keeps the groups in order, a short window scrolls', () => runSettingsGroupsStep(win));
   await step('focus limit', () => runFocusStep(win));
   await step('settings › sessions: archive days, deleting asks first, overview picks a month (nothing deleted)', () => runSessionsSettingsStep(win));
   await step('terminal panel opened a shell', () => runTerminalStep(win));

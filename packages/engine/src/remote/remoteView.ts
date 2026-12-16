@@ -571,7 +571,7 @@ export interface SessionChoice {
   checkoutBranch: string | null;
 }
 
-/** Settings › General › Global model and Global effort: null leaves them to Claude Code. */
+/** Settings › New sessions › Global model and Global effort: null leaves them to Claude Code. */
 export interface GlobalModel {
   model: string | null;
   effort: Effort | null;

@@ -78,7 +78,7 @@ export interface OrchestratorDeps {
   defaults(projectRoot: string): ProjectDefaults;
   /** A profile's defaults, which a started session takes where its project sets none. */
   profileDefaults(profileId: string): ProfileDefaults;
-  /** The global model, effort and permission mode (Settings › General), for a session whose project and profile set none. */
+  /** The global model, effort and permission mode (Settings › New sessions), for a session whose project and profile set none. */
   globals(): { model: string | null; effort: ProjectDefaults['effort']; permissionMode?: ProjectDefaults['permissionMode'] };
   inRepo(folder: string): boolean;
   /** The profiles a session can start with, the project's own first. */

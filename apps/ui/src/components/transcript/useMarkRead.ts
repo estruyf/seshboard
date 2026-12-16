@@ -26,7 +26,7 @@ function useWindowInFront(): boolean {
 
 /**
  * Marks the session read while you look at it (`markReadDelay`): one you opened unread after the seconds set in
- * Settings › Sessions, activity that arrives while you look almost at once. A look starts when you open the session
+ * Settings › Projects and sessions, activity that arrives while you look almost at once. A look starts when you open the session
  * or come back to the window. `onRead` runs just before a session opened unread is marked read. `read` marks it read
  * somewhere else than this computer's engine (a session on another computer); without it, `sessions.markViewed`.
  */

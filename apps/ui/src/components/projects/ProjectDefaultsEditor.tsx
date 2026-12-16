@@ -8,26 +8,16 @@ import { AUTO_OFF_NOTE, modelLabel } from '../../lib/autoModel.ts';
 import { EFFORT_LABEL, EFFORTS } from '../newSession/route.ts';
 import { Select } from '../ui/Select.tsx';
 import { Button } from '../ui/Button.tsx';
-import { useSessions } from '../../state/sessionsStore.ts';
 import { useProvider, useProviderReadiness } from '../../state/providersStore.ts';
-import { jumpToSetting } from '../settingsSearch/SettingsSearch.tsx';
-import { settingsIndex } from '../settingsSearch/settingsIndex.ts';
+import { openSetting } from '../settingsSearch/openSetting.ts';
 
 const field = 'field h-7 min-w-0 px-2 text-ui outline-none';
-/** The value an unset field shows; unset fields use the profile's defaults, else the global ones in Settings › General. */
+/** The value an unset field shows; unset fields use the profile's defaults, else the global ones in Settings › New sessions. */
 const UNSET = '';
 /** A project's model, effort or permission mode that skips its profile's and follows the global one (`globalModel`, `globalEffort`, `globalPermissionMode`). */
 const GLOBAL = 'global';
-/** Who decides where neither the profile nor Settings › General sets a model or an effort. */
+/** Who decides where neither the profile nor Settings › New sessions sets a model or an effort. */
 const CLAUDE_CODE = 'Claude Code';
-
-/** Opens Settings on a setting from its search entry, `target` narrowing where it lands (one profile among several). */
-function openSetting(id: string, target?: string): void {
-  const entry = settingsIndex().find((e) => e.id === id);
-  if (!entry) return;
-  useSessions.getState().openSettings(entry.page);
-  jumpToSetting(target ? { ...entry, target } : entry);
-}
 
 /** Shows a summary of the defaults a project or profile sets, e.g. "Opus · high effort · worktree"; `fallback` when it sets none. */
 export function describeDefaults(d: Omit<ProjectDefaults, 'branch' | 'defaultBranch'> & { branch?: string | null; defaultBranch?: string | null }, fallback = 'Global defaults'): string {
@@ -78,7 +68,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 /**
  * A project's or a profile's defaults for new sessions. An unset field leaves it to the level under it: a
  * project's to its profile's (`profile`, named in the option when it sets that field), and both to the
- * global defaults in Settings › General. A project's model, effort and permission mode can also skip the profile's. Without a `root` (a profile) there is no branch to pick.
+ * global defaults in Settings › New sessions. A project's model, effort and permission mode can also skip the profile's. Without a `root` (a profile) there is no branch to pick.
  * With `provider` (a GitHub Copilot profile, or a project that uses one) the model and effort are that provider's, and
  * fall back to its own default rather than the global ones, which are Claude Code's. Every change saves at once.
  */
@@ -162,12 +152,12 @@ export function ProjectDefaultsEditor({
   const openGlobal = () => openSetting('new-session-mode');
   const modeHint =
     modeValue === GLOBAL || (modeValue === UNSET && !root)
-      ? { kind: 'global', text: 'The global permission mode, set in Settings › General.', where: 'Open Settings › General', open: openGlobal }
+      ? { kind: 'global', text: 'The global permission mode, set in Settings › New sessions.', where: 'Open Settings › New sessions', open: openGlobal }
       : modeValue === UNSET && profileRef
         ? {
             kind: 'profile',
             text: profile?.permissionMode ? `Set in the ${profileRef.name} profile's defaults.` : `The ${profileRef.name} profile sets none, so the global mode applies.`,
-            where: 'Open Settings › Claude profiles',
+            where: 'Open Settings › Profiles',
             open: () => openSetting('profile-defaults', `[data-profile-defaults="${CSS.escape(profileRef.id)}"] [data-profile-defaults-toggle]`),
           }
         : null;
@@ -322,7 +312,7 @@ export function ProjectDefaultsEditor({
 
 /**
  * The model and effort menus for another provider's sessions: its own models, and the efforts the model takes. An unset
- * field falls back to the profile's, then to the provider's own default: Settings › General's model and effort are
+ * field falls back to the profile's, then to the provider's own default: Settings › New sessions's model and effort are
  * Claude Code's, so they never apply.
  */
 function ProviderModelSelects({

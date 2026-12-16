@@ -41,7 +41,7 @@ interface FileTreeProps {
  */
 export function FileTree({ files, truncated, error, open, filter, onFilter, onToggle, onOpen, selected, touched, reveal, onContextMenu }: FileTreeProps) {
   const root = useMemo(() => buildTree(files ?? []), [files]);
-  // Settings › Theme › File icons: a VS Code icon theme, or none.
+  // Settings › Appearance › File icons: a VS Code icon theme, or none.
   const iconTheme = useFileIconTheme();
   const light = useCurrentMode() === 'light';
   // A theme that draws open and closed folders hides the arrows, as VS Code does with it.

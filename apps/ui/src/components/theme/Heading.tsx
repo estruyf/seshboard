@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-/** A section's title on Settings › Theme, with the line under it and its buttons on the right. */
+/** A section's title on Settings › Appearance, with the line under it and its buttons on the right. */
 export function Heading({ title, description, children }: { title: string; description?: string; children?: ReactNode }) {
   return (
     <div className="flex items-end gap-2">

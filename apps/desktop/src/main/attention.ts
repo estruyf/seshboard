@@ -13,7 +13,7 @@ export interface AttentionEvent {
   scheduleId?: string;
   /** A trigger's news without a session (an issue picked up, a pause): a click opens this project on its Triggers tab. */
   triggerRoot?: string;
-  /** Device sync needs you on this device: a click opens Settings › Sync. */
+  /** Device sync needs you on this device: a click opens Settings › Sync and backup. */
   sync?: true;
 }
 

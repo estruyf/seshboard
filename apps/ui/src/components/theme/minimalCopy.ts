@@ -1,4 +1,4 @@
-/** The words of Settings › Theme's switches, in Settings and its search. Their own file, so the search index can import them. */
+/** The words of Settings › Appearance's switches, in Settings and its search. Their own file, so the search index can import them. */
 
 /** Minimal mode (`minimalMode`, ⌘⇧.). */
 export const MINIMAL_MODE_DETAIL =

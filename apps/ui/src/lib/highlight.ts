@@ -185,7 +185,7 @@ const plainColors = (theme: ThemeRegistration): ThemeRegistration => ({
 });
 
 /**
- * Code highlighting off (Settings › Theme): code in one colour, the theme's text, with comments in its faint colour and
+ * Code highlighting off (Settings › Appearance): code in one colour, the theme's text, with comments in its faint colour and
  * italic. Built from the active theme's tokens for each mode, so it follows any theme.
  */
 export function plainSyntax(tokens: { text: string; faint: string }, mode: ThemeMode): InlineSyntaxTheme {

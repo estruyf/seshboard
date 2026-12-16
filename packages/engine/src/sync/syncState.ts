@@ -3,10 +3,10 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { SyncGroup } from '@seshboard/protocol';
 import type { BaseEntry } from './reconcile.ts';
 
-/** Where sync goes on this device, as Settings › Sync set it up. */
+/** Where sync goes on this device, as Settings › Sync and backup set it up. */
 export type SyncBackendConfig = { kind: 'folder'; path: string } | { kind: 'git'; url: string };
 
-/** What this device syncs (Settings › Sync › What to sync): each group on or off, and each profile's "Sync as" name. */
+/** What this device syncs (Settings › Sync and backup › What to sync): each group on or off, and each profile's "Sync as" name. */
 export interface SyncWhat {
   groups: Record<SyncGroup, boolean>;
   /** Profile id → its "Sync as" name; null leaves the profile out. Profiles not listed sync as their own name. */
