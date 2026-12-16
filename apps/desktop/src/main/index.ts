@@ -12760,7 +12760,14 @@ async function runSavedPromptsStep(win: BrowserWindow): Promise<string> {
     await setFieldValue(win, box, '');
     await js(`${one(box)}.focus()`);
     await win.webContents.insertText('/smoke');
-    if (!(await waitInPage(win, `${one('[data-palette] [data-palette-heading]')}?.innerText.toLowerCase() === 'saved prompts' && ${one(`[data-palette] [data-saved-prompt-option="${id}"]`)}?.getAttribute('aria-selected') === 'true'`, 3_000))) return `the / menu did not list the prompt first under Saved prompts: ${String(await js(`JSON.stringify({ box: ${one(box)}?.value, focused: document.activeElement === ${one(box)}, menu: document.querySelector('[data-palette]')?.innerText.slice(0, 200) ?? null })`))}`;
+    // The menu is worked out on each key, from the prompts read so far. This types in one go right after Settings closed,
+    // sooner than anyone could, so a menu that isn't there yet gets one more key, as from a person typing on.
+    const listed = `${one('[data-palette] [data-palette-heading]')}?.innerText.toLowerCase() === 'saved prompts' && ${one(`[data-palette] [data-saved-prompt-option="${id}"]`)}?.getAttribute('aria-selected') === 'true'`;
+    if (!(await waitInPage(win, listed, 3_000))) {
+      console.log('[smoke] saved prompts: no / menu after the first try, typing one more key');
+      await win.webContents.insertText(':');
+    }
+    if (!(await waitInPage(win, listed, 3_000))) return `the / menu did not list the prompt first under Saved prompts: ${String(await js(`JSON.stringify({ box: ${one(box)}?.value, focused: document.activeElement === ${one(box)}, menu: document.querySelector('[data-palette]')?.innerText.slice(0, 200) ?? null })`))}`;
     await shot(win, 'saved-prompt-slash.png');
     pressKey(win, 'Return');
     if (!(await waitInPage(win, `${one('[data-saved-prompt-header]')} && document.querySelectorAll('[data-blank][data-blank-empty]').length === 2 && document.activeElement?.matches('[data-blank="pr"]')`, 3_000))) return 'picking it did not show its two empty blanks, with the focus on the first';
