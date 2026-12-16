@@ -14893,6 +14893,23 @@ async function runUpcomingStep(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, `${queued}.length === 1 && !!${scheduleRow} && !!${laterRun}`, 5_000))) return 'Upcoming did not list the queued prompt, the schedule and its next run';
     await shot(win, 'upcoming.png');
 
+    // The header: the filters are its second row, inside the one header block with one line under it; the selected
+    // segment fills the control's inner height, centred; the project chip is as tall as the control.
+    const header = (await js(`(() => {
+      const view = document.querySelector('${view}');
+      const header = view.querySelector(':scope > header');
+      const box = (el) => el?.getBoundingClientRect();
+      const seg = box(header?.querySelector('[data-view-toolbar] [role=radiogroup]'));
+      const pill = box(header?.querySelector('[data-view-toolbar] [role=radio][aria-checked=true]'));
+      const chip = box(header?.querySelector('[data-view-toolbar] [data-upcoming-project-chip]'));
+      const lines = [...view.children].filter((el) => el.getBoundingClientRect().height > 0 && parseFloat(getComputedStyle(el).borderBottomWidth) > 0 && el.getBoundingClientRect().bottom < (header?.getBoundingClientRect().bottom ?? 0) + 60).length;
+      return { header: !!header, seg: seg && [seg.top, seg.height], pill: pill && [pill.top, pill.height], chip: chip && [chip.top, chip.height], lines };
+    })()`)) as { header: boolean; seg: [number, number] | null; pill: [number, number] | null; chip: [number, number] | null; lines: number };
+    if (!header.header || !header.seg || !header.pill || !header.chip) return `Upcoming's filters are not in its header: ${JSON.stringify(header)}`;
+    if (header.lines !== 1) return `Upcoming's header has ${header.lines} lines under it, not one`;
+    if (Math.abs(header.pill[1] - (header.seg[1] - 4)) > 0.5 || Math.abs(header.pill[0] - header.seg[0] - 2) > 0.5) return `the selected segment does not fill the control: ${JSON.stringify(header)}`;
+    if (Math.abs(header.chip[1] - header.seg[1]) > 0.5 || Math.abs(header.chip[0] - header.seg[0]) > 0.5) return `the project chip and the segments are not the same height: ${JSON.stringify(header)}`;
+
     // The project filter: the temp folder's project keeps both.
     // Compared in JavaScript, not in a selector: a Windows path's backslashes are escapes in CSS.
     const pick = `[...document.querySelectorAll('[role=menu] [data-upcoming-project]')].find((el) => el.dataset.upcomingProject === ${JSON.stringify(folder)})`;
@@ -14913,7 +14930,7 @@ async function runUpcomingStep(win: BrowserWindow): Promise<string> {
     const itemId = (await js(`${queued}[0].dataset.queueItem`)) as string;
     await js(`document.querySelector('${view} [data-queue-start="${itemId}"]').click()`);
     if (!(await waitInPage(win, `!document.querySelector('[data-queue-item="${itemId}"]')`, 5_000))) return 'Start now did not take the item off the queue';
-    return 'ok: Upcoming from the sidebar showed the queue, the scheduled runs and the schedules; the project filter kept them; Skip this run and Undo; Start now took the item off the queue';
+    return 'ok: Upcoming from the sidebar showed the queue, the scheduled runs and the schedules, its filters in its header over one line; the project filter kept them; Skip this run and Undo; Start now took the item off the queue';
   } finally {
     // Back to all projects, the schedule and any queued item gone, New session empty, the session later steps use.
     if (!(await js("!!document.querySelector('[data-upcoming]')"))) await js("document.querySelector('[data-upcoming-nav]')?.click()");

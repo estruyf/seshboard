@@ -45,7 +45,7 @@ import { useTriggers } from '../../state/triggersStore.ts';
 import { useMinimal, usePreferences } from '../../state/preferencesStore.ts';
 import { useLimits } from '../../state/limitsStore.ts';
 import { rowLimitLabel, stoppedBy } from '../../lib/usageLimit.ts';
-import { useSidebar } from '../../state/sidebarStore.ts';
+import { useShownSidebar, useSidebar } from '../../state/sidebarStore.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
 import { openSessionManager } from '../../state/sessionManagerStore.ts';
 import { archivedPlacement, archivedRevealTop, buildListRows, buildSessionList, groupLabel, doneReason, doneReasonLabel, headerSummary, inScope, isActive, rowStatus, sessionsByHeader, triageOrder, waitingLabel, type HeaderKey, type RowStatus, type SidebarListRow } from '../../state/sidebarRows.ts';
@@ -944,7 +944,12 @@ export function Sidebar() {
   const projectMap = useProjects((s) => s.projects);
   const catchUps = useCatchUp((s) => s.cards);
   const quick = useMemo(() => quickInfoOf(catchUps), [catchUps]);
-  const width = useSidebar((s) => s.width);
+  const savedWidth = useSidebar((s) => s.width);
+  // Drawn at the open width while the frame eases open or closed, so it slides rather than reflows. In a small window the
+  // frame is fitted narrower: the panel takes that width, or its rows would be cut at the frame's edge (the selected row
+  // a grey strip beside the view, the counts gone).
+  const fitted = useShownSidebar();
+  const width = fitted.state === 'open' ? fitted.width : savedWidth;
   // Unsent messages: a pen (and the draft's start) on their rows, the count in the footer (New session's pen is on the nav rail).
   // Only the count: each row selects the start of its own draft (`useDraftPreview`), so a keystroke re-renders one row.
   const unsentCount = useUnsentCount();
@@ -1560,7 +1565,7 @@ export function Sidebar() {
   const setSlot = usePanelSlot((s) => s.setSlot);
 
   return (
-    // Drawn at the open width even while the frame around it eases narrower or wider, so it slides rather than reflows.
+    // `width`: the open width while the frame eases, the fitted one in a small window (see above).
     <aside aria-label="Sidebar" className="relative flex h-full shrink-0 flex-col bg-sidebar forced-colors:border-r" style={{ width }} data-sidebar-open>
       {/* The panel's header: the list's name and, for the sessions, the project, the order and the filter. */}
       <div className={`h-10 shrink-0 items-center gap-0.5 px-2 ${otherList ? 'hidden' : 'flex'}`} data-panel-header>

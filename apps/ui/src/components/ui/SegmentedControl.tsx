@@ -130,8 +130,18 @@ export function SegmentedControl<T extends string>(props: RadioProps<T> | Toggle
             {...segment.data}
           >
             {segment.icon}
-            {!segment.iconOnly && <span className={fill ? 'truncate' : undefined}>{segment.label}</span>}
-            {segment.badge ? <span className="text-meta tabular-nums">{segment.badge}</span> : null}
+            {/* The count sits on the label's baseline: centred, the smaller digits would float above the words. */}
+            {!segment.iconOnly && segment.badge ? (
+              <span className={`flex items-baseline gap-1 ${fill ? 'min-w-0' : ''}`}>
+                <span className={fill ? 'truncate' : undefined}>{segment.label}</span>
+                <span className="text-meta tabular-nums" data-segment-badge="">{segment.badge}</span>
+              </span>
+            ) : (
+              <>
+                {!segment.iconOnly && <span className={fill ? 'truncate' : undefined}>{segment.label}</span>}
+                {segment.badge ? <span className="text-meta tabular-nums" data-segment-badge="">{segment.badge}</span> : null}
+              </>
+            )}
             {segment.dot && <span className={`absolute top-1 right-1 size-1.5 rounded-full ${segment.dot === 'link' ? 'bg-link' : 'bg-ok'}`} aria-hidden />}
             {on && segment.front === true && <span className="absolute inset-x-1.5 bottom-0 h-0.5 rounded-full bg-accent-ink" aria-hidden />}
           </button>

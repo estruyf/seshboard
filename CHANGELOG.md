@@ -210,6 +210,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **Upcoming's header is one piece.** The Show filter and the project picker now sit in the header under the title, with one line under both. The selected filter fills its control, the counts sit on the same line as their names, and the project picker matches the filter's height. In a small window the side panel no longer shows a cut-off strip next to the view, and Add to queue shows only its icon so the title keeps its room.
 - **Long Copilot sessions open quickly.** A Copilot session with a long history could show "Loading the conversation…" for seconds every time you opened it. It now opens at once, and new messages come in without reading the whole history again.
 - **Links in your own messages open.** A web address in a message you sent now works as a link in a companion's chat or a session on another computer, in a question to a companion and in a reply passed on to a session, on the computer and on your phone. It opens as links in the agent's answers do.
 - **The rail closes Settings.** Sessions, Projects and the other items with a page on the rail now close Settings, also when you opened it from a companion's view or entered that view from Settings. Before, Sessions could leave Settings on screen.
