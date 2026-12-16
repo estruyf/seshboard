@@ -145,10 +145,12 @@ describe('the Files panel\'s tree outside git', () => {
 
 describe('readFolder', () => {
   it('reads one level, and says what git ignores', async () => {
-    const dir = project({ '.gitignore': 'secret.txt\n', 'sub/secret.txt': '', 'sub/:odd.txt': '', 'sub/in/deep.ts': '', 'sub/node_modules/p/i.js': '' }, { git: true });
+    // A name git would read as pathspec magic; Windows has no colon in a file name.
+    const odd = process.platform === 'win32' ? '!odd.txt' : ':odd.txt';
+    const dir = project({ '.gitignore': 'secret.txt\n', 'sub/secret.txt': '', [`sub/${odd}`]: '', 'sub/in/deep.ts': '', 'sub/node_modules/p/i.js': '' }, { git: true });
     const { entries, truncated } = await readFolder(dir, 'sub');
     expect(entries.sort((a, b) => (a.name < b.name ? -1 : 1))).toEqual([
-      { name: ':odd.txt', dir: false, kind: 'plain' },
+      { name: odd, dir: false, kind: 'plain' },
       { name: 'in', dir: true, kind: 'plain' },
       { name: 'node_modules', dir: true, kind: 'heavy' },
       { name: 'secret.txt', dir: false, kind: 'ignored' },
