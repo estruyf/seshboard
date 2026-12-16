@@ -1047,7 +1047,8 @@ function trayContextMenu(): Menu {
       if (item.kind === 'separator') return { type: 'separator' };
       if (item.kind === 'triggers' || item.kind === 'schedules') {
         const what = item.kind;
-        const set = what === 'triggers' ? notifier.setTriggersSwitch.bind(notifier) : notifier.setSchedulesSwitch.bind(notifier);
+        // Linux builds this menu with the icon, at startup, before there is a notifier: look it up on the click.
+        const set = async (on: boolean, offUntil: number | null) => (what === 'triggers' ? notifier.setTriggersSwitch(on, offUntil) : notifier.setSchedulesSwitch(on, offUntil));
         return {
           label: item.label,
           submenu: item.choices.map((choice) => ({
