@@ -130,6 +130,14 @@ export function adbTextLines(text: string): string[] {
   return text.replace(/\r\n?/g, '\n').split('\n');
 }
 
+/** What a command said, on stderr and stdout: adb and simctl put their errors on either. */
+const why = (result: RunResult): string => [result.stderr ?? '', result.stdout].map((part) => part.trim()).filter(Boolean).join('\n');
+
+/** One argument for the device's shell, which adb runs the arguments through: `&` and `;` in an address must not run anything. */
+export function shellQuote(text: string): string {
+  return `'${text.replace(/'/g, `'\\''`)}'`;
+}
+
 export class SimulatorService {
   readonly leases = new SimulatorLeases();
   private readonly system: SimulatorSystem;
@@ -488,6 +496,77 @@ export class SimulatorService {
     await this.changed(id, false);
   }
 
+  /** Installs an app: an .app or .ipa on iOS, an .apk on Android. The path is on this computer. */
+  async install(id: string, appPath: string): Promise<void> {
+    if (!this.system.exists(appPath)) throw new Error(`There is nothing at ${appPath}.`);
+    const client = await this.helperNow();
+    if (client) await client.install(id, appPath);
+    else if (isAndroid(id)) {
+      const { adb, serial } = await this.android(id);
+      const result = await this.system.run(adb, ['-s', serial, 'install', '-r', appPath], 180_000);
+      if (result.code !== 0 || /Failure/.test(why(result))) throw new Error(`The install failed: ${why(result).split('\n').slice(-2).join(' ') || `adb exit code ${result.code}`}`);
+    } else {
+      if (/\.ipa$/i.test(appPath)) throw this.noHelper();
+      const result = await this.system.run('xcrun', ['simctl', 'install', id, appPath], 180_000);
+      if (result.code !== 0) throw new Error(`The install failed: ${why(result) || `simctl exit code ${result.code}`}`);
+    }
+    await this.changed(id, false);
+  }
+
+  /** Launches an installed app: a bundle id on iOS, a package name on Android. */
+  async launch(id: string, app: string): Promise<void> {
+    // adb hands the arguments to the device's shell as one line: only what an app id is made of goes through.
+    if (!/^[A-Za-z0-9._-]{1,200}$/.test(app)) throw new Error(`${app.slice(0, 80)} is not a bundle id or package name.`);
+    const client = await this.helperNow();
+    if (client) await client.launch(id, app);
+    else if (isAndroid(id)) {
+      const { adb, serial } = await this.android(id);
+      const result = await this.system.run(adb, ['-s', serial, 'shell', 'monkey', '-p', app, '-c', 'android.intent.category.LAUNCHER', '1'], 30_000);
+      // monkey exits 0 for a package that isn't there, and says so in its output.
+      if (result.code !== 0 || /monkey aborted|No activities found/.test(why(result))) throw new Error(`Couldn't launch ${app}: is it installed?`);
+    } else {
+      const result = await this.system.run('xcrun', ['simctl', 'launch', id, app], 60_000);
+      if (result.code !== 0) throw new Error(`Couldn't launch ${app}: ${why(result) || `simctl exit code ${result.code}`}`);
+    }
+    await this.changed(id, false);
+  }
+
+  /** Opens a deep link or a web address. */
+  async openUrl(id: string, url: string): Promise<void> {
+    // Android never goes through SimDeck: it passes the address to the device's shell as it is (SimDeck 0.2.1), and a
+    // `&` or `;` in it would run as a command. adb with our quoting is safe.
+    const client = isAndroid(id) ? null : await this.helperNow();
+    if (client) await client.openUrl(id, url);
+    else if (isAndroid(id)) {
+      const { adb, serial } = await this.android(id);
+      const result = await this.system.run(adb, ['-s', serial, 'shell', 'am', 'start', '-W', '-a', 'android.intent.action.VIEW', '-d', shellQuote(url)], 30_000);
+      if (result.code !== 0 || /^Error/m.test(why(result))) throw new Error(`Couldn't open ${url}: ${why(result).split('\n').find((line) => /^Error/.test(line)) ?? `adb exit code ${result.code}`}`);
+    } else {
+      const result = await this.system.run('xcrun', ['simctl', 'openurl', id, url], 30_000);
+      if (result.code !== 0) throw new Error(`Couldn't open ${url}: ${why(result) || `simctl exit code ${result.code}`}`);
+    }
+    await this.changed(id, false);
+  }
+
+  /** The last `lines` log lines, newest last. */
+  async logs(id: string, lines: number): Promise<string[]> {
+    const client = await this.helperNow();
+    let all: string[];
+    if (client) all = await client.logs(id, lines);
+    else if (isAndroid(id)) {
+      const { adb, serial } = await this.android(id);
+      const result = await this.system.run(adb, ['-s', serial, 'logcat', '-d', '-t', String(lines)], 30_000);
+      if (result.code !== 0) throw new Error(`Couldn't read the logs: ${why(result) || `adb exit code ${result.code}`}`);
+      all = result.stdout.split('\n');
+    } else {
+      // `log show` prints oldest first, and a busy simulator can print a lot: the newest lines are the ones kept.
+      const result = await this.system.run('xcrun', ['simctl', 'spawn', id, 'log', 'show', '--last', '2m', '--style', 'compact'], 60_000);
+      if (result.code !== 0) throw new Error(`Couldn't read the logs: ${why(result) || `simctl exit code ${result.code}`}`);
+      all = result.stdout.split('\n');
+    }
+    return all.filter((line) => line.trim() !== '').slice(-lines);
+  }
+
   /** A session takes a simulator (`simulator` tools); refused while another holds it. */
   take(id: string, holder: SimulatorHolder): { ok: true } | { ok: false; heldBy: SimulatorHolder } {
     const result = this.leases.take(id, holder);
@@ -495,11 +574,31 @@ export class SimulatorService {
     return result;
   }
 
-  /** The person takes it back in the panel, or a session ends. */
+  /**
+   * The person takes it back in the panel: the session's lease goes to a hold of theirs, so its next call is refused
+   * and doesn't take the simulator again. Panel input renews the hold; five minutes without ends it.
+   */
+  takeBack(id: string): void {
+    this.leases.takeBack(id);
+    void this.changed(null, false);
+  }
+
+  /** Input from the panel: keeps the person's hold, when they have one. */
+  panelInput(id: string): void {
+    this.leases.renewPerson(id);
+  }
+
+  /** A session's id changed in place: what it held follows it. */
+  moveSession(from: string, to: string): void {
+    if (this.leases.rename(from, to).length) void this.changed(null, false);
+  }
+
+  /** Lets go of a simulator, whoever holds it (a session that moved on to another one). */
   release(id: string): void {
     if (this.leases.release(id)) void this.changed(null, false);
   }
 
+  /** A session ended: it lets go of everything it held. */
   releaseSession(sessionId: string): void {
     if (this.leases.releaseSession(sessionId).length) void this.changed(null, false);
   }

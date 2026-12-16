@@ -211,6 +211,29 @@ export class SimdeckClient {
     await this.action(id, { action: 'type', text }, 60_000);
   }
 
+  /** Installs an app from a path on this computer: an .app or .ipa on iOS, an .apk on Android. */
+  async install(id: string, appPath: string): Promise<void> {
+    await this.call(`/api/simulators/${encodeURIComponent(id)}/install`, { method: 'POST', body: JSON.stringify({ appPath }) }, 120_000);
+  }
+
+  async launch(id: string, bundleId: string): Promise<void> {
+    await this.action(id, { action: 'launch', bundleId }, 60_000);
+  }
+
+  async openUrl(id: string, url: string): Promise<void> {
+    await this.action(id, { action: 'openUrl', url });
+  }
+
+  /**
+   * Recent log lines, oldest first. iOS keeps no history of its own, so `backfill` asks for the last `seconds`; Android
+   * answers from logcat and ignores both. Each entry is `{ timestamp, level, process, message }`.
+   */
+  async logs(id: string, lines: number, seconds = 120): Promise<string[]> {
+    const response = await this.call(`/api/simulators/${encodeURIComponent(id)}/logs?backfill=true&seconds=${seconds}&limit=${lines}`, {}, 60_000);
+    const body = (await response.json()) as { entries?: Array<{ timestamp?: string; level?: string; process?: string; message?: string }> };
+    return (body.entries ?? []).map((e) => [e.timestamp, e.level, e.process ? `${e.process}:` : '', e.message].filter((part) => part).join(' '));
+  }
+
   async press(id: string, button: SimulatorButton): Promise<void> {
     if (button === 'home') await this.action(id, { action: 'home' });
     else if (button === 'back') await this.action(id, { action: 'back' });
