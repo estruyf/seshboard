@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { accessSync, constants, existsSync, mkdirSync, readFileSync, rmSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -19,6 +19,7 @@ import {
 import { git as runGit } from '../git/gitChanges.ts';
 import type { GhCommand } from '../git/pullRequest.ts';
 import { syncedBy } from '../memory/personal.ts';
+import { removeTree } from '../util/removeTree.ts';
 import { FolderBackend, GitBackend, gitProblem, isEmptyFolder, moveClone, repoVisibility, type BackendState, type ClashResolver, type GitRunner, type SyncBackend } from './backends.ts';
 import { ITEM_FORMAT, STORE_FORMAT, contentHash, isNewer, itemBytes, newVersion, type ItemFiles, type SyncItem } from './itemFormat.ts';
 import { isMergeableJson, mergeJsonText, sameItemFiles } from './jsonMerge.ts';
@@ -701,7 +702,12 @@ export class SyncService {
     } catch (error) {
       return { ...base, problem: gitProblem(error).message };
     } finally {
-      rmSync(probe, { recursive: true, force: true });
+      try {
+        removeTree(probe);
+      } catch (error) {
+        // A copy left behind is harmless, and must not hide what the check found.
+        this.o.log('warn', `Sync: could not remove ${probe}: ${(error as Error).message}`);
+      }
     }
   }
 

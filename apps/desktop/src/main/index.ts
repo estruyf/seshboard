@@ -14277,7 +14277,7 @@ function runQuickStartScreenshotStep(): Promise<string> {
     pressKey(panel, 'Enter');
     if (!(await waitInPage(panel, `${thumbs} === 1`, 5_000))) return `failed: no screenshot was attached (${await js("document.querySelector('[data-quick-start]').innerText")})`;
     if (!(await until(() => panel.isVisible(), 3_000))) return 'failed: the panel did not come back after the screenshot';
-    if (!(await waitInPage(panel, "!!document.querySelector('[data-quick-start-project][aria-selected=\"true\"]')", 3_000))) return 'failed: after the screenshot the list is not on a project';
+    if (!(await waitInPage(panel, "!!document.querySelector('[data-quick-start-project][aria-selected=\"true\"]')", 3_000))) return `failed: after the screenshot the list is not on a project (${String(await quickStartSelection(js))})`;
     if (!(await js("!!document.querySelector('[data-quick-start-action-row=\"clear-images\"]')"))) return `failed: Actions has no Remove all images with a screenshot attached (${await js(sections)})`;
     // ⌘⇧S adds another to the bucket, and ⌘⇧⌫ empties it.
     pressKey(panel, 'S', ['meta', 'shift']);
