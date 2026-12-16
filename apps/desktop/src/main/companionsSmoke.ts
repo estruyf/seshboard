@@ -472,6 +472,8 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     if (!(await waitInPage(win, `!${settingsCard}.querySelector('[data-companion-rules-hint]')`, 3_000))) return 'Dismiss did not put the hint away';
     // Reach: Its projects by default; Anywhere warns before Save and shows its badge after, then back to Its projects
     // (the same role text as before, so its chat does not restart for the steps after this one).
+    // The choices are off while a change is saved, a moment longer than the new reach takes to show: a click then does nothing.
+    const reachSaved = () => waitInPage(win, `!${settingsCard}.querySelector('[data-companion-settings-reach-choice="projects"]')?.disabled && !document.querySelector('[data-companion-reach-confirm]')`, 5_000);
     const reachOf = `${settingsCard}.querySelector('[data-companion-settings-reach]')?.dataset.companionSettingsReach`;
     if (!(await js(win, `${reachOf} === 'projects' && !${settingsCard}.querySelector('[data-companion-settings-reach-badge]')`))) return 'a new companion’s reach is not Its projects';
     // Reach applies at once, above Rules; Anywhere asks first in a dialog. No unsaved bar for it.
@@ -481,6 +483,7 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     await deps.shotBoth('companion-settings-reach-confirm');
     await js(win, `document.querySelector('[data-companion-reach-confirm] [data-confirm]').click()`);
     if (!(await waitInPage(win, `${reachOf} === 'anywhere' && !!${settingsCard}.querySelector('[data-companion-settings-reach-warning]') && !!${settingsCard}.querySelector('[data-companion-settings-reach-badge]') && ${settingsCard}.querySelector('[data-companion-rules] p')?.innerText.includes('Its reach is Anywhere') && !${settingsCard}.querySelector('[data-companion-settings-unsaved]')`, 5_000))) return 'Reach anywhere did not apply at once with its warning, badge and Rules text';
+    if (!(await reachSaved())) return 'the Reach choices stayed off after a change';
     await js(win, `${settingsCard}.querySelector('[data-companion-settings-reach-choice="projects"]').click()`);
     if (!(await waitInPage(win, `${reachOf} === 'projects' && !${settingsCard}.querySelector('[data-companion-settings-reach-badge]') && !${settingsCard}.querySelector('[data-companion-settings-reach-warning]')`, 5_000))) return 'back to Its projects, the Anywhere badge or warning stayed';
     // A General change shows the unsaved bar with Save, in view at the bottom; Discard puts it back.
@@ -519,6 +522,7 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     await deps.shotBoth('companion-settings-folders');
     await js(win, `${settingsCard}.querySelector('[data-companion-settings-reach-folder] button').click()`);
     if (!(await waitInPage(win, `${reachOf} === 'folders' && !${settingsCard}.querySelector('[data-companion-settings-reach-folder]') && !${settingsCard}.querySelector('[data-companion-settings-reach-add-folder]').disabled`, 5_000))) return 'removing its folder did not apply';
+    if (!(await reachSaved())) return 'the Reach choices stayed off after a change';
     await js(win, `${settingsCard}.querySelector('[data-companion-settings-reach-choice="projects"]').click()`);
     if (!(await waitInPage(win, `${reachOf} === 'projects'`, 5_000))) return 'going back to Its projects did not apply';
     await js(win, `document.querySelector('[data-close-settings]')?.click()`);

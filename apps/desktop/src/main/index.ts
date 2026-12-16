@@ -13238,6 +13238,8 @@ async function runSeshboardToolsStep(win: BrowserWindow): Promise<string> {
     const saved = answers().find((a) => a.tool === 'save_pipeline')!.result;
     const id = /\(([^()]+)\)\. run_pipeline/.exec(saved.text)?.[1];
     if (saved.error || !id) return `save_pipeline said: ${saved.text}`;
+    // The next card is a new one: without this, the wait for it below could find this one as it goes.
+    if (!(await waitInPage(win, `!${card('pipeline')}`, 3_000))) return 'the card stayed after Save';
     // Open in editor: the pipeline editor opens filled in, and its Save answers the card with what it saved.
     engine.send({ type: 'smokeSessionTool', sessionId: standIn, tool: 'save_pipeline', args: { pipeline: { ...pipeline, name: 'Smoke: edited first' } } });
     if (!(await waitInPage(win, `!!${card('pipeline')}`, 8_000))) return 'the second save_pipeline raised no approval card';
