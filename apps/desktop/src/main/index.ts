@@ -6878,6 +6878,21 @@ async function computerPage(win: BrowserWindow, computerId: string, settingsRow:
   return null;
 }
 
+/** The second computer's link the last step paired with. */
+let usedComputerLink = '';
+
+/**
+ * A pairing link of the second computer that no step used yet, or null when it writes none. A link works once, and the
+ * computer takes a moment to write the next one, so a step right after another would paste the used one.
+ */
+async function freshComputerLink(linkFile: string): Promise<string | null> {
+  const read = () => (existsSync(linkFile) ? readFileSync(linkFile, 'utf8').trim() : '');
+  // After a step that failed before it paired, the link it read is still there and still works.
+  await until(() => read() !== '' && read() !== usedComputerLink, 10_000);
+  usedComputerLink = read();
+  return usedComputerLink || null;
+}
+
 /**
  * Settings › Remote updates another computer: the demo computer runs an older Seshboard than this app and hasn't seen
  * the new one (scripts/remote-demo.ts), so its row says this Mac knows it, with Update. Its sessions work, so Update
@@ -6890,12 +6905,13 @@ async function runComputerUpdateStep(win: BrowserWindow): Promise<string> {
   if (!linkFile) return 'ok: skipped, no second computer (run through npm run smoke)';
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const click = (selector: string) => js(`document.querySelector(${JSON.stringify(selector)})?.click()`);
-  if (!(await until(() => existsSync(linkFile), 20_000))) return 'the second computer wrote no pairing link';
+  const link = await freshComputerLink(linkFile);
+  if (!link) return 'the second computer wrote no pairing link';
   if (!(await js("Boolean(document.querySelector('[data-settings]'))"))) await click('[data-open-settings]');
   if (!(await waitInPage(win, `document.querySelector('[data-settings-section="remote"]')`, 3_000))) return 'Settings has no Remote section';
   await click('[data-settings-section="remote"]');
   if (!(await waitInPage(win, "document.querySelector('[data-computers-link]')", 5_000))) return 'Settings › Remote has no field for another computer’s link';
-  await setFieldValue(win, '[data-computers-link]', readFileSync(linkFile, 'utf8').trim());
+  await setFieldValue(win, '[data-computers-link]', link);
   await click('[data-computers-add]');
   const row = '[data-computer][data-computer-state="connected"]';
   if (!(await waitInPage(win, `document.querySelector('${row}')`, 20_000))) return `the second computer did not connect: ${await js("document.querySelector('[data-computers-settings]')?.innerText.replace(/\\s+/g, ' ').slice(0, 200)")}`;
@@ -6963,14 +6979,15 @@ async function runAgentsAcrossComputersStep(win: BrowserWindow): Promise<string>
   if (!linkFile) return 'ok: skipped, no second computer (run through npm run smoke)';
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const click = (selector: string) => js(`document.querySelector(${JSON.stringify(selector)})?.click()`);
-  if (!(await until(() => existsSync(linkFile), 20_000))) return 'the second computer wrote no pairing link';
+  const link = await freshComputerLink(linkFile);
+  if (!link) return 'the second computer wrote no pairing link';
   if (!(await js("Boolean(document.querySelector('[data-settings]'))"))) await click('[data-open-settings]');
   if (!(await waitInPage(win, `document.querySelector('[data-settings-section="remote"]')`, 3_000))) return 'Settings has no Remote section';
   await click('[data-settings-section="remote"]');
   if (!(await waitInPage(win, "document.querySelector('[data-remote-agents-switch]')", 5_000))) return 'Other computers has no switch for agents across computers';
   if ((await js("document.querySelector('[data-remote-agents-switch]').getAttribute('aria-checked')")) !== 'true') return 'agents across computers start off';
   if (!(await js("Boolean(document.querySelector('[data-remote-agent-limits] [data-agent-messages-per-hour]'))"))) return 'Other computers has no message limits';
-  await setFieldValue(win, '[data-computers-link]', readFileSync(linkFile, 'utf8').trim());
+  await setFieldValue(win, '[data-computers-link]', link);
   await click('[data-computers-add]');
   const row = '[data-computer][data-computer-state="connected"]';
   if (!(await waitInPage(win, `document.querySelector('${row} [data-computer-agents="start"]')`, 20_000))) return `the computer’s row does not say agents may start there: ${await js(`document.querySelector('${row}')?.innerText.replace(/\\s+/g, ' ').slice(0, 200) ?? 'not connected'`)}`;
@@ -7013,12 +7030,13 @@ async function runRemoteDoneStep(win: BrowserWindow): Promise<string> {
   if (!linkFile) return 'ok: skipped, no second computer (run through npm run smoke)';
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const click = (selector: string) => js(`document.querySelector(${JSON.stringify(selector)})?.click()`);
-  if (!(await until(() => existsSync(linkFile), 20_000))) return 'the second computer wrote no pairing link';
+  const link = await freshComputerLink(linkFile);
+  if (!link) return 'the second computer wrote no pairing link';
   if (!(await js("Boolean(document.querySelector('[data-settings]'))"))) await click('[data-open-settings]');
   if (!(await waitInPage(win, `document.querySelector('[data-settings-section="remote"]')`, 3_000))) return 'Settings has no Remote section';
   await click('[data-settings-section="remote"]');
   if (!(await waitInPage(win, "document.querySelector('[data-computers-link]')", 5_000))) return 'Settings › Remote has no field for another computer’s link';
-  await setFieldValue(win, '[data-computers-link]', readFileSync(linkFile, 'utf8').trim());
+  await setFieldValue(win, '[data-computers-link]', link);
   await click('[data-computers-add]');
   const settingsRow = '[data-computer][data-computer-state="connected"]';
   if (!(await waitInPage(win, `document.querySelector('${settingsRow}')`, 20_000))) return `the second computer did not connect: ${await js("document.querySelector('[data-computers-settings]')?.innerText.replace(/\\s+/g, ' ').slice(0, 200)")}`;
@@ -7235,13 +7253,14 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   if (!linkFile) return 'ok: skipped, no second computer (run through npm run smoke)';
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const click = (selector: string) => js(`document.querySelector(${JSON.stringify(selector)})?.click()`);
-  if (!(await until(() => existsSync(linkFile), 20_000))) return 'the second computer wrote no pairing link';
+  const link = await freshComputerLink(linkFile);
+  if (!link) return 'the second computer wrote no pairing link';
 
   if (!(await js("Boolean(document.querySelector('[data-settings]'))"))) await click('[data-open-settings]');
   if (!(await waitInPage(win, `document.querySelector('[data-settings-section="remote"]')`, 3_000))) return 'Settings has no Remote section';
   await click('[data-settings-section="remote"]');
   if (!(await waitInPage(win, "document.querySelector('[data-computers-link]')", 5_000))) return 'Settings › Remote has no field for another computer’s link';
-  await setFieldValue(win, '[data-computers-link]', readFileSync(linkFile, 'utf8').trim());
+  await setFieldValue(win, '[data-computers-link]', link);
   await click('[data-computers-add]');
   if (!(await waitInPage(win, "document.querySelector('[data-computer][data-computer-state=\"connected\"]')", 20_000))) {
     return `the second computer did not connect: ${await js("document.querySelector('[data-computers-settings]')?.innerText.replace(/\\s+/g, ' ').slice(0, 200)")}`;
