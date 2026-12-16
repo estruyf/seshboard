@@ -934,13 +934,19 @@ console.log(`\nA browser paired before connects by itself at ${APP_URL}. To pair
 // For scripts (the smoke test pairs the app with it).
 console.log(`pairing-link: ${url}`);
 const linkFile = process.env.SESHBOARD_DEMO_LINK_FILE;
-if (linkFile) writeFileSync(linkFile, url);
-const renew = linkFile
-  ? setInterval(() => {
-      // Not while a pairing waits for Allow.
-      if (!hub.status().pairing.request) writeFileSync(linkFile, hub.startPairing().url);
-    }, 60_000)
-  : null;
+// A new link makes the one before it useless, so each lasts a full minute (a reader goes by the file's time).
+let renew: ReturnType<typeof setTimeout> | undefined;
+const writeLink = (link: string) => {
+  clearTimeout(renew);
+  writeFileSync(linkFile!, link);
+  renew = setTimeout(tryRenew, 60_000);
+};
+const tryRenew = () => {
+  // Not while a pairing waits for Allow.
+  if (hub.status().pairing.request) renew = setTimeout(tryRenew, 1_000);
+  else writeLink(hub.startPairing().url);
+};
+if (linkFile) writeLink(url);
 
 // Allow every phone that asks, as you would click Allow on the computer.
 const allow = setInterval(() => {
@@ -949,13 +955,13 @@ const allow = setInterval(() => {
     hub.decidePairing(asked.id, true);
     console.log(`Paired ${asked.name}. Press Ctrl+C to stop.`);
     // A link is good for one pairing: the next device (a later smoke step) gets a fresh one, once this one is done.
-    if (linkFile) setTimeout(() => writeFileSync(linkFile, hub.startPairing().url), 500);
+    if (linkFile) setTimeout(() => writeLink(hub.startPairing().url), 500);
   }
 }, 200);
 
 const stop = () => {
   clearInterval(allow);
-  if (renew) clearInterval(renew);
+  clearTimeout(renew);
   hub.stop();
   cache.close();
   process.exit(0);
