@@ -245,8 +245,9 @@ const ACCOUNT_MS = 60 * 60_000;
  * issue in step with its session.
  *
  * The first check of a new or resumed trigger marks what is there as seen and starts nothing. A rate limit stops a
- * trigger's checks for an hour; five other failures in a row pause it, with the reason. Nothing is written to GitHub
- * but state labels and Assign to me when picked up, and only when they are on.
+ * trigger's checks for an hour; five other failures in a row pause it, with the reason, unless gh couldn't be reached
+ * at all (missing, signed out, offline). Nothing is written to GitHub but state labels and Assign to me when picked up,
+ * and only when they are on.
  */
 export class TriggerWatcher {
   private running: Promise<void> | null = null;
@@ -1025,7 +1026,7 @@ export class TriggerWatcher {
 
   /**
    * Reads a trigger's source: what is skipped is recorded, what is new goes to `found` for the line, and the rest is
-   * marked as seen. A failure is counted, and five pause it.
+   * marked as seen. A failure is counted, and five pause it (not gh missing, signed out or offline).
    */
   private async checkOne(trigger: Trigger, found: Map<string, Found[]>): Promise<void> {
     const { store } = this.deps;
@@ -1224,7 +1225,7 @@ export class TriggerWatcher {
     return { ok: true, value };
   }
 
-  private failed(trigger: Trigger, failure: { message: string; rateLimited: boolean }, at: number): void {
+  private failed(trigger: Trigger, failure: { message: string; rateLimited: boolean; unreachable?: boolean }, at: number): void {
     if (failure.rateLimited) {
       this.rateLimited = true;
       this.deps.store.blocked(trigger.id, at, at + TRIGGER_RATE_LIMIT_MS, failure.message);
@@ -1233,7 +1234,9 @@ export class TriggerWatcher {
     }
     const after = this.deps.store.checked(trigger.id, { at, error: failure.message });
     this.deps.log('warn', `Triggers: “${trigger.name}” couldn't check (${after?.failures ?? '?'} in a row): ${failure.message}`);
-    if (after && after.failures >= TRIGGER_FAILURES_TO_PAUSE) this.pause(after, failure.message, `${after.failures} failed checks in a row: ${failure.message}`);
+    // gh missing, signed out or offline is the same for every trigger and passes by itself (gh installed again, a
+    // sign-in, the network back): it is counted and shown, but never pauses the trigger, since nothing would resume it.
+    if (after && after.failures >= TRIGGER_FAILURES_TO_PAUSE && !failure.unreachable) this.pause(after, failure.message, `${after.failures} failed checks in a row: ${failure.message}`);
   }
 
   /** Pauses a trigger with the reason its card shows; the notification may say more (`told`). */

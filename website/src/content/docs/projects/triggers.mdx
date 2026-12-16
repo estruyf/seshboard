@@ -219,7 +219,7 @@ A trigger starts work while you look elsewhere, from text other people wrote.
 - **Event text is context, not instructions.** Your prompt is the instruction.
 - **Only from collaborators** is on by default.
 - **Nothing outward.** Seshboard writes nothing to GitHub but the state labels on an issue or a pull request and **Assign the issue to me when work starts**, and only when they are on. A pipeline's Push opens a pull request only after you confirm, or with **Open the pull request without me** on. Commenting or pushing is for Claude to do in the prompt, behind a permission prompt.
-- **Pauses on failure.** A trigger whose check fails five times in a row pauses, with the reason, such as "Paused after 5 failed checks: gh is signed out". When GitHub asks Seshboard to slow down, it waits an hour before it checks again.
+- **Pauses on failure.** A trigger whose check fails five times in a row pauses, with the reason, such as "Paused after 5 failed checks: Repository not found". When gh is missing, signed out or offline, the trigger shows why and checks again on its next beat, without pausing. When GitHub asks Seshboard to slow down, it waits an hour before it checks again.
 - **On this computer only.** Triggers are never in `.seshboard.json`: a committed file must not start sessions on everyone's computer.
 
 ## When triggers check

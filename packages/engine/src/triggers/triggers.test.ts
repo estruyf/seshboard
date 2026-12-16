@@ -574,6 +574,20 @@ describe('the watcher', () => {
     expect(w.fake.calls()).toEqual([]);
   });
 
+  it("never pauses a trigger when gh can't be reached (signed out, offline), and checks again once it can", async () => {
+    const w = world({ fail: 'signed-out' });
+    const t = w.save({ source: { kind: 'issues', label: 'seshboard' } });
+    for (let i = 0; i < 6; i++) await w.tick();
+    expect(w.store.get(t.id)).toMatchObject({ failures: 6, paused: false, lastError: 'gh is signed out' });
+    w.fake.write((s) => (s.fail = 'offline'));
+    await w.tick();
+    expect(w.store.get(t.id)).toMatchObject({ failures: 7, paused: false });
+    expect(w.notices).toEqual([]);
+    w.fake.write((s) => (s.fail = null));
+    await w.tick();
+    expect(w.store.get(t.id)).toMatchObject({ failures: 0, lastError: null, paused: false });
+  });
+
   it('stops checking for an hour after a rate limit, without counting it as a failure', async () => {
     const w = world({ fail: 'rate-limit' });
     const t = w.save({ source: { kind: 'issues', label: 'seshboard' } });
