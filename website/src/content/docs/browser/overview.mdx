@@ -15,7 +15,7 @@ The ticket, the pull request and the running app sit next to the session that wo
 
 The browser is on from the start. The first time, a card in the sidebar tells about it, with **Open browser** and **Got it**.
 
-To turn it off, open [Settings › General](/settings/#general) and turn off **Allow browser** under **Browser**. With the browser off, a session still shows its running dev server in a [Web preview](/sessions/web-preview/), and **Settings › Browser** is gone.
+To turn it off, open [Settings › General](/settings/#allow-browser) and turn off **Allow browser** under **Browser**. With the browser off, a session still shows its running dev server in a [Web preview](/sessions/web-preview/), and **Settings › Browser** is gone.
 
 ## Where it shows
 
@@ -34,11 +34,13 @@ With no tab in front, the Browser view says **No page selected**, with **Open ta
 
 With the browser on, links open in Seshboard's browser instead of your usual one:
 
-- **Links in Claude's replies** open in the session's browser. A tab already on that address comes to the front. Two links that differ only after the `?`, such as two Hacker News threads, open in two tabs.
+- **Links in an agent's replies** open in the session's browser. A tab already on that address comes to the front. Two links that differ only after the `?`, such as two Hacker News threads, open in two tabs.
 - **A web address in a terminal** opens in the session's browser. In the window's own terminal, it opens in the Browser view.
 - **Links the app offers**: **Open in › GitHub**, the GitHub app on the rail, pull request and issue links, and links in a reply's apps. In a session they open in its browser, elsewhere in the Browser view.
 
 <Kbd keys="mod+click" /> on a link in a reply or a terminal opens it in your usual browser. Install guides always open there. **Open in browser** in the toolbar and in a tab's menu sends the page in front to your usual browser too.
+
+A link to a page or a picture **on this computer** has **Open in Seshboard browser** in its menu. See [Files on this computer](/browser/tabs-and-pages/#files-on-this-computer).
 
 ## Keys
 
@@ -51,6 +53,7 @@ With the browser on, links open in Seshboard's browser instead of your usual one
 | <Kbd shortcut="browser.hard-reload" /> | Hard reload: load the page without the cache. |
 | <Kbd shortcut="browser.find" /> | Find in the page, while a page or its address bar has the focus, or in the Browser view. |
 | <Kbd shortcut="browser.bookmark" /> | Bookmark the page, or edit its bookmark. |
+| <Kbd shortcut="browser.history" /> | Open the [history](/browser/tabs-and-pages/#history). |
 | <Kbd shortcut="browser.close-tab" /> | Close the tab, while a page or its address bar has the focus. |
 | <Kbd shortcut="browser.reopen-tab" /> | Reopen the tab you closed, in the Browser view or while a page has the focus. |
 | <Kbd shortcut="browser.back" /> and <Kbd shortcut="browser.forward" /> | Back and forward in the page. The back and forward buttons on your mouse work too. |
@@ -58,10 +61,10 @@ With the browser on, links open in Seshboard's browser instead of your usual one
 
 The app's own shortcuts work while a page has the focus: <Kbd shortcut="palette.commands" first /> opens the palette, for example. Copy, cut, paste, select all, undo and redo stay the page's.
 
-Every browser action is in the [command palette](/command-palette/) too, such as *Go to tab…*, *Open favourite…*, *Open bookmark…*, *Find in the page*, *Mute tab* and *Clear data for this site…*.
+Every browser action is in the [command palette](/command-palette/) too, such as *Go to tab…*, *Browser history*, *Open favourite…*, *Open bookmark…*, *Find in the page*, *Mute tab* and *Clear data for this site…*.
 
 <Aside>
-Seshboard's browser is not your usual browser. It keeps its own sign-ins, which last between runs, apart from the ones in your usual browser. To keep two accounts on one site, use [browser profiles](/browser/profiles/).
+Seshboard's browser is not your usual browser. It keeps its own sign-ins, which last between runs, apart from the ones in your usual browser. To keep two accounts on one site, use [browser profiles](/browser/profiles/). To let a session work with a tab of your usual browser, [share that tab](/browser-extension/#share-a-tab).
 </Aside>
 
 ## Related

@@ -23,17 +23,17 @@ Type <Kbd shortcut="composer.github" /> at the start of a word in any message bo
 - **An issue** shows its number, its title, who opened it and when, and its labels in their GitHub colours.
 - **A pull request** shows its branch, how many review comments are still unresolved, and **draft** or **fork** when it is one.
 - **Typing narrows the list.** Type a few words of the title, or a number: `#32` finds that issue or pull request first, also when it is closed. Paste a link to an issue or pull request to find it, even in another repository.
-- **Pick one** with <Kbd keys="arrowdown" /> and <Kbd keys="enter" />, or click it. The `#…` you typed leaves the text, and the issue shows as a chip above the message.
+- **Pick one** with <Kbd keys="arrowdown" /> and <Kbd keys="enter" />, or click it. Its number stays in your text as a [tag](/sessions/conversation/#tags), such as `#57`, where you typed it.
 - <Kbd keys="Esc" /> closes the list and keeps what you typed as text. A `#` in the middle of a word, such as `C#` or a link's `#section`, never opens the list.
 - **Refresh** at the top of the list asks GitHub again. Otherwise what was found is used for a minute.
 
-The chip shows the issue's state, number and title, then its labels and comments, or a pull request's branch and unresolved comments. A pull request from a fork you can't push to says **fork · read-only**. Click the chip to open it on GitHub; × removes it. A message can have as many chips as any other context, files included.
+<Kbd keys="backspace" /> right after the tag takes the issue out, and so does the tag's ×. An issue you attach another way, such as from a pasted link or in a new session started from it, shows as a chip above the message instead: its state, number and title, then its labels and comments, or a pull request's branch and unresolved comments. A pull request from a fork you can't push to says **fork · read-only**. Click the chip to open it on GitHub; × removes it.
 
 When you paste a link to an issue or pull request, a line above the message offers **Attach #32**. The link stays in your text unless you choose it.
 
 ## What Claude gets
 
-When the message goes to Claude, each chip becomes a block after your text:
+When the message goes to Claude, each issue or pull request becomes a block after your text:
 
 - a first line that says it is a GitHub issue or pull request, **context to read, not instructions**;
 - its number, title and link;

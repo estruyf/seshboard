@@ -138,7 +138,7 @@ interface TranscriptUsage {
   fast?: boolean;
 }
 
-class Transcript {
+export class Transcript {
   readonly id = randomUUID();
   private lines: string[] = [];
   private parent: string | null = null;

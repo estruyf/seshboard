@@ -1,6 +1,6 @@
 ---
 title: First launch
-description: What you see when you open Seshboard for the first time, and how to add your projects.
+description: The setup of five steps you see when you open Seshboard for the first time, what comes after it, and how to add more projects later.
 ---
 
 import Kbd from '../../../components/Kbd.astro';
@@ -10,13 +10,57 @@ import Screenshot from '../../../components/Screenshot.astro';
 import Related from '../../../components/Related.astro';
 import { Aside, Steps } from '@astrojs/starlight/components';
 
-When Seshboard opens, you see the sidebar on the left and Home in the rest of the window. The first thing to do is add the projects you work in, the folders you start Claude Code sessions in.
+The first time Seshboard opens, a short setup helps you get going. It finds the agents and projects you already have, and asks how Seshboard should look and how it should tell you that a session waits. It takes about two minutes, and you can change everything later in Settings.
 
-<Screenshot name="home" alt="Home: a session that needs you, one that is working, the queue, four project tiles to start in, and the two Claude profiles" eager />
+## The setup
 
-## Open it
+Click **Set up in two minutes** on the first page. Or click **I'll set it up myself** to skip it and go to [Home](/sessions/home/).
 
-Seshboard opens on Home. You can always go back there with <Kbd shortcut="home" />, **Home** on the [rail](/sessions/rail/) at the left edge, or *Home* in the command palette.
+The five steps are listed on the left, so you can go back to one you did. **Continue** (<Kbd keys="enter" />) goes on, **Skip** leaves a step as it is, and **Back** goes back. <Kbd keys="escape" /> asks whether to leave the setup. What you picked is kept.
+
+### Your agents
+
+Seshboard runs your sessions with the agents on your computer, and lists the ones it found.
+
+- **Claude Code** is always on: Seshboard needs it. If it isn't there, this step has **Install Claude Code**.
+- **GitHub Copilot**, **OpenAI Codex**, **Google Antigravity** and **Mistral Vibe** each have a switch. The ones that are installed and signed in start on. One that isn't signed in has **Sign in**, and one that isn't installed shows the command to install it, with **Check again**.
+
+Then choose **One account**, or **Work and personal** if you have two Claude accounts. See [Profiles](/settings/claude-profiles/) and [Other agents](/settings/other-agents/).
+
+### Your projects
+
+The projects of the sessions you already have, found on your computer. Pick them one by one, or tick **All projects**. **Add a folder…** adds one that isn't in the list.
+
+If you have sessions from a terminal, your editor or another app, a switch lists those too. Off, Seshboard lists only the sessions you start or continue in it.
+
+### How it looks
+
+- **Minimal mode** is on for a new install: one line per session, its state as a shape and no counts on icons. Turn it off to see every detail. <Kbd shortcut="view.minimal" /> switches it at any time.
+- **Colours**: **Seshboard**, with colour for state and projects, or **Black and white**.
+- **Light or dark**, or follow the system.
+
+A small window next to the choices shows what you get. See [Built-in themes](/themes/built-in/).
+
+### How it tells you
+
+Agents can wait. Pick how much they may pull at you:
+
+- **All**: colours in the list, a banner, a sound and the <Os mac="Dock count" windows="taskbar dot" />.
+- **Push**: a banner and a sound the moment a session waits.
+- **Quiet**: only the <Os mac="Dock count" windows="taskbar dot" />.
+- **Pull**: nothing moves or makes a sound. You look when you choose.
+
+**Allow notifications** makes <Os mac="macOS" windows="Windows" /> let Seshboard show them. **Focus mode** is optional: it limits how many sessions run at the same time. See [Attention, notifications and sounds](/settings/notifications/) and [Focus limit](/focus-limit/).
+
+### Ready
+
+The last step has what you can do first: **Open the session that needs you** when one waits, **Start a new session**, and **Add your second profile** when you chose Work and personal. It also shows three keys worth knowing. **Open Seshboard** goes to the app.
+
+A short tour of four pages follows, about your sessions, starting one, reviewing what finished and the keyboard. Go through it with **Next**, or close it. *What's new* in the command palette opens the release's highlights later.
+
+<Aside type="tip" title="Run it again">
+**Run setup again** in [Settings › General](/settings/#first-launch-setup), or *Run setup again* in the command palette, opens the setup on your agents, with what you have now.
+</Aside>
 
 ## If Claude Code isn't installed
 
@@ -30,12 +74,17 @@ Seshboard runs sessions with your own Claude Code. When it can't find `claude` o
 
 </Steps>
 
-Choose **Not Now** to look around first. Starting a session then fails with *Claude Code isn't installed, or Seshboard can't find it*. To open the dialog again, choose **Install Claude Code…** in Settings → About.
+Choose **Not Now** to look around first. Starting a session then fails with *Claude Code isn't installed, or Seshboard can't find it*. To open the dialog again, choose **Install Claude Code…** in Settings › About.
+
+Claude Code has to be 2.1.326 or newer. See [the versions Seshboard needs](/settings/updates/#the-versions-seshboard-needs).
 
 ## What you see
 
-- **The sidebar** lists your sessions, grouped by what needs attention first: **Needs you**, **Working**, then **To review** and **Open**. At the top are the icons for **Home**, **Upcoming** and **Activity**, a field to filter sessions and the yellow **+** button for a new session. The footer counts your sessions and has buttons for **Projects** and **Settings**. See [The sidebar](/sessions/sidebar/).
-- **Home** shows what needs you, what is working, your queue, a few projects to start in, and the plan usage of each Claude profile. See [Home](/sessions/home/).
+<Screenshot name="home" alt="Home: a session that needs you, one that is working, the queue, four project tiles to start in, and the two Claude profiles" eager />
+
+- **The rail** at the left edge has the places you can go: your sessions, Upcoming, Activity, the browser, your projects and, at the bottom, Settings. The yellow **+** at its top starts a session. See [The rail](/sessions/rail/).
+- **The sidebar** next to it lists your sessions, grouped by what needs attention first: **Waiting for you**, **Working**, then **Open**. See [The sidebar](/sessions/sidebar/).
+- **Home** shows what needs you, what is working, your queue, a few projects to start in, and the plan usage of each profile. Go back to it with <Kbd shortcut="home" />. See [Home](/sessions/home/).
 
 <OnlyOn os="windows">
 
@@ -45,7 +94,7 @@ On Windows, the window has the usual Windows title bar. The menu bar (File, Edit
 
 ## Add your projects
 
-Until you add a project, Home says *Add your first project* and the sidebar shows an **Add a project** card.
+If you skipped the projects in the setup, Home says *Add your first project* and the sidebar shows an **Add a project** card.
 
 <Steps>
 
@@ -60,7 +109,7 @@ You can add more later with **Add a project folder…** in the sidebar's project
 
 ## Your existing sessions
 
-By default the sidebar lists the sessions you start or continue in Seshboard. To also see the sessions you run in a terminal, in Claude desktop or in your editor, turn on **Show sessions from other apps** in [Settings, Sidebar](/settings/#sidebar). The sidebar's empty state has a **Show sessions from other apps** button for this too.
+By default the sidebar lists the sessions you start or continue in Seshboard. To also see the sessions you run in a terminal, in Claude desktop, in your editor or in another agent's CLI, turn on **Show sessions from other apps** in [Settings › Appearance](/settings/#sidebar). The sidebar's empty state has a **Show sessions from other apps** button for this too.
 
 With it on, a session running in your terminal shows up live: you see when it is working and when it waits for you, and you get a notification when a terminal session is waiting. Click any session to read it, or type below it to continue it in Seshboard.
 
@@ -70,8 +119,8 @@ Search across every conversation with <Kbd shortcut="search" />, and jump to any
 
 ## Settings
 
-- [Settings, General](/settings/#general): *On startup* picks what Seshboard shows when it opens: **Home** (the default), **The last session** or **New session**.
-- [Settings, Sidebar](/settings/#sidebar): the sidebar style, what collapsing it does, and **Show sessions from other apps**.
+- [Settings › General](/settings/#general): *On startup* picks what Seshboard shows when it opens: **Home** (the default), **The last session** or **New session**. **Run setup again** opens the setup.
+- [Settings › Appearance](/settings/#appearance): Minimal mode, the theme, the sidebar style and **Show sessions from other apps**.
 
 ## Next steps
 

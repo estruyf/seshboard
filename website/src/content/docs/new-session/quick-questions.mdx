@@ -1,6 +1,6 @@
 ---
 title: Quick questions
-description: Ask Claude something without picking a project, in a scratch folder of Seshboard's own.
+description: Ask Claude something without picking a project, in a folder Seshboard makes for it.
 ---
 
 import Kbd from '../../../components/Kbd.astro';
@@ -8,7 +8,7 @@ import Screenshot from '../../../components/Screenshot.astro';
 import { Aside } from '@astrojs/starlight/components';
 import Related from '../../../components/Related.astro';
 
-A quick question is a session without a project. Ask how a command works, draft a text or think something through, without picking a folder first. Claude works in a scratch folder of Seshboard's own, so there are no git options and nothing is added to your projects.
+A quick question is a session without a project. Ask how a command works, draft a text or think something through, without picking a folder first. Each question gets a folder of its own, so there are no git options and nothing is added to your projects.
 
 <Screenshot name="quick-question" alt="New session in Quick question mode: the strip above the message box says Quick question and No project or git. Claude works in a scratch folder, and the message box says Ask Claude anything" eager />
 
@@ -17,6 +17,7 @@ A quick question is a session without a project. Ask how a command works, draft 
 - Press <Kbd shortcut="session.question" /> anywhere.
 - In [New session](/new-session/form/), choose **Quick question** under the project list ("Ask without picking a project").
 - In the command palette, run *Quick question…*. It goes straight to the prompt, with no project to pick.
+- With [**Pick a project with @**](/new-session/form/#start-without-picking-a-project) on, start in New session without naming a project.
 - A `seshboard://new-session` link with `question=1` opens New session as a quick question. See [Links](/links/).
 
 ## Ask a question
@@ -37,12 +38,24 @@ What a quick question leaves out:
 
 You can still add it to the [queue](/new-session/queue/) from Start's menu, attach images and add files as context.
 
+## A folder for each question
+
+Every new question works in a folder of its own: `~/.seshboard/questions`, then the day and a few words from your question, such as `2026-12-14-nuphy-lighting`. What a question makes stays together, and questions don't see each other's files. Questions from before 1.6.0 stay where they were.
+
+### Move it to a project
+
+When Claude starts to build something in the folder, a line in the conversation says "This looks like a project. Move it to a folder of its own?"
+
+- **Move…** suggests a folder. Type another or pick one with **Choose…**, and leave **Start a git repository there** ticked if you want one. The folder becomes a project, and the conversation goes on there.
+- **Not now** hides the line for the moment.
+- **Don't ask for this question** hides it for good.
+
 ## Find your questions
 
-Quick questions are ordinary Claude Code sessions in one folder, so everything works as for any other session: the conversation, continuing it later, forking, search. Wherever a project's name would show, they show as **Questions**, such as in the [sidebar](/sessions/sidebar/). They are not listed as a project in New session or in the Projects view.
+Quick questions are ordinary sessions, so everything works as for any other session: the conversation, continuing it later, forking, search. Wherever a project's name would show, they show as **Questions**, such as in the [sidebar](/sessions/sidebar/). They are not listed as a project in New session or in the Projects view.
 
 <Aside>
-<Kbd shortcut="session.new" /> never opens New session on the scratch folder: it stays on the last project you picked.
+<Kbd shortcut="session.new" /> never opens New session on a question's folder: it stays on the last project you picked.
 </Aside>
 
 ## Settings

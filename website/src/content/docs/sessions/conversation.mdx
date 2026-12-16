@@ -29,29 +29,32 @@ Type in the message box and press <Kbd shortcut="composer.send" />. <Kbd shortcu
 
 - **Commands and skills:** type <Kbd shortcut="composer.commands" /> at the start of the message for your commands and skills, your own included. A command the session knows, such as `/design`, shows in the accent colour, so you can tell it from the prompt that goes with it. A path such as `/tmp` stays as it is.
 - **Ask about this session:** the **Ask** button next to **Send** (or `/btw` and a question) asks Claude about the session in a panel on the right, without adding it to the conversation, also while Claude works. See [Ask about this session](/sessions/ask/).
-- **Mention a file or a session:** type <Kbd shortcut="composer.mention" /> and pick a file from the list, or another session to [link it](/sessions/linking/): Claude then gets its branch, pull request, what it did and its last reply.
+- **Mention a file or a session:** type <Kbd shortcut="composer.mention" /> and pick a file from the list, or another session to [link it](/sessions/linking/): Claude then gets its branch, pull request, what it did and its last reply. It shows as a [tag](#tags) in your text.
 - **Code:** select text and type <Kbd keys="`" /> to wrap it as code: one line as `inline code`, several lines in a code block.
 - **Earlier messages:** <Kbd shortcut="composer.history" /> at the start of your text brings back what you sent before in this session. It only shows the session's own messages, and doesn't work in New session. On the first line, the first <Kbd keys="arrowup" /> takes the caret to the start, and the next one brings the message back. Esc goes back to what you were typing.
 - **Images:** paste them, drop them on the session, or click **Attach images** under the message box. The camera next to it, **Take a screenshot** (<Kbd shortcut="composer.screenshot" />), attaches a picture of part of your screen: see [Take a screenshot](/new-session/form/#attach-a-screenshot). Click an attached image to see it full size before you send, in the same viewer as the conversation's images: <Kbd keys="arrowleft|arrowright" /> go through the others, <Kbd keys="mod+c" /> copies and <Kbd keys="mod+s" /> saves. Images Claude reads or you attach show in the conversation.
 - **Right-click:** right-click in the message box, on the New session page too, for **Cut**, **Copy**, **Paste** and **Select all**. **Paste** also attaches an image on the clipboard.
 
+### Tags
+
+What you pick while you type stays in your message as a tag, with its icon and colour, at the place where you put it: a file or a session from the `@` list, an [issue or pull request](/sessions/github-issues/) from the `#` list, and a [long paste](#pasted-text). So you can write "compare this file with that one", and it still reads as a sentence. <Kbd keys="backspace" /> right after a tag takes the whole tag out, and so does its × when you point at it.
+
 ### Context
 
-Files you add as context show as chips above the message, each with a × to remove it. Claude gets them as references and reads them itself, so a large file stays small.
+Other things you add show as chips above the message, each with a × to remove it. Claude gets a file as a reference and reads it itself, so a large file stays small.
 
-- Pick a file from the `@` list.
 - Drop files and folders anywhere on the session. While you drag, the message box shows what a drop does: images are attached, other files and folders become context.
 - Choose **Add context** (<Kbd shortcut="composer.add-context" />, the paperclip, or *Add context…* in the command palette) to pick several files at once: <Kbd keys="space" /> picks, <Kbd keys="enter" /> adds. The list shows the files of the session's folder. For a file somewhere else, click **Choose in <Os mac="Finder" windows="File Explorer" />…** next to the search field and pick it there. On macOS you can pick folders there too.
+- Lines you add in [Files](/sessions/files/#lines-into-your-message), a failed check, and review comments from [Changes](/terminal-changes-git/changes/) are chips too.
 
-With the [VS Code companion](/vscode-companion/) you can send the lines you have selected in VS Code, problems and terminal output as chips too.
+With the [VS Code companion](/vscode-companion/) you can send the lines you have selected in VS Code, problems and terminal output as chips.
 
 ### Pasted text
 
-When you paste a long text (more than 2,000 characters or 25 lines), it goes in a **Pasted** card above the message instead of in the box, so the box stays quick and your own words stay easy to read. The card shows the first lines; hover it for its size.
+When you paste a long text (more than 2,000 characters or 25 lines), it shows as a **Pasted text** tag in your message instead of the whole text, so the box stays quick and your own words stay easy to read. A second one is **Pasted text 2**.
 
-- Click the card to read or change the text. **Save** (<Kbd keys="mod+enter" />) keeps your changes, **Remove** takes it out.
-- Hover the card and click × to remove it.
-- Claude gets the text after what you typed, under its label ("Pasted text", "Pasted text 2"). It stays with an unsent message, also after a restart.
+- Click the tag to read or change the text. **Save** (<Kbd keys="mod+enter" />) keeps your changes, **Remove** takes it out.
+- Claude gets the text in the place of the tag. It stays with an unsent message, also after a restart.
 
 A message holds up to 1,000,000 characters. For a larger file, drop the file on the message box instead: Claude reads the parts it needs from disk.
 
@@ -63,7 +66,7 @@ When Claude ends a turn with something like "say go" or "should I run the tests?
 - Press <Kbd shortcut="composer.take-reply" /> to put it in the box, so you can change it first.
 - Typing anything hides it.
 
-It shows only in an empty box, after a turn, and works on your [phone](/remote-access/) too. It is only for Claude Code sessions. Claude Code doesn't suggest a reply on the first turn, in plan mode or near your usage limit. To hide it, turn off **Suggested replies** in [Settings, Conversation](/settings/#conversation).
+It shows only in an empty box, after a turn, and works on your [phone](/remote-access/) too. It is for Claude Code and GitHub Copilot sessions. Claude Code doesn't suggest a reply on the first turn, in plan mode or near your usage limit. To hide it, turn off **Suggested replies** in [Settings › Conversation](/settings/#conversation).
 
 ### While Claude works
 
@@ -71,7 +74,7 @@ Replies stream in as Claude writes them. At the bottom of the conversation, the 
 
 Each session remembers where you were reading. Switch to another session and back, and the conversation opens where you left it, not at the end, so you can carry on. A session you left at its end opens at its end and follows new output.
 
-You can keep typing while it works. What <Kbd keys="enter" /> does is your choice in [Settings, Conversation](/settings/#conversation), under **While Claude is working**:
+You can keep typing while it works. What <Kbd keys="enter" /> does is your choice in [Settings › Conversation](/settings/#conversation), under **While Claude is working**:
 
 - **Queue** (the default): your message waits in **Up next**, above the message box, and goes when Claude finishes the turn.
 - **Steer:** Claude gets the message now and reads it at its next step. Claude isn't stopped.
@@ -79,7 +82,13 @@ You can keep typing while it works. What <Kbd keys="enter" /> does is your choic
 The send button says **Queue** or **Steer** to match. Its ▾ menu has both, plus **Send now**. <Kbd shortcut="composer.send-other" /> does the one Enter doesn't.
 
 - **Send now:** <Kbd shortcut="composer.send-now" />, or **Send now** in the ▾ menu, stops what Claude is doing and sends your message right away.
-- **Stop:** press Esc twice in the message box (<Kbd shortcut="claude.stop" />), or click **Stop**. The first Esc says "Press Esc again to stop", with the agent's name, and a second one within two seconds stops it. A stray Esc doesn't stop a turn. To stop with one Esc, turn off **Press Esc twice to stop** in [Settings, Conversation](/settings/#conversation). **Stop** always stops at once. It works the same for Claude, Copilot and Codex. Esc doesn't stop the agent while a dialog, menu or list is open.
+- **Stop:** press Esc twice in the message box (<Kbd shortcut="claude.stop" />), or click **Stop**. The first Esc says "Press Esc again to stop", with the agent's name, and a second one within two seconds stops it. A stray Esc doesn't stop a turn. To stop with one Esc, turn off **Press Esc twice to stop** in [Settings › Conversation](/settings/#conversation). **Stop** always stops at once. It works the same for every agent. Esc doesn't stop the agent while a dialog, menu or list is open.
+
+Stopping ends Claude's turn only. [What runs in the background](#background-tasks) goes on.
+
+### Run in background
+
+While Claude waits for a command or an agent to finish, you can send it to the background, so Claude goes on and is free for your next message. Press <Kbd shortcut="claude.background" />, pick **Run in background** in the send button's ▾ menu, or run *Run in background* from the command palette. It is there only while a command or an agent runs in front.
 
 ### Up next
 
@@ -102,17 +111,34 @@ Each run of tool calls is one line, like Claude Code: what Claude is doing right
 A command Claude runs without a description shows what it runs, not its script. A short command shows as it is, such as **Running npm test**. A long command or an inline script shows the program, such as **Running git** or **Running a Python script**. Open the step to see the whole command.
 
 - A **Tasks** pill above the message box shows Claude's to-do list ("Tasks 2 of 5"); click it to open the list.
-- A green pill above the message box lists what runs in the background, such as a long command or an agent, with a way to stop each one. Click a command's name to see its output in the [Commands panel](/sessions/commands/), or an agent's name to open it in the [Agents panel](/sessions/agents/).
-- A file Claude names in a reply, such as `src/search/suggestions.ts:69` or `/tmp/notes/plan.md` in plain text, is a link, and so is the **Show** or **Open** chip beside a tool run that read or changed a file. `file:///` links work too, and so do web addresses without `https://` (see [Links](/sessions/replies/#links)). Click a file link to open a Markdown, HTML or code file in [Files](/sessions/files/) (see [Preview files](/sessions/file-preview/)), or to show any other file in <Os mac="Finder" windows="File Explorer" />, where it is selected. <Kbd shortcut="transcript.file-link-other" /> opens it in your editor instead, at that line. Right-click it (or press <Kbd shortcut="context-menu" />) for **Open in Seshboard** (previewable files only), **Show in <Os mac="Finder" windows="File Explorer" />**, **Open in** your editor and **Copy path**, above the message's **Quote** and **Remember this…**. If the file is gone, the link turns red and says so. To change what a click does, change **Clicking a file link** in [Settings, Conversation](/settings/#conversation).
+- A green pill above the message box lists [what runs in the background](#background-tasks).
+- A file Claude names in a reply, such as `src/search/suggestions.ts:69` or `/tmp/notes/plan.md` in plain text, is a link, and so is the **Show** or **Open** chip beside a tool run that read or changed a file. `file:///` links work too, and so do web addresses without `https://` (see [Links](/sessions/replies/#links)). Click a file link to open a Markdown, HTML or code file in [Files](/sessions/files/) (see [Preview files](/sessions/file-preview/)), or to show any other file in <Os mac="Finder" windows="File Explorer" />, where it is selected. <Kbd shortcut="transcript.file-link-other" /> opens it in your editor instead, at that line. Right-click it (or press <Kbd shortcut="context-menu" />) for **Open in Seshboard** (previewable files only), **Show in <Os mac="Finder" windows="File Explorer" />**, **Open in** your editor and **Copy path**, above the message's **Quote** and **Remember this…**. If the file is gone, the link turns red and says so. To change what a click does, change **Clicking a file link** in [Settings › Conversation](/settings/#conversation).
 - Images in your messages show above the text, so **Show more** never hides them: one image at its own shape, two to four as thumbnails, and five or more as tiles with +N for the rest. Hover one for its type, size and pixel size.
 - Images open full size with a click. <Kbd keys="arrowleft|arrowright" /> (or the filmstrip at the bottom) step through all of a message's images, and in a reply through every image Claude returned in it. **Copy** (or <Kbd keys="mod+c" />) copies the image; in the conversation, right-click an image for **Copy image**.
 - Diagrams, charts and small tools the agent draws show where it made them: see [Visuals in replies](/sessions/visuals/).
 
 Quotes, alerts, task lists, [Mermaid diagrams](/sessions/replies/#mermaid-diagrams) and [maths](/sessions/replies/#maths) are drawn too: see [What replies show](/sessions/replies/).
 
-Prefer to see each tool call as its own card? Choose **Every step** in [Settings, Conversation](/settings/#conversation).
+A call that starts a session links to it: **Started “Fix the login test”**, with the computer's name when it runs on another one. Click it to go there. A start that waits for the focus limit or your usage says it waits in the queue.
+
+To read what Claude thinks while it works, turn on **Show thinking** in [Settings › Conversation](/settings/#conversation). Its thinking then shows open in the conversation, in faint italics, instead of folded into the activity line.
+
+Prefer to see each tool call as its own card? Choose **Every step** in [Settings › Conversation](/settings/#conversation).
 
 Once a turn has finished, [Skim](/sessions/skim/) (off by default) folds Claude's messages between tool calls into that line, says above the reply what changed, such as `+42 −7 · 3 files · 4m 12s`, and fades the sentences of a long reply that matter least.
+
+### Background tasks
+
+Claude can leave a long command, an agent, a [workflow](/sessions/agents/#workflows) or a monitor running while it goes on. The green pill above the message box says how many there are. Click it for the list: what each one is, how long it runs, and for an agent what it does now, with the commands it started under it.
+
+- Click a command's name to see its output in the [Commands panel](/sessions/commands/), or an agent's or a workflow's name to open it in the [Agents panel](/sessions/agents/).
+- **Stop** on a task ends that task. With more than one, **Stop all** ends them all.
+
+Stopping Claude's turn leaves these running. **Stop session** in the **⋯** menu ends them too.
+
+### When a setting stops Claude
+
+Some things Claude tries need a setting or a login first, such as the browser, scripts in pages, or agents across computers. The card under that call says what is off and has the switch for it, or **Sign in**. Turn it on and click **Try again**: Claude gets a message that it can go on. When the setting is on your [other computer](/other-computers/), the card names that computer and the setting there.
 
 ### Code blocks
 
@@ -137,7 +163,7 @@ A turn is your prompt and everything Claude does until it stops and waits for yo
 
 - **The time** is the time of day today, the day this week, and the date before that. Hover it for the full date and time, the duration and the tokens.
 - **The duration** is Claude's own time. Time a permission prompt, a question or a plan waited for your answer is left out, and shown in brackets: `48s (12s waiting on you)`. A turn you stopped says **Stopped after**, and a turn that ended on an error says **Failed after**, in red.
-- **The tokens** show when you choose them in [Settings, Conversation](/settings/#conversation). They count every reply in the turn, its agents' replies included. Hover or focus them for what they were made of: input, output, cache write and cache read, in the colours of the [Usage](/usage/) view, and the model when the turn used one. <Kbd keys="escape" /> closes it. Old sessions don't have token counts, so they show no tokens.
+- **The tokens** show when you choose them in [Settings › Conversation](/settings/#conversation). They count every reply in the turn, its agents' replies included. Hover or focus them for what they were made of: input, output, cache write and cache read, in the colours of the [Usage](/usage/) view, and the model when the turn used one. <Kbd keys="escape" /> closes it. Old sessions don't have token counts, so they show no tokens.
 
 While Claude works, the working line counts the same way: `Reading AGENTS.md · 0m 37s · 3.2k tokens`. While a prompt waits for you, it says **Waiting for you** and **paused**, and the clock stops.
 
@@ -145,11 +171,11 @@ When the API is overloaded, rate limited or fails, Claude Code tries again after
 
 Hover one of your prompts to see when you sent it, and from which phone or computer when it came from a [paired device](/remote-access/).
 
-In a narrow pane the line drops the tokens first, then the duration. To change what the line shows, or turn it off, use **Under each reply** in [Settings, Conversation](/settings/#conversation).
+In a narrow pane the line drops the tokens first, then the duration. To change what the line shows, or turn it off, use **Under each reply** in [Settings › Conversation](/settings/#conversation).
 
 ## Questions Claude asked
 
-When Claude asks you a question, the question and what you answered stay in the conversation after you answer, with the options you picked marked and anything you typed yourself.
+When Claude or another agent asks you a question, the question and what you answered stay in the conversation after you answer, with the options you picked marked and anything you typed yourself.
 
 ## Messages from other sessions
 
@@ -159,10 +185,10 @@ When another Claude Code session sends a message to this one, the conversation s
 
 Ask a session to start a new session for a separate task, or let it offer one for a fix it noticed on the way. A card in the session asks you first, in every permission mode:
 
-- **Allow** starts the new session in its own worktree. It shows under the session that asked in the [sidebar](/sessions/sidebar/), right away, while it starts.
+- **Allow** starts the new session in its own worktree, in the permission mode your new sessions use. **Ask before edits** becomes Accept edits there, so a session nobody watches doesn't stall. It shows under the session that asked in the [sidebar](/sessions/sidebar/), right away, while it starts.
 - **Deny** starts nothing.
 
-It works with Claude Code, Copilot, Codex and Antigravity. The [focus limit](/focus-limit/) and your usage limits apply as for any session: when one holds it, it waits in the [queue](/new-session/queue/).
+It works with every agent. The call in the conversation then links to the new session. See [Seshboard tools in sessions](/sessions/seshboard-tools/) for what else a session can do. The [focus limit](/focus-limit/) and your usage limits apply as for any session: when one holds it, it waits in the [queue](/new-session/queue/).
 
 ## Go back to a prompt
 
@@ -180,7 +206,7 @@ With the keyboard, <Kbd keys="tab" /> reaches the rail after the conversation. <
 
 Only your own prompts get a mark: not `/` commands, messages still in **Up next** or prompts Claude gave its agents. The rail shows from 3 prompts, in a pane at least 600 pixels wide, so it hides when panes are side by side and narrow. The keys work also when the rail is hidden. They don't work in a text field with text in it, where they select to the start or the end of the text; in an empty message box they do.
 
-To hide the rail, turn off **Show prompt outline** in [Settings, Conversation](/settings/#conversation).
+To hide the rail, turn off **Show prompt outline** in [Settings › Conversation](/settings/#conversation).
 
 ## Change the model, mode and effort
 
@@ -281,6 +307,14 @@ If the session is still open somewhere else, such as a terminal, Seshboard says 
 
 Seshboard stops its own Claude Code processes when it quits, restarts or updates, also those of a session with a task in the background, so a session doesn't look open elsewhere afterwards. If one still runs after a crash, sending stops it and continues the same session instead of forking it.
 
+### After /clear
+
+`/clear` starts a new conversation in the same session. The session keeps its name, pin, queue and settings, and the pane, its window and your phone follow it.
+
+### When its folder is removed
+
+When the session's worktree is gone, for example because an agent cleaned it up, the session moves to the project's main folder and a line in the conversation says so ("Folder … was removed, now running in …"). You can go on from there.
+
 ## When Claude Code fails
 
 When Claude Code stops with an error, a notice above the message box says why, in full. A long message shows its first lines, with **Show all**. Click **×** to hide the notice.
@@ -299,7 +333,7 @@ When Claude Code's login expired or was removed, the session says **Claude Code 
 
 - **Agents:** the agents Claude starts, background ones included, show in the [Agents panel](/sessions/agents/) next to the conversation. Open it with the **Agents** button in the header, or from the background tasks above the message box.
 - **Commands:** the commands Claude runs in the background, and monitors, show in the [Commands panel](/sessions/commands/) with their output, live while they run.
-- **Tools:** the blocks button under the message box (or *Tools: MCP servers, skills, agents, plugins* in the command palette) opens the session's **MCP servers**, **Skills & commands**, **Agents** and **Plugins**. MCP servers show their status and tools; while the session runs in Seshboard, you can turn a server on or off, or reconnect it. Added an MCP server to your Claude Code settings or the project's `.mcp.json` after the session started? The refresh button at the top of Tools reloads the session's MCP servers and plugins, so its next message can use the new server. A session that isn't running asks Claude Code again instead. *Reload MCP servers* in the [command palette](/command-palette/) does the same for every running session: one that is working reloads when its turn ends. With **Use Claude in Chrome** on in [Settings › General](/settings/#new-sessions), sessions you start or resume list **claude-in-chrome** here, with the browser tools of the Claude in Chrome extension.
+- **Tools:** the blocks button under the message box (or *Tools: MCP servers, skills, agents, plugins* in the command palette) opens the session's **MCP servers**, **Skills & commands**, **Agents** and **Plugins**. MCP servers show their status and tools; while the session runs in Seshboard, you can turn a server on or off, or reconnect it. Added an MCP server to your Claude Code settings or the project's `.mcp.json` after the session started? The refresh button at the top of Tools reloads the session's MCP servers and plugins, so its next message can use the new server. A session that isn't running asks Claude Code again instead. *Reload MCP servers* in the [command palette](/command-palette/) does the same for every running session: one that is working reloads when its turn ends. With **Use Claude in Chrome** on in [Settings › New sessions](/settings/#new-sessions), sessions you start or resume list **claude-in-chrome** here, with the browser tools of the Claude in Chrome extension.
 
 <Screenshot name="tools" alt="The Tools dialog on the MCP servers tab: each server with its status and number of tools, and tabs for skills and commands, agents and plugins" />
 
@@ -329,11 +363,12 @@ Click the **×** in the header (or *Close session* in the command palette) to go
 
 ## Settings
 
-- [Settings, Conversation](/settings/#conversation): **Summarised** (the default) shows each run of tool calls as one line; **Every step** shows each tool call as its own card.
+- [Settings › Conversation](/settings/#conversation): **Summarised** (the default) shows each run of tool calls as one line; **Every step** shows each tool call as its own card.
 - **Conversation view**: **Full** (the default) or **Skim**, and **Let the agent mark its key sentences**. See [Skim](/sessions/skim/).
 - **Show prompt outline** (on by default) shows the rail of your prompts beside the conversation.
+- **Show thinking** (off by default) shows the agent's thinking open in the conversation.
 - **Press Esc twice to stop** (on by default): the first Esc only asks you to press it again. Off, one Esc stops the agent.
-- **Suggested replies** (on by default) offers the reply Claude Code expects after a turn. See [Suggested replies](#suggested-replies).
+- **Suggested replies** (on by default) offers the reply the agent expects after a turn, for Claude Code and Copilot. See [Suggested replies](#suggested-replies).
 - **Under each reply** sets the line under each turn: **Nothing**, **Time**, **Time and duration** (the default) or **Time, duration and tokens**.
 - Each project's defaults for model, effort and mode are on its [Settings tab](/projects/settings/).
 

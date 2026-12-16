@@ -20,7 +20,7 @@ Claude Code keeps what it learns about a project as *memory*: small Markdown fil
 
 Seshboard writes memory where Claude Code already looks, in the format it already uses. Memory works the same in `claude` in a terminal, the VS Code extension and the desktop app, and keeps working if you uninstall Seshboard. Nothing in Seshboard's own database is the source of truth.
 
-Seshboard never changes a memory on its own: every change is one you start. It never stages, commits or pushes anything.
+Seshboard never changes a memory on its own: every change is one you start, or one that [sync](/settings/sync/) brings in from another computer of yours. It never stages, commits or pushes anything in your projects.
 
 ## Open it
 
@@ -34,7 +34,7 @@ Seshboard never changes a memory on its own: every change is one you start. It n
 | What | Where | Loaded |
 |---|---|---|
 | A project's memory | `<config folder>/projects/<project>/memory/`, for each [Claude profile](/settings/claude-profiles/). A repository and all its worktrees share one folder. | The start of its `MEMORY.md` in every session; the other files when Claude reads them. |
-| Personal memory | One folder you choose (by default <code><Os mac="~/Library/Application Support/Seshboard/memory" windows="%APPDATA%\Seshboard\memory" /></code>) | Through one line in each profile's `CLAUDE.md`. See [Personal memory](/memory/personal-memory/). |
+| Personal memory | One folder you choose (by default <code><Os mac="~/Library/Application Support/Seshboard/memory" windows="%APPDATA%\Seshboard\memory" /></code>) | Through one line in each profile's `CLAUDE.md`. [Your other agents](/memory/personal-memory/#use-it-in-your-other-agents) can read it too. |
 | Project instructions | `CLAUDE.md` (at the root, else `.claude/CLAUDE.md`), `CLAUDE.local.md`, `.claude/rules/*.md`, `CLAUDE.md` in subfolders, `.claude/agent-memory/` | See [What loads in a session](/memory/what-loads/). |
 | Your own instructions | `<config folder>/CLAUDE.md` and `<config folder>/rules/` (`~/.claude/` for the built-in profile) | In every project. |
 
@@ -69,7 +69,8 @@ The sidebar groups sessions in this order: …
 - [Add and edit memory](/memory/adding-memory/), or save a part of a conversation with **Remember this**.
 - [Link memories and search them](/memory/links-and-search/).
 - [Share a memory with the team](/memory/share-with-the-team/) as project instructions.
-- [Keep personal memory](/memory/personal-memory/) that loads in every project, and sync it.
+- [Keep personal memory](/memory/personal-memory/) that loads in every project, and use it in Codex, GitHub Copilot, Antigravity and Mistral Vibe too.
+- [Sync](/settings/sync/) your personal memory and your projects' memory with your other computers.
 - [Import memory from the Claude app](/memory/import/).
 - [Check memory's health](/memory/health/).
 
@@ -79,8 +80,8 @@ Deleting a memory moves it to the <Os mac="Trash" windows="Recycle Bin" />, with
 
 ## Settings
 
-Your personal memory folder and the line that loads it are in [Settings › Memory](/settings/#memory).
+Your personal memory folder, the line that loads it and the switches for your other agents are in [Settings › Memory](/settings/#memory).
 
 ## Related
 
-<Related pages={['memory/what-loads', 'memory/adding-memory', 'projects/memory', 'settings/claude-profiles']} />
+<Related pages={['memory/what-loads', 'memory/adding-memory', 'memory/personal-memory', 'projects/memory', 'settings/sync']} />

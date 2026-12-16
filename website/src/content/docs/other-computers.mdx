@@ -1,6 +1,6 @@
 ---
 title: Other computers
-description: Follow and steer the sessions of a paired computer from Seshboard on this one, in the same sidebar, and start new sessions there.
+description: Follow and steer the sessions of a paired computer from Seshboard on this one, start sessions there, and let agents and companions work across both.
 sidebar:
   badge: New
 ---
@@ -11,7 +11,9 @@ import Os from '../../components/Os.astro';
 import Related from '../../components/Related.astro';
 import { Steps } from '@astrojs/starlight/components';
 
-Your sessions run on your desktop, and you sit at your laptop. Pair the two, and the desktop's sessions show in your laptop's sidebar, next to its own. Claude keeps running on the computer that has the session; you follow and steer it from the other one.
+Your sessions run on your desktop, and you sit at your laptop. Pair the two, and the desktop's sessions show in your laptop's sidebar, next to its own. The agent keeps running on the computer that has the session; you follow and steer it from the other one. Agents can work across both too: see [Agents across computers](#agents-across-computers).
+
+To have the same settings, skills and memory on both, set up [sync](/settings/sync/). Pairing and sync don't need each other.
 
 Seshboard on another computer pairs with this one as a phone does, through [Remote](/remote-access/).
 
@@ -22,23 +24,29 @@ The computer that runs the sessions needs Remote on, with a tunnel: see [Choose 
 <Steps>
 
 1. On the computer that runs the sessions, turn Remote on, click **Pair a device**, then **Copy link**.
-2. On the other computer, open Settings → Remote (or *Connect to another computer…* in the command palette), paste the link under **Other computers** and click **Connect**.
+2. On the other computer, open **Settings › Remote** (or run *Connect to another computer…* in the command palette), paste the link under **Other computers** and click **Connect**.
 3. Both computers show the same 6 digits. Click **Allow** on the first one if they match.
 
 </Steps>
 
-The computer you paired shows under **Paired devices** on the first one, like a phone, and under **<Os mac="Connected to this Mac" windows="Connected to this PC" />** while it is connected. See [Who is connected now](/remote-access/#who-is-connected-now).
+### Pair both ways
+
+A pairing goes one way: the second computer reaches the first. To have both reach each other, keep **Also let it reach this computer** ticked when you click **Connect**. It shows when Remote is on and running on the computer you are at. The other computer then pairs back in one go. Check that the code in **Let mystic reach this computer?** is the same, and click **Allow**.
+
+Already paired one way? The computer's row then says it can't reach this computer, with **Let it reach this computer**. Click it, then **Allow**.
+
+**Other computers** shows each computer once, also when the two are paired both ways. A computer that only reaches into this one, or that runs an older Seshboard, shows under **Paired devices**, like a phone. While it is connected, it is also under **<Os mac="Connected to this Mac" windows="Connected to this PC" />**: see [Who is connected now](/remote-access/#who-is-connected-now).
 
 ## Its sessions in your sidebar
 
-<Screenshot name="computers-session" alt="A session on the computer mystic open in the normal view: a violet line along the top, on mystic in the header, the terminal and Changes buttons greyed out, tool calls folded into one line, an Allow Bash? card above the message box, and in the sidebar the remote sessions with a mystic chip and the Computers strip with This Mac and mystic" />
+<Screenshot name="computers-session" alt="A session on the computer mystic open in the normal view: a violet line along the top, on mystic in the header, the terminal and Changes buttons greyed out, tool calls folded into one line, an Allow Bash? card above the message box, and in the sidebar the remote sessions with a mystic chip" />
 
-The other computer's sessions sit in your sidebar, in the same groups as yours: **Needs you**, **Working**, **To review** and so on. Violet marks everything on another computer, and nothing else uses it:
+The other computer's sessions sit in your sidebar, in the same groups as yours: **Waiting for you**, **Working**, **To review** and so on. Violet marks everything on another computer, and nothing else uses it:
 
 - the project icon has a small monitor badge;
 - the second line of the row ends with a chip with the computer's name, such as **mystic**.
 
-When that computer has more than one Claude profile, the row's left line has the profile's colour, as your own sessions do. A profile with the same name here, such as Personal or Work, gets this computer's colour, so one account looks the same everywhere. Otherwise it keeps the colour the other computer gave it.
+When that computer has more than one profile, the row's left line has the profile's colour, as your own sessions do. A profile with the same name here, such as Personal or Work, gets this computer's colour, so one account looks the same everywhere. Otherwise it keeps the colour the other computer gave it.
 
 Click a row to open the session in the normal view. A violet line runs along the top, and the header says **on mystic**. It opens in a pane like your own sessions, so you can put it next to one of yours or next to another computer's: see [Split view](/sessions/split-view/). Read the conversation as it happens, answer what Claude asks with the same keys as on your own sessions, send a message, and **Stop** a turn. While Claude works there, sending works as on [your own sessions](/sessions/conversation/): <Kbd keys="enter" /> queues or steers, as set under **While Claude is working** in [Settings, Conversation](/settings/#conversation), <Kbd shortcut="composer.send-other" /> does the other one, and <Kbd shortcut="composer.send-now" /> stops Claude and sends at once. The send button's ▾ menu has all three. A message you queue waits in Up next, right above the message box, with **Send now**. Steer and Send now need this version of Seshboard on the other computer. Drag a message in Up next, or press <Kbd shortcut="upnext.move" /> on it, to change its place, as on your own sessions. That needs this version there too. When the turn ended but a background command or agent still runs there, the end of the conversation says so in green, and a green pill above the message box lists each task with a **Stop** for it, as on your own sessions. Runs of tool calls fold into one line, such as *Read 4 files · Edited ContentOverview.tsx +42 −6*. Click it to see each step.
 
@@ -67,7 +75,8 @@ Right-click a remote session for **Open**, **Open beside**, **Pin**, **Done**, *
 ## What you can do in its sessions
 
 - **Quote** text you select, or right-click a message to quote it. **Read** under a finished reply opens [reading mode](/sessions/conversation/#reading-mode), with **Reply with quote** and **Ask about this**.
-- The [catch-up](/sessions/catch-up/) shows over the conversation when catch-up summaries are on, and **Ask about this session** asks Claude on that computer.
+- The [catch-up](/sessions/catch-up/) shows over the conversation when catch-up summaries are on, and **Ask about this session** asks the agent on that computer.
+- **Suggested replies** work there too: pick one to send it.
 - **Changes** lists what isn't committed there, with each file's diff, and **Commit** commits it there. It doesn't push.
 - Type `/` in the message box for that session's skills and commands, after your [saved prompts](/sessions/saved-prompts/), as in a session here. Pick one and it goes in the box, ready for its arguments.
 - In the message box, <Kbd keys="shift+enter" /> on a list item (`- `, `2. `, `- [ ] `) starts the next one, and on an empty item ends the list.
@@ -95,27 +104,43 @@ To send images or files with a message, click the paperclip button under the mes
 
 ## Its name, colour and page
 
-In **Settings › Remote › Other computers**, each row has the notifications choice, **Open** and **⋯**:
+In **Settings › Remote › Other computers**, each row has the computer's icon in its colour, how it is connected, its version, the notifications choice, **Open** and **⋯**. Under it are two lines that say [what agents may do](#choose-what-agents-may-do), one for each direction.
 
 - **Rename** gives a paired computer a name of its own here. Clear it to go back to the name it gives itself. **Colour** picks its colour, for its chips, the badge on its projects and the line over its sessions. Only this computer sees them.
-- **Open** shows its page: what needs you, with the longest wait to answer right on the page, what is working, and its recent sessions by project. The line under its name says which Seshboard version it runs. When it is offline, the page shows the last list it sent, dimmed.
-- **⋯** also has **Check for updates**, **Update to…**, **Copy its address**, **Reconnect** and **Remove**.
+- **Open** shows its page: what needs you, with the longest wait to answer right on the page, what is working, the sessions [linked](#link-two-sessions) with one here, and its recent sessions by project. **New session on mystic** starts one there. The line under its name says which Seshboard version it runs. When it is offline, the page shows the last list it sent, dimmed.
+- **⋯** also has **Check for updates**, **Update to…**, **Copy its address**, **Reconnect** and **Remove**. Remove ends the pairing both ways.
 
 ### Choose its notifications
 
-The bell on its row picks which of its notifications show here: **All** (needs you, finished and failed), **Only mine** (all of them, but only for sessions you started there or acted on from this computer), **Needs you** or **Off**. Its sessions still show in the sidebar. When it isn't All, the bell says which.
+The bell on its row picks which of its notifications show here: **All** (needs you, finished and failed), **Only mine** (all of them, but only for sessions you started there or acted on from this computer), **Needs you** or **None**. Its sessions still show in the sidebar. When it isn't All, the bell says which.
 
 ### Update it from here
 
-Each row shows the computer's version. **Update** shows when that computer is behind, even before it has seen the new version, as long as this computer knows about it. Update it right away, or once its sessions are idle. Whoever is on the other computer gets a notification that says who started the update.
+Each row shows the computer's version. **Update** shows when that computer is behind, even before it has seen the new version, as long as this computer knows about it. When sessions work there, you choose **Update when it's idle** or **Update now**. Whoever is on the other computer gets a notification that says who started the update.
 
 ## Filter by computer
 
 <Screenshot name="computers-sidebar" alt="The sidebar with sessions from This Mac and from mystic in the same groups, each remote one with a monitor badge on its icon and a mystic chip" width={320} />
 
-The **Computers** strip, in the **Computers** menu on the [rail](/sessions/rail/) (rest the pointer on it, or click it), has a chip for <Os mac="This Mac" windows="This PC" /> and one for each paired computer, with a green dot when it is connected and, in pink, how many of its sessions need you. Click a chip to show only that computer's sessions. Click it again to show all of them. In the project menu (**All projects ▾**), **Show sessions from** has a checkbox for each computer, and the other computers' projects are listed with their chip. The command palette has **Show only mystic** for each connected computer. Each window keeps its own filter.
+Rest the pointer on **Computers** on the [rail](/sessions/rail/), or click it, for the list of your computers: <Os mac="This Mac" windows="This PC" /> first, then each paired one. It shows how each is connected, in pink how many of its sessions need you, and how many are linked with one here.
 
-On a shared computer, the chip switches between your sessions and everyone's. Right-click it, or click the ▾ that shows on hover, to pick **Mine** or **All**, kept for each computer. While Mine is on, a person shows after the computer's name. Mine shows the sessions you started there from this computer, and the ones you sent a message to, answered or resumed from here. The chip's menu says how many it hides, and a search still finds them. In **All**, other people's sessions say who started them, after the branch. The chips that don't fit fold into **+N**.
+- **The check box** shows or hides that computer's sessions in the sidebar.
+- **All** or **Mine** is for a computer you share. **Mine** lists the sessions you started there from this computer, and the ones you sent a message to from here. **All** lists everyone's, and says who started them.
+- **⋯**, or a right-click, has **Open page**, **Notifications** and **Show only mystic's sessions**.
+
+The line at the top says what is hidden, and **Show all** lists everything again. A search still finds the hidden ones. Each window keeps its own filter.
+
+The same check boxes are in the project menu (**All projects ▾**), under **Show sessions from**. The command palette has **Show only mystic** for each connected computer.
+
+### Add to my sessions
+
+To keep someone else's session in your list while **Mine** is on, right-click it in the sidebar and choose **Add to my sessions**. **Remove from my sessions** takes it out again. Both have **Undo**.
+
+### Group by computer
+
+Click the view button beside the project menu and pick **Computer** under **Group by**. This computer comes first, then the paired ones by name. Click a computer's header to fold its sessions, or choose **Collapse all computers** in the same menu. See [The sidebar](/sessions/sidebar/).
+
+### Find a session
 
 **Filter sessions** in the sidebar's header finds them by title, project, branch or computer name. Go to session in the command palette (<Kbd shortcut="palette.goto" />) and <Kbd shortcut="session.next-needs-you" /> include them too.
 
@@ -125,9 +150,67 @@ On a shared computer, the chip switches between your sessions and everyone's. Ri
 
 In New session, **Run on** picks the computer. Its projects fill the project list, and **Start on mystic** starts the session there. With **New worktree**, **Branch from** picks the branch the worktree starts from, and the branch menus list that computer's remote branches too. New session keeps one unsent prompt for each computer, also after a restart. See [Run on another computer](/new-session/form/#run-on-another-computer). **New session on mystic…** in the command palette opens it with that computer picked. **Run as** has **Orchestrator** too: the [orchestrator](/sessions/orchestrator/#on-your-phone-and-other-computers) runs on that computer, and its overview shows above its conversation here.
 
-A session can start one there for you too: ask it to "run the tests on mystic". See [Seshboard tools in sessions](/sessions/seshboard-tools/#on-another-computer).
+A session can start one there for you too: ask it to "run the tests on mystic". See [Agents across computers](#agents-across-computers).
 
-With [Clone from GitHub](/projects/clone-from-github/#on-another-computer) on here, **Clone from GitHub…** clones a repository on that computer, into its own **Clone into** folder, adds it as a project there and starts the session in it. Clone from GitHub has to be on in Settings › Projects on that computer too, and it needs this version of Seshboard there.
+With [Clone from GitHub](/projects/clone-from-github/#on-another-computer) on here, **Clone from GitHub…** clones a repository on that computer, into its own **Clone into** folder, adds it as a project there and starts the session in it. Clone from GitHub has to be on in **Settings › Projects and sessions** on that computer too, and it needs this version of Seshboard there.
+
+## Agents across computers
+
+A session here can work on a computer you paired. Ask it in your own words:
+
+- "Run the Windows smoke test on mystic and tell me what fails."
+- "Find the session on mystic that fixed the login page, and read what it changed."
+- "Ask that session to rebase its branch, and wait for its answer."
+
+The agent finds the project there by its Git remote, so the folder can differ. Starting a session asks you first, on a [card](/sessions/seshboard-tools/#the-card). The new session runs on the other computer, with that computer's profiles, focus limit and usage limits, and shows under the one that asked.
+
+The session that started it hears back each time its turn ends, and can send it a follow-up. The call in the conversation links to the session it started: click it to go there. A message for a computer that is offline waits for up to a day.
+
+### Choose what agents may do
+
+Each computer decides what it lets in. In **Settings › Remote › Other computers**, a computer's row has two lines:
+
+- **Agents here on mystic**: what sessions on this computer may do there.
+- **Agents on mystic here**: what sessions there may do on this computer.
+
+| Level | What it allows |
+|---|---|
+| **Off** | Nothing. |
+| **Start** (the default) | Start sessions, and read the ones they started. |
+| **Read** | Start, find and read any session. |
+| **Message** | Start, read and message sessions. |
+
+Both computers have a say: the lower of the two levels counts, and the row says which one applies.
+
+Click **Agents on mystic here** for the rest of what you let in:
+
+- **Every project**, or only the ones you pick.
+- **Sessions they start run at most with**: the highest permission mode such a session may have. With **Its own default**, the session uses the project's or profile's own mode.
+- **Companions here take work from mystic** and **Accept your approvals passed on from mystic**, at the Message level. Both are off until you turn them on.
+
+Changes save at once. **Let agents work across computers**, above the list, turns all of it off and on. It is on for a new setup. If you paired a computer before version 1.6.0, it starts off. Turn it on once on each computer.
+
+### Link two sessions
+
+**Link with a session…** in a session's **⋯** menu lets the agents of two sessions message each other and wait for each other's replies, on one computer or on two. It suits work in two halves, such as an API on one computer and the app that uses it on the other.
+
+The list has this project's sessions here and on your connected computers. Across computers, both sides need the **Message** level. The header of each session then says *Linked with…*: click it for **Open**, **Pause** and **Unlink**. See [Link sessions](/sessions/linking/#let-two-sessions-message-each-other).
+
+### Hand work to a companion there
+
+A [companion](/companions/overview/) on this computer can hand a task to a companion on another one, such as work in a project that only that computer has. The other companion does it with its own projects, rules and sessions, and its reply comes back.
+
+Turn this on at the computer that does the work: set **Agents on … here** to **Message** and tick **Companions here take work from …**.
+
+You can also write to it yourself. Start a message with `@` and the companion's name: companions on your other computers are in the list, with the name of their computer. Their faces can be on the rail too.
+
+### Approvals you pass on
+
+A companion can [pass on your approval](/companions/jobs/), such as "commit and push to dev", to a session it started. It asks you on a card with the exact words. When that session runs on another computer, the other computer can't see your card, so it refuses until you tick **Accept your approvals passed on from …** there. Tick it only for a computer whose cards you trust as your own. It covers only the sessions that agent started.
+
+### So they don't go on without you
+
+Under **Messages between sessions** you set how much two sessions may say to each other: **At most this many an hour** (20) and **At most this many before you write again** (8). At the limit, the messages stop until you send one yourself or the hour is over.
 
 ## Its tokens in Usage
 
@@ -141,12 +224,12 @@ Its sessions stay in the sidebar, dimmed, with when it was last seen: *mystic is
 
 ## When a computer can't be read
 
-When a computer sends sessions this version can't read, for example because it runs an older or newer Seshboard, they are left out instead of leaving the window empty. The computer's page and its chip in the sidebar say what happened. Updating Seshboard on both computers fixes it.
+When a computer sends sessions this version can't read, for example because it runs an older or newer Seshboard, they are left out instead of leaving the window empty. The computer's page and its row in the **Computers** menu say what happened. Updating Seshboard on both computers fixes it.
 
 ## Reconnect or remove
 
-When the computer's tunnel gets a new address, click **Reconnect a paired device** on it, **Copy link**, and paste that link under **Other computers** too. **Open** shows a computer's page, and **Remove** takes it off this list. To stop a computer from reaching yours, **Revoke** it under **Paired devices** on yours. See [Paired devices, Rename and Revoke](/remote-access/#paired-devices-rename-and-revoke).
+When the computer's tunnel gets a new address, click **Reconnect a paired device** on it, **Copy link**, and paste that link under **Other computers** too. **Remove** in a computer's **⋯** menu takes it off the list, in both directions. To stop a computer that only reaches into yours, **Revoke** it under **Paired devices**. See [Paired devices, Rename and Revoke](/remote-access/#paired-devices-rename-and-revoke).
 
 ## Related
 
-<Related pages={['remote-access', 'sessions/split-view', 'new-session/form', 'usage']} />
+<Related pages={['remote-access', 'settings/sync', 'sessions/linking', 'companions/overview', 'sessions/seshboard-tools', 'sessions/split-view', 'usage']} />

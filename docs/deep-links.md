@@ -81,7 +81,7 @@ Browser pickers send links here. [LinkLane](https://github.com/estruyf/LinkLane)
 ```text
 seshboard://companion?name=Nova
 seshboard://companion?id=6f1c2a8e-5b7d-4e3a-9c10-2d4e6f8a0b1c
-seshboard://companion?name=Innie&computer=involv-elio&message=Ship%20it
+seshboard://companion?name=Atlas&computer=studio&message=Ship%20it
 ```
 
 Opens the companion as a click on its face on the rail does: its own view for a companion on this computer, its chat on the other computer for a paired computer's.

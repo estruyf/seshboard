@@ -11,9 +11,9 @@ import Related from '../../../components/Related.astro';
 import Screenshot from '../../../components/Screenshot.astro';
 import { Aside } from '@astrojs/starlight/components';
 
-Use the **Sessions** tab when you want one project's work on its own, without the sessions of your other projects around it. It lists every session in that project, grouped the same way as the [sidebar](/sessions/sidebar/). Prompts queued for the project are at the top, and archived sessions are at the end.
+Use the **Sessions** tab when you want one project's work on its own, without the sessions of your other projects around it. It lists every session in that project, grouped the same way as the [sidebar](/sessions/sidebar/). Prompts queued for the project are at the top, and the sessions in Done are at the end.
 
-<Screenshot name="project-sessions" alt="The Sessions tab of acme-store: queued prompts at the top, then sessions under Needs you, Working and Today, with Archived closed at the bottom" eager />
+<Screenshot name="project-sessions" alt="The Sessions tab of acme-store: queued prompts at the top, then sessions under Waiting for you, Working and Open, with Done closed at the bottom" eager />
 
 ## Open it
 
@@ -34,7 +34,7 @@ The project's [schedules](/new-session/schedules/) come next, under **Schedules*
 
 ### Sessions
 
-The project's sessions are in the same groups as the sidebar: <Pill tone="needs-you">Needs you</Pill> first, then <Pill tone="working">Working</Pill>, **Pinned**, and **Today**, **Yesterday** and **Earlier**. Each row looks and works like a sidebar row:
+The project's sessions are in groups like the sidebar's: <Pill tone="needs-you">Waiting for you</Pill> first, then <Pill tone="working">Working</Pill>, **Pinned**, **Reminders**, **To review** and **Open**. Each row looks and works like a sidebar row:
 
 - Click a session to open it.
 - <Kbd shortcut="sidebar.open-beside" /> opens it beside the current session, in [split view](/sessions/split-view/).
@@ -45,7 +45,7 @@ A row that needs you says what it waits for, such as a permission or a question.
 
 ### Done
 
-Sessions that have been quiet for the days set in [Settings › Sessions](/settings/sessions/), or that you marked done, are under **Done** at the end. Click its header to open or close it. It starts closed, unless the project has no other sessions. A session in Done comes back when there is something new. See [Archived](/sessions/archived/).
+Sessions that have been quiet for the days set in [Settings › Projects and sessions](/settings/sessions/), or that you marked done, are under **Done** at the end. Click its header to open or close it. It starts closed, unless the project has no other sessions. A session in Done comes back when there is something new. See [Done](/sessions/archived/).
 
 ### No sessions yet
 
@@ -53,7 +53,7 @@ A project without sessions says so, with a **New session** button. You can also 
 
 ## Settings
 
-The groups follow the sidebar. **Settings → Sidebar** changes how rows look. See [Settings](/settings/#sidebar).
+**Sidebar style** in [Settings › Appearance](/settings/#appearance) changes how the rows look here too.
 
 ## Related
 

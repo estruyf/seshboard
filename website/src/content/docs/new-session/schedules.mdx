@@ -1,6 +1,6 @@
 ---
 title: Schedules
-description: Start a session from a prompt once, or at set times every day, on weekdays, on the days you pick or once a month.
+description: 'Start a session from a prompt once, or at set times: every day, on weekdays, every few weeks, once a month or several times a day.'
 sidebar:
   badge: New
 ---
@@ -42,13 +42,15 @@ After **Schedule…**, Start's ▾ menu has **Start when…**. It starts the pro
 | Field | What it does |
 |---|---|
 | **Name** | Filled in from the prompt's first line. Each run's session is titled with it and the day, such as "Review open pull requests · Mon 19 Oct". |
-| **Repeat** | **Once**, **Every day**, **Monday to Friday**, **Every week** or **Every month**. **Once** shows a **Date** field, and a new schedule starts an hour from now, so "run this in an hour" is two clicks. **Every week** shows a toggle for each day (M T W T F S S), with today on. **Every month** shows a **Day** field, from 1 to 31. |
+| **Repeat** | **Once**, **Every day**, **Monday to Friday**, **Every week** or **Every month**. **Once** shows a **Date** field, and a new schedule starts an hour from now, so "run this in an hour" is two clicks. **Every week** shows a toggle for each day (M T W T F S S), with today on, and how often: every week, or every 2, 3 or 4 weeks from a date you pick. **Every month** runs **On day** 1 to 31, **On the** first to fourth or last weekday or working day, or **On the last day**. |
 | **At** | The time, shown the way your computer shows times. Next to it, the rule in words: "Once on Tue 20 Oct at 09:00", "Weekdays at 08:00", "Mondays and Thursdays at 09:30", "On the 1st at 10:00". |
+| **During the day** | **Repeat during the day** runs it again after its first time: every 15 or 30 minutes, every hour, or every 2, 3 or 6 hours, until the time you set. Not for **Once**. |
 | **If missed** | **Run when Seshboard starts** (the default) or **Skip it**. See [Missed runs](#missed-runs). |
+| **Ends** | **Never**, **On a date** (the last run on or before it) or **After a number of runs**. Not for **Once**. |
 | **Next runs** | The next three runs, such as "Tue 20 Oct 08:00". They change as you edit the rule, so you can check it. |
 | **Runs with** | The project, the worktree or branch, the model, effort, mode and profile, from New session. To change them, use **Edit…** (see [Change a schedule](#change-pause-or-delete)). |
 
-A day of the month that a month doesn't have, such as the 31st in a 30-day month or the 29th of February, runs on that month's last day.
+A day of the month that a month doesn't have, such as the 31st in a 30-day month or the 29th of February, runs on that month's last day. Working days are Monday to Friday; holidays are not known.
 
 <Aside type="caution">
 With the mode on **Ask before edits** (Claude Code's default), the dialog says: "Claude stops at the first permission it needs and waits for you. Pick Accept edits or Auto to let it work on." A schedule runs while you may be away, so a run that asks waits until you are back. The dialog doesn't change the mode for you.
@@ -68,7 +70,7 @@ Each row shows:
 - the project's icon and the schedule's name;
 - the rule in words, after the repeat icon;
 - the last run: "Last: Mon 19 Oct" with a check, which opens that run's session. When a run didn't start, it says why instead: "Skipped Tue 08:00: the last run was still working", "Missed Mon 08:45" or "Folder not found";
-- on the right, the next run, such as "Next: Tomorrow 08:00", or **Paused**;
+- on the right, the next run, such as "Next: Tomorrow 08:00", or **Paused**. One that reached its end says **Ended**;
 - **Run now** and a **⋯** menu.
 
 A schedule set to **Once** leaves the lists after its run. [Upcoming](/sessions/upcoming/#history) shows its run under **History** for 7 days, then Seshboard removes it. The session it started keeps the repeat icon.
@@ -85,7 +87,7 @@ A run never asks you anything, since nobody may be there:
 
 - **The last run is still busy.** When the session of the last run is still working, or waiting for you, this run is skipped. The row says "Skipped Tue 08:00: the last run was still working", and a notification says it was skipped.
 - **The focus limit.** At the [focus limit](/focus-limit/), the run goes to the [queue](/new-session/queue/) as an item that [starts by itself](/new-session/queue/#start-by-itself). It starts when a slot frees. A notification says "Scheduled: Review open pull requests is in the queue", with the reason.
-- **A usage limit.** When the run's [Claude profile](/settings/claude-profiles/) is at its usage limit, it goes to the queue the same way and starts when the limit resets.
+- **A usage limit.** When the run's [profile](/settings/claude-profiles/) is at its usage limit, it goes to the queue the same way and starts when the limit resets.
 - **The folder is gone.** A schedule whose project folder isn't there doesn't run. It pauses, and the row says "Folder not found". Removing a project from Seshboard pauses its schedules too.
 
 **Run now** starts a run straight away, with the same rules. It doesn't move the next run.
@@ -116,9 +118,30 @@ The row's **⋯** menu (or a right-click on the row) has:
 |---|---|
 | **Run now** | Starts a run now. The next run stays as it is. |
 | **Skip next run** | Skips the next run only. The schedule stays active. [Upcoming](/sessions/upcoming/#skip-a-run) shows it as **Skipped by you**, with **Undo**. |
-| **Edit…** | Opens New session filled in with the schedule's prompt and choices. Change them, then choose **Save schedule** in Start's ▾ menu, which opens the dialog with the schedule's values. |
+| **Edit…** | Opens the schedule in New session. See [Edit a schedule](#edit-a-schedule). |
 | **Pause** | Stops it until you choose **Resume**. Runs that were due while it was paused don't run. |
 | **Delete** | Deletes it without asking. The message in the corner has **Undo**, which puts it back. |
+
+### Edit a schedule
+
+**Edit…** opens New session with the schedule's prompt and choices. A line above the message box says **Editing schedule**, with its name and when it runs.
+
+- **Change timing…** opens the dialog for the name, the times and the end.
+- **Save** keeps the changes on the schedule. It starts nothing.
+- **Save and run now**, in the ▾ menu, saves it and starts a run.
+- **Cancel** (<Kbd keys="escape" />) leaves the schedule as it was.
+
+### Turn schedules off for a while
+
+The **Schedules** switch in the header of [Upcoming](/sessions/upcoming/) turns all schedules off. Its arrow has **Off for 1 hour**, **Off until tomorrow morning** and **Off until I turn it on**. Each schedule's own pause stays as it is. The switch is also in the menu bar or system tray, and on your phone. The command palette has *Turn all schedules off*, *Turn all schedules on*, and *Turn all automation off* for schedules and triggers together.
+
+When you turn them on again, Seshboard lists the schedules that came due meanwhile, each once. The ones set to **Run when Seshboard starts** are ticked. Choose **Run selected** or **Skip all**. Closing the list leaves schedules off.
+
+[Triggers](/projects/triggers-view/) have the same switch.
+
+### Share a limit with triggers
+
+**Settings › Triggers** has **Most at once across triggers and schedules**. With it on, a scheduled run waits in the queue when the limit is reached. A schedule counts as High priority, and **Run now** still starts it. See [Limits over all triggers](/projects/triggers-view/#limits-over-all-triggers).
 
 ## When schedules run
 
@@ -134,7 +157,7 @@ Seshboard doesn't start itself or wake the computer for a run.
 
 ## Export and import
 
-Schedules travel in the **Schedules** section of a [settings file](/settings/backup/). A schedule whose project folder isn't on the other computer is imported paused, with "Folder not found".
+Schedules travel in the **Schedules** section of a [settings file](/settings/backup/). A schedule whose project folder isn't on the other computer is imported paused, with "Folder not found". [Sync](/settings/sync/) keeps your schedules the same on your other computers.
 
 ## Related
 

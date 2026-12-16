@@ -34,7 +34,7 @@ The model chip lists **Default model** (what Claude Code would pick) and the mod
 
 **Auto** comes first in the menu: Haiku reads your prompt when the session starts and picks the model for you. See [Auto model](/new-session/auto-model/).
 
-A session of another agent, such as GitHub Copilot or Codex, lists that agent's own models. See [Other agents](/settings/other-agents/).
+A session of another agent, such as GitHub Copilot, Codex or Mistral Vibe, lists that agent's own models, effort levels and modes. See [Other agents](/settings/other-agents/).
 
 ## Fallback model
 
@@ -42,7 +42,7 @@ When your main model is overloaded or unavailable, Claude Code can switch to a f
 
 Set it where you set the model for new sessions:
 
-- **Global fallback model** in [Settings › General](/settings/#new-sessions), for every Claude Code session.
+- **Global fallback model** in [Settings › New sessions](/settings/#new-sessions), for every Claude Code session.
 - **Fallback model** in a [Claude profile's](/settings/claude-profiles/#defaults-for-new-sessions) New session defaults.
 - **Fallback model** on a project's [Settings tab](/projects/settings/#defaults-for-new-sessions).
 
@@ -108,7 +108,7 @@ A new session starts in the first mode that is set:
 
 1. The project's own default mode, on its [Settings tab](/projects/settings/#defaults-for-new-sessions).
 2. The default mode of its [Claude profile](/settings/claude-profiles/#defaults-for-new-sessions).
-3. **Global permission mode** in [Settings › General](/settings/#new-sessions): Ask before edits unless you change it, or with **Remember last** the mode you picked last.
+3. **Global permission mode** in [Settings › New sessions](/settings/#new-sessions): Ask before edits unless you change it, or with **Remember last** the mode you picked last.
 
 The session can still change it, with the chip or <Kbd shortcut="mode.cycle" />.
 
@@ -139,7 +139,9 @@ To keep your choices for the project, choose **Save as project default** in the 
 
 ## Settings
 
-The defaults live on each project's [Settings tab](/projects/settings/). Profiles are in [Settings → Profiles](/settings/#profiles).
+- [Settings › New sessions](/settings/#new-sessions): the global model, effort, fallback model and permission mode. **What wins** shows whether Seshboard, the profile or the project decides.
+- A project's defaults are on its [Settings tab](/projects/settings/).
+- [Settings › Profiles](/settings/#profiles): the profiles and their own defaults.
 
 ## Related
 

@@ -12,7 +12,7 @@ Sidebar
       ...
 ```
 
-Status: plan. Nothing here is built yet.
+Status: built, and released in 1.6.0. This document is the design it was built from, so some details read as a plan. What people see is on the website under [Companions](https://seshboard.app/companions/overview/).
 
 ## Why
 

@@ -29,7 +29,7 @@ This site shows keys, folder names and steps for the system you pick with the sw
 ## Keys
 
 - Every shortcut uses Ctrl where a Mac uses ⌘, Alt for ⌥ and Shift for ⇧, and the app writes keys as words (Ctrl, Shift, Enter) rather than symbols. The [keyboard shortcuts](/keyboard-shortcuts/) page and the shortcuts sheet (<Kbd shortcut="shortcuts" />) show the Windows keys.
-- Quitting is <Kbd shortcut="quit" /> as on a Mac, and closing the window quits too. Both ask first while **Ask before quitting** is on. Windows shutting down or signing you out doesn't wait for that question. See [Settings, General](/settings/#general).
+- Quitting is <Kbd shortcut="quit" /> as on a Mac. It asks first while **Ask before quitting** is on. Windows shutting down or signing you out doesn't wait for that question. Closing the window keeps Seshboard running in the notification area, unless you turn off **Keep running when the window closes**. See [Settings › General](/settings/#menu-bar).
 - A [project action](/projects/actions/)'s shortcut needs Ctrl or Alt. A shortcut set with ⌘ on a Mac uses Ctrl on Windows.
 - Choosing a project icon, press Win+. for the Windows emoji panel.
 
@@ -57,7 +57,7 @@ Windows PowerShell 5.1 has no `&&`. The steps Seshboard runs itself, such as **C
 
 ## The taskbar instead of the Dock
 
-Windows has no badge count. While sessions need you, a pink dot sits on Seshboard's taskbar button, and the button flashes when a session starts waiting while you are in another app. Notifications are Windows notifications. Since closing the window quits Seshboard, minimise it to keep getting them. See [Session states](/sessions/states/#notifications-and-the-badge).
+Windows has no badge count. While sessions need you, a pink dot sits on Seshboard's taskbar button, and the button flashes when a session starts waiting while you are in another app. Notifications are Windows notifications. You keep getting them after you close the window, while **Keep running when the window closes** is on. See [Session states](/sessions/states/#notifications-and-the-badge).
 
 ## Open in editors and Windows Terminal
 
@@ -68,7 +68,7 @@ Windows has no badge count. While sessions need you, a pink dot sits on Seshboar
 - Install Claude Code with its native installer, npm or WinGet, and [Git for Windows](https://gitforwindows.org). Seshboard looks for `claude.exe` on your `PATH` and where each installer puts it.
 - Seshboard reads the environment Windows gives it when it starts. After you install Claude Code or change your `PATH`, quit and reopen Seshboard. See [Claude Code isn't found](/troubleshooting/#claude-code-isnt-found).
 - **Updates:** `claude update` for the native installer, `npm install -g` with the folder npm installed it in, and for WinGet the command `winget upgrade Anthropic.ClaudeCode` to run yourself. An npm update can't replace `claude.exe` while sessions run: stop them first. See [Updates](/settings/updates/#update-claude-code).
-- **Claude profiles:** Settings shows the sign-in command in a Mac terminal's form. In PowerShell, set `$env:CLAUDE_CONFIG_DIR` first. See [Sign in on Windows](/settings/claude-profiles/#sign-in-on-windows).
+- **Profiles:** Settings shows the sign-in command in a Mac terminal's form. In PowerShell, set `$env:CLAUDE_CONFIG_DIR` first. See [Sign in on Windows](/settings/claude-profiles/#sign-in-on-windows).
 
 ## The VS Code companion
 
@@ -90,7 +90,7 @@ See [Your data](/troubleshooting/#your-data).
 
 ## Move between a Mac and a PC
 
-A settings file from **Settings → Backup** imports on either system. Project folders from the other system show as *not found* until you point them at folders on the new computer. See [Move between a Mac and a Windows PC](/settings/backup/#move-between-a-mac-and-a-windows-pc).
+A settings file from **Settings › Sync and backup** imports on either system. Project folders from the other system show as *not found* until you point them at folders on the new computer. See [Move between a Mac and a Windows PC](/settings/backup/#move-between-a-mac-and-a-windows-pc).
 
 ## Long paths
 
@@ -101,7 +101,7 @@ Seshboard runs git with long paths on, so files whose full path is over 260 char
 There are no settings only for Windows. There is no setting to pick another shell than PowerShell, as a Mac uses your login shell. Everything else is in [Settings](/settings/), the same as on a Mac.
 
 <Aside type="note">
-Something that works on a Mac but not on your PC? Report it on [GitHub](https://github.com/estruyf/seshboard/issues) with the version from [Settings → About](/settings/#about).
+Something that works on a Mac but not on your PC? Report it on [GitHub](https://github.com/estruyf/seshboard/issues) with the version from [Settings › About](/settings/#about).
 </Aside>
 
 ## Related

@@ -13,11 +13,11 @@ import Related from '../../../components/Related.astro';
 
 Every session is in one state, and each state has its own colour everywhere: in the sidebar, the session's header, Home and notifications. A glance at the sidebar tells you which sessions need you, which are working, and which have something new to read.
 
-<Screenshot name="sidebar" alt="The sidebar with sessions under Needs you and Working, Waiting for you in pink, and each row's rail in the colour of its Claude profile" width={360} eager />
+<Screenshot name="sidebar" alt="The sidebar with sessions under Waiting for you and Working, and each row's rail in the colour of its Claude profile" width={360} eager />
 
 ## Where to find it
 
-- **The sidebar:** a 3px rail on the row's left edge, the colour of the age, and a status icon. Needs you and Working also have their own sections at the top. See [The sidebar](/sessions/sidebar/).
+- **The sidebar:** a 3px rail on the row's left edge, the colour of the age, and a status icon. Waiting for you and Working also have their own sections at the top. See [The sidebar](/sessions/sidebar/).
 - **The session's header:** a dot and a word under the title, such as "Claude is working" or "Waiting for you".
 - **Home:** cards for what needs you and what is working. See [Home](/sessions/home/).
 - Hover a status icon for what it means.
@@ -26,11 +26,11 @@ Every session is in one state, and each state has its own colour everywhere: in 
 
 | State | What it means | How it shows |
 |---|---|---|
-| <Pill tone="needs-you">Needs you</Pill> | Claude waits for you: a permission, a question or a plan to review. | Pink rail, pulsing pink dot, pink age. The row's second line says what it asks for ("Permission: Bash", "Question", "Plan to review"). The session sits under **Needs you**. |
+| <Pill tone="needs-you">Needs you</Pill> | Claude waits for you: a permission, a question or a plan to review. | Pink rail, pulsing pink dot, pink age. The row's second line says what it asks for ("Permission: Bash", "Question", "Plan to review"). The session sits under **Waiting for you**. |
 | <Pill tone="working">Working</Pill> | Claude is working on it. | Yellow rail, spinning yellow ring, yellow age. The session sits under **Working**. |
 | <Pill tone="background">Running in the background</Pill> | Claude finished its turn, but a background command or agent is still running. | A slow green spinner. The header says how many background tasks run, and a green pill above the message box lists them. |
-| <Pill tone="unread">Finished, unread</Pill> | It finished and you haven't looked since. | Blue rail, blue dot, bold title, and "Finished, unread" on the second line. |
-| <Pill tone="failed">Failed</Pill> | The last run stopped with an error. | A red **!** badge. The message box says what went wrong. |
+| <Pill tone="unread">Finished, unread</Pill> | It finished and you haven't looked since. | Blue rail, blue dot, bold title, and "Finished, unread" on the second line. The session sits under **Waiting for you**. |
+| <Pill tone="failed">Failed</Pill> | The last run stopped with an error. | A red **!** badge. The message box says what went wrong. The session sits under **Waiting for you**. |
 | <Pill tone="muted">Idle</Pill> | Open in Seshboard and ready for your next message. | A small green ring, no rail. |
 
 A session that isn't open anywhere has no status icon at all, only its age.
@@ -38,6 +38,19 @@ A session that isn't open anywhere has no status icon at all, only its age.
 A session that your plan's usage limit stopped waits for the limit: its row's second line says *Usage limit · resets 15:16* with a clock, and so does its tooltip. See [When you hit a limit](/usage/#when-you-hit-a-limit).
 
 Yellow always means working, never unread. Sessions that need you or failed always stay in the main list, even when you marked them done.
+
+## With colours on
+
+In the **All** and **Pull** [attention modes](/settings/notifications/#modes), and for each state you tick **Colour in the list** for, a waiting session shows why it waits in its own colour, with an icon and a word:
+
+| Word | Why it waits |
+|---|---|
+| **Question** | It asks you something. |
+| **Needs OK** | It needs a permission, or has a plan to approve. |
+| **To review** | It finished and you haven't read it. |
+| **Error** | It stopped with an error. |
+
+A timer says how long each one has waited, in every mode. After you answer a question or a permission, a line under the conversation names the session that waited longest, such as "Next: Release notes needs your OK, waiting 22m". Click it to go there, or run *Go to the next waiting session* from the command palette.
 
 <Aside type="note">
 The status never rests on colour alone: each icon has a label, so <Os mac="VoiceOver" windows="your screen reader" /> reads "Waiting for you" or "Claude is working", and the sidebar announces a session that starts waiting for you.
@@ -70,7 +83,7 @@ The notifications and badge work as long as Seshboard runs, also with the window
 
 <OnlyOn os="windows">
 
-On Windows, closing the window quits Seshboard and stops its sessions, so it asks first (unless you turned off **Ask before quitting** in [Settings, General](/settings/#general)). Minimise the window instead to keep getting notifications. Windows' own notification settings (**Settings › System › Notifications**) decide whether they show as banners, and Do not disturb holds them back.
+On Windows, closing the window quits Seshboard and stops its sessions, so it asks first (unless you turned off **Ask before quitting** in [Settings › General](/settings/#general)). Minimise the window instead to keep getting notifications. Windows' own notification settings (**Settings › System › Notifications**) decide whether they show as banners, and Do not disturb holds them back.
 
 </OnlyOn>
 
@@ -82,7 +95,7 @@ Press <Kbd shortcut="session.next-needs-you" /> to go to the next session that n
 
 The states can't be changed. Two settings change what you see:
 
-- **Show sessions from other apps** in [Settings, Sidebar](/settings/#sidebar) adds sessions from the terminal, Claude desktop and your editor, with their states.
+- **Show sessions from other apps** in [Settings › Appearance](/settings/#appearance) adds sessions from the terminal, Claude desktop and your editor, with their states.
 - [Profiles](/settings/#profiles): with more than one, rows show the profile's colour.
 
 ## Related

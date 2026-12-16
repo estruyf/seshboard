@@ -1,29 +1,32 @@
 ---
 title: Other agents
-description: Run GitHub Copilot CLI, OpenAI Codex and Google Antigravity sessions in Seshboard, next to Claude Code, each with its own login.
+description: Run GitHub Copilot, OpenAI Codex, Google Antigravity and Mistral Vibe sessions in Seshboard, next to Claude Code, each with its own login.
 sidebar:
   badge: New
 ---
 
 import Kbd from '../../../components/Kbd.astro';
 import Os from '../../../components/Os.astro';
-import { Steps } from '@astrojs/starlight/components';
+import Screenshot from '../../../components/Screenshot.astro';
+import { Aside, Steps } from '@astrojs/starlight/components';
 import Related from '../../../components/Related.astro';
 
-Seshboard runs Claude Code, and three other agents too: **GitHub Copilot CLI**, **OpenAI Codex CLI** and **Google Antigravity CLI**. Add a profile for one, and its sessions show in the sidebar next to Claude's. You can start new ones and continue old ones from the message box, with the agent's own models and login.
+Seshboard runs Claude Code, and four other agents too: **GitHub Copilot CLI**, **OpenAI Codex CLI**, **Google Antigravity CLI** and **Mistral Vibe**. Add a profile for one, and its sessions show in the sidebar next to Claude's. You can start new ones and continue old ones from the message box, with the agent's own models and login.
 
-Each agent works through a [profile](/settings/claude-profiles/): a folder with its own login, like a Claude profile. Without a profile of an agent, Seshboard reads and runs nothing of it.
+Each agent works through a [profile](/settings/claude-profiles/): a folder with its own login, like a Claude profile. Without a profile of an agent, Seshboard reads and runs nothing of it. Claude Code itself is always needed.
+
+<Screenshot name="vibe-new-session" alt="New session with the Mistral Vibe profile picked: the prompt in the message box, and under it the profile chip with Vibe's mark, Vibe's model, effort and mode" eager />
 
 ## Add an agent
 
-When Seshboard finds an agent's CLI on your computer, **Settings › Profiles** offers it under the list, such as "Codex CLI is on <Os mac="this Mac" windows="this PC" />", with how many sessions it holds. Click **Add Codex profile**, or **Not now** to put the offer away for good.
+When Seshboard finds an agent's CLI on your computer, the [first launch setup](/getting-started/first-launch/) lists it, and **Settings › Profiles** offers it under the list, such as "Codex CLI is on <Os mac="this Mac" windows="this PC" />", with how many sessions it holds. Click **Add Codex profile**, or **Not now** to put the offer away for good.
 
 Or add it yourself:
 
 <Steps>
 
 1. Press <Kbd shortcut="settings" /> and choose **Profiles**, then click **Add profile**.
-2. Under **Which tool runs its sessions?**, pick **GitHub Copilot**, **OpenAI Codex** or **Google Antigravity**. Each says whether Seshboard found its CLI, and which version.
+2. Under **Which tool runs its sessions?**, pick **GitHub Copilot**, **OpenAI Codex**, **Google Antigravity** or **Mistral Vibe**. Each says whether Seshboard found its CLI, and which version. Click **Next**.
 3. Give the profile a name and a colour, and check its folder. Seshboard suggests the agent's own folder, so the sessions you already have show up.
 4. Click **Add profile**, or **Add and sign in** when the agent isn't signed in yet. Its own sign in runs in Seshboard's terminal.
 
@@ -36,28 +39,32 @@ When the CLI isn't installed, Add profile shows the command to install it, with 
 | GitHub Copilot | `npm install -g @github/copilot` | `~/.copilot` (or `$COPILOT_HOME`) |
 | OpenAI Codex | `npm install -g @openai/codex` | `~/.codex` (or `$CODEX_HOME`) |
 | Google Antigravity | Google's install script, shown for your system | `~/.gemini` |
+| Mistral Vibe | `uv tool install mistral-vibe` | `~/.vibe` (or `$VIBE_HOME`) |
 
-The last screen says the agent is ready, such as **Codex is ready**, with the account it is signed in as and how many of its sessions now show. From there:
+The last screen says the agent is ready, such as **Vibe is ready**, with the account it is signed in as and how many of its sessions now show. From there:
 
-- **Start a Codex session** opens New session with the profile picked.
-- **Use Codex for a project…** links a project to the profile, so its new sessions start with Codex.
+- **Start a Vibe session** opens New session with the profile picked.
+- **Use Vibe for a project…** links a project to the profile, so its new sessions start with Vibe.
 - **Make it the default** makes it the profile for projects without one of their own.
 
-Sessions you started outside Seshboard show when **Show sessions from other apps** is on in [Settings › Sidebar](/settings/#sidebar). If it is off, the ready screen offers to turn it on.
+Sessions you started outside Seshboard show when **Show sessions from other apps** is on in [Settings › Appearance](/settings/#sidebar). If it is off, the ready screen offers to turn it on.
+
+A CLI that is too old says so on its profile, with **Update in About**. See [the versions Seshboard needs](/settings/updates/#the-versions-seshboard-needs).
 
 ## Signing in
 
-Seshboard never asks for a token or a password. Each agent signs in with its own login, once per profile:
+Seshboard never asks for a token or a password. Each agent signs in with its own login:
 
 - **GitHub Copilot**: Copilot CLI's own login, or the GitHub CLI's. Two Copilot accounts can be two profiles.
 - **OpenAI Codex**: `codex login`, with a ChatGPT account or an API key. Reading old sessions needs no login; running one does.
 - **Google Antigravity**: Antigravity's own Google sign in. Its login is shared by every folder, so a second Antigravity profile keeps sessions apart, not accounts.
+- **Mistral Vibe**: `vibe --setup`, with your Mistral account or an API key. Vibe keeps the key; Seshboard never sees it. Reading old sessions needs no login.
 
 A profile that isn't signed in has **Sign in**, which runs the agent's sign in in Seshboard's terminal. New session says so too, and Start waits until the agent can run.
 
 ## Their sessions
 
-Each session's row and header show whose it is, with the Claude, Copilot, Codex or Antigravity mark. They are in [search](/sessions/search/), [catch-up](/sessions/catch-up/) and on [your phone](/remote-access/), and their transcript opens like a Claude session's, with tool calls and diffs.
+Each session's row and header show whose it is, with the agent's mark. They are in [search](/sessions/search/), [catch-up](/sessions/catch-up/) and on [your phone](/remote-access/), and their transcript opens like a Claude session's, with tool calls and diffs.
 
 A session that is open in the agent's own CLI or editor shows as working, and Seshboard waits until it is closed there before it sends anything to it.
 
@@ -65,63 +72,93 @@ A session that is open in the agent's own CLI or editor shows as working, and Se
 
 Pick the profile in the profile chip of [New session](/new-session/form/), or link a project to it. The chip's menu groups profiles by agent and ends with **Add profile…**. Your prompt and attachments stay when you switch.
 
-What the agent can't do yet is turned off, with a note such as "Worktree turned off. Google Antigravity can't run in a worktree yet." and **Back to** the profile you had. A control that doesn't work with the agent says so in its tooltip: "Not with OpenAI Codex yet".
+What the agent doesn't have is turned off, with a note and **Back to** the profile you had. A control that doesn't work with the agent says so in its tooltip, such as "Not with Google Antigravity yet".
 
 In a session, the message box works as with Claude: send, steer a running turn, [Up next](/sessions/conversation/#up-next) and Stop. Under the box sit the agent's own model and effort, and its context. The agent's slash commands are in the `/` list, and **Compact** on the context meter compacts the session.
 
 ### Permission modes
 
-Every agent has the same four modes as Claude Code, under the same names. <Kbd shortcut="mode.cycle" /> switches between them as for Claude.
+The modes have the same names as Claude Code's. <Kbd shortcut="mode.cycle" /> switches between them as for Claude.
 
-| Mode | GitHub Copilot | OpenAI Codex | Google Antigravity |
-|---|---|---|---|
-| **Ask before edits** | Asks before every edit and command | Asks before every edit, and before commands that leave the sandbox | Asks before every edit and command |
-| **Accept edits** | Lets file edits through, commands still ask | Lets edits in the project folder through | Lets edits in the folder through, commands still ask |
-| **Plan mode** | Copilot plans first | Works read-only and asks Codex to plan first | Antigravity plans first |
-| **Auto mode** | Copilot's autopilot: keeps going until the task is done, without asking | Keeps going without asking, inside the project folder | Edits and safe commands go on, others still ask |
+| Mode | GitHub Copilot | OpenAI Codex | Google Antigravity | Mistral Vibe |
+|---|---|---|---|---|
+| **Ask before edits** | Asks before every edit and command | Asks before every edit, and before commands that leave the sandbox | Asks before every edit and command | Asks before every edit and command |
+| **Accept edits** | Lets file edits through, commands still ask | Lets edits in the project folder through | Lets edits in the folder through, commands still ask | Lets edits in the folder through, commands still ask |
+| **Plan mode** | Copilot plans first | Works read-only and asks Codex to plan first | Antigravity plans first | Vibe has no plan mode |
+| **Auto mode** | Copilot's autopilot: keeps going until the task is done, without asking | Keeps going without asking, inside the project folder | Edits and safe commands go on, others still ask | Vibe's Smart Approve runs what it finds safe and asks for the rest |
+| **Bypass permissions** | No | No | No | Keeps going, without asking |
 
-The agent's questions show as [permission cards](/permissions/). Antigravity's cards have **Allow** and **Deny**: it offers no Always allow.
+The agent's questions show as [permission cards](/permissions/). Copilot and Codex show the plan they made in plan mode on a card to approve, as Claude does. Antigravity's cards have **Allow** and **Deny**: it offers no Always allow.
 
 ### Models and effort
 
-The model chip lists the agent's own models. Copilot's has **Auto**, and Copilot Fusion's tiers after it. Effort is the agent's own too, for the models that take it (Antigravity calls it the thinking level).
+The model chip lists the agent's own models. Copilot's has **Auto**, and Copilot Fusion's tiers after it. Effort is the agent's own too, for the models that take it (Antigravity calls it the thinking level). Codex offers **Minimal** for the models that have it.
 
-**Global model**, **Global effort** and **Global fallback model** in [Settings › General](/settings/#new-sessions) are Claude's, so a session of another agent without a model starts on the agent's default. The global permission mode applies to every agent. A profile and a project can set the agent's own model, effort, mode and workspace as **New session defaults**.
+Put the models in your own order under **Models in the menu**, on the agent's profile in Settings › Profiles. Drag a model, or move it with its arrows, and turn off the ones you don't use. **Use Copilot's order** goes back to the agent's own.
+
+**Global model**, **Global effort** and **Global fallback model** in [Settings › New sessions](/settings/#new-sessions) are Claude's, so a session of another agent without a model starts on the agent's default. The global permission mode applies to every agent. A profile and a project can set the agent's own model, effort, mode and workspace as **New session defaults**.
 
 ## What each one has
 
-| | GitHub Copilot | OpenAI Codex | Google Antigravity |
-|---|---|---|---|
-| New session, the queue, schedules and triggers | Yes | Yes | Yes |
-| A new worktree or a branch at start | Yes | Yes | Yes |
-| A step in a [pipeline](/sessions/pipelines/) | Yes | Yes | Yes |
-| Fork, and Edit and resend | Yes | Yes | No |
-| Rewind | Yes | No | No |
-| Rename | Yes | Yes | No |
-| [Ask about this session](/sessions/ask/) | Yes | Yes | Yes |
-| Delete, to the <Os mac="Trash" windows="Recycle Bin" /> | Yes | Yes | Yes |
-| [Tools](/sessions/conversation/#agents-and-tools) | MCP servers, agents and skills | MCP servers, skills and hooks | MCP servers |
+| | GitHub Copilot | OpenAI Codex | Google Antigravity | Mistral Vibe |
+|---|---|---|---|---|
+| New session, the queue, schedules and triggers | Yes | Yes | Yes | Yes |
+| A new worktree or a branch at start | Yes | Yes | Yes | Yes |
+| A step in a [pipeline](/sessions/pipelines/) | Yes | Yes | Yes | Yes |
+| Fork, and Edit and resend | Yes | Yes | Yes, with Antigravity CLI 1.5.28 or newer | Yes |
+| Rewind | Yes | No | No | Yes |
+| Rename | Yes | Yes | No | Yes |
+| [Ask about this session](/sessions/ask/) | Yes | Yes | Yes | Yes |
+| Delete, to the <Os mac="Trash" windows="Recycle Bin" /> | Yes | Yes | Yes | Yes |
+| [Tools](/sessions/conversation/#agents-and-tools) | MCP servers with their tools, agents, skills and plugins | MCP servers, skills and hooks | MCP servers | MCP servers and skills |
+| [Companions](/companions/overview/) | Yes | Yes | On demand only | Yes |
+| [Device sync](/settings/sync/) of its settings | Yes | Yes | No | No |
+| Fit with AI for a [copied trigger](/projects/triggers/) | Yes | No | No | No |
 
-What a session can't do yet, its **⋯** menu says in a faint line at the end, such as "Fork, Rewind and Rename work with Claude Code only, for now." in an Antigravity session.
+Note, [Link with a session](/sessions/linking/), Start after, Keep awake, Move to folder and Try again work for every agent. When a usage limit stops a session, its notice has Resume, as for Claude.
 
-An [orchestrator](/sessions/orchestrator/) can run on Copilot and Codex as well as Claude Code, and hand its tasks to any of them.
+What a session can't do, its **⋯** menu says in a faint line at the end, such as "Rewind and Rename work with Claude Code only, for now." in an Antigravity session.
+
+An [orchestrator](/sessions/orchestrator/) can run on another agent as well as on Claude Code, and hand its tasks to any of them.
 
 A few things are Claude Code's only: Auto model, fast mode, ultrathink, the fallback model and plan mode instructions.
 
-### Rewind in Copilot
+### GitHub Copilot
 
-Copilot's rewind takes the conversation back too, not only the files: the dialog says so, and your message goes back in the box.
+- **Rewind** takes the conversation back too, not only the files: the dialog says so, and your message goes back in the box.
+- **Tools** lists each MCP server with its tools, and Copilot's plugins.
+- **MCP Apps**: when a tool of an MCP server has a page of its own, the page shows in the conversation where Copilot called the tool.
+- Its retries, warnings and compactions show in the conversation, and its commands and agents in the background show under [background tasks](/sessions/commands/).
 
 ### Codex
 
 - **Fork** from a reply forks where its turn ends, since Codex forks only there.
 - **Edit and resend** works on a prompt that started a turn. For a prompt sent into a running turn, fork from a reply instead.
+- **A command's output** shows while it runs, and its long-running commands show under [background tasks](/sessions/commands/).
+- **`/review`** reviews your uncommitted changes. Add `branch` and a name to review against a branch, `commit` and an id for one commit, or your own instructions.
 - **Tools** lists Codex's MCP servers, skills and hooks. **Reconnect** reconnects every server. Codex keeps which servers are on in its own config, so you turn one on or off there.
 - **MCP Apps**: when a tool of an MCP server has a page of its own, the page shows in the conversation where Codex called the tool, in your theme. Its buttons can put a message in the box for you to send, and call its server's tools while the session runs here. A tool that can change things asks you first. **Details** shows the call itself.
 
 ### Antigravity
 
-**Open in › Antigravity CLI** only finds sessions of Antigravity's own folder (`~/.gemini`), since Antigravity CLI has no way to open another one.
+- **Its task list** shows in the conversation as a to-do list.
+- **Ask about this session** only reads. It declines when Antigravity's own settings let a tool run without asking, since Seshboard couldn't stop it.
+- **Companions** on Antigravity work only when you message them, for the same reason.
+- **Open in › Antigravity CLI** only finds sessions of Antigravity's own folder (`~/.gemini`), since Antigravity CLI has no way to open another one.
+
+### Mistral Vibe
+
+Vibe is Mistral AI's coding agent. Its questions, permission cards, to-do lists, skills and MCP servers show as Claude's do.
+
+- **Rewind** drops a message and everything after it, and puts the files back too. It waits while one of the session's background processes runs: stop that one first.
+- **Compact** works from the context meter and with `/compact`, with what to keep after it.
+- **Skills** are in the `/` list, and in Tools.
+- **MCP servers**: Tools turns one on or off and reconnects them. Vibe saves that in its own `config.toml`, so it counts for every Vibe session, and it rewrites the file without your comments.
+- **The context meter** says what the session spent so far.
+- **Auto mode** is an experiment of Vibe's. Where Vibe doesn't have it, the session starts in Ask before edits.
+- **On your phone**, New session offers Ask before edits, Accept edits and Auto mode. Bypass permissions is on the computer only.
+
+What doesn't work with Vibe: plan mode, Fit with AI on a copied trigger, device sync of Vibe's own files, and the list of its subagents in the Agents panel. An MCP server that asks you something can't show its card in a Vibe session.
 
 ## The ⋯ menu
 
@@ -131,20 +168,33 @@ A session of another agent has its own **⋯** menu:
 - **Compact**, while the agent runs it here.
 - **Tools**, **Copy the last reply**, **Rename…** (when the agent can), **Agents** (Copilot's subagents) and **Done**.
 
+## Your personal memory
+
+**Settings › Memory** has a switch per agent to use your [personal memory](/memory/personal-memory/) there too. You see what changes in the agent's files before anything is written.
+
+## The helper model
+
+Catch-ups, commit messages and the other small texts are written by Claude Haiku. Pick a model of another agent's profile instead under **Helper model** in [Settings › Conversation](/settings/#helper-model). What the helper reads then goes to that agent's provider.
+
 ## Usage
 
 Each agent's usage shows under the message box, in [New session](/new-session/form/) and in the [Usage view](/usage/):
 
 - **GitHub Copilot**: the premium requests left this period, and when they reset. An account billed per token shows the AI credits its sessions on this computer used in the last 30 days instead.
 - **OpenAI Codex**: its 5-hour and weekly limits, like Claude's, with their estimated cost.
-- **Google Antigravity**: no limits Seshboard can read. The context meter and the Tokens tab still count its tokens.
+- **Google Antigravity**: its weekly limit, with Antigravity CLI 1.5.22 or newer. The limit is the account's, so every Antigravity profile shows the same one.
+- **Mistral Vibe**: the monthly budget of your plan, and when it resets. Seshboard reads it while you look at the Usage view or the profile in Settings. An API key has no budget to show.
 
 The Usage view's **Tokens** tab has each agent's tokens by session, project, model and day, with the estimated cost. See [Other agents in Usage](/usage/#other-agents).
 
+<Aside>
+A monthly budget or a spend limit doesn't come back in a few hours, so a session it stopped never resumes by itself. Its notice offers **Resume now**.
+</Aside>
+
 ## Updates
 
-Settings › About checks GitHub Copilot CLI and Codex CLI for updates while you have a profile of them. See [Updates](/settings/updates/). Antigravity CLI updates itself.
+Settings › About checks the CLI of each agent you have a profile of, and updates it when you click **Update**. See [Updates](/settings/updates/#update-the-other-agents).
 
 ## Related
 
-<Related pages={['settings/claude-profiles', 'new-session/form', 'usage', 'sessions/orchestrator']} />
+<Related pages={['settings/claude-profiles', 'new-session/form', 'usage', 'sessions/orchestrator', 'settings/updates']} />

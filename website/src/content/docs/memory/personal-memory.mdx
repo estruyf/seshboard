@@ -1,6 +1,6 @@
 ---
 title: Personal memory
-description: One folder of memory about you that loads in every project, with any Claude profile, and can sync to your other computers.
+description: One folder of memory about you that loads in every project, in Claude Code and your other agents, and can sync to your other computers.
 ---
 
 import Kbd from '../../../components/Kbd.astro';
@@ -11,7 +11,7 @@ import Related from '../../../components/Related.astro';
 import Screenshot from '../../../components/Screenshot.astro';
 import { Aside, Steps } from '@astrojs/starlight/components';
 
-Personal memory is one folder of memory that loads in every project, with any Claude profile: who you are, how you like to work. Claude Code has no such folder of its own, so Seshboard adds one line to your profiles' `CLAUDE.md` that loads it.
+Personal memory is one folder of memory that loads in every project, with any Claude profile: who you are, how you like to work. Claude Code has no such folder of its own, so Seshboard adds one line to your profiles' `CLAUDE.md` that loads it. [Codex, GitHub Copilot, Antigravity and Mistral Vibe](#use-it-in-your-other-agents) can read the same folder.
 
 <Screenshot name="settings-memory" alt="Settings on Memory: Import from Claude export, Paste from Claude app and Copy for Claude app, the Personal memory card with its folder, MEMORY.md meter and Remove from Claude Code, the Personal memories list and every project with its memory count" eager />
 
@@ -40,14 +40,17 @@ Personal memory lives in Seshboard's app data until you choose another folder:
 
 </OnlyOn>
 
-The **Personal memory** card in Settings › Memory shows the folder, whether Claude Code loads it, and a <Pill tone="memory">MEMORY.md</Pill> meter.
+The **Personal memory** card in Settings › Memory shows the folder, whether Claude Code loads it, a <Pill tone="memory">MEMORY.md</Pill> meter, and a switch for each agent that can read it.
 
 - **Change folder…** picks another folder. The memories already in the old folder stay there.
 - **Show in <Os mac="Finder" windows="File Explorer" />** opens the folder.
 
 ### Sync it
 
-Choose a folder in iCloud Drive, Dropbox, Google Drive, OneDrive or a git repository to have the same personal memory on your other computers. When the folder is synced, the card says so: anything you save there leaves this computer.
+There are two ways to have the same personal memory on your other computers:
+
+- **With Seshboard's sync.** It keeps your personal memory, and your projects' memory, the same on every device through your own private Git repo. Each device keeps its own folder. See [Sync your setup](/settings/sync/).
+- **With a synced folder.** Choose a folder in iCloud Drive, Dropbox, Google Drive, OneDrive or a Git repository. The card then says the folder is synced: anything you save there leaves this computer.
 
 ## Load it in Claude Code
 
@@ -94,6 +97,35 @@ Spaces in the path are written as `\ `. If Claude Code doesn't read such a path 
 
 **Remove from Claude Code** takes the block (and the blank line before it) out of each profile's `CLAUDE.md` after you confirm with **Remove the line**. Claude stops loading your personal memory. The memory files stay where they are.
 
+## Use it in your other agents
+
+Who you are doesn't change with the agent you use. Codex, GitHub Copilot, Antigravity and Mistral Vibe can read the same personal memory, so you write it once.
+
+The **Personal memory** card has a switch for each agent you have a profile of, such as **Use your personal memory in Codex**. They are off until you turn them on.
+
+<Steps>
+
+1. Turn on the switch. Seshboard shows each file it will change, before and after. Nothing is written yet.
+2. Click the button, such as **Use it in Codex**.
+
+</Steps>
+
+The first time, a card offers the same with **Turn on** and **Not now**. **Not now** hides the card for good on this computer. The switch stays.
+
+| Agent | How it gets your memory |
+|---|---|
+| **Codex** | Sessions you start in Seshboard get it in their instructions. In a terminal, it comes from a block in each profile's `AGENTS.md`. |
+| **GitHub Copilot** | Sessions you start in Seshboard get it in their instructions. In a terminal, it comes from Seshboard's own instructions file in each profile. |
+| **Antigravity** | New sessions you start in Seshboard get it in their instructions. In a terminal, it comes from a block in each profile's `GEMINI.md`. Gemini CLI reads the one in `~/.gemini` too. |
+| **Mistral Vibe** | Every Vibe session gets it, from a block in each profile's `AGENTS.md`. Vibe may read and write the memory folder without asking. |
+
+- The agent gets the index, `MEMORY.md`, with the full path of each memory. It opens a memory when it needs it, as Claude does.
+- Only Seshboard's own block or file changes. The rest of those files stays as you wrote it.
+- Each agent has its own limit on what loads. A second meter shows how full `MEMORY.md` is against the smallest one.
+- Turn the switch off, and the block or the file goes away. Your memories stay.
+
+Only personal memory is shared. A project's memory stays with Claude Code, and each agent keeps its own.
+
 ## Add personal memories
 
 - **New** in **Personal memories** (Settings) or **Personal (all projects)** (Memory tab) writes one. See [Write a new memory](/memory/adding-memory/#write-a-new-memory).
@@ -103,13 +135,13 @@ Spaces in the path are written as `\ `. If Claude Code doesn't read such a path 
 
 ## Sync conflicts
 
-A sync tool can leave two versions of a file: `name 2.md` (iCloud), `name (… conflicted copy …).md` (Dropbox) or `name (1).md` (Google Drive), next to `name.md`. The Memory tab shows such a file with a <Pill tone="caution" dot={false}>conflict</Pill> label and two buttons:
+A folder in a cloud drive can end up with two versions of a file: `name 2.md` (iCloud), `name (… conflicted copy …).md` (Dropbox) or `name (1).md` (Google Drive), next to `name.md`. The Memory tab shows such a file with a <Pill tone="caution" dot={false}>conflict</Pill> label and two buttons:
 
 - **Keep this one** keeps this version; the other goes to the <Os mac="Trash" windows="Recycle Bin" />.
 - **Keep the other** keeps the other version; this copy goes to the <Os mac="Trash" windows="Recycle Bin" />.
 
 <Aside>
-The settings [backup](/settings/backup/) holds the folder's path, never the memories.
+The settings [backup](/settings/backup/) holds the folder's path, never the memories. [Sync](/settings/sync/) does keep them, with earlier versions.
 </Aside>
 
 ## Settings
@@ -118,4 +150,4 @@ Everything on this page is in [Settings › Memory](/settings/#memory).
 
 ## Related
 
-<Related pages={['memory/import', 'settings/claude-profiles', 'settings/backup', 'memory/what-loads']} />
+<Related pages={['memory/import', 'settings/sync', 'settings/other-agents', 'settings/claude-profiles', 'memory/what-loads']} />

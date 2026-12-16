@@ -6,12 +6,12 @@ description: See the agents Claude started in a session in a panel next to the c
 import Kbd from '../../../components/Kbd.astro';
 import Related from '../../../components/Related.astro';
 
-When Claude starts agents, the **Agents** panel shows them next to the conversation, so you can see what each one is doing, what Claude asked it and what it reported. Leave it open while you keep talking to Claude in the main chat.
+When Claude starts agents, the **Agents** panel shows them next to the conversation, so you can see what each one is doing, what Claude asked it and what it reported. A [workflow](#workflows) shows there too, with its phases. Leave it open while you keep talking to Claude in the main chat.
 
 ## Open the panel
 
 - Press <Kbd shortcut="agents.toggle" />, or click **Agents** on the session's [tool rail](/sessions/tool-rail/). It appears once the session has started an agent, and shows how many are running.
-- Click the name of an agent in the list of background tasks above the message box. A shell command's name there opens it in the [Commands panel](/sessions/commands/).
+- Click the name of an agent or a workflow in the list of [background tasks](/sessions/conversation/#background-tasks) above the message box. For an agent, the list also says what it does now and which commands it started. A shell command's name there opens it in the [Commands panel](/sessions/commands/).
 - Open an agent's call in the conversation and press **Open in Agents panel**.
 - Choose **Agents** under **⋯**, or *Toggle agents* in the command palette.
 
@@ -33,6 +33,19 @@ Under the list you see:
 - **Stop**, for a background agent that is still running. It stops that agent and leaves Claude and the other agents alone. An agent that Claude waits for can't be stopped on its own: stop Claude's turn instead.
 
 <Kbd keys="escape" /> closes the panel when it has the focus.
+
+## Workflows
+
+When Claude runs a workflow, which starts many agents in phases, it has one row in the list, with **Workflow**, the phase it is in and how long it runs. Click it to see:
+
+- its state, its tokens and how many of its agents are done;
+- a bar with a part for each phase, coloured as it finishes or fails;
+- its phases, each with its agents: what each one does now, its model and its time. An agent that was started again says **Try 2**, and one that can't start yet says **Waiting for a slot**. A finished phase folds away while the workflow runs; click its title to open it.
+- **Stop**, which stops the workflow and its agents.
+
+Click an agent for its **Prompt**, its **Result** and its work, step by step. The workflow's name at the top takes you back.
+
+Workflows of a session you ran in a terminal show too.
 
 ## Related
 

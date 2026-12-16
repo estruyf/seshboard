@@ -36,17 +36,17 @@ A fresh worktree has no installed dependencies. Turn on **Run when a new worktre
 
 Some tasks have to wait for another one to finish. In New session, choose **Add to queue** in Start's ▾ menu, or press <Kbd shortcut="new-session.queue" />. The prompt is kept with its project and choices.
 
-**Wait for…** sets when an item is ready: **Any session in this project** (the default), one session, **The item above it**, or **Nothing (start it myself)**. The queue never starts anything by itself. A ready item gets a light green tint and a **Start** button, and a message such as "acme-store is free" offers **Start it** or **Review first**. See [Queue](/new-session/queue/).
+**Wait for…** sets when an item is ready: **Any session in this project** (the default), one session, **The item above it**, or **Nothing (start it myself)**. Turn on **Start by itself** to have an item start once what it waits for is done. Without it, a ready item gets a light green tint and a **Start** button, and a message such as "acme-store is free" offers **Start it** or **Review first**. See [Queue](/new-session/queue/).
 
 ## Let the sidebar tell you
 
-The sidebar puts **Needs you** at the top, then **Working**, then the **Queue**. A pink rail means Claude waits for a permission, a question or a plan; yellow means it is working; blue means it finished and you haven't read it. See [The sidebar](/sessions/sidebar/) and [Session states](/sessions/states/).
+The sidebar puts **Waiting for you** at the top, the one that waited longest first, then **Working**, then the **Queue**. A pink rail means Claude waits for a permission, a question or a plan; yellow means it is working; blue means it finished and you haven't read it. See [The sidebar](/sessions/sidebar/) and [Session states](/sessions/states/).
 
-You don't have to watch it. A notification tells you when a session needs you, finishes or fails, and <Os mac="the Dock badge counts the sessions that wait for you" windows="a pink dot on the taskbar button says sessions wait for you" />. See [Notifications and the badge](/sessions/states/#notifications-and-the-badge).
+You don't have to watch it. With the default [attention mode](/settings/notifications/#modes), a notification tells you when a session needs you, finishes or fails, and <Os mac="the Dock badge counts the sessions that wait for you" windows="a pink dot on the taskbar button says sessions wait for you" />. See [Notifications and the badge](/sessions/states/#notifications-and-the-badge).
 
 ## Jump to the next one that needs you
 
-Press <Kbd shortcut="session.next-needs-you" /> from anywhere. It goes to the sessions that wait for you first, then to finished ones you haven't read, the quickest to review first, and wraps around. Answer, then press it again. **Quickest to unblock** at the top of the sidebar sorts the whole list the same way. See [Quickest to unblock](/sessions/catch-up/#quickest-to-unblock).
+Press <Kbd shortcut="session.next-needs-you" /> from anywhere. It goes to the sessions that wait for you first, then to finished ones you haven't read, the quickest to review first, and wraps around. Answer, then press it again. **Quickest to unblock** in the sidebar's **View** menu sorts the whole list the same way. See [Quickest to unblock](/sessions/catch-up/#quickest-to-unblock).
 
 ## Keep two in view
 
@@ -56,9 +56,9 @@ For a second screen, press <Kbd shortcut="session.new-window" /> or click **Open
 
 ## Set a limit
 
-Turn on the **Focus limit** switch in [Settings › Focus](/settings/#focus) and pick **Sessions at the same time** (3 to start with). A session counts while it is working, needs you or is unread, and a counter at the bottom of the sidebar shows `2 / 3`.
+Turn on the **Focus limit** switch in [Settings › Attention](/settings/#attention) and pick **Sessions at the same time** (3 to start with). A session counts while it is working, needs you or is unread, and **Running** on the [rail](/sessions/rail/) shows `2/3`.
 
-At the limit, Start asks first ("Start a 4th session?") with **Add to queue**, **Start anyway** and **Cancel**. The new idea waits in the queue instead of in your head. See [Focus limit](/focus-limit/).
+At the limit, Start in New session reads **Add to queue**, with **Start anyway** in its ▾ menu. The new idea waits in the queue instead of in your head. See [Focus limit](/focus-limit/).
 
 ## Clean up when you're done
 

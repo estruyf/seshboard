@@ -1,8 +1,6 @@
 ---
 title: Saved prompts
 description: Save a prompt with blanks, pick it with / or in New session, fill in the blanks and send.
-sidebar:
-  badge: New
 ---
 
 import Kbd from '../../../components/Kbd.astro';
@@ -39,6 +37,10 @@ Each row in the list shows the start of the prompt, with blanks as ▢, and wher
 - **&lt;project&gt; · shared**, with two people: shared with the project.
 
 The conversation shows the prompt as it was sent, with the blanks filled in.
+
+### The prompt that builds a canvas
+
+Seshboard has one prompt of its own in the list: `/create-canvas`. It has two blanks: who the [canvas](/canvases/overview/) is for and what it should do. A line under it says **Seshboard adds its steps for the agent when you send**. It isn't in **Settings › Prompts**, so you can't edit or delete it. See [Build a canvas](/canvases/build/).
 
 ### In New session
 
@@ -162,9 +164,9 @@ Shared prompts are kept in the project's `.seshboard.json`, next to its [shared 
 Seshboard keeps the other keys in the file as they are and writes the keys in the same order, so a change is a small diff. How often you use a shared prompt stays on your computer, never in the file.
 
 <Aside type="note">
-Saved prompts are on your computer. The [remote app](/remote-access/) doesn't show them yet.
+Saved prompts are on your computer, and the [remote app](/remote-access/) doesn't show them yet. To have them on another computer, turn on [sync](/settings/backup/) there, or import a backup.
 </Aside>
 
 ## Related
 
-<Related pages={['projects/actions', 'sessions/unsent-drafts', 'links', 'guides/repeat-less']} />
+<Related pages={['projects/actions', 'sessions/unsent-drafts', 'canvases/build', 'links', 'guides/repeat-less']} />
