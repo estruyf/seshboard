@@ -5,6 +5,7 @@ import type { EngineClient } from '../engine/connection.ts';
 import { useEngineConnection } from '../engine/useEngine.ts';
 import { providerCanStart, startableProfiles } from '../components/providers/startable.ts';
 import { useProfiles } from './profilesStore.ts';
+import { useBlocked } from './blockedStore.ts';
 
 interface ProvidersState {
   /** The providers besides Claude Code that a profile can use: what each is (its modes, its resume command, its folder). */
@@ -174,6 +175,8 @@ export function useProviderReadiness(profileId: string | null): ProviderReadines
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const [state, setState] = useState<{ profileId: string; readiness: ProviderReadiness } | null>(null);
+  // Signed in from where it was refused (`blockedStore.ts`): asked again, so it can start at once.
+  const signedIn = useBlocked((s) => (profileId ? s.signedIn[profileId] === true : false));
   useEffect(() => {
     if (!client || !profileId) return;
     let current = true;
@@ -190,7 +193,7 @@ export function useProviderReadiness(profileId: string | null): ProviderReadines
     return () => {
       current = false;
     };
-  }, [client, profileId]);
+  }, [client, profileId, signedIn]);
   const menu = useProfiles((s) => (profileId ? s.profiles.find((p) => p.id === profileId)?.defaults.modelMenu : null));
   const readiness = profileId && state?.profileId === profileId ? state.readiness : null;
   const ordered = useMemo(() => readiness && { ...readiness, models: markHidden(readiness.models, menu) }, [readiness, menu]);

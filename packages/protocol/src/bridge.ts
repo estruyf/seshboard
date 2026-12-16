@@ -11,6 +11,7 @@ import {
   type DeleteArchived,
 } from "./retention.ts";
 
+import type { BlockedReason } from "./blocked.ts";
 import { DEFAULT_ATTENTION, deriveAttention, sanitizeAttention, withSoundColumn, type AttentionPrefs } from "./attention.ts";
 import { DEFAULT_AUTO_MODEL, sanitizeAutoModel, sanitizeHelperModel, type AutoModelPrefs, type HelperModel } from "./autoModel.ts";
 import { DEFAULT_CURRENCY, isCurrencyCode, type CurrencyCode } from "./costEstimate.ts";
@@ -1505,8 +1506,11 @@ export interface StartFromPageRequest {
   selection: string;
 }
 
-/** A link to act on, or why one was refused (shown briefly; nothing changes). */
-export type DeepLinkMessage = { link: DeepLink } | { error: string };
+/**
+ * A link to act on, or why one was refused (shown briefly; nothing changes). `blocked`: a setting you can turn on right
+ * there, and then `refused`, the link itself, opens.
+ */
+export type DeepLinkMessage = { link: DeepLink } | { error: string; blocked?: BlockedReason; refused?: DeepLink };
 
 /** What the renderer can ask main to do with themes (they live in main, next to the preferences). */
 export type ThemeCommand =

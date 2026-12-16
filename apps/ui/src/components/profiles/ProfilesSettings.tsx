@@ -11,10 +11,11 @@ import { useProfiles } from '../../state/profilesStore.ts';
 import { useProviderCanStart, useProviderDetections, useProviders } from '../../state/providersStore.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
 import { thisComputerName } from '../../lib/platform.ts';
-import { openTerminal, useTerminals } from '../../state/terminalsStore.ts';
+import { openTerminal } from '../../state/terminalsStore.ts';
 import { ConfirmDialog } from '../ConfirmDialog.tsx';
 import { describeDefaults, ProjectDefaultsEditor, useProviderChoices } from '../projects/ProjectDefaultsEditor.tsx';
 import { APP_TERMINAL } from '../terminal/appTerminal.ts';
+import { signInProvider } from './signInProvider.ts';
 import { Button } from '../ui/Button.tsx';
 import { Checkbox } from '../ui/Checkbox.tsx';
 import { Notice } from '../ui/Notice.tsx';
@@ -44,17 +45,6 @@ export const loginCommand = (profile: Pick<ClaudeProfile, 'configDir' | 'builtin
  * in there. The engine sets the folder, so nothing is typed or quoted for the shell.
  */
 export const signInHere = (client: EngineClient, profileId: string) => openTerminal(client, APP_TERMINAL, null, 'claude', false, profileId);
-
-/**
- * Signs a provider profile in with its own CLI (`copilot login`), in the window's own terminal, with the profile's
- * folder: Seshboard never sees the credential.
- */
-export async function signInProvider(client: EngineClient, profileId: string): Promise<void> {
-  const info = await client.call('providers.signIn', { profileId });
-  const terminals = useTerminals.getState();
-  terminals.togglePanel(APP_TERMINAL, true);
-  terminals.setActive(APP_TERMINAL, info.id);
-}
 
 /** An agent's CLI is older than Seshboard needs: says so, and where to update it (Settings › About has the update). */
 function OldCliNotice({ agent, version, onCheckAgain }: { agent: SessionProvider; version: string | null | undefined; onCheckAgain?(): void }) {

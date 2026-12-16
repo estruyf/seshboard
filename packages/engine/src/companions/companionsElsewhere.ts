@@ -1,4 +1,4 @@
-import { AGENT_LEVELS, agentRefusal, REMOTE_FEATURE_AGENT_COMPANIONS, REMOTE_FEATURE_AGENT_MESSAGES, REMOTE_FEATURE_COMPANION_WORK, type AgentLevel, type AgentPolicy, type RemoteAgentOrigin, type RemoteAgentPolicy } from '@seshboard/protocol';
+import { AGENT_LEVELS, agentRefusal, agentRefusalOf, policyReason, reasonThere, REMOTE_FEATURE_AGENT_COMPANIONS, REMOTE_FEATURE_AGENT_MESSAGES, REMOTE_FEATURE_COMPANION_WORK, type AgentLevel, type AgentPolicy, type BlockedReason, type RemoteAgentOrigin, type RemoteAgentPolicy } from '@seshboard/protocol';
 
 /*
  * Companions on paired computers (#424, section 9): a companion lives on one computer, and agents on the others see it
@@ -33,9 +33,9 @@ export interface CompanionThere {
 
 /**
  * What one computer said about its companions, or why it said nothing. `work`: it says `REMOTE_FEATURE_COMPANION_WORK`,
- * so its companions can take work from here at all.
+ * so its companions can take work from here at all. `blocked`: what would change the refusal, when a setting does.
  */
-export type CompanionsThere = { computerId: string; computer: string; work: boolean; companions: CompanionThere[] } | { computerId: string; computer: string; refused: string };
+export type CompanionsThere = { computerId: string; computer: string; work: boolean; companions: CompanionThere[] } | { computerId: string; computer: string; refused: string; blocked?: BlockedReason };
 
 const STATES: readonly CompanionThereState[] = ['idle', 'working', 'needs-you', 'paused'];
 
@@ -44,23 +44,29 @@ const STATES: readonly CompanionThereState[] = ['idle', 'working', 'needs-you', 
  * side when the message arrives): too old to take work for its companions, or this computer's Outgoing level is below
  * Message. Kept while it is away, so a message for the outbox is refused the same way.
  */
-export function handOffRefusal(computer: Pick<PairedComputerLite, 'name' | 'features'>, outgoing: RemoteAgentPolicy): string | null {
-  if (!computer.features?.includes(REMOTE_FEATURE_COMPANION_WORK)) return `${computer.name} runs an older Seshboard, whose companions can’t take work from other computers. The user updates Seshboard there first.`;
-  return agentRefusal(outgoing, 'message', null, outgoing.enabled, computer.name, 'out');
+export function handOffRefusal(computer: Pick<PairedComputerLite, 'name' | 'features'>, outgoing: RemoteAgentPolicy, here = ''): { text: string; blocked?: BlockedReason } | null {
+  if (!computer.features?.includes(REMOTE_FEATURE_COMPANION_WORK)) return { text: `${computer.name} runs an older Seshboard, whose companions can’t take work from other computers. The user updates Seshboard there first.` };
+  const refused = agentRefusalOf(outgoing, 'message', null, outgoing.enabled, computer.name, 'out');
+  return refused && withReason(refused.text, policyReason(refused, computer.name, here));
 }
+
+const withReason = (text: string, blocked: BlockedReason | undefined) => ({ text, ...(blocked ? { blocked } : {}) });
 
 /** Asks each connected, new enough computer for its companions, as `origin` (an agent here). */
 export async function companionsOn(
   computers: readonly PairedComputerLite[],
-  deps: { call(computerId: string, method: 'agents.companions', params: { agent: RemoteAgentOrigin }): Promise<unknown>; outgoing(computerId: string): RemoteAgentPolicy },
+  deps: { call(computerId: string, method: 'agents.companions' | 'agents.policy', params: { agent?: RemoteAgentOrigin }): Promise<unknown>; outgoing(computerId: string): RemoteAgentPolicy; here?: string },
   origin: RemoteAgentOrigin,
 ): Promise<CompanionsThere[]> {
   const asked = computers.filter((c) => c.connected && c.features?.includes(REMOTE_FEATURE_AGENT_COMPANIONS));
   return Promise.all(
     asked.map(async (computer): Promise<CompanionsThere> => {
       const here = deps.outgoing(computer.id);
-      const refused = agentRefusal(here, 'read', null, here.enabled, computer.name, 'out');
-      if (refused) return { computerId: computer.id, computer: computer.name, refused };
+      const refused = agentRefusalOf(here, 'read', null, here.enabled, computer.name, 'out');
+      if (refused) {
+        const blocked = policyReason(refused, computer.name, deps.here ?? '');
+        return { computerId: computer.id, computer: computer.name, refused: refused.text, ...(blocked ? { blocked } : {}) };
+      }
       try {
         const answer = (await deps.call(computer.id, 'agents.companions', { agent: origin })) as { companions?: Array<Partial<CompanionThere> & { name: string }> } | null;
         const work = computer.features?.includes(REMOTE_FEATURE_COMPANION_WORK) === true;
@@ -74,7 +80,10 @@ export async function companionsOn(
         }));
         return { computerId: computer.id, computer: computer.name, work, companions };
       } catch (error) {
-        return { computerId: computer.id, computer: computer.name, refused: (error as Error).message };
+        // Whoever lists them wants to hand one work, so what that computer has to change for that is the reason.
+        const policy = (error as { code?: string }).code === 'FORBIDDEN' ? ((await deps.call(computer.id, 'agents.policy', {}).catch(() => null)) as RemoteAgentPolicy | null) : null;
+        const blocked = policy ? reasonThere(policy, 'companion', null, computer.name, deps.here ?? '') : undefined;
+        return { computerId: computer.id, computer: computer.name, refused: (error as Error).message, ...(blocked ? { blocked } : {}) };
       }
     }),
   );
@@ -153,7 +162,7 @@ export interface UserHandOff {
    * What that computer said when asked for its companions: why it would not list them (its own sentence), or the
    * companion of that name (null: none). Left out before it was asked: only this computer's side is checked then.
    */
-  listed?: { refused: string } | { companion: Pick<CompanionThere, 'name' | 'sessionId' | 'takesWork'> | null };
+  listed?: { refused: string; blocked?: BlockedReason } | { companion: Pick<CompanionThere, 'name' | 'sessionId' | 'takesWork'> | null };
 }
 
 /** A sentence that computer wrote for an agent ("The user allows it in …"), as one for you ("Allow it in …"). */
@@ -166,25 +175,35 @@ export function forYou(sentence: string): string {
 /**
  * Why your message to a companion on another computer can't go now: one sentence that names the setting to turn on,
  * and on which computer. Null when it may go (that computer checks its own side again when the message arrives).
+ * `blocked`: what fixes it, for the same error in the app to offer.
  */
-export function userHandOffRefusal(input: UserHandOff): string | null {
+export function userHandOffBlock(input: UserHandOff): { text: string; blocked?: BlockedReason } | null {
   const { computer, here, name } = input;
   const there = computer.name;
-  if (!computer.connected) return `${there} is offline, so ${name} can’t get this now. Send it when ${there} is back.`;
+  if (!computer.connected) return { text: `${there} is offline, so ${name} can’t get this now. Send it when ${there} is back.` };
   const features = computer.features ?? [];
-  if (![REMOTE_FEATURE_AGENT_COMPANIONS, REMOTE_FEATURE_AGENT_MESSAGES, REMOTE_FEATURE_COMPANION_WORK].every((f) => features.includes(f))) return `${there} runs an older Seshboard whose companions can’t take messages from this computer. Update Seshboard on ${there} first.`;
-  if (!input.agentsOn) return 'Agents across computers are off on this computer. Turn on Let agents work across computers in Settings › Remote.';
-  if (rank(input.outgoing.level) < rank('message')) return `This computer doesn’t send messages to ${there}. In Settings › Remote › Other computers, set ${there} to Message.`;
+  const tooOld = { text: `${there} runs an older Seshboard whose companions can’t take messages from this computer. Update Seshboard on ${there} first.` };
+  if (![REMOTE_FEATURE_AGENT_COMPANIONS, REMOTE_FEATURE_AGENT_MESSAGES, REMOTE_FEATURE_COMPANION_WORK].every((f) => features.includes(f))) return tooOld;
+  if (!input.agentsOn) return { text: 'Agents across computers are off on this computer. Turn on Let agents work across computers in Settings › Remote.', blocked: { code: 'agents-off' } };
+  if (rank(input.outgoing.level) < rank('message')) return { text: `This computer doesn’t send messages to ${there}. In Settings › Remote › Other computers, set ${there} to Message.` };
   const listed = input.listed;
   if (!listed) return null;
-  if ('refused' in listed) return forYou(listed.refused);
+  if ('refused' in listed) return withReason(forYou(listed.refused), listed.blocked && { ...listed.blocked, about: { ...listed.blocked.about, companion: name } });
   const { companion } = listed;
-  if (!companion) return `${there} has no companion called ${name} now.`;
-  if (companion.takesWork === null) return `${there} runs an older Seshboard whose companions can’t take messages from this computer. Update Seshboard on ${there} first.`;
-  if (!companion.takesWork) return `${companion.name} on ${there} doesn’t take work from ${here}. On ${there}, in Settings › Remote › Paired devices, set ${here} to Message and turn on Companions here take work from ${here}.`;
-  if (!companion.sessionId) return `${companion.name} on ${there} has no chat yet. Open it on ${there} first.`;
+  if (!companion) return { text: `${there} has no companion called ${name} now.` };
+  if (companion.takesWork === null) return tooOld;
+  if (!companion.takesWork) {
+    return {
+      text: `${companion.name} on ${there} doesn’t take work from ${here}. On ${there}, in Settings › Remote › Paired devices, set ${here} to Message and turn on Companions here take work from ${here}.`,
+      blocked: { code: 'refused-there', about: { computer: there, here, fix: 'companions', companion: companion.name } },
+    };
+  }
+  if (!companion.sessionId) return { text: `${companion.name} on ${there} has no chat yet. Open it on ${there} first.` };
   return null;
 }
+
+/** `userHandOffBlock`'s sentence. */
+export const userHandOffRefusal = (input: UserHandOff): string | null => userHandOffBlock(input)?.text ?? null;
 
 const rank = (level: AgentLevel) => AGENT_LEVELS.indexOf(level);
 

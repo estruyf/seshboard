@@ -454,7 +454,7 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
       try {
         const auth = await (await connect()).getAuthStatus();
         const login = auth.isAuthenticated ? (auth.login ?? null) : null;
-        return { binary: binary.path, version: binary.version, signedIn: auth.isAuthenticated, account: auth.statusMessage ?? auth.login ?? null, login, problem: auth.isAuthenticated ? null : SIGN_IN };
+        return { binary: binary.path, version: binary.version, signedIn: auth.isAuthenticated, account: auth.statusMessage ?? auth.login ?? null, login, problem: auth.isAuthenticated ? null : SIGN_IN, ...(auth.isAuthenticated ? {} : { needsSignIn: true }) };
       } catch (error) {
         return { binary: binary.path, version: binary.version, signedIn: false, account: null, login: null, problem: startProblem((error as Error).message) };
       }

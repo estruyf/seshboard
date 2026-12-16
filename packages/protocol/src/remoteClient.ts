@@ -53,7 +53,7 @@ export * from './pipelineView.ts';
 export { gerund, toolStepLabel, type StepLabel } from './toolSteps.ts';
 export { PROVIDER_NAMES, PROVIDER_SHORT_NAMES, agentName, midSentence, notWithYet, switchLosses, switchNotice, type ProviderFeature, type SessionProvider, type SwitchChoices, type SwitchLoss } from './providerConstants.ts';
 export * from './triggerOrigin.ts';
-export { BLOCKED, blockedNotices, blockedState, withBlocked, withoutMarker, type BlockedNotice } from './blocked.ts';
+export { BLOCKED, blockedInfo, blockedNotices, blockedState, withBlocked, withoutMarker, type BlockedNotice } from './blocked.ts';
 export * from './skimMarks.ts';
 export * from './textLinks.ts';
 export * from './sessionFileLinks.ts';

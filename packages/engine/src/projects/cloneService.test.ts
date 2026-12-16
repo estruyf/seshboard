@@ -96,7 +96,7 @@ describe('Clone from GitHub', () => {
     expect(service.settings()).toEqual({ enabled: false, folder: null });
     expect(() => service.setSettings({ enabled: true })).toThrow(/folder/);
     expect(await service.plan('https://github.com/acme/payments')).toMatchObject({ state: 'off', name: 'payments' });
-    await expect(service.start('j1', 'https://github.com/acme/payments', 'payments')).rejects.toMatchObject({ code: 'CLONE_OFF' });
+    await expect(service.start('j1', 'https://github.com/acme/payments', 'payments')).rejects.toMatchObject({ code: 'CLONE_OFF', details: { blocked: { code: 'clone-off' } } });
 
     expect(service.setSettings({ folder })).toEqual({ enabled: false, folder });
     expect(service.setSettings({ enabled: true })).toEqual({ enabled: true, folder });

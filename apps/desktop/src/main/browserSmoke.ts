@@ -1098,7 +1098,7 @@ export async function runBrowserOutsideLinkStep(win: BrowserWindow, deps: Browse
 /**
  * "browser link": `seshboard://open?url=…` (what LinkLane sends) opens the page in a tab of the Browser view, and the
  * same link again brings that tab forward instead of a second one. A file: address is refused, and with the browser off
- * the link says where to turn it on. Leaves the browser on, with the tab closed.
+ * the link's notice has the switch, which opens it. Leaves the browser on, with the tab closed.
  */
 export async function runBrowserLinkStep(win: BrowserWindow, deps: BrowserSmokeDeps): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
@@ -1124,15 +1124,24 @@ export async function runBrowserLinkStep(win: BrowserWindow, deps: BrowserSmokeD
   deps.openLink(`seshboard://open?url=${encodeURIComponent('file:///etc/hosts')}`);
   if (!(await waitInPage(win, `${error}?.innerText.includes('http and https')`, 3_000))) return 'a file: address showed no error';
   await dismiss();
-  deps.setBrowser(false);
-  deps.openLink(link);
-  const off = await waitInPage(win, `${error}?.innerText.includes('Turn on Allow browser')`, 3_000);
-  await dismiss();
-  deps.setBrowser(true);
-  if (!off) return 'with the browser off the link showed no error';
+  // With the browser off the notice waits with its switch, which opens the link.
   await js(`${rows}[0]?.dispatchEvent(new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true }))`);
   if (!(await waitInPage(win, `${rows}.length === 0`, 3_000))) return 'could not close the tab the link opened';
-  return 'ok: a link opened its page in the Browser view, again brought the same tab forward, refused file: and said to turn the browser on';
+  deps.setBrowser(false);
+  deps.openLink(link);
+  const toggle = q('[data-link-error="blocked"] [data-blocked-notice="links-off"] [data-blocked-switch]');
+  const off = await waitInPage(win, toggle, 3_000);
+  if (off) {
+    await deps.shot('browser-link-off');
+    await js(`${toggle}.click()`);
+  } else deps.setBrowser(true);
+  if (!off) return 'with the browser off the link showed no switch';
+  if (!(await waitInPage(win, `!${error} && ${q('[data-browser-view]')}`, 5_000))) return 'the switch did not open the link and take the notice away';
+  if (!(await waitInPage(win, q('[data-browser-tab-list]'), 1_000))) await js(`${q('[data-nav="browser"]')}?.click()`);
+  if (!(await waitInPage(win, `${rows}.length === 1`, 8_000))) return 'the switch turned the browser on without the link\'s page';
+  await js(`${rows}[0]?.dispatchEvent(new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true }))`);
+  if (!(await waitInPage(win, `${rows}.length === 0`, 3_000))) return 'could not close the tab the link opened';
+  return 'ok: a link opened its page in the Browser view, again brought the same tab forward, refused file:, and with the browser off the switch on its notice opened it';
 }
 
 /**

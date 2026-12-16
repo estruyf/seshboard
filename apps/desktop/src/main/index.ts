@@ -52,7 +52,8 @@ import { LocalFilePages, localFilePagesSecret } from './localFilePages.ts';
 import { installWebPreviewGuards } from './webPreview.ts';
 import { runWebPreviewStep } from './webPreviewSmoke.ts';
 import { installBrowserAgent } from './browserAgent.ts';
-import { runBrowserAgentStep, runBrowserBlockedStep, runBrowserFileStep, runBrowserScriptsStep, runBrowserServerStep } from './browserAgentSmoke.ts';
+import { runSessionBlockedStep } from './blockedSmoke.ts';
+import { runBrowserAgentStep, runBrowserBlockedStep, runBrowserFileStep, runBrowserScriptsStep, runBrowserServerStep, type BlockedSmokeDeps } from './browserAgentSmoke.ts';
 import { runPanelLauncherStep, runToolRailAppsStep, runToolRailBadgesStep, runToolRailOrderStep, runToolRailStep } from './toolRailSmoke.ts';
 import { runNavRailCustomizeStep, runNavRailHeadersStep, runNavRailLayoutStep, runNavRailMinimalStep, runNavRailPanelStep, runNavRailPeekStep, runNavRailStateStep, runTitleBarStep, type NavRailSmoke } from './navRailSmoke.ts';
 import { runAttentionChipStep, runAttentionListStep, runAttentionPrefsStep, runAttentionPushStep, runAttentionSettingsStep, runAttentionWaitingStep, runAttentionWizardStep, type AttentionSmokeDeps } from './attentionSmoke.ts';
@@ -1563,9 +1564,9 @@ function openDeepLink(url: string): void {
   }
   const parsed = parseDeepLink(url);
   console.log(`[main] link: ${parsed.ok ? parsed.link.action : `refused (${parsed.error})`}`);
-  // A page needs the browser: with it off, say where to turn it on rather than show nothing.
+  // A page needs the browser: with it off, the window offers its switch, and opens the link once you turn it on.
   if (parsed.ok && parsed.link.action === 'open' && !preferences.get().browserEnabled) {
-    return deliverLinkMessage({ error: 'Turn on Allow browser in Settings › General to open pages from links.' });
+    return deliverLinkMessage({ error: 'Turn on Allow browser in Settings › General to open pages from links.', blocked: { code: 'links-off' }, refused: parsed.link });
   }
   deliverLinkMessage(parsed.ok ? { link: parsed.link } : { error: parsed.error });
 }
@@ -11730,6 +11731,18 @@ async function runCloneStep(win: BrowserWindow): Promise<string> {
   // It says what it does, in the projects' column too, rather than being an icon alone.
   if (!(await js(`${one('[data-new-session-view] [data-clone-from-github]')}.innerText.includes('Clone from GitHub')`))) return fail('Clone from GitHub… under the projects has no label');
   await shot(win, 'clone-new-session.png');
+  // Turned off while the clone form is open: the form has the setting's switch, which turns it on again in its folder.
+  const formSwitch = one('[data-new-session-view] [data-blocked-notice="clone-off"] [data-blocked-switch]');
+  await js(`${one('[data-new-session-view] [data-clone-from-github]')}.click()`);
+  if (!(await waitInPage(win, one('[data-clone-close]'), 3_000))) return fail('Clone from GitHub… did not open its form');
+  if (!(await turnOff())) return fail('Clone from GitHub did not turn off with its form open');
+  if (!(await js(`!!${one('[data-new-session-view]')}`))) pressKey(win, 'N', ['meta']);
+  if (!(await waitInPage(win, formSwitch, 3_000))) return fail('with Clone from GitHub off, its form has no switch');
+  await shot(win, 'clone-off.png');
+  await js(`${formSwitch}.click()`);
+  if (!(await waitInPage(win, `!${formSwitch} && ${one('[data-clone-close]')}`, 3_000))) return fail('the switch in the form did not turn Clone from GitHub on');
+  await js(`${one('[data-clone-close]')}.click()`);
+  if (!(await waitInPage(win, `!${one('[data-clone-close]')} && ${one('[data-new-session-view] [data-clone-from-github]')}`, 3_000))) return fail('Clone from GitHub is not on again after the form\'s switch');
   await js(`${one('[data-new-session-view] [data-find-project]')}.click()`);
   if (!(await waitInPage(win, one('[data-folder-list] input'), 3_000))) return fail('Filter did not open the folder field');
   // The demo's few projects don't fill the column: the footer stays under them rather than at the column's bottom.
@@ -20648,27 +20661,29 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('browser scripts: scripts off refused, read in parts and an XML source, evaluate and network on a local page', () =>
     runBrowserScriptsStep(win, { run: (request) => browserAgent.run(request), setPrefs: updatePreferences, prefs: () => preferences.get(), shot: bothSchemes }),
   );
-  await step('browser blocked: a card per reason in the conversation, its switch, Try again and Show browser, and a hidden page that goes on', () =>
-    runBrowserBlockedStep(win, {
-      run: (request) => browserAgent.run(request),
-      setPrefs: updatePreferences,
-      prefs: () => preferences.get(),
-      shot: bothSchemes,
-      host: (sessionId, state) => engine.send({ type: 'smokeQueueHost', sessionId, cwd: app.getPath('userData'), state, ...(state === 'idle' ? { outcome: 'clean' } : {}) }),
-      live: (sessionId, messages) => engine.send({ type: 'smokeLive', sessionId, messages }),
-      sent: (sessionId) => {
-        try {
-          return readFileSync(join(app.getPath('userData'), 'smoke-orchestrator.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as { kind: string; sessionId: string; text?: string }).flatMap((e) => (e.kind === 'send' && e.sessionId === sessionId && e.text ? [e.text] : []));
-        } catch {
-          return []; // Nothing was sent to any stand-in yet.
-        }
-      },
-      home: async () => {
-        if (!smokeSessionId) return;
-        await win.webContents.executeJavaScript(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
-        await waitInPage(win, `!!document.querySelector('[data-current-session="${smokeSessionId}"]')`, 5_000);
-      },
-    }), { timeoutMs: 60_000 });
+  // A stand-in session for the blocked cards: what is written in it, and what you sent it.
+  const blockedDeps: BlockedSmokeDeps = {
+    run: (request) => browserAgent.run(request),
+    setPrefs: updatePreferences,
+    prefs: () => preferences.get(),
+    shot: bothSchemes,
+    host: (sessionId, state) => engine.send({ type: 'smokeQueueHost', sessionId, cwd: app.getPath('userData'), state, ...(state === 'idle' ? { outcome: 'clean' } : {}) }),
+    live: (sessionId, messages) => engine.send({ type: 'smokeLive', sessionId, messages }),
+    sent: (sessionId) => {
+      try {
+        return readFileSync(join(app.getPath('userData'), 'smoke-orchestrator.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as { kind: string; sessionId: string; text?: string }).flatMap((e) => (e.kind === 'send' && e.sessionId === sessionId && e.text ? [e.text] : []));
+      } catch {
+        return []; // Nothing was sent to any stand-in yet.
+      }
+    },
+    home: async () => {
+      if (!smokeSessionId) return;
+      await win.webContents.executeJavaScript(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
+      await waitInPage(win, `!!document.querySelector('[data-current-session="${smokeSessionId}"]')`, 5_000);
+    },
+  };
+  await step('browser blocked: a card per reason in the conversation, its switch, Try again and Show browser, and a hidden page that goes on', () => runBrowserBlockedStep(win, blockedDeps), { timeoutMs: 60_000 });
+  await step('session blocked: a card per reason an agent\'s own tools were refused, the switch over agents across computers, another computer\'s setting and Sign in', () => runSessionBlockedStep(win, blockedDeps), { timeoutMs: 45_000 });
   // Needs "browser view" first: its tab and its pages in the history.
   await step('browser stop: the ✕ stops a new tab\'s first load', () => runBrowserStopStep(win, browserDeps));
   await step('browser text page: JSON and XML get a dark canvas in the dark', () => runBrowserTextPageStep(win, browserDeps));
@@ -20684,7 +20699,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
     runBrowserWindowStep(win, { ...browserDeps, browserWindowOf: (id) => { const open = browserPopouts.get(id); return open && !open.isDestroyed() ? open : undefined; }, shotOf: (target, name) => shot(target, name) }), { timeoutMs: 60_000 });
   await step('browser pick: an element picked on a session\'s page and the page\'s menu send to the message', () => runBrowserPickStep(win, browserDeps), { timeoutMs: 45_000 });
   await step('browser download: a link to a file saves it in the Downloads folder, with a toast to show it', () => runBrowserDownloadStep(win, browserDeps));
-  await step('browser link: seshboard://open opens its page in the Browser view, once, and refuses file: and a browser that is off', () => runBrowserLinkStep(win, browserDeps));
+  await step('browser link: seshboard://open opens its page in the Browser view, once, refuses file:, and with the browser off has its switch', () => runBrowserLinkStep(win, browserDeps));
   await step('browser outside link: with the browser off, an outside link goes to the browser', () => runBrowserOutsideLinkStep(win, browserDeps));
   await step('settings › notifications: the switch, the blocked notice, a test notification, a sound per moment, ▶, hover and the volume (recorded, never heard)', () => runNotificationsStep(win));
   await step('do not disturb: ⌘⌥D, the sign and its menu, what it holds, the summary, and a typed time in the palette', () => runDoNotDisturbStep(win));

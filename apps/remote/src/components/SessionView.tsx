@@ -1256,7 +1256,7 @@ function Transcript({
                           )}
                           {replyable ? <SwipeToReply onReply={() => chat!.onReply(item.key)}>{view}</SwipeToReply> : view}
                         </div>
-                        {item.kind === 'run' && blocked.map((notice) => item.steps.some((step) => step.type === 'tool_use' && step.id === notice.callId) && <BlockedCard key={notice.code} notice={notice} />)}
+                        {item.kind === 'run' && blocked.map((notice) => item.steps.some((step) => step.type === 'tool_use' && step.id === notice.callId) && <BlockedCard key={notice.key} notice={notice} />)}
                         {end && (
                           <p className="-mt-3 text-meta whitespace-nowrap text-faint tabular-nums" data-turn-meta>
                             {turnLine(end)}

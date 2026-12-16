@@ -197,7 +197,7 @@ export function createProvider(profile: ProviderProfile, options: ProviderOption
 function refuseOldCli(adapter: ProviderAdapter): ProviderAdapter {
   const checked = (status: DriverStatus): DriverStatus => {
     const problem = tooOldProblem(adapter.id, status.version);
-    return problem ? { ...status, problem } : status;
+    return problem ? { ...status, problem, needsSignIn: false } : status;
   };
   const { driver } = adapter;
   if (driver) {

@@ -321,7 +321,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
         withCompanionCards(items, messages, companionCards, !hasMore),
         blockedNotices(messages),
         (row) => (row.kind === 'tools' ? row.tools.map((t) => t.id) : []),
-        (notice) => ({ kind: 'blocked' as const, key: `blocked:${notice.code}`, notice }),
+        (notice) => ({ kind: 'blocked' as const, key: `blocked:${notice.key}`, notice }),
       ),
     [items, messages, companionCards, hasMore],
   );

@@ -132,7 +132,7 @@ import { commandForTask } from './commandRuns.ts';
 import { useCommandRuns } from './useCommandRuns.ts';
 import { backgroundSummary } from './backgroundTasks.ts';
 import { PromptExpansionContext, type PromptExpansion } from './ClampedPrompt.tsx';
-import { blockedNotices } from '@seshboard/protocol/bridge';
+import { blockedIn, blockedNotices } from '@seshboard/protocol/bridge';
 import { buildDisplayItems, groupActivity, isOwnThinking, withBlockedCards, withCompanionAsks, withTimed, type DisplayItem, type RenderItem } from './displayItems.ts';
 import { useCompanionAnswers } from '../../state/companionAnswersStore.ts';
 import { inlineQuestions, showsInline } from '../../state/companionQuestions.ts';
@@ -1949,6 +1949,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         await client.call('companions.messageThere', { computerId: computer.id, companionId: companion.id, name: companion.name, text: addressed.text, fromSessionId: sessionId });
       } catch (e) {
         // Refused (a setting on this computer or that one) or not delivered: your words stay in the box, with why.
+        // What you can change about it shows with the box, which sends again.
+        if (blockedIn(e)) throw e;
         setActionError((e as Error).message);
         return false;
       } finally {

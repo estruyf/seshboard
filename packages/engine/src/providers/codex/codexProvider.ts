@@ -61,7 +61,7 @@ export function codexAccountStatus(binary: CodexBinary, { account, requiresOpena
   // A model provider that needs no OpenAI login (set in Codex's config) counts as signed in.
   const signedIn = account !== null || !requiresOpenaiAuth;
   const email = account?.type === 'chatgpt' ? account.email : null;
-  return { binary: binary.path, version: binary.version, signedIn, account: email, login: email, problem: signedIn ? null : SIGN_IN };
+  return { binary: binary.path, version: binary.version, signedIn, account: email, login: email, problem: signedIn ? null : SIGN_IN, ...(signedIn ? {} : { needsSignIn: true }) };
 }
 
 /**

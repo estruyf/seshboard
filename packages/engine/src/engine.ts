@@ -156,7 +156,7 @@ import { ActionStore, expandCommand, suggestActions } from './actions/actionStor
 import { CanvasCalls } from './canvas/canvasCalls.ts';
 import { CanvasError, CanvasHost, canvasNameFromId, defaultMyFolder, findCanvases, myFolderProblem, type CanvasRunner } from './canvas/canvasHost.ts';
 import { githubRemotes, originRemote } from './canvas/originRemote.ts';
-import { canvasIdleMs, isPaused, REMOTE_FEATURE_PAIR_BACK, type CanvasIdleMinutes, type CanvasPref } from '@seshboard/protocol';
+import { blockedDetails, canvasIdleMs, isPaused, type BlockedReason, REMOTE_FEATURE_PAIR_BACK, type CanvasIdleMinutes, type CanvasPref } from '@seshboard/protocol';
 import { SharedFileWatcher } from './actions/sharedFileWatcher.ts';
 import { SavedPromptStore } from './prompts/savedPromptStore.ts';
 import { GithubService } from './git/github.ts';
@@ -206,7 +206,8 @@ import { OrchestratorBridge } from './orchestrator/orchestratorBridge.ts';
 import { OrchestratorStore } from './orchestrator/orchestratorStore.ts';
 import { CompanionStore, companionStarterOf } from './companions/companionStore.ts';
 import { Companions } from './companions/companions.ts';
-import { companionsOn, CompanionsSeen, forYou, handOffRefusal, parseCompanionThere, readsHere, userHandOffRefusal, writeCompanionsThere, type CompanionsThere, type PairedComputerLite } from './companions/companionsElsewhere.ts';
+import { refusedCall } from './orchestrator/refusedCall.ts';
+import { companionsOn, CompanionsSeen, forYou, handOffRefusal, parseCompanionThere, readsHere, userHandOffBlock, writeCompanionsThere, type CompanionsThere, type PairedComputerLite } from './companions/companionsElsewhere.ts';
 import { computerName } from './remote/computerName.ts';
 import { lastTurn } from './catchUp/turn.ts';
 import { createSessionSettingsStore } from './host/sessionSettings.ts';
@@ -1928,6 +1929,7 @@ export function createEngine(options: EngineOptions): Engine {
       const settings = remote?.status().settings;
       return { perHour: settings?.agentMessagesPerHour ?? MESSAGES_PER_HOUR, withoutYou: settings?.agentMessagesWithoutYou ?? MESSAGES_WITHOUT_YOU };
     },
+    computerName,
     agentsOut: (computerId) => ({ enabled: remote?.status().settings.agents !== false, ...agentAccess.get('out', computerId) }),
     // A companion's calls carry its name to the other computer: "Started by Nova on mystic" there (#424).
     agentTitle: (id) => companions.ofSession(id)?.name ?? null,
@@ -2386,26 +2388,33 @@ export function createEngine(options: EngineOptions): Engine {
   /** The companions other computers listed last (#424), so a message still finds one's chat while its computer is away. */
   const companionsSeen = new CompanionsSeen();
   const askCompanionsThere = async (picked: readonly PairedComputerLite[], origin: RemoteAgentOrigin) => {
-    const rows = await companionsOn(picked, { call: (id, method, params) => requireComputers().call(id, method, params), outgoing: (id) => ({ enabled: remote?.status().settings.agents !== false, ...agentAccess.get('out', id) }) }, origin).catch(() => []);
+    const rows = await companionsOn(picked, { call: (id, method, params) => requireComputers().call(id, method, params), outgoing: (id) => ({ enabled: remote?.status().settings.agents !== false, ...agentAccess.get('out', id) }), here: computerName() }, origin).catch(() => []);
     companionsSeen.remember(rows);
     return rows;
   };
   /** `companion:Nova@mystic`: that companion's chat there, as a `remote:` key, asking that computer when it isn't known yet. */
-  const companionThere = async (sessionId: string, target: { name: string; computer: string }): Promise<{ key: string; title: string } | { error: string }> => {
+  const companionThere = async (sessionId: string, target: { name: string; computer: string }): Promise<{ key: string; title: string } | { error: string; blocked?: BlockedReason }> => {
     let found = companionsSeen.find(target.computer, target.name);
     const listed = (computers?.status().computers ?? []).map((c) => ({ id: c.id, name: c.name, connected: c.state === 'connected', features: c.features ?? [] }));
     const computer = listed.find((c) => c.id === target.computer || c.name.toLowerCase() === target.computer.toLowerCase());
     if (!computer) return { error: `No paired computer called "${target.computer}".` };
     if (computer.connected) {
-      await askCompanionsThere([computer], { sessionId, title: (companions.ofSession(sessionId)?.name || sessions.get(sessionId)?.title || 'A session').slice(0, 200) });
+      const [row] = await askCompanionsThere([computer], { sessionId, title: (companions.ofSession(sessionId)?.name || sessions.get(sessionId)?.title || 'A session').slice(0, 200) });
+      // Its settings (or this computer's) keep agents here from seeing its companions: that, and not that there is none.
+      if (row && 'refused' in row && row.blocked) return { error: row.refused, blocked: { ...row.blocked, about: { ...row.blocked.about, companion: target.name } } };
       found = companionsSeen.find(computer.id, target.name);
     }
     if (!found) return { error: computer.connected ? `${computer.name} has no companion called ${target.name} that agents here may see.` : `${computer.name} is not connected, and Seshboard hasn't seen its companions yet. Try again when it is back.` };
     // A message into a companion's chat hands it work: only to a computer that checks its own Companions take work
     // setting for it, and where this computer lets its agents message (its last features, while it is away).
-    const refused = handOffRefusal(computer, { enabled: remote?.status().settings.agents !== false, ...agentAccess.get('out', computer.id) });
-    if (refused) return { error: refused };
-    if (found.companion.takesWork === false) return { error: `${found.companion.name} on ${found.computer} takes no work from this computer. The user allows it in Settings › Remote on ${found.computer} (Companions take work, for this computer).` };
+    const refused = handOffRefusal(computer, { enabled: remote?.status().settings.agents !== false, ...agentAccess.get('out', computer.id) }, computerName());
+    if (refused) return { error: refused.text, ...(refused.blocked ? { blocked: refused.blocked } : {}) };
+    if (found.companion.takesWork === false) {
+      return {
+        error: `${found.companion.name} on ${found.computer} takes no work from this computer. The user allows it in Settings › Remote on ${found.computer} (Companions take work, for this computer).`,
+        blocked: { code: 'refused-there', about: { computer: found.computer, here: computerName(), fix: 'companions', companion: found.companion.name } },
+      };
+    }
     if (!found.companion.sessionId) return { error: `${found.companion.name} on ${found.computer} has no chat yet. The user opens it there first.` };
     return { key: remoteSessionKey(found.computerId, found.companion.sessionId), title: `${found.companion.name} on ${found.computer}` };
   };
@@ -2432,7 +2441,7 @@ export function createEngine(options: EngineOptions): Engine {
     const there = parseCompanionThere(args.session);
     if (!there) return orchestrator.messageChild(sessionId, args);
     const target = await companionThere(sessionId, there);
-    if ('error' in target) return { text: target.error, error: true };
+    if ('error' in target) return refusedCall(target.error, target.blocked);
     const text = typeof args.text === 'string' ? args.text.trim() : '';
     const asked = `${sessionId}\n${target.key}`;
     if (!allowedThere.has(asked)) {
@@ -2453,7 +2462,7 @@ export function createEngine(options: EngineOptions): Engine {
     const there = parseCompanionThere(args.session);
     if (!there) return orchestrator.waitFor(sessionId, args);
     const target = await companionThere(sessionId, there);
-    if ('error' in target) return { text: target.error, error: true };
+    if ('error' in target) return refusedCall(target.error, target.blocked);
     return orchestrator.waitThere(sessionId, target.key, target.title, args);
   };
   /**
@@ -2624,6 +2633,7 @@ export function createEngine(options: EngineOptions): Engine {
   /** Set once shared memory exists (it needs the memory service): what a Codex or Copilot session gets of the personal memory. */
   let personalMemoryFor: (provider: OptionalProvider) => { text: string; dir: string } | null = () => null;
   const providerHosts = new ProviderHosts({
+    profileName: (id) => profiles.snapshot().profiles.find((p) => p.id === id)?.name ?? null,
     personalMemory: (provider) => personalMemoryFor(provider),
     providers: () => providerProfiles.adapters(),
     browserServer,
@@ -5704,13 +5714,13 @@ export function createEngine(options: EngineOptions): Engine {
         throw new RpcError('PROVIDER_FAILED', (error as Error).message);
       }
     },
-    'providers.signIn': async ({ profileId }) => {
+    'providers.signIn': async ({ profileId, sessionId }) => {
       const adapter = providerProfiles.adapter(profileId);
       if (!adapter?.signInCommand) throw new RpcError('NOT_FOUND', 'This profile has no sign in of its own');
       try {
         // The provider's own sign in, in its own CLI, with the profile's folder: Seshboard never sees the credential.
         const env = { ...(await shell.ready).env, ...adapter.homeEnv };
-        return await terminals.open({ sessionId: null, cwd: homedir(), kind: 'action', command: adapter.signInCommand, title: `Sign in to ${PROVIDER_NAMES[adapter.id]}`, cols: 100, rows: 20, fork: false, env });
+        return await terminals.open({ sessionId: sessionId ?? null, cwd: homedir(), kind: 'action', command: adapter.signInCommand, title: `Sign in to ${PROVIDER_NAMES[adapter.id]}`, cols: 100, rows: 20, fork: false, env });
       } catch (error) {
         throw new RpcError('TERMINAL_FAILED', (error as Error).message);
       }
@@ -6464,12 +6474,12 @@ export function createEngine(options: EngineOptions): Engine {
       const outgoing = agentAccess.get('out', computer.id);
       // Both computers' settings, checked before anything goes: a refusal says which setting to turn on, and where.
       const base = { computer, here, name, agentsOn, outgoing };
-      const ownSide = userHandOffRefusal(base);
-      if (ownSide) throw new RpcError('FORBIDDEN', ownSide);
+      const ownSide = userHandOffBlock(base);
+      if (ownSide) throw new RpcError('FORBIDDEN', ownSide.text, blockedDetails(ownSide.blocked));
       const row = (await askCompanionsThere([computer], { sessionId: fromSessionId, title: title.slice(0, 200) })).find((r) => r.computerId === computer.id);
       const companion = row && 'companions' in row ? (row.companions.find((c) => c.name.toLowerCase() === name.toLowerCase()) ?? null) : null;
-      const refused = userHandOffRefusal({ ...base, listed: row && 'refused' in row ? { refused: row.refused } : { companion } });
-      if (refused || !companion?.sessionId) throw new RpcError('FORBIDDEN', refused ?? `${name} on ${computer.name} has no chat yet.`);
+      const refused = userHandOffBlock({ ...base, listed: row && 'refused' in row ? { refused: row.refused, ...(row.blocked ? { blocked: row.blocked } : {}) } : { companion } });
+      if (refused || !companion?.sessionId) throw new RpcError('FORBIDDEN', refused?.text ?? `${name} on ${computer.name} has no chat yet.`, blockedDetails(refused?.blocked));
       // Whether its agents may read this session here, so the note says how to read more of it.
       const policy = (await computers.call(computer.id, 'agents.policy', { engineKey: remote?.engineKey() ?? undefined }).catch(() => null)) as { out?: AgentLevel; deviceId?: string } | null;
       const projectId = session?.projectRoot ? projectIdOf(session.projectRoot) : null;
@@ -6482,7 +6492,8 @@ export function createEngine(options: EngineOptions): Engine {
         return await companions.messageThere({ computerId: computer.id, computerName: computer.name, companionId, name: companion.name }, text, fromSessionId, body, (message) => orchestrator.askThere(fromSessionId, key, message, REMOTE_ASK_WAIT_MS));
       } catch (error) {
         if (error instanceof RpcError) throw error;
-        throw new RpcError('FORBIDDEN', forYou((error as Error).message));
+        const blocked = await orchestrator.blockedThere(computer.id, 'companion', {}, error);
+        throw new RpcError('FORBIDDEN', forYou((error as Error).message), blockedDetails(blocked));
       }
     },
     'companions.setRule': ({ id, projectRoot, tool, choice }) => {

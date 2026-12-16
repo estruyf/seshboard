@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blockedCodeOf, blockedResult, type BrowserToolResult } from '@seshboard/protocol/bridge';
+import { blockedOf, blockedResult, type BrowserToolResult } from '@seshboard/protocol/bridge';
 import { browserMcpServer, handleBrowserMessage } from './server.ts';
 
 describe('the browser MCP server', () => {
@@ -16,7 +16,7 @@ describe('the browser MCP server', () => {
     const call = (result: BrowserToolResult) => handleBrowserMessage({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'evaluate', arguments: { script: '1' } } }, async () => result) as Promise<{ result: { isError?: boolean; content: Array<{ text: string }> } }>;
     const off = await call(blockedResult('scripts-off'));
     expect(off.result.isError).toBe(true);
-    expect(blockedCodeOf('mcp__browser__evaluate', off.result.content[0]!.text)).toBe('scripts-off');
+    expect(blockedOf('mcp__browser__evaluate', off.result.content[0]!.text)).toEqual({ code: 'scripts-off' });
     // The same process, once the setting is on: no restart.
     expect((await call({ text: 'ran' })).result).toEqual({ content: [{ type: 'text', text: 'ran' }] });
   });

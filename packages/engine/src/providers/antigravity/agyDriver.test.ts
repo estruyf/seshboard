@@ -72,7 +72,7 @@ describe('agyDriver', () => {
         throw new AcpError('Authentication required', 'rpc', -32000);
       },
     });
-    expect(await driver.status()).toMatchObject({ signedIn: false, problem: AGY_SIGN_IN });
+    expect(await driver.status()).toMatchObject({ signedIn: false, problem: AGY_SIGN_IN, needsSignIn: true });
   });
 
   it('starts a session in its mode, model and thinking level, sends prompts and steers a second into the turn', async () => {

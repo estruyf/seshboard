@@ -59,7 +59,7 @@ export interface VibeProviderOptions {
 export function vibeAccountStatus(binary: VibeBinary, status: { hasApiKey?: unknown; activeCredentialSource?: unknown }): DriverStatus {
   const source = typeof status.activeCredentialSource === 'string' && status.activeCredentialSource ? status.activeCredentialSource : null;
   const signedIn = status.hasApiKey === true || source !== null;
-  return { binary: binary.path, version: binary.version, signedIn, account: source, login: null, problem: signedIn ? null : SIGN_IN };
+  return { binary: binary.path, version: binary.version, signedIn, account: source, login: null, problem: signedIn ? null : SIGN_IN, ...(signedIn ? {} : { needsSignIn: true }) };
 }
 
 /** The journal files as they are now: each one's path, size and time. An unchanged answer means an unchanged list. */

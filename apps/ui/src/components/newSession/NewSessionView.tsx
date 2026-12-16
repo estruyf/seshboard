@@ -101,6 +101,8 @@ import { baseChoices } from './worktreeBases.ts';
 import { branchBlocked, checkoutBranchFor, ELSEWHERE_NOTE, shouldPrewarm, startNewSession } from './startSession.ts';
 import { carriedPicks, DEFAULTS_KEY, globalChoices, INITIAL_CHOICES, LAST_MODE_KEY, layeredDefaults, linkStartingChoices, newSessionChoices, providerStart, readGlobals, readLastMode, sameDefaults, toProjectDefaults, type Choices } from './choices.ts';
 import { INITIAL_QUESTION_CHOICES, isQuestionsFolder, QUESTION_DEFAULTS_KEY, QUESTION_LABEL, questionPatch, questionStartingChoices, readQuestionChoices, sessionOptions, type QuestionChoices } from '../../lib/questions.ts';
+import type { BlockedReason } from '@seshboard/protocol/bridge';
+import { BlockedError } from '../blocked/BlockedFix.tsx';
 
 /**
  * Starts a new Claude Code session. The prompt is the main thing; around it sit the project, the
@@ -365,6 +367,11 @@ function LocalNewSession() {
   const noBranch = lacks('branch');
   const noPipeline = lacks('pipeline');
   const providerBlocked = runWith && readiness ? (readiness.error ?? readiness.status?.problem ?? (readiness.status ? null : `Checking ${PROVIDER_NAMES[runWith]}…`)) : null;
+  /** Only its login is missing: Sign in shows under the box, which opens once it is done. */
+  const signInTo = useMemo<BlockedReason | null>(
+    () => (runWith && profileId && readiness?.status?.needsSignIn ? { code: 'sign-in', about: { profile: profileId, agent: PROVIDER_NAMES[runWith] } } : null),
+    [runWith, profileId, readiness?.status?.needsSignIn],
+  );
   const defaultsKey = JSON.stringify(sessionDefaults);
   /** What a session here starts from: a quick question's own choices, else the project's and profile's defaults, with the mode Settings says (a link's never skips permission prompts). */
   const firstChoices = (): Choices =>
@@ -2023,26 +2030,29 @@ function LocalNewSession() {
               info={runWith && !planUsage ? <ProviderUsage profileId={profileId} provider={runWith} form="footer" /> : <UsageBand profileId={profileId} footer cost={!runWith} />}
               usage={usageLines.length ? { text: usageLines.map((line) => `${line.label} ${Math.round(line.percent)}%`).join(' · '), onOpen: () => openUsage(profileId) } : null}
               above={
-                <div role="status" aria-live="polite" className="empty:hidden">
-                  {switched && switchedBack && (
-                    <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md bg-accent/10 px-2 py-1 text-meta text-text" data-provider-switch-notice>
-                      <Info size={12} className="shrink-0 text-accent-ink" aria-hidden />
-                      <span className="min-w-0 flex-1">{switched.text}</span>
-                      <button
-                        type="button"
-                        className="shrink-0 text-link hover:underline"
-                        onClick={() => {
-                          pinnedProfile.current = switched.back;
-                          setProfileOverride(switched.back);
-                          setSwitched(null);
-                        }}
-                        data-provider-switch-back
-                      >
-                        Back to {switchedBack}
-                      </button>
-                    </div>
-                  )}
-                </div>
+                <>
+                  {signInTo && <BlockedError reason={signInTo} className="mt-1.5" />}
+                  <div role="status" aria-live="polite" className="empty:hidden">
+                    {switched && switchedBack && (
+                      <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md bg-accent/10 px-2 py-1 text-meta text-text" data-provider-switch-notice>
+                        <Info size={12} className="shrink-0 text-accent-ink" aria-hidden />
+                        <span className="min-w-0 flex-1">{switched.text}</span>
+                        <button
+                          type="button"
+                          className="shrink-0 text-link hover:underline"
+                          onClick={() => {
+                            pinnedProfile.current = switched.back;
+                            setProfileOverride(switched.back);
+                            setSwitched(null);
+                          }}
+                          data-provider-switch-back
+                        >
+                          Back to {switchedBack}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </>
               }
               onCycleMode={() => update({ permissionMode: nextMode(d.permissionMode) })}
               disabledReason={!client ? 'Connecting to the engine…' : providerBlocked ? providerBlocked : cloning ? (canClone(cloneJob.plan) || cloneJob.stage === 'running' ? null : (cloneJob.problem ?? (cloneJob.plan ? planLine(cloneJob.plan, null).text : 'Paste a GitHub repository first'))) : !cwd ? 'Choose a folder first' : inspection && !inspection.exists ? (inspection.isFile ? 'That is a file, not a folder' : 'That folder no longer exists') : null}

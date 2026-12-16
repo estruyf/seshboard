@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
-import type { DeepLink } from '@seshboard/protocol/bridge';
+import type { BlockedReason, DeepLink } from '@seshboard/protocol/bridge';
 import type { Contract, EventPayload } from '@seshboard/protocol/client';
 import { openFavorite } from './browserViewStore.ts';
 import { findCompanion, openCompanionTarget } from './openCompanionTarget.ts';
@@ -46,10 +46,11 @@ interface LinksState {
   /** A new-session link waiting for the New session view to take it. */
   newSession: NewSessionLink | null;
   /** Why the last link did nothing, shown briefly. */
-  error: { message: string; seq: number } | null;
+  error: { message: string; seq: number; blocked?: BlockedReason; refused?: DeepLink } | null;
   seq: number;
   open(link: DeepLink, tabDraft?: LinksState['tabDraft']): Promise<void>;
-  fail(message: string): void;
+  /** `fix`: a setting that stopped it, and the link to open once it is on. */
+  fail(message: string, fix?: { blocked?: BlockedReason; refused?: DeepLink }): void;
   /** The New session view took the link; returns it. */
   take(): NewSessionLink | null;
   dismiss(): void;
@@ -103,7 +104,7 @@ export const useLinks = create<LinksState>()((set, get) => ({
     set({ seq, error: null, newSession: { ...link, seq }, tabDraft });
     useSessions.getState().openNewSession();
   },
-  fail: (message) => set((s) => ({ seq: s.seq + 1, error: { message, seq: s.seq + 1 } })),
+  fail: (message, fix = {}) => set((s) => ({ seq: s.seq + 1, error: { message, seq: s.seq + 1, ...fix } })),
   take: () => {
     const link = get().newSession;
     if (link) set({ newSession: null });
@@ -117,7 +118,7 @@ export function useLinksSync(): void {
   useEffect(
     () =>
       window.seshboard?.onDeepLink((message) => {
-        if ('error' in message) useLinks.getState().fail(message.error);
+        if ('error' in message) useLinks.getState().fail(message.error, { blocked: message.blocked, refused: message.refused });
         else void useLinks.getState().open(message.link);
       }),
     [],

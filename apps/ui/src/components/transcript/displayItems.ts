@@ -248,7 +248,7 @@ export const withBlockedCards = (items: readonly RenderItem[], notices: readonly
     items,
     notices,
     (item) => (item.kind === 'tool' ? [item.id] : item.kind === 'activity' ? item.items.flatMap((i) => (i.kind === 'tool' ? [i.id] : [])) : []),
-    (notice): BlockedItem => ({ kind: 'blocked', key: `blocked:${notice.code}`, at: notice.at, notice }),
+    (notice): BlockedItem => ({ kind: 'blocked', key: `blocked:${notice.key}`, at: notice.at, notice }),
   );
 
 /** When an item was written (an activity group: its first step), or null when it isn't known. */

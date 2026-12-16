@@ -822,6 +822,31 @@ describe('ProviderHosts move, context and retry', () => {
     await expect(hosts.retry(ID)).rejects.toMatchObject({ code: 'NOT_RUNNING' });
   });
 
+  it('names the profile to sign in to when a start or a message fails because its CLI is signed out', async () => {
+    const blocked = { code: 'sign-in', about: { profile: 'work-copilot', name: 'Work Copilot', agent: 'GitHub Copilot' } };
+    const signedOut = async () => ({ binary: '/c', version: null, signedIn: false, account: null, login: null, problem: 'Not signed in.', needsSignIn: true });
+    const { hosts, driver, turn } = setup([], { profileName: () => 'Work Copilot' });
+    const start = driver.start;
+    driver.start = async () => {
+      throw new Error('401');
+    };
+    // Signed in, so something else is wrong: no reason, whatever the words.
+    await expect(send(hosts, 'hello')).rejects.toMatchObject({ code: 'PROVIDER_FAILED', message: '401', details: undefined });
+    const signedIn = driver.status;
+    driver.status = signedOut;
+    await expect(send(hosts, 'hello')).rejects.toMatchObject({ code: 'PROVIDER_FAILED', message: '401', details: { blocked } });
+    await expect(hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'hi', attachments: [], model: null })).rejects.toMatchObject({ details: { blocked } });
+    driver.start = start;
+    driver.status = signedIn;
+    await send(hosts, 'hello');
+    turn.end();
+    driver.status = signedOut;
+    (hosts as unknown as { hosts: Map<string, { session: { send: () => Promise<string> } }> }).hosts.get(ID)!.session.send = async () => {
+      throw new Error('401');
+    };
+    await expect(send(hosts, 'again')).rejects.toMatchObject({ details: { blocked } });
+  });
+
   it('moves a failed session now, not after a turn, and keeps its Try again', async () => {
     const { hosts, driver, last, turn } = setup();
     const started = folders(driver);

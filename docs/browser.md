@@ -89,7 +89,7 @@ Every result says where the page is after the call, and text from a page is mark
 
 ### When Seshboard stops the agent
 
-A call that a setting or a hidden panel stops shows a card in the conversation, right under the call, that fixes it in one click. `packages/protocol/src/blocked.ts` has every reason (`BLOCKED_CODES`) and its fix (`BLOCKED`: the agent's text, the card's words, and the setting or the panel it needs):
+A call that a setting or a hidden panel stops shows a card in the conversation, right under the call, that fixes it in one click. [blocked-notice.md](blocked-notice.md) has how it works and how to add a reason. The browser's are:
 
 | Code | Stopped by | The card |
 |---|---|---|
@@ -97,12 +97,7 @@ A call that a setting or a hidden panel stops shows a card in the conversation, 
 | `scripts-off` | Allow scripts in pages is off | The switch, with the setting's warning. |
 | `browser-hidden` | A screenshot of a page that isn't on screen | **Show browser**: opens the session and its panel, and tells the agent to try again. |
 
-- **The code.** Main and the bridge answer with `blockedResult(code)`, so the result has `blocked` next to its text. Not every agent keeps an MCP result's structured parts in its transcript (Claude Code and Vibe keep only the text), so the `browser` server writes the code after the text as a marker, `[seshboard:blocked scripts-off]` (`toCallToolResult`). The apps read the marker on a `browser` tool's result only (`blockedCodeOf`), never the words, and take it out of the text they show (`withoutMarker`). A result that wasn't stopped gets any such marker in it taken apart, so a page can't draw a card with its own text.
-- **One card per reason.** `blockedNotices` reads the transcript: a reason's card sits under the last call it stopped. `blockedState` says how it shows. A setting's card follows the preference itself, so it folds to a line ("Scripts in pages turned on · 12:04") wherever the setting was turned on, and opens again when it is turned off. The line opens on the switch.
-- **No restart.** A running session has the tools already, so there is **Try again** instead: it sends the agent a message (`session.send`, read at its next step while it works). The exception is a session started while the browser was off: it has no `browser` server, so nothing is stopped and there is no card. It gets the tools when it is resumed.
-- **Elsewhere.** A companion's job thread has the same card. A session on another computer, and the phone, show what to do on that computer and no switch: neither can change a computer's settings.
-
-To add a reason: a code, its entry in `BLOCKED`, and `blockedResult(code)` where the call is refused. For a tool of another server, `blockedCodeOf` has to accept that server's names too, and the server has to write the marker.
+Main and the bridge answer with `blockedResult(code)`, whose text tells the agent that only you can fix it. A running session has the tools already, so nothing restarts. The exception is a session started while the browser was off: it has no `browser` server, so nothing is stopped and there is no card. It gets the tools when it is resumed. A `seshboard://open` link with the browser off has the same switch on its notice, and opens once it is on.
 
 ### A hidden page keeps running
 

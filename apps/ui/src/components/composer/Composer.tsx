@@ -61,6 +61,8 @@ import { EscapeStopHint } from './EscapeStopHint.tsx';
 import { useEscapeStop } from './useEscapeStop.ts';
 import { quickReplyLabel, quickReplyOf } from './quickReply.ts';
 import { startFromGithub } from '../../state/githubStartStore.ts';
+import { blockedIn, type BlockedReason } from '@seshboard/protocol/bridge';
+import { BlockedError } from '../blocked/BlockedFix.tsx';
 
 /**
  * New session's box: 210px at rest in three columns, 140px in two, and it grows with the text until the column has no
@@ -336,6 +338,8 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   // A side question and the context after a filled prompt don't run commands.
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  /** The last send was stopped by something you can change (a setting, a login): the notice offers that, and to send again. */
+  const [refused, setRefused] = useState<BlockedReason | null>(null);
   const [shooting, setShooting] = useState(false);
   // Every system has an area picker (on Linux, a screenshot tool); main says when none is installed.
   const canShoot = typeof window.seshboard?.takeScreenshot === 'function';
@@ -1077,6 +1081,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     // Said here rather than as the engine's "Invalid params": the text stays, so you can trim it.
     const tooLong = tooLongReason(value);
     if (tooLong) return setNotice(tooLong);
+    setRefused(null);
     setSending(true);
     setNotice(null);
     closePalette();
@@ -1100,7 +1105,9 @@ export const Composer = memo(function Composer(props: ComposerProps) {
       closePalette();
     } catch (error) {
       // The text stays in the box, so trying again is one Enter away.
-      setNotice(`Not sent: ${error instanceof Error ? error.message : String(error)}`);
+      const reason = blockedIn(error);
+      if (reason) setRefused(reason);
+      else setNotice(`Not sent: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
       setSending(false);
       ref.current?.focus();
@@ -1764,6 +1771,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
             {notice}
           </p>
         )}
+        {refused && <BlockedError reason={refused} again="Send again" onAgain={() => void submitRef.current()} onDismiss={() => setRefused(null)} className="mt-1.5" />}
         {props.above}
         {/* The box's own row: what goes into the message on the left, what sends or asks it on the right. How it runs is on the tray. */}
         <div className="mt-1.5 flex items-center gap-x-2" data-composer-footer>

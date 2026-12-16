@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { parseGithubRepo, type ClonePlan, type Computer, type Contract, type RepoBrings, type RpcClient } from '@seshboard/protocol/client';
+import { useCloneEnabled } from '../../state/cloneStore.ts';
 import { callComputer, onComputerEvent } from '../computers/callComputer.ts';
 import { remoteCloneProblem, type CloneStage } from './cloneModel.ts';
 
@@ -54,6 +55,8 @@ export function useCloneJob(client: RpcClient<Contract> | null, url: string, nam
   const running = useRef<{ jobId: string; done: Promise<CloneResult> } | null>(null);
   const computerId = computer?.id ?? null;
   const tooOld = remoteCloneProblem(computer);
+  /** Switched on or off here since: the plan is another one. */
+  const enabled = useCloneEnabled();
 
   // A new URL, name or computer is another clone: the last one's outcome no longer applies.
   useEffect(() => {
@@ -85,7 +88,7 @@ export function useCloneJob(client: RpcClient<Contract> | null, url: string, nam
       current = false;
       clearTimeout(timer);
     };
-  }, [client, url, name, computerId, tooOld]);
+  }, [client, url, name, computerId, tooOld, enabled]);
 
   const start = useCallback((): Promise<CloneResult> => {
     if (!client) return Promise.reject(new Error('Connecting to the engine…'));

@@ -7,6 +7,8 @@ import { useCloneEnabled } from '../../state/cloneStore.ts';
 import { useHomeFolder } from '../../state/homeStore.ts';
 import { githubRepoOf } from '../../state/syncView.ts';
 import { Button } from '../ui/Button.tsx';
+import { blockedIn, type BlockedReason } from '@seshboard/protocol/bridge';
+import { BlockedError } from '../blocked/BlockedFix.tsx';
 
 /** The engine's client while it is connected. */
 export function useSyncClient() {
@@ -105,6 +107,8 @@ export function ProjectFixActions({ project, client, onChanged, ignore = true, s
   const cloneEnabled = useCloneEnabled();
   const [busy, setBusy] = useState<'clone' | 'locate' | 'ignore' | null>(null);
   const [ownError, setError] = useState<string | null>(null);
+  /** Clone from GitHub was turned off meanwhile: its switch shows with the row. */
+  const [refused, setRefused] = useState<BlockedReason | null>(null);
   const error = ownError ?? settle?.error(project.projectId) ?? null;
   const repo = githubRepoOf(project.projectId);
   const id = project.projectId;
@@ -113,11 +117,14 @@ export function ProjectFixActions({ project, client, onChanged, ignore = true, s
     if (!client || busy) return;
     setBusy(kind);
     setError(null);
+    setRefused(null);
     try {
       if (await work()) settle?.hide(id);
       onChanged();
     } catch (e) {
-      setError(message(e));
+      const reason = blockedIn(e);
+      if (reason) setRefused(reason);
+      else setError(message(e));
     } finally {
       setBusy(null);
     }
@@ -168,6 +175,7 @@ export function ProjectFixActions({ project, client, onChanged, ignore = true, s
           </Button>
         )}
       </div>
+      {refused && <BlockedError reason={refused} again="Clone here" onAgain={() => void clone()} onDismiss={() => setRefused(null)} className="max-w-md" />}
       {error && (
         <p role="alert" className="max-w-md text-right text-meta text-error" data-sync-project-error>
           {error}

@@ -31,12 +31,14 @@ import {
   type ApprovalAnswer,
   type ApprovalAsk,
   type ApprovalCard,
+  blockedDetails,
   PROVIDER_NAMES,
   browserAnswerOf,
   browserPromptText,
   type BrowserAnswer,
   type BrowserAsk,
   type ContextUsage,
+  type BlockedReason,
 } from '@seshboard/protocol';
 import type { RawSessionMessage } from '../claude/transcript.ts';
 import type { ToolOutputUpdate } from '../host/toolOutputs.ts';
@@ -47,6 +49,9 @@ import { settledForMove } from '../host/hostManager.ts';
 import { isReadOnlyTool, READ_ONLY_REASON, refusalFor, type AskResult, type AskText } from '../host/sideQuestions.ts';
 import type { DriverSession, DriverSessionConfig, McpStdioServer, ProviderAdapter, ProviderDriver } from './provider.ts';
 import { mcpAppToolPolicy } from './mcpApps.ts';
+
+/** How long a failed start waits for the provider to say whether it is signed in. */
+const STATUS_WAIT_MS = 5_000;
 
 export interface ProviderHostsDeps {
   /** The allowed providers that can run sessions (have a driver). */
@@ -61,6 +66,8 @@ export interface ProviderHostsDeps {
   /** Every other session's `seshboard` MCP server (start_session, which asks you first), as Claude Code's get. */
   sessionsServer?(sessionId: () => string | null, cwd: string | null): Promise<McpStdioServer | null>;
   isOrchestrator?(sessionId: string): boolean;
+  /** A profile's name in Settings › Profiles, for a refusal that names it. */
+  profileName?(profileId: string): string | null;
   appendSystemFor?(sessionId: string): string | null;
   /** Whether the text a running session started with is out of date (a companion's projects changed): it then resumes anew before the next message. */
   systemOutdated?(sessionId: string, startedWith: string | null): boolean;
@@ -218,7 +225,7 @@ export class ProviderHosts {
     try {
       session = await adapter.driver.start({ cwd: params.cwd, model: params.model, effort, permissionMode, readOnly: host.readOnly, ...(params.unattended ? { unattended: true } : {}), ...(await this.ownServers(host)), ...this.appended(host), ...this.memoryFor(adapter) }, this.eventsFor(host));
     } catch (error) {
-      throw new RpcError('PROVIDER_FAILED', (error as Error).message);
+      throw await this.failed(adapter, error);
     }
     host.session = session;
     host.info = { ...host.info, sessionId: session.sessionId };
@@ -776,6 +783,20 @@ export class ProviderHosts {
     await Promise.all([...this.hosts.keys()].map((id) => this.close(id)));
   }
 
+  /**
+   * A start or a message that failed, as the app's error. When the provider itself says it isn't signed in (its
+   * status, never the error's words), the error names the profile to sign in to, for the app to offer it right there.
+   */
+  private async failed(adapter: ProviderAdapter, error: unknown): Promise<RpcError> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), STATUS_WAIT_MS)));
+    const status = await Promise.race([adapter.driver!.status().catch(() => null), late]).finally(() => clearTimeout(timer));
+    const blocked: BlockedReason | undefined = status?.needsSignIn
+      ? { code: 'sign-in', about: { profile: adapter.profileId, name: this.deps.profileName?.(adapter.profileId) ?? PROVIDER_NAMES[adapter.id], agent: PROVIDER_NAMES[adapter.id] } }
+      : undefined;
+    return new RpcError('PROVIDER_FAILED', (error as Error).message, blockedDetails(blocked));
+  }
+
   /** The session's host: the one running, the one being started, or a new start (a resume). */
   private hostFor(sessionId: string): Promise<Host> {
     const host = this.hosts.get(sessionId);
@@ -817,7 +838,7 @@ export class ProviderHosts {
       this.hosts.delete(sessionId);
       this.reloadFailed.delete(sessionId);
       this.update(host, { state: 'closed' });
-      throw new RpcError('PROVIDER_FAILED', (error as Error).message);
+      throw await this.failed(adapter, error);
     }
     // What waited in Up next when it stopped (or the app quit) comes back, held until you go on.
     const kept = this.deps.upNext?.list(sessionId) ?? [];
@@ -846,7 +867,7 @@ export class ProviderHosts {
       if (!steer) host.inTurn = false;
       // `unsent` shows Try again: the message never reached the provider.
       this.update(host, { state: 'error', error: (error as Error).message, ...(steer ? {} : { unsent: 1 }) });
-      throw new RpcError('PROVIDER_FAILED', (error as Error).message);
+      throw await this.failed(host.adapter, error);
     }
   }
 

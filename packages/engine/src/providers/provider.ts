@@ -93,6 +93,8 @@ export interface DriverStatus {
   login: string | null;
   /** What to do when it can't run: install it, or sign in with its CLI. Null when it can. */
   problem: string | null;
+  /** `problem` is only that it isn't signed in: its Sign in fixes it, so the app offers that where it stopped (`blocked.ts`). */
+  needsSignIn?: boolean;
 }
 
 /** What a running session tells Seshboard, in the shapes Claude Code's sessions use (`HostEvents`). */

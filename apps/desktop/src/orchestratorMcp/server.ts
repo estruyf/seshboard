@@ -1,3 +1,4 @@
+import { markedText } from '@seshboard/protocol/bridge';
 import { toolsFor, type OrchestratorRole, type OrchestratorToolResult, type SessionToolSet } from '@seshboard/protocol';
 import { lineReader } from '../browserMcp/server.ts';
 
@@ -18,7 +19,8 @@ type Message = { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: unk
 type Call = (tool: string, args: Record<string, unknown>) => Promise<OrchestratorToolResult>;
 const isId = (v: unknown): v is string | number => typeof v === 'string' || typeof v === 'number';
 const record = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
-const toCallToolResult = (result: OrchestratorToolResult) => ({ content: [{ type: 'text', text: result.text }], ...(result.error ? { isError: true } : {}) });
+/** The text with the marker of what stopped the call (`blocked.ts`), and any other marker in it taken apart: it can quote another session. */
+export const toCallToolResult = (result: OrchestratorToolResult) => ({ content: [{ type: 'text', text: markedText(result) }], ...(result.error ? { isError: true } : {}) });
 
 /** Answers one message; null when it needs no answer (a notification, or a response). */
 export async function handleOrchestratorMessage(message: Message, call: Call, role: OrchestratorRole = 'orchestrator', set: SessionToolSet = 'all'): Promise<object | null> {

@@ -653,8 +653,8 @@ export const contract = {
     'providers.models': { params: z.object({ profileId: ProfileId }), result: z.object({ models: z.array(ModelOption) }) },
     /** The slash commands a new session with a provider profile has (New session's `/` list). */
     'providers.commands': { params: z.object({ profileId: ProfileId }), result: z.object({ commands: z.array(SlashCommand) }) },
-    /** Opens a terminal that signs a provider profile in with its own CLI (`copilot login`), in its folder. */
-    'providers.signIn': { params: z.object({ profileId: ProfileId }), result: TerminalInfo },
+    /** Opens a terminal that signs a provider profile in with its own CLI (`copilot login`), in its folder. `sessionId`: in that session's terminal panel, not the window's own. */
+    'providers.signIn': { params: z.object({ profileId: ProfileId, sessionId: SessionId.optional() }), result: TerminalInfo },
     /**
      * Each provider's CLI on this computer, without a profile: installed, its own folder and sessions, signed in. Asked
      * once and kept; `refresh` asks again (Check again).

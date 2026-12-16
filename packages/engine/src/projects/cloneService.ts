@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { z } from 'zod';
-import { bringsAnything, cloneFolderProblem, CloneSettings, isLocalAbsolutePath, isSameOrInside, joinPath, parseGithubRepo, pathInside, RpcError, separatorOf, type ClonePlan, type CloneProgress, type GithubRepoRef, type RepoBrings } from '@seshboard/protocol';
+import { blockedDetails, bringsAnything, cloneFolderProblem, CloneSettings, isLocalAbsolutePath, isSameOrInside, joinPath, parseGithubRepo, pathInside, RpcError, separatorOf, type ClonePlan, type CloneProgress, type GithubRepoRef, type RepoBrings } from '@seshboard/protocol';
 import type { AppStateStore } from '../db/appState.ts';
 import { CloneCancelled, cloneCommand, ghSignedIn, readRepoBrings, runClone, targetState, type CloneRun } from '../git/clone.ts';
 import { git } from '../git/gitChanges.ts';
@@ -145,7 +145,7 @@ export class CloneService {
   async start(jobId: string, url: string, name: string, { askTrust = true }: { askTrust?: boolean } = {}): Promise<void> {
     const repo = this.repoOf(url);
     const { enabled, folder } = this.settings();
-    if (!enabled || !folder) throw new RpcError('CLONE_OFF', 'Clone from GitHub is off. Turn it on in Settings › Projects and sessions.');
+    if (!enabled || !folder) throw new RpcError('CLONE_OFF', 'Clone from GitHub is off. Turn it on in Settings › Projects and sessions.', blockedDetails({ code: 'clone-off' }));
     const target = this.targetOf(folder, name.trim());
     if (this.jobs.has(jobId)) throw new RpcError('BUSY', 'That clone has started already.');
     if ([...this.jobs.values()].some((job) => isSameOrInside(job.target, target) || isSameOrInside(target, job.target))) throw new RpcError('BUSY', `${this.where(target)} is being cloned already.`);

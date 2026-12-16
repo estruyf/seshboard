@@ -4787,6 +4787,11 @@
       "page": "browser/agents"
     },
     {
+      "id": "feature:blocked-notice",
+      "name": "The fix on what stopped something: a switch for agents across computers, Clone from GitHub and Allow browser (which then opens the link), Sign in for an agent that isn't signed in, and the setting to change on another computer with Try again",
+      "page": "settings"
+    },
+    {
       "id": "feature:browser-scripts-any-site",
       "name": "Any site in Scripts in pages: the agent runs scripts and reads requests on every site without asking",
       "page": "browser/agents"

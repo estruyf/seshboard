@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { blockedNotices, blockedResult, markedText, type BlockedCode } from '@seshboard/protocol/bridge';
+import { blockedNotices, blockedResult, markedText, type BrowserBlockedCode } from '@seshboard/protocol/bridge';
 import type { TranscriptMessage } from '@seshboard/protocol/client';
 import { buildDisplayItems, groupActivity, withBlockedCards, type RenderItem } from './displayItems.ts';
 
 let n = 0;
 const message = (role: 'user' | 'assistant', blocks: unknown[]): TranscriptMessage => ({ uuid: `m${++n}`, role, timestamp: n, parentToolUseId: null, model: null, blocks }) as TranscriptMessage;
 const says = (role: 'user' | 'assistant', text: string) => message(role, [{ type: 'text', text }]);
-const call = (id: string, name: string, stopped: BlockedCode | null = null) => [
+const call = (id: string, name: string, stopped: BrowserBlockedCode | null = null) => [
   message('assistant', [{ type: 'tool_use', id, name, input: {}, truncated: false }]),
   message('user', [{ type: 'tool_result', toolUseId: id, isError: stopped !== null, text: stopped ? markedText(blockedResult(stopped)) : 'ok', truncated: false }]),
 ];

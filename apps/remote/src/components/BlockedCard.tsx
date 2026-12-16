@@ -1,5 +1,5 @@
 import { Check, CircleSlash } from 'lucide-react';
-import { BLOCKED, blockedState, type BlockedNotice } from '@seshboard/protocol/remote-client';
+import { blockedInfo, blockedState, type BlockedNotice } from '@seshboard/protocol/remote-client';
 
 const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
@@ -9,7 +9,7 @@ const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-dig
  * call went through.
  */
 export function BlockedCard({ notice }: { notice: BlockedNotice }) {
-  const info = BLOCKED[notice.code];
+  const info = blockedInfo(notice);
   const { state, at } = blockedState(notice, null);
   if (state !== 'open') {
     return (
@@ -29,7 +29,7 @@ export function BlockedCard({ notice }: { notice: BlockedNotice }) {
         {info.title}
       </p>
       <p className="mt-0.5 text-meta break-words text-muted">Stopped: {notice.wanted}</p>
-      <p className="mt-1.5 text-muted">Do this on the computer: {info.where}.</p>
+      <p className="mt-1.5 text-muted">{info.needs.kind === 'there' ? `On ${notice.about?.computer}, ${info.where}.` : `Do this on the computer: ${info.where}.`}</p>
     </section>
   );
 }

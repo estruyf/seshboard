@@ -4,7 +4,7 @@
  * bridge and the site check), the `browser` MCP server agents start, main (the pages) and the UI (a project's sites).
  */
 
-import type { BlockedCode } from './blocked.ts';
+import type { BrowserBlockedCode } from './blocked.ts';
 
 /** The tools, as Claude Code names them: `mcp__browser__<tool>`. */
 export const BROWSER_TOOLS = ['open', 'snapshot', 'read', 'click', 'type', 'press', 'screenshot', 'console', 'shared_tabs', 'shared_script', 'shared_network', 'evaluate', 'network'] as const;
@@ -236,7 +236,7 @@ export interface BrowserToolResult {
   /** The call failed (no page, an element that isn't there): Claude reads `text` as the reason. */
   error?: boolean;
   /** A setting or a hidden panel stopped the call: which, for the card in the conversation (`blocked.ts`). */
-  blocked?: BlockedCode;
+  blocked?: BrowserBlockedCode;
   /** `where`: the browser profile of the page the tools work on, null for the Default one. */
   profileId?: string | null;
   /** `where` with a ref: the name of the element the call acts on, null when the ref is gone. */
@@ -356,7 +356,7 @@ export interface BrowserAccessInput {
  * other tools need the site allowed. Sites match by origin, a wildcard or Any site (`siteAllowed`). A call with no web
  * page yet runs: it says so itself.
  */
-export function browserAccess(input: BrowserAccessInput): { allow: true } | { blocked: BlockedCode } | { ask: BrowserAsk['kind']; site: string } {
+export function browserAccess(input: BrowserAccessInput): { allow: true } | { blocked: BrowserBlockedCode } | { ask: BrowserAsk['kind']; site: string } {
   const script = isScriptTool(input.tool);
   if (script && !input.scripts) return { blocked: 'scripts-off' };
   const site = input.url ? siteOf(input.url) : null;

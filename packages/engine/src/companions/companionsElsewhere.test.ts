@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { REMOTE_FEATURE_AGENT_COMPANIONS, REMOTE_FEATURE_AGENT_MESSAGES, REMOTE_FEATURE_COMPANION_WORK } from '@seshboard/protocol';
-import { companionsOn, CompanionsSeen, forYou, handOffRefusal, parseCompanionThere, readsHere, userHandOffRefusal, writeCompanionsThere, type UserHandOff } from './companionsElsewhere.ts';
+import { companionsOn, CompanionsSeen, forYou, handOffRefusal, parseCompanionThere, readsHere, userHandOffBlock, userHandOffRefusal, writeCompanionsThere, type UserHandOff } from './companionsElsewhere.ts';
 
 const origin = { sessionId: 's1', title: 'Nova' };
 const open = { enabled: true, level: 'read' as const, projects: 'all' as const, modeCap: 'none' as const };
@@ -65,12 +65,12 @@ describe('companions on other computers', () => {
   it('refuses to hand work to an older computer, or where agents here may not message, before any card (#424)', () => {
     const message = { ...open, level: 'message' as const };
     // An older Seshboard there would let any agent at Message in, without its Companions take work: clear error, no send.
-    expect(handOffRefusal({ name: 'involv-elio', features: [REMOTE_FEATURE_AGENT_COMPANIONS] }, message)).toBe('involv-elio runs an older Seshboard, whose companions can’t take work from other computers. The user updates Seshboard there first.');
-    expect(handOffRefusal({ name: 'involv-elio' }, message)).toMatch(/older Seshboard/);
+    expect(handOffRefusal({ name: 'involv-elio', features: [REMOTE_FEATURE_AGENT_COMPANIONS] }, message)).toEqual({ text: 'involv-elio runs an older Seshboard, whose companions can’t take work from other computers. The user updates Seshboard there first.' });
+    expect(handOffRefusal({ name: 'involv-elio' }, message)?.text).toMatch(/older Seshboard/);
     const current = { name: 'involv-elio', features: [REMOTE_FEATURE_AGENT_COMPANIONS, REMOTE_FEATURE_COMPANION_WORK] };
     // This computer's Outgoing level: Message needed, and the switch over all computers.
-    expect(handOffRefusal(current, open)).toMatch(/Agents here may not message sessions on involv-elio/);
-    expect(handOffRefusal(current, { ...message, enabled: false })).toMatch(/off on this computer/);
+    expect(handOffRefusal(current, open)).toEqual({ text: expect.stringMatching(/Agents here may not message sessions on involv-elio/) });
+    expect(handOffRefusal(current, { ...message, enabled: false })).toEqual({ text: expect.stringMatching(/off on this computer/), blocked: { code: 'agents-off' } });
     expect(handOffRefusal(current, message)).toBeNull();
   });
 
@@ -110,6 +110,27 @@ describe('your @ message to a companion on another computer', () => {
     expect(userHandOffRefusal({ ...base, listed: { companion: null } })).toBe('involv-elio has no companion called Innie now.');
     expect(userHandOffRefusal({ ...base, listed: { companion: { ...innie, sessionId: null } } })).toBe('Innie on involv-elio has no chat yet. Open it on involv-elio first.');
     expect(userHandOffRefusal({ ...base, listed: { companion: { ...innie, takesWork: null } } })).toContain('older Seshboard');
+  });
+
+  it('says what fixes it, where a setting does (blocked.ts)', () => {
+    const there = (fix: string) => ({ code: 'refused-there', about: { computer: 'involv-elio', here: 'mystic', fix, companion: 'Innie' } });
+    expect(userHandOffBlock({ ...base, agentsOn: false })?.blocked).toEqual({ code: 'agents-off' });
+    expect(userHandOffBlock({ ...base, listed: { companion: { ...innie, takesWork: false } } })?.blocked).toEqual(there('companions'));
+    expect(userHandOffBlock({ ...base, listed: { refused: 'No.', blocked: { code: 'refused-there', about: { computer: 'involv-elio', here: 'mystic', fix: 'switch' } } } })?.blocked).toEqual(there('switch'));
+    // Offline, too old, this computer's own level, no such companion: nothing to switch or to change there.
+    for (const input of [{ ...base, agentsOn: false, computer: { ...base.computer, connected: false } }, { ...base, agentsOn: false, computer: { ...base.computer, features: [] } }, { ...base, outgoing: { level: 'read' as const } }, { ...base, listed: { companion: null } }]) {
+      expect(userHandOffBlock(input)).toEqual({ text: expect.any(String) });
+    }
+  });
+
+  it('knows from that computer’s policy why it would not list its companions', async () => {
+    const computer = { id: 'm', name: 'involv-elio', connected: true, features: ALL };
+    const list = (policy: object | null, code = 'FORBIDDEN') =>
+      companionsOn([computer], { call: async (_id, method) => { if (method === 'agents.policy') return policy; throw Object.assign(new Error('No.'), { code }); }, outgoing: () => open, here: 'mystic' }, origin);
+    expect(await list({ ...open, enabled: false })).toEqual([{ computerId: 'm', computer: 'involv-elio', refused: 'No.', blocked: { code: 'refused-there', about: { computer: 'involv-elio', here: 'mystic', fix: 'switch' } } }]);
+    expect(await list({ ...open, level: 'start' })).toMatchObject([{ blocked: { about: { fix: 'companions' } } }]);
+    expect(await list({ ...open, enabled: false }, 'TIMEOUT')).toEqual([{ computerId: 'm', computer: 'involv-elio', refused: 'No.' }]);
+    expect(await list(null)).toEqual([{ computerId: 'm', computer: 'involv-elio', refused: 'No.' }]);
   });
 
   it('rewrites a sentence for an agent as one for you', () => {

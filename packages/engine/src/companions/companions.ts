@@ -154,7 +154,9 @@ import {
   type StartSessionArgs,
   type WorkerEnd,
   type WorkerStatus,
+  type BlockedReason,
 } from '@seshboard/protocol';
+import { refusedCall } from '../orchestrator/refusedCall.ts';
 import { AgentWaits, MESSAGES_PER_HOUR, MESSAGES_WITHOUT_YOU, MessageLimits, type WaitEnd } from '../orchestrator/agentWaits.ts';
 import { parseRemoteKey } from '../orchestrator/remoteStart.ts';
 import type { CompanionStore, StoredCompanion, StoredCompanionAsk } from './companionStore.ts';
@@ -271,7 +273,7 @@ export interface CompanionsDeps {
      * Whether a relayed approval can reach `session`, which it started, before its card: on another computer, that the
      * computer is connected, new enough and takes your approvals from this one (`Orchestrator.relayTarget`).
      */
-    relayTarget?(sessionId: string, session: string): Promise<{ id: string; title: string; computer: string | null } | { error: string }>;
+    relayTarget?(sessionId: string, session: string): Promise<{ id: string; title: string; computer: string | null } | { error: string; blocked?: BlockedReason }>;
     wait(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult>;
   };
   /** A session it started was stored: its summary goes out again, with its companion (`startedByCompanion`). */
@@ -2170,7 +2172,7 @@ export class Companions {
     if (choice === 'block') return fail(blockedText(companion, 'start sessions', project.name));
     const result = await this.deps.elsewhere.start(sessionId, project.root, args, choice !== 'allow');
     if (result.key) this.adopt(companion.id, result.key, project.root, args.title, args.reportBack === true, true);
-    return { text: result.text, ...(result.error ? { error: true } : {}) };
+    return { text: result.text, ...(result.error ? { error: true } : {}), ...(result.blocked ? { blocked: result.blocked } : {}) };
   }
 
   /**
@@ -2373,7 +2375,7 @@ export class Companions {
       let computer: string | null = null;
       if (parseRemoteKey(id)) {
         const reach = links.relayTarget ? await links.relayTarget(sessionId, id) : { error: 'No other computers are reachable from here. Ask the user to tell that session themselves.' };
-        if ('error' in reach) return fail(reach.error);
+        if ('error' in reach) return refusedCall(reach.error, 'blocked' in reach ? reach.blocked : undefined);
         computer = reach.computer;
       }
       const relayed = await this.relayGate(companion, sessionId, { id, title: started.title, computer }, started.projectRoot, body);

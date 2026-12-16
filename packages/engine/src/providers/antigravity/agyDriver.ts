@@ -197,7 +197,7 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
         status = { binary: binary.path, version: binary.version, signedIn: true, account: tier, login: null, problem: null };
       } catch (error) {
         if (error instanceof AcpError && error.code === 'notInstalled') return { binary: null, version: null, signedIn: false, account: null, login: null, problem: INSTALL };
-        status = { binary: binary.path, version: binary.version, signedIn: false, account: null, login: null, problem: signedOut(error) ? AGY_SIGN_IN : (error as Error).message };
+        status = { binary: binary.path, version: binary.version, signedIn: false, account: null, login: null, problem: signedOut(error) ? AGY_SIGN_IN : (error as Error).message, ...(signedOut(error) ? { needsSignIn: true } : {}) };
       }
       probed = { at: now(), status };
       return status;
@@ -207,7 +207,12 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
   const quota = options.readUsage ? new AgyUsage({ read: options.readUsage, now }) : null;
 
   /** A session's start or load, in Seshboard's words when Antigravity needs a login. */
-  const startError = (error: unknown): Error => (signedOut(error) ? new Error(AGY_SIGN_IN) : error instanceof Error ? error : new Error(String(error)));
+  const startError = (error: unknown): Error => {
+    if (!signedOut(error)) return error instanceof Error ? error : new Error(String(error));
+    // Signed in when it was last asked: the next status asks again.
+    probed = null;
+    return new Error(AGY_SIGN_IN);
+  };
 
   /**
    * One turn in a throwaway fork of a session that only reads (Ask about this session): `allows` says which tool calls

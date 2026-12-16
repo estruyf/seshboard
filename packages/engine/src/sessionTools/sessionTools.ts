@@ -1,4 +1,5 @@
 import { CANVAS_GUIDE,
+  blockedIn,
   MAX_WORKER_TITLE,
   CANVAS_ICONS,
   isCanvasIconName,
@@ -43,6 +44,7 @@ import { CANVAS_GUIDE,
   type StartSessionArgs,
 } from '@seshboard/protocol';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { refusedCall } from '../orchestrator/refusedCall.ts';
 import { parseRemoteKey } from '../orchestrator/remoteStart.ts';
 import { runTools, pickedRunTool } from '../pipelines/runTarget.ts';
 import { actionCard, afterResumeWords, applyPipelineOptions, applyTriggerOptions, pipelineCard, RUN_TOOL_KEY, runCard, scheduleCard, settingsLines, simpleCard, sourceWords, stepDetail, triggerCard } from './cards.ts';
@@ -722,7 +724,7 @@ export class SessionTools {
     try {
       ({ direction } = await this.deps.links.link(sessionId, peerId, title));
     } catch (error) {
-      return fail(`The user allowed it, but the link could not be made: ${(error as Error).message}`);
+      return refusedCall(`The user allowed it, but the link could not be made: ${(error as Error).message}`, blockedIn(error) ?? undefined);
     }
     const how = direction === 'both' ? 'either can message the other with message_session and wait for it with wait_for_session' : direction === 'out' ? `you can message it with message_session, but it can’t message you: ${peer.computer} doesn’t reach this computer` : `it can message you, but you can’t message it: agents here may not message sessions on ${peer.computer}`;
     return { text: `The user allowed it. This session and "${title}"${on} (${peerId}) are linked: ${how}. Messages between you count toward one limit, both ways together.` };

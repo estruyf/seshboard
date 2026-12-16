@@ -5,6 +5,8 @@
  * the engine (the bridge and the tools), the MCP server agents start, and the UI (the overview).
  */
 
+import type { BlockedReason } from './blocked.ts';
+
 /** The tools, as Claude Code names them: `mcp__orchestrator__<tool>`. */
 export const ORCHESTRATOR_TOOLS = ['start_session', 'list_sessions', 'read_session', 'message_session'] as const;
 /** An orchestrator's own tools. */
@@ -215,6 +217,8 @@ export interface OrchestratorToolResult {
   text: string;
   /** The call failed: the agent reads `text` as the reason. */
   error?: boolean;
+  /** What stopped it, when the user can fix that: the conversation shows a card for it (`blocked.ts`). */
+  blocked?: BlockedReason;
 }
 export interface OrchestratorBridgeReply {
   id: number;
