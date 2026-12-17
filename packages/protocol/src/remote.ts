@@ -815,6 +815,11 @@ export const remoteContract = {
     'transcript.watch': { params: z.object({ sessionId: SessionId }), result: z.object({}) },
     'transcript.unwatch': { params: z.object({ sessionId: SessionId }), result: z.object({}) },
     /**
+     * A visual's call whole (`VISUAL_TOOL`), for one whose code a page or an update left out (`leaveOutVisuals`): a
+     * `tool_use` that says `truncated` and has no `widget_code`. Only a computer that leaves code out sends one.
+     */
+    'session.visual': { params: z.object({ sessionId: SessionId, toolUseId: z.string().min(1).max(200) }), result: z.object({ input: z.json(), truncated: z.boolean() }) },
+    /**
      * Sends a prompt, or queues it while Claude is working (`mode`, as on the Mac), with images pasted, dropped or
      * photographed, and files (`REMOTE_FEATURE_ATTACHMENTS`), which the prompt mentions by their path on the computer.
      * The text may be empty when images or files go with it (`REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY`).

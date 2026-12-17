@@ -7,6 +7,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 ### Added
 
 - **Answer approval cards from another computer or your phone.** When a session on a paired computer asks to save a schedule, run a pipeline, remove worktrees or set up anything else in Seshboard, the whole card now shows where you are, with its choices. Forms from MCP servers show on your other computers too. Both computers need this version.
+- **Visuals from another computer, also on your phone.** A chart or diagram an agent drew in a session on another computer now shows in the conversation, with **Preview | Source**, in a companion's job there and on your phone too. Its buttons put their text in that session's message box. The other computer needs 1.4.0 or newer.
 
 ### Fixed
 

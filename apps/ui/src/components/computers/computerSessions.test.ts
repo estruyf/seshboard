@@ -111,6 +111,18 @@ describe('the remote transcript', () => {
     expect(first.kind === 'tools' && first.tools.map((t) => t.result)).toEqual([null, { text: 'no', isError: true, truncated: false }, null]);
   });
 
+  it('shows a visual where Claude made it, apart from the calls around it, in older messages and live', () => {
+    const chart = { type: 'tool_use' as const, id: 'v1', name: 'mcp__visualize__show_widget', input: { title: 'steps', widget_code: '<svg></svg>' }, truncated: false };
+    const read = (id: string) => ({ type: 'tool_use' as const, id, name: 'Read', input: { file_path: '/p/a.ts' }, truncated: false });
+    const page = [message('a1', '', { blocks: [read('t1'), chart, read('t2')] })];
+    expect(remoteItems(page).map((i) => i.kind)).toEqual(['tools', 'visual', 'tools']);
+    // Live: the call comes first, then its result, which changes nothing but whether it failed.
+    const live = applyUpdate([message('u', 'Draw it', { role: 'user' })], { sessionId: 's', mode: 'append', messages: [message('a2', '', { blocks: [chart] })] });
+    expect(remoteItems(live).at(-1)).toMatchObject({ kind: 'visual', key: 'a2:0', tool: { id: 'v1', truncated: false, failed: false, result: null } });
+    const failed = applyUpdate(live, { sessionId: 's', mode: 'append', messages: [message('r', '', { role: 'user', blocks: [{ type: 'tool_result', toolUseId: 'v1', isError: true, text: 'no', truncated: false }] })] });
+    expect(remoteItems(failed).at(-1)).toMatchObject({ kind: 'visual', tool: { failed: true } });
+  });
+
   it('turns an edit into the lines it takes away and adds', () => {
     expect(remoteEditLines('Edit', { old_string: 'x', new_string: 'y\nz' })).toEqual([
       { kind: '-', text: 'x' },
@@ -155,6 +167,7 @@ describe('the remote transcript', () => {
     expect(toolsSummary([{ name: 'Write', input: { file_path: '/p/new.ts', content: '1\n2' } }, { name: 'Edit', input: { file_path: '/p/old.ts', old_string: 'x', new_string: 'y' } }])).toBe('Edited 2 files +3 −1');
     expect(toolsSummary([{ name: 'Grep', input: { pattern: 'TODO' } }, { name: 'Glob', input: { pattern: '*.ts' } }, { name: 'TodoWrite', input: {} }])).toBe('Searched 2 times · Updated the to-do list');
     expect(toolsSummary([{ name: 'mcp__github__create_issue', input: {} }])).toBe('Used mcp__github__create_issue');
+    expect(toolsSummary([{ name: 'mcp__visualize__read_me', input: {} }])).toBe('Read how to draw visuals');
   });
 });
 

@@ -9,6 +9,7 @@ import { Markdown } from './Markdown.tsx';
 import { LinkedText } from './LinkedText.tsx';
 import { CompanionBox, type BoxCompanion } from './CompanionParts.tsx';
 import { ReadAloudButton } from './ReadAloud.tsx';
+import { PhoneVisual } from './PhoneVisual.tsx';
 import { toast } from './Toasts.tsx';
 
 /** What a companion's own chat adds to its items (#424, board 10): jobs, quotes, the filter and replies. */
@@ -79,6 +80,8 @@ export function ItemView({ item, results, live, onRead, onQuote, companionOf, on
       return <Collapsible label="Thinking" body={item.text} tone="text-faint italic" />;
     case 'image':
       return <p className="text-meta text-faint">Image (on your computer)</p>;
+    case 'visual':
+      return <PhoneVisual call={item.call} failed={results.get(item.call.id)?.isError === true} />;
     case 'run':
       return item.steps.length === 1 && item.steps[0]!.type === 'tool_use' ? (
         <ToolRun call={item.steps[0]!} result={results.get(item.steps[0]!.id) ?? null} live={live} />

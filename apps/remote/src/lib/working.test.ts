@@ -29,5 +29,6 @@ describe('Working line', () => {
     expect(workingLabel({ kind: null, text: '' })).toBe('Working');
     expect(workingLabel({ kind: 'thinking', text: 'Hmm' })).toBe('Thinking');
     expect(workingLabel({ kind: 'tool', text: 'Bash' })).toBe('Using Bash');
+    expect(workingLabel({ kind: 'tool', text: 'mcp__visualize__show_widget' })).toBe('Drawing a visual');
   });
 });

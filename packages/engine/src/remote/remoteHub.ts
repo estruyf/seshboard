@@ -95,6 +95,7 @@ import {
   type StartedChild,
   remoteOnlyBranches,
   NOTE_FILE_MAX,
+  VISUAL_TOOL,
   type NamedCompanion,
   type CompanionAsk,
   type CompanionRelay,
@@ -119,7 +120,7 @@ import { generateVapidKeys, isPushEndpoint, sendPush, validVapidKeys, type Vapid
 import { SessionOrigins } from './sessionOrigins.ts';
 import { computerName } from './computerName.ts';
 import { AgentAccess } from './agentAccess.ts';
-import { capDiff, lastSegment, projectIdOf, promptsForClient, remoteCatchUp, remoteRun, remoteUsage, remoteDefaults, remoteMessage, remoteArchived, remoteSessions, NO_GLOBAL_MODEL, sessionChoice, transcriptPage, type GlobalModel, type LinkWithComputer, type RemoteStarted, type SessionChoice } from './remoteView.ts';
+import { capDiff, lastSegment, leaveOutVisuals, projectIdOf, promptsForClient, remoteCatchUp, remoteRun, remoteUsage, remoteDefaults, remoteMessage, remoteArchived, remoteSessions, NO_GLOBAL_MODEL, sessionChoice, transcriptPage, type GlobalModel, type LinkWithComputer, type RemoteStarted, type SessionChoice } from './remoteView.ts';
 
 const SETTINGS_KEY = 'remote.settings';
 /** The app's theme, kept so a phone that connects before a window opened gets it too. */
@@ -1433,7 +1434,7 @@ export class RemoteHub {
       if (!map) this.sentFrom.set(sessionId, (map = new Map()));
       map.set(uuid, device.name);
     };
-    const toRemote = (sessionId: string, messages: TranscriptMessage[]) => messages.map((m) => remoteMessage(m, this.sentFrom.get(sessionId)?.get(m.uuid)));
+    const toRemote = (sessionId: string, messages: TranscriptMessage[]) => leaveOutVisuals(messages.map((m) => remoteMessage(m, this.sentFrom.get(sessionId)?.get(m.uuid))));
     const unwatch = (phone: HandlerContext<RemoteContract>) => {
       this.watches.get(phone)?.stop();
       this.watches.delete(phone);
@@ -1470,6 +1471,12 @@ export class RemoteHub {
       'transcript.unwatch': ({ sessionId }, phone) => {
         if (this.watches.get(phone)?.sessionId === sessionId) unwatch(phone);
         return {};
+      },
+      'session.visual': async ({ sessionId, toolUseId }) => {
+        this.checkSession(sessionId);
+        for (const message of await this.options.readTranscript(sessionId))
+          for (const block of message.blocks) if (block.type === 'tool_use' && block.id === toolUseId && block.name === VISUAL_TOOL) return { input: block.input, truncated: block.truncated };
+        throw new RpcError('NOT_FOUND', 'That visual is no longer in the conversation');
       },
       'session.send': async ({ sessionId, text, mode, images, files }) => {
         this.checkSession(sessionId);

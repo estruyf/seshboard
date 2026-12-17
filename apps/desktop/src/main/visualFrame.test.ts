@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { isVisualFrameUrl, mcpAppCsp, McpAppDocuments, visualFrameCsp, visualFrameHtml, visualFrameResponse } from './visualFrame.ts';
+import { visualFrameCsp, visualFrameHtml } from '@seshboard/protocol/visual-page';
+import { isVisualFrameUrl, mcpAppCsp, McpAppDocuments, visualFrameResponse } from './visualFrame.ts';
 
 describe('visual frame', () => {
   it('allows inline scripts and the CDNs, and nothing of the app', () => {

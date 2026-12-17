@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { VISUAL_FRAME_URL } from '@seshboard/protocol/client';
 import { useDrafts } from '../../state/draftsStore.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
@@ -6,12 +6,16 @@ import { useThemes } from '../../state/themeStore.ts';
 import { CodeBlock } from './CodeBlock.tsx';
 import { frameMessage, visualThemeVars, visualTitle, type Visual } from './visuals.ts';
 import { openWebLink } from '../../state/browserActions.ts';
+import { useVisualHost } from './visualHost.ts';
 
 /**
  * The height each visual drew at, by its tool call: the conversation is virtualised, so a visual scrolled away and back
  * is drawn again, and it keeps its room meanwhile instead of making the rows below jump.
  */
 const heights = new Map<string, number>();
+
+/** The height a visual drew at before, for the room to keep until it is drawn again. */
+export const visualHeight = (id: string): number | undefined => heights.get(id);
 
 /** How long a visual may take to draw (its scripts from a CDN included) before the block says it couldn't. */
 const DRAW_LIMIT_MS = 20_000;
@@ -50,7 +54,8 @@ type DrawState = 'loading' | 'drawn' | 'failed';
 /**
  * The visual's frame: `seshboard-visual://frame/` (served by main), sandboxed with scripts only, so its code can't reach
  * the app. Once the page says it is ready it gets the code and the theme (again whenever the theme changes); it then
- * says how tall it is, and passes on `sendPrompt` (the text goes in the message box, for you to send) and `openLink`.
+ * says how tall it is, and passes on `sendPrompt` (the text goes in the message box, for you to send) and `openLink`;
+ * a `VisualHostContext` around it says which box and how links open, for a session on another computer.
  */
 function VisualFrame({ id, visual, title, sessionId }: { id: string; visual: Visual; title: string; sessionId: string }) {
   const ref = useRef<HTMLIFrameElement>(null);
@@ -60,6 +65,7 @@ function VisualFrame({ id, visual, title, sessionId }: { id: string; visual: Vis
   const dark = useDark();
   const themeKey = usePreferences((s) => `${s.prefs.themeId}:${s.prefs.colorScheme}`);
   const theme = useThemes((s) => s.active);
+  const host = useVisualHost();
 
   const themeNow = () => {
     const frame = ref.current;
@@ -69,15 +75,18 @@ function VisualFrame({ id, visual, title, sessionId }: { id: string; visual: Vis
   };
   const post = (message: object) => ref.current?.contentWindow?.postMessage(message, '*');
   // The latest of each for the message handler, which is added once.
-  const latest = useRef({ themeNow, post, code: visual.code, sessionId });
-  latest.current = { themeNow, post, code: visual.code, sessionId };
+  const latest = useRef({ themeNow, post, code: visual.code, sessionId, host });
+  latest.current = { themeNow, post, code: visual.code, sessionId, host };
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       if (!ref.current || event.source !== ref.current.contentWindow) return;
       const message = frameMessage(event.data);
       if (!message) return;
-      const { themeNow, post, code, sessionId } = latest.current;
+      const { themeNow, post, code, sessionId, host } = latest.current;
+      // The page only passes these on from a click or a key in the visual, but the visual's own code can post them too.
+      // So they count only while you just clicked or pressed a key, and the focus is in this visual.
+      if ((message.type === 'prompt' || message.type === 'link') && !(navigator.userActivation.isActive && document.activeElement === ref.current)) return;
       switch (message.type) {
         case 'ready':
           ready.current = true;
@@ -90,10 +99,12 @@ function VisualFrame({ id, visual, title, sessionId }: { id: string; visual: Vis
           if (message.type === 'drawn') setState('drawn');
           break;
         case 'prompt':
-          useDrafts.getState().requestQuote(sessionId, message.text, { plain: true });
+          if (host) host.prompt(message.text);
+          else useDrafts.getState().requestQuote(sessionId, message.text, { plain: true });
           break;
         case 'link':
-          openWebLink(message.url, sessionId);
+          if (host) host.link(message.url);
+          else openWebLink(message.url, sessionId);
           break;
       }
     };
@@ -113,6 +124,9 @@ function VisualFrame({ id, visual, title, sessionId }: { id: string; visual: Vis
     const timer = setTimeout(() => setState((s) => (s === 'loading' ? 'failed' : s)), DRAW_LIMIT_MS);
     return () => clearTimeout(timer);
   }, [state]);
+
+  // The conversation follows its end while the visual grows.
+  useLayoutEffect(() => latest.current.host?.resized(), [height, state]);
 
   const shown = state === 'drawn';
   return (

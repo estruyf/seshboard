@@ -97,6 +97,7 @@ describe('the remote contracts', () => {
       'session.setModel',
       'session.setPermissionMode',
       'session.stopTask',
+      'session.visual',
       'sessions.archived',
       'sessions.find',
       'sessions.list',

@@ -3687,6 +3687,11 @@
       "page": "sessions/visuals"
     },
     {
+      "id": "feature:remote-visuals",
+      "name": "Visuals from another computer: a chart or diagram an agent drew there shows in its conversation here, in a companion's job there and on your phone, with Preview and Source, and its buttons write in that session's message box",
+      "page": "sessions/visuals"
+    },
+    {
       "id": "feature:agent-visuals",
       "name": "Visuals in replies: Claude Code, Codex and Copilot sessions can draw diagrams and small tools (Settings › General)",
       "page": "sessions/visuals"

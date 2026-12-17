@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BUILT_IN_PIPELINES, defaultWork, checkRemoteSessions, RemoteSessions, type ApprovalCard, type ApprovalChoice, type NamedCompanion, type Pipeline, type PipelineRunState, type SessionHostInfo, type SessionSummary, type TranscriptMessage } from '@seshboard/protocol';
-import { agentLinksOf, jobFollowUps, projectIdOf, providerModelLists, remoteArchived, remoteCompanions, remotePrompt, remoteMessage, remoteRuns, remoteSessions, REMOTE_SESSION_LIMIT, type LinkWithComputer } from './remoteView.ts';
+import { agentLinksOf, jobFollowUps, leaveOutVisuals, projectIdOf, providerModelLists, remoteArchived, remoteCompanions, remotePrompt, remoteMessage, remoteRuns, remoteSessions, REMOTE_SESSION_LIMIT, type LinkWithComputer } from './remoteView.ts';
 
 const msg = (role: TranscriptMessage['role'], blocks: TranscriptMessage['blocks']): TranscriptMessage => ({ uuid: 'm1', role, timestamp: 1, parentToolUseId: null, model: null, blocks });
 const user = (text: string) => remoteMessage(msg('user', [{ type: 'text', text }]));
@@ -13,6 +13,26 @@ describe('remoteMessage usage', () => {
 
   it('leaves usage out when Claude Code reported none', () => {
     expect(remoteMessage(msg('assistant', [{ type: 'text', text: 'Done.' }]))).not.toHaveProperty('usage');
+  });
+});
+
+describe('leaveOutVisuals', () => {
+  const visual = (id: string, size: number) => ({ ...remoteMessage(msg('assistant', [{ type: 'tool_use', id, name: 'mcp__visualize__show_widget', input: { title: id, widget_code: 'x'.repeat(size) }, truncated: false }])), uuid: id });
+  const codes = (messages: ReturnType<typeof visual>[]) => messages.map((m) => (m.blocks[0]!.type === 'tool_use' ? ((m.blocks[0]!.input as Record<string, unknown>).widget_code as string | undefined)?.length : null));
+
+  it('sends all the code while it is little, and the newest once it is a lot, with the titles of the rest', () => {
+    const messages = [visual('a', 10), visual('b', 60), visual('c', 60)];
+    expect(leaveOutVisuals(messages)).toEqual(messages);
+    const some = leaveOutVisuals(messages, 100);
+    expect(codes(some)).toEqual([undefined, undefined, 60]);
+    expect(some[0]!.blocks[0]).toMatchObject({ id: 'a', input: { title: 'a' }, truncated: true });
+    // What was read from the transcript stays whole.
+    expect(codes(messages)).toEqual([10, 60, 60]);
+  });
+
+  it('leaves other calls alone', () => {
+    const write = remoteMessage(msg('assistant', [{ type: 'tool_use', id: 'w', name: 'Write', input: { widget_code: 'x'.repeat(200) }, truncated: false }]));
+    expect(leaveOutVisuals([write], 100)).toEqual([write]);
   });
 });
 

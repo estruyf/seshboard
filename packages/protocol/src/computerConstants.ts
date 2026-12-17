@@ -44,6 +44,7 @@ export const COMPUTER_METHODS = [
   'transcript.get',
   'transcript.watch',
   'transcript.unwatch',
+  'session.visual',
   'session.send',
   'session.queue.remove',
   'session.queue.sendNow',

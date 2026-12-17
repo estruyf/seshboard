@@ -15,6 +15,7 @@
     "./companion-client": "./src/companionClient.ts",
     "./paths": "./src/paths.ts",
     "./remote-client": "./src/remoteClient.ts",
+    "./visual-page": "./src/visualPage.ts",
     "./working-panel": "./src/workingPanel.ts"
   },
   "scripts": {

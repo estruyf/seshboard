@@ -2542,6 +2542,12 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     setThreadTarget(chatCompanion.id, target);
     useDrafts.getState().requestQuote(`${sessionId}:thread:${threadJob}`, quote);
   });
+  // A button in a visual the session drew (`sendPrompt`): its text in the thread's box, to the session, for you to send.
+  const promptToSession = useStableCallback((text: string) => {
+    if (!threadJob || !chatCompanion) return;
+    setThreadTarget(chatCompanion.id, 'session');
+    useDrafts.getState().requestQuote(`${sessionId}:thread:${threadJob}`, text, { plain: true });
+  });
   // Edit in the thread's Up next: the message back in the thread's box, to the session.
   const [threadPreset, setThreadPreset] = useState<{ text: string; attachments: ImageAttachment[]; seq: number } | undefined>(undefined);
   const editQueuedInThread = useStableCallback((text: string, attachments: ImageAttachment[]) => {
@@ -2614,7 +2620,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         onSee={seeStart}
         onClose={() => openThread(null)}
       >
-        <JobSessionThread key={openThreadJob.id} job={openThreadJob.id} status={openThreadJob.status} relays={relays} onReply={replyToSession} />
+        <JobSessionThread key={openThreadJob.id} job={openThreadJob.id} status={openThreadJob.status} relays={relays} onReply={replyToSession} onPrompt={promptToSession} />
         <JobAnsweredLines job={openThreadJob.id} pending={jobAskId(threadAsk)} />
       </ThreadPane>
     </CompanionOverviewContext.Provider>

@@ -46,6 +46,7 @@ import { looseEndText, markHidden, menuChoices, type GitLooseEnd, type ModelMenu
   type UsageBreakdown,
   type WorktreeBase,
   otherProviderOf,
+  VISUAL_TOOL,
   doneAtOf,
   followUpOf,
   type SessionSummary,
@@ -533,6 +534,42 @@ export const remoteMessage = (message: TranscriptMessage, device?: string): Remo
   ...(device ? { device } : {}),
   ...(message.usage ? { usage: { id: message.usage.id ?? message.uuid, input: message.usage.input, output: message.usage.output, cacheRead: message.usage.cacheRead, cacheWrite: message.usage.cacheCreation } } : {}),
 });
+
+/** The most code of visuals one answer or update carries: with the rest of a page, it stays far under the channel's 8 MB line. */
+export const REMOTE_VISUALS_MAX = 600_000;
+
+const visualCode = (block: RemoteBlock): string | null => {
+  if (block.type !== 'tool_use' || block.name !== VISUAL_TOOL || !block.input || typeof block.input !== 'object' || Array.isArray(block.input)) return null;
+  return typeof block.input.widget_code === 'string' ? block.input.widget_code : null;
+};
+
+/**
+ * The messages with the code of older visuals left out once they hold more than `max` characters of it, the newest
+ * kept: a brief that draws charts every day would grow past what one message may be, which ends the connection. The
+ * other side asks for one it shows (`session.visual`); until then the call says `truncated` and keeps its title.
+ */
+export function leaveOutVisuals(messages: RemoteMessage[], max = REMOTE_VISUALS_MAX): RemoteMessage[] {
+  let room = max;
+  let full = false;
+  const out = [...messages];
+  for (let i = out.length - 1; i >= 0; i--) {
+    const message = out[i]!;
+    if (!message.blocks.some((b) => visualCode(b) !== null)) continue;
+    const blocks = [...message.blocks];
+    for (let j = blocks.length - 1; j >= 0; j--) {
+      const block = blocks[j]!;
+      const code = visualCode(block);
+      if (code === null || block.type !== 'tool_use') continue;
+      room -= code.length;
+      full ||= room < 0;
+      if (!full) continue;
+      const { widget_code: _code, ...input } = block.input as Record<string, typeof block.input>;
+      blocks[j] = { ...block, input, truncated: true };
+    }
+    out[i] = { ...message, blocks };
+  }
+  return out;
+}
 
 const tag = (text: string, name: string) => new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(text)?.[1]?.trim() ?? null;
 const SYSTEM_REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/g;

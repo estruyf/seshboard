@@ -7,6 +7,10 @@ import { useSteadyValue } from '../../lib/useSteadyValue.ts';
 import { holdRead } from '../../state/heldRead.ts';
 import { useComputers } from '../../state/computersStore.ts';
 import { callComputer } from '../computers/callComputer.ts';
+import { tellLocalPage } from '../computers/localPageThere.ts';
+import { openWebLink } from '../../state/browserActions.ts';
+import { useStableCallback } from '../../lib/useStableCallback.ts';
+import { VisualHostContext, type VisualHost } from '../transcript/visualHost.ts';
 import { remoteTranscript } from '../computers/computerSessions.ts';
 import { useRemoteTranscript } from '../computers/useRemoteTranscript.ts';
 import { remoteReadRefusal, remoteSessionOf, threadSource } from './jobThreadSource.ts';
@@ -39,7 +43,7 @@ import { CornerUpLeft } from 'lucide-react';
 /** Within this many px of the bottom counts as at the end: the thread follows, and reading it can count. */
 const AT_END_PX = 24;
 
-export function JobSessionThread({ job, status, relays, onReply }: { job: string; status: RowStatus | undefined; relays: readonly CompanionRelay[]; /** Reply on its final message: quotes it into the thread's box, to the session. */ onReply?(text: string): void }) {
+export function JobSessionThread({ job, status, relays, onReply, onPrompt }: { job: string; status: RowStatus | undefined; relays: readonly CompanionRelay[]; /** Reply on its final message: quotes it into the thread's box, to the session. */ onReply?(text: string): void; /** A visual's `sendPrompt`: the text in the thread's box, to the session. */ onPrompt(text: string): void }) {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const computers = useComputers((s) => s.status?.computers);
@@ -86,6 +90,27 @@ export function JobSessionThread({ job, status, relays, onReply }: { job: string
     if (el && following.current) el.scrollTop = el.scrollHeight;
   }, [shown.items, liveText]);
 
+  // Its visuals: `sendPrompt` goes to the thread's box, and one on a paired computer has its code and its links from there.
+  const remoteName = source.kind === 'remote' ? source.computerName : null;
+  const prompt = useStableCallback(onPrompt);
+  const visualHost = useMemo<VisualHost>(
+    () => ({
+      computer: remoteName,
+      connected: remoteRef !== null && client !== null,
+      load: (toolUseId) => (client && remoteRef ? callComputer(client, remoteRef.computerId, 'session.visual', { sessionId: remoteRef.sessionId, toolUseId }) : Promise.reject(new Error('It is not connected'))),
+      prompt,
+      link: (url) => {
+        openWebLink(url, remoteName === null ? job : null);
+        if (remoteName !== null) tellLocalPage(url, remoteName);
+      },
+      resized: () => {
+        const el = scrollRef.current;
+        if (el && following.current) el.scrollTop = el.scrollHeight;
+      },
+    }),
+    [client, remoteRef, remoteName, job, prompt],
+  );
+
   // Reading it in the thread counts as reading the session, through the session view's own rule (Settings › Projects and sessions):
   // only once the session's last turn shows (it always does) and you are at its end. Held in To review until you leave.
   const loaded = loadStatus === 'ready';
@@ -110,6 +135,7 @@ export function JobSessionThread({ job, status, relays, onReply }: { job: string
   const agent = agentNameOf(agentOf);
   const AgentIcon = PROVIDER_ICONS[agentOf?.provider ?? 'claude'];
   return (
+    <VisualHostContext.Provider value={visualHost}>
     <FileLinksProvider cwd={cwd}>
       <div ref={scrollRef} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto px-3 pb-2" data-companion-thread-body data-job-thread-session={job} data-job-thread-source={source.kind} data-job-thread-at-end={atEnd || undefined}>
         <p className="pt-2 text-meta text-muted" data-job-thread-label>
@@ -177,5 +203,6 @@ export function JobSessionThread({ job, status, relays, onReply }: { job: string
         )}
       </div>
     </FileLinksProvider>
+    </VisualHostContext.Provider>
   );
 }

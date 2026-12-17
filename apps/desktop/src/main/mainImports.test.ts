@@ -171,6 +171,7 @@ const PROTOCOL_FILES_MAIN_REACHES = [
   'triggerOrigin.ts',
   'triggers.ts',
   'usageWeights.ts',
+  'visualPage.ts',
   'visuals.ts',
   'webPreview.ts',
   'wire.ts',

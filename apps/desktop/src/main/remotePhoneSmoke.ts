@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { BrowserWindow } from 'electron';
+import { checkRemoteVisual } from './visualsSmoke.ts';
 import { setFieldValue, settle, until, waitInPage } from './pageDriver.ts';
 
 /**
@@ -623,6 +624,27 @@ export function runPhoneFileStep(): Promise<string> {
       return `the address in your prompt is not a link: ${await js(`document.querySelector('${view} [data-quote-source]')?.innerHTML.slice(0, 300) ?? 'no prompt'`)}`;
     }
     return 'ok: the path in the reply opened review.md in a sheet, read by the computer, and Back closed it; the address in the prompt is a link';
+  });
+}
+
+/**
+ * The chart Claude drew on the made-up computer (`SESHBOARD_DEMO_VISUAL`) draws in the phone's conversation, in a frame
+ * of its own that can't reach the app's storage; it is wider than the phone and scrolls inside that frame. Its button
+ * writes in the message box, and Source shows its code.
+ */
+export function runPhoneVisualStep(shot?: (win: BrowserWindow, name: string) => Promise<void>): Promise<string> {
+  return onPhone(async (js, win) => {
+    const failed = await openFinished(js, win);
+    if (failed) return failed;
+    const view = "document.querySelector('[data-remote-session-view]')";
+    await js(`${view}.querySelector('[data-remote-unfold]')?.click()`);
+    const box = `${view}.querySelector('textarea')`;
+    const wrong = await checkRemoteVisual(win, { root: view, box, hook: 'phone', shot: async () => shot?.(win, 'phone-visual.png') });
+    if (wrong) return wrong;
+    await setFieldValue(win, '[data-remote-session-view] textarea', '');
+    await js(`${view}.querySelector('[data-remote-visual-view="source"]').click()`);
+    if (!(await waitInPage(win, `${view}.querySelector('[data-remote-visual-source]')?.textContent.includes('sendPrompt')`, 3_000))) return 'Source did not show the chart’s code';
+    return 'ok: the chart drew in a sandboxed frame, cut off from the app’s storage, scrolls sideways inside it, its button only wrote in the message box, and Source shows its code';
   });
 }
 

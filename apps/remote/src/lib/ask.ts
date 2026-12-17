@@ -139,6 +139,12 @@ export function asQuote(text: string): string {
   return lines.map((line) => (line.trim() ? `> ${line.trimEnd()}` : '>')).join('\n');
 }
 
+/** A visual's button (`sendPrompt`): its text at the end of what is in the message box, after a blank line. */
+export function withText(text: string, added: string): string {
+  const before = !text || text.endsWith('\n\n') ? '' : text.endsWith('\n') ? '\n' : '\n\n';
+  return `${text}${before}${added.trim()}`;
+}
+
 /** Quote in message: the answer as a quote at the end of what is in the message box, after a blank line, then a new line for your words. */
 export function withQuote(text: string, answer: string): string {
   const quote = asQuote(answer);

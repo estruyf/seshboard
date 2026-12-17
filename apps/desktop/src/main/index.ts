@@ -42,8 +42,8 @@ import { runSetupAgainStep, runSetupAgentsStep, runSetupLookStep, runSetupNotify
 import { runDiffCommentsStep } from './diffCommentsSmoke.ts';
 import { runFieldsEdgeStep, runMinimalCodeHighlightingStep, runMinimalFieldsStep, runMinimalLayoutStep, runMinimalPreferenceStep, runMinimalSettingsStep, runMinimalThemeStep, type MinimalSmoke } from './minimalSmoke.ts';
 import { runFilesEditStep, runFilesFromLinkStep, runFilesIconsStep, runFilesIgnoredStep, runFilesQuickOpenStep, runFilesSearchStep, runFilesToMessageStep, runFilesTreeStep } from './filesSmoke.ts';
-import { checkCodexMcpApp, runVisualizeServerStep, runVisualsStep } from './visualsSmoke.ts';
-import { closeRemotePhone, runPhoneApprovalStep, runPhoneBlockedStep, runPhoneCatchUpStep, runPhoneComposerStep, runPhoneDoneStep, runPhoneDrawerNewStep, runPhoneDrawerStep, runPhoneFileStep, runPhoneMoreStep, runPhoneOptionsStep, runPhoneProviderStep, runPhoneQuoteStep, runPhoneSessionMoreStep, runPhoneSettingsThemeStep, runPhoneStartStep, runPhoneTriggerStep, runPhoneOrchestratorStep, runPhoneCompanionsStep } from './remotePhoneSmoke.ts';
+import { checkRemoteVisual, checkCodexMcpApp, runVisualizeServerStep, runVisualsStep } from './visualsSmoke.ts';
+import { closeRemotePhone, runPhoneApprovalStep, runPhoneBlockedStep, runPhoneCatchUpStep, runPhoneComposerStep, runPhoneDoneStep, runPhoneDrawerNewStep, runPhoneDrawerStep, runPhoneFileStep, runPhoneMoreStep, runPhoneOptionsStep, runPhoneProviderStep, runPhoneQuoteStep, runPhoneSessionMoreStep, runPhoneSettingsThemeStep, runPhoneStartStep, runPhoneTriggerStep, runPhoneVisualStep, runPhoneOrchestratorStep, runPhoneCompanionsStep } from './remotePhoneSmoke.ts';
 import { PreferencesStore } from './preferences.ts';
 import { QuitGuard } from './quitGuard.ts';
 import { ReloadLimiter } from './reloadLimiter.ts';
@@ -6756,6 +6756,9 @@ async function remoteHeldReadCheck(win: BrowserWindow, computerId: string): Prom
   updatePreferences({ markReadAfter: { enabled: true, seconds: 1 } });
   try {
     await js("document.querySelector('[data-session-list]').scrollTop = 0");
+    // The steps before may have left it open, and read by now: from another session, so the click below opens it unread.
+    await js(`[...document.querySelectorAll('[data-remote-row]')].find((r) => r.innerText.includes('Add a usage cost toggle'))?.click()`);
+    if (!(await waitInPage(win, `document.querySelector('[data-remote-session]') && !document.querySelector('[data-remote-session="a0000000-0000-4000-8000-000000000005"]')`, 5_000))) return 'the other remote session did not open before the finished one';
     for (let i = 0; i < 12 && !(await js(`Boolean(${rowEl})`)); i++) {
       await js("document.querySelector('[data-session-list]').scrollTop += 200");
       await settle(win);
@@ -7235,7 +7238,12 @@ async function runRemoteApprovalStep(win: BrowserWindow): Promise<string> {
 }
 
 async function runOtherComputerStep(win: BrowserWindow): Promise<string> {
+  // Looking at a session reads it after some seconds, and how long a check stays on one varies: off, so a read never
+  // lands in the middle of a later check. `remoteHeldReadCheck`, which is about it, turns it on for itself.
+  const reading = preferences.get().markReadAfter;
+  updatePreferences({ markReadAfter: { ...reading, enabled: false } });
   const result = await otherComputerChecks(win).catch((error: unknown) => `failed: ${error instanceof Error ? error.message : String(error)}`);
+  updatePreferences({ markReadAfter: reading });
   // It removes what it made at its end; a check that fails earlier leaves the computer paired and the saved prompt,
   // and the next steps pair the same computer again (on CI: a row that says Updated, or no Update button to read).
   if (!result.startsWith('ok')) await forgetSmokeComputers(win, '[data-saved-prompt-row="smoke-remote-prompt"]');
@@ -7379,6 +7387,12 @@ async function remoteJobThreadCheck(win: BrowserWindow, computerId: string): Pro
     if (!(await waitInPage(win, `${body}?.dataset.jobThreadSource === 'remote' && ${body}.querySelectorAll('[data-job-thread-item]').length > 0`, 10_000))) {
       return `the thread of a job on Smoke Mac shows none of its session’s messages (${String(await js(`JSON.stringify({ source: ${body}?.dataset.jobThreadSource ?? null, items: ${body}?.querySelectorAll('[data-job-thread-item]').length ?? 0, text: ${body}?.innerText.replace(/\s+/g, ' ').slice(0, 160) ?? null })`))})`;
     }
+    // The chart the session drew there draws in the thread too, and its button writes in the thread's box, to the session.
+    const threadBox = `${thread(job)}?.querySelector('[data-composer]')`;
+    const chart = await checkRemoteVisual(win, { root: body, box: threadBox, hook: 'desktop', shot: () => shot(win, 'remote-visual-thread.png') });
+    if (chart) return `in the thread of the job on Smoke Mac, ${chart}`;
+    await js(`${threadBox}.focus()`);
+    await js("document.execCommand('selectAll'); document.execCommand('delete')");
     if (!(await closeThread())) return 'the thread of the job on Smoke Mac did not close';
     if (!(await openCard(gone))) return `a click on the card of ${name}’s job on a gone computer did not open its thread`;
     const blocked = `${thread(gone)}?.querySelector('[data-job-thread-blocked="computer"]')`;
@@ -7545,6 +7559,12 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   // counts it, the cost (while the estimate is on).
   if (!(await js("Boolean(document.querySelector('[data-remote-composer] [data-composer-card] [data-computer-composer]') && document.querySelector('[data-remote-composer] [data-composer-tray] [data-computer-chip]'))"))) return 'the remote message box has no box and tray, or no computer chip on the tray';
   if (preferences.get().showCost && !(await waitInPage(win, "document.querySelector('[data-remote-composer] [data-composer-tray] [data-session-cost]')?.innerText.includes('≈')", 5_000))) return 'the remote session shows no cost on the tray under its message box';
+
+  // 2a. The chart Claude drew there draws here, in the same sandboxed frame; its button writes in this session's box.
+  const remoteBox = "document.querySelector('[data-remote-session] [data-computer-composer]')";
+  const chart = await checkRemoteVisual(win, { root: "document.querySelector('[data-remote-session] [data-transcript]')", box: remoteBox, hook: 'desktop', shot: () => shot(win, 'remote-visual.png') });
+  if (chart) return chart;
+  await setFieldValue(win, '[data-remote-session] [data-computer-composer]', '');
 
   // 3. The rail of tools: Changes and Ask, and the browser while it is on. The terminal and Files need the folder,
   // which is on that computer, so the rail leaves them out.
@@ -21182,6 +21202,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step("remote app on a phone: a session's ⋯ has Ask about this session", runPhoneSessionMoreStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: Quote under a reply, over a selection and in Read', runPhoneQuoteStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: a call Seshboard stopped has a card that says what to do on the computer', () => runPhoneBlockedStep(shot), { timeoutMs: 75_000 });
+  await step('remote app on a phone: a chart Claude drew shows in the conversation, cut off from the app', () => runPhoneVisualStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: a path to a file Claude wrote opens in a sheet', runPhoneFileStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: ⇧↵ continues a list, a suggested reply, an image alone can be sent', runPhoneComposerStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: New session, a model picked in Options shows in the accent colour', runPhoneOptionsStep, { timeoutMs: 75_000 });

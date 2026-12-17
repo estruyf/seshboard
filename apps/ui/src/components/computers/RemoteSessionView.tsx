@@ -3,7 +3,7 @@ import { RemoteOrchestratorCrumb, RemoteOrchestratorOverview } from '../orchestr
 import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowDown, BookOpen, ChevronDown, ChevronRight, CornerDownLeft, Ellipsis, GitBranch, LoaderCircle, RefreshCw } from 'lucide-react';
-import { agentName, apiRetryLine, localPreviewUrl, triggerOriginOf, type Computer, type Contract, type PermissionDecision, type PermissionMode, type RemotePermissionMode, type QueuedMessage, type RemoteLimitStanding, type RemoteMessage, type RemotePrompt, type RemoteSession, type RpcClient, type SendMode, type SlashCommand } from '@seshboard/protocol/client';
+import { agentName, apiRetryLine, triggerOriginOf, type Computer, type Contract, type PermissionDecision, type PermissionMode, type RemotePermissionMode, type QueuedMessage, type RemoteLimitStanding, type RemoteMessage, type RemotePrompt, type RemoteSession, type RpcClient, type SendMode, type SlashCommand } from '@seshboard/protocol/client';
 import { MODE_DOT, MODE_LABEL } from '../../lib/modes.ts';
 import { ariaKeysFor, ariaShortcut, formatKeys, keysFor, matches, shortcutGlyphs } from '../../lib/shortcuts.ts';
 import { clearRemoteDraft, loadRemoteDraft, remoteSessionDraftKey, saveRemoteDraft } from '../../state/remoteDrafts.ts';
@@ -23,6 +23,11 @@ import { useLayout } from '../../state/layoutStore.ts';
 import { WebPreviewPanel } from '../webPreview/WebPreviewPanel.tsx';
 import type { ServerOffer } from '../webPreview/serverOffers.ts';
 import { openLinkInBrowser } from '../transcript/openLinkInBrowser.ts';
+import { openWebLink } from '../../state/browserActions.ts';
+import { RemoteVisual } from '../transcript/RemoteVisual.tsx';
+import { VisualHostContext, type VisualHost } from '../transcript/visualHost.ts';
+import { usingLabel } from '../transcript/workingLabel.ts';
+import { tellLocalPage } from './localPageThere.ts';
 import { useStableCallback } from '../../lib/useStableCallback.ts';
 import { AskPanel } from '../ask/AskPanel.tsx';
 import { CatchUpPassBar, CatchUpSlot } from '../catchUp/CatchUp.tsx';
@@ -99,7 +104,7 @@ import { readableTurns, readReply } from '../transcript/readReply.ts';
 import { ReadMode } from '../readMode/ReadMode.tsx';
 import { RemoteFileContext, type RemoteFileSession } from '../filePreview/remotePreview.ts';
 import { useRememberLayer } from '../memory/RememberLayer.tsx';
-import { appendQuote, applyEdit, editKey } from '../composer/editing.ts';
+import { appendQuote, appendText, applyEdit, editKey } from '../composer/editing.ts';
 import { RemoteToolList } from './RemoteToolList.tsx';
 import { useRemoteFind } from './useRemoteFind.ts';
 import { FindBar } from '../transcript/FindBar.tsx';
@@ -324,7 +329,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
       withBlocked(
         withCompanionCards(items, messages, companionCards, !hasMore),
         blockedNotices(messages),
-        (row) => (row.kind === 'tools' ? row.tools.map((t) => t.id) : []),
+        (row) => (row.kind === 'tools' ? row.tools.map((t) => t.id) : row.kind === 'visual' ? [row.tool.id] : []),
         (notice) => ({ kind: 'blocked' as const, key: `blocked:${notice.key}`, notice }),
       ),
     [items, messages, companionCards, hasMore],
@@ -506,10 +511,27 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   // the page won't load here (or shows this computer's own server): a toast says so.
   const openLink = (event: ReactMouseEvent<HTMLElement>) => {
     const href = (event.target as HTMLElement).closest('a[href]')?.getAttribute('href') ?? '';
-    const local = event.button === 0 && localPreviewUrl(href) !== null;
     if (browserOn) openLinkInBrowser(event, rowId);
-    if (local) toast(`This page is on ${name}`, { body: 'localhost there isn’t reachable from this computer, so the page won’t load here.' });
+    if (event.button === 0) tellLocalPage(href, name);
   };
+  // A visual's `sendPrompt` and `openLink`, as Quote and a link in the text do: this session's box, and the browser here.
+  const visualHost = useMemo<VisualHost>(
+    () => ({
+      computer: name,
+      connected,
+      load: (toolUseId) => callComputer(client, id, 'session.visual', { sessionId: session.id, toolUseId }),
+      prompt: (text) => useDrafts.getState().requestQuote(draftKey, text, { plain: true }),
+      link: (url) => {
+        openWebLink(url, rowId);
+        tellLocalPage(url, name);
+      },
+      resized: () => {
+        const el = scroller.current;
+        if (el && atBottom.current) el.scrollTop = el.scrollHeight;
+      },
+    }),
+    [client, id, name, connected, session.id, draftKey, rowId],
+  );
   // The rail's shortcuts: ⌘⇧D for Changes, ⌘⇧B for the browser, while this pane is the active one.
   const onViewKey = useEffectEvent((event: globalThis.KeyboardEvent) => {
     if (!pane.active || useSessions.getState().view !== 'session' || event.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
@@ -562,6 +584,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   const live = useMemo<LiveTurnInfo>(() => ({ turn: openTurn, waitingSince, mode: turnDetails }), [openTurn, waitingSince, turnDetails]);
 
   return (
+    <VisualHostContext.Provider value={visualHost}>
     <RemoteFileContext.Provider value={fileSession}>
       <div className="flex h-full min-h-0" style={computerTint(computer.color)} data-current-session={rowId} data-remote-session={session.id} data-remote-computer={id} data-remote-unread={session.unread || undefined} data-drop-zone>
       {/* `@container`: the header compacts itself when the pane is narrow. The rail of tools sits beside it, as in a session here. */}
@@ -704,6 +727,8 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
                     <TurnMetaLine itemKey={item.key} className={REVEAL_IN_REPLY_ROW} />
                   </div>
                 </div>
+              ) : item.kind === 'visual' ? (
+                <RemoteVisual key={item.key} id={item.tool.id} input={item.tool.input} truncated={item.tool.truncated === true} failed={item.tool.failed} sessionId={rowId} />
               ) : (
                 <ToolRun key={item.key} tools={item.tools} />
               ),
@@ -718,7 +743,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
                 <span className="flex w-4 shrink-0 justify-center">
                   <WorkingPanel state={status === 'needs-you' ? 'waiting' : 'working'} />
                 </span>
-                <span className="min-w-0 truncate">{status === 'needs-you' ? 'Waiting for you' : retry ? apiRetryLine(retry, retryNow) : streaming.kind === 'tool' ? `Using ${streaming.text}…` : streaming.kind === 'thinking' ? 'Thinking…' : 'Working…'}</span>
+                <span className="min-w-0 truncate">{status === 'needs-you' ? 'Waiting for you' : retry ? apiRetryLine(retry, retryNow) : streaming.kind === 'tool' ? `${usingLabel(streaming.text)}…` : streaming.kind === 'thinking' ? 'Thinking…' : 'Working…'}</span>
                 <LiveTurnParts live={live} startedAt={null} />
               </p>
             )}
@@ -869,6 +894,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
       <ToolRail items={railItems} />
       </div>
     </RemoteFileContext.Provider>
+    </VisualHostContext.Provider>
   );
 }
 
@@ -961,7 +987,8 @@ function RemoteComposer({ client, computer, session, working, answering, onSent,
     if (!quote) return;
     useDrafts.getState().clearQuote();
     const el = areaRef.current;
-    const edit = appendQuote(el?.value ?? draft, quote.text);
+    // A visual's `sendPrompt` is the text itself, not a quote of it.
+    const edit = (quote.plain ? appendText : appendQuote)(el?.value ?? draft, quote.text);
     if (!edit) return;
     if (!el || el.disabled) return setDraft((current) => current + edit.insert);
     el.focus();

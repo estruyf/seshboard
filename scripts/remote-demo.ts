@@ -379,6 +379,18 @@ const BRIEF = '# Rate limits for the webhooks\n\nAdd rate limits to the webhook 
 /** "Explain the tile renderer": its last call was stopped, with scripts in pages off. */
 const SCRIPTS_OFF = 'a0000000-0000-4000-8000-000000000007';
 
+/**
+ * A small chart Claude drew (made-up numbers), wider than a phone, with a button that asks about it. For the smoke
+ * steps (`SESHBOARD_DEMO_VISUAL`): the website's screenshots keep the conversation as it was.
+ */
+const LOAD_CHART = `<style>.wide { width: 640px; }</style>
+<div class="wide"><svg viewBox="0 0 640 160" width="640" height="160" role="img" aria-label="Requests per day">
+${[62, 88, 71, 104, 96, 120, 83].map((n, i) => `<rect x="${20 + i * 88}" y="${150 - n}" width="60" height="${n}" fill="var(--fill-accent)"></rect>`).join('')}
+</svg></div>
+<button id="ask" onclick="sendPrompt('Why was Saturday the busiest day?')">Ask about Saturday</button>
+<script>document.body.dataset.scripted = 'yes';</script>`;
+const DRAWN = process.env.SESHBOARD_DEMO_VISUAL === '1';
+
 function transcript(sessionId: string): TranscriptMessage[] {
   const p = sessionId.slice(-2);
   // A file Claude wrote, by its absolute path: the reply names it, and the app previews it through `files.read`.
@@ -404,6 +416,9 @@ function transcript(sessionId: string): TranscriptMessage[] {
     result(`${p}-16`, `${p}-t7`, '', 35),
     tool(`${p}-16a`, `${p}-t8`, 'Write', { file_path: review, content: '' }, 35),
     result(`${p}-16b`, `${p}-t8`, 'ok', 35),
+    ...(DRAWN
+      ? [tool(`${p}-16c`, `${p}-t10`, 'mcp__visualize__show_widget', { title: 'requests_per_day', loading_messages: ['Adding up the days'], widget_code: LOAD_CHART }, 35), result(`${p}-16d`, `${p}-t10`, 'Visual shown.', 35)]
+      : []),
     text(
       `${p}-17`,
       'assistant',

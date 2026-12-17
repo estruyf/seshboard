@@ -40,7 +40,9 @@ import { LiveToolOutput } from './LiveToolOutput.tsx';
 import { ToolDetails, ToolImages, type ToolItem } from './ToolDetails.tsx';
 import { messageImageSlots } from './imageLayout.ts';
 import { TranscriptImage } from './TranscriptImage.tsx';
+import { RemoteVisual } from './RemoteVisual.tsx';
 import { VisualBlock } from './VisualBlock.tsx';
+import { useVisualHost } from './visualHost.ts';
 import { McpAppBlock } from './McpAppBlock.tsx';
 import { visualOf } from './visuals.ts';
 import { parseTodos, TodoList } from './TodoList.tsx';
@@ -424,6 +426,8 @@ function BuiltInItem({
   live?: LiveTurnInfo | null;
   reveal?: boolean;
 }) {
+  // In a conversation from another computer: its visuals draw through that computer.
+  const visualHost = useVisualHost();
   // `@Nova …` from here: your question, and the companion's answer under it (#424). Never a prompt to this session.
   if (item.kind === 'companion-ask') return <CompanionAskView ask={item.ask} />;
   // A companion's question in its own chat: its card while it waits, then one line (#424).
@@ -464,6 +468,7 @@ function BuiltInItem({
       // A visual draws from the call's own code, also when its server is an MCP App (Seshboard's `visualize`, in Codex):
       // that needs no server, so it shows in a session that has ended too. One cut short, or whose call failed, is a step.
       if (item.name === VISUAL_TOOL) {
+        if (visualHost?.computer) return <RemoteVisual id={item.id} input={item.input} truncated={item.inputTruncated} failed={item.result?.isError === true} sessionId={sessionId} />;
         const visual = item.inputTruncated || item.result?.isError ? null : visualOf(item.input);
         if (visual) return <VisualBlock id={item.id} visual={visual} sessionId={sessionId} />;
       }

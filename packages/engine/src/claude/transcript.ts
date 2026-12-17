@@ -1,4 +1,4 @@
-import { VISUAL_TOOL, type ImageRef, type McpAppCall, type TranscriptBlock, type TranscriptMessage } from '@seshboard/protocol';
+import { MAX_VISUAL_CODE, VISUAL_TOOL, type ImageRef, type McpAppCall, type TranscriptBlock, type TranscriptMessage } from '@seshboard/protocol';
 import { usageCounts } from '../usage/transcriptUsage.ts';
 import { imageSize } from './imageSize.ts';
 
@@ -29,7 +29,7 @@ export const LIMITS = {
   /** Per string inside a tool input (e.g. the content of a Write). */
   toolInputString: 4_000,
   /** A visual's HTML or SVG (`VISUAL_TOOL`), and an MCP App's result, are drawn in the conversation, so they are kept whole, like prose. */
-  visualInputString: 200_000,
+  visualInputString: MAX_VISUAL_CODE,
 } as const;
 
 type Json = string | number | boolean | null | Json[] | { [key: string]: Json };

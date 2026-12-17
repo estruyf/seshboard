@@ -50,7 +50,7 @@ export function waitingThere(sessionId: string, needsYou: boolean, prompts: numb
   if (said.length) return said.map((w) => ({ key: w.requestId, what: w.what }));
   if (!needsYou || prompts > 0) return [];
   const last = items.at(-1);
-  const open = last?.kind === 'tools' ? last.tools.findLast((t) => t.result === null) : undefined;
+  const open = last?.kind === 'tools' ? last.tools.findLast((t) => t.result === null) : last?.kind === 'visual' && last.tool.result === null ? last.tool : undefined;
   const name = open?.name.startsWith('mcp__seshboard__') ? open.name.slice('mcp__seshboard__'.length) : '';
   return [{ key: 'open', what: ASKS[name] ?? null }];
 }

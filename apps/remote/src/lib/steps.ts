@@ -1,4 +1,4 @@
-import { toolStepLabel, type RemoteBlock, type RemoteMessage } from '@seshboard/protocol/remote-client';
+import { toolStepLabel, VISUAL_TOOL, type RemoteBlock, type RemoteMessage } from '@seshboard/protocol/remote-client';
 import { visibleMessages } from './transcript.ts';
 
 export type ToolUse = Extract<RemoteBlock, { type: 'tool_use' }>;
@@ -16,6 +16,8 @@ export type TranscriptItem =
   | { kind: 'text'; key: string; text: string }
   | { kind: 'thinking'; key: string; text: string }
   | { kind: 'image'; key: string }
+  /** A visual Claude drew, where it made it: never folded into a run. */
+  | { kind: 'visual'; key: string; call: ToolUse }
   /** `steps`: the calls and the thinking between them, in order. */
   | { kind: 'run'; key: string; steps: Array<ToolUse | Thinking> };
 
@@ -44,6 +46,11 @@ export function transcriptItems(messages: readonly RemoteMessage[]): TranscriptI
       const last = items.at(-1);
       switch (block.type) {
         case 'tool_use':
+          if (block.name === VISUAL_TOOL) {
+            flush();
+            items.push({ kind: 'visual', key, call: block });
+            break;
+          }
           if (last?.kind === 'run') last.steps.push(...pending.map((p) => p.block), block);
           else {
             flush();

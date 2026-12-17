@@ -94,6 +94,7 @@ async function setup(options: { backoff?: Backoff; onBlocked?: () => void } = {}
       'pair.back': () => ({ started: true }),
       'changes.get': () => ({ branch: null, files: [], error: null }),
       'session.commands': () => ({ commands: [] }),
+      'session.visual': () => ({ input: {}, truncated: false }),
       'changes.diff': () => ({ diff: '', truncated: false }),
       'changes.commit': () => ({ ok: false, output: '' }),
       'files.read': () => {

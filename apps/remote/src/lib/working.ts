@@ -1,4 +1,4 @@
-import type { RemoteMessage } from '@seshboard/protocol/remote-client';
+import { toolStepLabel, VISUAL_GUIDE_TOOL, VISUAL_TOOL, type RemoteMessage } from '@seshboard/protocol/remote-client';
 import type { Streaming } from './transcript.ts';
 
 /**
@@ -29,6 +29,7 @@ export function turnStart(messages: readonly RemoteMessage[]): number | null {
 /** What Claude is doing: thinking, using a tool, or just working. */
 export function workingLabel(streaming: Streaming): string {
   if (streaming.kind === 'thinking') return 'Thinking';
+  if (streaming.kind === 'tool' && (streaming.text === VISUAL_TOOL || streaming.text === VISUAL_GUIDE_TOOL)) return toolStepLabel(streaming.text, {}, null).present;
   if (streaming.kind === 'tool' && streaming.text) return `Using ${streaming.text}`;
   return 'Working';
 }

@@ -1222,6 +1222,29 @@ describe('Remote hub', () => {
     expect(sent.at(-1)).toContain('How did the worklog go?');
   });
 
+  it('keeps a page with many visuals small, and gives one’s code when asked', async () => {
+    const chart = (n: number): TranscriptMessage => ({ ...message(`v${n}`), role: 'assistant', blocks: [{ type: 'tool_use', id: `c${n}`, name: 'mcp__visualize__show_widget', input: { title: `day_${n}`, widget_code: `${n}`.repeat(190_000) }, truncated: false }, { type: 'tool_use', id: `b${n}`, name: 'Bash', input: { command: 'ls' }, truncated: false }] });
+    const { hub, port, on, transcriptListeners } = await setup({ transcript: Array.from({ length: 9 }, (_, i) => chart(i + 1)) });
+    await on();
+    const { remote } = await pair(hub, port);
+    const whole = (messages: ReadonlyArray<{ blocks: ReadonlyArray<unknown> }>) => messages.filter((m) => 'widget_code' in (m.blocks[0] as { input: object }).input).length;
+    const page = await remote.call('transcript.get', { sessionId: SESSION, limit: 100 });
+    expect([page.messages.length, whole(page.messages)]).toEqual([9, 3]);
+    expect(page.messages[0]!.blocks[0]).toMatchObject({ id: 'c1', input: { title: 'day_1' }, truncated: true });
+    const full = await remote.call('session.visual', { sessionId: SESSION, toolUseId: 'c1' });
+    expect(full).toEqual({ input: { title: 'day_1', widget_code: '1'.repeat(190_000) }, truncated: false });
+    // Only a visual, and only in a session this device sees.
+    await expect(remote.call('session.visual', { sessionId: SESSION, toolUseId: 'b1' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(remote.call('session.visual', { sessionId: HIDDEN, toolUseId: 'c1' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    // Live, the same: one that comes now is whole.
+    const updates: Array<{ messages: Array<{ blocks: unknown[] }> }> = [];
+    remote.on('transcript.updated', (u) => void updates.push(u));
+    await remote.call('transcript.watch', { sessionId: SESSION });
+    transcriptListeners.get(SESSION)!({ sessionId: SESSION, mode: 'append', messages: [chart(1)] });
+    await until(() => updates.length === 1);
+    expect(whole(updates[0]!.messages)).toBe(1);
+  });
+
   it('sends a phone a splice as the whole list, since phones only know append and replace', async () => {
     const { hub, port, on, transcriptListeners } = await setup();
     await on();

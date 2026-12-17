@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ChevronDown, Copy, CornerDownLeft, FileDiff, LoaderCircle, MessageCircleQuestion, MoreHorizontal, Send, Square, X, Zap } from 'lucide-react';
 import { BlockedCard } from './BlockedCard.tsx';
 import { agentName, apiRetryLine, blockedNotices, type ApiRetry, PARENT_PLACEHOLDER, PROVIDER_NAMES, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_COMPANION_SEEN, REMOTE_FEATURE_COMPANION_CARDS, REMOTE_FEATURE_COMPANION_OWN_ANSWER, REMOTE_FEATURE_THREAD_RELAY, REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_PROVIDER_EFFORT, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, remoteOrchestratorOf, remoteOrchestratorOfWorker, replyToStepPlaceholder, waitsOnStep, type CatchUp, type Effort, type RemoteModel, type RemotePermissionMode, type JobFilterState, type QueuedMessage, type RemoteCompanionAsk, type RemoteCompanionRelay, type RemoteLimitStanding, type RemoteFile, type RemoteImage, type RemoteMessage, type RemoteOptions, type RemoteSessions, type SendMode } from '@seshboard/protocol/remote-client';
@@ -16,6 +16,7 @@ import { transcriptItems } from '../lib/steps.ts';
 import { appendMessages, applyStream, applyUpdate, NOT_STREAMING, prependMessages, resultsByCall, type Streaming } from '../lib/transcript.ts';
 import type { Client } from './Connected.tsx';
 import { ItemView, type ReplyChat } from './MessageView.tsx';
+import { PhoneVisualContext, VisualResizedContext, type PhoneVisualHost } from './PhoneVisual.tsx';
 import { PhoneHeaderJobs, PhoneTrayRow, PhoneTraySheet, usePhoneTray, type PhoneAnswer, type PhoneQuestion } from './PhoneJobTray.tsx';
 import { PhoneQuote, PhoneRelayRow, PhoneReplyStrip, SwipeToReply } from './CompanionReplyParts.tsx';
 import { PhoneCompanionCards, PhoneDuties, usePhoneCards } from './CompanionCards.tsx';
@@ -55,7 +56,7 @@ import { AskPanel, AskSheet } from './AskPanel.tsx';
 import { BackgroundTasks } from './BackgroundTasks.tsx';
 import { LimitNotice } from './LimitNotice.tsx';
 import { closeAsk, openAsk, useSessionAsk } from './askStore.ts';
-import { withQuote } from '../lib/ask.ts';
+import { withQuote, withText } from '../lib/ask.ts';
 import { SEND_MODES, SEND_MODES_NOTE, sendKey } from '../lib/sendMode.ts';
 import { keys, MAC } from '../lib/platform.ts';
 import { Button, ComputerTag, RoundButton, STATUS_LABEL, StatusDot } from './ui.tsx';
@@ -68,7 +69,7 @@ const JOB_FILTERS = new Map<string, string>();
 const START_JUMPS = new Map<string, string>();
 
 /** What goes in the message box: Ask Claude to fix… replaces what is there, Quote in message adds to it. */
-type Fill = { text: string; id: number; quote?: boolean };
+type Fill = { text: string; id: number; quote?: boolean; /** After what is in the box, not in its place (a visual's button). */ append?: boolean };
 
 /** The connection dropped while it was asked: the banner says so, not an error line. */
 const lostConnection = (error: unknown) => (error as { code?: string }).code === 'DISCONNECTED';
@@ -593,6 +594,14 @@ export function SessionView({
     if (!panelFits) closeAsk(sessionId);
     setFill({ text: answer, id: Date.now(), quote: true });
   };
+  const visualHost = useMemo<PhoneVisualHost>(
+    () => ({
+      computer: computerName ?? 'your computer',
+      load: client ? (toolUseId) => client.call('session.visual', { sessionId, toolUseId }) : null,
+      prompt: (text) => setFill({ text, id: Date.now(), append: true }),
+    }),
+    [client, sessionId, computerName],
+  );
   // Esc closes the panel once nothing over it (the palette, a sheet, a menu) took the key.
   const askPanel = panelFits && ask.open;
   useEffect(() => {
@@ -765,6 +774,7 @@ export function SessionView({
               }
             />
           )}
+          <PhoneVisualContext.Provider value={visualHost}>
           <Transcript
             messages={messages}
             chat={replyChat}
@@ -786,6 +796,7 @@ export function SessionView({
             toTop={shown.card && !catchUpFirst}
             header={shown.card && card && <CatchUpCard card={card} prompt={asked} now={now} wide={wide} committed={committed === card.turnId} onChanges={() => (panelFits ? showPanel(true) : setSheet('changes'))} onCommit={() => (panelFits ? showPanel(true) : setSheet('commit'))} canCommit={Boolean(client) && files > 0} />}
           />
+          </PhoneVisualContext.Provider>
           {error && (
             <div className="px-3 pt-2 sm:px-6">
               <p role="alert" className="mx-auto flex w-full max-w-3xl items-start gap-2 rounded-lg bg-error/10 px-3 py-2 text-ui text-error">
@@ -1173,6 +1184,11 @@ function Transcript({
     el.scrollTop = 0;
     setAway(el.scrollHeight - el.clientHeight >= 80);
   }, [toTop]);
+  // A visual that grows keeps the end in view, before the observer above reads where you are.
+  const onVisualResized = useCallback(() => {
+    const el = scroller.current;
+    if (el && atEnd.current) el.scrollTop = el.scrollHeight;
+  }, []);
   const toEnd = () => {
     const el = scroller.current;
     if (!el) return;
@@ -1181,7 +1197,7 @@ function Transcript({
     else el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
   };
   return (
-    <>
+    <VisualResizedContext.Provider value={onVisualResized}>
       {strip}
       <div className="relative min-h-0 flex-1">
         <div
@@ -1308,7 +1324,7 @@ function Transcript({
           </Button>
         )}
       </div>
-    </>
+    </VisualResizedContext.Provider>
   );
 }
 
@@ -1503,7 +1519,7 @@ function Composer({
   }, [focus]);
   useEffect(() => {
     if (!fill) return;
-    const next = fill.quote ? withQuote(box.current?.value ?? '', fill.text) : fill.text;
+    const next = fill.quote ? withQuote(box.current?.value ?? '', fill.text) : fill.append ? withText(box.current?.value ?? '', fill.text) : fill.text;
     setText(next);
     const el = box.current;
     el?.focus();
