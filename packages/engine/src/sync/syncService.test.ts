@@ -4,8 +4,11 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
-/** Tests that push and pull through real Git repositories: 1-2s here, past the 5s default on a busy CI runner. */
-const GIT = { timeout: 30_000 };
+/**
+ * Tests that push and pull through real Git repositories: 1-2s here, past the 5s default on a busy CI runner. Windows
+ * runners can also hold up one git command for half a minute.
+ */
+const GIT = { timeout: process.platform === 'win32' ? 180_000 : 30_000 };
 import { ProjectAction, TriggerSettings, type SyncApplied, type SyncStatus } from '@seshboard/protocol';
 import { ActionStore } from '../actions/actionStore.ts';
 import { createAppStateStore } from '../db/appState.ts';

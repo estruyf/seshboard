@@ -365,7 +365,7 @@ describe('folders that are not there', () => {
   });
 });
 
-describe('four computers, Git and encryption', { timeout: 60_000 }, () => {
+describe('four computers, Git and encryption', { timeout: process.platform === 'win32' ? 180_000 : 60_000 }, () => {
   it('settles two matches changed at once, and then commits nothing more', async () => {
     const url = bare();
     const backend = { kind: 'git', url } as const;
