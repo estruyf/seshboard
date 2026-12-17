@@ -8429,7 +8429,11 @@ async function runSyncSchedulesStep(win: BrowserWindow): Promise<string> {
     return await syncSchedules(win);
   } finally {
     engine.send({ type: 'smokeProject', path: folder, add: false });
-    rmSync(folder, { recursive: true, force: true });
+    try {
+      rmSync(folder, { recursive: true, force: true });
+    } catch {
+      // Windows keeps a folder something still has open (git, a file watcher): one left behind is harmless.
+    }
   }
 }
 
@@ -12031,12 +12035,21 @@ async function runNewSessionLayoutStep(win: BrowserWindow): Promise<string> {
     if (!(await js(`${one('[data-new-session-projects]')}?.tagName === 'ASIDE' && ${one('main [data-composer-card]')} !== null`))) return 'the projects and the box are not their landmarks';
     if (await js("document.querySelectorAll('main, [role=main]').length !== 1")) return 'New session has more than one main';
 
+    // A step before this one picked a provider's profile here and removed it again: New session then keeps its box off
+    // until a profile that is here is picked.
+    const usePresentProfile = async () => {
+      const use = one(`${view} [data-missing-profile-use]`);
+      if (!(await js(`Boolean(${use})`))) return;
+      await js(`${use}.click()`);
+      await waitInPage(win, `!${use}`, 2_000);
+    };
     // The demo's projects, for what the columns are about (removed again at the end).
     if (home) {
       const developer = join(home, 'Developer');
       const list = `${view} [data-folder-select][data-project-list]`;
       for (const dir of readdirSync(developer).map((name) => join(developer, name)).filter((dir) => statSync(dir).isDirectory())) {
         // After a pick the focus goes to the box, once it is enabled: wait for it, so the field keeps the focus below.
+        await usePresentProfile();
         await waitInPage(win, "document.activeElement?.matches('[data-composer]')", 2_000);
         await js(`${one(`${view} [data-find-project]`)}.click()`);
         if (!(await waitInPage(win, `document.activeElement === ${one('[data-folder-list] input')}`, 3_000))) return 'Find a project did not open the filter field';
