@@ -3,9 +3,12 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { lookCheck, NO_SCOPE, RUN_FOLDER_REASON, workBuiltins, workCheck, type RunScope } from './lookGuard.ts';
+import { lookCheck as lookCheckOn, NO_SCOPE, RUN_FOLDER_REASON, workBuiltins, workCheck as workCheckOn, type RunScope } from './lookGuard.ts';
 import { sourceTools } from '@seshboard/protocol';
 
+// The paths here are macOS's, so the checks run as on macOS, also when the tests run on Windows.
+const lookCheck = (scope?: RunScope) => lookCheckOn(scope, 'darwin');
+const workCheck = (allowed: readonly string[], scope?: RunScope) => workCheckOn(allowed, scope, 'darwin');
 const SCOPE: RunScope = { ...NO_SCOPE, roots: ['/w'], home: '/home/me', github: { repos: ['estruyf/seshboard'], readAll: false } };
 type Call = [name: string, input: Record<string, unknown>, cwd: string | null];
 const lookAllows = (...call: Call) => lookCheck(SCOPE)(...call) === null;
@@ -94,6 +97,15 @@ describe('what a run of its own reads', () => {
       expect(check('Glob', { pattern: '/w/**/*.ts' }, own)).toBe(RUN_FOLDER_REASON);
       expect(check('Glob', { pattern: '../../../../w/other/*' }, own)).toBe(RUN_FOLDER_REASON);
       expect(check('Glob', { pattern: '**/*.md' }, own)).toBeNull();
+    }
+  });
+  it('stays in them on Windows too, with either slash and any case', () => {
+    const folder = 'C:\\Users\\me\\.seshboard\\companions\\c1';
+    const windows: RunScope = { ...SCOPE, roots: [folder, 'D:\\w\\app'], home: 'C:\\Users\\me' };
+    for (const check of [lookCheckOn(windows, 'win32'), workCheckOn(['duty_result'], windows, 'win32')]) {
+      for (const file_path of ['D:\\w\\app\\a.ts', 'd:/W/app/a.ts', 'notes.md', `${folder}\\notes.md`]) expect(check('Read', { file_path }, folder), file_path).toBeNull();
+      for (const file_path of ['D:\\w\\other\\a.ts', 'D:\\w\\app\\..\\other\\a.ts', 'D:/w/application/a.ts', '~\\.ssh\\id_ed25519', '..\\c2\\notes.md']) expect(check('Read', { file_path }, folder), file_path).toBe(RUN_FOLDER_REASON);
+      expect(check('Glob', { pattern: 'D:\\w\\**\\*.ts' }, folder)).toBe(RUN_FOLDER_REASON);
     }
   });
   it('reads a long output Claude Code kept for this run, never another folder’s', () => {

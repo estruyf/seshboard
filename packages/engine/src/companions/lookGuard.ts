@@ -33,16 +33,16 @@ const isOwnToolResult = (path: unknown, cwd: string): boolean => {
 };
 
 /** Whether a call only reads, in the run's folders. For a provider that checks its other tools itself. */
-export const readsInScope = (name: string, input: Record<string, unknown>, cwd: string | null, scope: RunScope): boolean => isReadOnlyTool(name, input, cwd) && readsInside(name, input, cwd, scope);
+export const readsInScope = (name: string, input: Record<string, unknown>, cwd: string | null, scope: RunScope, platform: string = process.platform): boolean => isReadOnlyTool(name, input, cwd) && readsInside(name, input, cwd, scope, platform);
 
 /** Whether a call that only reads stays in the run's folders: the same check as its own chat's (`companionScopeCheck`). */
-function readsInside(name: string, input: Record<string, unknown>, cwd: string | null, scope: RunScope): boolean {
+function readsInside(name: string, input: Record<string, unknown>, cwd: string | null, scope: RunScope, platform: string): boolean {
   if (scope.reach === 'anywhere') return true;
   const own = cwd ?? scope.home;
   const roots = cwd ? [cwd, ...scope.roots] : scope.roots;
-  if (name === 'Bash') return shellOutside(String(input.command), own, roots, [], process.platform, scope.home, scope.temp) === null;
+  if (name === 'Bash') return shellOutside(String(input.command), own, roots, [], platform, scope.home, scope.temp) === null;
   if (name === 'Read' && cwd && isOwnToolResult(input.file_path, cwd)) return true;
-  return companionScopeCheck(name, input, own, roots, process.platform, scope.home, undefined, scope.reach, scope.temp) === null;
+  return companionScopeCheck(name, input, own, roots, platform, scope.home, undefined, scope.reach, scope.temp) === null;
 }
 
 /** What the background look's hook says when it refuses a tool. */
@@ -57,9 +57,9 @@ export const LOOK_TOOL_NAMES: readonly string[] = LOOK_TOOLS.map((tool) => `mcp_
  * Everything else is refused: edits, other commands, other servers' tools, and the companion's tools that start, message
  * or save.
  */
-export function lookCheck(scope: RunScope = NO_SCOPE): RunCheck {
+export function lookCheck(scope: RunScope = NO_SCOPE, platform: string = process.platform): RunCheck {
   return (name, input, cwd) => {
-    if (isReadOnlyTool(name, input, cwd)) return readsInside(name, input, cwd, scope) ? null : RUN_FOLDER_REASON;
+    if (isReadOnlyTool(name, input, cwd)) return readsInside(name, input, cwd, scope, platform) ? null : RUN_FOLDER_REASON;
     return name === TOOL_SEARCH || LOOK_TOOL_NAMES.includes(name) ? null : LOOK_REASON;
   };
 }
@@ -94,7 +94,7 @@ export const WORK_REASON = 'This run can only read and use the tools it was give
  * change them too at Act (`Bash(gh)`). A skill's shell (`Bash`) runs its commands, but its gh keeps to the same
  * repositories, and to GitHub's level when the run has that source.
  */
-export function workCheck(allowed: readonly string[], scope: RunScope = NO_SCOPE): RunCheck {
+export function workCheck(allowed: readonly string[], scope: RunScope = NO_SCOPE, platform: string = process.platform): RunCheck {
   const names = new Set(allowed.map((tool) => (tool.includes('__') || /^[A-Z]/.test(tool) ? tool : `mcp__${SESSIONS_SERVER}__${tool}`)));
   const level = names.has('Bash(gh)') ? 'act' : names.has('Bash(gh:read)') ? 'read' : null;
   return (name, input, cwd) => {
@@ -103,7 +103,7 @@ export function workCheck(allowed: readonly string[], scope: RunScope = NO_SCOPE
       if (names.has('Bash')) return shellGhRefusal(command, level ?? 'act', scope.github);
       if (level && /^\s*gh\s/.test(command)) return ghRefusal(command, level, scope.github);
     }
-    if (isReadOnlyTool(name, input, cwd)) return readsInside(name, input, cwd, scope) ? null : RUN_FOLDER_REASON;
+    if (isReadOnlyTool(name, input, cwd)) return readsInside(name, input, cwd, scope, platform) ? null : RUN_FOLDER_REASON;
     return name === TOOL_SEARCH || names.has(name) ? null : WORK_REASON;
   };
 }

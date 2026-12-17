@@ -2,6 +2,7 @@ import { NO_SCOPE } from '../../companions/lookGuard.ts';
 import { sourceTools } from '@seshboard/protocol';
 import { describe, expect, it } from 'vitest';
 import { existsSync, readdirSync } from 'node:fs';
+import { resolve } from 'node:path';
 import type { BackgroundTask, PermissionRequest, StreamDelta } from '@seshboard/protocol';
 import { vi } from 'vitest';
 import type { RawSessionMessage } from '../../claude/transcript.ts';
@@ -852,7 +853,7 @@ describe('Copilot session actions', () => {
     const sdk = fakeSdk();
     const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
     const forks: string[] = [];
-    const looked = driver.look!({ sessionId: 'abc', cwd: repo, prompt: 'Look around.', server: { name: 'seshboard', config: { command: 'node', args: ['s.js'], env: { TOKEN: 't' } } }, tools: ['suggest', 'notify_me'], scope: { ...NO_SCOPE, roots: ['/w'] }, onFork: (id) => forks.push(id) });
+    const looked = driver.look!({ sessionId: 'abc', cwd: repo, prompt: 'Look around.', server: { name: 'seshboard', config: { command: 'node', args: ['s.js'], env: { TOKEN: 't' } } }, tools: ['suggest', 'notify_me'], scope: { ...NO_SCOPE, roots: [resolve('/w')] }, onFork: (id) => forks.push(id) });
     await vi.waitFor(() => expect(sdk.calls).toContain('send:Look around.:0'));
     expect(sdk.calls.slice(0, 3)).toEqual(['start', 'fork:abc:-', 'resume:f0']);
     expect(forks).toEqual(['f0']);
@@ -860,7 +861,8 @@ describe('Copilot session actions', () => {
     expect(sdk.options()).toMatchObject({ workingDirectory: repo, mcpServers: { seshboard: { type: 'local', command: 'node', args: ['s.js'], env: { TOKEN: 't' }, tools: ['*'] } } });
     expect(sdk.options().model).toBeUndefined();
     const ask = (request: Record<string, unknown>) => sdk.options().onPermissionRequest(request, { sessionId: 'f0' });
-    await expect(ask({ kind: 'read', path: '/w/a.ts' })).resolves.toEqual({ kind: 'approve-once' });
+    // A full path as this platform writes it (a drive path on Windows).
+    await expect(ask({ kind: 'read', path: resolve('/w/a.ts') })).resolves.toEqual({ kind: 'approve-once' });
     await expect(ask({ kind: 'shell', fullCommandText: 'git status' })).resolves.toEqual({ kind: 'approve-once' });
     await expect(ask({ kind: 'mcp', serverName: 'seshboard', toolName: 'suggest', args: {} })).resolves.toEqual({ kind: 'approve-once' });
     // Edits, the companion's tools that start or save, and other servers' tools are declined, saying what a look may do.

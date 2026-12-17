@@ -2009,7 +2009,8 @@ describe('Companions: duties', () => {
     expect(prompt).toContain('use only these repositories: estruyf/app.');
     expect(scope.github).toEqual({ repos: ['estruyf/app'], readAll: false });
     const own = companions.folderOf(id);
-    const read = (file_path: string) => workCheck(allowed, scope)('Read', { file_path }, own);
+    // The projects here have macOS's paths, also when the tests run on Windows.
+    const read = (file_path: string) => workCheck(allowed, scope, 'darwin')('Read', { file_path }, own);
     for (const path of [`${APP.root}/a.ts`, '/skills/tasks/SKILL.md', '/keys/tasks.json', join(own, 'notes.md')]) expect(read(path), path).toBeNull();
     for (const path of [`${OTHER.root}/a.ts`, '/skills/mail/SKILL.md', '/keys/other.json']) expect(read(path), path).toContain('outside what this run may read');
   });
