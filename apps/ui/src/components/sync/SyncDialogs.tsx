@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
-import type { SyncUnlock, SyncWhatInfo } from '@seshboard/protocol/client';
+import type { SyncComingBack, SyncUnlock, SyncWhatInfo } from '@seshboard/protocol/client';
 import { useSync } from '../../state/syncStore.ts';
 import { ConfirmDialog } from '../ConfirmDialog.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Dialog } from '../ui/Dialog.tsx';
 import { SyncSetup } from './SyncSetup.tsx';
-import { filled, NewPassphrase, passphraseReady, ProfilesEditor, UnlockFields, WhatEditor, whatTotal, type ProfileEdits, type WhatEdits } from './syncEditors.tsx';
+import { filled, NewPassphrase, passphraseReady, schedulesAgain, ProfilesEditor, UnlockFields, WhatEditor, whatTotal, type ProfileEdits, type WhatEdits } from './syncEditors.tsx';
 import { message, RecoveryKeyBox, useSyncClient, type SyncClient } from './syncParts.tsx';
+import { comingBackLines } from '../../state/syncView.ts';
 import { reportAppSettings } from '../../state/useSyncSync.ts';
 
 /** The dialog Settings › Sync and backup has open, if any. */
@@ -56,12 +57,19 @@ function WhatDialog({ which, client, onClose }: { which: 'what' | 'profiles'; cl
   useEffect(() => {
     void reportAppSettings(client ?? null).then(() => client?.call('sync.what', {})).then((info) => info && setInfo(info), (e: Error) => setError(e.message));
   }, [client]);
+  /** What ticking Schedules again changes here, shown before it happens. */
+  const [again, setAgain] = useState<SyncComingBack | null>(null);
+  const apply = () => client!.call('sync.setWhat', { groups: what.groups, parts: what.parts, profiles });
   const save = async () => {
     if (!client || busy) return;
     setBusy(true);
     setError(null);
     try {
-      await client.call('sync.setWhat', { groups: what.groups, parts: what.parts, profiles });
+      if (info && schedulesAgain(info, what)) {
+        const change = await client.call('sync.schedulesAgain', {});
+        if (comingBackLines(change).length) return setAgain(change);
+      }
+      await apply();
       onClose();
     } catch (e) {
       setError(message(e));
@@ -69,6 +77,7 @@ function WhatDialog({ which, client, onClose }: { which: 'what' | 'profiles'; cl
       setBusy(false);
     }
   };
+  if (again) return <SchedulesAgainDialog change={again} onConfirm={async () => void (await apply())} onDone={onClose} onCancel={() => setAgain(null)} />;
   return (
     <Dialog
       title={which === 'what' ? 'What to sync' : 'Profiles to sync'}
@@ -96,6 +105,33 @@ function WhatDialog({ which, client, onClose }: { which: 'what' | 'profiles'; cl
     >
       {!info ? <p className="text-ui text-muted">Counting what is here…</p> : which === 'what' ? <WhatEditor info={info} edits={what} onChange={setWhat} /> : <ProfilesEditor info={info} edits={profiles} onChange={setProfiles} />}
     </Dialog>
+  );
+}
+
+/** Schedules ticked again: the synced schedules win over what changed here meanwhile, so those are listed first. */
+function SchedulesAgainDialog({ change, onConfirm, onDone, onCancel }: { change: SyncComingBack; onConfirm(): Promise<void>; onDone(): void; onCancel(): void }) {
+  return (
+    <ConfirmDialog
+      title="Sync schedules on this device again?"
+      body="The synced schedules replace the ones here that differ. What you changed here while Schedules was off doesn’t go to your other devices. The versions from this device stay in the history, with Restore mine."
+      confirmLabel="Sync schedules"
+      data={{ 'data-sync-schedules-again': true }}
+      details={
+        <ul className="grid max-h-60 gap-2 overflow-y-auto text-ui">
+          {comingBackLines(change).map((line) => (
+            <li key={line.kind} data-sync-again={line.kind}>
+              <span className="font-semibold">{line.title}</span>
+              {line.names && <span className="block text-muted">{line.names}</span>}
+            </li>
+          ))}
+        </ul>
+      }
+      onConfirm={async () => {
+        await onConfirm();
+        onDone();
+      }}
+      onClose={onCancel}
+    />
   );
 }
 

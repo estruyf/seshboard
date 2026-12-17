@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { runningHere } from './schedules.ts';
 import { useSchedules } from './schedulesStore.ts';
 import { nextScheduledRun, upcomingCount, upcomingHint, upcomingNavLabel, type UpcomingHint } from './upcoming.ts';
 import { useQueue } from './useQueue.ts';
@@ -18,7 +19,10 @@ export interface UpcomingSummary {
  */
 export function useUpcomingSummary(now: number): UpcomingSummary {
   const queue = useQueue();
-  const schedules = useSchedules((s) => s.schedules);
+  const all = useSchedules((s) => s.schedules);
+  const computers = useSchedules((s) => s.computers);
+  // What runs on this computer: one that runs elsewhere isn't planned here.
+  const schedules = useMemo(() => runningHere(all, computers), [all, computers]);
   // The snoozed sessions' times, joined: a string only changes when a reminder does.
   const reminders = useSessions((s) => [...s.sessions.values()].flatMap((x) => (x.remindAt != null && x.remindedAt == null ? [x.remindAt] : [])).sort((a, b) => a - b).join(','));
   return useMemo(() => {

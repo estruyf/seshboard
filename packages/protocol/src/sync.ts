@@ -91,6 +91,23 @@ export const SyncPreview = z.object({
 });
 export type SyncPreview = z.infer<typeof SyncPreview>;
 
+const ComingBackEntry = z.object({ id: z.string(), name: z.string() });
+
+/** What ticking Schedules again in What to sync changes on this device (the synced version wins). */
+export const SyncComingBack = z.object({
+  /** The sync answered. If not, this is from its last copy here. */
+  reached: z.boolean(),
+  /** Differs from the synced one, which replaces it. `pause`: what the synced one does to its pause here. */
+  replaced: z.array(ComingBackEntry.extend({ pause: z.enum(['paused', 'resumed']).nullable() })),
+  /** Deleted on another device meanwhile: it goes here too. */
+  removed: z.array(ComingBackEntry),
+  /** In the sync and not here, also one deleted here meanwhile. */
+  added: z.array(ComingBackEntry),
+  /** Only here: it goes to the other devices. */
+  sent: z.array(ComingBackEntry),
+});
+export type SyncComingBack = z.infer<typeof SyncComingBack>;
+
 export const SyncDevice = z.object({
   id: z.string(),
   name: z.string(),

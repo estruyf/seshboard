@@ -58,9 +58,9 @@ import { ProfileColor, ProfilesSnapshot } from './profiles.ts';
 import { OptionalProviderSchema, ProviderDetection, ProviderQuota, ProvidersSnapshot, ProviderStatus, SessionProviderSchema } from './providers.ts';
 import { ClaudeUpdateState, ProviderUpdateState } from './claudeUpdate.ts';
 import { BackupSectionSchema, FolderMapping, ImportMode, ImportPreview } from './backup.ts';
-import { SYNC_PASSPHRASE_MIN, SyncActivityEntry, SyncApplied, SyncBackendInput, SyncDevice, SyncGitCheck, SyncGroupSchema, SyncHistoryEntry, SyncPreview, SyncProject, SyncStatus, SyncUnlock, SyncWhatInfo } from './sync.ts';
+import { SYNC_PASSPHRASE_MIN, SyncActivityEntry, SyncApplied, SyncBackendInput, SyncComingBack, SyncDevice, SyncGitCheck, SyncGroupSchema, SyncHistoryEntry, SyncPreview, SyncProject, SyncStatus, SyncUnlock, SyncWhatInfo } from './sync.ts';
 import { LaterDraft, LaterItem, QueueAuto, QueueStarted, QueueWaitFor } from './later.ts';
-import { Schedule, ScheduleRunEvent, ScheduleSave, ScheduleSession } from './scheduleSchema.ts';
+import { Schedule, ScheduleComputersSchema, ScheduleRunEvent, ScheduleRunsOnSchema, ScheduleSave, ScheduleSession } from './scheduleSchema.ts';
 import { AutomationSwitch, TRIGGER_OUTCOME_DAYS, Trigger, TriggerEvent, TriggerFitProfile, TriggerFitProposal, TriggerGhHealth, TriggerLookResult, TriggerNotice, TriggerOutcome, TriggerRepoInfo, TriggerSave, OffUntil, TriggerSettings, TriggerSettingsChange, TriggersState, TriggerSwitchScope, TriggerVersion } from './triggerSchema.ts';
 import { Pipeline, PipelineNotice, PipelineRunState, PipelineSave, PushPreview } from './pipelineSchema.ts';
 import { PROJECT_NAME_MAX } from './projectConstants.ts';
@@ -1705,7 +1705,7 @@ export const contract = {
      * Every schedule, oldest first, with the sessions they started (for the repeat icon on their rows). The engine runs
      * them; the windows only show them.
      */
-    'schedules.list': { params: z.object({}), result: z.object({ schedules: z.array(Schedule), sessions: z.array(ScheduleSession), switch: AutomationSwitch }) },
+    'schedules.list': { params: z.object({}), result: z.object({ schedules: z.array(Schedule), sessions: z.array(ScheduleSession), switch: AutomationSwitch, computers: ScheduleComputersSchema }) },
     /**
      * Turns all schedules on or off (each schedule's own pause stays). Off: no schedule starts. `offUntil` turns it on
      * by itself then. Turned on, `run` lists the schedules that run once now for what came due meanwhile (the dialog's
@@ -1729,6 +1729,11 @@ export const contract = {
      * Saving starts counting its runs from now, so a time already past today doesn't run at once.
      */
     'schedules.save': { params: z.object({ schedule: ScheduleSave }), result: z.object({ schedule: Schedule }) },
+    /**
+     * Moves schedules to a computer, or to every one (Runs on). `moving`: the move isn't in the sync yet, and until it is
+     * they run where they did. Also the answer to "Where should they run?", for all of them at once.
+     */
+    'schedules.setRunsOn': { params: z.object({ ids: z.array(z.string().min(1).max(100)).min(1).max(500), runsOn: ScheduleRunsOnSchema }), result: z.object({ moving: z.boolean() }) },
     'schedules.delete': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({}) },
     /** Puts a deleted schedule back as it was (Undo). */
     'schedules.restore': { params: z.object({ schedule: Schedule }), result: z.object({ schedule: Schedule }) },
@@ -2097,6 +2102,8 @@ export const contract = {
     'sync.resolveCanvas': { params: z.object({ itemId: z.string().min(1).max(200), choice: z.enum(['mine', 'theirs', 'both', 'aside']) }), result: z.object({ id: z.string().optional(), folder: z.string().optional() }) },
     /** What to sync: each group with its items, size and held items here, and each profile's "Sync as" name. */
     'sync.what': { params: z.object({}), result: SyncWhatInfo },
+    /** What ticking Schedules again would change here, to show before `sync.setWhat`. Looks at the sync first. */
+    'sync.schedulesAgain': { params: z.object({}), result: SyncComingBack },
     /** Turns groups on or off, and sets profiles' "Sync as" names (null leaves a profile out). */
     'sync.setWhat': {
       params: z.object({
@@ -2588,7 +2595,7 @@ export const contract = {
      */
     'later.autoSkipped': z.object({ itemId: z.string(), prompt: z.string(), sessionId: z.string(), title: z.string(), outcome: z.enum(['error', 'stopped']) }),
     /** Every schedule, after any change and after each run. */
-    'schedules.changed': z.object({ schedules: z.array(Schedule), sessions: z.array(ScheduleSession), switch: AutomationSwitch }),
+    'schedules.changed': z.object({ schedules: z.array(Schedule), sessions: z.array(ScheduleSession), switch: AutomationSwitch, computers: ScheduleComputersSchema }),
     /**
      * Schedules ran (at their time, as missed runs at a start or a wake, or Run now): main's notifier says so, one
      * notification for several missed runs.

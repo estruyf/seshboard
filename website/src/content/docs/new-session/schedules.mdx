@@ -46,6 +46,7 @@ After **Schedule…**, Start's ▾ menu has **Start when…**. It starts the pro
 | **At** | The time, shown the way your computer shows times. Next to it, the rule in words: "Once on Tue 20 Oct at 09:00", "Weekdays at 08:00", "Mondays and Thursdays at 09:30", "On the 1st at 10:00". |
 | **During the day** | **Repeat during the day** runs it again after its first time: every 15 or 30 minutes, every hour, or every 2, 3 or 6 hours, until the time you set. Not for **Once**. |
 | **If missed** | **Run when Seshboard starts** (the default) or **Skip it**. See [Missed runs](#missed-runs). |
+| **Runs on** | With [sync](/settings/sync/#schedules-run-on-one-computer) on more than one computer: which one runs it, or **Every computer**. A new schedule runs on the computer you make it on. |
 | **Ends** | **Never**, **On a date** (the last run on or before it) or **After a number of runs**. Not for **Once**. |
 | **Next runs** | The next three runs, such as "Tue 20 Oct 08:00". They change as you edit the rule, so you can check it. |
 | **Runs with** | The project, the worktree or branch, the model, effort, mode and profile, from New session. To change them, use **Edit…** (see [Change a schedule](#change-pause-or-delete)). |
@@ -70,7 +71,7 @@ Each row shows:
 - the project's icon and the schedule's name;
 - the rule in words, after the repeat icon;
 - the last run: "Last: Mon 19 Oct" with a check, which opens that run's session. When a run didn't start, it says why instead: "Skipped Tue 08:00: the last run was still working", "Missed Mon 08:45" or "Folder not found";
-- on the right, the next run, such as "Next: Tomorrow 08:00", or **Paused**. One that reached its end says **Ended**;
+- on the right, the next run, such as "Next: Tomorrow 08:00", **Paused**, or the computer that runs it, such as "Runs on studio-mac". One that reached its end says **Ended**;
 - **Run now** and a **⋯** menu.
 
 A schedule set to **Once** leaves the lists after its run. [Upcoming](/sessions/upcoming/#history) shows its run under **History** for 7 days, then Seshboard removes it. The session it started keeps the repeat icon.
@@ -90,7 +91,7 @@ A run never asks you anything, since nobody may be there:
 - **A usage limit.** When the run's [profile](/settings/claude-profiles/) is at its usage limit, it goes to the queue the same way and starts when the limit resets.
 - **The folder is gone.** A schedule whose project folder isn't there doesn't run. It pauses, and the row says "Folder not found". Removing a project from Seshboard pauses its schedules too.
 
-**Run now** starts a run straight away, with the same rules. It doesn't move the next run.
+**Run now** starts a run straight away, with the same rules. It doesn't move the next run. For a schedule that another computer runs, it starts here this once.
 
 ### Missed runs
 
@@ -117,6 +118,7 @@ The row's **⋯** menu (or a right-click on the row) has:
 | Item | What it does |
 |---|---|
 | **Run now** | Starts a run now. The next run stays as it is. |
+| **Run on this computer** | Moves a schedule that runs on another computer, or on every one, to this one. |
 | **Skip next run** | Skips the next run only. The schedule stays active. [Upcoming](/sessions/upcoming/#skip-a-run) shows it as **Skipped by you**, with **Undo**. |
 | **Edit…** | Opens the schedule in New session. See [Edit a schedule](#edit-a-schedule). |
 | **Pause** | Stops it until you choose **Resume**. Runs that were due while it was paused don't run. |

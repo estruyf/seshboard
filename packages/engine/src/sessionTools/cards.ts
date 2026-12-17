@@ -233,8 +233,11 @@ export function applyTriggerOptions(trigger: TriggerSave, options: Record<string
   } as TriggerSave;
 }
 
-/** The card for save_schedule. */
-export function scheduleCard(schedule: { name: string; rule: ScheduleRule; draft: { prompt: string; workspace?: string; permissionMode?: string; model?: string | null } }, projectName: string, next: string | null, isNew: boolean): { title: string; description: string; card: ApprovalCard } {
+/** The card for save_schedule's picker: which computer runs it. */
+export const RUNS_ON_KEY = 'runsOn';
+
+/** The card for save_schedule. With `computers` (more than one syncs), it has a picker for where it runs. */
+export function scheduleCard(schedule: { name: string; rule: ScheduleRule; draft: { prompt: string; workspace?: string; permissionMode?: string; model?: string | null } }, projectName: string, next: string | null, isNew: boolean, computers: { value: string; options: ReadonlyArray<{ value: string; label: string }> } | null = null): { title: string; description: string; card: ApprovalCard } {
   const draft = schedule.draft;
   return {
     title: `wants to ${isNew ? 'save' : 'change'} a schedule: "${schedule.name}"`,
@@ -245,6 +248,7 @@ export function scheduleCard(schedule: { name: string; rule: ScheduleRule; draft
       lines: [line('Runs', describeRule(schedule.rule)), line('Starts', `a session${draft.workspace === 'worktree' ? ' in its own worktree' : ' in the project’s folder'}, ${modeWord(draft.permissionMode ?? 'default')}${draft.model ? `, ${modelWord(draft.model)}` : ''}`), line('Project', projectName)],
       blocks: [{ label: 'Prompt', text: draft.prompt }],
       options: [],
+      ...(computers ? { choices: [{ key: RUNS_ON_KEY, label: 'Runs on', value: computers.value, options: computers.options.slice(0, 12).map(({ value, label }) => ({ value, label: label.slice(0, 100), detail: null })) }] } : {}),
       editor: 'schedule',
       draft: null,
     },

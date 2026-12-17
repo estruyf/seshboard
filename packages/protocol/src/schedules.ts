@@ -42,6 +42,7 @@ export type ScheduleMissed = 'run' | 'skip';
  */
 export type ScheduleRunResult = 'started' | 'queued' | 'skipped' | 'missed' | 'failed';
 
+import { isSameOrInside } from './paths.ts';
 import type { Schedule, ScheduleLastRun } from './scheduleSchema.ts';
 
 const TIME = /^([01]\d|2[0-3]):([0-5]\d)$/;
@@ -435,6 +436,83 @@ export function nameFromPrompt(prompt: string, max = 80): string {
   const cut = line.slice(0, max);
   const space = cut.lastIndexOf(' ');
   return `${(space > max / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
+
+/** Where a schedule runs: one computer (its device sync id, and its name as it was then), or every one. */
+export type ScheduleRunsOn = { kind: 'every' } | { kind: 'device'; id: string; name: string };
+
+/** The synced computers as schedules see them; the fields are described on `ScheduleComputersSchema`. */
+export interface ScheduleComputers {
+  self: { id: string; name: string };
+  synced: boolean;
+  pulledAt: number | null;
+  others: { id: string; name: string; lastSyncedAt: number; old: boolean }[];
+  folders: string[];
+  elsewhere: string[];
+  moving: string[];
+  ask: { ids: string[]; twice: number } | null;
+}
+
+/** The same place, whatever a computer was called at the time. */
+export const sameRunsOn = (a: ScheduleRunsOn | null, b: ScheduleRunsOn | null) => a === b || (!!a && !!b && a.kind === b.kind && (a.kind === 'every' || (b.kind === 'device' && a.id === b.id)));
+
+/** A computer's name now (it may have been renamed since the schedule was saved), else the one kept with the schedule. */
+export function runsOnName(runsOn: ScheduleRunsOn, computers: ScheduleComputers | null): string {
+  if (runsOn.kind === 'every') return 'Every computer';
+  if (computers?.self.id === runsOn.id) return computers.self.name;
+  return computers?.others.find((o) => o.id === runsOn.id)?.name ?? runsOn.name;
+}
+
+/** Runs on, as its picker and the approval card offer it. */
+export interface RunsOnOption {
+  /** A computer's id, `every`, or `keep`: leave an undecided one as it is. */
+  value: string;
+  label: string;
+  runsOn: ScheduleRunsOn | null;
+}
+
+export const runsOnValue = (runsOn: ScheduleRunsOn | null): string => (runsOn === null ? 'keep' : runsOn.kind === 'every' ? 'every' : runsOn.id);
+
+const RECENT_COMPUTER_MS = 7 * 86_400_000;
+/** The other computers that synced in the last week: those a schedule without a computer runs on too. */
+export const recentOthers = (computers: ScheduleComputers) => computers.others.filter((o) => (computers.pulledAt ?? 0) - o.lastSyncedAt < RECENT_COMPUTER_MS);
+
+/**
+ * Where a schedule in `cwd` can run: this computer, the others in the sync, or every one. `current` is where it runs now
+ * (null: not decided yet), undefined for a new one. Empty while there is nothing to pick: no other computer syncs it.
+ */
+export function runsOnOptions(computers: ScheduleComputers, cwd: string, current?: ScheduleRunsOn | null): RunsOnOption[] {
+  const { self, others } = computers;
+  const syncs = computers.synced && others.length > 0 && computers.folders.some((f) => isSameOrInside(cwd, f));
+  const here = !current || (current.kind === 'device' && current.id === self.id);
+  if (!syncs && here) return [];
+  const device = (c: { id: string; name: string }, label = c.name): RunsOnOption => ({ value: c.id, label, runsOn: { kind: 'device', id: c.id, name: c.name.slice(0, 60) } });
+  const out: RunsOnOption[] = [];
+  if (current === null) out.push({ value: 'keep', label: 'Every computer, until you pick one', runsOn: null });
+  out.push(device(self, `${self.name} (this computer)`));
+  if (syncs) out.push(...others.map((o) => device(o, o.old ? `${o.name} (needs the new Seshboard)` : o.name)));
+  // One that left the sync still shows as where it runs.
+  if (current?.kind === 'device' && !out.some((o) => o.value === current.id)) out.push(device(current));
+  out.push({ value: 'every', label: 'Every computer', runsOn: { kind: 'every' } });
+  return out;
+}
+
+/** How far behind a computer's last sync may be before it counts as gone; an idle one writes it every 15 minutes. */
+const GONE_AFTER_MS = 2 * 3_600_000;
+const IDLE_WRITE_MS = 20 * 60_000;
+
+/**
+ * A schedule on another computer that hasn't synced for a while and has had runs to do since: its name, when it was last
+ * seen (null: it isn't in the sync any more) and how many runs came due. Counted up to this computer's own last look at
+ * the sync, so being offline here never makes the other one look gone. Null while there is nothing to say.
+ */
+export function ownerGone(schedule: Pick<Schedule, 'id' | 'rule' | 'paused' | 'runsOn' | 'updatedAt'>, computers: ScheduleComputers | null): { name: string; lastSeen: number | null; missed: number } | null {
+  const on = schedule.runsOn;
+  if (!computers?.synced || computers.pulledAt === null || schedule.paused || on?.kind !== 'device' || on.id === computers.self.id) return null;
+  const owner = computers.others.find((o) => o.id === on.id);
+  if (owner && computers.pulledAt - owner.lastSyncedAt < GONE_AFTER_MS) return null;
+  const missed = runsBetween(schedule.rule, owner ? owner.lastSyncedAt + IDLE_WRITE_MS : schedule.updatedAt, computers.pulledAt, 1_000).length;
+  return missed > 0 || !owner ? { name: owner?.name ?? on.name, lastSeen: owner?.lastSyncedAt ?? null, missed } : null;
 }
 
 /** The reason a run you skipped (Skip this run) is recorded with. */

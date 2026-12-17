@@ -13,6 +13,9 @@ import { projectOf, queueRowLabel, type QueueEntry } from '../../state/queue.ts'
 import { openToSchedule, setSchedulePaused, skipRun, unskipRun, runScheduleNow, useSchedules } from '../../state/schedulesStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { dayGroups, HISTORY_DAYS, inProject, listedSchedules, projectCounts, runClock, runLabel, UPCOMING_DAYS, visibleCards, type UpcomingDay, type UpcomingKind } from '../../state/upcoming.ts';
+import { goneLine, runningHere, runsOnLine } from '../../state/schedules.ts';
+import { RunHere } from '../schedules/RunHere.tsx';
+import { WhereNotice } from '../schedules/WhereNotice.tsx';
 import { useUpcoming } from '../../state/upcomingStore.ts';
 import { useProjectName, useQueue } from '../../state/useQueue.ts';
 import { Menu, type MenuEntry } from '../Menu.tsx';
@@ -69,6 +72,7 @@ export function UpcomingView() {
   const focus = useUpcoming((s) => s.focus);
   const queue = useQueue();
   const schedules = useSchedules((s) => s.schedules);
+  const computers = useSchedules((s) => s.computers);
   const schedulesSwitch = useSchedules((s) => s.switch);
   const schedulesBusy = useTriggersFlow((s) => s.schedulesBusy);
   const allTriggers = useTriggers((s) => s.triggers);
@@ -78,14 +82,14 @@ export function UpcomingView() {
   const [menu, setMenu] = useState<OpenMenu>(null);
   const chip = useRef<HTMLButtonElement>(null);
 
-  const counts = useMemo(() => projectCounts(queue.entries.map((e) => e.item), listedSchedules(schedules, now), projectName, allTriggers), [queue.entries, schedules, projectName, now, allTriggers]);
+  const counts = useMemo(() => projectCounts(queue.entries.map((e) => e.item), runningHere(listedSchedules(schedules, now), computers), projectName, [...allTriggers, ...schedules.map((s) => ({ projectRoot: s.draft.cwd }))]), [queue.entries, schedules, computers, projectName, now, allTriggers]);
   // A project picked earlier that has nothing left still shows in the chip, so the filter can be cleared.
   const project = filter.project;
   const entries = useMemo(() => queue.entries.filter((e) => inProject(e.item.cwd, project)), [queue.entries, project]);
   // Every schedule of the project counts for History; the lists leave out one-time ones that have run.
   const inFilter = useMemo(() => schedules.filter((s) => inProject(s.draft.cwd, project)), [schedules, project]);
   const shownSchedules = useMemo(() => listedSchedules(inFilter, now), [inFilter, now]);
-  const runs = useMemo(() => upcomingRuns(shownSchedules, now, UPCOMING_DAYS), [shownSchedules, now]);
+  const runs = useMemo(() => upcomingRuns(runningHere(shownSchedules, computers), now, UPCOMING_DAYS), [shownSchedules, computers, now]);
   const history = useMemo(() => pastRuns(inFilter, now, HISTORY_DAYS), [inFilter, now]);
   const byId = useMemo(() => new Map(schedules.map((s) => [s.id, s])), [schedules]);
   const shownTriggers = useMemo(() => allTriggers.filter((t) => inProject(t.projectRoot, project)), [allTriggers, project]);
@@ -173,7 +177,7 @@ export function UpcomingView() {
                 segments={[
                   { value: 'all', label: 'All', data: { 'data-upcoming-kind': 'all' } },
                   { value: 'queue', label: 'Queue', badge: entries.length, data: { 'data-upcoming-kind': 'queue' } },
-                  { value: 'schedules', label: 'Schedules', badge: shownSchedules.length, data: { 'data-upcoming-kind': 'schedules' } },
+                  { value: 'schedules', label: 'Schedules', badge: runningHere(shownSchedules, computers).length, data: { 'data-upcoming-kind': 'schedules' } },
                   { value: 'triggers', label: 'Triggers', badge: triggersBadge, data: { 'data-upcoming-kind': 'triggers' } },
                   { value: 'reminders', label: 'Reminders', badge: reminders.length, data: { 'data-upcoming-kind': 'reminders' } },
                 ]}
@@ -604,8 +608,10 @@ function HistoryRow({ run, name, now, project }: { run: PastRun; name: string; n
  */
 function SchedulesColumn({ schedules, history, byId, now, nameOf, onMenu }: { schedules: Schedule[]; history: PastRun[]; byId: Map<string, Schedule>; now: number; nameOf(cwd: string): string; onMenu(menu: OpenMenu): void }) {
   const projects = useProjects((s) => s.projects);
+  const computers = useSchedules((s) => s.computers);
   return (
     <div className="grid min-w-0 content-start gap-2">
+      <WhereNotice />
       <section aria-labelledby="upcoming-schedules" tabIndex={-1} className={`${CARD} outline-none`} data-upcoming-schedules>
         <SectionHeader as="h2" headingId="upcoming-schedules" count={schedules.length} className="px-1 pb-1">
           <Repeat size={13} className="shrink-0" aria-hidden />
@@ -618,6 +624,8 @@ function SchedulesColumn({ schedules, history, byId, now, nameOf, onMenu }: { sc
             {schedules.map((schedule) => {
               const reason = schedule.paused ? (schedule.pausedReason === 'Folder not found' ? 'Folder not found' : 'Paused') : null;
               const dim = schedule.paused;
+              const gone = goneLine(schedule, computers, now);
+              const on = gone ? null : runsOnLine(schedule, computers);
               const openMenu = (x: number, y: number) => onMenu({ x, y, entries: scheduleEntries(schedule), label: `Schedule: ${schedule.name}` });
               return (
                 <li
@@ -626,7 +634,8 @@ function SchedulesColumn({ schedules, history, byId, now, nameOf, onMenu }: { sc
                   className="flex min-w-0 items-center gap-2.5 rounded-lg px-1 py-2 hover:bg-border/45"
                   data-upcoming-schedule={schedule.id}
                   data-schedule-paused={schedule.paused || undefined}
-                  aria-label={`${schedule.name}, ${describe(schedule.rule)}, ${nameOf(schedule.draft.cwd)}${reason ? `, ${reason.toLowerCase()}` : ''}`}
+                  data-schedule-elsewhere={computers.elsewhere.includes(schedule.id) || undefined}
+                  aria-label={`${schedule.name}, ${describe(schedule.rule)}, ${nameOf(schedule.draft.cwd)}${on || gone ? `, ${on ?? gone}` : ''}${reason ? `, ${reason.toLowerCase()}` : ''}`}
                   onKeyDown={(e) => {
                     if (e.target !== e.currentTarget) return;
                     if (e.key === 'Enter') useSchedules.getState().edit(schedule);
@@ -649,6 +658,12 @@ function SchedulesColumn({ schedules, history, byId, now, nameOf, onMenu }: { sc
                     <span className={`truncate text-meta ${dim ? 'text-faint' : 'text-muted'}`}>
                       {describe(schedule.rule)} · {nameOf(schedule.draft.cwd)}
                     </span>
+                    {on && (
+                      <span className="truncate text-meta text-muted" data-schedule-runs-on-line={schedule.id}>
+                        {on}
+                      </span>
+                    )}
+                    {gone && <RunHere schedule={schedule} text={gone} />}
                     {reason && (
                       <span className="flex items-center gap-1 text-meta text-caution">
                         {reason === 'Paused' && <Pause size={10} aria-hidden />}

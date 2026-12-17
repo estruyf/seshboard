@@ -46,8 +46,10 @@ import { CANVAS_GUIDE,
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { refusedCall } from '../orchestrator/refusedCall.ts';
 import { parseRemoteKey } from '../orchestrator/remoteStart.ts';
+import { runsOnOptions, runsOnValue, type ScheduleComputers } from '@seshboard/protocol';
+import { runsOnWords } from '../sync/sharedSchedules.ts';
 import { runTools, pickedRunTool } from '../pipelines/runTarget.ts';
-import { actionCard, afterResumeWords, applyPipelineOptions, applyTriggerOptions, pipelineCard, RUN_TOOL_KEY, runCard, scheduleCard, settingsLines, simpleCard, sourceWords, stepDetail, triggerCard } from './cards.ts';
+import { actionCard, afterResumeWords, applyPipelineOptions, applyTriggerOptions, pipelineCard, RUN_TOOL_KEY, runCard, RUNS_ON_KEY, scheduleCard, settingsLines, simpleCard, sourceWords, stepDetail, triggerCard } from './cards.ts';
 
 /*
  * The `seshboard` server's tools (docs/seshboard-tools.md, #374), for any session: read and set up Seshboard's automation,
@@ -155,6 +157,12 @@ export interface SessionToolsDeps {
 }
 
 const fail = (text: string): OrchestratorToolResult => ({ text, error: true });
+
+/** The card's Runs on picker: for a new schedule on this computer, where the session runs. Null with nothing to pick. */
+function runsOnPicker(existing: Pick<Schedule, 'runsOn'> | null, cwd: string, computers: ScheduleComputers) {
+  const options = runsOnOptions(computers, cwd, existing ? existing.runsOn : undefined);
+  return options.length ? { value: existing ? runsOnValue(existing.runsOn) : computers.self.id, options } : null;
+}
 
 /** How long canvas_guide's test copy runs before it stops by itself (`SESHBOARD_CANVAS_EXIT_AFTER`). */
 export const CANVAS_TRY_EXIT_AFTER = '10m';
@@ -912,13 +920,13 @@ export class SessionTools {
 
   private async listSchedules(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult> {
     const project = this.project(sessionId, args);
-    const { schedules } = await this.deps.call('schedules.list', {});
+    const { schedules, computers } = await this.deps.call('schedules.list', {});
     const own = schedules.filter((s) => isSameOrInside(s.draft.cwd, project.root));
     if (!own.length) return { text: `${project.name} has no schedules. save_schedule saves one.` };
     const now = this.deps.now();
     const out = own.map((s) => {
-      const next = s.paused ? null : nextRuns(s.rule, now, 1)[0];
-      return { id: s.id, name: s.name, rule: s.rule, runs: describeRule(s.rule), runsLeft: runsLeft(s.rule), next: next ? formatNext(next, now) : null, paused: s.paused, prompt: s.draft.prompt, lastRun: s.lastRun?.result ?? null };
+      const next = s.paused || computers.elsewhere.includes(s.id) ? null : nextRuns(s.rule, now, 1)[0];
+      return { id: s.id, name: s.name, rule: s.rule, runs: describeRule(s.rule), runsLeft: runsLeft(s.rule), next: next ? formatNext(next, now) : null, paused: s.paused, ...(computers.synced || computers.elsewhere.includes(s.id) ? { runsOn: runsOnWords(s, computers) } : {}), prompt: s.draft.prompt, lastRun: s.lastRun?.result ?? null };
     });
     return { text: json(out) };
   }
@@ -1004,19 +1012,23 @@ export class SessionTools {
     const rawDraft = raw.draft && typeof raw.draft === 'object' ? (raw.draft as Record<string, unknown>) : {};
     const parsed = ScheduleSave.safeParse({ ...raw, draft: { ...rawDraft, cwd: project.root } });
     if (!parsed.success) return fail(`The schedule has problems:\n${issuesText(parsed.error)}`);
-    const schedule = parsed.data;
+    // Where it runs is the user's to pick, on the card.
+    const { runsOn: _runsOn, ...schedule } = parsed.data;
     if (schedule.draft.permissionMode === 'bypassPermissions') return fail('A schedule from a tool never bypasses permissions. Pick another mode.');
-    const existing = schedule.id ? (await this.deps.call('schedules.list', {})).schedules.find((s) => s.id === schedule.id) : null;
+    const { schedules, computers } = await this.deps.call('schedules.list', {});
+    const existing = schedule.id ? schedules.find((s) => s.id === schedule.id) : null;
     if (schedule.id && (!existing || !isSameOrInside(existing.draft.cwd, project.root))) return fail('No schedule with that id in this project. Leave the id out to save a new one.');
     const now = this.deps.now();
     const next = nextRuns(schedule.rule, now, 1)[0];
-    const built = scheduleCard(schedule as Parameters<typeof scheduleCard>[0], project.name, next ? formatNext(next, now) : null, !existing);
-    built.card.draft = plain({ root: project.root, isNew: !existing, value: Schedule.parse({ ...schedule, id: schedule.id ?? 'new', createdAt: 0, updatedAt: 0 }) });
+    const built = scheduleCard(schedule as Parameters<typeof scheduleCard>[0], project.name, next ? formatNext(next, now) : null, !existing, runsOnPicker(existing ?? null, project.root, computers));
+    built.card.draft = plain({ root: project.root, isNew: !existing, value: Schedule.parse({ ...schedule, runsOn: existing?.runsOn ?? null, id: schedule.id ?? 'new', createdAt: 0, updatedAt: 0 }) });
     const answer = await this.ask(sessionId, 'save_schedule', args, built);
     if (!answer.allowed) return DENIED('save the schedule', answer);
     if (answer.reply.saved) return { text: `The user changed it in the editor and saved it as "${answer.reply.saved.name}" (${answer.reply.saved.id}).` };
-    const { schedule: saved } = await this.deps.call('schedules.save', { schedule });
-    return { text: `Saved "${saved.name}" (${saved.id})${next ? `; its next run is ${formatNext(next, now)}` : ''}.` };
+    // A computer's id, as the card offered it; anything else leaves it as it is, or this computer for a new one.
+    const runsOn = runsOnOptions(computers, project.root, existing ? existing.runsOn : undefined).find((o) => o.value === answer.reply.choices?.[RUNS_ON_KEY])?.runsOn;
+    const { schedule: saved } = await this.deps.call('schedules.save', { schedule: { ...schedule, ...(runsOn ? { runsOn } : {}) } });
+    return { text: `Saved "${saved.name}" (${saved.id})${next ? `; its next run is ${formatNext(next, now)}` : ''}.${computers.others.length ? ` It runs on ${runsOnWords(saved, computers)}.` : ''}` };
   }
 
   private async saveAction(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult> {
@@ -1121,9 +1133,10 @@ export class SessionTools {
   private async runScheduleNow(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult> {
     const project = this.project(sessionId, {});
     const id = typeof args.id === 'string' ? args.id.trim() : '';
-    const schedule = (await this.deps.call('schedules.list', {})).schedules.find((s) => s.id === id && isSameOrInside(s.draft.cwd, project.root));
+    const { schedules, computers } = await this.deps.call('schedules.list', {});
+    const schedule = schedules.find((s) => s.id === id && isSameOrInside(s.draft.cwd, project.root));
     if (!schedule) return fail('No schedule with that id in this project. list_schedules has them.');
-    const answer = await this.ask(sessionId, 'run_schedule_now', args, { title: `wants to run the schedule "${schedule.name}" now`, description: 'It starts a session with its prompt, as Run now does.', card: simpleCard('run', 'Run now', [['Project', project.name]], [{ label: 'Prompt', text: schedule.draft.prompt }]) });
+    const answer = await this.ask(sessionId, 'run_schedule_now', args, { title: `wants to run the schedule "${schedule.name}" now`, description: `It starts a session with its prompt, as Run now does.${computers.elsewhere.includes(schedule.id) ? ` It runs here this once: it normally runs on ${runsOnWords(schedule, computers)}.` : ''}`, card: simpleCard('run', 'Run now', [['Project', project.name]], [{ label: 'Prompt', text: schedule.draft.prompt }]) });
     if (!answer.allowed) return DENIED('run it now', answer);
     const { run } = await this.deps.call('schedules.runNow', { id });
     return { text: `"${schedule.name}": ${run.result}${run.sessionId ? ` as session ${run.sessionId}` : ''}${run.reason ? ` (${run.reason})` : ''}.` };

@@ -13,6 +13,7 @@ import { contentHash, isNewer, type ItemFiles, type SyncItem } from './itemForma
  * - An edit beats a delete: a tombstone never removes a change made after the base, and a change made here is
  *   exported again over a tombstone.
  * - A file missing from the sync location is never a delete: the local version is written again.
+ * - A line of What to sync turned on again (`comingBack`): the sync's version wins, whatever happened here meanwhile.
  */
 
 /** An item as it is on this device. */
@@ -76,6 +77,12 @@ export interface ReconcileInput {
    * file in another key order or spacing): then it is no change on either side.
    */
   equivalent?(local: LocalItem, remote: SyncItem): boolean;
+  /**
+   * Whether this device didn't sync the item for a while (its line in What to sync was off) and does again: the sync's
+   * version wins, also its delete of an item this device synced before, and this device's own goes to history. What was
+   * changed, paused or deleted here meanwhile was for this device only.
+   */
+  comingBack?(id: string): boolean;
 }
 
 const hashOf = (item: LocalItem) => contentHash(item.files);
@@ -107,6 +114,14 @@ export function reconcile(input: ReconcileInput): SyncAction[] {
       if (R && (!B || B.version !== R.version)) actions.push({ type: 'settle', item: R });
       // A file missing from the sync location while this device has the item: written again.
       if (!R && L) actions.push(exportLocal());
+      continue;
+    }
+
+    if (input.comingBack?.(id)) {
+      const localLost = L && lHash !== B?.hash ? L : null;
+      // Only here (a tombstone of something this device never synced is no delete of this one): it goes to the others.
+      if (!R || (R.deleted && !B)) actions.push(exportLocal());
+      else actions.push({ type: 'import', item: R, localLost });
       continue;
     }
 

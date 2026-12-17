@@ -1,13 +1,14 @@
-import { Pause, Play, SkipForward } from 'lucide-react';
+import { Monitor, Pause, Play, SkipForward } from 'lucide-react';
 import type { Schedule } from '@seshboard/protocol/client';
 import { useState, type KeyboardEvent, type ReactNode } from 'react';
 import { contextMenuPoint, isContextMenuKey } from '../../lib/contextMenu.ts';
-import { deleteSchedule, nextRunToSkip, runScheduleNow, setSchedulePaused, skipRun, useSchedules } from '../../state/schedulesStore.ts';
+import { canRunHere, deleteSchedule, nextRunToSkip, runScheduleNow, setRunsOn, setSchedulePaused, skipRun, thisComputer, useSchedules } from '../../state/schedulesStore.ts';
 import { Menu, type MenuEntry } from '../Menu.tsx';
 
 /**
  * A schedule's menu: Run now, Skip next run, Edit…, Pause (Resume when paused), then Delete, which shows Undo. Home, a
- * project's Sessions tab, Upcoming and the palette share it.
+ * project's Sessions tab, Upcoming and the palette share it. One that another computer (or every one) runs also has Run
+ * on this computer.
  */
 export function scheduleEntries(schedule: Schedule): MenuEntry[] {
   const next = nextRunToSkip(schedule);
@@ -26,6 +27,7 @@ export function scheduleEntries(schedule: Schedule): MenuEntry[] {
     schedule.paused
       ? { label: 'Resume', icon: <Play size={13} aria-hidden />, data: { 'data-schedule-menu-pause': 'resume' }, onSelect: () => void setSchedulePaused(schedule, false).catch(() => {}) }
       : { label: 'Pause', icon: <Pause size={13} aria-hidden />, data: { 'data-schedule-menu-pause': 'pause' }, onSelect: () => void setSchedulePaused(schedule, true).catch(() => {}) },
+    ...(canRunHere(schedule) ? [{ label: 'Run on this computer', icon: <Monitor size={13} aria-hidden />, data: { 'data-schedule-menu-move': true }, onSelect: () => void setRunsOn([schedule], thisComputer()) } satisfies MenuEntry] : []),
     'separator',
     { label: 'Delete', danger: true, data: { 'data-schedule-menu-delete': true }, onSelect: () => void deleteSchedule(schedule).catch(() => {}) },
   ];

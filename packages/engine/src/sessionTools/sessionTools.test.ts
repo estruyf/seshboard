@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ApprovalAnswer, ApprovalAsk, Pipeline, Schedule } from '@seshboard/protocol';
+import type { ApprovalAnswer, ApprovalAsk, Pipeline, Schedule, ScheduleComputers } from '@seshboard/protocol';
 import { CanvasSettings, Trigger, TriggerSettings } from '@seshboard/protocol';
 import { canvasTryCommand, NOTIFY_PER_HOUR, SessionTools, type SessionToolsDeps } from './sessionTools.ts';
 
@@ -35,6 +35,7 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
   /** The switches above the triggers: all of them, and each project's. */
   const switches: { allOn: boolean; projectsOff: string[]; offUntil: number | null; settings: Record<string, unknown> } = { allOn: true, projectsOff: [], offUntil: null, settings: {} };
   const schedules: Schedule[] = [];
+  const computers: ScheduleComputers = { self: { id: 'pc', name: 'involv-elio' }, synced: false, pulledAt: null, others: [], folders: [], elsewhere: [], moving: [], ask: null };
   const notified: string[] = [];
   const runs: string[] = [];
   let now = Date.UTC(2026, 10, 26, 10, 0);
@@ -62,7 +63,7 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
       return { trigger: saved };
     },
     'triggers.setPaused': () => ({}),
-    'schedules.list': () => ({ schedules, sessions: [] }),
+    'schedules.list': () => ({ schedules, sessions: [], computers }),
     'schedules.save': ({ schedule }) => {
       const saved = { ...schedule, id: schedule.id ?? `s${schedules.length}` } as Schedule;
       schedules.push(saved);
@@ -152,7 +153,7 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
     log: () => {},
     ...overrides,
   });
-  return { tools, linked, started, moves, folders, asks, calls, pipelines, triggers, whenOnAgain, switches, schedules, notified, runs, answer: (a: Partial<ApprovalAnswer>) => (answer = { allowed: true, message: null, reply: {}, ...a }), tick: (ms: number) => (now += ms) };
+  return { tools, linked, started, moves, folders, asks, calls, pipelines, triggers, whenOnAgain, switches, schedules, computers, notified, runs, answer: (a: Partial<ApprovalAnswer>) => (answer = { allowed: true, message: null, reply: {}, ...a }), tick: (ms: number) => (now += ms) };
 }
 
 describe('save_pipeline', () => {
@@ -348,6 +349,35 @@ describe('the other saves', () => {
     await tools.run('s1', 'save_schedule', { schedule: { name: 'Inbox', rule: { kind: 'weekdays', time: '09:00', repeatDuring: { everyMinutes: 120, until: '17:00' } }, draft: { prompt: 'Triage the inbox' } } });
     expect(asks[2]!.card.lines[0]).toMatchObject({ text: 'Runs', detail: 'Weekdays at 09:00, every 2 hours until 17:00' });
     expect(schedules[2]).toMatchObject({ name: 'Inbox', rule: { repeatDuring: { everyMinutes: 120, until: '17:00' } } });
+  });
+
+  it('saves a schedule on the computer the session runs on, or the one picked on the card', async () => {
+    const { tools, asks, schedules, computers, calls, answer } = setup();
+    const save = { schedule: { name: 'Alert', rule: { kind: 'weekdays', time: '09:00' }, draft: { prompt: 'Look' }, runsOn: { kind: 'every' } } };
+    // Sync off: nothing to pick.
+    await tools.run('s1', 'save_schedule', save);
+    expect(asks[0]!.card.choices).toBeUndefined();
+    const saved = () => calls.filter((c) => c.method === 'schedules.save').at(-1)!.params as { schedule: { runsOn?: unknown } };
+    // What an agent says about it is never taken over.
+    expect(saved().schedule.runsOn).toBeUndefined();
+
+    Object.assign(computers, { synced: true, pulledAt: 1, folders: [ROOT], others: [{ id: 'mac', name: 'MacBook', lastSyncedAt: 1, old: false }] });
+    answer({ reply: { options: {}, choices: { runsOn: 'pc' } } });
+    await tools.run('s1', 'save_schedule', save);
+    expect(asks[1]!.card.choices).toEqual([
+      { key: 'runsOn', label: 'Runs on', value: 'pc', options: [{ value: 'pc', label: 'involv-elio (this computer)', detail: null }, { value: 'mac', label: 'MacBook', detail: null }, { value: 'every', label: 'Every computer', detail: null }] },
+    ]);
+    expect(saved().schedule.runsOn).toEqual({ kind: 'device', id: 'pc', name: 'involv-elio' });
+    answer({ reply: { options: {}, choices: { runsOn: 'mac' } } });
+    await tools.run('s1', 'save_schedule', save);
+    expect(saved().schedule.runsOn).toEqual({ kind: 'device', id: 'mac', name: 'MacBook' });
+
+    // One that runs elsewhere has no next run here in the list.
+    schedules.splice(0, 9, { ...schedules.at(-1)!, id: 'x', paused: false, lastRun: null, runsOn: { kind: 'device', id: 'mac', name: 'Old name' } } as Schedule);
+    computers.elsewhere = ['x'];
+    const { text } = await tools.run('s1', 'list_schedules', {});
+    expect(text).toContain('"runsOn":"MacBook"'.replace(':', text.includes('": "') ? ': ' : ':'));
+    expect(text).toMatch(/"next": ?null/);
   });
 
   it('shows an action’s command in full', async () => {

@@ -4327,6 +4327,11 @@
       "page": "projects/sessions"
     },
     {
+      "id": "feature:schedule-runs-on",
+      "name": "With sync, a schedule runs on one computer: Runs on in its editor and on an agent's card, Run on this computer, Every computer, one question for schedules that ran on several, and Run it here when its computer is gone",
+      "page": "settings/sync"
+    },
+    {
       "id": "feature:schedule-row-menu",
       "name": "Schedule row menu: Run now, Edit…, Pause or Resume, Delete with Undo",
       "page": "new-session/schedules"

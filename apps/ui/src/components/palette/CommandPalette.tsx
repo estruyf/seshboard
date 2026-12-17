@@ -15,7 +15,7 @@ import { startQueued } from '../../state/laterStore.ts';
 import { useQueue } from '../../state/useQueue.ts';
 import { describe as describeRule } from '@seshboard/protocol/client';
 import { nextRunLine } from '../../state/schedules.ts';
-import { deleteSchedule, runScheduleNow, setSchedulePaused, useSchedules } from '../../state/schedulesStore.ts';
+import { canRunHere, deleteSchedule, runScheduleNow, setRunsOn, setSchedulePaused, thisComputer, useSchedules } from '../../state/schedulesStore.ts';
 import { checkTriggerNow, deleteTrigger, openTriggerEditor, useTriggers } from '../../state/triggersStore.ts';
 import { checkedLine, pausedLine } from '../../state/triggers.ts';
 import { openDuplicate, openSync, openSyncCopies } from '../../state/triggersCopyStore.ts';
@@ -195,6 +195,7 @@ export function CommandPalette() {
   const focusLimit = usePreferences((s) => s.prefs.focusLimit);
   const queue = useQueue();
   const allSchedules = useSchedules((s) => s.schedules);
+  const scheduleComputers = useSchedules((s) => s.computers);
   // One-time schedules that have run aren't offered: only Upcoming's History shows them.
   const schedules = useMemo(() => listedSchedules(allSchedules, Date.now()), [allSchedules]);
   const triggers = useTriggers((s) => s.triggers);
@@ -377,7 +378,7 @@ export function CommandPalette() {
         return schedules.map((schedule) => ({
           value: schedule.id,
           title: schedule.name,
-          detail: [nameOf(schedule.draft.cwd), describeRule(schedule.rule), nextRunLine(schedule, Date.now())?.text].filter(Boolean).join(' · '),
+          detail: [nameOf(schedule.draft.cwd), describeRule(schedule.rule), nextRunLine(schedule, Date.now(), scheduleComputers)?.text].filter(Boolean).join(' · '),
           dot: schedule.paused ? 'bg-caution' : undefined,
         }));
       case 'triggers':
@@ -440,6 +441,7 @@ export function CommandPalette() {
           { value: 'run', title: 'Run now', detail: 'Starts it now; the next run stays as it is' },
           { value: 'edit', title: 'Edit…', detail: 'Opens New session filled in' },
           schedule.paused ? { value: 'resume', title: 'Resume' } : { value: 'pause', title: 'Pause' },
+          ...(canRunHere(schedule) ? [{ value: 'move', title: 'Run on this computer' }] : []),
           { value: 'delete', title: 'Delete', detail: 'Shows Undo' },
         ];
       }
@@ -513,6 +515,7 @@ export function CommandPalette() {
         if (value === 'run') void runScheduleNow(schedule);
         else if (value === 'edit') useSchedules.getState().edit(schedule);
         else if (value === 'pause' || value === 'resume') run(value === 'pause' ? 'pause it' : 'resume it', () => setSchedulePaused(schedule, value === 'pause'));
+        else if (value === 'move') void setRunsOn([schedule], thisComputer());
         else if (value === 'delete') run('delete it', () => deleteSchedule(schedule));
         return;
       }

@@ -105,6 +105,7 @@ import {
   projectOf,
   type LaterItem,
   type LaterDraft,
+  type ScheduleComputers,
   type OrchestratorWorker,
   type SeshboardTool,
   type RemoteAgentOrigin,
@@ -306,7 +307,9 @@ import { claudeProfileFor, limitProfileFor, triggerRunTarget } from './pipelines
 import { findNamed, runActionsFirst, runCommand } from './pipelines/actionsFirst.ts';
 import { checkoutStamp, commitAndOpen, nothingToPush, previewPush } from './pipelines/push.ts';
 import pkg from '../package.json' with { type: 'json' };
-import { createSync, SYNC_AFTER_EVENTS, SYNC_AFTER_REQUESTS } from './sync/syncWiring.ts';
+import { createSync, SYNC_AFTER_EVENTS, SYNC_AFTER_REQUESTS, syncComputerName } from './sync/syncWiring.ts';
+import { SyncStateStore } from './sync/syncState.ts';
+import { SchedulePlaces } from './schedules/schedulePlaces.ts';
 import type { SyncSecretBridge } from './sync/secretVault.ts';
 import type { McpStdioServer } from './providers/provider.ts';
 
@@ -3466,10 +3469,23 @@ export function createEngine(options: EngineOptions): Engine {
   /** The smoke test's clock (`advanceScheduleClock`, with `stubQueueStarts` only): runs come due without waiting. */
   let scheduleClockOffset = 0;
   const scheduleNow = () => Date.now() + scheduleClockOffset;
-  const schedules = new ScheduleStore(cache.db, scheduleNow);
+  /** This computer's id and name in the sync: which computer a schedule runs on goes by them, also with sync off. */
+  const syncState = new SyncStateStore(cache.db);
+  /** Whether a folder's schedules sync; set once sync is there, below. */
+  let scheduleSyncs: (cwd: string) => boolean = () => false;
+  const schedulePlaces = new SchedulePlaces(cache.db, {
+    self: () => ({ id: syncState.deviceId(), name: syncState.deviceName() ?? syncComputerName() }),
+    shared: (cwd) => scheduleSyncs(cwd),
+    now: scheduleNow,
+  });
+  const schedules = new ScheduleStore(cache.db, scheduleNow, schedulePlaces);
   /** The switches for all schedules, all triggers and each project's triggers, and Triggers settings: this computer's own. */
   const automation = new AutomationSettingsStore(cache.db, scheduleNow);
-  const schedulesState = () => ({ schedules: schedules.list(), sessions: schedules.sessions(), switch: automation.schedulesSwitch() });
+  /** The computers schedules can run on, from sync (set below). */
+  let scheduleComputers: () => ScheduleComputers = () => ({ self: { id: syncState.deviceId(), name: syncComputerName() }, synced: false, pulledAt: null, others: [], folders: [], elsewhere: [], moving: [], ask: null });
+  /** Looks at the sync before a synced schedule runs (set below). */
+  let refreshSync: () => Promise<void> = async () => {};
+  const schedulesState = () => ({ schedules: schedules.list(), sessions: schedules.sessions(), switch: automation.schedulesSwitch(), computers: scheduleComputers() });
   const schedulesBroadcast = () => broadcast('schedules.changed', schedulesState());
   /**
    * Runs' titles ("Review open pull requests · Mon 19 Oct"), set the way Rename does once the session has a transcript to
@@ -3765,6 +3781,8 @@ export function createEngine(options: EngineOptions): Engine {
 
   const scheduler = new Scheduler({
     store: schedules,
+    places: schedulePlaces,
+    refresh: () => refreshSync(),
     automation,
     folderExists: (cwd) => !!statSafe(cwd)?.isDirectory(),
     sessionState: scheduledState,
@@ -3809,7 +3827,8 @@ export function createEngine(options: EngineOptions): Engine {
   const pauseSchedulesIn = (root: string, reason: string) => {
     let changed = false;
     for (const schedule of schedules.list()) {
-      if (schedule.paused || !isSameOrInside(root, schedule.draft.cwd)) continue;
+      // A pause syncs: one that runs on another computer too goes on there.
+      if (schedule.paused || !isSameOrInside(root, schedule.draft.cwd) || !schedulePlaces.onlyHere(schedule.id, schedule.draft.cwd)) continue;
       schedules.setPaused(schedule.id, true, reason);
       changed = true;
     }
@@ -4411,6 +4430,11 @@ export function createEngine(options: EngineOptions): Engine {
     // Only the projects added in Seshboard (Settings › Projects and sessions), never the folders it only knows from sessions.
     knownFolders: () => listProjects().filter((p) => p.added && p.exists).map((p) => p.root),
     settingsStores,
+    schedulePlaces,
+    schedulePlacesChanged: () => {
+      schedulesBroadcast();
+      scheduler.rearm();
+    },
     trash: (paths, scope) => trash(paths, scope),
     // The default folder is made when a canvas comes in; a folder you picked must be there (a drive that isn't
     // plugged in is not a folder whose canvases were all deleted).
@@ -4432,6 +4456,20 @@ export function createEngine(options: EngineOptions): Engine {
       settingsChanged: settingsReloaded,
     },
   });
+  scheduleSyncs = (cwd) => {
+    if (!syncState.backend()) return false;
+    const what = syncState.what();
+    return what.groups.seshboard && what.parts['seshboard:schedule'] !== false && sync.linker.idOf(cwd) !== null;
+  };
+  scheduleComputers = () => sync.schedules.computers();
+  if (!syncState.backend()) sync.schedules.alone();
+  // A few seconds over the network; without an answer, the sync as this computer last read it decides.
+  refreshSync = async () => {
+    if (Date.now() - sync.service.pulledAt < 15_000) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([sync.service.syncNow('schedule'), new Promise<void>((resolve) => (timer = setTimeout(resolve, 45_000)))]);
+    clearTimeout(timer);
+  };
   linkedFolderOf = (projectId) => sync.linker.pathOf(projectId);
   syncHook = () => sync.service.queue('saved');
   // Once the app has settled: a sync on launch, then on its timer.
@@ -4695,7 +4733,7 @@ export function createEngine(options: EngineOptions): Engine {
         read: async () => {
           const [t, s] = await Promise.all([callRpc!('triggers.list', {}), callRpc!('schedules.list', {})]);
           const names = new Map(listProjects().map((p) => [p.root, p.name]));
-          return remoteAutomation({ triggers: t.triggers, settings: t.settings, projectSwitches: t.projectSwitches, schedulesSwitch: s.switch, schedules: s.schedules.length, projectName: (root) => names.get(root) ?? basename(root), home: homedir(), now: Date.now() });
+          return remoteAutomation({ triggers: t.triggers, settings: t.settings, projectSwitches: t.projectSwitches, schedulesSwitch: s.switch, schedules: s.schedules.length - s.computers.elsewhere.length, projectName: (root) => names.get(root) ?? basename(root), home: homedir(), now: Date.now() });
         },
         trigger: async (id) => {
           const trigger = triggers.get(id);
@@ -6717,6 +6755,19 @@ export function createEngine(options: EngineOptions): Engine {
       schedulesBroadcast();
       scheduler.rearm();
       return { schedule };
+    },
+    'schedules.setRunsOn': ({ ids, runsOn }) => {
+      let moving = false;
+      for (const id of ids) {
+        const waits = schedules.setRunsOn(id, runsOn);
+        if (waits === null && ids.length === 1) throw new RpcError('NOT_FOUND', 'That schedule was deleted');
+        moving ||= waits === true;
+      }
+      schedulesBroadcast();
+      scheduler.rearm();
+      // At once, not after the usual pause: until the move is in the sync, the computer that had it runs it.
+      if (moving) sync.service.queue('runsOn', 0);
+      return { moving };
     },
     'schedules.delete': ({ id }) => {
       schedules.remove(id);

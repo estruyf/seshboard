@@ -16,10 +16,11 @@ type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
 /**
  * The JSON settings files a clash merges, by item id: every profile's, by its Sync as name, and Claude Code's plugin
- * marketplaces (a list each device only adds to, so a clash keeps both sides' entries). TOML is not merged (yet).
+ * marketplaces (a list each device only adds to, so a clash keeps both sides' entries). Where a schedule runs merges too:
+ * a pause on one device and a move on another both count. TOML is not merged (yet).
  */
 export function isMergeableJson(id: string): boolean {
-  return /^claude\/[^/]+\/(?:settings\.json|plugins\/marketplaces)$/.test(id) || /^copilot\/[^/]+\/(?:settings|mcp-config)\.json$/.test(id);
+  return /^claude\/[^/]+\/(?:settings\.json|plugins\/marketplaces)$/.test(id) || /^copilot\/[^/]+\/(?:settings|mcp-config)\.json$/.test(id) || id.startsWith('shared-schedule/');
 }
 
 const isObject = (value: unknown): value is { [key: string]: Json } => typeof value === 'object' && value !== null && !Array.isArray(value);

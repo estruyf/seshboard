@@ -14,6 +14,8 @@ import { folderForProject, ProjectLinker } from './projectLinker.ts';
 import { SecretVault, memoryBridge, type SyncSecretBridge } from './secretVault.ts';
 import { CanvasSource } from './canvasItems.ts';
 import { SeshboardSource } from './seshboardItems.ts';
+import { SHARED_SCHEDULE, SharedSchedules } from './sharedSchedules.ts';
+import type { SchedulePlaces } from '../schedules/schedulePlaces.ts';
 import { SyncService } from './syncService.ts';
 import { SyncStateStore } from './syncState.ts';
 
@@ -43,6 +45,9 @@ export interface SyncDeps {
     /** Projects, actions, schedules or triggers came in: views read them again. */
     settingsChanged(): void;
   };
+  /** Which computer runs each schedule, and what to do when that changes (the windows, the timer). */
+  schedulePlaces: SchedulePlaces;
+  schedulePlacesChanged(): void;
   /** Takes a synced file off this device: main's Trash, checked by its sync scope. */
   trash: import('./itemSources.ts').SyncTrash;
   /** Seshboard can't be asked whether a session of this profile runs, so Codex says: its thread locks. */
@@ -125,6 +130,7 @@ export function partOf(id: string): { key: string; label: string } {
   if (tool === 'memory') return { key: 'memory', label: 'Personal memory' };
   if (tool === 'project-memory') return { key: 'projectMemory', label: 'Project memory' };
   if (tool === 'canvas') return { key: 'canvases', label: 'Your canvases' };
+  if (tool === 'shared-schedule') return { key: 'seshboard:schedule', label: 'Schedules' };
   if (tool === 'seshboard') {
     const kind = id.split('/')[1] ?? '';
     return { key: `seshboard:${kind}`, label: SESHBOARD_PARTS[kind] ?? 'Seshboard' };
@@ -159,7 +165,17 @@ export function createSync(deps: SyncDeps) {
     return id in chosen ? (chosen[id] ?? null) : name;
   };
 
+  const schedules = new SharedSchedules({
+    schedules: deps.settingsStores.schedules!,
+    places: deps.schedulePlaces,
+    self: () => ({ id: state.deviceId(), name: state.deviceName() ?? syncComputerName() }),
+    on: () => state.backend() !== null,
+    folders: () => state.links().flatMap((l) => (l.path && l.how !== 'local-only' ? [l.path] : [])),
+    changed: deps.schedulePlacesChanged,
+  });
+
   const seshboard = new SeshboardSource({
+    shared: schedules,
     stores: deps.settingsStores,
     projects: linker,
     appSettings: () => state.appSettings(),
@@ -223,7 +239,7 @@ export function createSync(deps: SyncDeps) {
     if (on('projectMemory')) {
       for (const [projectId, root] of linker.linked()) out.push(new MemoryFolderSource({ prefix: projectMemoryPrefix(projectId), dir: () => deps.projectMemoryDir(root), personal: false, home: deps.home, trash }));
     }
-    if (on('seshboard')) out.push(seshboard);
+    if (on('seshboard')) out.push(seshboard, schedules);
     if (on('canvases') && deps.canvasesFolder) out.push(canvases);
     return out;
   };
@@ -237,6 +253,7 @@ export function createSync(deps: SyncDeps) {
     sources: () => sources(false),
     allSources: () => sources(true),
     partOn: (id) => state.what().parts[partOf(id).key] !== false,
+    schedules,
     appVersion: deps.appVersion,
     defaultDeviceName: syncComputerName(),
     log: deps.log,
@@ -257,7 +274,8 @@ export function createSync(deps: SyncDeps) {
       let bytes = 0;
       let held = 0;
       for (const [prefix, c] of counts) {
-        if (groupOf(prefix) !== group) continue;
+        // Where a schedule runs goes with the schedule: not an item of its own to count.
+        if (groupOf(prefix) !== group || prefix === SHARED_SCHEDULE) continue;
         items += c.items.length;
         held += c.held.length;
         for (const item of c.items) {
@@ -314,6 +332,7 @@ export function createSync(deps: SyncDeps) {
     | 'sync.resolveCanvas'
     | 'sync.what'
     | 'sync.setWhat'
+    | 'sync.schedulesAgain'
     | 'sync.setAppSettings'
     | 'sync.prepareEncryption'
     | 'sync.newRecoveryKey'
@@ -328,7 +347,11 @@ export function createSync(deps: SyncDeps) {
       await service.syncNow('now');
       return {};
     },
-    'sync.turnOff': () => service.turnOff(),
+    'sync.turnOff': async () => {
+      const status = await service.turnOff();
+      schedules.alone();
+      return status;
+    },
     'sync.unlock': ({ unlock }) => service.unlock(unlock),
     'sync.changePassphrase': async ({ current, next }) => {
       await service.changePassphrase(current, next);
@@ -378,6 +401,7 @@ export function createSync(deps: SyncDeps) {
     },
     'sync.resolveCanvas': ({ itemId, choice }) => service.resolveCanvas(itemId, choice),
     'sync.what': () => whatInfo(),
+    'sync.schedulesAgain': () => service.schedulesAgain((id) => deps.settingsStores.schedules?.get(id)?.paused ?? false),
     'sync.setWhat': async ({ groups, profiles, parts }) => {
       const what = state.what();
       const next = { groups: { ...what.groups, ...groups }, profiles: { ...what.profiles, ...profiles }, parts: { ...what.parts, ...parts } };
@@ -391,7 +415,10 @@ export function createSync(deps: SyncDeps) {
         if (seen.has(key)) throw new RpcError('INVALID', `${seen.get(key)} and ${e.name} both sync as “${name}”. Give one of them another name.`);
         seen.set(key, e.name);
       }
-      state.setWhat(next);
+      // Schedules on again: the synced ones win over what changed here meanwhile. Other lines still settle by time.
+      const on = (w: typeof what) => w.groups.seshboard && w.parts['seshboard:schedule'] !== false;
+      const again = state.backend() !== null && !on(what) && on(next);
+      await service.changeWhat(() => state.setWhat(next), again ? (id) => partOf(id).key === 'seshboard:schedule' : null);
       service.queue('what', 0);
       return whatInfo();
     },
@@ -401,7 +428,7 @@ export function createSync(deps: SyncDeps) {
     },
   };
 
-  return { service, handlers, state, linker };
+  return { service, handlers, state, linker, schedules };
 }
 
 /** Requests after which a sync runs a moment later: they save something that syncs, with no event in SYNC_AFTER_EVENTS. */

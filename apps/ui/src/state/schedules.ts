@@ -1,4 +1,4 @@
-import { describe, formatDay, formatNext, formatPast, nextRuns, ruleProblem, speakDay, speakNext, type Schedule, type ScheduleRepeat, type ScheduleRule } from '@seshboard/protocol/client';
+import { describe, formatDay, formatNext, formatPast, nextRuns, ownerGone, recentOthers, ruleProblem, runsOnName, speakDay, speakNext, type Schedule, type ScheduleComputers, type ScheduleRepeat, type ScheduleRule } from '@seshboard/protocol/client';
 
 // Scheduled sessions (#173) as the windows show them, without React or the stores: a row's lines, its label for screen
 // readers, and the dialog's rule and checks. The rules themselves are the protocol's (`schedules.ts`).
@@ -31,8 +31,69 @@ export function lastRunLine(schedule: Schedule, now: number): ScheduleLine | nul
   }
 }
 
-/** The next run, or "Paused" (with Seshboard's reason when it paused it). */
-export function nextRunLine(schedule: Schedule, now: number): ScheduleLine | null {
+/** Before the engine said which computers there are: every schedule runs here. */
+export const ONLY_HERE: ScheduleComputers = { self: { id: '', name: '' }, synced: false, pulledAt: null, others: [], folders: [], elsewhere: [], moving: [], ask: null };
+
+/** The schedules that run on this computer: what the counts, the timeline and the next run go by. */
+export const runningHere = <T extends Pick<Schedule, 'id'>>(schedules: readonly T[], computers: ScheduleComputers): T[] => (computers.elsewhere.length ? schedules.filter((s) => !computers.elsewhere.includes(s.id)) : [...schedules]);
+
+/**
+ * Where a schedule runs, for its row: "Runs on involv-elio" for one on another computer, "Runs on every computer", and
+ * with a move that isn't in the sync yet, that it waits. Null for one on this computer only.
+ */
+export function runsOnLine(schedule: Pick<Schedule, 'id' | 'runsOn'>, computers: ScheduleComputers): string | null {
+  const { runsOn } = schedule;
+  if (!runsOn) return null;
+  const on = runsOn.kind === 'every' ? 'Runs on every computer' : `Runs on ${runsOnName(runsOn, computers)}`;
+  if (computers.moving.includes(schedule.id)) return `${on} from the next sync`;
+  if (runsOn.kind === 'every') return computers.others.length ? on : null;
+  return runsOn.id === computers.self.id ? null : on;
+}
+
+/** "3 days ago", "2 hours ago": when a computer was last seen. */
+export function seenAgo(at: number, now: number): string {
+  const hours = Math.max(1, Math.round((now - at) / 3_600_000));
+  const [n, unit] = hours < 48 ? [hours, 'hour'] : [Math.round(hours / 24), 'day'];
+  return `${n} ${unit}${n === 1 ? '' : 's'} ago`;
+}
+
+/** A schedule whose computer hasn't synced for a while and missed runs: "Runs on mystic, which was last seen 3 days ago". */
+export function goneLine(schedule: Schedule, computers: ScheduleComputers, now: number): string | null {
+  const gone = computers.moving.includes(schedule.id) ? null : ownerGone(schedule, computers);
+  if (!gone) return null;
+  return gone.lastSeen === null ? `Runs on ${gone.name}, which is no longer in the sync` : `Runs on ${gone.name}, which was last seen ${seenAgo(gone.lastSeen, now)}`;
+}
+
+/** The question for the schedules without a computer: "These 3 schedules run on 2 computers. Where should they run?" */
+export function askText(computers: ScheduleComputers, names: readonly string[]): { title: string; detail: string } | null {
+  const { ask } = computers;
+  if (!ask) return null;
+  const n = ask.ids.length;
+  const on = 1 + recentOthers(computers).length;
+  // Synced here again, and not run here until you pick (the other computers do).
+  const waits = ask.ids.filter((id) => computers.elsewhere.includes(id)).length;
+  if (waits) {
+    const who = waits < n ? 'Some don’t' : n === 1 ? 'It doesn’t' : 'They don’t';
+    return { title: n === 1 ? `Where should “${names[0] ?? 'this schedule'}” run?` : `Where should these ${n} schedules run?`, detail: `${n === 1 ? '' : `${names.join(', ')}. `}${who} run on this computer until you pick one.` };
+  }
+  const twice = ask.twice > 0 ? ` ${n === 1 ? 'It' : 'They'} ran more than once at the same time ${ask.twice === 1 ? 'once' : `${ask.twice} times`}.` : '';
+  return { title: n === 1 ? `“${names[0] ?? 'This schedule'}” runs on ${on} computers. Where should it run?` : `These ${n} schedules run on ${on} computers. Where should they run?`, detail: `${n === 1 ? '' : `${names.join(', ')}.`}${twice}`.trim() };
+}
+
+/**
+ * The computers whose Seshboard runs every synced schedule that isn't paused, while one here is for them to leave alone
+ * or to run.
+ */
+export function oldComputers(schedules: readonly Pick<Schedule, 'runsOn' | 'paused'>[], computers: ScheduleComputers): string[] {
+  return schedules.some((s) => s.runsOn !== null) ? recentOthers(computers).flatMap((o) => (o.old ? [o.name] : [])) : [];
+}
+
+/** Why a schedule doesn't run here now. */
+const elsewhereLine = (schedule: Schedule, computers: ScheduleComputers): string => runsOnLine(schedule, computers) ?? (schedule.runsOn ? 'Runs here from the next sync' : 'Not run here until you pick a computer');
+
+/** The next run, or "Paused" (with Seshboard's reason when it paused it), or which other computer runs it. */
+export function nextRunLine(schedule: Schedule, now: number, computers: ScheduleComputers = ONLY_HERE): ScheduleLine | null {
+  if (!schedule.paused && computers.elsewhere.includes(schedule.id)) return { text: elsewhereLine(schedule, computers), tone: 'muted' };
   if (schedule.paused) return { text: schedule.pausedReason && schedule.pausedReason !== 'Folder not found' ? `Paused · ${schedule.pausedReason}` : 'Paused', tone: 'caution' };
   const [next] = nextRuns(schedule.rule, now, 1);
   if (!next && schedule.rule.kind === 'once') return { text: 'Done', tone: 'muted' };
@@ -47,11 +108,13 @@ export type LastRunState = 'working' | 'waiting' | null;
  * A row for screen readers: "Review open pull requests, weekdays at 08:00, next tomorrow at 08:00, last run Monday 19
  * October finished".
  */
-export function scheduleLabel(schedule: Schedule, now: number, lastState: LastRunState = null): string {
+export function scheduleLabel(schedule: Schedule, now: number, lastState: LastRunState = null, computers: ScheduleComputers = ONLY_HERE): string {
   const rule = describe(schedule.rule);
   const parts = [schedule.name, rule.charAt(0).toLowerCase() + rule.slice(1)];
+  const elsewhere = !schedule.paused && computers.elsewhere.includes(schedule.id);
   const [next] = schedule.paused ? [] : nextRuns(schedule.rule, now, 1);
-  parts.push(schedule.paused ? `paused${schedule.pausedReason ? `, ${schedule.pausedReason.toLowerCase()}` : ''}` : next ? `next ${speakNext(next, now)}` : 'no next run');
+  if (elsewhere) parts.push(elsewhereLine(schedule, computers).replace(/^[RN]/, (c) => c.toLowerCase()));
+  else parts.push(schedule.paused ? `paused${schedule.pausedReason ? `, ${schedule.pausedReason.toLowerCase()}` : ''}` : next ? `next ${speakNext(next, now)}` : 'no next run');
   const run = schedule.lastRun;
   if (run) {
     const how =

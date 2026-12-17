@@ -8051,7 +8051,7 @@ function syncDriver(win: BrowserWindow) {
  * Plays another device in a smoke sync repository: clones it aside, writes that device's record and the items given
  * (in the format the engine reads), and pushes. Only ever a bare repository inside the throwaway profile.
  */
-function pushAsOtherDevice(repo: string, work: string, items: Array<{ id: string; kind: string; files: Record<string, string>; label: string }>): void {
+function pushAsOtherDevice(repo: string, work: string, items: Array<{ id: string; kind: string; files: Record<string, string>; label: string; parent?: string }>): void {
   const gitIn = (...args: string[]) => execFileSync('git', args, { cwd: work, encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
   rmSync(work, { recursive: true, force: true });
   execFileSync('git', ['clone', '--quiet', repo, work]);
@@ -8060,7 +8060,7 @@ function pushAsOtherDevice(repo: string, work: string, items: Array<{ id: string
   mkdirSync(join(work, 'devices'), { recursive: true });
   for (const item of items) {
     const name = `${item.id.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 80).toLowerCase()}-${createHash('sha256').update(item.id).digest('hex').slice(0, 10)}`;
-    writeFileSync(join(work, 'items', `${name}.json`), `${JSON.stringify({ format: 1, id: item.id, kind: item.kind, version: randomUUID(), updatedAt: now, deviceId: 'smoke-other-device', deleted: false, files: item.files, label: item.label })}\n`);
+    writeFileSync(join(work, 'items', `${name}.json`), `${JSON.stringify({ format: 1, id: item.id, kind: item.kind, version: randomUUID(), updatedAt: now, deviceId: 'smoke-other-device', deleted: false, files: item.files, label: item.label, ...(item.parent ? { parent: item.parent } : {}) })}\n`);
   }
   writeFileSync(join(work, 'devices', 'smoke-other-device.json'), `${JSON.stringify({ format: 1, id: 'smoke-other-device', name: 'Smoke PC', os: 'windows', appVersion: '1.6.0', readsFormat: 1, lastSyncedAt: now - 4 * 60_000, profiles: 2 })}\n`);
   gitIn('add', '--all');
@@ -8291,6 +8291,133 @@ async function runSyncNoticesStep(win: BrowserWindow): Promise<string> {
   if (await d.js(`Boolean(${d.has('[data-footer-sync]')})`)) return 'the footer still shows a sync state with sync off';
   await d.click('[data-close-settings]');
   return 'ok (Synced, 1 to fix, Home card, renamed, removed a device, Ignore)';
+}
+
+/**
+ * Where a synced schedule runs, with sync on a bare repository in the throwaway profile and another device played beside
+ * this one: its schedule shows as Runs on Smoke PC with no run planned here and not in the count, a schedule nobody
+ * knows the computer of is asked about, the dialog has Runs on, and Run on this computer moves it here through the sync.
+ * Turns sync off and deletes the schedules at the end.
+ */
+async function runSyncSchedulesStep(win: BrowserWindow): Promise<string> {
+  if (!process.env.SESHBOARD_SMOKE_DEMO) return 'ok: skipped outside the demo home (it syncs what is in ~/.claude)';
+  // A project of its own with a remote (never reached), so its schedules sync.
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-sync-schedules-')));
+  execFileSync('git', ['init', '--quiet'], { cwd: folder });
+  execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/smoke-owner/schedules-repo.git'], { cwd: folder });
+  engine.send({ type: 'smokeProject', path: folder, add: true });
+  try {
+    return await syncSchedules(win);
+  } finally {
+    engine.send({ type: 'smokeProject', path: folder, add: false });
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+async function syncSchedules(win: BrowserWindow): Promise<string> {
+  const d = syncDriver(win);
+  const root = join(app.getPath('userData'), 'smoke-sync-schedules');
+  const repo = join(root, 'schedules.git');
+  rmSync(root, { recursive: true, force: true });
+  mkdirSync(repo, { recursive: true });
+  initSyncRepo(repo);
+  const failed = await d.setUpPlain(repo);
+  if (failed) return failed;
+  const show = (path: string) => JSON.parse(execFileSync('git', ['--git-dir', repo, 'show', `HEAD:${path}`], { encoding: 'utf8' })) as { id: string; files: Record<string, string> };
+  const cwd = `seshboard-project:${encodeURIComponent('github.com/smoke-owner/schedules-repo')}`;
+  const items = () => execFileSync('git', ['--git-dir', repo, 'ls-tree', '-r', '--name-only', 'HEAD'], { encoding: 'utf8' }).trim().split('\n').filter((f) => f.startsWith('items/')).map(show);
+  // At the time it is now: its next run is tomorrow, so nothing is due during the step.
+  const at = new Date();
+  const time = `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`;
+  const entry = (id: string, name: string, more: object) => ({
+    id: `seshboard/schedule/${id}`,
+    kind: 'seshboard',
+    label: `Schedule ${name}`,
+    files: { 'schedule.json': `${JSON.stringify({ id, name, draft: { cwd, prompt: 'Smoke' }, rule: { kind: 'daily', time }, missed: 'skip', paused: false, createdAt: at.getTime(), updatedAt: at.getTime(), ...more }, null, 2)}\n` },
+  });
+  const theirs = 'smoke-theirs';
+  const unclear = 'smoke-unclear';
+  const places = { places: [{ to: { kind: 'device', id: 'smoke-other-device', name: 'Smoke PC' }, since: at.getTime() - 60_000 }], paused: false, pausedReason: null, skipped: [] };
+  pushAsOtherDevice(repo, join(root, 'other'), [
+    entry(theirs, 'Smoke: runs on the PC', { paused: true, pausedReason: 'Runs on Smoke PC. Update Seshboard on this computer.' }),
+    { id: `shared-schedule/${theirs}`, kind: 'shared-schedule', label: 'Where it runs', files: { 'shared.json': `${JSON.stringify(places, null, 2)}\n` } },
+    // With an earlier version the history doesn't have, so nobody knows who made it.
+    { ...entry(unclear, 'Smoke: nobody knows', {}), parent: 'smoke-earlier' },
+  ]);
+  await d.click('[data-sync-now]');
+  await d.click('[data-close-settings]');
+  await d.click('[data-upcoming-nav]');
+  if (!(await d.wait(d.has('[data-upcoming]'), 3_000))) return 'Upcoming did not open';
+  await d.click('[data-upcoming-kind="schedules"]');
+  const row = (id: string) => `document.querySelector('[data-upcoming-schedule="${id}"]')`;
+  if (!(await d.wait(`${row(theirs)}?.dataset.scheduleElsewhere === 'true' && ${row(theirs)}.innerText.includes('Runs on Smoke PC') && !${row(theirs)}.innerText.includes('Paused')`, 30_000))) return `the PC's schedule does not say where it runs: ${String(await d.js(`${row(theirs)}?.innerText ?? 'not listed'`))}`;
+  if (await d.js(`Boolean(document.querySelector('[data-upcoming-run^="${theirs}@"]'))`)) return 'a run of the PC is planned here';
+  if (!(await d.js(`Boolean(document.querySelector('[data-upcoming-run^="${unclear}@"]'))`))) return 'the undecided schedule has no run planned here';
+  // Asked by the next sync: the first one only brought it in.
+  if (!(await d.openSync())) return 'Settings has no Sync section';
+  if (!(await d.wait(d.has('[data-sync-schedules]'), 3_000))) return 'Settings › Sync and backup does not say where schedules run';
+  await d.click('[data-sync-now]');
+  await d.click('[data-close-settings]');
+  await d.click('[data-upcoming-nav]');
+  if (!(await d.wait(`document.querySelector('[data-schedules-where]')?.innerText.includes('runs on 2 computers. Where should it run?')`, 30_000))) return `the undecided schedule is not asked about: ${String(await d.js("document.querySelector('[data-schedules-where]')?.innerText ?? 'no question'"))}`;
+  if (!(await d.js(d.has('[data-schedules-old-computer]') + ' !== null'))) return 'nothing says the PC needs the new Seshboard';
+  await shot(win, 'sync-schedules.png');
+  await lightShot(win, 'sync-schedules-light.png');
+  await d.click('[data-schedules-where-pick="this"]');
+  if (!(await d.wait(`!document.querySelector('[data-schedules-where]') && !${row(unclear)}.dataset.scheduleElsewhere`, 30_000))) return 'picking This computer did not answer the question';
+
+  const menu = async (id: string, item: string) => {
+    await d.click(`[data-schedule-more="${id}"]`);
+    if (!(await d.wait(d.has(`[role=menu] ${item}`), 2_000))) return false;
+    await d.click(`[role=menu] ${item}`);
+    return true;
+  };
+  // The editor's picker, on the PC's schedule.
+  if (!(await menu(theirs, '[data-schedule-menu-edit]'))) return 'the row menu has no Edit…';
+  if (!(await d.wait(d.has('[data-schedule-edit-timing]'), 5_000))) return 'Edit… did not open the schedule';
+  await d.click('[data-schedule-edit-timing]');
+  if (!(await d.wait(`document.querySelector('[data-schedule-dialog] [data-schedule-runs-on]')?.dataset.value === 'smoke-other-device'`, 3_000))) return 'the editor has no Runs on with the PC picked';
+  await shot(win, 'schedule-runs-on.png');
+  win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+  await d.wait(`!${d.has('[data-schedule-dialog]')}`, 2_000);
+  await d.click('[data-schedule-edit-cancel]');
+  await d.click('[data-upcoming-nav]');
+  if (!(await d.wait(row(theirs), 5_000))) return 'the schedule left Upcoming after the editor';
+
+  if (!(await menu(theirs, '[data-schedule-menu-move]'))) return 'the row menu has no Run on this computer';
+  if (!(await d.wait(`${d.has('[data-schedule-moved-toast]')} && !${row(theirs)}.dataset.scheduleElsewhere && ${d.has(`[data-upcoming-run^="${theirs}@"]`)}`, 30_000))) return `Run on this computer did not move it here: ${String(await d.js(`${row(theirs)}?.innerText ?? ''`))}`;
+  const shared = items().find((i) => i.id === `shared-schedule/${theirs}`);
+  const to = (JSON.parse(shared?.files['shared.json'] ?? '{}') as { places?: Array<{ to: { id?: string } }> }).places;
+  if (!to || to[0]?.to.id === 'smoke-other-device' || to[1]?.to.id !== 'smoke-other-device') return `the move is not in the repository: ${JSON.stringify(to)}`;
+  // Schedules unticked, one paused here, then ticked again: the question names it, and the synced one wins.
+  const tick = async () => {
+    if (!(await d.openSync())) return false;
+    await d.click('[data-sync-open-what]');
+    if (!(await d.wait(d.has('[data-sync-part-on="seshboard:schedule"]'), 30_000))) return false;
+    await d.click('[data-sync-part-on="seshboard:schedule"]');
+    await d.click('[data-sync-what-save]');
+    return true;
+  };
+  const closed = `!${d.has('[data-sync-what-dialog]')} && !${d.has('[data-sync-schedules-again]')}`;
+  const upcoming = async () => {
+    await d.click('[data-close-settings]');
+    await d.click('[data-upcoming-nav]');
+    return d.wait(row(theirs), 5_000);
+  };
+  if (!(await tick()) || !(await d.wait(closed, 30_000))) return 'What to sync… did not turn Schedules off';
+  if (!(await upcoming()) || !(await menu(theirs, '[data-schedule-menu-pause]')) || !(await d.wait(`${row(theirs)}.innerText.includes('Paused')`, 5_000))) return 'could not pause the schedule while Schedules was off';
+  if (!(await tick())) return 'What to sync… did not open again';
+  if (!(await d.wait(`document.querySelector('[data-sync-schedules-again] [data-sync-again="replaced"]')?.innerText.includes('Smoke: runs on the PC (paused here, on in the sync)')`, 30_000))) return `ticking Schedules again did not say what it replaces: ${String(await d.js("document.querySelector('[data-sync-schedules-again]')?.innerText ?? 'no question'"))}`;
+  await shot(win, 'sync-schedules-again.png');
+  await lightShot(win, 'sync-schedules-again-light.png');
+  await d.click('[data-sync-schedules-again] [data-confirm]');
+  if (!(await d.wait(closed, 30_000))) return 'Sync schedules did not close the question';
+  if (!(await upcoming()) || !(await d.wait(`!${row(theirs)}.innerText.includes('Paused')`, 30_000))) return 'the synced schedule did not replace the one paused here';
+  for (const id of [theirs, unclear]) if (!(await menu(id, '[data-schedule-menu-delete]')) || !(await d.wait(`!${row(id)}`, 3_000))) return `could not delete ${id}`;
+  await d.click('[data-upcoming-kind="all"]');
+  if (!(await d.openSync()) || !(await d.turnOff())) return 'Turn off sync… did not turn it off';
+  await d.click('[data-close-settings]');
+  return 'ok: the PC’s schedule said Runs on Smoke PC with no run planned here, the undecided one was asked about, the editor had Runs on, Run on this computer moved it here through the sync, and Schedules ticked again asked before the synced one replaced the one paused here';
 }
 
 /** `#rrggbb` as the page reports a computed colour. */
@@ -14859,6 +14986,7 @@ async function runSchedulesStep(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, `document.querySelector('[data-schedule-dialog] [data-schedule-describe]')?.innerText === 'Every day at ${time}' && document.querySelectorAll('[data-schedule-dialog] [data-schedule-next-runs] li').length === 3`, 2_000))) {
       return `the dialog did not say "Every day at ${time}" with three next runs`;
     }
+    if (await js("!!document.querySelector('[data-schedule-dialog] [data-schedule-runs-on]')")) return 'the dialog asks which computer runs it while sync is off';
     await shot(win, 'schedule-dialog.png');
     await js("document.querySelector('[data-schedule-dialog] [data-schedule-save]').click()");
     if (!(await waitInPage(win, `!document.querySelector('[data-schedule-dialog]') && ${prompt}?.value === '' && !!document.querySelector('[data-schedule-saved-toast]')`, 3_000))) return 'saving did not close the dialog, clear New session and say it is scheduled';
@@ -14869,6 +14997,7 @@ async function runSchedulesStep(win: BrowserWindow): Promise<string> {
     if (!label.startsWith(`${name}, every day at ${time}, next `)) return `its row's label is "${label}"`;
     if (!(await js("!!document.querySelector('[data-schedules-platform]')"))) return 'no line under the card says when schedules run';
 
+    if (await js(`!!${rowOf}.dataset.scheduleElsewhere || /Runs on/.test(${rowOf}.innerText)`)) return 'with sync off, the row says it runs somewhere else';
     clock(150_000);
     if (!(await until(() => started() === 1, 5_000))) return 'the run did not start after the clock moved on';
     const run = recordedScheduleRuns.find((r) => r.name === name && r.result === 'started');
@@ -21178,6 +21307,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   // Needs "sync: set up" (its repository and its passphrase).
   await step('sync: join', () => runSyncJoinStep(win), { timeoutMs: 120_000 });
   await step('sync: notices (footer, Home, Settings)', () => runSyncNoticesStep(win), { timeoutMs: 120_000 });
+  await step('sync: where schedules run (another computer, the question, Runs on, Run on this computer, Schedules ticked again)', () => runSyncSchedulesStep(win), { timeoutMs: 120_000 });
   await step('sync: restart banner on a running session', () => runSyncRestartStep(win), { timeoutMs: 120_000 });
   await step('settings › remote: the three steps, the status card, Change… and Advanced, renaming a device', () => runRemoteSettingsStep(win), { timeoutMs: 45_000 });
   await step('connected to this Mac: a test phone connects, its row, toast and details, Revoke disconnects it', () => runConnectedDevicesStep(win), { timeoutMs: 45_000 });

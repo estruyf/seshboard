@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import { LaterDraft, Schedule, SCHEDULE_HISTORY, SCHEDULE_SKIPS, ScheduleLastRun, ScheduleMissedSchema, ScheduleRuleSchema, ScheduleSave, carryDone, type ScheduleSession } from '@seshboard/protocol';
+import { LaterDraft, Schedule, SCHEDULE_HISTORY, SCHEDULE_SKIPS, ScheduleLastRun, ScheduleMissedSchema, ScheduleRuleSchema, ScheduleSave, carryDone, type ScheduleRunsOn, type ScheduleSession } from '@seshboard/protocol';
+import type { SchedulePlaces } from './schedulePlaces.ts';
 
 interface Row {
   id: string;
@@ -35,6 +36,8 @@ export class ScheduleStore {
   constructor(
     private readonly db: DatabaseSync,
     private readonly now: () => number = Date.now,
+    /** Which computer runs each schedule; without it, `runsOn` is never set and every schedule runs here. */
+    private readonly places: SchedulePlaces | null = null,
   ) {
     this.statements = {
       all: db.prepare('SELECT * FROM schedules ORDER BY created_at, rowid'),
@@ -50,6 +53,7 @@ export class ScheduleStore {
       setSkipped: db.prepare('UPDATE schedules SET skipped_runs_json = ? WHERE id = ?'),
       setChecked: db.prepare('UPDATE schedules SET checked_at = ? WHERE id = ?'),
       setRule: db.prepare('UPDATE schedules SET rule_json = ? WHERE id = ?'),
+      setShared: db.prepare('UPDATE schedules SET paused = ?, paused_reason = ?, rule_json = ?, skipped_runs_json = ?, checked_at = ? WHERE id = ?'),
       remove: db.prepare('DELETE FROM schedules WHERE id = ?'),
       runs: db.prepare('SELECT session_id, schedule_id FROM schedule_runs'),
       addRun: db.prepare('INSERT INTO schedule_runs (session_id, schedule_id, at) VALUES (?, ?, ?) ON CONFLICT (session_id) DO NOTHING'),
@@ -63,7 +67,7 @@ export class ScheduleStore {
   /** Every schedule with the moment its runs were dealt with up to. */
   stored(): StoredSchedule[] {
     return (this.statements.all.all() as unknown as Row[]).flatMap((row) => {
-      const stored = toStored(row);
+      const stored = this.toStored(row);
       return stored ? [stored] : [];
     });
   }
@@ -74,7 +78,12 @@ export class ScheduleStore {
 
   getStored(id: string): StoredSchedule | null {
     const row = this.statements.one.get(id) as unknown as Row | undefined;
-    return row ? toStored(row) : null;
+    return row ? this.toStored(row) : null;
+  }
+
+  private toStored(row: Row): StoredSchedule | null {
+    const stored = toStored(row);
+    return stored && this.places ? { ...stored, schedule: { ...stored.schedule, runsOn: this.places.runsOn(row.id) } } : stored;
   }
 
   /**
@@ -82,7 +91,7 @@ export class ScheduleStore {
    * a time already past today doesn't run at once. Resuming it here (paused off) clears the reason Seshboard paused it for.
    */
   save(input: ScheduleSave): Schedule {
-    const parsed = ScheduleSave.parse(input);
+    const { runsOn, ...parsed } = ScheduleSave.parse(input);
     const before = parsed.id ? this.get(parsed.id) : null;
     const now = this.now();
     const schedule = Schedule.parse({
@@ -96,15 +105,55 @@ export class ScheduleStore {
       createdAt: before?.createdAt ?? now,
       updatedAt: now,
     });
+    if (!before) this.places?.create(schedule.id, runsOn ?? undefined, now);
+    else if (runsOn) this.places?.pick(schedule.id, schedule.draft.cwd, runsOn);
     this.write(schedule, now);
-    return schedule;
+    return this.get(schedule.id)!;
   }
 
-  /** Puts a deleted schedule back as it was (Undo); its runs count from now. */
+  /** Puts a deleted schedule back as it was (Undo), also where it runs; its runs count from now. */
   restore(schedule: Schedule): Schedule {
     const parsed = Schedule.parse(schedule);
+    this.places?.restore(parsed.id, parsed.runsOn);
     this.write(parsed, this.now());
     return this.get(parsed.id)!;
+  }
+
+  /** Runs on: the schedule moves to `to`. Whether the move still waits for the sync; null when the schedule is gone. */
+  setRunsOn(id: string, to: ScheduleRunsOn): boolean | null {
+    const schedule = this.get(id);
+    return schedule ? (this.places?.pick(id, schedule.draft.cwd, to) ?? false) : null;
+  }
+
+  /**
+   * A schedule as an import or a sync brings it: where it runs stays as it is here (a new one from a file is this
+   * computer's, or that of `runsOn`). A change another computer made (`synced`) counts from when it was made there, and
+   * one that leaves the times alone keeps what is still to do: a run due while it came in isn't lost.
+   */
+  bringIn(schedule: Schedule, { synced, runsOn }: { synced: boolean; runsOn?: ScheduleRunsOn }): void {
+    const parsed = Schedule.parse(schedule);
+    const before = this.getStored(parsed.id);
+    const now = this.now();
+    let checkedAt = now;
+    if (synced) {
+      const changed = Math.min(now, parsed.updatedAt);
+      const same = before && !before.schedule.paused === !parsed.paused && JSON.stringify(before.schedule.rule) === JSON.stringify(parsed.rule);
+      checkedAt = same ? before.checkedAt : Math.max(changed, before?.checkedAt ?? 0);
+    } else if (!before) this.places?.create(parsed.id, runsOn, now);
+    this.write(parsed, checkedAt);
+  }
+
+  /** What syncs beside a schedule, from another computer: its pause, an end's count and the runs you skipped. */
+  applyShared(id: string, shared: { paused: boolean; pausedReason: string | null; done?: number; skipped?: readonly string[] }, at: number): void {
+    const stored = this.getStored(id);
+    if (!stored) return;
+    const { schedule, checkedAt } = stored;
+    const { rule } = schedule;
+    const counted = shared.done !== undefined && rule.ends?.kind === 'after' ? { ...rule, ends: { ...rule.ends, done: shared.done } } : rule;
+    const skipped = shared.skipped ?? schedule.skippedRuns;
+    // Resumed there: its runs count from then.
+    const checked = schedule.paused && !shared.paused ? Math.max(checkedAt, Math.min(this.now(), at)) : checkedAt;
+    this.statements.setShared.run(shared.paused ? 1 : 0, shared.paused ? shared.pausedReason : null, JSON.stringify(counted), skipped.length ? JSON.stringify(skipped) : null, checked, id);
   }
 
   /** Pauses (with Seshboard's reason, or null when you paused it) or resumes. Null when it is gone. */
@@ -150,6 +199,7 @@ export class ScheduleStore {
   }
 
   remove(id: string): void {
+    this.places?.forget(id);
     this.statements.remove.run(id);
   }
 

@@ -201,3 +201,11 @@ export function NewPassphrase({ value, onChange }: { value: { first: string; sec
 }
 
 export const passphraseReady = (value: { first: string; second: string }) => value.first.length >= SYNC_PASSPHRASE_MIN && value.first === value.second;
+
+/** Whether these edits turn Schedules on again (its line, or the whole Seshboard group). */
+export function schedulesAgain(info: SyncWhatInfo, edits: WhatEdits): boolean {
+  const group = info.groups.find((g) => g.group === 'seshboard');
+  const part = group?.parts.find((p) => p.key === 'seshboard:schedule');
+  if (!group || !part) return false;
+  return !(group.enabled && part.enabled) && (edits.groups.seshboard ?? group.enabled) && (edits.parts[part.key] ?? part.enabled);
+}

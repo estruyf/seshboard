@@ -1,6 +1,7 @@
 import { latestRunBetween, nextRuns, oneTimeDone, runsBetween, runTitle, SKIPPED_BY_YOU, type AutomationSwitch, type LaterDraft, type Schedule, type ScheduleRunEvent } from '@seshboard/protocol';
 import { switchEnded, type AutomationSettingsStore } from '../triggers/automationSettings.ts';
-import type { ScheduleStore } from './scheduleStore.ts';
+import type { SchedulePlaces } from './schedulePlaces.ts';
+import type { ScheduleStore, StoredSchedule } from './scheduleStore.ts';
 
 /** Why a run goes to the queue instead of starting: a short reason for the row, and a line for the notification. */
 export interface RunHold {
@@ -12,6 +13,10 @@ export interface SchedulerDeps {
   store: ScheduleStore;
   /** The switch for all schedules; without it, they are always on. */
   automation?: AutomationSettingsStore;
+  /** Which computer runs each schedule; without it, all of them run here. */
+  places?: SchedulePlaces;
+  /** Looks at what the other computers changed, before a synced schedule runs: it may have moved. Settles in any case. */
+  refresh?(): Promise<void>;
   /** The schedule's folder is there (and is a folder). */
   folderExists(cwd: string): boolean;
   /** A session a run started, if it is still busy: working, or waiting for you. */
@@ -83,6 +88,9 @@ const BACK_MS = 60 * 60_000;
  * moment up to which its runs were dealt with (`checkedAt`): what is due between then and now runs (or is recorded as
  * missed), once, however many runs it was.
  *
+ * A schedule that syncs runs on one computer (`SchedulePlaces`): before a run, the scheduler looks at the sync, since it
+ * may have moved, and only the computer the sync names starts it.
+ *
  * A run starts a new session from the schedule's draft. It never asks, since nobody may be there: while the last run
  * is still busy it is skipped, at the focus limit or a usage limit it goes to the queue as an item that starts by
  * itself, and a schedule whose folder is gone pauses.
@@ -130,15 +138,40 @@ export class Scheduler {
     return this.launching;
   }
 
-  /** The next time any schedule runs, or null when none will. */
+  /** The next time any schedule runs here, or null when none will. */
   nextDue(): number | null {
     let next: number | null = null;
     for (const { schedule, checkedAt } of this.deps.store.stored()) {
       if (schedule.paused) continue;
-      const [at] = nextRuns(schedule.rule, Math.min(checkedAt, this.now()), 1);
-      if (at && (next === null || at.getTime() < next)) next = at.getTime();
+      const span = this.window(schedule.id);
+      if (!span) continue;
+      const [at] = nextRuns(schedule.rule, Math.max(span.after, Math.min(checkedAt, this.now())), 1);
+      if (at && at.getTime() <= span.until && (next === null || at.getTime() < next)) next = at.getTime();
     }
     return next;
+  }
+
+  private window(id: string): { after: number; until: number } | null {
+    return this.deps.places ? this.deps.places.window(id) : { after: -Infinity, until: Infinity };
+  }
+
+  /** The runs still to deal with here, as a span `(after, until]`; null for a schedule another computer runs. */
+  private span({ schedule, checkedAt }: StoredSchedule, now: number): { after: number; until: number } | null {
+    const span = this.window(schedule.id);
+    return span && { after: Math.max(checkedAt, span.after), until: Math.min(now, span.until) };
+  }
+
+  private latest(stored: StoredSchedule, now: number): Date | null {
+    const span = this.span(stored, now);
+    return span && span.until > span.after ? latestRunBetween(stored.schedule.rule, span.after, span.until) : null;
+  }
+
+  /** Before a synced schedule runs, a look at the sync: it may have moved to another computer, or here. */
+  private async look(now: number): Promise<void> {
+    const { places, refresh, store } = this.deps;
+    if (!places || !refresh) return;
+    const due = store.stored().some((s) => !s.schedule.paused && places.shared(s.schedule.draft.cwd) && (places.moving(s.schedule.id) ? latestRunBetween(s.schedule.rule, s.checkedAt, now) : this.latest(s, now)));
+    if (due) await refresh().catch(() => {});
   }
 
   /** The switch for all schedules. */
@@ -170,14 +203,15 @@ export class Scheduler {
     }
     // Dealt with before the switch goes on, so the tick that follows doesn't deal with them again.
     const now = this.now();
+    await this.look(now);
     const picked = new Set(run);
     const runs: ScheduleRunEvent[] = [];
     for (const id of this.deps.store.stored().map((s) => s.schedule.id)) {
       // Read again before each: the run before it awaited a start.
       const stored = this.deps.store.getStored(id);
       if (!stored || stored.schedule.paused) continue;
-      const { schedule, checkedAt } = stored;
-      const latest = latestRunBetween(schedule.rule, checkedAt, now);
+      const { schedule } = stored;
+      const latest = this.latest(stored, now);
       if (!latest) continue;
       this.deps.store.setChecked(schedule.id, now);
       const at = latest.getTime();
@@ -198,9 +232,11 @@ export class Scheduler {
   dueWhileOff(): DueWhileOff[] {
     if (this.switchState().on) return [];
     const now = this.now();
-    return this.deps.store.stored().flatMap(({ schedule, checkedAt }) => {
-      if (schedule.paused) return [];
-      const due = runsBetween(schedule.rule, checkedAt, now);
+    return this.deps.store.stored().flatMap((stored) => {
+      const { schedule } = stored;
+      const span = schedule.paused ? null : this.span(stored, now);
+      if (!span) return [];
+      const due = runsBetween(schedule.rule, span.after, span.until);
       const first = due[0];
       if (!first) return [];
       return [{ scheduleId: schedule.id, name: schedule.name, cwd: schedule.draft.cwd, firstDueAt: first.getTime(), count: due.length, runByDefault: schedule.missed === 'run' }];
@@ -271,11 +307,16 @@ export class Scheduler {
       this.deps.log('info', 'Schedules: all schedules are on again (their time off ended)');
       quiet = true;
     } else if (!this.switchState().on) return;
-    for (const { schedule, checkedAt } of this.deps.store.stored()) {
+    await this.look(now);
+    for (const stored of this.deps.store.stored()) {
+      const { schedule, checkedAt } = stored;
+      const span = this.window(schedule.id);
+      // Another computer's: nothing starts here, and nothing of it is tidied up here either.
+      if (!span) continue;
       // A one-time schedule whose run is past History's days: nothing shows it any more.
       // Only once its run was dealt with (a run due while Seshboard was closed still runs or is recorded first).
       const oneTimeAt = schedule.rule.kind === 'once' ? (nextRuns(schedule.rule, 0, 1)[0]?.getTime() ?? null) : null;
-      if (oneTimeAt !== null && oneTimeDone(schedule.rule, now) && checkedAt >= oneTimeAt && oneTimeAt < now - ONE_TIME_KEEP_MS) {
+      if (oneTimeAt !== null && oneTimeDone(schedule.rule, now) && checkedAt >= oneTimeAt && oneTimeAt > span.after && oneTimeAt <= span.until && oneTimeAt < now - ONE_TIME_KEEP_MS) {
         this.deps.store.remove(schedule.id);
         this.deps.log('info', `Schedules: removed “${schedule.name}”, a one-time schedule that ran over a week ago`);
         quiet = true;
@@ -287,7 +328,7 @@ export class Scheduler {
         this.deps.store.setChecked(schedule.id, now);
         continue;
       }
-      const latest = latestRunBetween(schedule.rule, checkedAt, now);
+      const latest = this.latest(stored, now);
       if (!latest) continue;
       // Dealt with before anything starts, so a second pass never runs it again.
       this.deps.store.setChecked(schedule.id, now);
@@ -327,8 +368,10 @@ export class Scheduler {
     this.busy.add(schedule.id);
     try {
       if (!this.deps.folderExists(schedule.draft.cwd)) {
-        store.setPaused(schedule.id, true, 'Folder not found');
-        this.deps.log('warn', `Schedules: paused “${schedule.name}”: its folder is gone`);
+        // A pause syncs: it must not stop the schedule on a computer that has the folder.
+        const pause = this.deps.places?.onlyHere(schedule.id, schedule.draft.cwd) ?? true;
+        if (pause) store.setPaused(schedule.id, true, 'Folder not found');
+        this.deps.log('warn', `Schedules: ${pause ? 'paused' : 'did not start'} “${schedule.name}”: its folder is gone`);
         return record('failed', { reason: 'Folder not found' });
       }
       const last = schedule.lastRun;

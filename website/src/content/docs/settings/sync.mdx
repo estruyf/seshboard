@@ -44,8 +44,18 @@ Some of it needs a step on each device:
 - **Plugins** sync as the list of marketplaces. Each device installs the code itself.
 - **The queue:** an item from another device doesn't start by itself.
 
-<Aside type="caution" title="Schedules run on every device">
-A schedule that is on runs on each device that has it, and pausing it pauses it on all of them. To run your schedules on one computer only, [turn schedules off](/new-session/schedules/) on the others, or untick **Schedules** there under **What to sync…**.
+### Schedules run on one computer
+
+A [schedule](/new-session/schedules/) runs on the computer it was made on. The others show it as "Runs on studio-mac" and start nothing. You can edit, pause or delete it from any of them.
+
+- **Move it** with **Runs on** in its editor, or **Run on this computer** in its **⋯** menu. A move counts once it is in the sync. Until then, the computer that had it runs it.
+- **Every computer** is a choice under **Runs on** too. Each computer then starts its own session.
+- **Schedules you already had** go to the computer that made them, if that is clear. If not, [Upcoming](/sessions/upcoming/) and Home ask you once for all of them. Until you answer, they run on every computer.
+- **A computer that is off** doesn't hand its schedules over. When it missed runs, the others say when it was last seen, with **Run it here**.
+- **Schedules turned off under What to sync…** stay on this device as its own. Turn them on again and the synced schedules win: Seshboard first lists which ones here are replaced or removed. What you paused, changed or deleted here meanwhile doesn't go to your other devices. Your own versions stay in the history, with **Restore mine**. If nobody knows where a schedule runs, you are asked, and it doesn't run here until you pick.
+
+<Aside type="caution" title="Update Seshboard on every computer">
+Seshboard 1.6.0 and older don't know where a schedule runs. They get the schedules of an updated computer as paused, with the reason. A schedule can still run twice until that computer has synced. One set to **Every computer**, or made on a computer with the old version, runs on all computers with the old version.
 </Aside>
 
 ### What never syncs

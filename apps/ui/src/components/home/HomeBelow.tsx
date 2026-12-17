@@ -1,6 +1,7 @@
 import { CalendarClock, ListEnd, Zap } from 'lucide-react';
 import { useMemo, useRef } from 'react';
 import type { ProjectInfo } from '@seshboard/protocol/client';
+import { runningHere } from '../../state/schedules.ts';
 import { useSchedules } from '../../state/schedulesStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { useTriggers } from '../../state/triggersStore.ts';
@@ -58,7 +59,9 @@ const UP_NEXT_ICON = { queue: ListEnd, schedule: CalendarClock, trigger: Zap } a
 /** Up next: the one thing Upcoming has next (`upNext`), with when; a click opens Upcoming on it. */
 export function UpNext({ now, nameOf }: { now: number; nameOf(root: string): string }) {
   const queue = useQueue();
-  const schedules = useSchedules((s) => s.schedules);
+  const all = useSchedules((s) => s.schedules);
+  const computers = useSchedules((s) => s.computers);
+  const schedules = useMemo(() => runningHere(all, computers), [all, computers]);
   const triggers = useTriggers((s) => s.triggers);
   const events = useTriggers((s) => s.events);
   const triggerRoots = useMemo(() => new Map(triggers.filter((t) => !t.paused).map((t) => [t.id, t.projectRoot])), [triggers]);

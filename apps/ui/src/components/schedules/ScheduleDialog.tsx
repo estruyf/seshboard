@@ -1,6 +1,6 @@
 import { AlertTriangle, CalendarDays, Repeat } from 'lucide-react';
 import { useId, useMemo, useRef, useState } from 'react';
-import { carryDone, describe, formatRun, nameFromPrompt, nextRuns, ruleProblem, WEEK_ORDER, DAY_NAMES, type LaterDraft, type Schedule } from '@seshboard/protocol/client';
+import { carryDone, describe, formatRun, nameFromPrompt, nextRuns, ruleProblem, runsOnName, runsOnOptions, runsOnValue, sameRunsOn, WEEK_ORDER, DAY_NAMES, type LaterDraft, type Schedule } from '@seshboard/protocol/client';
 import { modelLabel } from '../../lib/autoModel.ts';
 import { basename } from '../../lib/format.ts';
 import { MODE_LABEL } from '../../lib/modes.ts';
@@ -9,7 +9,7 @@ import { useProfiles } from '../../state/profilesStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import { formOf, formProblem, inOneHour, newForm, REPEAT_LABELS, ruleOf, runsNote, toggleDay, untilAfter, type RepeatKind, type ScheduleForm } from '../../state/schedules.ts';
 import type { ScheduleTiming } from '../../state/scheduleEdit.ts';
-import { saveSchedule } from '../../state/schedulesStore.ts';
+import { saveSchedule, useSchedules } from '../../state/schedulesStore.ts';
 import { EFFORT_LABEL } from '../newSession/route.ts';
 import { ProjectIcon } from '../ProjectIcon.tsx';
 import { Button } from '../ui/Button.tsx';
@@ -94,6 +94,14 @@ export function ScheduleDialog({
     const from = schedule ?? prefill;
     return from ? { ...formOf(from, now), name: from.name } : newForm(nameFromPrompt(draft.typed || draft.prompt), now);
   });
+  const computers = useSchedules((s) => s.computers);
+  // Nothing to pick while no other computer syncs this project: then the row is left out.
+  const places = useMemo(() => runsOnOptions(computers, draft.cwd, schedule ? schedule.runsOn : undefined), [computers, draft.cwd, schedule]);
+  const [place, setPlace] = useState(() => (schedule ? runsOnValue(schedule.runsOn) : (prefill?.runsOn ? runsOnValue(prefill.runsOn) : null)));
+  const picked = places.find((p) => p.value === place) ?? places.find((p) => p.value === (schedule ? runsOnValue(schedule.runsOn) : computers.self.id)) ?? null;
+  const runsOn = picked ? picked.runsOn : (schedule?.runsOn ?? null);
+  const moved = !!runsOn && (!schedule || !sameRunsOn(runsOn, schedule.runsOn));
+  const other = runsOn?.kind === 'device' && runsOn.id !== computers.self.id ? computers.others.find((o) => o.id === runsOn.id) : undefined;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [tried, setTried] = useState(false);
@@ -121,13 +129,13 @@ export function ScheduleDialog({
     setTried(true);
     if (problem || saving) return;
     if (onApply) {
-      onApply({ name: form.name.trim(), rule, missed: form.missed });
+      onApply({ name: form.name.trim(), rule, missed: form.missed, runsOn });
       return;
     }
     setSaving(true);
     setError(null);
     try {
-      const saved = await saveSchedule({ ...(schedule ? { id: schedule.id, paused: schedule.paused } : { paused: false }), name: form.name.trim(), draft, rule, missed: form.missed });
+      const saved = await saveSchedule({ ...(schedule ? { id: schedule.id, paused: schedule.paused } : { paused: false }), name: form.name.trim(), draft, rule, missed: form.missed, ...(moved ? { runsOn } : {}) });
       onSaved?.(saved);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -308,6 +316,26 @@ export function ScheduleDialog({
             </Radio>
           </RadioGroup>
         </Row>
+
+        {places.length > 0 && (
+          <Row label="Runs on" labelId={`${id}-runs-on`}>
+            <div className="grid gap-1.5">
+              <Select<string> label="Runs on" className={`${CHIP} w-fit max-w-full`} value={picked?.value ?? ''} onChange={setPlace} options={places.map(({ value, label }) => ({ value, label }))} dataAttrs={{ 'data-schedule-runs-on': true }} />
+              <span className="text-meta text-muted" data-schedule-runs-on-note>
+                {other?.old
+                  ? `${other.name} needs the new Seshboard. Until then every computer with the old one runs it too.`
+                  : runsOn?.kind === 'every'
+                    ? 'Each computer starts its own session, at its own local time.'
+                    : runsOn === null
+                      ? 'Each computer starts its own session. Pick one to run it once.'
+                      : other
+                        ? `Only ${other.name} starts it, while Seshboard is open there, at its local time.`
+                        : 'Only this computer starts it. The others show it.'}
+                {schedule && moved && schedule.runsOn?.kind === 'device' ? ` ${runsOnName(schedule.runsOn, computers)} runs it until the move is in the sync.` : ''}
+              </span>
+            </div>
+          </Row>
+        )}
 
         {form.repeat !== 'once' && (
           <Row label="Ends" labelId={`${id}-ends`}>

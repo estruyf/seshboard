@@ -5,6 +5,7 @@ import { listedSchedules } from '../../state/upcoming.ts';
 import { Button } from '../ui/Button.tsx';
 import { SectionHeader } from '../ui/SectionHeader.tsx';
 import { useScheduleMenu } from './scheduleMenu.tsx';
+import { WhereNotice } from './WhereNotice.tsx';
 import { ScheduleRow } from './ScheduleRow.tsx';
 import { SeeAllInUpcoming } from '../upcoming/SeeAllInUpcoming.tsx';
 
@@ -41,6 +42,7 @@ export function SchedulesCard({ now }: { now: number }) {
             Schedule a session
           </Button>
         </div>
+        <WhereNotice />
         <ul className="grid gap-0.5">
           {schedules.slice(0, HOME_ROWS).map((schedule) => (
             <ScheduleRow key={schedule.id} schedule={schedule} now={now} menus={menus} />

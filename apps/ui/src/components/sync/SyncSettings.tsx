@@ -9,6 +9,7 @@ import { useMinute } from '../focus/useMinute.ts';
 import { restartIdleForSync, useSync } from '../../state/syncStore.ts';
 import { deviceDetail, isProjectIgnored, isProjectToFix, NO_SETTLING, projectStateText, settleHide, settlePrune, settleRestore, statusLine, syncedAgo, visibleIssues, type IssueSettling } from '../../state/syncView.ts';
 import { Button } from '../ui/Button.tsx';
+import { openUpcoming } from '../../state/upcomingStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { Notice } from '../ui/Notice.tsx';
 import { SyncDialogs } from './SyncDialogs.tsx';
@@ -270,6 +271,11 @@ function SyncOverview({ status, issues, settle, projects, client, onChanged, onS
       <SyncBlock title="Settings" attr="data-sync-links">
         <ul className="grid gap-0.5">
           <SyncRow title="What to sync" detail="Each tool, and each part of it, on or off." actions={<Button size="sm" onClick={() => open('what')} data-sync-open-what>What to sync…</Button>} />
+          <SyncRow
+            title="Schedules"
+            detail="Each one runs on one computer, the one it was made on. The others show it. Runs on in its editor moves it, or runs it on every computer."
+            actions={<Button size="sm" onClick={() => openUpcoming({ kind: 'schedules' })} data-sync-schedules>Show schedules</Button>}
+          />
           <SyncRow title="Profiles" detail="Which profiles of this device sync, and as what." actions={<Button size="sm" onClick={() => open('profiles')} data-sync-open-profiles>Profiles…</Button>} />
           {status.encrypted && (
             <>

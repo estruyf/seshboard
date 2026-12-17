@@ -44,6 +44,11 @@ export interface DeviceRecord {
   lastSyncedAt: number;
   /** How many tool profiles it syncs (for "macOS · 4 profiles"); null from a record written before it said. */
   profiles: number | null;
+  /**
+   * When this device ran the schedules that have no computer yet, by schedule id. Being there at all says its Seshboard
+   * knows where a schedule runs; null from one that doesn't (1.6.0 and older), which runs every schedule that is on.
+   */
+  scheduleRuns: Record<string, number[]> | null;
 }
 
 /** How files are named and sealed: readable JSON, or encrypted with the data key. */
@@ -288,6 +293,7 @@ export class SyncStore {
             readsFormat: typeof raw.readsFormat === 'number' ? raw.readsFormat : ITEM_FORMAT,
             lastSyncedAt: typeof raw.lastSyncedAt === 'number' ? raw.lastSyncedAt : 0,
             profiles: typeof raw.profiles === 'number' ? raw.profiles : null,
+            scheduleRuns: readRuns(raw.scheduleRuns),
           },
         ];
       } catch {
@@ -322,4 +328,9 @@ export class SyncStore {
     }
     return { files, bytes };
   }
+}
+
+function readRuns(raw: unknown): DeviceRecord['scheduleRuns'] {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  return Object.fromEntries(Object.entries(raw).map(([id, times]) => [id, Array.isArray(times) ? times.filter((t): t is number => typeof t === 'number') : []]));
 }

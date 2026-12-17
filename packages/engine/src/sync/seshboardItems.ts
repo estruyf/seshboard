@@ -4,6 +4,7 @@ import type { SyncItem } from './itemFormat.ts';
 import { projectOfItem } from './itemIds.ts';
 import type { AppSettings } from './syncState.ts';
 import type { ItemSource, LocalRead, WriteOutcome } from './itemSources.ts';
+import type { SharedSchedules } from './sharedSchedules.ts';
 
 /**
  * Seshboard's own settings as sync items, through the settings backup (`settingsTransfer.ts`): one item per project
@@ -39,6 +40,8 @@ export interface SeshboardItemsOptions {
   appVersion: string;
   /** The home folder: the clone folder inside it syncs as `~/…`, so it means the same folder on every device. */
   home?: string;
+  /** Where each schedule runs, which syncs beside the schedules (`sharedSchedules.ts`). */
+  shared?: Pick<SharedSchedules, 'toSync' | 'fromSync'>;
   /** Something changed that views show (projects, actions, schedules): they read again. */
   changed(): void;
 }
@@ -220,6 +223,7 @@ export class SeshboardSource implements ItemSource {
           }
           entry = where.set(raw, ref);
         }
+        if (kind === 'schedule' && this.o.shared) entry = this.o.shared.toSync(entry);
         const modified = typeof raw.updatedAt === 'number' ? raw.updatedAt : 0;
         out.items.push({ id, label: `${kind[0]!.toUpperCase()}${kind.slice(1)} ${String(raw.name ?? raw.id)}`, files: { [`${kind}.json`]: json(entry) }, modified });
       }
@@ -322,7 +326,7 @@ export class SeshboardSource implements ItemSource {
         const resolved = this.resolveFolder(kind, entry);
         if (resolved === null) return { deferred: 'Its project isn’t on this device' };
         const section = `${kind}s` as 'schedules' | 'triggers' | 'pipelines';
-        this.importEntry(section, { [section]: [resolved] }, []);
+        this.importEntry(section, { [section]: [kind === 'schedule' && this.o.shared ? this.o.shared.fromSync(resolved) : resolved] }, []);
         return {};
       }
     }

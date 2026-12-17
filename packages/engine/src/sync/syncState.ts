@@ -152,6 +152,18 @@ export class SyncStateStore {
     this.setJson('includedHeld', included);
   }
 
+  /**
+   * Items whose line in What to sync was off and is on again, until a sync has settled each: the sync's version wins
+   * then (`comingBack` in reconcile.ts).
+   */
+  comingBack(): string[] {
+    return this.getJson<string[]>('comingBack') ?? [];
+  }
+
+  setComingBack(ids: readonly string[]): void {
+    this.setJson('comingBack', ids.length ? ids : null);
+  }
+
   /** How the first sync with the current location settles what both sides have; cleared once it is done. */
   pendingFirstSync(): 'merge' | 'replace' | null {
     return this.getJson<'merge' | 'replace'>('firstSync');
@@ -258,6 +270,7 @@ export class SyncStateStore {
   /** Forgets every base (turning sync off, or a new location): the next sync is a first sync. */
   clearBase(): void {
     this.s.clearBase.run();
+    this.setComingBack([]);
   }
 
   log(row: Omit<ActivityRow, 'id' | 'at'> & { at?: number }): void {

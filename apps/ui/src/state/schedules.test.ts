@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { nextRuns, type Schedule, type ScheduleLastRun, type ScheduleRule } from '@seshboard/protocol/client';
-import { formOf, formProblem, inOneHour, lastRunLine, newForm, nextRunLine, ruleOf, scheduleLabel, runsNote, toggleDay, untilAfter } from './schedules.ts';
+import { nextRuns, runsOnOptions, type ScheduleComputers, type Schedule, type ScheduleLastRun, type ScheduleRule } from '@seshboard/protocol/client';
+import { askText, goneLine, oldComputers, ONLY_HERE, runningHere, runsOnLine, formOf, formProblem, inOneHour, lastRunLine, newForm, nextRunLine, ruleOf, scheduleLabel, runsNote, toggleDay, untilAfter } from './schedules.ts';
 
 const savedTz = process.env.TZ;
 beforeAll(() => {
@@ -17,6 +17,7 @@ const NOW = local(10, 19, 10);
 const schedule = (over: Partial<Schedule> = {}): Schedule => ({
   id: 'a',
   name: 'Review open pull requests',
+  runsOn: null,
   draft: { cwd: '/work/web', prompt: 'Review them', attachments: [], typed: null, context: [], model: null, effort: null, permissionMode: 'default', workspace: 'current', baseRef: 'fresh', branch: null, profileId: null, autoStart: false },
   rule: { kind: 'weekdays', time: '08:00' },
   missed: 'run',
@@ -151,5 +152,58 @@ describe('the schedule dialog', () => {
     expect(formProblem({ ...once, date: '' }, NOW)).toBe('Pick a date.');
     expect(toggleDay([1, 4], 4)).toEqual([1]);
     expect(toggleDay([1], 3)).toEqual([1, 3]);
+  });
+});
+
+describe('where a schedule runs', () => {
+  const mac = { kind: 'device' as const, id: 'mac', name: 'MacBook' };
+  const pc = { kind: 'device' as const, id: 'pc', name: 'old name' };
+  const computers = (over: Partial<ScheduleComputers> = {}): ScheduleComputers => ({ ...ONLY_HERE, self: { id: 'mac', name: 'MacBook' }, synced: true, pulledAt: NOW, others: [{ id: 'pc', name: 'involv-elio', lastSyncedAt: NOW - 60_000, old: false }], folders: ['/work/web'], ...over });
+
+  it('says which other computer runs it, in place of the next run, and by its name now', () => {
+    const theirs = schedule({ runsOn: pc });
+    const c = computers({ elsewhere: ['a'] });
+    expect(nextRunLine(theirs, NOW, c)).toEqual({ text: 'Runs on involv-elio', tone: 'muted' });
+    expect(scheduleLabel(theirs, NOW, null, c)).toContain('runs on involv-elio');
+    expect(scheduleLabel(theirs, NOW, null, c)).not.toContain('next ');
+    expect(runningHere([theirs], c)).toEqual([]);
+    expect(nextRunLine({ ...theirs, paused: true }, NOW, c)?.text).toBe('Paused');
+    expect(runsOnLine(schedule({ runsOn: mac }), computers())).toBeNull();
+    expect(runsOnLine(schedule({ runsOn: { kind: 'every' } }), computers())).toBe('Runs on every computer');
+    expect(runsOnLine(schedule({ runsOn: mac }), computers({ elsewhere: ['a'], moving: ['a'] }))).toBe('Runs on MacBook from the next sync');
+  });
+
+  it('says so when its computer was not seen for days and missed runs', () => {
+    const theirs = schedule({ runsOn: pc, rule: { kind: 'daily', time: '08:00' } });
+    const away = (hours: number, more: Partial<ScheduleComputers> = {}) => computers({ elsewhere: ['a'], others: [{ id: 'pc', name: 'mystic', lastSyncedAt: NOW - hours * 3_600_000, old: false }], ...more });
+    expect(goneLine(theirs, away(72), NOW)).toBe('Runs on mystic, which was last seen 3 days ago');
+    // Nothing was due since, or this computer is the one that is offline.
+    expect(goneLine(theirs, away(1.5), NOW)).toBeNull();
+    expect(goneLine(theirs, away(72, { pulledAt: NOW - 72 * 3_600_000 }), NOW)).toBeNull();
+    expect(goneLine({ ...theirs, paused: true }, away(72), NOW)).toBeNull();
+    expect(goneLine(theirs, computers({ others: [] }), NOW)).toBe('Runs on old name, which is no longer in the sync');
+  });
+
+  it('asks once for all that are not clear', () => {
+    expect(askText(computers({ ask: { ids: ['a', 'b', 'c'], twice: 4 } }), ['A', 'B', 'C'])).toEqual({ title: 'These 3 schedules run on 2 computers. Where should they run?', detail: 'A, B, C. They ran more than once at the same time 4 times.' });
+    expect(askText(computers({ ask: { ids: ['a'], twice: 0 } }), ['A'])).toEqual({ title: '“A” runs on 2 computers. Where should it run?', detail: '' });
+    expect(askText(computers(), [])).toBeNull();
+    // Synced here again, and waiting for the answer.
+    const waits = computers({ ask: { ids: ['a'], twice: 0 }, elsewhere: ['a'] });
+    expect(askText(waits, ['A'])).toEqual({ title: 'Where should “A” run?', detail: 'It doesn’t run on this computer until you pick one.' });
+    expect(nextRunLine(schedule({ id: 'a', runsOn: null }), NOW, waits)).toEqual({ text: 'Not run here until you pick a computer', tone: 'muted' });
+    expect(askText(computers({ ask: { ids: ['a', 'b'], twice: 3 }, elsewhere: ['b'] }), ['A', 'B'])).toEqual({ title: 'Where should these 2 schedules run?', detail: 'A, B. Some don’t run on this computer until you pick one.' });
+    const old = computers({ others: [{ id: 'pc', name: 'involv-elio', lastSyncedAt: NOW, old: true }] });
+    expect(oldComputers([schedule({ runsOn: mac })], old)).toEqual(['involv-elio']);
+    expect(oldComputers([], old)).toEqual([]);
+  });
+
+  it('offers the computers that sync its project, and none without one', () => {
+    expect(runsOnOptions(computers(), '/work/web').map((o) => o.label)).toEqual(['MacBook (this computer)', 'involv-elio', 'Every computer']);
+    expect(runsOnOptions(computers(), '/work/other')).toEqual([]);
+    expect(runsOnOptions(computers({ synced: false }), '/work/web')).toEqual([]);
+    expect(runsOnOptions(computers(), '/work/web', null)[0]).toMatchObject({ value: 'keep', runsOn: null });
+    // One that left the sync is still where it runs, until you move it.
+    expect(runsOnOptions(computers({ others: [] }), '/work/web', pc).map((o) => o.value)).toEqual(['mac', 'pc', 'every']);
   });
 });

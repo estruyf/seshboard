@@ -835,21 +835,26 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
         note('schedules', label, 'skip', from !== null && root === null ? `folder not found on ${THIS_COMPUTER}` : 'not readable');
         continue;
       }
-      const missingFolder = root === null;
+      // A pause syncs, so a folder missing here must not stop the schedule on the computer that runs it: a run says so.
+      const synced = options.versionBy === 'sync';
+      const missingFolder = root === null && !synced;
       if (seen.has(parsed.data.id)) continue;
       seen.add(parsed.data.id);
       const existing = current.get(parsed.data.id);
       // An end's count of runs is this computer's: the one here stays, and a new schedule starts at 0.
-      const incoming: Schedule = { ...parsed.data, rule: carryDone(parsed.data.rule, existing?.rule), ...(missingFolder ? { paused: true, pausedReason: 'Folder not found' } : {}) };
+      // Where it runs is this computer's to keep; a new one from a file runs here, unless it ran on every computer.
+      const runsOn = parsed.data.runsOn?.kind === 'every' ? parsed.data.runsOn : undefined;
+      const incoming: Schedule = { ...parsed.data, rule: carryDone(parsed.data.rule, existing?.rule), runsOn: existing?.runsOn ?? null, ...(missingFolder ? { paused: true, pausedReason: 'Folder not found' } : {}) };
       const detail = missingFolder ? `paused: folder not found on ${THIS_COMPUTER}` : null;
       const strip = ({ lastRun: _l, runs: _r, skippedRuns: _s, createdAt: _c, updatedAt: _u, ...rest }: Schedule) => rest;
       if (!existing) {
         note('schedules', label, 'add', detail);
-        writes.push(() => scheduleStore.restore(incoming));
-      } else if (same(strip(existing), strip(incoming))) unchanged++;
+        writes.push(() => scheduleStore.bringIn(incoming, { synced, ...(runsOn ? { runsOn } : {}) }));
+        // A sync also takes over when it changed: left as it was here, it would go back as a change of its own.
+      } else if (same(strip(existing), strip(incoming)) && !(synced && existing.updatedAt !== incoming.updatedAt)) unchanged++;
       else if (replace) {
         note('schedules', label, 'change', detail);
-        writes.push(() => scheduleStore.restore({ ...incoming, lastRun: existing.lastRun, runs: existing.runs, skippedRuns: existing.skippedRuns }));
+        writes.push(() => scheduleStore.bringIn({ ...incoming, lastRun: existing.lastRun, runs: existing.runs, skippedRuns: existing.skippedRuns }, { synced }));
       } else note('schedules', label, 'keep', 'yours differs');
     }
     if (removeUnlisted) {

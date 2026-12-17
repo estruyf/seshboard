@@ -26,6 +26,7 @@ function schedule(over: Partial<Schedule> = {}): Schedule {
   return {
     id: 'brief',
     name: 'X daily brief',
+    runsOn: null,
     draft: { cwd: SOCIAL, prompt: 'Write the brief', attachments: [], typed: 'Write the brief', context: [], model: null, effort: null, permissionMode: 'default', workspace: 'current', baseRef: 'fresh', branch: null, profileId: null, autoStart: false },
     rule: { kind: 'weekdays', time: '08:00' },
     missed: 'run',
@@ -110,5 +111,18 @@ describe('editing a schedule in New session', () => {
 
   it('says a paused schedule stays paused', () => {
     expect(editSavedMessage(schedule({ paused: true }))).toBe('Schedule saved. It stays paused.');
+  });
+});
+
+describe('Runs on in the editor', () => {
+  it('counts as a change, and is sent only when it changed', () => {
+    const mac = { kind: 'device' as const, id: 'mac', name: 'MacBook' };
+    const saved = schedule({ runsOn: mac });
+    const timing = timingOf(saved);
+    expect(scheduleChanged(saved, saved.draft as never, { ...timing, runsOn: { ...mac, name: 'Renamed' } })).toBe(false);
+    expect(scheduleEdit(saved, saved.draft as never, timing)).not.toHaveProperty('runsOn');
+    const moved = { ...timing, runsOn: { kind: 'every' as const } };
+    expect(scheduleChanged(saved, saved.draft as never, moved)).toBe(true);
+    expect(scheduleEdit(saved, saved.draft as never, moved).runsOn).toEqual({ kind: 'every' });
   });
 });

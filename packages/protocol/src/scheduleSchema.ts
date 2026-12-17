@@ -78,6 +78,28 @@ export const SCHEDULE_HISTORY = 20;
 /** How many single runs a schedule can have skipped ahead (Skip this run). */
 export const SCHEDULE_SKIPS = 100;
 
+/** Where a schedule runs: one computer, by the id device sync knows it by (its name as it was then), or every one. */
+export const ScheduleRunsOnSchema = z.discriminatedUnion('kind', [z.object({ kind: z.literal('every') }), z.object({ kind: z.literal('device'), id: z.string().min(1).max(100), name: z.string().max(60) })]);
+
+/** The synced computers as schedules see them (`schedules.list`). */
+export const ScheduleComputersSchema = z.object({
+  self: z.object({ id: z.string(), name: z.string() }),
+  /** Device sync is on here. */
+  synced: z.boolean(),
+  /** When this computer last read the sync; null before its first sync since Seshboard started. */
+  pulledAt: z.number().nullable(),
+  /** The others in the sync. `old`: its Seshboard doesn't know where a schedule runs, and runs every one that isn't paused. */
+  others: z.array(z.object({ id: z.string(), name: z.string(), lastSyncedAt: z.number(), old: z.boolean() })),
+  /** The folders of the projects that sync here: a schedule of any other folder is only on this computer. */
+  folders: z.array(z.string()),
+  /** The schedules that don't run here now. */
+  elsewhere: z.array(z.string()),
+  /** The schedules whose move isn't in the sync yet: until then they run where they did. */
+  moving: z.array(z.string()),
+  /** Schedules from before they had a computer, where it isn't clear which should run them; `twice`: how often they ran on two. */
+  ask: z.object({ ids: z.array(z.string()), twice: z.number().int() }).nullable(),
+});
+
 /** A schedule: a prompt with its choices (a queued item's draft) that starts a new session at set times. */
 export const Schedule = z.object({
   id: z.string().min(1).max(100),
@@ -95,6 +117,8 @@ export const Schedule = z.object({
   runs: z.array(ScheduleLastRun).max(SCHEDULE_HISTORY).default([]),
   /** Single runs you skipped (Skip this run), as ISO times. The timer treats them as done; past ones are cleaned up. */
   skippedRuns: z.array(z.iso.datetime()).max(SCHEDULE_SKIPS).default([]),
+  /** Where it runs; null for one from before schedules had a computer, while it isn't decided (it runs on every one). */
+  runsOn: ScheduleRunsOnSchema.nullable().default(null),
   createdAt: z.number(),
   updatedAt: z.number(),
 });
@@ -102,8 +126,10 @@ export type Schedule = z.infer<typeof Schedule>;
 export type ScheduleInput = z.input<typeof Schedule>;
 
 /** What `schedules.save` takes: a schedule without its times, runs and skipped runs (kept from the stored one). */
-export const ScheduleSave = Schedule.omit({ createdAt: true, updatedAt: true, lastRun: true, runs: true, skippedRuns: true, pausedReason: true }).extend({
+export const ScheduleSave = Schedule.omit({ createdAt: true, updatedAt: true, lastRun: true, runs: true, skippedRuns: true, pausedReason: true, runsOn: true }).extend({
   id: z.string().min(1).max(100).optional(),
+  /** Where it runs. Left out (or null): as it is, or this computer for a new one. */
+  runsOn: ScheduleRunsOnSchema.nullish(),
 });
 export type ScheduleSave = z.input<typeof ScheduleSave>;
 
