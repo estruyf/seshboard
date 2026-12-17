@@ -163,6 +163,8 @@ export class SessionIndex {
   private refreshing: Promise<void> | undefined;
   private readonly watchers = new Map<string, FSWatcher>();
   private started = false;
+  /** The engine closed: its database and profiles are gone, so a scan still on its way must not read them. */
+  private stopped = false;
   private timer: ReturnType<typeof setInterval> | undefined;
   private readonly perFile = new Map<string, ReturnType<typeof coalesce>>();
   /**
@@ -480,6 +482,7 @@ export class SessionIndex {
 
   start(): void {
     this.started = true;
+    this.stopped = false;
     void this.refresh();
     this.watch();
     this.timer = setInterval(() => void this.refresh(), this.options.refreshIntervalMs ?? 120_000);
@@ -534,6 +537,7 @@ export class SessionIndex {
   }
 
   stop(): void {
+    this.stopped = true;
     for (const watcher of this.watchers.values()) watcher.close();
     this.watchers.clear();
     if (this.timer) clearInterval(this.timer);
@@ -545,6 +549,8 @@ export class SessionIndex {
 
   /** Full reconcile with ~/.claude. Concurrent calls share one run. */
   refresh(): Promise<void> {
+    // `rootsChanged` scans again after the running scan, which can end after `stop`.
+    if (this.stopped) return Promise.resolve();
     this.refreshing ??= this.runRefresh().finally(() => (this.refreshing = undefined));
     return this.refreshing;
   }
@@ -558,6 +564,7 @@ export class SessionIndex {
     try {
       const files = this.scanFiles();
       const infos = await this.options.source.list();
+      if (this.stopped) return;
       this.touchedDuringScan = undefined;
       this.options.resolver.clear();
       const seen = new Set<string>();

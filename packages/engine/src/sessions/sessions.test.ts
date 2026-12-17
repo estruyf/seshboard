@@ -126,6 +126,26 @@ describe('SessionIndex', () => {
     expect(index.get(ID_A)).toMatchObject({ forkedFrom: null, parentId: null });
   });
 
+  it('does not scan again once stopped, also when its folders changed during a scan', async () => {
+    const { index, changes, db, source } = setup([info(ID_A)]);
+    const list = source.list;
+    let scans = 0;
+    let answer = () => {};
+    source.list = async () => {
+      scans++;
+      await new Promise<void>((resolve) => (answer = resolve));
+      return list();
+    };
+    index.start();
+    const again = index.rootsChanged();
+    index.stop();
+    db.close();
+    answer();
+    await again;
+    expect(scans).toBe(1);
+    expect(changes).toEqual([]);
+  });
+
   it('only emits what changed on later refreshes', async () => {
     const { index, changes, infos } = setup([info(ID_A), info(ID_B)]);
     await index.refresh();
