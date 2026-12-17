@@ -8129,7 +8129,7 @@ async function runSyncProfilesStep(win: BrowserWindow): Promise<string> {
     await d.click('[data-close-settings]');
     await d.click('[data-nav-rail] [data-nav-item="home"]');
     const row = `[data-schedule-row="${theirs}"]`;
-    if (!(await d.wait(`document.querySelector('${row} [data-missing-profile]')?.textContent.includes('Uses the profile Smoke work, which isn’t matched on this computer')`, 10_000))) return `the schedule's row does not say its profile is missing: ${String(await d.js(`document.querySelector('${row}')?.textContent ?? 'no row'`))}`;
+    if (!(await d.wait(`document.querySelector('${row} [data-missing-profile]')?.textContent.includes('Uses the profile Smoke work, which isn’t matched on this computer')`, 10_000))) return `the schedule's row does not say its profile is missing: ${String(await d.js(`document.querySelector('${row}')?.textContent ?? ('no row, Home lists ' + [...document.querySelectorAll('[data-schedules-card] [data-schedule-row]')].map((r) => r.innerText.split('\\n')[1]).join(', '))`))}`;
     await shot(win, 'sync-profiles-schedule.png');
     await d.click(`${row} [data-missing-profile-match]`);
     if (!(await d.wait(d.has('[data-sync-profile-table] [data-sync-shared="smoke work"]'), 5_000))) return 'Match… did not open the profiles table';
@@ -8467,9 +8467,11 @@ async function syncSchedules(win: BrowserWindow): Promise<string> {
   await d.click('[data-close-settings]');
   await d.click('[data-upcoming-nav]');
   if (!(await d.wait(d.has('[data-upcoming]'), 3_000))) return 'Upcoming did not open';
+  // The filters show once something is listed, which the sync just asked for has to bring in first.
+  if (!(await d.wait(d.has('[data-upcoming-kind="schedules"]'), 30_000))) return 'Upcoming lists nothing after the sync';
   await d.click('[data-upcoming-kind="schedules"]');
   const row = (id: string) => `document.querySelector('[data-upcoming-schedule="${id}"]')`;
-  if (!(await d.wait(`${row(theirs)}?.dataset.scheduleElsewhere === 'true' && ${row(theirs)}.innerText.includes('Runs on Smoke PC') && !${row(theirs)}.innerText.includes('Paused')`, 30_000))) return `the PC's schedule does not say where it runs: ${String(await d.js(`${row(theirs)}?.innerText ?? 'not listed'`))}`;
+  if (!(await d.wait(`${row(theirs)}?.dataset.scheduleElsewhere === 'true' && ${row(theirs)}.innerText.includes('Runs on Smoke PC') && !${row(theirs)}.innerText.includes('Paused')`, 30_000))) return `the PC's schedule does not say where it runs: ${String(await d.js(`${row(theirs)}?.innerText ?? ('not listed, with the filter ' + document.querySelector('[data-upcoming-kind][aria-checked="true"]')?.dataset.upcomingKind)`))}`;
   if (await d.js(`Boolean(document.querySelector('[data-upcoming-run^="${theirs}@"]'))`)) return 'a run of the PC is planned here';
   if (!(await d.js(`Boolean(document.querySelector('[data-upcoming-run^="${unclear}@"]'))`))) return 'the undecided schedule has no run planned here';
   // Asked by the next sync: the first one only brought it in.
@@ -12052,7 +12054,7 @@ async function runNewSessionLayoutStep(win: BrowserWindow): Promise<string> {
       if (!(await waitInPage(win, `${one(list)}?.dataset.value === ${JSON.stringify(acme)}`, 3_000))) return `could not pick acme-store (${String(await js(`${one(list)}?.dataset.value`))})`;
       if (!(await waitInPage(win, `${one('[data-new-session-context] [data-pick-up]')} && ${one('[data-new-session-context] [data-edit-project-defaults]')}`, 5_000))) return 'the context does not show the project with its sessions and defaults';
       if (!(await js("document.querySelector('[data-new-session-context]')?.tagName === 'ASIDE'"))) return 'the context is not an aside';
-      if (!(await waitInPage(win, "document.activeElement?.matches('[data-composer]')", 2_000))) return 'picking from the filter field did not put the focus in the box';
+      if (!(await waitInPage(win, "document.activeElement?.matches('[data-composer]')", 2_000))) return `picking from the filter field did not put the focus in the box (${String(await js(`(() => { const box = ${one(box)}; return (box?.disabled ? 'it is off: ' + (box.placeholder || box.title) : 'it is on') + ', the focus is on ' + (document.activeElement?.outerHTML.slice(0, 120) ?? 'nothing') + (${one('[data-missing-profile-notice]')}?.innerText ?? ''); })()`))})`;
     }
 
     for (const item of widths) {
@@ -17984,6 +17986,8 @@ async function runRemindStep(win: BrowserWindow): Promise<string> {
   if (!(await waitInPage(win, `!!${item}`, 3_000))) return 'Upcoming does not list the reminder';
   await shot(win, 'upcoming-reminders.png');
   await js(`${item}.querySelector('[data-upcoming-reminder-now]').click()`);
+  // Back to everything: the filter stays for the window, and later steps look for schedules in Upcoming.
+  await js("document.querySelector('[data-upcoming-kind=\"all\"]')?.click()");
   // On Upcoming the panel shows its project filter: the sessions are one click on Sessions away.
   await showSessionsList(win);
   if (!(await waitInPage(win, `!!${row}?.querySelector('[data-row-reminder]') && !!document.querySelector('[data-session-group="reminders"]')`, 5_000))) return 'Remind now did not bring it back under Reminders';
