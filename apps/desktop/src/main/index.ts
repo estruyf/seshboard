@@ -3418,6 +3418,91 @@ async function typeInShell(win: BrowserWindow, line: string, ran: () => boolean)
 }
 
 /**
+ * Links in the terminal on screen, with `at` on its first row and the browser on: a right-click opens nothing and its
+ * menu copies the whole address, a wrapped one included. A link the program marked itself (OSC 8) opens as a plain one
+ * does, never through xterm's own question, and one that shows another site's address asks first. Made-up addresses;
+ * what would go to the system browser and the clipboard is caught in the page.
+ */
+async function terminalLinkMenu(win: BrowserWindow, marker: string, at: { x: number; y: number }): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const output = join(app.getPath('userData'), 'smoke-terminal-links.txt');
+  const opened = "document.querySelector('[data-current-session] [data-web-preview] [data-browser-address]')?.value ?? null";
+  const hovered = "document.querySelector('[data-terminal-link-address]')?.dataset.terminalLinkAddress";
+  const menuItem = (name: string) => `document.querySelector('[role=menu] [data-terminal-${name}]')`;
+  /** Puts `text` on the first row and the pointer on it, until the terminal shows `address` as the link there. */
+  const show = async (text: string, address: string) => {
+    writeFileSync(output, `${text}\n`);
+    rmSync(marker, { force: true });
+    await js("[...document.querySelectorAll('[data-terminal-panel] [data-terminal] textarea')].find((el) => el.closest('[data-terminal]').checkVisibility()).focus()");
+    const line =
+      process.platform === 'win32'
+        ? `Clear-Host; Get-Content '${output.replace(/'/g, "''")}'; New-Item -ItemType File '${marker.replace(/'/g, "''")}' | Out-Null`
+        : `clear && cat ${JSON.stringify(output)} && touch ${JSON.stringify(marker)}`;
+    if (!(await typeInShell(win, line, () => existsSync(marker)))) return false;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      // Two moves in one frame arrive as one, and xterm looks for a link only when the pointer enters another cell.
+      win.webContents.sendInputEvent({ type: 'mouseMove', x: at.x, y: at.y + 40 });
+      await settle(win);
+      win.webContents.sendInputEvent({ type: 'mouseMove', x: at.x, y: at.y });
+      if (await waitInPage(win, `${hovered} === ${JSON.stringify(address)}`, 1_000)) return true;
+    }
+    return false;
+  };
+  const press = (button: 'left' | 'right' | 'middle') => {
+    win.webContents.sendInputEvent({ type: 'mouseDown', x: at.x, y: at.y, button, clickCount: 1 });
+    win.webContents.sendInputEvent({ type: 'mouseUp', x: at.x, y: at.y, button, clickCount: 1 });
+  };
+  const marked = (address: string, text: string) => `\x1b]8;;${address}\x07${text}\x1b]8;;\x07`;
+  await js(`(() => {
+    window.__smokeLinks = { open: window.open, confirm: window.confirm, writeText: navigator.clipboard.writeText, opened: [], asked: 0, copied: null };
+    window.open = (url) => (window.__smokeLinks.opened.push(String(url)), null);
+    window.confirm = () => (window.__smokeLinks.asked++, false);
+    navigator.clipboard.writeText = async (text) => { window.__smokeLinks.copied = text; };
+  })()`);
+  /** What opened a link, or null: the session's browser, the system browser, or xterm's own question. */
+  const wentOff = async () => (await js(`${opened} ?? window.__smokeLinks.opened[0] ?? (window.__smokeLinks.asked ? "xterm's question" : null)`)) as string | null;
+  try {
+    // Longer than the terminal is wide. Windows' console host can break the rows itself, so there it stays on one.
+    const long = `http://127.0.0.1:9/smoke-copy-link?state=${process.platform === 'win32' ? 'made-up' : '0123456789'.repeat(60)}`;
+    if (!(await show(long, long))) return `failed: the terminal did not find the whole link (it shows ${await js(hovered)})`;
+    press('middle');
+    press('right');
+    if (!(await waitInPage(win, `!!${menuItem('copy-link')}`, 3_000))) return 'failed: a right-click on a link has no Copy link';
+    if (!(await js(`!!${menuItem('open-link')} && !!${menuItem('open-link-system')}`))) return 'failed: the menu on a link has no Open link or Open in the system browser';
+    await shot(win, 'terminal-link-menu.png');
+    await settle(win);
+    const away = await wentOff();
+    if (away) return `failed: a right-click or middle-click opened a link (${away})`;
+    await js(`${menuItem('copy-link')}.click()`);
+    if (!(await waitInPage(win, `window.__smokeLinks.copied === ${JSON.stringify(long)}`, 3_000))) return `failed: Copy link copied ${await js('window.__smokeLinks.copied')}`;
+    if (process.platform === 'win32') return 'ok: a right-click on a link copied its address';
+
+    const other = 'http://127.0.0.1:9/smoke-other-site';
+    if (!(await show(marked(other, 'https://example.com/account'), other))) return 'failed: the terminal did not find the marked link';
+    press('left');
+    if (!(await waitInPage(win, "document.querySelector('[data-terminal-link-question] [data-terminal-link-target]')", 3_000))) return 'failed: a link that shows another address did not ask first';
+    await shot(win, 'terminal-link-question.png');
+    const target = (await js("document.querySelector('[data-terminal-link-target]').innerText.trim()")) as string;
+    if (target !== other) return `failed: the question names ${target}, not ${other}`;
+    const early = await wentOff();
+    if (early) return `failed: the link opened before the answer (${early})`;
+    pressKey(win, 'Escape');
+    if (!(await waitInPage(win, "!document.querySelector('[data-terminal-link-question]')", 3_000))) return 'failed: Esc did not close the question';
+
+    const plain = 'http://127.0.0.1:9/smoke-marked-link';
+    if (!(await show(marked(plain, 'Sign in here'), plain))) return 'failed: the terminal did not find the second marked link';
+    press('left');
+    if (!(await waitInPage(win, `(${opened})?.includes('smoke-marked-link')`, 3_000))) return `failed: a marked link did not open in the session's browser (${await wentOff()})`;
+    if (await js("window.__smokeLinks.asked > 0 || !!document.querySelector('[data-terminal-link-question]')")) return 'failed: an ordinary marked link asked first';
+    await js("document.querySelector('[data-current-session] [data-web-preview-close]')?.click()");
+    return 'ok: a right-click opened nothing and copied the whole wrapped address, a link showing another site asked first';
+  } finally {
+    rmSync(output, { force: true });
+    await js('window.open = window.__smokeLinks.open; window.confirm = window.__smokeLinks.confirm; navigator.clipboard.writeText = window.__smokeLinks.writeText; delete window.__smokeLinks; true');
+  }
+}
+
+/**
  * Opens the terminal panel on the open session (which starts a shell by itself) and runs a harmless command in it:
  * the shell writes its folder to a file in the throwaway app profile, which shows it ran, in the session's folder.
  */
@@ -3478,6 +3563,8 @@ async function runTerminalStep(win: BrowserWindow): Promise<string> {
     }
     if (!(await js(`${address}?.value.includes('smoke-terminal-link')`))) return 'failed: a click on a link in the terminal did not open it in the session\'s browser';
     await js("document.querySelector('[data-current-session] [data-web-preview-close]')?.click()");
+    const links = await terminalLinkMenu(win, marker, at);
+    if (!links.startsWith('ok')) return links;
     // Middle-click on a tab closes it.
     const tabs = "document.querySelectorAll('[data-terminal-panel] [role=tab]')";
     const before = (await js(`${tabs}.length`)) as number;
@@ -3485,7 +3572,7 @@ async function runTerminalStep(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, `${tabs}.length === ${before + 1}`, 5_000))) return 'failed: a second tab did not open';
     await js(`${tabs}[${before}].dispatchEvent(new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 }))`);
     if (!(await waitInPage(win, `${tabs}.length === ${before}`, 3_000))) return 'failed: middle-click did not close the tab';
-    return `ok: ran a command in ${ranIn}, a link opened in the session's browser, and middle-click closed a tab`;
+    return `ok: ran a command in ${ranIn}, a link opened in the session's browser, ${links.slice(4)}, and middle-click closed a tab`;
   } finally {
     rmSync(marker, { force: true });
     updatePreferences({ browserEnabled: false });

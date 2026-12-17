@@ -5923,7 +5923,7 @@
     },
     {
       "id": "terminal-context-menu",
-      "name": "Terminal right-click menu: Copy, Paste, Explain or Fix with Claude",
+      "name": "Terminal right-click menu: Copy, Paste, Explain or Fix with Claude, and on a link Open link and Copy link",
       "page": "terminal-changes-git/terminal"
     },
     {

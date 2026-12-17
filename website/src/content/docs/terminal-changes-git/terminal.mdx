@@ -88,6 +88,20 @@ Right-click in the terminal, or press <Kbd keys="shift+f10" />, to **Copy**, **P
 
 In a session's terminal, select an error or some output first, then choose **Explain with Claude** or **Fix with Claude**. The text goes in the session's message box, in a code block under the question. Edit it, then send it.
 
+### Links
+
+Click a web link in the terminal to open it. With [**Allow browser**](/browser/overview/) on, it opens in the session's browser, or in the Browser view from the terminal outside a session. <Os mac="⌘-click" windows="Ctrl-click" /> opens it in your system browser. With **Allow browser** off, every link opens there.
+
+Point at a link to see its full address at the edge of the terminal.
+
+Right-click a link for:
+
+- **Open link**, which does the same as a click.
+- **Copy link**, which copies the whole address, also when it wraps over several lines. Use it to sign in on another device, for example.
+- **Open in the system browser**, when a click would open the link in Seshboard.
+
+A program can show one web address and link to another. Seshboard then asks first and shows the real address, with **Open**, **Copy link** and **Cancel**. Only `http` and `https` links open from the terminal.
+
 ### Clear the terminal
 
 Press <Kbd shortcut="terminal.clear" /> in the terminal to clear it. Since that key clears the terminal there, open the command palette with <Kbd keys="mod+shift+p" /> while the terminal has the focus.
