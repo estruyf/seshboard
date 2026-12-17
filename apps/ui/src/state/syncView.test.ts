@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { SessionHostInfo, SyncComingBack, SyncIssue, SyncStatus } from '@seshboard/protocol/client';
-import { changesText, comingBackLines, NO_SETTLING, settleHide, settlePrune, settleRestore, visibleIssues, deviceDetail, displayIssues, footerView, githubRepoOf, isProjectIgnored, isProjectToFix, namesText, passphraseStrength, preferencesFromSync, projectStateText, restartText, statusLine, syncedAgo, syncedPreferences, themesToApply, touchedSessions, whatSections, withLocalCompanionSlots } from './syncView.ts';
+import type { SessionHostInfo, SyncIssue, SyncStatus } from '@seshboard/protocol/client';
+import { changesText, NO_SETTLING, settleHide, settlePrune, settleRestore, visibleIssues, deviceDetail, displayIssues, footerView, githubRepoOf, isProjectIgnored, isProjectToFix, namesText, passphraseStrength, preferencesFromSync, projectStateText, restartText, statusLine, syncedAgo, syncedPreferences, themesToApply, touchedSessions, whatSections, withLocalCompanionSlots } from './syncView.ts';
 
 const NOW = 1_800_000_000_000;
 const status = (over: Partial<SyncStatus> = {}): SyncStatus => ({
@@ -195,21 +195,5 @@ describe('ignoring projects in the Overview', () => {
     settling = settleHide(settling, 'a');
     expect(settling.errors.has('a')).toBe(false);
     expect(ids(visibleIssues(engine, settling))).toEqual(['held:x', 'c', 'd']);
-  });
-});
-
-describe('Schedules ticked again', () => {
-  const change = (over: Partial<SyncComingBack> = {}): SyncComingBack => ({ reached: true, replaced: [], removed: [], added: [], sent: [], ...over });
-  const s = (name: string) => ({ id: name, name });
-
-  it('asks only when something here is replaced or removed, or the sync does not answer', () => {
-    expect(comingBackLines(change({ added: [s('A')], sent: [s('B')] }))).toEqual([]);
-    expect(comingBackLines(change({ reached: false })).map((l) => l.kind)).toEqual(['offline']);
-    expect(comingBackLines(change({ replaced: [{ ...s('A'), pause: 'resumed' }, { ...s('B'), pause: null }], removed: [s('C')], added: [s('D')], sent: [s('E')] }))).toEqual([
-      { kind: 'replaced', title: '2 schedules take their synced version', names: 'A (paused here, on in the sync), B' },
-      { kind: 'removed', title: '1 schedule leaves this device: deleted on another one', names: 'C' },
-      { kind: 'added', title: '1 schedule comes here from the sync', names: 'D' },
-      { kind: 'sent', title: '1 schedule goes to your other devices', names: 'E' },
-    ]);
   });
 });

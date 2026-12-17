@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
-import type { SyncComingBack, SyncUnlock, SyncWhatInfo } from '@seshboard/protocol/client';
+import type { SyncLineBack, SyncLinesShared, SyncUnlock, SyncWhatInfo } from '@seshboard/protocol/client';
 import { useSync } from '../../state/syncStore.ts';
 import { ConfirmDialog } from '../ConfirmDialog.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Dialog } from '../ui/Dialog.tsx';
 import { SyncSetup } from './SyncSetup.tsx';
-import { filled, NewPassphrase, passphraseReady, schedulesAgain, UnlockFields, WhatEditor, whatTotal, type WhatEdits } from './syncEditors.tsx';
+import { filled, NewPassphrase, passphraseReady, NO_EDITS, UnlockFields, WhatEditor, whatTotal, type WhatEdits } from './syncEditors.tsx';
+import { BackDialog } from './SyncLines.tsx';
 import { message, RecoveryKeyBox, useSyncClient, type SyncClient } from './syncParts.tsx';
-import { comingBackLines } from '../../state/syncView.ts';
+import { asksBack, goingShared } from '../../state/syncLines.ts';
 import { reportAppSettings } from '../../state/useSyncSync.ts';
 
 /** The dialog Settings › Sync and backup has open, if any. */
@@ -49,23 +50,25 @@ export function SyncDialogs() {
 /** What to sync…: the same editor as setup. */
 function WhatDialog({ client, onClose }: { client: SyncClient | null; onClose(): void }) {
   const [info, setInfo] = useState<SyncWhatInfo | null>(null);
-  const [what, setWhat] = useState<WhatEdits>({ groups: {}, parts: {} });
+  const [what, setWhat] = useState<WhatEdits>(NO_EDITS);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     void reportAppSettings(client ?? null).then(() => client?.call('sync.what', {})).then((info) => info && setInfo(info), (e: Error) => setError(e.message));
   }, [client]);
-  /** What ticking Schedules again changes here, shown before it happens. */
-  const [again, setAgain] = useState<SyncComingBack | null>(null);
-  const apply = () => client!.call('sync.setWhat', { groups: what.groups, parts: what.parts });
+  /** What lines that go Shared change here, and the question which version wins, before it happens. */
+  const [again, setAgain] = useState<SyncLinesShared | null>(null);
+  const apply = (back?: SyncLineBack) => client!.call('sync.setWhat', { ...what, ...(back ? { back } : {}) });
+  const parts = info?.groups.flatMap((g) => g.parts) ?? [];
   const save = async () => {
     if (!client || busy) return;
     setBusy(true);
     setError(null);
     try {
-      if (info && schedulesAgain(info, what)) {
-        const change = await client.call('sync.schedulesAgain', {});
-        if (comingBackLines(change).length) return setAgain(change);
+      const shared = goingShared(parts, what.modes);
+      if (shared.length) {
+        const change = await client.call('sync.linesShared', { lines: shared });
+        if (asksBack(change)) return setAgain(change);
       }
       await apply();
       onClose();
@@ -75,7 +78,18 @@ function WhatDialog({ client, onClose }: { client: SyncClient | null; onClose():
       setBusy(false);
     }
   };
-  if (again) return <SchedulesAgainDialog change={again} onConfirm={async () => void (await apply())} onDone={onClose} onCancel={() => setAgain(null)} />;
+  if (again)
+    return (
+      <BackDialog
+        info={{ lines: parts.flatMap((p) => (p.mode ? [{ ...p, mode: p.mode, suggest: null }] : [])) }}
+        change={again}
+        onConfirm={async (back) => {
+          await apply(back);
+          onClose();
+        }}
+        onClose={() => setAgain(null)}
+      />
+    );
   return (
     <Dialog
       title="What to sync"
@@ -103,33 +117,6 @@ function WhatDialog({ client, onClose }: { client: SyncClient | null; onClose():
     >
       {!info ? <p className="text-ui text-muted">Counting what is here…</p> : <WhatEditor info={info} edits={what} onChange={setWhat} />}
     </Dialog>
-  );
-}
-
-/** Schedules ticked again: the synced schedules win over what changed here meanwhile, so those are listed first. */
-function SchedulesAgainDialog({ change, onConfirm, onDone, onCancel }: { change: SyncComingBack; onConfirm(): Promise<void>; onDone(): void; onCancel(): void }) {
-  return (
-    <ConfirmDialog
-      title="Sync schedules on this device again?"
-      body="The synced schedules replace the ones here that differ. What you changed here while Schedules was off doesn’t go to your other devices. The versions from this device stay in the history, with Restore mine."
-      confirmLabel="Sync schedules"
-      data={{ 'data-sync-schedules-again': true }}
-      details={
-        <ul className="grid max-h-60 gap-2 overflow-y-auto text-ui">
-          {comingBackLines(change).map((line) => (
-            <li key={line.kind} data-sync-again={line.kind}>
-              <span className="font-semibold">{line.title}</span>
-              {line.names && <span className="block text-muted">{line.names}</span>}
-            </li>
-          ))}
-        </ul>
-      }
-      onConfirm={async () => {
-        await onConfirm();
-        onDone();
-      }}
-      onClose={onCancel}
-    />
   );
 }
 

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { SyncGroup } from '@seshboard/protocol';
-import type { BaseEntry } from './reconcile.ts';
+import type { BackMode, BaseEntry } from './reconcile.ts';
 
 /** Where sync goes on this device, as Settings › Sync and backup set it up. */
 export type SyncBackendConfig = { kind: 'folder'; path: string } | { kind: 'git'; url: string };
@@ -13,10 +13,11 @@ export interface SyncWhat {
   profiles: Record<string, string | null>;
   /** What to sync's lines turned off, by part key (`seshboard:trigger`, `codex:memories`); a line not listed is on. */
   parts: Record<string, boolean>;
+  /** Seshboard's lines on Own, by part key (`syncLines.ts`): this device's version syncs under this device. Their `parts` say off. */
+  own: Record<string, true>;
 }
 
-
-export const DEFAULT_WHAT: SyncWhat = { groups: { claude: true, codex: true, copilot: true, memory: true, projectMemory: true, seshboard: true, canvases: true }, profiles: {}, parts: {} };
+export const DEFAULT_WHAT: SyncWhat = { groups: { claude: true, codex: true, copilot: true, memory: true, projectMemory: true, seshboard: true, canvases: true }, profiles: {}, parts: {}, own: {} };
 
 /** A canvas that changed on two devices: the other device's version, by whom and when, and when this device saw it. */
 export interface CanvasConflict {
@@ -122,7 +123,7 @@ export class SyncStateStore {
 
   what(): SyncWhat {
     const stored = this.getJson<Partial<SyncWhat>>('what');
-    return { groups: { ...DEFAULT_WHAT.groups, ...(stored?.groups ?? {}) }, profiles: { ...(stored?.profiles ?? {}) }, parts: { ...(stored?.parts ?? {}) } };
+    return { groups: { ...DEFAULT_WHAT.groups, ...(stored?.groups ?? {}) }, profiles: { ...(stored?.profiles ?? {}) }, parts: { ...(stored?.parts ?? {}) }, own: { ...(stored?.own ?? {}) } };
   }
 
   setWhat(what: SyncWhat): void {
@@ -154,15 +155,25 @@ export class SyncStateStore {
   }
 
   /**
-   * Items whose line in What to sync was off and is on again, until a sync has settled each: the sync's version wins
-   * then (`comingBack` in reconcile.ts).
+   * Items whose line in What to sync was off or on Own and is Shared again, until a sync has settled each, with how
+   * (`comingBack` in reconcile.ts).
    */
-  comingBack(): string[] {
-    return this.getJson<string[]>('comingBack') ?? [];
+  comingBack(): Record<string, BackMode> {
+    const stored = this.getJson<Record<string, BackMode> | string[]>('comingBack') ?? {};
+    return Array.isArray(stored) ? Object.fromEntries(stored.map((id) => [id, 'merge' as const])) : stored;
   }
 
-  setComingBack(ids: readonly string[]): void {
-    this.setJson('comingBack', ids.length ? ids : null);
+  setComingBack(ids: Readonly<Record<string, BackMode>>): void {
+    this.setJson('comingBack', Object.keys(ids).length ? ids : null);
+  }
+
+  /** Whether you were asked once about keeping lines that are off as this device's own (or chose with Own there). */
+  ownOffered(): boolean {
+    return this.getJson<boolean>('ownOffered') === true;
+  }
+
+  setOwnOffered(): void {
+    this.setJson('ownOffered', true);
   }
 
   /** Whether every profile got its match once (the names they synced as before): from then on a match only changes by hand. */
@@ -354,7 +365,7 @@ export class SyncStateStore {
   /** Forgets every base (turning sync off, or a new location): the next sync is a first sync. */
   clearBase(): void {
     this.s.clearBase.run();
-    this.setComingBack([]);
+    this.setComingBack({});
   }
 
   log(row: Omit<ActivityRow, 'id' | 'at'> & { at?: number }): void {

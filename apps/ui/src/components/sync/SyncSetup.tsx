@@ -1,6 +1,6 @@
 import { Check, CircleAlert, GitBranch, Loader2 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { SyncGitCheck, SyncPreview, SyncProfilesInfo, SyncProject, SyncUnlock, SyncWhatInfo } from '@seshboard/protocol/client';
+import type { SyncGitCheck, SyncLinesInfo, SyncPreview, SyncProfilesInfo, SyncProject, SyncUnlock, SyncWhatInfo } from '@seshboard/protocol/client';
 import { useSync } from '../../state/syncStore.ts';
 import { Button } from '../ui/Button.tsx';
 import { Checkbox } from '../ui/Checkbox.tsx';
@@ -10,9 +10,11 @@ import { Notice } from '../ui/Notice.tsx';
 import { Radio, RadioGroup } from '../ui/Radio.tsx';
 import { Select } from '../ui/Select.tsx';
 import { Switch } from '../ui/Toggle.tsx';
-import { NewPassphrase, passphraseReady, ProfilesEditor, UnlockFields, WhatEditor, whatTotal, type ProfileEdits, type WhatEdits } from './syncEditors.tsx';
+import { NewPassphrase, NO_EDITS, passphraseReady, ProfilesEditor, UnlockFields, WhatEditor, whatTotal, type ProfileEdits, type WhatEdits } from './syncEditors.tsx';
+import { copiedText } from './SyncLines.tsx';
 import { JoinProfiles, PreviewCounts } from './SyncProfiles.tsx';
 import { ChooseClone, message, ProjectFixActions, RecoveryKeyBox, SyncRow, usePathText, useSyncClient } from './syncParts.tsx';
+import { firstJoin, joinModes, joinOptions, lineNames, type JoinLines } from '../../state/syncLines.ts';
 import { firstPicks, picksToNames, type JoinPick } from '../../state/syncProfiles.ts';
 import { passphraseStrength } from '../../state/syncView.ts';
 import { reportAppSettings } from '../../state/useSyncSync.ts';
@@ -48,7 +50,7 @@ export function SyncSetup({ onClose }: { onClose(): void }) {
   const [checking, setChecking] = useState(false);
   const [deviceName, setDeviceName] = useState(status?.deviceName ?? '');
   const [info, setInfo] = useState<SyncWhatInfo | null>(null);
-  const [what, setWhat] = useState<WhatEdits>({ groups: {}, parts: {} });
+  const [what, setWhat] = useState<WhatEdits>(NO_EDITS);
   const [profiles, setProfiles] = useState<ProfileEdits>({});
   const [projects, setProjects] = useState<SyncProject[] | null>(null);
   const [noRemote, setNoRemote] = useState<Record<string, 'local' | 'sync'>>({});
@@ -62,6 +64,10 @@ export function SyncSetup({ onClose }: { onClose(): void }) {
   // Joining: the shared profiles of that sync, and what each profile here stands for.
   const [matches, setMatches] = useState<SyncProfilesInfo | null>(null);
   const [picks, setPicks] = useState<Record<string, JoinPick>>({});
+  // Joining: how Seshboard's own lines sync here, and what another device keeps as its own.
+  const [lines, setLines] = useState<SyncLinesInfo | null>(null);
+  const [linesFrom, setLinesFrom] = useState<JoinLines>('shared');
+  const [copied, setCopied] = useState<{ ok: boolean; text: string } | null>(null);
   const [mode, setMode] = useState<'merge' | 'replace'>('merge');
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -135,7 +141,7 @@ export function SyncSetup({ onClose }: { onClose(): void }) {
 
   /** Saves the choices of the steps before Start syncing (or Join): what, profiles and the projects' links. */
   const saveChoices = async () => {
-    await client!.call('sync.setWhat', { groups: what.groups, parts: what.parts, profiles });
+    await client!.call('sync.setWhat', { ...what, profiles });
     for (const [projectId, path] of Object.entries(clones)) await client!.call('sync.linkProject', { projectId, path });
     for (const [path, choice] of Object.entries(noRemote)) if (choice === 'sync') await client!.call('sync.syncWithoutRemote', { path });
   };
@@ -149,7 +155,11 @@ export function SyncSetup({ onClose }: { onClose(): void }) {
     });
   const previewJoin = () =>
     work('preview', async () => {
-      const found = await client!.call('sync.profiles', { join: { backend, unlock: check?.encrypted ? unlock : null } });
+      const at = { join: { backend, unlock: check?.encrypted ? unlock : null } };
+      const found = await client!.call('sync.profiles', at);
+      const own = await client!.call('sync.lines', at);
+      setLines(own);
+      setLinesFrom(firstJoin(own));
       setMatches(found);
       setPicks(firstPicks(found));
       setPreview(null);
@@ -157,24 +167,32 @@ export function SyncSetup({ onClose }: { onClose(): void }) {
     });
   const picked = matches ? picksToNames(matches, picks) : null;
   const pickedKey = picked && !picked.problem ? JSON.stringify(picked.names) : null;
-  // What the first sync would do, again with each change of a match.
+  const chosen = lines ? joinModes(lines, linesFrom) : null;
+  // What the first sync would do, again with each change of a match or of where Seshboard's settings come from.
   useEffect(() => {
     setPreview(null);
     if (!client || !pickedKey) return;
     let stale = false;
     const timer = setTimeout(() => {
-      void client.call('sync.preview', { backend, unlock: check?.encrypted ? unlock : null, profiles: JSON.parse(pickedKey) as Record<string, string | null> }).then((p) => stale || (setPreview(p), setError(null)), (e: Error) => stale || setError(e.message));
+      void client.call('sync.preview', { backend, unlock: check?.encrypted ? unlock : null, profiles: JSON.parse(pickedKey) as Record<string, string | null>, modes: chosen?.modes }).then((p) => stale || (setPreview(p), setError(null)), (e: Error) => stale || setError(e.message));
     }, 250);
     return () => {
       stale = true;
       clearTimeout(timer);
     };
-  }, [client, pickedKey]);
+  }, [client, pickedKey, lines, linesFrom]);
   const joinNow = () =>
     work('join', async () => {
-      await client!.call('sync.setWhat', { groups: {}, profiles: picked!.names });
+      await client!.call('sync.setWhat', { profiles: picked!.names, modes: chosen?.modes });
       const result = await client!.call('sync.setUp', { backend, deviceName: deviceName.trim() || undefined, mode, encryption: null, unlock: check?.encrypted ? unlock : null });
       useSync.getState().setStatus(result.status);
+      if (chosen?.copy) {
+        // The device has joined by now: a copy that fails doesn't undo that, and can be done again later.
+        await client!.call('sync.copyOwn', chosen.copy).then(
+          (r) => setCopied({ ok: true, text: copiedText(r.copied, r.waiting) }),
+          (e) => setCopied({ ok: false, text: `The settings were not copied: ${message(e)} Copy them later under Shared or own.` }),
+        );
+      }
       setProjects((await client!.call('sync.projects', { scan: false })).projects);
       goTo(2);
     });
@@ -438,6 +456,14 @@ export function SyncSetup({ onClose }: { onClose(): void }) {
         <JoinProfiles info={matches} picks={picks} onChange={setPicks} />
         {picked?.problem && <span className="text-meta text-caution" data-sync-join-problem>{picked.problem}</span>}
       </div>
+      {lines && chosen && (
+        <div className="grid gap-1.5" data-sync-join-lines={linesFrom}>
+          <span className="text-ui font-semibold text-text">Seshboard’s own settings</span>
+          <span className="text-meta text-muted">Preferences, schedules, triggers, your canvases, memory and the rest. You can change each one later under Shared or own.</span>
+          <Select<JoinLines> label="Where Seshboard’s own settings come from" value={linesFrom} options={joinOptions(lines)} onChange={setLinesFrom} className={`${FIELD} h-7 w-full max-w-80 px-2.5 text-ui`} menuWidth={320} dataAttrs={{ 'data-sync-join-from': true }} />
+          {chosen.copy && <span className="text-meta text-muted">Copies {lineNames(lines, chosen.copy.lines)}.{chosen.copy.lines.includes('seshboard:schedule') ? ' Schedules come in paused.' : ''} The other settings are Shared.</span>}
+        </div>
+      )}
       {matches.devices.length > 1 && <p className="text-meta text-muted">In this sync: {matches.devices.filter((d) => !d.thisDevice).map((d) => d.name).join(', ')}.</p>}
       {!preview && !picked?.problem && <p className="text-ui text-muted">Comparing this device with the sync…</p>}
       {preview && <div className="grid gap-2">
@@ -528,6 +554,7 @@ export function SyncSetup({ onClose }: { onClose(): void }) {
         ))}
       </ol>
       {mustEncrypt && step === 0 && !join && <Notice tone="caution" className="mb-3">This repo is public. You can use it only with encryption on: the next steps ask for a passphrase.</Notice>}
+      {join && step === 2 && copied && <Notice tone={copied.ok ? 'info' : 'error'} className="mb-3" data-sync-join-copied>{copied.text}</Notice>}
       {body}
     </Dialog>
   );

@@ -16,7 +16,7 @@ Sync keeps your setup the same on every computer: Seshboard's own settings, your
 
 It also works with one computer, as [a backup that keeps itself up to date](#use-it-as-a-backup).
 
-<Screenshot name="settings-sync" alt="Settings on Sync and backup with sync on: the status line with the repo and Sync now, the list with Overview, Projects, Devices and Activity, and the Backup section under it" eager />
+<Screenshot name="settings-sync" alt="Settings on Sync and backup with sync on: the status line with the repo and Sync now, the list with Overview, Shared or own, Profiles, Projects, Devices and Activity, and the Backup section under it" eager />
 
 ## Open it
 
@@ -25,7 +25,7 @@ It also works with one computer, as [a backup that keeps itself up to date](#use
 
 ## What syncs
 
-You pick this when you set it up, and can change it later. Each group has a check box, and so does each line in it. A tool shows only when you have a profile of it.
+You pick this when you set it up, and can change it later. For the agents, each group has a check box, and so does each line in it. For Seshboard's settings, your canvases and memory, each line is [shared, this device's own, or off](#shared-own-or-off). A tool shows only when you have a profile of it.
 
 | Group | What's in it |
 |---|---|
@@ -52,7 +52,7 @@ A [schedule](/new-session/schedules/) runs on the computer it was made on. The o
 - **Every computer** is a choice under **Runs on** too. Each computer then starts its own session.
 - **Schedules you already had** go to the computer that made them, if that is clear. If not, [Upcoming](/sessions/upcoming/) and Home ask you once for all of them. Until you answer, they run on every computer.
 - **A computer that is off** doesn't hand its schedules over. When it missed runs, the others say when it was last seen, with **Run it here**.
-- **Schedules turned off under What to sync…** stay on this device as its own. Turn them on again and the synced schedules win: Seshboard first lists which ones here are replaced or removed. What you paused, changed or deleted here meanwhile doesn't go to your other devices. Your own versions stay in the history, with **Restore mine**. If nobody knows where a schedule runs, you are asked, and it doesn't run here until you pick.
+- **Schedules that are Own or Off** on a device stay its own. [Share them again](#go-back-to-shared) and you pick which version wins. Where a schedule runs, and whether it is paused, then follow the sync. If nobody knows where one runs, you are asked, and it doesn't run here until you pick.
 
 <Aside type="caution" title="Update Seshboard on every computer">
 Seshboard 1.6.0 and older don't know where a schedule runs. They get the schedules of an updated computer as paused, with the reason. A schedule can still run twice until that computer has synced. One set to **Every computer**, or made on a computer with the old version, runs on all computers with the old version.
@@ -79,7 +79,7 @@ First make an empty, private repo on GitHub or another Git host. Your computer m
 1. Click **Set up sync…**.
 2. **Where:** paste the address in **Private Git repo**, such as `git@github.com:you/agent-sync.git`. Seshboard checks it while you type. A repo with other files in it can't be used.
 3. **This device:** name this device, and pick the **Profiles to sync**. **Sync as** names the shared profile it becomes. Your other devices pick which of their profiles stands for it.
-4. **What:** untick what you don't want to sync.
+4. **What:** untick what you don't want to sync. For Seshboard's own settings, pick **Shared**, **Own** or **Off**.
 5. **Projects:** this step shows only when a project needs a choice. See [How projects match](#how-projects-match).
 6. **Protect:** turn on **Encrypt sync data** if you want it. A public repo needs it. See [Encryption](#encryption).
 7. **Review:** check your choices, with **Change** next to each, and click **Start syncing**.
@@ -98,11 +98,45 @@ On your second computer, set up sync with the same repo. Seshboard sees that it 
 2. **Profiles and first sync:** pick which shared profile each profile on this device stands for. Seshboard suggests one signed in to the same account first. Then look at how many items are **Different**, **New**, **Only here** and the **Same**, and pick what happens with them:
    - **Merge**: the newest version of each item wins. Things only on this device are kept and synced.
    - **Replace with synced**: this device's setup goes to a backup first, then it matches the sync.
+
+   Under **Seshboard's own settings**, pick the shared ones, keep this device's own, or copy another device's own.
 3. Click **Join**.
 4. **Projects:** for a synced project that isn't on this device, click **Clone here**, **Locate…** or **Ignore**. **Clone here** needs a GitHub repository and [Clone from GitHub](/projects/clone-from-github/) on.
 5. Click **Done**.
 
 </Steps>
+
+## Shared, own or off
+
+Not every setting fits every computer. Under **Shared or own**, on the Sync page, you choose for each of Seshboard's settings, your canvases and memory how this device syncs it:
+
+| Choice | What it does |
+|---|---|
+| **Shared** | The same on every device that shares it. A change on one reaches the others. |
+| **Own** | This device's version. It is backed up in the sync, and your other devices can copy it, but it changes nothing there. |
+| **Off** | Only on this device, and not in the sync. |
+
+The table shows the choice of every device. You change this device's here, and another device's on that device. **Preferences** and **App choices** hold things that often differ, such as notifications, sounds, your code editor and what agents may do in the browser. Seshboard suggests **Own** for them, and changes nothing by itself.
+
+**Own** starts from what this device uses now. The settings of Claude Code, Codex and GitHub Copilot have no such choice: they sync by [profile](#match-your-profiles).
+
+### Go back to Shared
+
+When this device's version differs from the shared one, Seshboard shows what differs and asks which to use:
+
+- **The shared version** replaces yours. What only this device has leaves it.
+- **The shared version, and add what only this device has** also sends those to your other devices.
+- **This device's version** becomes the shared one. Nothing is deleted on your other devices.
+
+Your version goes to a backup first. If it was **Own**, it also stays in the sync: **Use this device's own from before…** brings it back.
+
+### Copy another device's own
+
+Click **Copy from studio-mac…** and tick what you want. It replaces yours where both have an item, and what only this device has stays. The copied settings are **Own** here from then on, so nothing changes on your other devices. Schedules that weren't here yet come in paused.
+
+A computer you set up again can get its settings back the same way, also when you removed it from the device list.
+
+A device with Seshboard 1.6.0 keeps syncing what is shared, and never touches what is **Own** elsewhere. The table says **Not known** for it until you update it.
 
 ## Match your profiles
 
@@ -189,9 +223,10 @@ Project canvases, in `.seshboard/canvases`, don't sync this way. They travel wit
 
 ## The Sync page
 
-With sync on, the page starts with a status line and **Sync now**. The list on the left has five parts:
+With sync on, the page starts with a status line and **Sync now**. The list on the left has six parts:
 
 - **Overview**: what needs a fix on this device, and the settings of sync: **What to sync…**, the passphrase and the recovery key, and **Turn off sync…**.
+- **Shared or own**: how each device syncs Seshboard's own settings. See [Shared, own or off](#shared-own-or-off).
 - **Profiles**: which profile of each device stands for which shared one. See [Match your profiles](#match-your-profiles).
 - **Projects**: which ones match, and which need a folder. **Show only to fix** narrows the list.
 - **Devices**: each device with its system, its profiles, its Seshboard version and when it last synced. **Rename** this one, or pick **Remove from the device list…** in another's **⋯** menu. What it synced stays, and the device comes back when it syncs again.

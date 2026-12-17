@@ -58,7 +58,7 @@ import { ProfileColor, ProfilesSnapshot } from './profiles.ts';
 import { OptionalProviderSchema, ProviderDetection, ProviderQuota, ProvidersSnapshot, ProviderStatus, SessionProviderSchema } from './providers.ts';
 import { ClaudeUpdateState, ProviderUpdateState } from './claudeUpdate.ts';
 import { BackupSectionSchema, FolderMapping, ImportMode, ImportPreview } from './backup.ts';
-import { SYNC_PASSPHRASE_MIN, SyncActivityEntry, SyncApplied, SyncBackendInput, SyncComingBack, SyncDevice, SyncGitCheck, SyncGroupSchema, SyncHistoryEntry, SyncMatchPreview, SyncMatchTarget, SyncPreview, SyncProfilesInfo, SyncProject, SyncStatus, SyncUnlock, SyncWhatInfo } from './sync.ts';
+import { SYNC_PASSPHRASE_MIN, SyncActivityEntry, SyncApplied, SyncBackendInput, SyncDevice, SyncGitCheck, SyncGroupSchema, SyncHistoryEntry, SyncLineBack, SyncLineMode, SyncLinesInfo, SyncLinesShared, SyncMatchPreview, SyncMatchTarget, SyncPreview, SyncProfilesInfo, SyncProject, SyncStatus, SyncUnlock, SyncWhatInfo } from './sync.ts';
 import { LaterDraft, LaterItem, QueueAuto, QueueStarted, QueueWaitFor } from './later.ts';
 import { Schedule, ScheduleComputersSchema, ScheduleRunEvent, ScheduleRunsOnSchema, ScheduleSave, ScheduleSession } from './scheduleSchema.ts';
 import { AutomationSwitch, TRIGGER_OUTCOME_DAYS, Trigger, TriggerEvent, TriggerFitProfile, TriggerFitProposal, TriggerGhHealth, TriggerLookResult, TriggerNotice, TriggerOutcome, TriggerRepoInfo, TriggerSave, OffUntil, TriggerSettings, TriggerSettingsChange, TriggersState, TriggerSwitchScope, TriggerVersion } from './triggerSchema.ts';
@@ -2037,7 +2037,7 @@ export const contract = {
     /** Checks a Git repository with this device's own Git sign-in: reachable, empty or holding a sync, public or private. */
     'sync.checkGit': { params: z.object({ url: z.string().trim().min(1).max(2048) }), result: SyncGitCheck },
     /** The first sync on this device, before it is set up: what is different, new, only here and the same. */
-    'sync.preview': { params: z.object({ backend: SyncBackendInput, unlock: SyncUnlock.nullable().default(null), /** Matches picked in the dialog and not saved yet (`sync.setWhat` saves them). */ profiles: z.record(z.string(), z.string().max(100).nullable()).optional() }), result: SyncPreview },
+    'sync.preview': { params: z.object({ backend: SyncBackendInput, unlock: SyncUnlock.nullable().default(null), /** Matches picked in the dialog and not saved yet (`sync.setWhat` saves them). */ profiles: z.record(z.string(), z.string().max(100).nullable()).optional(), /** Seshboard's lines picked there: one that isn't Shared has no part in the first sync. */ modes: z.record(z.string().max(100), SyncLineMode).optional() }), result: SyncPreview },
     /** The profiles of every device and what they stand for; with a `backend`, of a sync this device is about to join. */
     'sync.profiles': { params: z.object({ join: z.object({ backend: SyncBackendInput, unlock: SyncUnlock.nullable().default(null) }).optional() }), result: SyncProfilesInfo },
     /** What matching a profile to another shared profile does here, item by item. Nothing is changed. */
@@ -2113,8 +2113,17 @@ export const contract = {
     'sync.resolveCanvas': { params: z.object({ itemId: z.string().min(1).max(200), choice: z.enum(['mine', 'theirs', 'both', 'aside']) }), result: z.object({ id: z.string().optional(), folder: z.string().optional() }) },
     /** What to sync: each group with its items, size and held items here, and each profile's "Sync as" name. */
     'sync.what': { params: z.object({}), result: SyncWhatInfo },
-    /** What ticking Schedules again would change here, to show before `sync.setWhat`. Looks at the sync first. */
-    'sync.schedulesAgain': { params: z.object({}), result: SyncComingBack },
+    /** Seshboard's lines and how each device syncs them; of the sync about to be joined with `join`. */
+    'sync.lines': { params: z.object({ join: z.object({ backend: SyncBackendInput, unlock: SyncUnlock.nullable().default(null) }).optional() }), result: SyncLinesInfo },
+    /** What these lines would change here as Shared again, to show before `sync.setWhat`. Looks at the sync first. */
+    'sync.linesShared': { params: z.object({ lines: z.array(z.string().max(100)).min(1).max(50) }), result: SyncLinesShared },
+    /**
+     * Copies lines of a device's own version here, after a backup; they are Own here from then on. What is only here
+     * stays. `waiting`: what couldn't come, as its project isn't on this device.
+     */
+    'sync.copyOwn': { params: z.object({ deviceId: z.string().min(1).max(100), lines: z.array(z.string().max(100)).min(1).max(50) }), result: z.object({ copied: z.number().int(), waiting: z.array(z.string()) }) },
+    /** Don't ask again whether lines that are off go on as this device's own. */
+    'sync.declineOwn': { params: z.object({}), result: z.object({}) },
     /** Turns groups on or off, and sets profiles' "Sync as" names (null leaves a profile out). */
     'sync.setWhat': {
       params: z.object({
@@ -2122,6 +2131,10 @@ export const contract = {
         profiles: z.record(z.string(), z.string().trim().min(1).max(60).nullable()).default({}),
         /** What to sync's single lines, by part key (`seshboard:trigger`): false turns one off. */
         parts: z.record(z.string().max(100), z.boolean()).default({}),
+        /** Seshboard's lines, by part key: Shared, Own or Off. */
+        modes: z.record(z.string().max(100), SyncLineMode).default({}),
+        /** For the lines that go Shared: which version wins. */
+        back: SyncLineBack.default('merge'),
       }),
       result: SyncWhatInfo,
     },

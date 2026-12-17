@@ -18,7 +18,8 @@ import { SeshboardSource } from './seshboardItems.ts';
 import { SharedSchedules } from './sharedSchedules.ts';
 import { SyncService } from './syncService.ts';
 import { SyncStateStore } from './syncState.ts';
-import { partOf } from './syncWiring.ts';
+import { lineModes } from './syncLines.ts';
+import { lineOf, partOf } from './syncWiring.ts';
 
 // Which computer runs a synced schedule, with two (or three) computers, each with its own database, scheduler and clone
 // of one real Git repository. Git in here takes a while on a busy CI runner.
@@ -99,7 +100,7 @@ function world() {
       vault: new SecretVault(memoryBridge()),
       sources: () => (old ? [seshboard] : [seshboard, shared]),
       partOn: (id) => state.what().parts[partOf(id).key] !== false,
-      ...(old ? {} : { schedules: shared }),
+      ...(old ? {} : { schedules: shared, lines: { of: lineOf, modes: () => lineModes(state.what()), sources: () => [seshboard] } }),
       appVersion: old ? '1.6.0' : '1.6.1',
       platform: 'darwin',
       defaultDeviceName: name,
@@ -139,7 +140,11 @@ function world() {
       cwd,
       /** Schedules under What to sync… (the handler of `sync.setWhat` does the same). */
       tick: (on: boolean) => service.changeWhat(() => state.setWhat({ ...state.what(), parts: { [SCHEDULES]: on } }), on ? (id) => partOf(id).key === SCHEDULES : null),
-      again: () => service.schedulesAgain((id) => schedules.get(id)?.paused ?? false),
+      again: async () => {
+        const { reached, lines } = await service.linesShared([SCHEDULES], (id) => schedules.get(id)?.paused ?? false);
+        const { key: _key, ...change } = lines[0]!;
+        return { reached, ...change };
+      },
       state,
       places,
       schedules,
@@ -616,7 +621,7 @@ describe('Schedules ticked again under What to sync…', () => {
     expect(mac.only().paused).toBe(true);
     await mac.tick(true);
     await settled(w, mac, pc);
-    expect(mac.state.comingBack()).toEqual([]);
+    expect(mac.state.comingBack()).toEqual({});
     for (const c of [mac, pc]) expect(c.only()).toMatchObject({ paused: false, runsOn: { name: 'involv-elio' } });
     expect(mac.shared.computers()).toMatchObject({ elsewhere: [id], ask: null });
     await w.until(at(10, 0, 15), mac, pc);
@@ -695,7 +700,7 @@ describe('Schedules ticked again under What to sync…', () => {
     await mac.tick(true);
     await mac.syncNow();
     expect(mac.only().paused).toBe(true);
-    expect(mac.state.comingBack()).not.toEqual([]);
+    expect(mac.state.comingBack()).not.toEqual({});
     mac.online();
     await settled(w, mac, pc);
     for (const c of [mac, pc]) expect(c.only()).toMatchObject({ paused: false, runsOn: { name: 'involv-elio' } });

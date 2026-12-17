@@ -1,4 +1,4 @@
-import { isSameOrInside, SYNC_PASSPHRASE_MIN, type SessionHostInfo, type SyncApplied, type SyncComingBack, type SyncDevice, type SyncGroup, type SyncIssue, type SyncProject, type SyncStatus } from '@seshboard/protocol/client';
+import { isSameOrInside, SYNC_PASSPHRASE_MIN, type SessionHostInfo, type SyncApplied, type SyncDevice, type SyncGroup, type SyncIssue, type SyncProject, type SyncStatus } from '@seshboard/protocol/client';
 
 /**
  * What Settings › Sync and backup, the sidebar footer, Home and a session's banner say about device sync (docs/device-sync.md).
@@ -322,22 +322,4 @@ export function whatSections<G extends { group: SyncGroup }>(groups: readonly G[
     title: s.title,
     groups: [...s.groups.flatMap((id) => groups.filter((g) => g.group === id)), ...(s.title === 'AI tools' ? groups.filter((g) => !named.has(g.group)) : [])],
   })).filter((s) => s.groups.length > 0);
-}
-
-/**
- * What ticking Schedules again does to the schedules here, for its question. Empty when nothing here is replaced or
- * removed: then there is nothing to ask.
- */
-export function comingBackLines(change: SyncComingBack): Array<{ kind: 'replaced' | 'removed' | 'added' | 'sent' | 'offline'; title: string; names: string }> {
-  const names = (list: ReadonlyArray<{ name: string }>) => list.map((s) => s.name).join(', ');
-  const count = (n: number, one: string, more: string) => (n === 1 ? `1 schedule ${one}` : `${n} schedules ${more}`);
-  const { replaced, removed, added, sent, reached } = change;
-  if (!replaced.length && !removed.length && reached) return [];
-  return [
-    ...(reached ? [] : [{ kind: 'offline' as const, title: 'Seshboard can’t reach the sync now.', names: 'This list is from the last sync. The schedules change once it answers.' }]),
-    ...(replaced.length ? [{ kind: 'replaced' as const, title: `${count(replaced.length, 'takes its', 'take their')} synced version`, names: replaced.map((s) => (s.pause ? `${s.name} (${s.pause === 'resumed' ? 'paused here, on in the sync' : 'on here, paused in the sync'})` : s.name)).join(', ') }] : []),
-    ...(removed.length ? [{ kind: 'removed' as const, title: `${count(removed.length, 'leaves', 'leave')} this device: deleted on another one`, names: names(removed) }] : []),
-    ...(added.length ? [{ kind: 'added' as const, title: `${count(added.length, 'comes', 'come')} here from the sync`, names: names(added) }] : []),
-    ...(sent.length ? [{ kind: 'sent' as const, title: `${count(sent.length, 'goes', 'go')} to your other devices`, names: names(sent) }] : []),
-  ];
 }

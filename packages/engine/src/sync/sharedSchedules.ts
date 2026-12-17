@@ -70,12 +70,12 @@ export function sameSchedule(a: LocalItem['files'] | null, b: LocalItem['files']
 }
 
 /**
- * What ticking Schedules again in What to sync changes on this computer, by name, so it shows before it happens. The
+ * What sharing Schedules again (What to sync) changes on this computer, by name, so it shows before it happens. The
  * same rules as `comingBack` in reconcile.ts. `paused`: whether a schedule is paused here. `folderHere`: whether a
  * synced folder is on this computer. Pure.
  */
-export function schedulesComingBack(input: { local: ReadonlyMap<string, LocalItem>; remote: ReadonlyMap<string, SyncItem>; base: ReadonlyMap<string, BaseEntry>; paused(id: string): boolean; folderHere(cwd: string): boolean }): Omit<SyncComingBack, 'reached'> {
-  const out: Omit<SyncComingBack, 'reached'> = { replaced: [], removed: [], added: [], sent: [] };
+export function schedulesComingBack(input: { local: ReadonlyMap<string, LocalItem>; remote: ReadonlyMap<string, SyncItem>; base: ReadonlyMap<string, BaseEntry>; paused(id: string): boolean; folderHere(cwd: string): boolean }): SyncComingBack {
+  const out: SyncComingBack = { replaced: [], removed: [], added: [], sent: [] };
   for (const itemId of [...new Set([...input.local.keys(), ...input.remote.keys()])].filter((i) => i.startsWith(SCHEDULE)).sort()) {
     const [mine, theirs] = [input.local.get(itemId), input.remote.get(itemId)];
     const id = decodeURIComponent(itemId.slice(SCHEDULE.length));

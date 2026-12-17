@@ -85,7 +85,7 @@ describe('reconcile', () => {
     const local = (text: string): LocalItem => ({ id, label: 'a', files: { 'a.json': text }, modified: 99 });
     const item = (text: string | null) => newVersion({ id, files: text === null ? null : { 'a.json': text }, updatedAt: 10, deviceId: 'other', label: 'a' });
     const go = (mine: LocalItem | null, theirs: SyncItem | null, base: SyncItem | null) =>
-      reconcile({ local: new Map(mine ? [[id, mine]] : []), remote: new Map(theirs ? [[id, theirs]] : []), base: new Map(base ? [[id, { version: base.version, hash: base.hash }]] : []), inScope: () => true, firstSync: 'merge', deviceId: 'me', now: 1000, mergeable: () => true, comingBack: () => true });
+      reconcile({ local: new Map(mine ? [[id, mine]] : []), remote: new Map(theirs ? [[id, theirs]] : []), base: new Map(base ? [[id, { version: base.version, hash: base.hash }]] : []), inScope: () => true, firstSync: 'merge', deviceId: 'me', now: 1000, mergeable: () => true, comingBack: () => 'merge' });
     const synced = item('synced');
     expect(go(local('mine'), synced, synced)).toMatchObject([{ type: 'import', localLost: { files: { 'a.json': 'mine' } } }]);
     expect(go(local('mine'), synced, null)).toMatchObject([{ type: 'import', localLost: {} }]);

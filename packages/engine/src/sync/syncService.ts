@@ -7,7 +7,9 @@ import {
   SYNC_PASSPHRASE_MIN,
   type SyncActivityEntry,
   type SyncApplied,
-  type SyncComingBack,
+  type SyncLineDevice,
+  type SyncLineMode,
+  type SyncLinesShared,
   type SyncDevice,
   type SyncGitCheck,
   type SyncHistoryEntry,
@@ -35,7 +37,8 @@ import { sameSchedule, schedulesComingBack, SHARED_SCHEDULE, type SharedSchedule
 import type { ProfileMatches } from './profileMatches.ts';
 import type { ProjectLinker } from './projectLinker.ts';
 import { sharedId } from './profileMap.ts';
-import { firstSyncGroups, reconcile, type BaseEntry, type FirstSync, type LocalItem } from './reconcile.ts';
+import { firstSyncGroups, reconcile, type BackMode, type BaseEntry, type FirstSync, type LocalItem } from './reconcile.ts';
+import { deviceScope, readScopes, scopeStore, writeOwn } from './ownVersions.ts';
 import type { SecretVault } from './secretVault.ts';
 import { applyIncluded, includedHash } from './heldItems.ts';
 import { SECRET_PLACEHOLDER } from './syncSecrets.ts';
@@ -76,6 +79,15 @@ export interface SyncServiceOptions {
    * off is out of scope: neither sent nor brought in, and never read as deleted.
    */
   partOn?(id: string): boolean;
+  /** Seshboard's lines (Shared, Own or Off): how each syncs here, and the sources of the ones on Own. */
+  lines?: {
+    /** The line an item belongs to; null for an agent's own file. */
+    of(id: string): string | null;
+    /** How each line syncs on this device, for its record. */
+    modes(): Record<string, SyncLineMode>;
+    /** Every source with such a line, whatever is chosen; a schedule as it is here, without where it runs. */
+    sources(): ItemSource[];
+  };
   /** Where each schedule runs (sharedSchedules.ts): hears what a round read, and what this device's record says of its runs. */
   schedules?: Pick<SharedSchedules, 'pulled' | 'runs'>;
   appVersion: string;
@@ -256,19 +268,155 @@ export class SyncService {
    * Changes What to sync (`apply`). The items of a line turned on again take the sync's version on the next sync that
    * reaches it. Between two rounds, so none runs half with the old choice.
    */
-  async changeWhat(apply: () => void, again: ((id: string) => boolean) | null): Promise<void> {
-    const local = again ? await this.localOf(again) : null;
-    while (this.running) await this.running.catch(() => {});
-    if (again && local) this.o.state.setComingBack([...new Set([...this.o.state.comingBack(), ...local.keys(), ...[...this.o.state.base().keys(), ...this.remoteIds].filter(again)])]);
-    apply();
+  async changeWhat(apply: () => void, again: ((id: string) => boolean) | null, how: BackMode = 'merge'): Promise<void> {
+    await this.alone(async () => {
+      if (again && this.o.state.backend()) {
+        const local = await this.localOf(again);
+        // What is here now stays: a line on Own in this device's own version, every line in a backup.
+        if (this.store) await this.keepOwn(this.store);
+        if (local.size) this.backup([...local.values()], 'shared', 'Backup before these settings are shared again');
+        const { state } = this.o;
+        const ids = new Set([...local.keys(), ...[...state.base().keys(), ...this.remoteIds].filter(again)]);
+        // Where a schedule runs, and whether it is paused, is always what the sync says.
+        state.setComingBack({ ...state.comingBack(), ...Object.fromEntries([...ids].map((id) => [id, how === 'mine' && id.startsWith(SHARED_SCHEDULE) ? 'merge' : how] as const)) });
+      }
+      apply();
+      // A line that isn't shared any more no longer waits for the shared version.
+      const { state } = this.o;
+      state.setComingBack(Object.fromEntries(Object.entries(state.comingBack()).filter(([id]) => this.o.partOn?.(id) ?? true)));
+    });
   }
 
-  /** What syncing schedules here again changes on this device, from the sync as it is now. */
-  async schedulesAgain(paused: (id: string) => boolean): Promise<SyncComingBack> {
+  // --- Own versions (ownVersions.ts) ---------------------------------------------------------------------------------
+
+  /** The items of the lines on Own here, and what the own version may say is gone. */
+  private async readOwn(): Promise<{ local: Map<string, LocalItem>; held: LocalRead['held']; covers(id: string): boolean }> {
+    const { lines } = this.o;
+    const modes = lines?.modes() ?? {};
+    const own = (id: string) => {
+      const line = lines?.of(id);
+      return !!line && modes[line] === 'own';
+    };
+    const local = new Map<string, LocalItem>();
+    const held: LocalRead['held'] = [];
+    const out = new Set<string>();
+    const under: string[] = [];
+    const sources = Object.values(modes).includes('own') ? lines!.sources() : [];
+    const included = this.o.state.includedHeld();
+    for (const source of sources) {
+      try {
+        const read = applyIncluded(await source.read(), included);
+        for (const item of read.items) if (own(item.id)) local.set(item.id, item);
+        for (const h of read.held) {
+          out.add(h.id);
+          if (own(h.id)) held.push(h);
+        }
+        for (const id of read.skipped) out.add(id);
+        under.push(...(read.skippedUnder ?? []));
+        // A folder with nothing in it may be one that isn't there now (a drive that is off): never read as all deleted.
+        if (!read.items.length && source.prefix !== 'seshboard/') under.push(source.prefix);
+      } catch (error) {
+        this.o.log('warn', `Sync: reading ${source.prefix} for this device's own version failed: ${(error as Error).message}`);
+        under.push(source.prefix);
+      }
+    }
+    return { local, held, covers: (id) => own(id) && !out.has(id) && !under.some((p) => id.startsWith(p)) && sources.some((s) => (s.owns ? s.owns(id) : id.startsWith(s.prefix))) };
+  }
+
+  /** Brings this device's own version in the sync up to what is here; how many items changed. */
+  private async saveOwn(store: SyncStore): Promise<{ changes: number; held: LocalRead['held'] }> {
+    const { local, held, covers } = await this.readOwn();
+    const changes = writeOwn({ store, device: { id: this.o.state.deviceId(), name: this.deviceName() }, local, covers, same: (mine, theirs) => sameItemFiles(mine.files, theirs.files ?? {}), now: this.now });
+    return { changes, held };
+  }
+
+  /** `saveOwn` outside a sync round: in a commit of its own, as the next round pulls before it commits. */
+  private async keepOwn(store: SyncStore): Promise<void> {
+    const { changes } = await this.saveOwn(store);
+    if (changes && this.backend) this.lastBackend = await this.backend.publish(`${this.deviceName()}: ${changes} of its own`, this.resolver());
+  }
+
+  /** How each of Seshboard's lines syncs on each device, and the own versions that are there; of a sync about to be joined with `join`. */
+  async lines(join?: { backend: SyncBackendInput; unlock: SyncUnlock | null }): Promise<SyncLineDevice[]> {
+    const store = join ? (await this.openFor(join.backend, join.unlock)).store : this.store;
+    const self = this.o.state.deviceId();
+    const modes = this.o.lines?.modes() ?? {};
+    const scopes = new Map((store ? readScopes(store) : []).map((s) => [s.owner.id, s]));
+    const own = (id: string): SyncLineDevice['own'] => {
+      const out: SyncLineDevice['own'] = {};
+      for (const item of scopes.get(id)?.items ?? []) {
+        const line = this.o.lines?.of(item.id);
+        if (line) out[line] = { items: (out[line]?.items ?? 0) + 1, at: Math.max(out[line]?.at ?? 0, item.updatedAt) };
+      }
+      return out;
+    };
+    const devices = (store?.readDevices() ?? []).filter((d) => d.id !== self);
+    const known = new Set([self, ...devices.map((d) => d.id)]);
+    return [
+      { id: self, name: this.deviceName(), thisDevice: true, listed: true, modes, own: own(self) },
+      ...devices.sort((a, b) => b.lastSyncedAt - a.lastSyncedAt).map((d) => ({ id: d.id, name: d.name, thisDevice: false, listed: true, modes: d.lines, own: own(d.id) })),
+      // One that left the device list: what it kept as its own is still here to copy.
+      ...[...scopes.values()].filter((s) => !known.has(s.owner.id)).map((s) => ({ id: s.owner.id, name: s.owner.name, thisDevice: false, listed: false, modes: null, own: own(s.owner.id) })),
+    ];
+  }
+
+  /** What these lines change here when they are Shared again, by name, from the sync as it is now. */
+  async linesShared(keys: readonly string[], paused: (id: string) => boolean): Promise<SyncLinesShared> {
     await this.syncNow('look');
-    const items = this.store?.readItems().items ?? new Map<string, SyncItem>();
+    const remote = this.store?.readItems().items ?? new Map<string, SyncItem>();
     const reached = !this.lastError && this.stateNow === 'idle';
-    return { reached, ...schedulesComingBack({ local: await this.localOf((id) => id.startsWith('seshboard/schedule/')), remote: items, base: this.o.state.base(), paused, folderHere: (cwd) => fromProjectRef(cwd, this.o.linker) !== null }) };
+    const of = (id: string) => this.o.lines?.of(id) ?? null;
+    const local = await this.localOf((id) => keys.includes(of(id) ?? ''));
+    const base = this.o.state.base();
+    const sources = this.o.lines?.sources() ?? [];
+    const here = (id: string) => sources.some((s) => (s.owns ? s.owns(id) : id.startsWith(s.prefix)));
+    return {
+      reached,
+      lines: keys.map((key) => {
+        if (key === 'seshboard:schedule') return { key, ...schedulesComingBack({ local, remote, base, paused, folderHere: (cwd) => fromProjectRef(cwd, this.o.linker) !== null }) };
+        const line: SyncLinesShared['lines'][number] = { key, replaced: [], removed: [], added: [], sent: [] };
+        for (const id of [...new Set([...local.keys(), ...remote.keys()])].sort()) {
+          if (of(id) !== key || !here(id)) continue;
+          const [mine, theirs] = [local.get(id), remote.get(id)];
+          const entry = { id, name: short(mine?.label ?? theirs!.label) };
+          if (!mine) theirs!.deleted || line.added.push(entry);
+          else if (!theirs || (theirs.deleted && !base.has(id))) line.sent.push(entry);
+          else if (theirs.deleted) line.removed.push(entry);
+          else if (theirs.hash !== contentHash(mine.files) && !sameItemFiles(mine.files, theirs.files ?? {})) line.replaced.push({ ...entry, pause: null });
+        }
+        return line;
+      }),
+    };
+  }
+
+  /**
+   * Copies lines of a device's own version here (`from`, or this device's own one from before). What is here goes to a
+   * backup and into this device's own version first, the copied lines are Own from then on (`own`), and an item only
+   * here stays. Answers what couldn't come: its project isn't on this device.
+   */
+  async copyOwn(from: string, keys: readonly string[], own: () => void): Promise<{ copied: number; waiting: string[] }> {
+    const store = this.requireStore();
+    const result = await this.alone(async () => {
+      const scope = readScopes(store).find((s) => s.owner.id === from);
+      const items = (scope?.items ?? []).filter((i) => keys.includes(this.o.lines?.of(i.id) ?? ''));
+      if (!scope || !items.length) throw new RpcError('NOT_FOUND', 'That own version isn’t in the sync any more.');
+      const local = await this.localOf((id) => keys.includes(this.o.lines?.of(id) ?? ''));
+      if (local.size) this.backup([...local.values()], 'copy', `Backup before copying from ${scope.owner.name}`);
+      own();
+      await this.keepOwn(store);
+      const waiting: string[] = [];
+      let copied = 0;
+      for (const item of items) {
+        const source = this.o.lines!.sources().find((s) => (s.owns ? s.owns(item.id) : item.id.startsWith(s.prefix)));
+        const outcome = source ? await source.write({ ...item, updatedAt: this.now }) : { deferred: 'Its project isn’t on this device' };
+        if (outcome.deferred) waiting.push(item.label);
+        else copied++;
+      }
+      this.o.state.log({ kind: 'setup', itemId: null, label: short(`Copied ${copied} ${copied === 1 ? 'item' : 'items'} from ${scope.owner.name}’s own version`), device: this.deviceName(), detail: null });
+      return { copied, waiting };
+    });
+    await this.syncNow('copy');
+    return result;
   }
 
   /** Runs a sync now; one already running gets one more after it. */
@@ -373,7 +521,7 @@ export class SyncService {
     if (!config || this.closed) return;
     this.stateNow = 'syncing';
     this.emit();
-    const comingBack = new Set(this.o.state.comingBack());
+    const comingBack = new Map(Object.entries(this.o.state.comingBack()));
     try {
       if (!this.backend) await this.open(config);
       const backend = this.backend!;
@@ -410,10 +558,10 @@ export class SyncService {
       } else this.o.linker.autoLink(this.syncedProjects());
 
       const online = !this.lastBackend.offline && this.lastBackend.waiting === 0;
-      this.o.schedules?.pulled({ online, at: this.now, remote, devices: store.readDevices(), creator: (id) => this.creatorOf(store, id, remote), comingBack });
+      this.o.schedules?.pulled({ online, at: this.now, remote, devices: store.readDevices(), creator: (id) => this.creatorOf(store, id, remote), comingBack: new Set(comingBack.keys()) });
 
       const sources = this.o.sources();
-      this.watchSources(sources);
+      this.watchSources([...sources, ...(Object.values(this.o.lines?.modes() ?? {}).includes('own') ? this.o.lines!.sources() : [])]);
       const gone = this.settleFolders(sources);
       const included = this.o.state.includedHeld();
       // A source that can't be read is left out of this sync: its items were not deleted.
@@ -459,7 +607,7 @@ export class SyncService {
         holds: (id, mine, theirs) => isCanvasItem(id) && canvasCodeDiffers(mine.files, theirs.files ?? {}),
         diverged: (theirs, base) => this.diverged(store, theirs, base, deviceId),
         equivalent: (mine, theirs) => sameItemFiles(mine.files, theirs.files ?? {}),
-        comingBack: (id) => comingBack.has(id),
+        comingBack: (id) => comingBack.get(id),
       });
       const conflictsBefore = this.o.state.canvasConflicts();
       const conflicts: Record<string, CanvasConflict> = {};
@@ -477,6 +625,7 @@ export class SyncService {
         restarts.set(key, entry);
       };
       let wrote = false;
+      const taken = new Set<string>();
       for (const action of actions) {
         try {
           if (action.type === 'settle') {
@@ -561,8 +710,9 @@ export class SyncService {
               continue;
             }
             if (action.item) bases.push({ id: action.item.id, version: action.item.version, hash: action.item.hash });
+            taken.add(action.local.id);
             noteRestart(outcome.restart, action.local.label);
-            this.o.state.log({ kind: 'removed', itemId: action.local.id, label: short(action.local.label), device: null, detail: 'Replace with synced: it is in the backup' });
+            this.o.state.log({ kind: 'removed', itemId: action.local.id, label: short(action.local.label), device: null, detail: 'It is in the backup' });
           }
         } catch (error) {
           const id = action.type === 'export' ? action.id : action.type === 'remove' ? action.local.id : action.item.id;
@@ -574,10 +724,10 @@ export class SyncService {
       this.o.state.setCanvasConflicts(conflicts);
       if (comingBack.size) {
         // Settled: the same on both sides, or done just now. What waits (its project isn't here) stays on the list.
-        const done = new Set(bases.map((b) => b.id));
+        const done = new Set([...bases.map((b) => b.id), ...taken]);
         const left = new Set(actions.map((a) => (a.type === 'export' ? a.id : a.type === 'remove' ? a.local.id : a.item.id)).filter((id) => !done.has(id)));
-        const rest = [...comingBack].filter((id) => !inScope(id) || left.has(id));
-        this.o.state.setComingBack(rest);
+        const rest = [...comingBack].filter(([id]) => !inScope(id) || left.has(id));
+        this.o.state.setComingBack(Object.fromEntries(rest));
         // A schedule nobody has yet is asked about once its pause is the sync's.
         if (rest.length < comingBack.size) this.again = true;
       }
@@ -585,6 +735,11 @@ export class SyncService {
       // A new match's first sync is over once nothing of it waits (a Codex session that uses the files holds some back).
       this.o.state.setPrefixFirstSync(Object.fromEntries(Object.entries(prefixFirst).filter(([prefix]) => [...deferred].some((id) => id.startsWith(prefix)))));
       this.o.state.setMatchCopies(Object.fromEntries(Object.entries(copies).filter(([id]) => deferred.has(id))));
+
+      // The lines on Own: this device's version, under this device.
+      const own = await this.saveOwn(store);
+      if (own.changes) wrote = true;
+      for (const h of own.held) if (!this.held.some((other) => other.id === h.id)) this.held.push(h);
 
       // Placeholders still in this device's files: tokens to add here.
       this.missingTokens = [];
@@ -598,19 +753,21 @@ export class SyncService {
       const mine = store.readDevices().find((d) => d.id === deviceId);
       const profileCount = new Set(sources.flatMap((s) => (/^(claude|codex|copilot)\//.test(s.prefix) ? [s.prefix] : []))).size;
       const profileMap = this.o.matches?.record(this.dataKey) ?? null;
-      if (wrote || applied.items.length || !mine || JSON.stringify(mine.profileMap) !== JSON.stringify(profileMap) || mine.name !== this.deviceName() || mine.appVersion !== this.o.appVersion || mine.profiles !== profileCount || (mine.scheduleRuns === null) !== !this.o.schedules || this.now - mine.lastSyncedAt > DEVICE_RECORD_EVERY_MS) {
-        store.writeDevice({ format: 1, id: deviceId, name: this.deviceName(), os: osOf(this.platform), appVersion: this.o.appVersion, readsFormat: ITEM_FORMAT, lastSyncedAt: this.now, profiles: profileCount, scheduleRuns: this.o.schedules?.runs() ?? null, profileMap });
+      const lines = this.o.lines?.modes() ?? null;
+      if (wrote || applied.items.length || !mine || JSON.stringify(mine.profileMap) !== JSON.stringify(profileMap) || JSON.stringify(mine.lines) !== JSON.stringify(lines) || mine.name !== this.deviceName() || mine.appVersion !== this.o.appVersion || mine.profiles !== profileCount || (mine.scheduleRuns === null) !== !this.o.schedules || this.now - mine.lastSyncedAt > DEVICE_RECORD_EVERY_MS) {
+        store.writeDevice({ format: 1, id: deviceId, name: this.deviceName(), os: osOf(this.platform), appVersion: this.o.appVersion, readsFormat: ITEM_FORMAT, lastSyncedAt: this.now, profiles: profileCount, scheduleRuns: this.o.schedules?.runs() ?? null, profileMap, lines });
         wrote = true;
       }
       // With an item from a newer Seshboard here, that Seshboard writes the README: this one would leave its items out.
       if (!problems.some((p) => p.problem === 'newer') && (await this.writeReadme(backend, store, current))) wrote = true;
       if (wrote) {
-        const changes = actions.filter((a) => a.type === 'export').length;
+        const exported = actions.filter((a) => a.type === 'export').length;
+        const changes = exported + own.changes;
         this.lastBackend = await backend.publish(`${this.deviceName()}: ${changes === 0 ? 'last sync' : `${changes} ${changes === 1 ? 'change' : 'changes'}`}`, resolve);
         if (this.lastBackend.error) throw new Error(this.lastBackend.error);
         // What the push's rebase brought in is read on one more round, right after. Where a schedule runs counts only once
         // it was read back, so that goes for a cloud drive's folder too.
-        if (changes > 0 && (backend.kind === 'git' || actions.some((a) => a.type === 'export' && a.id.startsWith(SHARED_SCHEDULE)))) this.again = true;
+        if (exported > 0 && (backend.kind === 'git' || actions.some((a) => a.type === 'export' && a.id.startsWith(SHARED_SCHEDULE)))) this.again = true;
       }
       this.refreshMatches(store);
       for (const entry of restarts.values()) applied.restart.push(entry);
@@ -823,7 +980,7 @@ export class SyncService {
     } catch {
       // None yet.
     }
-    const wanted = syncReadme({ items: items.values(), computers: store.readDevices().map((d) => ({ name: d.name, profiles: d.profileMap })), encrypted: store.codec.encrypted });
+    const wanted = syncReadme({ items: items.values(), computers: store.readDevices().map((d) => ({ name: d.name, profiles: d.profileMap, lines: d.lines })), encrypted: store.codec.encrypted });
     const update = readmeUpdate(before, wanted);
     if (!update) return false;
     writeWhole(path, update.text);
@@ -1024,7 +1181,7 @@ export class SyncService {
   }
 
   /** The first sync on this device: what is different, new, only here and the same. */
-  async preview(config: SyncBackendInput, unlock: SyncUnlock | null, picked?: Readonly<Record<string, string | null>>): Promise<SyncPreview> {
+  async preview(config: SyncBackendInput, unlock: SyncUnlock | null, picked?: Readonly<Record<string, string | null>>, modes: Readonly<Record<string, SyncLineMode>> = {}): Promise<SyncPreview> {
     const { store, encrypted } = await this.openFor(config, unlock);
     const remote = store?.readItems().items ?? new Map<string, SyncItem>();
     if (store) this.o.matches?.look(store, remote);
@@ -1033,7 +1190,7 @@ export class SyncService {
     const reads = await Promise.all(sources.map((s) => s.read().then((r) => applyIncluded(r, included))));
     const local = new Map(reads.flatMap((r) => r.items).map((i) => [i.id, i]));
     const out = new Set(reads.flatMap((r) => [...r.skipped, ...r.held.map((h) => h.id)]));
-    const inScope = (id: string) => !out.has(id) && sources.some((s) => (s.owns ? s.owns(id) : id.startsWith(s.prefix))) && (this.o.partOn?.(id) ?? true);
+    const inScope = (id: string) => !out.has(id) && sources.some((s) => (s.owns ? s.owns(id) : id.startsWith(s.prefix))) && (this.o.partOn?.(id) ?? true) && (modes[this.o.lines?.of(id) ?? ''] ?? 'shared') === 'shared';
     const groups = firstSyncGroups(local, remote, inScope, this.o.state.deviceId(), isMergeableJson, (mine, theirs) => sameItemFiles(mine.files, theirs.files ?? {}));
     return { encrypted, ...groups, held: reads.flatMap((r) => r.held.map(({ id, label, reason }) => ({ id, label, reason }))), devices: store ? store.readDevices().map((d) => d.name) : [] };
   }
@@ -1271,7 +1428,7 @@ export class SyncService {
 
   /** An item's versions: the current one and its history, newest first. */
   history(itemId: string): SyncHistoryEntry[] {
-    const store = this.requireStore();
+    const store = this.storeOf(itemId);
     const current = store.readItems().items.get(itemId);
     const devices = new Map(store.readDevices().map((d) => [d.id, d.name]));
     const all = [...(current ? [current] : []), ...store.history(itemId)];
@@ -1280,19 +1437,20 @@ export class SyncService {
 
   /** Makes an older version the current one again, on every device: written as a new change from this device. */
   async restore(itemId: string, version: string): Promise<void> {
-    const store = this.requireStore();
+    const store = this.storeOf(itemId);
+    const own = store !== this.store;
     await this.running?.catch(() => {});
     const old = store.history(itemId).find((v) => v.version === version);
     if (!old) throw new RpcError('NOT_FOUND', 'That version isn’t in the history any more.');
     const current = store.readItems().items.get(itemId) ?? null;
     const item = newVersion({ id: itemId, files: old.files, updatedAt: Math.max(this.now, (current?.updatedAt ?? 0) + 1), deviceId: this.o.state.deviceId(), label: old.label });
-    const source = this.o.sources().find((s) => (s.owns ? s.owns(itemId) : itemId.startsWith(s.prefix)));
+    const source = (own ? this.o.lines!.sources() : this.o.sources()).find((s) => (s.owns ? s.owns(itemId) : itemId.startsWith(s.prefix)));
     if (source) {
       const outcome = item.deleted ? await source.remove(itemId) : await source.write(item);
       if (outcome.deferred) throw new RpcError('UNAVAILABLE', `It can’t be restored here now: ${outcome.deferred}.`);
     }
     store.writeItem(item, current);
-    this.o.state.setBase([{ id: item.id, version: item.version, hash: item.hash }], this.now);
+    if (!own) this.o.state.setBase([{ id: item.id, version: item.version, hash: item.hash }], this.now);
     this.o.state.log({ kind: 'restored', itemId, label: short(item.label), device: this.deviceName(), detail: null });
     if (this.backend) this.lastBackend = await this.backend.publish(`${this.deviceName()}: restored ${item.label}`, this.resolver());
     this.emit();
@@ -1360,6 +1518,13 @@ export class SyncService {
     this.emit();
     void this.syncNow('canvas');
     return out;
+  }
+
+  /** Where an item's versions are: this device's own version for a line on Own, else the shared one. */
+  private storeOf(itemId: string): SyncStore {
+    const store = this.requireStore();
+    const line = this.o.lines?.of(itemId);
+    return line && this.o.lines!.modes()[line] === 'own' ? scopeStore(store, deviceScope(this.o.state.deviceId())) : store;
   }
 
   private requireStore(): SyncStore {

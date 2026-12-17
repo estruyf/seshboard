@@ -6582,6 +6582,11 @@
       "page": "settings/sync"
     },
     {
+      "id": "feature:device-sync-own",
+      "name": "Shared, Own or Off on each device in sync, for each of Seshboard's settings, your canvases and memory: a table of every device, which version wins asked before a line is shared again with a backup first, Copy from another device, and the same choice when joining",
+      "page": "settings/sync"
+    },
+    {
       "id": "feature:device-sync-encryption",
       "name": "Encrypted sync data with a passphrase and a recovery key, which a public repo needs",
       "page": "settings/sync"

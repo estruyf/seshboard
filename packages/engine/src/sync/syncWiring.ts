@@ -2,7 +2,7 @@ import { readdirSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { RpcError, SYNC_GROUPS, type Contract, type Handlers, type SyncGroup, type SyncWhatInfo } from '@seshboard/protocol';
+import { RpcError, SYNC_GROUPS, type Contract, type Handlers, type SyncGroup, type SyncLinesInfo, type SyncWhatInfo } from '@seshboard/protocol';
 import { LOCK_DIR } from '../providers/codex/codexInUse.ts';
 import type { ProfileStore } from '../profiles/profileStore.ts';
 import type { SettingsStores } from '../settings/settingsTransfer.ts';
@@ -16,6 +16,7 @@ import { CanvasSource } from './canvasItems.ts';
 import { ProfileMatches } from './profileMatches.ts';
 import { SeshboardSource } from './seshboardItems.ts';
 import { SHARED_SCHEDULE, SharedSchedules } from './sharedSchedules.ts';
+import { lineMode, lineModes, SESHBOARD_PARTS, SYNC_LINES, withLineModes } from './syncLines.ts';
 import type { SchedulePlaces } from '../schedules/schedulePlaces.ts';
 import { SyncService, type SyncServiceOptions } from './syncService.ts';
 import { SyncStateStore } from './syncState.ts';
@@ -81,27 +82,6 @@ export function toolShown(group: SyncGroup, providers: ReadonlySet<string>): boo
 }
 
 /**
- * Seshboard's own lines in What to sync, by item kind, in the order they show. Every one is listed, even with nothing
- * in it yet, so its switch can be set before the first item comes.
- */
-export const SESHBOARD_PARTS: Record<string, string> = {
-  preferences: 'Preferences',
-  themes: 'Themes',
-  choices: 'App choices',
-  project: 'Project defaults',
-  action: 'Actions',
-  schedule: 'Schedules',
-  trigger: 'Triggers',
-  pipeline: 'Pipelines',
-  prompt: 'Saved prompts',
-  'action-order': 'Order of actions',
-  later: 'Queue',
-  'browser-profile': 'Browser profiles',
-  bookmark: 'Bookmarks',
-  favorite: 'Favourites',
-};
-
-/**
  * The kind of item an id is, for What to sync's lines ("Skills", "CLAUDE.md and rules"): its key and its label. Pure.
  */
 export function partOf(id: string): { key: string; label: string } {
@@ -140,6 +120,13 @@ export function partOf(id: string): { key: string; label: string } {
   }
   return { key: `${tool}:other`, label: 'Other files' };
 }
+
+const LINE_KEYS = new Set(SYNC_LINES.map((l) => l.key));
+/** The line with a choice of Shared, Own or Off that an item belongs to; null for an agent's own file. */
+export const lineOf = (id: string): string | null => {
+  const { key } = partOf(id);
+  return LINE_KEYS.has(key) ? key : null;
+};
 
 /** A Codex thread is open while its writer lock file is there (see codexInUse.ts): its memories must not change then. */
 const codexLocked = (home: string) => {
@@ -214,6 +201,32 @@ export function createSync(deps: SyncDeps) {
     changed: (folder) => deps.canvasesChanged?.(folder),
   });
 
+  /**
+   * Seshboard's settings as a line on Own keeps them: the same entries, without where a schedule runs (an own schedule
+   * runs on its own device only) and with its real pause. One that comes in from another device's own version starts
+   * paused here, so nothing starts running twice because of a copy.
+   */
+  const ownSeshboard = new SeshboardSource({
+    shared: {
+      toSync: ({ runsOn: _runsOn, ...schedule }) => schedule,
+      fromSync: ({ runsOn: _runsOn, ...schedule }) => {
+        const here = deps.settingsStores.schedules?.get(String(schedule.id));
+        return here ? { ...schedule, paused: here.paused, pausedReason: here.pausedReason } : { ...schedule, paused: true, pausedReason: 'Copied from another device' };
+      },
+    },
+    stores: deps.settingsStores,
+    projects: linker,
+    appSettings: () => state.appSettings(),
+    applyAppSettings,
+    profiles: matches,
+    appVersion: deps.appVersion,
+    home: deps.home,
+    changed: () => deps.broadcast.settingsChanged(),
+  });
+
+  const personalMemory = () => new MemoryFolderSource({ prefix: PERSONAL_MEMORY, dir: () => deps.personalMemoryDir(), personal: true, home: deps.home, trash });
+  const projectMemories = () => [...linker.linked()].map(([projectId, root]) => new MemoryFolderSource({ prefix: projectMemoryPrefix(projectId), dir: () => deps.projectMemoryDir(root), personal: false, home: deps.home, trash }));
+
   const sources = (all: boolean, picked?: Readonly<Record<string, string | null>>): ItemSource[] => {
     const what = state.what();
     const on = (group: SyncGroup) => all || what.groups[group];
@@ -246,10 +259,8 @@ export function createSync(deps: SyncDeps) {
         }),
       );
     }
-    if (on('memory')) out.push(new MemoryFolderSource({ prefix: PERSONAL_MEMORY, dir: () => deps.personalMemoryDir(), personal: true, home: deps.home, trash }));
-    if (on('projectMemory')) {
-      for (const [projectId, root] of linker.linked()) out.push(new MemoryFolderSource({ prefix: projectMemoryPrefix(projectId), dir: () => deps.projectMemoryDir(root), personal: false, home: deps.home, trash }));
-    }
+    if (on('memory')) out.push(personalMemory());
+    if (on('projectMemory')) out.push(...projectMemories());
     if (on('seshboard')) out.push(seshboard, schedules);
     if (on('canvases') && deps.canvasesFolder) out.push(canvases);
     return out;
@@ -265,6 +276,11 @@ export function createSync(deps: SyncDeps) {
     matches,
     allSources: () => sources(true),
     partOn: (id) => state.what().parts[partOf(id).key] !== false,
+    lines: {
+      of: lineOf,
+      modes: () => lineModes(state.what()),
+      sources: () => [ownSeshboard, ...(deps.canvasesFolder ? [canvases] : []), personalMemory(), ...projectMemories()],
+    },
     schedules,
     appVersion: deps.appVersion,
     defaultDeviceName: syncComputerName(),
@@ -275,6 +291,21 @@ export function createSync(deps: SyncDeps) {
     env: deps.env,
     ...deps.service,
   });
+
+  /** Seshboard's lines for Settings › Sync and backup › Shared or own. */
+  const linesInfo = async (join?: Parameters<SyncService['lines']>[0]): Promise<SyncLinesInfo> => {
+    const devices = await service.lines(join);
+    const counts = new Map<string, number>();
+    for (const [prefix, c] of await service.counts()) {
+      for (const item of prefix === SHARED_SCHEDULE ? [] : c.items) {
+        const line = lineOf(item.id);
+        if (line) counts.set(line, (counts.get(line) ?? 0) + 1);
+      }
+    }
+    const what = state.what();
+    const lines = SYNC_LINES.map(({ key, label, suggest }) => ({ key, label, count: counts.get(key) ?? 0, mode: lineMode(what, key), suggest: suggest ?? null }));
+    return { lines, devices, offer: state.backend() && !state.ownOffered() ? lines.filter((l) => l.mode === 'off' && l.count > 0).map((l) => l.key) : [] };
+  };
 
   const whatInfo = async (): Promise<SyncWhatInfo> => {
     const what = state.what();
@@ -303,8 +334,11 @@ export function createSync(deps: SyncDeps) {
       if (group === 'seshboard') {
         // Every line of Seshboard's, in a fixed order: one with nothing in it yet can still be switched off.
         const all = Object.entries(SESHBOARD_PARTS).map(([kind, label]) => parts.get(`seshboard:${kind}`) ?? { key: `seshboard:${kind}`, label, count: 0, bytes: 0, enabled: what.parts[`seshboard:${kind}`] !== false });
-        return { group, enabled: what.groups[group], items, bytes, held, parts: all };
+        return { group, enabled: what.groups[group], items, bytes, held, parts: all.map((part) => ({ ...part, mode: lineMode(what, part.key) })) };
       }
+      // Memory and your canvases are a line each, also with nothing in them yet.
+      const line = SYNC_LINES.find((l) => l.group === group);
+      if (line) return { group, enabled: what.groups[group], items, bytes, held, parts: [{ ...(parts.get(line.key) ?? { key: line.key, count: 0, bytes: 0, enabled: what.parts[line.key] !== false }), label: line.label, mode: lineMode(what, line.key) }] };
       return { group, enabled: what.groups[group], items, bytes, held, parts: [...parts.values()] };
     });
     const profiles = deps.profiles.exportEntries().map((e) => ({
@@ -349,7 +383,10 @@ export function createSync(deps: SyncDeps) {
     | 'sync.resolveCanvas'
     | 'sync.what'
     | 'sync.setWhat'
-    | 'sync.schedulesAgain'
+    | 'sync.lines'
+    | 'sync.linesShared'
+    | 'sync.copyOwn'
+    | 'sync.declineOwn'
     | 'sync.setAppSettings'
     | 'sync.prepareEncryption'
     | 'sync.newRecoveryKey'
@@ -357,12 +394,16 @@ export function createSync(deps: SyncDeps) {
   > = {
     'sync.status': () => service.status(),
     'sync.checkGit': ({ url }) => service.checkGit(url),
-    'sync.preview': ({ backend, unlock, profiles }) => service.preview(backend, unlock, profiles),
+    'sync.preview': ({ backend, unlock, profiles, modes }) => service.preview(backend, unlock, profiles, modes),
     'sync.profiles': ({ join }) => service.profiles(join),
     'sync.previewMatch': ({ profileId, to }) => service.previewMatch(profileId, to),
     'sync.setMatch': ({ profileId, to, mode }) => service.setMatch(profileId, to, mode),
     'sync.keepAccounts': ({ key }) => service.keepAccounts(key),
-    'sync.setUp': (params) => service.setUp({ backend: params.backend, mode: params.mode, encryption: params.encryption, unlock: params.unlock, ...(params.deviceName ? { deviceName: params.deviceName } : {}) }),
+    'sync.setUp': (params) => {
+      // Setting up shows Shared, Own and Off: nothing to ask later.
+      state.setOwnOffered();
+      return service.setUp({ backend: params.backend, mode: params.mode, encryption: params.encryption, unlock: params.unlock, ...(params.deviceName ? { deviceName: params.deviceName } : {}) });
+    },
     'sync.includeHeld': ({ itemId }) => service.includeHeld(itemId),
     'sync.now': async () => {
       await service.syncNow('now');
@@ -422,12 +463,18 @@ export function createSync(deps: SyncDeps) {
     },
     'sync.resolveCanvas': ({ itemId, choice }) => service.resolveCanvas(itemId, choice),
     'sync.what': () => whatInfo(),
-    'sync.schedulesAgain': () => service.schedulesAgain((id) => deps.settingsStores.schedules?.get(id)?.paused ?? false),
-    'sync.setWhat': async ({ groups, profiles, parts }) => {
+    'sync.lines': ({ join }) => linesInfo(join),
+    'sync.linesShared': ({ lines }) => service.linesShared(lines, (id) => deps.settingsStores.schedules?.get(id)?.paused ?? false),
+    'sync.copyOwn': async ({ deviceId, lines }) => service.copyOwn(deviceId, lines, () => state.setWhat(withLineModes(state.what(), Object.fromEntries(lines.map((key) => [key, 'own' as const]))))),
+    'sync.declineOwn': () => {
+      state.setOwnOffered();
+      return {};
+    },
+    'sync.setWhat': async ({ groups, profiles, parts, modes, back }) => {
       const what = state.what();
       // While sync is on, a match changes with a backup and a first sync of its own (`sync.setMatch`).
       if (state.backend() && Object.entries(profiles ?? {}).some(([id, name]) => matches.nameOf(id) !== name)) throw new RpcError('INVALID', 'Match the profile in Settings › Sync and backup › Profiles.');
-      const next = { groups: { ...what.groups, ...groups }, profiles: { ...what.profiles, ...profiles }, parts: { ...what.parts, ...parts } };
+      const next = withLineModes({ ...what, groups: { ...what.groups, ...groups }, profiles: { ...what.profiles, ...profiles }, parts: { ...what.parts, ...parts } }, modes);
       // One name per tool: two profiles syncing as one would write each other's files.
       const entries = deps.profiles.exportEntries();
       const seen = new Map<string, string>();
@@ -438,10 +485,10 @@ export function createSync(deps: SyncDeps) {
         if (seen.has(key)) throw new RpcError('INVALID', `${seen.get(key)} and ${e.name} both sync as “${name}”. Give one of them another name.`);
         seen.set(key, e.name);
       }
-      // Schedules on again: the synced ones win over what changed here meanwhile. Other lines still settle by time.
-      const on = (w: typeof what) => w.groups.seshboard && w.parts['seshboard:schedule'] !== false;
-      const again = state.backend() !== null && !on(what) && on(next);
-      await service.changeWhat(() => state.setWhat(next), again ? (id) => partOf(id).key === 'seshboard:schedule' : null);
+      // A line Shared again: what changed here meanwhile was for this device only, so `back` says which version wins.
+      const again = new Set(SYNC_LINES.flatMap(({ key }) => (lineMode(what, key) !== 'shared' && lineMode(next, key) === 'shared' ? [key] : [])));
+      await service.changeWhat(() => state.setWhat(next), again.size ? (id) => again.has(partOf(id).key) : null, back);
+      if (Object.keys(modes).length) state.setOwnOffered();
       service.queue('what', 0);
       return whatInfo();
     },

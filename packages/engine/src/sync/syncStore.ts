@@ -55,6 +55,11 @@ export interface DeviceRecord {
    * that device goes by names alone.
    */
   profileMap: DeviceProfile[] | null;
+  /**
+   * How each of Seshboard's lines syncs there, by part key: `shared`, `own` or `off`. Any other word is a newer
+   * Seshboard's. Null from an older one, which doesn't say.
+   */
+  lines: Record<string, string> | null;
 }
 
 /** How files are named and sealed: readable JSON, or encrypted with the data key. */
@@ -301,6 +306,7 @@ export class SyncStore {
             profiles: typeof raw.profiles === 'number' ? raw.profiles : null,
             scheduleRuns: readRuns(raw.scheduleRuns),
             profileMap: parseDeviceProfiles(raw.profileMap),
+            lines: readLines(raw.lines),
           },
         ];
       } catch {
@@ -335,6 +341,11 @@ export class SyncStore {
     }
     return { files, bytes };
   }
+}
+
+function readLines(raw: unknown): DeviceRecord['lines'] {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  return Object.fromEntries(Object.entries(raw).filter((e): e is [string, string] => typeof e[1] === 'string'));
 }
 
 function readRuns(raw: unknown): DeviceRecord['scheduleRuns'] {

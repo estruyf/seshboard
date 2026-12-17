@@ -4,7 +4,7 @@ import { ConfirmDialog } from '../ConfirmDialog.tsx';
 import { Menu } from '../Menu.tsx';
 import { FIELD } from '../ui/fieldStyles.ts';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { SyncActivityEntry, SyncDevice, SyncIssue, SyncProject, SyncStatus } from '@seshboard/protocol/client';
+import type { SyncActivityEntry, SyncDevice, SyncIssue, SyncLinesInfo, SyncProject, SyncStatus } from '@seshboard/protocol/client';
 import { useMinute } from '../focus/useMinute.ts';
 import { restartIdleForSync, useSync, type SyncTab } from '../../state/syncStore.ts';
 import { deviceDetail, isProjectIgnored, isProjectToFix, NO_SETTLING, projectStateText, settleHide, settlePrune, settleRestore, statusLine, syncedAgo, visibleIssues, type IssueSettling } from '../../state/syncView.ts';
@@ -13,6 +13,7 @@ import { openUpcoming } from '../../state/upcomingStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { Notice } from '../ui/Notice.tsx';
 import { SyncDialogs } from './SyncDialogs.tsx';
+import { OwnOffer, SyncLines, useSyncLines } from './SyncLines.tsx';
 import { SyncProfiles, useSyncProfiles } from './SyncProfiles.tsx';
 import { ChooseClone, message, ProjectFixActions, SyncBlock, SyncRow, useSyncClient, usePathText, type IssueSettle, type SyncClient } from './syncParts.tsx';
 
@@ -113,6 +114,7 @@ function SyncOn({ status }: { status: SyncStatus }) {
   const { devices, projects, activity, reload } = useSyncLists(client, status);
   const { issues, settle } = useSettledIssues(status.issues);
   const profiles = useSyncProfiles(client, status);
+  const lines = useSyncLines(client, status);
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const tab = useSync((s) => s.tab);
@@ -140,6 +142,7 @@ function SyncOn({ status }: { status: SyncStatus }) {
   const shared = profiles.info?.shared.length ?? 0;
   const tabs: Array<{ id: SyncTab; label: string; detail: string; tone?: string }> = [
     { id: 'overview', label: 'Overview', detail: issues.length ? `${issues.length} to fix` : 'Nothing to fix', tone: issues.length ? 'text-caution' : undefined },
+    { id: 'lines', label: 'Shared or own', detail: lines.info ? `${lines.info.lines.filter((l) => l.mode === 'own').length || 'None'} on Own here` : '' },
     { id: 'profiles', label: 'Profiles', detail: profileIssues ? `${profileIssues} to fix` : profiles.info ? `${shared} shared` : '', tone: profileIssues ? 'text-caution' : undefined },
     { id: 'projects', label: 'Projects', detail: toFix.length ? `${toFix.length} not linked here` : `${projects.filter((p) => p.state === 'linked').length} matched`, tone: toFix.length ? 'text-caution' : undefined },
     { id: 'devices', label: 'Devices', detail: `${devices.length} ${devices.length === 1 ? 'device' : 'devices'}` },
@@ -181,7 +184,7 @@ function SyncOn({ status }: { status: SyncStatus }) {
 
       <div className="@container pb-6">
         <div className="grid grid-cols-[180px_minmax(0,1fr)] items-start gap-6 @max-[640px]:grid-cols-1">
-          <nav aria-label="Sync" className="grid gap-0.5 @max-[640px]:grid-cols-5 @max-[640px]:gap-1 @max-[460px]:grid-cols-3" data-sync-tabs>
+          <nav aria-label="Sync" className="grid gap-0.5 @max-[640px]:grid-cols-3 @max-[640px]:gap-1 @max-[460px]:grid-cols-3" data-sync-tabs>
             {tabs.map((t) => {
               const selected = tab === t.id;
               return (
@@ -200,7 +203,8 @@ function SyncOn({ status }: { status: SyncStatus }) {
             })}
           </nav>
           <div className="min-w-0" data-sync-panel={tab}>
-            {tab === 'overview' && <SyncOverview status={status} issues={issues} settle={settle} projects={projects} client={client} onChanged={reload} onShow={setTab} />}
+            {tab === 'overview' && <SyncOverview status={status} issues={issues} settle={settle} projects={projects} client={client} onChanged={reload} onShow={setTab} lines={lines.info} onLines={lines.reload} />}
+            {tab === 'lines' && <SyncLines info={lines.info} error={lines.error} client={client} onChanged={lines.reload} />}
             {tab === 'profiles' && <SyncProfiles info={profiles.info} error={profiles.error} onChange={profiles.setInfo} />}
             {tab === 'projects' && <SyncProjects projects={projects} toFix={toFix} client={client} onChanged={reload} />}
             {tab === 'devices' && (
@@ -233,7 +237,7 @@ function SyncOn({ status }: { status: SyncStatus }) {
 }
 
 /** What needs you, the notices, and the settings of the sync: what to sync, profiles, encryption, turning it off. */
-function SyncOverview({ status, issues, settle, projects, client, onChanged, onShow }: { status: SyncStatus; issues: SyncIssue[]; settle: IssueSettle; projects: SyncProject[]; client: SyncClient | null; onChanged(): void; onShow(tab: SyncTab): void }) {
+function SyncOverview({ status, issues, settle, projects, client, onChanged, onShow, lines, onLines }: { status: SyncStatus; issues: SyncIssue[]; settle: IssueSettle; projects: SyncProject[]; client: SyncClient | null; onChanged(): void; onShow(tab: SyncTab): void; lines: SyncLinesInfo | null; onLines(): void }) {
   const open = useSync((s) => s.open);
   const notices = useSync((s) => s.notices);
   const [restarting, setRestarting] = useState(false);
@@ -277,14 +281,17 @@ function SyncOverview({ status, issues, settle, projects, client, onChanged, onS
         </p>
       )}
 
+      <OwnOffer info={lines} client={client} onChanged={onLines} />
+
       <SyncBlock title="Settings" attr="data-sync-links">
         <ul className="grid gap-0.5">
-          <SyncRow title="What to sync" detail="Each tool, and each part of it, on or off." actions={<Button size="sm" onClick={() => open('what')} data-sync-open-what>What to sync…</Button>} />
+          <SyncRow title="What to sync" detail="Each tool, and each part of it. Seshboard’s own settings can be shared, this device’s own, or off." actions={<Button size="sm" onClick={() => open('what')} data-sync-open-what>What to sync…</Button>} />
           <SyncRow
             title="Schedules"
             detail="Each one runs on one computer, the one it was made on. The others show it. Runs on in its editor moves it, or runs it on every computer."
             actions={<Button size="sm" onClick={() => openUpcoming({ kind: 'schedules' })} data-sync-schedules>Show schedules</Button>}
           />
+          <SyncRow title="Shared or own" detail="How each device syncs Seshboard’s settings, and copying one device’s own to this one." actions={<Button size="sm" onClick={() => onShow('lines')} data-sync-open-lines>Shared or own…</Button>} />
           <SyncRow title="Profiles" detail="Which profile of each device stands for which shared one." actions={<Button size="sm" onClick={() => onShow('profiles')} data-sync-open-profiles>Profiles…</Button>} />
           {status.encrypted && (
             <>

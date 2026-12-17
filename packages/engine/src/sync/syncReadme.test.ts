@@ -5,7 +5,7 @@ import { README_VERSION, readmeUpdate, readmeVersion, syncReadme } from './syncR
 const items = (ids: string[], deleted: string[] = []) => [...ids.map((id) => ({ id, deleted: false })), ...deleted.map((id) => ({ id, deleted: true }))];
 
 /** Computers of an older Seshboard, that don't say which profile is which. */
-const named = (...names: string[]) => names.map((name) => ({ name, profiles: null }));
+const named = (...names: string[]) => names.map((name) => ({ name, profiles: null, lines: null }));
 
 /** A sync with a bit of everything, as two computers might list it. */
 const FIXTURE_IDS = [
@@ -63,14 +63,17 @@ describe('the sync README', () => {
   it('lists which profile of each computer is which shared profile, without the accounts', () => {
     const profile = (localName: string, folder: string, shared: string | null, account: string | null = null) => ({ tool: 'claude' as const, profileId: localName.toLowerCase(), localName, folder, shared, account });
     const computers = [
-      { name: 'MacBook', profiles: [profile('Personal', '~/.claude', 'Personal', 'aaa'), profile('Work', '~/.claude-work', 'Work'), profile('Remote', '~/.claude-remote', null)] },
-      { name: 'Desk PC', profiles: [profile('Personal', '~/.claude', 'work', 'bbb')] },
-      { name: 'Old one', profiles: null },
+      { name: 'MacBook', profiles: [profile('Personal', '~/.claude', 'Personal', 'aaa'), profile('Work', '~/.claude-work', 'Work'), profile('Remote', '~/.claude-remote', null)], lines: { 'seshboard:preferences': 'own', memory: 'off' } },
+      { name: 'Desk PC', profiles: [profile('Personal', '~/.claude', 'work', 'bbb')], lines: { 'seshboard:preferences': 'shared', memory: 'a-newer-word' } },
+      { name: 'Old one', profiles: null, lines: null },
     ];
     const text = syncReadme({ items: items(FIXTURE_IDS), computers, encrypted: false });
     expect(text).toContain('| Shared profile | Desk PC | MacBook |');
     expect(text).toContain('| Personal (Claude Code) | Not synced | Personal in `~/.claude` |');
     expect(text).toContain('| Work (Claude Code) | Personal in `~/.claude` | Work in `~/.claude-work` |');
+    expect(text).toContain('| Settings | Desk PC | MacBook |');
+    expect(text).toContain('| Preferences | Shared | Own |');
+    expect(text).toContain('| Personal memory |   | Off |');
     expect(text).not.toMatch(/aaa|bbb|Remote/);
     expect(syncReadme({ items: items(FIXTURE_IDS), computers: [...computers].reverse(), encrypted: false })).toBe(text);
     expect(syncReadme({ items: items(FIXTURE_IDS), computers, encrypted: true })).not.toMatch(/Desk PC|claude-work/);

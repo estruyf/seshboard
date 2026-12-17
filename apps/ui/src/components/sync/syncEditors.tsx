@@ -1,5 +1,6 @@
 import { KeyRound, ShieldAlert } from 'lucide-react';
-import { SYNC_PASSPHRASE_MIN, type SyncGroup, type SyncUnlock, type SyncWhatInfo } from '@seshboard/protocol/client';
+import { SYNC_PASSPHRASE_MIN, type SyncGroup, type SyncLineMode, type SyncUnlock, type SyncWhatInfo } from '@seshboard/protocol/client';
+import { editedMode } from '../../state/syncLines.ts';
 import { sizeText, whatSections } from '../../state/syncView.ts';
 import { FIELD } from '../ui/fieldStyles.ts';
 import { Button } from '../ui/Button.tsx';
@@ -7,6 +8,7 @@ import { Checkbox } from '../ui/Checkbox.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { SectionHeader } from '../ui/SectionHeader.tsx';
 import { Switch } from '../ui/Toggle.tsx';
+import { ModeSelect } from './SyncLines.tsx';
 import { usePathText } from './syncParts.tsx';
 
 const TOOL_NAME = { claude: 'Claude Code', codex: 'Codex', copilot: 'GitHub Copilot', antigravity: 'Antigravity', vibe: 'Vibe' } as const;
@@ -74,10 +76,54 @@ export function ProfilesEditor({ info, edits, onChange }: { info: SyncWhatInfo; 
   );
 }
 
-/** What to sync's choices: groups on or off, and single lines (by part key) off within a group. */
+/** What to sync's choices: groups on or off, single lines (by part key) off within a group, and Seshboard's lines Shared, Own or Off. */
 export interface WhatEdits {
   groups: Partial<Record<SyncGroup, boolean>>;
   parts: Record<string, boolean>;
+  modes: Record<string, SyncLineMode>;
+}
+
+export const NO_EDITS: WhatEdits = { groups: {}, parts: {}, modes: {} };
+
+type WhatGroup = SyncWhatInfo['groups'][number];
+
+/** One of Seshboard's own groups: each line is Shared, this device's own, or off. The group's choice sets all of them. */
+function ModeGroup({ group: g, edits, onChange }: { group: WhatGroup; edits: WhatEdits; onChange(edits: WhatEdits): void }) {
+  const modes = new Set(g.parts.map((p) => editedMode(p, edits.modes)));
+  const set = (keys: readonly string[], mode: SyncLineMode) => onChange({ ...edits, modes: { ...edits.modes, ...Object.fromEntries(keys.map((key) => [key, mode])) } });
+  const name = GROUP_INFO[g.group].name;
+  const only = g.parts.length === 1 ? g.parts[0]! : null;
+  return (
+    <div className="grid gap-1 rounded-lg bg-text/6 p-3" data-sync-group={g.group}>
+      <div className="flex items-center gap-3 pr-1">
+        <span className="min-w-0 flex-1">
+          <span className="block text-ui font-semibold text-text">{name}</span>
+          <span className="block text-meta text-muted">
+            {g.items} {g.items === 1 ? 'item' : 'items'} · {sizeText(g.bytes)}
+            {g.held > 0 && ` · ${g.held} held back`}
+          </span>
+        </span>
+        <ModeSelect line={only?.key ?? `group:${g.group}`} label={only ? name : `all of ${name}`} value={modes.size === 1 ? [...modes][0]! : null} onChange={(mode) => set(g.parts.map((p) => p.key), mode)} />
+      </div>
+      {!only && (
+        <ul className="grid">
+          {g.parts.map((part) => {
+            const mode = editedMode(part, edits.modes);
+            return (
+              <li key={part.key} className="flex items-center gap-3 rounded-md py-0.5 pr-1 hover:bg-border/45" data-sync-part={part.key}>
+                <span className={`min-w-0 flex-1 truncate text-ui ${mode === 'off' ? 'text-muted' : 'text-text'}`}>{part.label}</span>
+                <span className={`shrink-0 text-meta tabular-nums ${mode === 'off' ? 'text-faint' : 'text-muted'}`}>
+                  {part.count} · {sizeText(part.bytes)}
+                </span>
+                <ModeSelect line={part.key} label={part.label} value={mode} onChange={(next) => set([part.key], next)} />
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {GROUP_INFO[g.group].note && <p className="pt-1 text-meta text-faint">{GROUP_INFO[g.group].note}</p>}
+    </div>
+  );
 }
 
 /**
@@ -102,7 +148,9 @@ export function WhatEditor({ info, edits, onChange }: { info: SyncWhatInfo; edit
       {whatSections(info.groups).map((section) => (
         <section key={section.title} className="grid gap-2" data-sync-what-section={section.title}>
           <SectionHeader as="h3">{section.title}</SectionHeader>
+          {section.groups.some(hasModes) && <p className="text-meta text-muted">Shared is the same on every device that shares it. Own is this device’s version, kept in the sync too. Off stays only here.</p>}
           {section.groups.map((g) => {
+        if (hasModes(g)) return <ModeGroup key={g.group} group={g} edits={edits} onChange={onChange} />;
         const on = groups[g.group] ?? g.enabled;
         const partOn = (key: string, enabled: boolean) => edits.parts[key] ?? enabled;
         const offParts = g.parts.filter((p) => !partOn(p.key, p.enabled)).length;
@@ -148,9 +196,11 @@ export function WhatEditor({ info, edits, onChange }: { info: SyncWhatInfo; edit
   );
 }
 
-/** "174 items, 3.6 MB" for what is on (groups on, and their lines on). */
+const hasModes = (g: WhatGroup) => g.parts.length > 0 && g.parts.every((p) => p.mode);
+
+/** "174 items, 3.6 MB" for what is on (groups on, and their lines on; Seshboard's that are Shared or Own). */
 export function whatTotal(info: SyncWhatInfo, edits: WhatEdits): string {
-  const parts = info.groups.filter((g) => edits.groups[g.group] ?? g.enabled).flatMap((g) => g.parts.filter((p) => edits.parts[p.key] ?? p.enabled));
+  const parts = info.groups.flatMap((g) => g.parts.filter((p) => (p.mode ? editedMode(p, edits.modes) !== 'off' : (edits.groups[g.group] ?? g.enabled) && (edits.parts[p.key] ?? p.enabled))));
   const items = parts.reduce((n, p) => n + p.count, 0);
   return `${items} ${items === 1 ? 'item' : 'items'}, ${sizeText(parts.reduce((n, p) => n + p.bytes, 0))}`;
 }
@@ -201,11 +251,3 @@ export function NewPassphrase({ value, onChange }: { value: { first: string; sec
 }
 
 export const passphraseReady = (value: { first: string; second: string }) => value.first.length >= SYNC_PASSPHRASE_MIN && value.first === value.second;
-
-/** Whether these edits turn Schedules on again (its line, or the whole Seshboard group). */
-export function schedulesAgain(info: SyncWhatInfo, edits: WhatEdits): boolean {
-  const group = info.groups.find((g) => g.group === 'seshboard');
-  const part = group?.parts.find((p) => p.key === 'seshboard:schedule');
-  if (!group || !part) return false;
-  return !(group.enabled && part.enabled) && (edits.groups.seshboard ?? group.enabled) && (edits.parts[part.key] ?? part.enabled);
-}

@@ -15,7 +15,7 @@ export interface RestartNotice {
 export type SyncDialog = 'setup' | 'what' | 'passphrase' | 'recovery' | 'turnOff' | 'unlock';
 
 /** The parts of Settings › Sync and backup, in the list on the left. */
-export type SyncTab = 'overview' | 'profiles' | 'projects' | 'devices' | 'activity';
+export type SyncTab = 'overview' | 'lines' | 'profiles' | 'projects' | 'devices' | 'activity';
 
 interface SyncState {
   /** Sync's state from the engine; null until the first answer. */

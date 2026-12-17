@@ -95,12 +95,49 @@ export const SyncPreview = z.object({
 });
 export type SyncPreview = z.infer<typeof SyncPreview>;
 
+/**
+ * How one of Seshboard's lines in What to sync goes on a device: `shared` (every device on Shared has the same), `own`
+ * (this device's version, in the sync under this device) or `off` (it stays here, not in the sync).
+ */
+export const SyncLineMode = z.enum(['shared', 'own', 'off']);
+export type SyncLineMode = z.infer<typeof SyncLineMode>;
+
+/**
+ * What happens to this device's version when a line goes Shared again: `replace` (only the shared version stays here),
+ * `merge` (the shared version wins, and what is only here goes to the other devices) or `mine` (this device's version
+ * becomes the shared one; nothing is deleted on another device).
+ */
+export const SyncLineBack = z.enum(['replace', 'merge', 'mine']);
+export type SyncLineBack = z.infer<typeof SyncLineBack>;
+
+/** One device in Settings › Sync and backup › Shared or own. */
+export const SyncLineDevice = z.object({
+  id: z.string(),
+  name: z.string(),
+  thisDevice: z.boolean(),
+  /** False: it left the device list, and only its own version is still in the sync. */
+  listed: z.boolean(),
+  /** How each line syncs there, by line key: a `SyncLineMode`, or another word from a newer Seshboard. Null: an older Seshboard, which doesn't say. */
+  modes: z.record(z.string(), z.string()).nullable(),
+  /** The own versions the sync has of it, by line key, also of a line it shares now. */
+  own: z.record(z.string(), z.object({ items: z.number().int(), at: z.number() })),
+});
+export type SyncLineDevice = z.infer<typeof SyncLineDevice>;
+
+/** Settings › Sync and backup › Shared or own: Seshboard's lines, and how each device syncs them. */
+export const SyncLinesInfo = z.object({
+  /** `count`: the items it holds on this device. `suggest`: why Own fits it better on most devices. */
+  lines: z.array(z.object({ key: z.string(), label: z.string(), count: z.number().int(), mode: SyncLineMode, suggest: z.string().nullable() })),
+  devices: z.array(SyncLineDevice),
+  /** Lines that are off here, to ask once whether to keep them as this device's own. Empty once you answered. */
+  offer: z.array(z.string()),
+});
+export type SyncLinesInfo = z.infer<typeof SyncLinesInfo>;
+
 const ComingBackEntry = z.object({ id: z.string(), name: z.string() });
 
-/** What ticking Schedules again in What to sync changes on this device (the synced version wins). */
+/** What a line that goes Shared again changes on this device, when the shared version wins. */
 export const SyncComingBack = z.object({
-  /** The sync answered. If not, this is from its last copy here. */
-  reached: z.boolean(),
   /** Differs from the synced one, which replaces it. `pause`: what the synced one does to its pause here. */
   replaced: z.array(ComingBackEntry.extend({ pause: z.enum(['paused', 'resumed']).nullable() })),
   /** Deleted on another device meanwhile: it goes here too. */
@@ -111,6 +148,14 @@ export const SyncComingBack = z.object({
   sent: z.array(ComingBackEntry),
 });
 export type SyncComingBack = z.infer<typeof SyncComingBack>;
+
+/** What going Shared again changes on this device, for each line. */
+export const SyncLinesShared = z.object({
+  /** The sync answered. If not, this is from its last copy here. */
+  reached: z.boolean(),
+  lines: z.array(SyncComingBack.extend({ key: z.string() })),
+});
+export type SyncLinesShared = z.infer<typeof SyncLinesShared>;
 
 export const SyncDevice = z.object({
   id: z.string(),
@@ -173,7 +218,7 @@ export const SyncWhatInfo = z.object({
       held: z.number().int(),
       /** What the group holds, by kind ("Skills", "settings.json"), with how many and their size. */
       /** Each line can be turned off on its own (`enabled`): an item of a line that is off isn't sent or brought in. */
-      parts: z.array(z.object({ key: z.string(), label: z.string(), count: z.number().int(), bytes: z.number().int(), enabled: z.boolean() })),
+      parts: z.array(z.object({ key: z.string(), label: z.string(), count: z.number().int(), bytes: z.number().int(), enabled: z.boolean(), /** One of Seshboard's lines: how it syncs here. */ mode: SyncLineMode.optional() })),
     }),
   ),
   profiles: z.array(z.object({ profileId: z.string(), provider: z.enum(['claude', 'codex', 'copilot', 'antigravity', 'vibe']), name: z.string(), syncAs: z.string().nullable(), folder: z.string().nullable(), builtIn: z.boolean() })),

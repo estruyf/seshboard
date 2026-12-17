@@ -1,5 +1,6 @@
 import { plainFileName, type SyncItem } from './itemFormat.ts';
 import { sharedId, type DeviceProfile } from './profileMap.ts';
+import { SYNC_LINES } from './syncLines.ts';
 
 /*
  * The README.md at the top of a Git sync repository (docs/device-sync.md, The README): what the repository is, what is
@@ -236,6 +237,17 @@ const TOOL_NAMES: Record<string, string> = { claude: 'Claude Code', codex: 'Code
 export interface ReadmeComputer {
   name: string;
   profiles: readonly DeviceProfile[] | null;
+  /** How Seshboard's lines sync there, by line key; null: an older Seshboard didn't say. */
+  lines: Readonly<Record<string, string>> | null;
+}
+
+/** How each of Seshboard's lines syncs on each computer, as a table; none while every computer shares them all. */
+function linesTable(computers: readonly ReadmeComputer[]): string[] {
+  const known = computers.filter((c) => c.lines !== null).sort((a, b) => byCode(a.name, b.name) || byCode(JSON.stringify(a.lines), JSON.stringify(b.lines)));
+  const word: Record<string, string> = { shared: 'Shared', own: 'Own', off: 'Off' };
+  if (!known.some((c) => SYNC_LINES.some(({ key }) => (c.lines![key] ?? 'shared') !== 'shared'))) return [];
+  const rows = SYNC_LINES.map(({ key, label }) => `| ${label} | ${known.map((c) => word[c.lines![key] ?? ''] ?? ' ').join(' | ')} |`);
+  return ['### Shared or own', '', 'Seshboard’s own settings on each computer. Shared: the version in `items/`. Own: that computer’s version, kept under its folder in `scopes/`. Off: it stays on that computer.', '', `| Settings | ${known.map((c) => plain(c.name) || ' ').join(' | ')} |`, `| --- |${' --- |'.repeat(known.length)}`, ...rows, ''];
 }
 
 /** Which profile of each computer stands for which shared profile, as a table. Never the accounts. */
@@ -286,6 +298,7 @@ export function syncReadme(input: { items: Iterable<Pick<SyncItem, 'id' | 'delet
     '- `items/` holds one file per item: a settings file, a skill, an agent, a memory. Different items never clash. When two computers change the same item, the newer change wins everywhere and the other version goes to `history/`. JSON settings files merge key by key.',
     '- `history/` keeps the 20 newest earlier versions of each item.',
     '- A deleted item stays in `items/` as a delete marker (`"deleted": true`), so the other computers take it off too. A file that is missing is never read as a delete.',
+    '- `scopes/` holds what a computer keeps as its own (Own in What to sync), one folder per computer. No other computer applies it, unless you copy it there.',
     '- `devices/` has one file per computer, and `seshboard-sync.json` says how this repository is laid out.',
     '- Logins, transcripts and tokens never sync. A token in a settings file is replaced by a placeholder, and each computer keeps its own.',
     '',
@@ -314,7 +327,7 @@ export function syncReadme(input: { items: Iterable<Pick<SyncItem, 'id' | 'delet
   else {
     const names = [...new Set(input.computers.map((c) => c.name.trim()).filter(Boolean))].sort(byCode);
     if (!names.length) push('None yet.', '');
-    else push(...names.map((name) => `- ${plain(name)}`), '', ...profileTable(input.computers));
+    else push(...names.map((name) => `- ${plain(name)}`), '', ...profileTable(input.computers), ...linesTable(input.computers));
   }
 
   push(

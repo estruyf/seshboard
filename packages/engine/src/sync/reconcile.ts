@@ -33,6 +33,13 @@ export interface BaseEntry {
 
 export type FirstSync = 'merge' | 'replace';
 
+/**
+ * How a line of What to sync goes Shared again. `merge`: the sync's version wins where both have an item, and what is
+ * only here goes to the others. `replace`: what is only here leaves this device. `mine`: this device's version wins
+ * where it has one. None of them deletes anything on another device.
+ */
+export type BackMode = 'merge' | 'replace' | 'mine';
+
 export type SyncAction =
   /** Write this device's version (a tombstone when `files` is null) as the new current one. */
   | { type: 'export'; id: string; label: string; files: ItemFiles | null; updatedAt: number; previous: SyncItem | null; lost?: SyncItem }
@@ -83,9 +90,9 @@ export interface ReconcileInput {
   /**
    * Whether this device didn't sync the item for a while (its line in What to sync was off) and does again: the sync's
    * version wins, also its delete of an item this device synced before, and this device's own goes to history. What was
-   * changed, paused or deleted here meanwhile was for this device only.
+   * changed, paused or deleted here meanwhile was for this device only. With `mine` this device's version wins instead.
    */
-  comingBack?(id: string): boolean;
+  comingBack?(id: string): BackMode | undefined;
 }
 
 const hashOf = (item: LocalItem) => contentHash(item.files);
@@ -120,10 +127,13 @@ export function reconcile(input: ReconcileInput): SyncAction[] {
       continue;
     }
 
-    if (input.comingBack?.(id)) {
+    const back = input.comingBack?.(id);
+    if (back) {
       const localLost = L && lHash !== B?.hash ? L : null;
       // Only here (a tombstone of something this device never synced is no delete of this one): it goes to the others.
-      if (!R || (R.deleted && !B)) actions.push(exportLocal());
+      if (!R || (R.deleted && !B)) {
+        actions.push(back === 'replace' && L ? { type: 'remove', local: L, item: R } : exportLocal());
+      } else if (back === 'mine' && L) actions.push(exportLocal());
       else actions.push({ type: 'import', item: R, localLost });
       continue;
     }

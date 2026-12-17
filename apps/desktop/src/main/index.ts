@@ -8044,24 +8044,34 @@ function syncDriver(win: BrowserWindow) {
     if (!(await wait(has('[data-sync-status="idle"]'), 60_000))) return 'sync did not settle after Start syncing';
     return null;
   };
-  return { js, click, type, wait, has, openSync, turnOff, setUpPlain };
+  /** Picks an option of a Select by its label. */
+  const choose = async (select: string, option: string): Promise<boolean> => {
+    await click(select);
+    const found = `[...document.querySelectorAll('[role="option"]')].find((o) => o.textContent.includes(${JSON.stringify(option)}))`;
+    if (!(await wait(`!!${found}`, 3_000))) return false;
+    await js(`${found}.click()`);
+    return true;
+  };
+  return { js, click, type, wait, has, choose, openSync, turnOff, setUpPlain };
 }
 
 /**
  * Plays another device in a smoke sync repository: clones it aside, writes that device's record and the items given
- * (in the format the engine reads), and pushes. Only ever a bare repository inside the throwaway profile.
+ * (in the format the engine reads; `own`: its own versions), and pushes. Only ever a bare repository inside the throwaway profile.
  */
-function pushAsOtherDevice(repo: string, work: string, items: Array<{ id: string; kind: string; files: Record<string, string>; label: string; parent?: string }>, record: Record<string, unknown> = {}, more: Array<{ id: string } & Record<string, unknown>> = []): void {
+function pushAsOtherDevice(repo: string, work: string, items: Array<{ id: string; kind: string; files: Record<string, string>; label: string; parent?: string }>, record: Record<string, unknown> = {}, more: Array<{ id: string } & Record<string, unknown>> = [], own: Array<{ id: string; kind: string; files: Record<string, string>; label: string }> = []): void {
   const gitIn = (...args: string[]) => execFileSync('git', args, { cwd: work, encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
   rmSync(work, { recursive: true, force: true });
   execFileSync('git', ['clone', '--quiet', repo, work]);
   const now = Date.now();
   mkdirSync(join(work, 'items'), { recursive: true });
   mkdirSync(join(work, 'devices'), { recursive: true });
-  for (const item of items) {
+  mkdirSync(join(work, 'scopes', 'device-smoke-other-device', 'items'), { recursive: true });
+  for (const [folder, item] of [...items.map((i) => ['items', i] as const), ...own.map((i) => ['scopes/device-smoke-other-device/items', { ...i, parent: undefined }] as const)]) {
     const name = `${item.id.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 80).toLowerCase()}-${createHash('sha256').update(item.id).digest('hex').slice(0, 10)}`;
-    writeFileSync(join(work, 'items', `${name}.json`), `${JSON.stringify({ format: 1, id: item.id, kind: item.kind, version: randomUUID(), updatedAt: now, deviceId: 'smoke-other-device', deleted: false, files: item.files, label: item.label, ...(item.parent ? { parent: item.parent } : {}) })}\n`);
+    writeFileSync(join(work, folder, `${name}.json`), `${JSON.stringify({ format: 1, id: item.id, kind: item.kind, version: randomUUID(), updatedAt: now, deviceId: 'smoke-other-device', deleted: false, files: item.files, label: item.label, ...(item.parent ? { parent: item.parent } : {}) })}\n`);
   }
+  if (own.length) writeFileSync(join(work, 'scopes', 'device-smoke-other-device', 'scope.json'), `${JSON.stringify({ format: 1, kind: 'device', id: 'smoke-other-device', name: 'Smoke PC' })}\n`);
   writeFileSync(join(work, 'devices', 'smoke-other-device.json'), `${JSON.stringify({ format: 1, id: 'smoke-other-device', name: 'Smoke PC', os: 'windows', appVersion: '1.6.0', readsFormat: 1, lastSyncedAt: now - 4 * 60_000, profiles: 2, ...record })}\n`);
   for (const device of more) writeFileSync(join(work, 'devices', `${device.id}.json`), `${JSON.stringify({ format: 1, os: 'macos', appVersion: '1.6.0', readsFormat: 1, lastSyncedAt: now - 26 * 3_600_000, profiles: 1, ...device })}\n`);
   gitIn('add', '--all');
@@ -8091,12 +8101,7 @@ async function runSyncProfilesStep(win: BrowserWindow): Promise<string> {
   engine.connect(port1);
   const client = createClientRpc<Contract>(mainPortTransport(port2), { timeoutMs: 30_000 });
   const schedules: string[] = [];
-  const pick = async (select: string, value: string) => {
-    await d.click(select);
-    if (!(await d.wait(`[...document.querySelectorAll('[role="option"]')].some((o) => o.textContent.includes(${JSON.stringify(value)}))`, 3_000))) return false;
-    await d.js(`[...document.querySelectorAll('[role="option"]')].find((o) => o.textContent.includes(${JSON.stringify(value)})).click()`);
-    return true;
-  };
+  const pick = d.choose;
   try {
     const failed = await d.setUpPlain(repo);
     if (failed) return failed;
@@ -8503,35 +8508,142 @@ async function syncSchedules(win: BrowserWindow): Promise<string> {
   const shared = items().find((i) => i.id === `shared-schedule/${theirs}`);
   const to = (JSON.parse(shared?.files['shared.json'] ?? '{}') as { places?: Array<{ to: { id?: string } }> }).places;
   if (!to || to[0]?.to.id === 'smoke-other-device' || to[1]?.to.id !== 'smoke-other-device') return `the move is not in the repository: ${JSON.stringify(to)}`;
-  // Schedules unticked, one paused here, then ticked again: the question names it, and the synced one wins.
-  const tick = async () => {
+  // Schedules off, one paused here, then Shared again: the question names it, and the synced one wins.
+  const setSchedules = async (mode: 'Shared' | 'Off') => {
     if (!(await d.openSync())) return false;
     await d.click('[data-sync-open-what]');
-    if (!(await d.wait(d.has('[data-sync-part-on="seshboard:schedule"]'), 30_000))) return false;
-    await d.click('[data-sync-part-on="seshboard:schedule"]');
+    if (!(await d.wait(d.has('[data-sync-what] [data-sync-line-mode="seshboard:schedule"]'), 30_000))) return false;
+    if (!(await d.choose('[data-sync-what] [data-sync-line-mode="seshboard:schedule"]', mode))) return false;
     await d.click('[data-sync-what-save]');
     return true;
   };
-  const closed = `!${d.has('[data-sync-what-dialog]')} && !${d.has('[data-sync-schedules-again]')}`;
+  const closed = `!${d.has('[data-sync-what-dialog]')} && !${d.has('[data-sync-back-dialog]')}`;
   const upcoming = async () => {
     await d.click('[data-close-settings]');
     await d.click('[data-upcoming-nav]');
     return d.wait(row(theirs), 5_000);
   };
-  if (!(await tick()) || !(await d.wait(closed, 30_000))) return 'What to sync… did not turn Schedules off';
+  if (!(await setSchedules('Off')) || !(await d.wait(closed, 30_000))) return 'What to sync… did not turn Schedules off';
   if (!(await upcoming()) || !(await menu(theirs, '[data-schedule-menu-pause]')) || !(await d.wait(`${row(theirs)}.innerText.includes('Paused')`, 5_000))) return 'could not pause the schedule while Schedules was off';
-  if (!(await tick())) return 'What to sync… did not open again';
-  if (!(await d.wait(`document.querySelector('[data-sync-schedules-again] [data-sync-again="replaced"]')?.innerText.includes('Smoke: runs on the PC (paused here, on in the sync)')`, 30_000))) return `ticking Schedules again did not say what it replaces: ${String(await d.js("document.querySelector('[data-sync-schedules-again]')?.innerText ?? 'no question'"))}`;
+  if (!(await setSchedules('Shared'))) return 'What to sync… did not open again';
+  if (!(await d.wait(`document.querySelector('[data-sync-back-dialog="replace"] [data-sync-again="replaced"]')?.innerText.includes('Smoke: runs on the PC (paused here, on in the sync)')`, 30_000))) return `sharing Schedules again did not say what it replaces: ${String(await d.js("document.querySelector('[data-sync-back-dialog]')?.innerText ?? 'no question'"))}`;
   await shot(win, 'sync-schedules-again.png');
   await lightShot(win, 'sync-schedules-again-light.png');
-  await d.click('[data-sync-schedules-again] [data-confirm]');
-  if (!(await d.wait(closed, 30_000))) return 'Sync schedules did not close the question';
+  await d.click('[data-sync-back-confirm]');
+  if (!(await d.wait(closed, 30_000))) return 'Share did not close the question';
   if (!(await upcoming()) || !(await d.wait(`!${row(theirs)}.innerText.includes('Paused')`, 30_000))) return 'the synced schedule did not replace the one paused here';
   for (const id of [theirs, unclear]) if (!(await menu(id, '[data-schedule-menu-delete]')) || !(await d.wait(`!${row(id)}`, 3_000))) return `could not delete ${id}`;
   await d.click('[data-upcoming-kind="all"]');
   if (!(await d.openSync()) || !(await d.turnOff())) return 'Turn off sync… did not turn it off';
   await d.click('[data-close-settings]');
-  return 'ok: the PC’s schedule said Runs on Smoke PC with no run planned here, the undecided one was asked about, the editor had Runs on, Run on this computer moved it here through the sync, and Schedules ticked again asked before the synced one replaced the one paused here';
+  return 'ok: the PC’s schedule said Runs on Smoke PC with no run planned here, the undecided one was asked about, the editor had Runs on, Run on this computer moved it here through the sync, and Schedules shared again asked before the synced one replaced the one paused here';
+}
+
+/**
+ * Shared, Own or Off for Seshboard's lines, with saved prompts: the table says how each device syncs them (an older one:
+ * not known). On Own a change here goes under this device and the shared prompt stays. Shared again asks which version
+ * wins first. Another device's own prompts are copied, which leaves the shared one alone. Joining offers the same
+ * choice (looked at, then cancelled). Deletes the prompts and turns sync off at the end.
+ */
+async function runSyncLinesStep(win: BrowserWindow): Promise<string> {
+  if (!process.env.SESHBOARD_SMOKE_DEMO) return 'ok: skipped outside the demo home (it syncs what is in ~/.claude)';
+  const d = syncDriver(win);
+  const root = join(app.getPath('userData'), 'smoke-sync-lines');
+  const repo = join(root, 'lines.git');
+  rmSync(root, { recursive: true, force: true });
+  mkdirSync(repo, { recursive: true });
+  initSyncRepo(repo);
+  const { port1, port2 } = new MessageChannelMain();
+  engine.connect(port1);
+  const client = createClientRpc<Contract>(mainPortTransport(port2), { timeoutMs: 60_000 });
+  const scope = { kind: 'global' as const };
+  const made = ['smoke-shared', 'smoke-pc'];
+  const save = (text: string, id?: string) => client.call('savedPrompts.save', { prompt: { ...(id ? { id } : {}), name: 'Smoke shared', text, scope } });
+  const text = async (id: string) => (await client.call('savedPrompts.list', {})).prompts.find((p) => p.id === id)?.text ?? null;
+  const inRepo = (where: string) => {
+    const files = execFileSync('git', ['--git-dir', repo, 'ls-tree', '-r', '--name-only', 'HEAD'], { encoding: 'utf8' }).trim().split('\n').filter((f) => f.startsWith(where) && f.includes('/items/') === where.startsWith('scopes/'));
+    const items = files.filter((f) => f.endsWith('.json') && !f.endsWith('scope.json')).map((f) => JSON.parse(execFileSync('git', ['--git-dir', repo, 'show', `HEAD:${f}`], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })) as { id: string; files?: Record<string, string> });
+    const item = items.find((i) => i.id === 'seshboard/prompt/global/smoke-shared');
+    return item?.files ? (JSON.parse(item.files['prompt.json']!) as { text: string }).text : null;
+  };
+  const mine = '[data-sync-line="seshboard:prompt"] [data-sync-line-mode="seshboard:prompt"]';
+  const modeIs = (mode: string) => d.wait(`document.querySelector('${mine}')?.dataset.value === '${mode}' && !${d.has('[data-sync-back-dialog]')}`, 60_000);
+  try {
+    const failed = await d.setUpPlain(repo);
+    if (failed) return failed;
+    await save('Shared text');
+    await client.call('sync.now', {});
+    if (inRepo('items/') !== 'Shared text') return 'the prompt is not in the sync';
+    const at = Date.now();
+    const prompt = (id: string, name: string, body: string) => ({ id: `seshboard/prompt/global/${id}`, kind: 'seshboard', label: `Prompt ${name}`, files: { 'prompt.json': `${JSON.stringify({ id, name, text: body, createdAt: at, updatedAt: at }, null, 2)}\n` } });
+    pushAsOtherDevice(repo, join(root, 'other'), [], { lines: { 'seshboard:preferences': 'own', 'seshboard:prompt': 'own', memory: 'off' } }, [{ id: 'smoke-old', name: 'Smoke old one' }], [prompt('smoke-pc', 'Smoke PC’s own', 'From the PC')]);
+    await client.call('sync.now', {});
+    await d.click('[data-sync-tab="lines"]');
+    const cell = (device: string) => `document.querySelector('[data-sync-line="seshboard:prompt"] [data-sync-line-device="${device}"]')?.innerText`;
+    if (!(await d.wait(`${cell('smoke-other-device')}?.startsWith('Own')`, 10_000))) return `the table does not say the PC keeps its own prompts: ${String(await d.js(`${cell('smoke-other-device')} ?? 'no cell'`))}`;
+    if (!(await d.js(`${cell('smoke-old')}?.includes('Not known')`))) return 'the table does not say an older Seshboard’s choice is not known';
+    if (!(await modeIs('shared'))) return 'Saved prompts is not Shared here';
+    await shot(win, 'sync-lines.png');
+    await lightShot(win, 'sync-lines-light.png');
+    const [width = 1280, height = 820] = win.getSize();
+    win.setSize(900, height);
+    const narrow = await d.wait(d.has('[data-sync-lines="narrow"]'), 5_000);
+    const fits = await d.js("(() => { const t = document.querySelector('[data-sync-lines]'); return t.scrollWidth <= t.clientWidth + 1; })()");
+    await shot(win, 'sync-lines-narrow.png');
+    win.setSize(width, height);
+    await settle(win);
+    if (!narrow || !fits) return `the table does not fit a small window (${narrow ? 'narrow, but too wide' : 'still in columns'})`;
+
+    // Own: a change here goes under this device, and the shared one stays.
+    if (!(await d.choose(mine, 'Own')) || !(await modeIs('own'))) return 'the line did not go Own';
+    await save('My own text', 'smoke-shared');
+    await client.call('sync.now', {});
+    if (inRepo('items/') !== 'Shared text') return `a change on Own reached the shared prompt: ${inRepo('items/')}`;
+    if (inRepo('scopes/') !== 'My own text') return `the own version is not in the sync: ${inRepo('scopes/')}`;
+    // Shared again: which version wins is asked first, and Cancel changes nothing.
+    if (!(await d.choose(mine, 'Shared'))) return 'the line has no Shared';
+    if (!(await d.wait(`document.querySelector('[data-sync-back-dialog="replace"] [data-sync-again="replaced"]')?.innerText.includes('Smoke shared')`, 30_000))) return `sharing again did not say what it replaces: ${String(await d.js("document.querySelector('[data-sync-back-dialog]')?.innerText ?? 'no question'"))}`;
+    await shot(win, 'sync-lines-share.png');
+    await lightShot(win, 'sync-lines-share-light.png');
+    if ((await text('smoke-shared')) !== 'My own text') return 'the question changed the prompt before it was answered';
+    await d.click('[data-sync-back-confirm]');
+    if (!(await modeIs('shared'))) return `the line did not go Shared: ${String(await d.js("document.querySelector('[data-sync-back-dialog]')?.innerText ?? 'no question'"))}`;
+    await client.call('sync.now', {});
+    if ((await text('smoke-shared')) !== 'Shared text') return `the shared version did not replace the own one: ${await text('smoke-shared')}`;
+    if (inRepo('scopes/') !== 'My own text') return 'the own version left the sync';
+
+    // Copy the PC's own prompts: they come here, what is only here stays, and the line is Own.
+    await d.click('[data-sync-copy-from="smoke-other-device"]');
+    if (!(await d.wait(d.has('[data-sync-copy-dialog="smoke-other-device"] [data-sync-copy-line="seshboard:prompt"]'), 3_000))) return 'Copy from Smoke PC… lists no Saved prompts';
+    await shot(win, 'sync-lines-copy.png');
+    await lightShot(win, 'sync-lines-copy-light.png');
+    await d.click('[data-sync-copy]');
+    if (!(await d.wait(d.has('[data-sync-copied]'), 60_000)) || !(await modeIs('own'))) return `the copy did not finish: ${String(await d.js("document.querySelector('[data-sync-copy-dialog]')?.innerText ?? 'no message'"))}`;
+    if ((await text('smoke-pc')) !== 'From the PC' || (await text('smoke-shared')) !== 'Shared text') return 'the copied prompt is not here, or one that was only here left';
+    if (inRepo('items/') !== 'Shared text') return 'copying changed the shared prompt';
+    await shot(win, 'sync-lines-copied.png');
+
+    // Joining offers the same: this device's earlier choice first, then the PC's own.
+    await d.click('[data-sync-tab="overview"]');
+    if (!(await d.turnOff())) return 'Turn off sync… did not turn it off';
+    await d.click('[data-sync-setup]');
+    if (!(await d.wait(d.has('[data-sync-url]')))) return 'the setup dialog did not open';
+    await d.type('[data-sync-url]', repo);
+    if (!(await d.wait("document.querySelector('[data-sync-setup-dialog=\"join\"]') && document.querySelector('[data-sync-setup-continue]')?.disabled === false", 30_000))) return 'the setup did not switch to joining';
+    await d.click('[data-sync-setup-continue]');
+    if (!(await d.wait(d.has('[data-sync-join-lines="before"]'), 30_000))) return `joining does not ask where Seshboard’s settings come from: ${String(await d.js("document.querySelector('[data-sync-setup-dialog]')?.innerText ?? ''"))}`;
+    if (!(await d.choose('[data-sync-join-from]', 'Copy Smoke PC’s own')) || !(await d.wait(`document.querySelector('[data-sync-join-lines^="copy:"]')?.innerText.includes('Copies Saved prompts') && ${d.has('[data-sync-preview]')}`, 30_000))) return 'joining does not offer to copy the PC’s own settings';
+    await shot(win, 'sync-lines-join.png');
+    await lightShot(win, 'sync-lines-join-light.png');
+    await d.js("[...document.querySelectorAll('[data-sync-setup-dialog] button')].find((b) => b.textContent === 'Cancel').click()");
+    await d.wait(`!${d.has('[data-sync-setup-dialog]')}`, 3_000);
+    await d.click('[data-close-settings]');
+    return 'ok (the table, Own leaves the shared one alone, the question before Shared, the PC’s own copied, the choice when joining)';
+  } finally {
+    for (const id of made) await client.call('savedPrompts.delete', { id, scope }).catch(() => {});
+    await client.call('sync.setWhat', { modes: { 'seshboard:prompt': 'shared' } }).catch(() => {});
+    port2.close();
+  }
 }
 
 /** `#rrggbb` as the page reports a computed colour. */
@@ -21421,8 +21533,9 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   // Needs "sync: set up" (its repository and its passphrase).
   await step('sync: join', () => runSyncJoinStep(win), { timeoutMs: 120_000 });
   await step('sync: notices (footer, Home, Settings)', () => runSyncNoticesStep(win), { timeoutMs: 120_000 });
-  await step('sync: where schedules run (another computer, the question, Runs on, Run on this computer, Schedules ticked again)', () => runSyncSchedulesStep(win), { timeoutMs: 120_000 });
+  await step('sync: where schedules run (another computer, the question, Runs on, Run on this computer, Schedules shared again)', () => runSyncSchedulesStep(win), { timeoutMs: 120_000 });
   await step('sync: profiles on each device, a schedule that waits for one, a new match', () => runSyncProfilesStep(win), { timeoutMs: 120_000 });
+  await step('sync: shared, own or off (the table, Own and back, copy from another device, joining)', () => runSyncLinesStep(win), { timeoutMs: 120_000 });
   await step('sync: restart banner on a running session', () => runSyncRestartStep(win), { timeoutMs: 120_000 });
   await step('settings › remote: the three steps, the status card, Change… and Advanced, renaming a device', () => runRemoteSettingsStep(win), { timeoutMs: 45_000 });
   await step('connected to this Mac: a test phone connects, its row, toast and details, Revoke disconnects it', () => runConnectedDevicesStep(win), { timeoutMs: 45_000 });
