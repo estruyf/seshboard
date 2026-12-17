@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Capabilities, Effort, ImageAttachment, LogLevel, ModelOption, PermissionDecision, PermissionMode, PermissionRequest, RewindResult, TokenCounts } from '@seshboard/protocol';
 import type { DriverEvents, DriverSession, DriverSessionConfig, DriverStatus, McpStdioServer, ProviderDriver } from '../provider.ts';
 import { ASK_TIMEOUT_MS, isReadOnlyTool, READ_ONLY_REASON, type AskText, type AskUsage } from '../../host/sideQuestions.ts';
+import { readsInScope } from '../../companions/lookGuard.ts';
 import { vibeItemId, vibeToolCard } from './vibeEvents.ts';
 import { vibeEntryIdOf } from './vibeFork.ts';
 import type { VibeAppServer, VibeServerRequest } from './vibeAppServer.ts';
@@ -415,8 +416,8 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
 
     // A companion's look: the same throwaway fork, with the look's server for the fork alone, and its tools allowed.
     // What it spent is recorded under the companion's chat, as Claude Code's look is.
-    look: ({ sessionId, cwd, prompt, server, tools, onFork }) =>
-      forkTurn({ sessionId, cwd, prompt, onText: () => {}, onFork, servers: vibeServers({ [server.name]: server.config }), allows: (tool, card) => isReadOnlyTool(card.name, card.input, cwd) || tools.some((t) => toolNames(server.name, t).includes(tool)) }),
+    look: ({ sessionId, cwd, prompt, server, tools, scope, onFork }) =>
+      forkTurn({ sessionId, cwd, prompt, onText: () => {}, onFork, servers: vibeServers({ [server.name]: server.config }), allows: (tool, card) => readsInScope(card.name, card.input, cwd, scope) || tools.some((t) => toolNames(server.name, t).includes(tool)) }),
 
     status: (open) => options.status(open),
 

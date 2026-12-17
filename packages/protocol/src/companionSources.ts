@@ -21,6 +21,73 @@ export interface CompanionSource {
   notes: string;
   /** MCP only: overrides on the grouped tools (false keeps one off). */
   tools?: Record<string, boolean>;
+  /** GitHub only: the repositories its duties, events and brief may use. Left out: its projects'. */
+  repos?: SourceRepos;
+}
+
+/** Whether a source is GitHub's built-in one, the only one with a Repositories setting. */
+export const isGithub = (source: { kind: string; ref: string }): boolean => source.kind === 'builtin' && source.ref === 'github';
+
+/** Where GitHub's source reaches: its projects' repositories, those and the ones you name, or reading all you can access. */
+export const REPO_REACHES = ['projects', 'named', 'all'] as const;
+export type RepoReach = (typeof REPO_REACHES)[number];
+
+/**
+ * GitHub's Repositories setting. `names` (`owner/name`, lowercased) count under `named` and `all`, and are kept under
+ * `projects` for when you switch back. `all` only widens reading: changing something stays with its projects and `names`.
+ */
+export interface SourceRepos {
+  reach: RepoReach;
+  names: string[];
+}
+
+export const DEFAULT_REPOS: SourceRepos = { reach: 'projects', names: [] };
+/** The most repositories you can name. */
+export const MAX_SOURCE_REPOS = 50;
+
+/** `owner/name` (lowercased) from what you type or paste: `o/n`, `github.com/o/n` or a link to anything in it. Null for anything else. */
+export function repoName(text: string): string | null {
+  const m = /^(?:(?:https?:\/\/)?(?:www\.)?github\.com\/|git@github\.com:)?([a-z\d](?:[a-z\d-]*[a-z\d])?)\/([\w.-]+?)(?:\.git)?(?:\/.*)?$/i.exec(text.trim());
+  if (!m || /^\.+$/.test(m[2]!)) return null;
+  // `o/n/more` is a path, unless it is a link.
+  if (/^[^/]+\/[^/]+\/./.test(text.trim()) && !/github\.com[/:]/i.test(text)) return null;
+  return `${m[1]}/${m[2]}`.toLowerCase();
+}
+
+/** A stored or sent Repositories setting, read leniently: anything it doesn't know is Its projects, never more. */
+export function readRepos(value: unknown): SourceRepos {
+  const v = value as Partial<Record<keyof SourceRepos, unknown>> | null;
+  if (!v || typeof v !== 'object') return { ...DEFAULT_REPOS, names: [] };
+  const names = (Array.isArray(v.names) ? v.names : []).flatMap((n) => (typeof n === 'string' ? (repoName(n) ?? []) : []));
+  return { reach: (REPO_REACHES as readonly unknown[]).includes(v.reach) ? (v.reach as RepoReach) : 'projects', names: [...new Set(names)].slice(0, MAX_SOURCE_REPOS) };
+}
+
+/** Each choice's label and what it means, in Settings. */
+export const REPO_REACH_TEXT: Record<RepoReach, { label: string; line: string }> = {
+  projects: { label: 'Its projects', line: 'Only the GitHub repositories of its projects.' },
+  named: { label: 'Its projects and these', line: 'The repositories you add here too.' },
+  all: { label: 'All I can access', line: 'It may read any repository you can. Changes stay in its projects and the repositories you add here.' },
+};
+
+/** The setting in short, on the source's row and a duty's chip: "Its projects", "Its projects + 2", "Reads all". */
+export function reposLine(repos: SourceRepos | undefined): string {
+  if (repos?.reach === 'all') return 'Reads all';
+  return repos?.reach === 'named' && repos.names.length ? `Its projects + ${repos.names.length}` : 'Its projects';
+}
+
+/** The setting with these repositories added: Its projects becomes Its projects and these, with only the new ones. */
+export function withRepos(repos: SourceRepos | undefined, names: readonly string[]): SourceRepos {
+  const reach = repos?.reach ?? 'projects';
+  return readRepos({ reach: reach === 'projects' ? 'named' : reach, names: [...(reach === 'projects' ? [] : repos!.names), ...names] });
+}
+
+/** Words around a slash that are no repository: "and/or", "PRs/issues". */
+const NOT_REPOS = /^(?:and\/or|either\/or|read\/write|yes\/no|on\/off|he\/she|his\/her|s\/he|n\/a|w\/o|am\/pm|ci\/cd|input\/output|prs?\/issues?|issues?\/prs?|pull\/issues?|bugs?\/features?|questions?\/issues?|issues?\/questions?|\d+\/\d+)$/i;
+
+/** The GitHub repositories a duty's sentence names: links, and `owner/name` as a word of its own. */
+export function sentenceRepos(sentence: string): string[] {
+  const words = sentence.split(/[\s,;()“”"'`]+/).map((w) => w.replace(/[.:!?]+$/, ''));
+  return [...new Set(words.flatMap((w) => (NOT_REPOS.test(w) ? [] : (repoName(w) ?? []))))];
 }
 
 export const BUILTIN_SOURCES = ['projects', 'github', 'worklog', 'sessions', 'web'] as const;
@@ -30,7 +97,7 @@ export const isBuiltinSource = (value: unknown): value is BuiltinSource => (BUIL
 /** Each built-in's name and line. */
 export const BUILTIN_TEXT: Record<BuiltinSource, { name: string; line: string }> = {
   projects: { name: 'Its projects', line: 'Files, git and sessions in the projects it reaches.' },
-  github: { name: 'GitHub', line: 'Pull requests, issues and CI runs, through gh.' },
+  github: { name: 'GitHub', line: 'Pull requests, issues and CI runs of its projects, through gh.' },
   worklog: { name: 'Worklog', line: 'What you did each day, from Seshboard’s Activity.' },
   sessions: { name: 'Seshboard sessions', line: 'Find and read sessions; start and message them at Act.' },
   web: { name: 'Web search', line: 'Search the web and read pages.' },

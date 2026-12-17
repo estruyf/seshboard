@@ -400,16 +400,30 @@ export const WORK_TOOL_SPECS: readonly OrchestratorToolSpec[] = [
   },
 ];
 
+/** The repositories a run may use: `repos` (its projects' and the ones you named), and whether it may read any other. */
+export interface RunRepos {
+  repos: readonly string[];
+  readAll: boolean;
+}
+
 /**
- * How a run uses GitHub's built-in source: gh only, one command at a time, and with `--repo`, since a companion's folder
- * is no repository. `repos` are its projects' GitHub repositories (`owner/name`).
+ * How a run uses GitHub's built-in source: the repositories first, then one gh command for each kind of question, always
+ * with `--repo`, since a companion's folder is no repository. Its hook refuses the rest.
  */
-export function githubHint(repos: readonly string[]): string {
+export function githubHint({ repos, readAll }: RunRepos): string {
+  const rules = 'Your folder is not a repository. Filter with --json and --jq; pipes, redirects and other commands are refused.';
+  const none = 'None of your projects has a GitHub repository.';
+  if (!repos.length && !readAll) return `GitHub: ${none} There is nothing to check there. Do not look in other repositories: say “no GitHub repository in its projects” in your result.`;
+  const repo = repos[0] ?? 'owner/name';
+  const several = repos.length === 1 ? '' : ', once for each repository';
   return [
-    'GitHub: use gh, one command per call. Your folder is not a repository, so name one with --repo owner/name, or use gh search (such as gh search prs --review-requested @me --state open).',
-    repos.length ? `Your projects’ repositories: ${repos.join(', ')}.` : '',
-    'Filter with --json and --jq; pipes, redirects and other commands are refused.',
-  ].filter(Boolean).join(' ');
+    `GitHub: ${repos.length ? `${readAll ? 'your repositories are' : 'use only these repositories'}: ${repos.join(', ')}.` : none} ${readAll ? `You may read other repositories when the task needs them, but change nothing outside ${repos.length ? 'yours' : 'your projects'}.` : 'Every other repository is refused, and so is a search across repositories.'}`,
+    `Use gh, one command per call, with --repo${several}:`,
+    `- open pull requests: gh pr list --repo ${repo} --state open --json number,title,author,updatedAt,url`,
+    `- reviews that wait for the user: gh pr list --repo ${repo} --search "review-requested:@me" --json number,title,url`,
+    `- issues without a reply: gh issue list --repo ${repo} --search "comments:0" --json number,title,author,createdAt,url`,
+    rules,
+  ].join('\n');
 }
 
 /** Claude Code may defer the seshboard server's tools: they need loading before the first call. */
@@ -420,16 +434,16 @@ export const DEFERRED_HINT = 'Seshboard’s tools (duty_result and the others na
  * duties that run in the brief (each ends with duty_result), and finish with one short opening line. Under Check in it
  * only tells and asks; under Proactive it may act within its rules, reporting each action.
  */
-export function briefPrompt(c: { name: string; mode: WorkMode; projects: readonly string[]; never: readonly string[]; recent: readonly string[]; duties: ReadonlyArray<{ id: string; name: string; sentence: string; outcome: string; sources: ReadonlyArray<{ name: string; level: string; notes: string }> }>; sources: ReadonlyArray<{ name: string; notes: string }>; repos?: readonly string[] }): string {
+export function briefPrompt(c: { name: string; mode: WorkMode; projects: readonly string[]; never: readonly string[]; recent: readonly string[]; duties: ReadonlyArray<{ id: string; name: string; sentence: string; outcome: string; sources: ReadonlyArray<{ name: string; level: string; notes: string }> }>; sources: ReadonlyArray<{ name: string; notes: string }>; github?: RunRepos }): string {
   return [
     `Brief (from Seshboard, not from the user): ${c.name}, write the user’s brief for today. They are not here yet.`,
     `Projects: ${c.projects.join(', ') || 'none'}.`,
     c.sources.length ? `Your sources, with the user’s notes:\n${c.sources.map((s) => `- ${s.name}${s.notes.trim() ? `: ${s.notes.trim()}` : ''}`).join('\n')}` : '',
-    'Read what you need (project_state, find_sessions, read_session, list_triggers, your sources). Then add a card with brief_card for each thing that needs the user today: overdue work, pull requests waiting for them, what finished overnight. Only what is worth their time; none is fine.',
+    'Read what you need (project_state, find_sessions, read_session, list_triggers, your sources). Then add a card with brief_card for each thing that needs the user today: overdue work, pull requests waiting for them in your projects, what finished overnight. Only what is worth their time; none is fine.',
     c.duties.length ? `Your duties for this brief (do each, then call duty_result with its duty id; nothing new is fine):\n${c.duties.map((d) => `- ${d.id} “${d.name}”: ${d.sentence} (outcome: ${d.outcome}; sources: ${d.sources.map((s) => `${s.name} (${s.level})${s.notes.trim() ? ` [${s.notes.trim()}]` : ''}`).join(', ') || 'none'})`).join('\n')}` : '',
     c.mode === 'proactive' ? 'You work Proactive: you may act on what you find, within your rules and each source’s level. Call report_action right after each thing you do. Anything to other people is always a draft (draft_card).' : 'You work Check in: never start, change or send anything. Tell and ask.',
     c.never.length ? `The user said Never for these; do not bring them up again:\n${c.never.map((t) => `- ${t}`).join('\n')}` : '',
-    c.sources.some((s) => s.name === 'GitHub') || c.duties.some((d) => d.sources.some((s) => s.name === 'GitHub')) ? githubHint(c.repos ?? []) : '',
+    c.sources.some((s) => s.name === 'GitHub') || c.duties.some((d) => d.sources.some((s) => s.name === 'GitHub')) ? githubHint(c.github ?? { repos: [], readAll: false }) : '',
     DEFERRED_HINT.replace('duty_result', 'brief_card, duty_result'),
     'Finish with one short opening line for the user, such as “Morning. Two things need you, one finished overnight.” Nothing else.',
   ].filter(Boolean).join('\n\n');

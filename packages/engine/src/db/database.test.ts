@@ -269,6 +269,23 @@ describe('cache database', () => {
     cache.close();
   });
 
+  it('gives a GitHub source from before v114 its projects only, and keeps what you pick after', () => {
+    const path = join(tempDir(), 'cache.sqlite');
+    const old = cacheAt(path, 113);
+    const insert = old.prepare("INSERT INTO companion_sources (id, companion_id, kind, ref, level, notes, created_at) VALUES (?, 'c1', 'builtin', ?, 'act', 'mine', ?)");
+    insert.run('gh', 'github', 1);
+    insert.run('web', 'web', 2);
+    old.close();
+    const cache = openCacheDatabase(path);
+    const store = new CompanionStore(cache.db);
+    const [github, web] = store.sourcesOf('c1');
+    expect(github).toMatchObject({ id: 'gh', level: 'act', notes: 'mine', repos: { reach: 'projects', names: [] } });
+    expect(web).not.toHaveProperty('repos');
+    store.setSource({ ...github!, repos: { reach: 'named', names: ['estruyf/teleport'] } });
+    expect(store.sourcesOf('c1')[0]!.repos).toEqual({ reach: 'named', names: ['estruyf/teleport'] });
+    cache.close();
+  });
+
   it('supports full-text search', () => {
     const cache = openCacheDatabase(join(tempDir(), 'cache.sqlite'));
     cache.db.prepare('INSERT INTO transcript_fts (session_id, uuid, role, at, text) VALUES (?, ?, ?, ?, ?)').run('s1', 'u1', 'user', null, 'Please rewind the worktree changes');

@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { COMPANION_ASK_STATES, isCompanionReach, type CompanionAsk, type CompanionReach, type CompanionAskState, type CompanionRelay, firstUnusedBody, firstUnusedColor, isCompanionAppearance, isCompanionBody, isCompanionColor, isCompanionVoice, isRuleTool, readLookSchedule, readWork, workFromLook, briefSchedule, type CompanionWork, type WorkRun, type CompanionCard, type CardState, isCardKind, MAX_CARDS, type CompanionSource, type SourceStatus, type SourceTool, isSourceLevel, type CompanionDuty, readDutyWhen, type CompanionAppearance, type CompanionBody, type CompanionColor, type CompanionVoice, type CompanionRule, type CompanionSessionKind, type CompanionSuggestion, type CompanionQuestion, type CompanionQuestionState, type LookSchedule, type RuleChoice, type RuleTool, type SuggestionState } from '@seshboard/protocol';
+import { COMPANION_ASK_STATES, isCompanionReach, type CompanionAsk, type CompanionReach, type CompanionAskState, type CompanionRelay, firstUnusedBody, firstUnusedColor, isCompanionAppearance, isCompanionBody, isCompanionColor, isCompanionVoice, isRuleTool, readLookSchedule, readWork, workFromLook, briefSchedule, type CompanionWork, type WorkRun, type CompanionCard, type CardState, isCardKind, MAX_CARDS, type CompanionSource, type SourceStatus, type SourceTool, isSourceLevel, isGithub, readRepos, type CompanionDuty, readDutyWhen, type CompanionAppearance, type CompanionBody, type CompanionColor, type CompanionVoice, type CompanionRule, type CompanionSessionKind, type CompanionSuggestion, type CompanionQuestion, type CompanionQuestionState, type LookSchedule, type RuleChoice, type RuleTool, type SuggestionState } from '@seshboard/protocol';
 
 /** A companion as it is stored: `companions` and its rows in `companion_projects`. */
 export interface StoredCompanion {
@@ -195,9 +195,9 @@ export class CompanionStore {
       fired: db.prepare('SELECT 1 FROM companion_event_fires WHERE companion_id = ? AND key = ?'),
       fire: db.prepare('INSERT OR IGNORE INTO companion_event_fires (companion_id, key, at) VALUES (?, ?, ?)'),
       removeFires: db.prepare('DELETE FROM companion_event_fires WHERE companion_id = ?'),
-      sources: db.prepare('SELECT id, kind, ref, on_ AS isOn, level, notes, tools_json AS toolsJson, status_json AS statusJson, server_tools_json AS serverToolsJson FROM companion_sources WHERE companion_id = ? ORDER BY created_at, rowid'),
-      addSource: db.prepare('INSERT INTO companion_sources (id, companion_id, kind, ref, on_, level, notes, tools_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
-      setSource: db.prepare('UPDATE companion_sources SET on_ = ?, level = ?, notes = ?, tools_json = ? WHERE id = ?'),
+      sources: db.prepare('SELECT id, kind, ref, on_ AS isOn, level, notes, tools_json AS toolsJson, repos_json AS reposJson, status_json AS statusJson, server_tools_json AS serverToolsJson FROM companion_sources WHERE companion_id = ? ORDER BY created_at, rowid'),
+      addSource: db.prepare('INSERT INTO companion_sources (id, companion_id, kind, ref, on_, level, notes, tools_json, repos_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+      setSource: db.prepare('UPDATE companion_sources SET on_ = ?, level = ?, notes = ?, tools_json = ?, repos_json = ? WHERE id = ?'),
       setSourceStatus: db.prepare('UPDATE companion_sources SET status_json = ?, server_tools_json = COALESCE(?, server_tools_json) WHERE id = ?'),
       removeSource: db.prepare('DELETE FROM companion_sources WHERE id = ?'),
       removeSources: db.prepare('DELETE FROM companion_sources WHERE companion_id = ?'),
@@ -406,7 +406,7 @@ export class CompanionStore {
 
   /** Its sources, in the order you added them, with what their last test found. */
   sourcesOf(companionId: string): StoredSource[] {
-    const rows = this.statements.sources.all(companionId) as unknown as Array<{ id: string; kind: string; ref: string; isOn: number; level: string; notes: string; toolsJson: string | null; statusJson: string | null; serverToolsJson: string | null }>;
+    const rows = this.statements.sources.all(companionId) as unknown as Array<{ id: string; kind: string; ref: string; isOn: number; level: string; notes: string; toolsJson: string | null; reposJson: string | null; statusJson: string | null; serverToolsJson: string | null }>;
     const json = <T>(text: string | null, fallback: T): T => {
       try {
         return text ? (JSON.parse(text) as T) : fallback;
@@ -417,16 +417,16 @@ export class CompanionStore {
     return rows.flatMap((r) => {
       if (r.kind !== 'skill' && r.kind !== 'mcp' && r.kind !== 'builtin') return [];
       const tools = json<Record<string, boolean> | null>(r.toolsJson, null);
-      return [{ id: r.id, kind: r.kind, ref: r.ref, on: r.isOn === 1, level: isSourceLevel(r.level) ? r.level : 'read', notes: r.notes, ...(tools ? { tools } : {}), status: json<SourceStatus | null>(r.statusJson, null), serverTools: json<SourceTool[]>(r.serverToolsJson, []) }];
+      return [{ id: r.id, kind: r.kind, ref: r.ref, on: r.isOn === 1, level: isSourceLevel(r.level) ? r.level : 'read', notes: r.notes, ...(tools ? { tools } : {}), ...(isGithub(r) ? { repos: readRepos(json<unknown>(r.reposJson, null)) } : {}), status: json<SourceStatus | null>(r.statusJson, null), serverTools: json<SourceTool[]>(r.serverToolsJson, []) }];
     });
   }
 
   addSource(companionId: string, source: CompanionSource): void {
-    this.statements.addSource.run(source.id, companionId, source.kind, source.ref, source.on ? 1 : 0, source.level, source.notes, source.tools ? JSON.stringify(source.tools) : null, this.now());
+    this.statements.addSource.run(source.id, companionId, source.kind, source.ref, source.on ? 1 : 0, source.level, source.notes, source.tools ? JSON.stringify(source.tools) : null, source.repos ? JSON.stringify(source.repos) : null, this.now());
   }
 
   setSource(source: CompanionSource): void {
-    this.statements.setSource.run(source.on ? 1 : 0, source.level, source.notes, source.tools ? JSON.stringify(source.tools) : null, source.id);
+    this.statements.setSource.run(source.on ? 1 : 0, source.level, source.notes, source.tools ? JSON.stringify(source.tools) : null, source.repos ? JSON.stringify(source.repos) : null, source.id);
   }
 
   /** A test ran: its status, and for an MCP server the tools it listed (null keeps the ones from before). */

@@ -1,4 +1,5 @@
 import type { Options, PermissionResult, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import { NO_SCOPE } from '../companions/lookGuard.ts';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -1206,7 +1207,7 @@ describe('HostManager', () => {
         { name: 'mcp__seshboard__duty_result', input: { found: false, summary: 'nothing new' } },
       ];
       const server = { command: 'node', args: ['mcp.js'], env: {} };
-      const result = await t.manager.lookAround('companion-chat', `work:${JSON.stringify(calls)}`, server, 2_000, ['Bash(gh:read)', 'duty_result']);
+      const result = await t.manager.lookAround('companion-chat', `work:${JSON.stringify(calls)}`, server, 2_000, ['Bash(gh:read)', 'duty_result'], { ...NO_SCOPE, github: { repos: ['estruyf/seshboard'], readAll: false } });
       const q = t.queries[0]!;
       // Not resumed and not forked: none of the companion's chat rides along, so each step costs its prompt, not the chat.
       expect(q.options.resume).toBeUndefined();

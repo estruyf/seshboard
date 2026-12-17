@@ -3,8 +3,13 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { lookAllows, workAllows, workBuiltins } from './lookGuard.ts';
+import { lookCheck, NO_SCOPE, RUN_FOLDER_REASON, workBuiltins, workCheck, type RunScope } from './lookGuard.ts';
 import { sourceTools } from '@seshboard/protocol';
+
+const SCOPE: RunScope = { ...NO_SCOPE, roots: ['/w'], home: '/home/me', github: { repos: ['estruyf/seshboard'], readAll: false } };
+type Call = [name: string, input: Record<string, unknown>, cwd: string | null];
+const lookAllows = (...call: Call) => lookCheck(SCOPE)(...call) === null;
+const workAllows = (allowed: readonly string[], scope = SCOPE) => (...call: Call) => workCheck(allowed, scope)(...call) === null;
 
 describe('the background look’s hook', () => {
   it('refuses every write: edits, commands, and the companion’s tools that start, message or save', () => {
@@ -31,7 +36,7 @@ describe('the background look’s hook', () => {
 describe('workAllows', () => {
   it('lets through reading and the run’s own tools only', () => {
     const allows = workAllows(['report_action', 'mcp__claude_ai_Gmail__search_threads', 'WebSearch']);
-    expect(allows('Read', { file_path: '/x' }, null)).toBe(true);
+    expect(allows('Read', { file_path: '/w/x' }, null)).toBe(true);
     expect(allows('mcp__seshboard__report_action', {}, null)).toBe(true);
     expect(allows('mcp__seshboard__start_session', {}, null)).toBe(false);
     expect(allows('mcp__claude_ai_Gmail__search_threads', {}, null)).toBe(true);
@@ -39,15 +44,16 @@ describe('workAllows', () => {
     expect(allows('WebSearch', {}, null)).toBe(true);
     expect(allows('Bash', { command: 'gh pr list' }, null)).toBe(false);
   });
-  it('lets GitHub’s source read with gh at Read, and run any gh command at Act, never other shell', () => {
+  it('lets GitHub’s source read with gh at Read, and change its repositories at Act, never other shell', () => {
     const read = workAllows(['Bash(gh:read)']);
-    expect(read('Bash', { command: 'gh pr list --json number' }, null)).toBe(true);
-    expect(read('Bash', { command: 'gh api repos/o/r/pulls' }, null)).toBe(true);
-    expect(read('Bash', { command: 'gh api -X POST repos/o/r/issues' }, null)).toBe(false);
+    expect(read('Bash', { command: 'gh pr list --repo estruyf/seshboard --json number' }, null)).toBe(true);
+    expect(read('Bash', { command: 'gh api repos/estruyf/seshboard/pulls' }, null)).toBe(true);
+    expect(read('Bash', { command: 'gh api -X POST repos/estruyf/seshboard/issues' }, null)).toBe(false);
     expect(read('Bash', { command: 'gh pr merge 3' }, null)).toBe(false);
     expect(read('Bash', { command: 'gh pr list; rm -rf /' }, null)).toBe(false);
     const act = workAllows(['Bash(gh)']);
-    expect(act('Bash', { command: 'gh pr merge 3' }, null)).toBe(true);
+    expect(act('Bash', { command: 'gh pr merge 3 --repo estruyf/seshboard' }, null)).toBe(true);
+    expect(act('Bash', { command: 'gh pr merge 3 --repo octo/thing' }, null)).toBe(false);
     expect(act('Bash', { command: 'curl example.com' }, null)).toBe(false);
   });
   it('lets a GitHub duty’s try read gh, filter with a quoted --jq, and load its deferred tools with ToolSearch', () => {
@@ -57,8 +63,7 @@ describe('workAllows', () => {
     for (const command of [
       'gh pr list --repo estruyf/seshboard --state open --json number,title,author',
       "gh issue list -R estruyf/seshboard --json number,title,comments --jq '.[] | select(.comments | length > 0) | .title'",
-      'gh search prs --review-requested @me --state open',
-      'gh search issues --owner estruyf --state open --sort created',
+      'gh search prs --review-requested @me --state open --repo estruyf/seshboard',
       'gh api repos/estruyf/seshboard/issues --jq ".[] | .title"',
     ]) expect(allows('Bash', { command }, null), command).toBe(true);
     for (const command of [
@@ -74,6 +79,39 @@ describe('workAllows', () => {
     expect(allows('ToolSearch', { query: 'select:mcp__seshboard__duty_result' }, null)).toBe(true);
     expect(allows('mcp__seshboard__duty_result', { found: false, summary: 'nothing new' }, null)).toBe(true);
     expect(lookAllows('ToolSearch', { query: 'select:mcp__seshboard__suggest' }, null)).toBe(true);
+  });
+});
+
+describe('what a run of its own reads', () => {
+  const own = '/home/me/.seshboard/companions/c1';
+  const scope: RunScope = { ...SCOPE, roots: [own, '/w/app', '/home/me/.claude/skills/tasks'] };
+
+  it('stays in its projects, its own folder and its skills’ folders, also through .. or a glob', () => {
+    for (const check of [lookCheck(scope), workCheck(['duty_result'], scope)]) {
+      for (const input of [{ file_path: '/w/app/a.ts' }, { file_path: 'notes.md' }, { file_path: '/home/me/.claude/skills/tasks/api.md' }]) expect(check('Read', input, own), JSON.stringify(input)).toBeNull();
+      for (const input of [{ file_path: '/w/other/a.ts' }, { file_path: '/w/app/../other/a.ts' }, { file_path: '~/.ssh/id_ed25519' }, { file_path: '/home/me/.claude/skills/mail/key.json' }]) expect(check('Read', input, own), JSON.stringify(input)).toBe(RUN_FOLDER_REASON);
+      expect(check('Grep', { pattern: 'x', path: '/w/other' }, own)).toBe(RUN_FOLDER_REASON);
+      expect(check('Glob', { pattern: '/w/**/*.ts' }, own)).toBe(RUN_FOLDER_REASON);
+      expect(check('Glob', { pattern: '../../../../w/other/*' }, own)).toBe(RUN_FOLDER_REASON);
+      expect(check('Glob', { pattern: '**/*.md' }, own)).toBeNull();
+    }
+  });
+  it('reads a long output Claude Code kept for this run, never another folder’s', () => {
+    const kept = (folder: string) => `/home/me/.claude/projects/${folder}/5f0c/tool-results/b1.txt`;
+    expect(workCheck([], scope)('Read', { file_path: kept('-home-me--seshboard-companions-c1') }, own)).toBeNull();
+    expect(workCheck([], scope)('Read', { file_path: kept('-w-other') }, own)).toBe(RUN_FOLDER_REASON);
+    expect(workCheck([], scope)('Read', { file_path: `${kept('-home-me--seshboard-companions-c1')}/../../../../-w-other/x.jsonl` }, own)).toBe(RUN_FOLDER_REASON);
+  });
+  it('reads any folder with its reach set to Anywhere, and nothing but its own without a scope', () => {
+    expect(workCheck([], { ...scope, reach: 'anywhere' })('Read', { file_path: '/etc/hosts' }, own)).toBeNull();
+    expect(workCheck(['Bash(gh)'])('Read', { file_path: '/w/app/a.ts' }, own)).toBe(RUN_FOLDER_REASON);
+    expect(workCheck(['Bash(gh)'])('Bash', { command: 'gh pr list --repo estruyf/seshboard' }, own)).toContain('Refused');
+  });
+  it('keeps gh in a skill’s shell to GitHub’s level and repositories', () => {
+    const both = workCheck(['Skill', 'Bash', 'Bash(gh:read)'], scope);
+    expect(both('Bash', { command: 'node task.mjs' }, own)).toBeNull();
+    expect(both('Bash', { command: 'gh pr merge 3 --repo estruyf/seshboard' }, own)).toContain('for reading');
+    expect(workCheck(['Skill', 'Bash'], scope)('Bash', { command: 'gh issue close 3 --repo octo/thing' }, own)).toContain('octo/thing');
   });
 });
 

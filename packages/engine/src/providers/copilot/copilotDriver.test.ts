@@ -1,3 +1,4 @@
+import { NO_SCOPE } from '../../companions/lookGuard.ts';
 import { sourceTools } from '@seshboard/protocol';
 import { describe, expect, it } from 'vitest';
 import { existsSync, readdirSync } from 'node:fs';
@@ -851,7 +852,7 @@ describe('Copilot session actions', () => {
     const sdk = fakeSdk();
     const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
     const forks: string[] = [];
-    const looked = driver.look!({ sessionId: 'abc', cwd: repo, prompt: 'Look around.', server: { name: 'seshboard', config: { command: 'node', args: ['s.js'], env: { TOKEN: 't' } } }, tools: ['suggest', 'notify_me'], onFork: (id) => forks.push(id) });
+    const looked = driver.look!({ sessionId: 'abc', cwd: repo, prompt: 'Look around.', server: { name: 'seshboard', config: { command: 'node', args: ['s.js'], env: { TOKEN: 't' } } }, tools: ['suggest', 'notify_me'], scope: { ...NO_SCOPE, roots: ['/w'] }, onFork: (id) => forks.push(id) });
     await vi.waitFor(() => expect(sdk.calls).toContain('send:Look around.:0'));
     expect(sdk.calls.slice(0, 3)).toEqual(['start', 'fork:abc:-', 'resume:f0']);
     expect(forks).toEqual(['f0']);
@@ -889,14 +890,14 @@ describe('Copilot session actions', () => {
       // As the engine's brief under Check in: it can't act, so no report_action.
       .filter((t) => t !== 'report_action')
       .concat('suggest', 'project_state');
-    const looked = driver.look!({ sessionId: 'abc', cwd: '/w', prompt: 'Brief (from Seshboard, not from the user): Nova, write the brief.', server: { name: 'seshboard', config: { command: 'node', args: ['s.js'], env: {} } }, tools, onFork: () => {} });
+    const looked = driver.look!({ sessionId: 'abc', cwd: '/w', prompt: 'Brief (from Seshboard, not from the user): Nova, write the brief.', server: { name: 'seshboard', config: { command: 'node', args: ['s.js'], env: {} } }, tools, scope: { ...NO_SCOPE, github: { repos: ['estruyf/app'], readAll: false } }, onFork: () => {} });
     await vi.waitFor(() => expect(sdk.calls.some((c) => c.startsWith('send:Brief'))).toBe(true));
     const ask = (request: Record<string, unknown>) => sdk.options().onPermissionRequest(request, { sessionId: 'f0' });
     for (const request of [
       { kind: 'mcp', serverName: 'seshboard', toolName: 'brief_card', args: {} },
       { kind: 'mcp', serverName: 'seshboard', toolName: 'duty_result', args: {} },
       { kind: 'mcp', serverName: 'gmail', toolName: 'search_threads', args: {} },
-      { kind: 'shell', fullCommandText: 'gh pr list --json number' },
+      { kind: 'shell', fullCommandText: 'gh pr list --repo estruyf/app --json number' },
       { kind: 'url', url: 'https://example.com' },
     ]) {
       await expect(ask(request)).resolves.toEqual({ kind: 'approve-once' });
@@ -906,11 +907,13 @@ describe('Copilot session actions', () => {
       { kind: 'mcp', serverName: 'gmail', toolName: 'send_message', args: {} },
       { kind: 'mcp', serverName: 'seshboard', toolName: 'start_session', args: {} },
       { kind: 'mcp', serverName: 'seshboard', toolName: 'report_action', args: {} },
-      { kind: 'shell', fullCommandText: 'gh pr merge 3' },
       { kind: 'write', fileName: '/w/a.ts', diff: '+x' },
     ]) {
       await expect(ask(request)).resolves.toEqual({ kind: 'reject', feedback: expect.stringContaining('This run can only read') });
     }
+    // gh says why itself: it only reads here, and only its repositories.
+    await expect(ask({ kind: 'shell', fullCommandText: 'gh pr merge 3 --repo estruyf/app' })).resolves.toEqual({ kind: 'reject', feedback: expect.stringContaining('for reading') });
+    await expect(ask({ kind: 'shell', fullCommandText: 'gh pr list --repo octo/thing' })).resolves.toEqual({ kind: 'reject', feedback: expect.stringContaining('GitHub covers only these here: estruyf/app') });
     sdk.emit({ type: 'assistant.message', id: 'a1', data: { content: 'Morning. One thing needs you.' } });
     sdk.emit({ type: 'session.idle', data: {} });
     expect((await looked).answer).toBe('Morning. One thing needs you.');
@@ -921,7 +924,7 @@ describe('Copilot session actions', () => {
     const sdk = fakeSdk();
     const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
     sdk.permission.applied = { success: false, mode: 'allow-all' };
-    const looked = driver.look!({ sessionId: 'abc', cwd: '/w', prompt: 'Look around.', server: { name: 'seshboard', config: { command: 'node', args: ['s.js'], env: {} } }, tools: ['suggest'], onFork: () => {} });
+    const looked = driver.look!({ sessionId: 'abc', cwd: '/w', prompt: 'Look around.', server: { name: 'seshboard', config: { command: 'node', args: ['s.js'], env: {} } }, tools: ['suggest'], scope: NO_SCOPE, onFork: () => {} });
     await expect(looked).rejects.toThrow('ask before each tool');
     expect(sdk.calls.some((c) => c.startsWith('send:'))).toBe(false);
     expect(sdk.calls.slice(-2)).toEqual(['disconnect', 'delete:f0']);

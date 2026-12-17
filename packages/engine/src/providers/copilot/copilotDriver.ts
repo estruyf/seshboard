@@ -11,7 +11,7 @@ import { ASK_TIMEOUT_MS, isReadOnlyTool, NO_TOOLS_REASON, READ_ONLY_REASON, refu
 import type { ElicitationReply } from '../../host/elicitation.ts';
 import type { CopilotEvent } from './copilotEvents.ts';
 import { CopilotLive } from './copilotLive.ts';
-import { LOOK_REASON, workAllows, WORK_REASON } from '../../companions/lookGuard.ts';
+import { LOOK_REASON, workCheck, WORK_REASON } from '../../companions/lookGuard.ts';
 import { sdkCopilotClient } from './copilotSdk.ts';
 import { commandList, commandOutcome, parseCommand, type CopilotCommand } from './copilotCommands.ts';
 import { copilotCapabilities, type CopilotMcpServer, type CopilotPlugin, type CopilotSkill } from './copilotCapabilities.ts';
@@ -352,7 +352,7 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
     onFork(forkId: string): void;
     timeoutMs: number;
     tooLate: string;
-    reason: string;
+    reason: string | ((card: { name: string; input: Record<string, unknown> }) => string);
     servers?: CopilotSessionOptions['mcpServers'];
     allows(request: Record<string, unknown>, card: { name: string; input: Record<string, unknown> }): boolean;
   }): Promise<{ answer: string | null; error?: string; spent: number; usage: AskUsage[] | null }> => {
@@ -378,7 +378,7 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
         onPermissionRequest: async (request) => {
           const asked = toPermissionRequest('fork', request);
           const input = asked.input && typeof asked.input === 'object' && !Array.isArray(asked.input) ? (asked.input as Record<string, unknown>) : {};
-          return params.allows(request, { name: asked.toolName, input }) ? { kind: 'approve-once' } : toCopilotDecision({ behavior: 'deny', message: refusalFor(asked.toolName, input, params.reason) });
+          return params.allows(request, { name: asked.toolName, input }) ? { kind: 'approve-once' } : toCopilotDecision({ behavior: 'deny', message: refusalFor(asked.toolName, input, typeof params.reason === 'string' ? params.reason : params.reason({ name: asked.toolName, input })) });
         },
       });
       try {
@@ -536,10 +536,10 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
 
     // A companion's look and its runs of its own (#424: the brief, an event's Do it, a duty): the same throwaway fork,
     // with the server for the fork alone. Copilot names its requests as Claude Code's tools (`Bash`, `WebFetch`,
-    // `mcp__<server>__<tool>`), so `workAllows` decides as it does for Claude Code: reading, and only the tools the run
-    // may use (`sourceTools`). Its tokens go to Usage under the companion's chat, as Claude Code's look's do.
-    look: ({ sessionId, cwd, prompt, server, tools, onFork }) => {
-      const allowed = workAllows(tools);
+    // `mcp__<server>__<tool>`), so `workCheck` decides as it does for Claude Code: reading, and only the tools the run
+    // may use (`sourceTools`), in its `scope`. Its tokens go to Usage under the companion's chat, as Claude Code's look's do.
+    look: ({ sessionId, cwd, prompt, server, tools, scope, onFork }) => {
+      const check = workCheck(tools, scope);
       // A run of its own always has its own tools (report_action, brief_card); the older look has neither.
       const reason = tools.includes('report_action') || tools.includes('brief_card') ? WORK_REASON : LOOK_REASON;
       return forkTurn({
@@ -551,9 +551,12 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
         onFork,
         timeoutMs: LOOK_TIMEOUT_MS,
         tooLate: 'The look took too long.',
-        reason,
+        reason: (card) => {
+          const why = check(card.name, card.input, cwd);
+          return why && why !== WORK_REASON ? why : reason;
+        },
         servers: { [server.name]: { type: 'local', ...server.config, tools: ['*'] } },
-        allows: (request, card) => allowed(card.name, card.input, cwd) || (request.kind === 'mcp' && request.serverName === server.name && typeof request.toolName === 'string' && tools.includes(request.toolName)),
+        allows: (request, card) => check(card.name, card.input, cwd) === null || (request.kind === 'mcp' && request.serverName === server.name && typeof request.toolName === 'string' && tools.includes(request.toolName)),
       });
     },
 

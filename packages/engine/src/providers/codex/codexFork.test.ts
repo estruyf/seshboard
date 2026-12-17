@@ -1,3 +1,4 @@
+import { NO_SCOPE } from '../../companions/lookGuard.ts';
 import { describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -277,7 +278,7 @@ describe("a companion's look", () => {
   it("starts a fresh thread, not a fork of its chat, with its system text, the chat's model, the look's server alone, and approves only its own calls", async () => {
     const { server, driver } = setup();
     const forks: string[] = [];
-    const looking = driver.look!({ sessionId: T, cwd: '/work', prompt: 'Look around', server: { name: 'seshboard', config: seshboard }, tools: ['read_notes', 'brief_card', 'duty_result', 'mcp__gmail__search', 'Skill'], onFork: (id) => void forks.push(id), system: 'You are Pointy. Your notes index: github.md' });
+    const looking = driver.look!({ sessionId: T, cwd: '/work', prompt: 'Look around', server: { name: 'seshboard', config: seshboard }, tools: ['read_notes', 'brief_card', 'duty_result', 'mcp__gmail__search', 'Skill'], scope: NO_SCOPE, onFork: (id) => void forks.push(id), system: 'You are Pointy. Your notes index: github.md' });
     await vi.waitFor(() => expect(server.calls.some((c) => c.method === 'turn/start')).toBe(true), { interval: 2 });
     expect(forks).toEqual([ASK]);
     // Everything of the user's off (the same name as Seshboard's server included), Seshboard's on for this fork alone.
@@ -312,7 +313,7 @@ describe("a companion's look", () => {
 
   it('reports no tokens when Codex sent none, never zero', async () => {
     const { server, driver } = setup();
-    const looking = driver.look!({ sessionId: T, cwd: '/work', prompt: 'Look', server: { name: 'seshboard', config: seshboard }, tools: [], onFork: () => {} });
+    const looking = driver.look!({ sessionId: T, cwd: '/work', prompt: 'Look', server: { name: 'seshboard', config: seshboard }, tools: [], scope: NO_SCOPE, onFork: () => {} });
     await vi.waitFor(() => expect(server.calls.some((c) => c.method === 'turn/start')).toBe(true), { interval: 2 });
     server.notify('turn/completed', { threadId: ASK, turn: turn('ask-turn') });
     expect(await looking).toMatchObject({ usage: null });

@@ -49,6 +49,7 @@ import { settledForMove } from '../host/hostManager.ts';
 import { isReadOnlyTool, READ_ONLY_REASON, refusalFor, type AskResult, type AskText } from '../host/sideQuestions.ts';
 import type { DriverSession, DriverSessionConfig, McpStdioServer, ProviderAdapter, ProviderDriver } from './provider.ts';
 import { mcpAppToolPolicy } from './mcpApps.ts';
+import { NO_SCOPE, type RunScope } from '../companions/lookGuard.ts';
 
 /** How long a failed start waits for the provider to say whether it is signed in. */
 const STATUS_WAIT_MS = 5_000;
@@ -443,15 +444,15 @@ export class ProviderHosts {
 
   /**
    * A companion's background look on this provider (#424): one turn in a throwaway fork of its session with the look's
-   * server (`server`, as `seshboard`) and only reading and `tools` allowed. The fork is ephemeral. Its tokens, when the
+   * server (`server`, as `seshboard`) and only reading and `tools` allowed, in `scope`. The fork is ephemeral. Its tokens, when the
    * provider reports them, go to Usage under the companion's chat; otherwise `usageUnknown`.
    */
-  async lookAround(sessionId: string, prompt: string, server: McpStdioServer, tools: readonly string[]): Promise<AskResult> {
+  async lookAround(sessionId: string, prompt: string, server: McpStdioServer, tools: readonly string[], scope: RunScope = NO_SCOPE): Promise<AskResult> {
     const adapter = this.adapterOf(this.deps.profileOf(sessionId));
     if (!adapter?.driver?.look) throw new RpcError('READ_ONLY_SESSION', 'A background look is not available for this provider');
     const cwd = this.deps.sessionCwd(sessionId) ?? this.hosts.get(sessionId)?.info.cwd ?? null;
     if (!cwd) throw new RpcError('NOT_FOUND', 'Unknown session, or its folder is not recorded');
-    const result = await adapter.driver.look({ sessionId, cwd, prompt, server: { name: SESSIONS_SERVER, config: server }, tools, onFork: (id) => this.deps.ephemeral?.add(id), system: this.deps.appendSystemFor?.(sessionId) ?? null });
+    const result = await adapter.driver.look({ sessionId, cwd, prompt, server: { name: SESSIONS_SERVER, config: server }, tools, scope, onFork: (id) => this.deps.ephemeral?.add(id), system: this.deps.appendSystemFor?.(sessionId) ?? null });
     return { answer: result.answer, ...(result.error ? { error: result.error } : {}), usage: result.usage ?? [], ...(result.usage ? {} : { usageUnknown: true }) };
   }
 

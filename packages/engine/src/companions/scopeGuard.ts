@@ -1,6 +1,9 @@
 import { posix, win32 } from 'node:path';
 import { isSameOrInside, type CompanionReach, type RuleChoice } from '@seshboard/protocol';
+import { ghEndpoint, ghOutside, shellCommands } from './ghScope.ts';
 import { inTempFolder, type TempScope } from './tempFolders.ts';
+
+export { repoOfArg, shellCommands } from './ghScope.ts';
 
 /**
  * What the companion's scope hook says about one tool call: refuse it, show its card whatever the settings say, or go
@@ -84,7 +87,11 @@ export function companionScopeCheck(name: string, input: Record<string, unknown>
     // A Glob pattern without a folder of its own searches under `path`, or the session's folder: that is checked as `path`.
     if (field === 'pattern') {
       value = globBase(value);
-      if (!path.isAbsolute(value) && !value.startsWith('~')) continue;
+      if (!path.isAbsolute(value) && !value.startsWith('~')) {
+        if (!/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(value)) continue;
+        // One that climbs (`../../other/*`) does so from there.
+        value = `${typeof input.path === 'string' && input.path.trim() ? input.path.trim() : '.'}/${value}`;
+      }
     }
     if (value === '~' || value.startsWith('~/') || value.startsWith('~\\')) {
       if (!home) return { decision: 'deny', reason: OUT_OF_SCOPE_REASON };
@@ -99,67 +106,6 @@ export function companionScopeCheck(name: string, input: Record<string, unknown>
 }
 
 // --- Its shell, once allowed ------------------------------------------------------------------------------------------
-
-/** One word of a command line, and whether it was quoted (a quoted word is often a pattern, not a path). */
-interface Word {
-  text: string;
-  quoted: boolean;
-}
-
-/**
- * The simple commands of a command line, each as its words: split on `;`, `&&`, `||`, `|`, `&` and new lines, with
- * quotes kept together. Deliberately simple: no expansions, no subshells. What it can't read stays unchecked.
- */
-export function shellCommands(line: string, backslashEscapes = true): Word[][] {
-  const commands: Word[][] = [];
-  let words: Word[] = [];
-  let text = '';
-  let quoted = false;
-  let started = false;
-  const endWord = () => {
-    if (started) words.push({ text, quoted });
-    text = '';
-    quoted = false;
-    started = false;
-  };
-  const endCommand = () => {
-    endWord();
-    if (words.length) commands.push(words);
-    words = [];
-  };
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i]!;
-    if (c === "'" || c === '"') {
-      const close = line.indexOf(c, i + 1);
-      const end = close === -1 ? line.length : close;
-      text += line.slice(i + 1, end);
-      quoted = true;
-      started = true;
-      i = end;
-    } else if (backslashEscapes && c === '\\' && i + 1 < line.length && line[i + 1] !== '\n') {
-      text += line[++i];
-      started = true;
-    } else if (c === ';' || c === '|' || c === '&' || c === '\n') {
-      endCommand();
-    } else if (c === ' ' || c === '\t' || c === '\r') {
-      endWord();
-    } else {
-      text += c;
-      started = true;
-    }
-  }
-  endCommand();
-  return commands;
-}
-
-/** `owner/name` from what `gh` takes as a repository (`o/n`, `github.com/o/n`, a URL), lowercased; null for anything else. */
-export function repoOfArg(arg: string): string | null {
-  const value = arg.trim().replace(/\.git$/, '').replace(/\/+$/, '');
-  const url = /^(?:https?:\/\/|git@)?(?:www\.)?github\.com[/:]([\w.-]+)\/([\w.-]+)/i.exec(value);
-  if (url) return `${url[1]}/${url[2]}`.toLowerCase();
-  const plain = /^(?:[\w.-]+\/)?([\w.-]+)\/([\w.-]+)$/.exec(value);
-  return plain && !value.startsWith('.') ? `${plain[1]}/${plain[2]}`.toLowerCase() : null;
-}
 
 /** Paths that are no one's files: reading or writing them reaches no other project. */
 const HARMLESS_PATHS = ['/dev/null', '/dev/stdin', '/dev/stdout', '/dev/stderr', 'NUL', '$null'];
@@ -234,46 +180,6 @@ export function shellOutside(line: string, cwd: string, roots: readonly string[]
       const outside = ghOutside(args.map((a) => a.text), repos);
       if (outside) return { what: outside, path: null };
     }
-  }
-  return null;
-}
-
-/** The words of a `gh` command that are no flag or flag value. */
-const ghPositional = (args: readonly string[]) => args.filter((a, i) => !a.startsWith('-') && !/^(?:--repo|-R|-X|--method|-H|--header|-f|-F|--field|--raw-field|-q|--jq|-t|--template)$/.test(args[i - 1] ?? ''));
-
-/** The endpoint of `gh api …`: its first word after `api` that is no flag or flag value. Undefined for other commands. */
-function ghEndpoint(args: readonly string[]): string | undefined {
-  const [group, endpoint] = ghPositional(args);
-  return group === 'api' ? endpoint : undefined;
-}
-
-/** Why a `gh` command reaches outside `repos`, or null. */
-function ghOutside(args: readonly string[], repos: readonly string[]): string | null {
-  const named: string[] = [];
-  for (const [i, arg] of args.entries()) {
-    const flag = /^(?:--repo|-R)(?:=(.*))?$/.exec(arg) ?? /^-R(.+)$/.exec(arg);
-    if (flag) {
-      const value = flag[1] ?? args[i + 1];
-      if (value !== undefined) named.push(value);
-    } else if (/github\.com[/:][\w.-]+\/[\w.-]+/i.test(arg)) named.push(arg);
-  }
-  const [group, sub, target] = ghPositional(args);
-  if (group === 'search' && named.length === 0) return 'gh search across repositories';
-  if (group === 'status') return 'gh status across repositories';
-  if (group === 'repo' && sub === 'list') return 'gh repo list';
-  if (group === 'repo' && sub && target && ['view', 'clone', 'fork', 'edit', 'sync', 'archive', 'unarchive', 'rename', 'delete', 'set-default'].includes(sub)) named.push(target);
-  const endpointArg = ghEndpoint(args);
-  if (endpointArg) {
-    const endpoint = endpointArg.replace(/^\//, '').split('?')[0]!;
-    if (/^search\//.test(endpoint)) return 'gh api search';
-    if (/^(?:user|users\/[^/]+|orgs\/[^/]+)\/repos\b/.test(endpoint) || endpoint === 'repositories') return 'gh api across repositories';
-    const repo = /^repos\/([^/]+)\/([^/]+)/.exec(endpoint);
-    if (repo && !repo[1]!.includes('{') && !repo[2]!.includes('{') && !repo[1]!.startsWith(':')) named.push(`${repo[1]}/${repo[2]}`);
-  }
-  // A name without its owner (`gh repo view app`) can't be told apart: the chat's mode decides it.
-  for (const value of named) {
-    const repo = repoOfArg(value);
-    if (repo !== null && !repos.includes(repo)) return `gh on ${repo}`;
   }
   return null;
 }

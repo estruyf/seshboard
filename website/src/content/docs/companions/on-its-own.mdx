@@ -62,7 +62,7 @@ A duty is a standing order in your own words, such as "Every weekday at 9, go th
 
 2. The companion turns the sentence into a form and says why it picked each part:
    - **When:** **In the brief**, **At a time**, **Every few hours** or **When something happens** (a session finishes, one of its jobs finishes, or a pull request changes).
-   - **Sources:** what it may use for this duty.
+   - **Sources:** what it may use for this duty. When your sentence names a GitHub repository outside its projects, **Add it** adds that repository to the GitHub source.
    - **Outcome:** **Tell me**, **Draft for me** or **Do it**.
 
 3. Change what isn't right. **Try it now** shows what you would get.
@@ -81,7 +81,7 @@ A companion can have up to 30 duties. Mails and messages to other people are alw
 
 Sources are what its duties and events may use. Add them under **Where it works**, with **Add source**:
 
-- **Built in:** its projects, GitHub (through `gh`), your worklog, Seshboard sessions and web search.
+- **Built in:** its projects, GitHub (through `gh`, see [Repositories on GitHub](#repositories-on-github)), your worklog, Seshboard sessions and web search.
 - **Skills** installed for its agent: type `/`.
 - **MCP servers and claude.ai connectors:** type `@`.
 
@@ -94,6 +94,20 @@ For each source you set **It may**:
 | **Act** | Change things, such as closing a task. |
 
 For an MCP server you see its tools per level and can turn each one off. **Notes** is for what the companion should know about the source, such as which board is yours.
+
+### Repositories on GitHub
+
+The GitHub source covers the repositories of the companion's projects. A companion on **All projects** covers the repositories of every project. Open the source to change **Repositories**:
+
+| Repositories | What it reads | What it changes at **Act** |
+|---|---|---|
+| **Its projects** (default) | Its projects' repositories | Its projects' repositories |
+| **Its projects and these** | Those and the ones you add | Those and the ones you add |
+| **All I can access** | Any repository you can access | Its projects' repositories and the ones you add |
+
+Add a repository as `owner/name`, or paste its GitHub link. A command on any other repository is refused, and so is one that doesn't say which repository it's for. When none of its projects is on GitHub, a duty that only uses GitHub doesn't run and says why.
+
+### When a source stops working
 
 Seshboard tests a source when you add it. **Key missing** has **Set up**, which saves the key where the skill reads it, never in Seshboard. **Signed out** has **Connect**. When a source stops working, the duties that need it pause, with one card in the chat, and go on once it works again.
 

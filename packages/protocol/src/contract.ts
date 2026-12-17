@@ -70,7 +70,7 @@ import { COMPANION_BODIES, COMPANION_COLOR_NAMES, COMPANION_VOICES, type Compani
 import { MAX_SUGGESTION } from './companionLook.ts';
 import { MAX_TOKENS, MAX_WAKES, WAKE_EVENTS, WORK_MODES, type WakeEvent } from './companionWork.ts';
 import { CARD_ACTIONS, CARD_ICONS, CARD_KINDS } from './companionCards.ts';
-import { MAX_SOURCE_NOTES, SOURCE_KINDS, SOURCE_LEVELS } from './companionSources.ts';
+import { MAX_SOURCE_NOTES, MAX_SOURCE_REPOS, REPO_REACHES, SOURCE_KINDS, SOURCE_LEVELS } from './companionSources.ts';
 import { DUTY_EVENTS, DUTY_OUTCOMES, MAX_DUTY_HOURS, MAX_DUTY_NAME, MAX_DUTY_SENTENCE, MIN_DUTY_HOURS } from './companionDuties.ts';
 import { MAX_CHOICE, MAX_CHOICES, MAX_OWN_ANSWER, MAX_QUESTION } from './companionQuestion.ts';
 import { ScheduleRuleSchema } from './scheduleSchema.ts';
@@ -232,15 +232,17 @@ const SourceToolSchema = z.object({ name: z.string(), description: z.string().nu
 const SourceKeySchema = z.object({ path: z.string().nullable(), keychain: z.string().nullable(), readme: z.string().nullable() }).nullable();
 /** Something that can become a companion's source (`SourceOption`). */
 const SourceOptionSchema = z.object({ kind: z.enum(SOURCE_KINDS), ref: z.string(), name: z.string(), description: z.string().nullable(), status: SourceStatusSchema, serverTools: z.array(SourceToolSchema), comesWith: z.array(z.string()), key: SourceKeySchema, sender: z.boolean() });
+/** GitHub's Repositories setting (`SourceRepos`). */
+const SourceReposSchema = z.object({ reach: z.enum(REPO_REACHES), names: z.array(z.string().max(200)).max(MAX_SOURCE_REPOS) });
 /** One of a companion's sources as Settings shows it (`SourceView`). */
-const SourceViewSchema = SourceOptionSchema.extend({ id: z.string(), on: z.boolean(), level: z.enum(SOURCE_LEVELS), notes: z.string(), tools: z.record(z.string(), z.boolean()).optional(), kindWord: z.string(), usedBy: z.array(z.object({ id: z.string(), name: z.string() })) });
+const SourceViewSchema = SourceOptionSchema.extend({ id: z.string(), on: z.boolean(), level: z.enum(SOURCE_LEVELS), notes: z.string(), tools: z.record(z.string(), z.boolean()).optional(), repos: SourceReposSchema.optional(), kindWord: z.string(), usedBy: z.array(z.object({ id: z.string(), name: z.string() })) });
 const DutyRunSchema = z.object({ at: z.number(), kind: z.enum(['run', 'try']), result: z.enum(['found', 'nothing', 'failed']), summary: z.string(), tokens: z.number().nullable(), error: z.string().optional(), ms: z.number().optional(), card: z.object({ title: z.string(), line: z.string() }).nullable().optional() });
 const DutyWhenSchema = z.union([z.object({ kind: z.literal('brief'), days: z.array(z.number().int().min(0).max(6)).max(7).optional() }), z.object({ kind: z.literal('at'), rule: BriefRuleSchema }), z.object({ kind: z.literal('every'), hours: z.number().int().min(MIN_DUTY_HOURS).max(MAX_DUTY_HOURS) }), z.object({ kind: z.literal('event'), event: z.enum(DUTY_EVENTS) })]);
 /** A duty as Save takes it (`CompanionDuty` without its runs). */
 const DutyInputSchema = z.object({ id: z.string().max(100).optional(), name: z.string().min(1).max(MAX_DUTY_NAME), sentence: z.string().min(1).max(MAX_DUTY_SENTENCE), when: DutyWhenSchema, sources: z.array(z.string().max(100)).max(20), outcome: z.enum(DUTY_OUTCOMES), on: z.boolean().optional() });
 /** One of a companion's duties as the windows show it (`DutyView`). */
 const DutyViewSchema = z.object({ id: z.string(), name: z.string(), sentence: z.string(), when: DutyWhenSchema, sources: z.array(z.string()), outcome: z.enum(DUTY_OUTCOMES), on: z.boolean(), runs: z.array(DutyRunSchema), paused: z.object({ sourceId: z.string(), reason: z.string(), at: z.number() }).nullable().optional(), since: z.number().optional(), skip: z.object({ at: z.number(), reason: z.string() }).nullable().optional(), nextAt: z.number().nullable(), status: z.string() });
-const DutyProposalSchema = z.object({ sentence: z.string(), name: z.string(), when: DutyWhenSchema, sources: z.array(z.string()), outcome: z.enum(DUTY_OUTCOMES), reasons: z.object({ name: z.string(), when: z.string(), sources: z.string(), outcome: z.string() }) });
+const DutyProposalSchema = z.object({ sentence: z.string(), name: z.string(), when: DutyWhenSchema, sources: z.array(z.string()), outcome: z.enum(DUTY_OUTCOMES), reasons: z.object({ name: z.string(), when: z.string(), sources: z.string(), outcome: z.string() }), repos: z.array(z.string()).optional() });
 /** A suggestion of its background look. */
 const CompanionSuggestionSchema = z.object({ id: z.string(), companionId: z.string(), projectRoot: z.string().nullable(), text: z.string().max(MAX_SUGGESTION), state: z.enum(['new', 'started', 'not-now', 'never']), createdAt: z.number() });
 /** An open question of a companion's (ask_user, board 17): a card in its job tray. */
@@ -1992,9 +1994,9 @@ export const contract = {
     /** What can become its sources: installed skills, MCP servers and connectors (`refresh` asks Claude Code again), built-ins. */
     'companions.sourceOptions': { params: z.object({ id: z.string().min(1).max(100), refresh: z.boolean().default(false) }), result: z.object({ options: z.array(SourceOptionSchema) }) },
     /** Adds a source (a skill brings what it builds on), tested right away. */
-    'companions.addSource': { params: z.object({ id: z.string().min(1).max(100), kind: z.enum(SOURCE_KINDS), ref: z.string().min(1).max(300), level: z.enum(SOURCE_LEVELS), notes: z.string().max(MAX_SOURCE_NOTES).default(''), tools: z.record(z.string().max(200), z.boolean()).optional(), anyway: z.boolean().optional() }), result: z.object({ sourceId: z.string() }) },
+    'companions.addSource': { params: z.object({ id: z.string().min(1).max(100), kind: z.enum(SOURCE_KINDS), ref: z.string().min(1).max(300), level: z.enum(SOURCE_LEVELS), notes: z.string().max(MAX_SOURCE_NOTES).default(''), tools: z.record(z.string().max(200), z.boolean()).optional(), repos: SourceReposSchema.optional(), anyway: z.boolean().optional() }), result: z.object({ sourceId: z.string() }) },
     /** Turns a source on or off, or changes its level, notes or tool overrides. */
-    'companions.updateSource': { params: z.object({ id: z.string().min(1).max(100), sourceId: z.string().min(1).max(100), on: z.boolean().optional(), level: z.enum(SOURCE_LEVELS).optional(), notes: z.string().max(MAX_SOURCE_NOTES).optional(), tools: z.record(z.string().max(200), z.boolean()).optional() }), result: z.object({}) },
+    'companions.updateSource': { params: z.object({ id: z.string().min(1).max(100), sourceId: z.string().min(1).max(100), on: z.boolean().optional(), level: z.enum(SOURCE_LEVELS).optional(), notes: z.string().max(MAX_SOURCE_NOTES).optional(), tools: z.record(z.string().max(200), z.boolean()).optional(), repos: SourceReposSchema.optional() }), result: z.object({}) },
     'companions.removeSource': { params: z.object({ id: z.string().min(1).max(100), sourceId: z.string().min(1).max(100) }), result: z.object({}) },
     /** Tests a source again (Test again). */
     'companions.testSource': { params: z.object({ id: z.string().min(1).max(100), sourceId: z.string().min(1).max(100) }), result: z.object({ status: SourceStatusSchema }) },

@@ -10,6 +10,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **A companion's duties stay in its projects on GitHub.** A duty, an event or the brief could read every repository you can access, and spend tokens on it. GitHub now covers only the repositories of the companion's projects. To add others, open the GitHub source in **Settings › Companions** and change **Repositories**. A companion's own runs also read only files its reach allows.
 - **A session on another computer no longer waits silently.** When something can only be answered there, it says **Waiting for you on** that computer, and what for.
 
 ## [1.6.0] - 2026-12-16

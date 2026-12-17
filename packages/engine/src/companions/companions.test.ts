@@ -1,11 +1,11 @@
 import type { SkillInfo } from './sources.ts';
 import { writeCompanionReply } from '@seshboard/protocol';
-import { workAllows } from './lookGuard.ts';
+import { workCheck, type RunScope } from './lookGuard.ts';
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { defaultWork, newCompanionWork, type BriefRule, type CompanionDuty, type CompanionWork, COMPANION_GREETING, COMPANION_INSTRUCTIONS, COMPANION_TOOLS, isSessionUpdate, parseAgentMessage, parseSessionUpdate, queuedStartTitle, toolsFor, type CatchUp, type LaterDraft, type SessionStartAsk, type WorkerStatus } from '@seshboard/protocol';
+import { defaultWork, newCompanionWork, type BriefRule, type CompanionDuty, type SourceRepos, type CompanionWork, COMPANION_GREETING, COMPANION_INSTRUCTIONS, COMPANION_TOOLS, isSessionUpdate, parseAgentMessage, parseSessionUpdate, queuedStartTitle, toolsFor, type CatchUp, type LaterDraft, type SessionStartAsk, type WorkerStatus } from '@seshboard/protocol';
 import { openCacheDatabase } from '../db/database.ts';
 import { OrchestratorBridge } from '../orchestrator/orchestratorBridge.ts';
 import { CompanionStore } from './companionStore.ts';
@@ -1905,20 +1905,20 @@ describe('Companions: duties', () => {
   }
 
   it('tries a GitHub duty with gh read commands allowed, a small prompt with its repos, and keeps its result', async () => {
-    const seen: Array<{ prompt: string; allowed: string[] }> = [];
-    const { companions, id, draft } = await withGithub(async (companion, sessionId, prompt, allowed) => {
-      seen.push({ prompt, allowed: [...allowed] });
+    const seen: Array<{ prompt: string; allowed: string[]; scope: RunScope }> = [];
+    const { companions, id, draft } = await withGithub(async (companion, sessionId, prompt, allowed, scope) => {
+      seen.push({ prompt, allowed: [...allowed], scope });
       await companionsRef.current!.run(companion.id, sessionId, 'duty_result', { found: true, summary: '2 PRs, 1 question', title: 'Two pull requests wait', line: '#12 and #14 need your review; #9 has a question.' }, 'work');
       return { tokens: 21_000, error: null };
     });
     const tried = await companions.runDuty(id, draft, 'try');
     expect(tried).toMatchObject({ kind: 'try', result: 'found', summary: '2 PRs, 1 question', tokens: 21_000, card: { title: 'Two pull requests wait' } });
     expect(tried.error).toBeUndefined();
-    const [{ prompt, allowed }] = seen as [{ prompt: string; allowed: string[] }];
+    const [{ prompt, allowed, scope }] = seen as [{ prompt: string; allowed: string[]; scope: RunScope }];
     // Tell me reads, even with GitHub at Act: gh read commands, never any gh command.
     expect(allowed).toEqual(expect.arrayContaining(['Bash(gh:read)', 'duty_result']));
     expect(allowed).not.toContain('Bash(gh)');
-    const allows = workAllows(allowed);
+    const allows = (name: string, input: Record<string, unknown>, cwd: string | null) => workCheck(allowed, scope)(name, input, cwd) === null;
     expect(allows('Bash', { command: "gh pr list --repo estruyf/seshboard --state open --json number,title --jq '.[] | .title'" }, null)).toBe(true);
     expect(allows('Bash', { command: 'gh pr merge 12 --repo estruyf/seshboard' }, null)).toBe(false);
     expect(allows('ToolSearch', { query: 'select:mcp__seshboard__duty_result' }, null)).toBe(true);
@@ -1927,6 +1927,116 @@ describe('Companions: duties', () => {
     expect(prompt).toContain('--repo');
     expect(prompt).toContain('ToolSearch');
     expect(prompt.length).toBeLessThan(2_500);
+  });
+
+  /** The scope a try of the GitHub duty gets, on a companion set up as given. */
+  async function scopeOf(setting: { projects?: string[] | null; reach?: 'projects' | 'anywhere'; repos?: SourceRepos; level?: 'read' | 'act' }, over: Partial<CompanionsDeps> = {}) {
+    const seen: Array<{ prompt: string; allowed: string[]; scope: RunScope }> = [];
+    const remotes: Record<string, string[]> = { [APP.root]: ['estruyf/app', 'upstream/app'], [SITE.root]: ['estruyf/site'], [OTHER.root]: ['octo/other'] };
+    const { companions } = setup({ sources: sourcesDeps(), repoOf: async (root) => remotes[root]?.[0] ?? null, reposOf: (root) => remotes[root] ?? [], runWork: async (_c, _s, prompt, allowed, scope) => (seen.push({ prompt, allowed: [...allowed], scope }), { tokens: 1, error: null }), ...over });
+    const { id } = await companions.create({ ...DRAFT, projects: setting.projects === undefined ? [APP.root] : setting.projects, reach: setting.reach ?? 'projects' });
+    const github = await companions.addSource(id, { kind: 'builtin', ref: 'github', level: setting.level ?? 'act' });
+    if (setting.repos) companions.updateSource(id, github, { repos: setting.repos });
+    const run = await companions.runDuty(id, { id: null, name: 'GitHub to-do report', sentence: 'check GitHub', when: { kind: 'brief' }, sources: [github], outcome: setting.level === 'read' ? 'tell' : 'act', on: true, runs: [] }, 'run');
+    const gh = (command: string) => workCheck(seen[0]!.allowed, seen[0]!.scope)('Bash', { command }, null);
+    return { companions, id, github, run, seen, gh };
+  }
+
+  it('keeps GitHub to its projects’ repositories by default, also with its reach set to Anywhere', async () => {
+    for (const reach of ['projects', 'anywhere'] as const) {
+      const { gh, seen } = await scopeOf({ reach });
+      expect(gh('gh pr merge 3 --repo estruyf/app')).toBeNull();
+      expect(gh('gh pr list --repo upstream/app')).toBeNull();
+      expect(gh('gh pr list --repo octo/other')).toContain('GitHub covers only these here: estruyf/app, upstream/app');
+      expect(gh('gh search prs --review-requested @me')).toContain('Refused');
+      expect(seen[0]!.prompt).toContain('use only these repositories: estruyf/app, upstream/app.');
+      expect(seen[0]!.prompt).not.toContain('gh search');
+    }
+  });
+
+  it('covers every project’s repository for All projects', async () => {
+    const { gh, seen } = await scopeOf({ projects: null });
+    for (const repo of ['estruyf/app', 'estruyf/site', 'octo/other']) expect(gh(`gh pr list --repo ${repo}`), repo).toBeNull();
+    expect(gh('gh pr list --repo octo/else')).toContain('Refused');
+    expect(seen[0]!.prompt).toContain('octo/other');
+  });
+
+  it('widens only as its Repositories setting says: names for reading and changing, All for reading alone', async () => {
+    const named = await scopeOf({ repos: { reach: 'named', names: ['Estruyf/Teleport'] } });
+    expect(named.gh('gh pr merge 3 --repo estruyf/teleport')).toBeNull();
+    expect(named.gh('gh pr list --repo octo/other')).toContain('Refused');
+    expect(named.companions.infos()[0]!.sources[0]!.repos).toEqual({ reach: 'named', names: ['estruyf/teleport'] });
+    const all = await scopeOf({ repos: { reach: 'all', names: ['estruyf/teleport'] } });
+    expect(all.gh('gh search prs --review-requested @me')).toBeNull();
+    expect(all.gh('gh pr merge 3 --repo estruyf/teleport')).toBeNull();
+    expect(all.gh('gh pr merge 3 --repo octo/other')).toContain('change only these here');
+    // Names kept for later count for nothing under Its projects.
+    const off = await scopeOf({ repos: { reach: 'projects', names: ['estruyf/teleport'] } });
+    expect(off.gh('gh pr list --repo estruyf/teleport')).toContain('Refused');
+  });
+
+  it('runs nothing for a GitHub duty without a repository, and says so', async () => {
+    const { run, seen, companions, id, github } = await scopeOf({}, { repoOf: async () => null, reposOf: () => [] });
+    expect(seen).toHaveLength(0);
+    expect(run).toMatchObject({ result: 'failed', tokens: null, error: 'None of its projects has a GitHub repository.' });
+    // Reading all it can access, there is something to read.
+    companions.updateSource(id, github, { repos: { reach: 'all', names: [] } });
+    await companions.runDuty(id, { id: null, name: 'x', sentence: 'y', when: { kind: 'brief' }, sources: [github], outcome: 'tell', on: true, runs: [] }, 'run');
+    expect(seen).toHaveLength(1);
+  });
+
+  it('matches a repository renamed on GitHub by its old and its new name, asking once for the run', async () => {
+    const asked: string[] = [];
+    const { gh, seen } = await scopeOf({}, { repoOf: async () => 'estruyf/claude-code-manager', reposOf: () => ['estruyf/claude-code-manager'], currentRepoName: async (repo) => (asked.push(repo), 'estruyf/seshboard') });
+    for (const repo of ['estruyf/claude-code-manager', 'estruyf/seshboard']) expect(gh(`gh pr list --repo ${repo}`), repo).toBeNull();
+    expect(asked).toEqual(['estruyf/claude-code-manager']);
+    expect(seen[0]!.prompt).toContain('these repositories: estruyf/seshboard.');
+    // Offline, its own name still counts.
+    const offline = await scopeOf({}, { currentRepoName: async () => null });
+    expect(offline.gh('gh pr list --repo estruyf/app')).toBeNull();
+  });
+
+  it('gives the brief the same repositories, and a run’s files its projects and its skills’ folders', async () => {
+    const skill = { name: 'tasks', dir: '/skills/tasks', description: null, keyPath: '/keys/tasks.json', keyField: null, keychain: null, readme: null, text: '' };
+    const seen: Array<{ prompt: string; allowed: string[]; scope: RunScope }> = [];
+    const { companions } = setup({ sources: { ...sourcesDeps(), skills: () => [skill, { ...skill, name: 'mail', dir: '/skills/mail' }], exists: () => true }, reposOf: (root) => (root === APP.root ? ['estruyf/app'] : ['octo/other']), runWork: async (_c, _s, prompt, allowed, scope) => (seen.push({ prompt, allowed: [...allowed], scope }), { tokens: 1, error: null }) });
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    companions.setWork(id, checkIn());
+    await companions.addSource(id, { kind: 'builtin', ref: 'github', level: 'act' });
+    await companions.addSource(id, { kind: 'skill', ref: 'tasks', level: 'read' });
+    expect(await companions.lookNow(id)).toBeNull();
+    const { prompt, allowed, scope } = seen[0]!;
+    expect(prompt).toContain('use only these repositories: estruyf/app.');
+    expect(scope.github).toEqual({ repos: ['estruyf/app'], readAll: false });
+    const own = companions.folderOf(id);
+    const read = (file_path: string) => workCheck(allowed, scope)('Read', { file_path }, own);
+    for (const path of [`${APP.root}/a.ts`, '/skills/tasks/SKILL.md', '/keys/tasks.json', join(own, 'notes.md')]) expect(read(path), path).toBeNull();
+    for (const path of [`${OTHER.root}/a.ts`, '/skills/mail/SKILL.md', '/keys/other.json']) expect(read(path), path).toContain('outside what this run may read');
+  });
+
+  it('offers to add a repository the sentence names that GitHub doesn’t reach yet', async () => {
+    const { companions, id, github } = await scopeOf({});
+    const sentence = 'every Monday, check GitHub for PRs in estruyf/app, also check estruyf/teleport';
+    const propose = async () => JSON.parse(companions.cards(id)[0]!.actions[0]!.arg!) as { repos?: string[] };
+    await companions.run(id, 'own-1', 'propose_duty', { sentence, sources: ['GitHub'], outcome: 'tell' });
+    expect((await propose()).repos).toEqual(['estruyf/teleport']);
+    companions.updateSource(id, github, { repos: { reach: 'named', names: ['estruyf/teleport'] } });
+    await companions.run(id, 'own-1', 'propose_duty', { sentence, sources: ['GitHub'], outcome: 'tell' });
+    expect(await propose()).not.toHaveProperty('repos');
+    // Reading all covers it, changing it does not.
+    companions.updateSource(id, github, { repos: { reach: 'all', names: [] } });
+    for (const [outcome, repos] of [['tell', undefined], ['act', ['estruyf/teleport']]] as const) {
+      await companions.run(id, 'own-1', 'propose_duty', { sentence, sources: ['GitHub'], outcome });
+      expect((await propose()).repos, outcome).toEqual(repos);
+    }
+    // Not picked for the duty yet, it is still found: the form offers it once GitHub is on it.
+    companions.updateSource(id, github, { repos: { reach: 'projects', names: [] } });
+    await companions.run(id, 'own-1', 'propose_duty', { sentence, sources: [], outcome: 'tell' });
+    expect(await propose()).toMatchObject({ sources: [], repos: ['estruyf/teleport'] });
+    // Without a GitHub source there is nothing to add it to.
+    companions.removeSource(id, github);
+    await companions.run(id, 'own-1', 'propose_duty', { sentence, sources: [], outcome: 'tell' });
+    expect(await propose()).not.toHaveProperty('repos');
   });
 
   it('says why a try ended without a result: a refused gh command, or that it stopped, and what it tried last', async () => {

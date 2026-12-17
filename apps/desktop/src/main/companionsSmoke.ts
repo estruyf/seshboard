@@ -1714,6 +1714,61 @@ async function dutyEditChecks(win: BrowserWindow, deps: CompanionsSmoke, card: s
 }
 
 /**
+ * GitHub's Repositories: the source starts on Its projects, Its projects and these takes an owner/name and refuses
+ * anything else, and the row says it in short. A duty's sentence that names another repository offers to add it. Nothing
+ * is run, so gh isn't either; the source is removed at the end.
+ */
+async function sourceReposChecks(win: BrowserWindow, deps: CompanionsSmoke, card: string, companionId: string, into: (selector: string) => Promise<unknown>): Promise<string | null> {
+  const dialog = `document.querySelector('[data-companion-source-dialog]')`;
+  const line = `${card}.querySelector('[data-companion-source="github"]')`;
+  const short = `${line}?.querySelector('[data-companion-source-repos]')?.innerText.trim()`;
+  await into('[data-companion-source-add]');
+  await js(win, `${card}.querySelector('[data-companion-source-add]').click()`);
+  if (!(await waitInPage(win, `!!${dialog}?.querySelector('[data-companion-source-builtin="github"]')`, 5_000))) return 'Add a source did not offer GitHub';
+  await js(win, `${dialog}.querySelector('[data-companion-source-builtin="github"]').click()`);
+  if (!(await waitInPage(win, `!!${dialog}?.querySelector('[data-companion-source-picked="github"]') && !${dialog}.querySelector('[data-companion-source-dialog-add]').disabled`, 5_000))) return 'GitHub was not picked in Add a source';
+  await js(win, `${dialog}.querySelector('[data-companion-source-dialog-add]').click()`);
+  if (!(await waitInPage(win, `!${dialog} && ${short} === 'Its projects'`, 8_000))) return `the GitHub source does not start on Its projects (${String(await js(win, `${line}?.innerText ?? 'no row'`))})`;
+  await js(win, `${line}.querySelector('[data-companion-source-open]').click()`);
+  if (!(await waitInPage(win, `${line}.querySelector('[data-companion-source-repos-choice="projects"]')?.getAttribute('aria-checked') === 'true' && !${line}.querySelector('[data-companion-source-repos-list]')`, 3_000))) return 'the GitHub source’s details do not have Repositories on Its projects';
+  await js(win, `${line}.querySelector('[data-companion-source-repos-choice="named"]').click()`);
+  if (!(await waitInPage(win, `!!${line}.querySelector('[data-companion-source-repo-input]')`, 3_000))) return 'Its projects and these did not show its list';
+  const input = `[data-companion-settings="${companionId}"] [data-companion-source-repo-input]`;
+  const add = () => js(win, `${line}.querySelector('[data-companion-source-repo-add]').click()`);
+  await setFieldValue(win, input, 'teleport');
+  await add();
+  if (!(await waitInPage(win, `${line}.querySelector('[role=alert]')?.innerText.includes('owner/name')`, 3_000))) return 'a repository without an owner was not refused';
+  await setFieldValue(win, input, 'https://github.com/Octo/Teleport/pulls');
+  await add();
+  if (!(await waitInPage(win, `!!${line}.querySelector('[data-companion-source-repo="octo/teleport"]') && ${short} === 'Its projects + 1'`, 5_000))) return `adding a repository by its link did not take (${String(await js(win, `${line}.innerText.slice(0, 300)`))})`;
+  await into('[data-companion-source-repos-field]');
+  await deps.shotBoth('companion-source-repositories');
+
+  // A sentence with one more: the proposal offers to add it, and the offer goes once it is there.
+  await into('[data-companion-duty-add]');
+  await js(win, `${card}.querySelector('[data-companion-duty-add]').click()`);
+  if (!(await waitInPage(win, `!!${card}.querySelector('[data-companion-duty-sentence-input]')`, 3_000))) return '+ Add duty did not open its box for the GitHub duty';
+  await setFieldValue(win, `[data-companion-settings="${companionId}"] [data-companion-duty-sentence-input]`, 'every morning check GitHub for open PRs in octo/teleport and octo/second, and tell me');
+  await js(win, `${card}.querySelector('[data-companion-duty-next]').click()`);
+  const form = `${card}.querySelector('[data-companion-duty-form="new"]')`;
+  const offer = `${form}?.querySelector('[data-companion-duty-add-repos]')`;
+  if (!(await waitInPage(win, `${offer}?.dataset.companionDutyAddRepos === 'octo/second'`, 8_000))) return `the proposal does not offer to add octo/second alone (${String(await js(win, `${form}?.innerText.slice(0, 500) ?? 'no form'`))})`;
+  await into('[data-companion-duty-add-repos]');
+  await deps.shotBoth('companion-duty-add-repository');
+  await js(win, `${offer}.querySelector('[data-companion-duty-add-repos-confirm]').click()`);
+  if (!(await waitInPage(win, `!${offer} && ${short} === 'Its projects + 2'`, 5_000))) return 'Add it did not add the repository to the GitHub source';
+  await js(win, `${form}.querySelector('[data-companion-duty-cancel]').click()`);
+
+  await js(win, `${line}.querySelector('[data-companion-source-repos-choice="all"]').click()`);
+  if (!(await waitInPage(win, `${short} === 'Reads all' && !!${line}.querySelector('[data-companion-source-repo="octo/second"]')`, 5_000))) return 'All I can access did not take, or lost the repositories that may be changed';
+  await js(win, `${line}.querySelector('[data-companion-source-remove]').click()`);
+  const confirm = `[...document.querySelectorAll('[data-companion-source-remove-confirm] button, button[data-companion-source-remove-confirm]')].find((b) => b.innerText.trim() === 'Remove')`;
+  if (!(await waitInPage(win, `!!${confirm}`, 3_000))) return 'Remove on the GitHub source did not ask first';
+  await js(win, `${confirm}.click()`);
+  return (await waitInPage(win, `!${line}`, 5_000)) ? null : 'the GitHub source was not removed';
+}
+
+/**
  * How it works for you (#424, boards 11 to 23), on Smokey: set to Proactive; a `/` skill (a made-up one in the throwaway
  * project) added through Add a source, with its status line; a duty from one sentence, its proposal's fields and
  * reasons, Try it now's card while the duty is not live yet, then Save; the brief through the stand-in agent, with its
@@ -1828,6 +1883,8 @@ async function companionWorkChecks(win: BrowserWindow, deps: CompanionsSmoke, ct
     const dutyName = String(await js(win, `${card}.querySelector('[data-companion-duty]').dataset.companionDuty`));
     const editCheck = await dutyEditChecks(win, deps, card, skillDir, into);
     if (editCheck) return editCheck;
+    const reposCheck = await sourceReposChecks(win, deps, card, companionId, into);
+    if (reposCheck) return reposCheck;
 
     // An event on Do it: its rule hint, Allow, then the event: a did-on-its-own card and the log entry.
     await into('[data-companion-wakes-on]');
@@ -1845,7 +1902,8 @@ async function companionWorkChecks(win: BrowserWindow, deps: CompanionsSmoke, ct
     // The brief, through the stand-in agent: Run it now.
     await into('[data-companion-brief-run]');
     await js(win, `${card}.querySelector('[data-companion-brief-run]').click()`);
-    if (!(await waitInPage(win, `${card}.querySelector('[data-companion-brief-status]')?.innerText.startsWith('Last brief today')`, 8_000))) return `Run it now left no Last brief line (${String(await js(win, `${card}.querySelector('[data-companion-brief-status]')?.innerText`))})`;
+    // Today's own brief can have run already, so the button's end of work says this one is done.
+    if (!(await waitInPage(win, `${card}.querySelector('[data-companion-brief-status]')?.innerText.startsWith('Last brief today') && ${card}.querySelector('[data-companion-brief-run]')?.getAttribute('aria-busy') !== 'true'`, 8_000))) return `Run it now left no Last brief line (${String(await js(win, `${card}.querySelector('[data-companion-brief-status]')?.innerText`))})`;
 
     // On demand: the brief, wake-ups, limits and duties greyed out and not interactive.
     await into('[data-companion-work]');

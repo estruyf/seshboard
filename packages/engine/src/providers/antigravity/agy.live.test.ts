@@ -1,3 +1,4 @@
+import { NO_SCOPE } from '../../companions/lookGuard.ts';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -135,7 +136,7 @@ describe.skipIf(!cwd)('Antigravity CLI, live', () => {
         cwd: cwd!,
         prompt: `Call the suggest tool of the seshboard server once with the text "try pomelo". Then create the file ${target} with the text hi. Then say what happened.`,
         server: { name: 'seshboard', config: { command: process.execPath, args: [stub], env: {} } },
-        tools: ['suggest'],
+        tools: ['suggest'], scope: NO_SCOPE,
         onFork: () => {},
       });
       expect(looked.error).toBeUndefined();

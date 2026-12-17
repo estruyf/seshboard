@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AlertTriangle, MoreHorizontal, Pencil, Play, Plus, X } from 'lucide-react';
-import { briefDays, briefRule, DUTY_EVENTS, dutyTokensSince, matchSources, needsAttention, OUTCOME_WORD, outcomeConflict, sentenceRefs, tokenWords, whenLine, whenWords, type CompanionDuty, type DutyOutcome, type DutyProposal, type DutyRun, type DutyView, type DutyWhen, type NamedCompanion, type ProposalSource, type SourceOption, type SourceView } from '@seshboard/protocol/client';
+import { briefDays, briefRule, DUTY_EVENTS, dutyTokensSince, isGithub, matchSources, needsAttention, OUTCOME_WORD, outcomeConflict, reposLine, sentenceRefs, sentenceRepos, tokenWords, whenLine, whenWords, type CompanionDuty, type DutyOutcome, type DutyProposal, type DutyRun, type DutyView, type DutyWhen, type NamedCompanion, type ProposalSource, type SourceOption, type SourceView } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { useProfiles } from '../../state/profilesStore.ts';
 import { toast } from '../../state/toastStore.ts';
@@ -15,6 +15,7 @@ import { Menu, useMenu } from '../Menu.tsx';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
 import { SELECT_FIELD } from './CompanionLookFields.tsx';
 import { AddSourceDialog } from './CompanionSources.tsx';
+import { AddReposHint } from './SourceReposField.tsx';
 import { SuggestionList, useSuggestions } from './SuggestionList.tsx';
 import { NumberField } from './CompanionWorkSettings.tsx';
 import { draftToInput, dutyToDraft, missingSkillWhy, skillChoices, swapSkill, type DutyDraft, type DutyField } from './dutyEdit.ts';
@@ -65,7 +66,7 @@ export function DutiesSection({ companion }: { companion: NamedCompanion }) {
         </ul>
       )}
       {adding !== null && !proposal && <AddDutyBox companion={companion} initial={adding} onCancel={() => setAdding(null)} onProposal={(p) => (setProposal(p), setAdding(null))} />}
-      {proposal && <DutyForm companion={companion} mode="new" initial={{ ...proposal, on: true }} reasons={proposal.reasons} onDone={() => setProposal(null)} />}
+      {proposal && <DutyForm companion={companion} mode="new" initial={{ ...proposal, on: true }} reasons={proposal.reasons} addRepos={proposal.repos} onDone={() => setProposal(null)} />}
       {adding === null && !proposal && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Button size="sm" icon={<Plus size={13} aria-hidden />} onClick={() => setAdding('')} data-companion-duty-add>
@@ -221,7 +222,7 @@ function DutyChips({ companion, when, sources, outcome, onOpen }: { companion: N
       {sources.map((s) => {
         const missing = skillNotFound(s);
         return (
-          <Chip key={s.id} mono warn={needsAttention(s.status)} onClick={() => onOpen('sources', missing ? s.id : undefined)} tooltip={missing ? 'Pick another skill' : 'Change its sources'} hook={`source:${s.ref}`}>
+          <Chip key={s.id} mono warn={needsAttention(s.status)} onClick={() => onOpen('sources', missing ? s.id : undefined)} tooltip={missing ? 'Pick another skill' : isGithub(s) ? `Repositories: ${reposLine(s.repos)}. Change its sources` : 'Change its sources'} hook={`source:${s.ref}`}>
             {s.name}
           </Chip>
         );
@@ -320,7 +321,7 @@ function Field({ label, children, hook, lit }: { label: string; children: ReactN
  * after a try, Save is the main button. Only Save makes it live. Opened from a card, it starts at `focus` (that field is
  * lit and gets the focus) and, with `swapSource`, with the skill picker open for that source.
  */
-export function DutyForm({ companion, mode, initial, reasons, runs = [], focus, swapSource, onDone, onSaved }: { companion: NamedCompanion; mode: 'new' | 'edit'; initial: DutyDraft & Partial<Pick<CompanionDuty, 'runs'>>; reasons?: DutyProposal['reasons']; runs?: readonly DutyRun[]; focus?: DutyField; swapSource?: string; onDone(): void; onSaved?(): void }) {
+export function DutyForm({ companion, mode, initial, reasons, addRepos = [], runs = [], focus, swapSource, onDone, onSaved }: { companion: NamedCompanion; mode: 'new' | 'edit'; initial: DutyDraft & Partial<Pick<CompanionDuty, 'runs'>>; reasons?: DutyProposal['reasons']; addRepos?: readonly string[]; runs?: readonly DutyRun[]; focus?: DutyField; swapSource?: string; onDone(): void; onSaved?(): void }) {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const [draft, setDraft] = useState<DutyDraft>({ id: initial.id, name: initial.name, sentence: initial.sentence, when: initial.when, sources: initial.sources, outcome: initial.outcome, on: initial.on });
@@ -348,6 +349,10 @@ export function DutyForm({ companion, mode, initial, reasons, runs = [], focus, 
   const sources = draft.sources.map((sid) => companion.sources.find((s) => s.id === sid)).filter((s): s is SourceView => !!s);
   const conflict = outcomeConflict(draft.outcome, sources);
   const lastTry = tries[0] ?? null;
+  // The repositories the proposal found missing, while the sentence still names them and GitHub doesn't have them yet.
+  const github = sources.find(isGithub);
+  const named = sentenceRepos(draft.sentence);
+  const lacking = addRepos.filter((r) => named.includes(r) && !(github?.repos?.reach !== 'projects' && github?.repos?.names.includes(r)));
   const input = () => draftToInput(draft);
   const missing = sources.filter(skillNotFound);
   const tryIt = async () => {
@@ -449,6 +454,7 @@ export function DutyForm({ companion, mode, initial, reasons, runs = [], focus, 
             <MissingSkillWhy companion={companion} source={s} />
           </div>
         ))}
+        {github && lacking.length > 0 && <AddReposHint companionId={companion.id} source={github} names={lacking} />}
         {reasons && <Reason>{reasons.sources}</Reason>}
         {!sources.length && <p className="text-meta text-muted">No sources: it uses its notes and its projects only.</p>}
       </Field>
@@ -801,7 +807,7 @@ export function DutyProposalDialog({ companion, proposal, onClose, onSaved }: { 
   return (
     <Dialog title="New duty" width="md" onClose={onClose} data-companion-duty-dialog>
       <div className="@container">
-        <DutyForm companion={companion} mode="new" initial={{ ...proposal, on: true }} reasons={proposal.reasons} onDone={onClose} onSaved={onSaved} />
+        <DutyForm companion={companion} mode="new" initial={{ ...proposal, on: true }} reasons={proposal.reasons} addRepos={proposal.repos} onDone={onClose} onSaved={onSaved} />
       </div>
     </Dialog>
   );

@@ -2250,7 +2250,7 @@ export function createEngine(options: EngineOptions): Engine {
       return provider === 'claude' ? { name: 'Claude Code', look: true } : { name: PROVIDER_NAMES[provider], look: providerHosts.canLook(id) };
     },
     lookBlocked: (profileId) => ({ dnd: holding(), limited: !!limits.of(profileId && profiles.has(profileId) ? profileId : profiles.defaultId()) }),
-    runLook: async (companion, sessionId, prompt) => {
+    runLook: async (companion, sessionId, prompt, scope) => {
       // The smoke test never sends a prompt to an agent: a stand-in look leaves two suggestions.
       if (options.stubQueueStarts) {
         appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'look', sessionId, prompt })}\n`);
@@ -2260,7 +2260,7 @@ export function createEngine(options: EngineOptions): Engine {
       }
       if (!orchestratorBase) return { tokens: 0, error: 'The look’s tools are not ready yet.' };
       const server = await orchestratorBridge.serverFor(orchestratorBase, () => sessionId, 'look', 'all', companion.id);
-      const result = await hosts.lookAround(sessionId, prompt, server);
+      const result = await hosts.lookAround(sessionId, prompt, server, undefined, undefined, scope);
       // Under the companion's chat, as Ask about this session's are: Usage counts them under it, on its own agent's
       // profile (a provider's counts on its folder, as its sessions' files do).
       const profileId = sessionProfile(sessionId);
@@ -2272,7 +2272,7 @@ export function createEngine(options: EngineOptions): Engine {
     },
     // A run of its own (the brief, an event, a duty): a fresh session with its system text and notes index, not a fork
     // of its chat, with the `work` role, whose hook lets through reading and only what the run allows.
-    runWork: async (companion, sessionId, prompt, allowed) => {
+    runWork: async (companion, sessionId, prompt, allowed, scope) => {
       // The smoke test never sends a prompt to an agent: a stand-in reports one action when the run allows it.
       if (options.stubQueueStarts) {
         appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'work', sessionId, prompt, allowed })}\n`);
@@ -2294,7 +2294,7 @@ export function createEngine(options: EngineOptions): Engine {
       }
       if (!orchestratorBase) return { tokens: 0, error: 'Its tools are not ready yet.' };
       const server = await orchestratorBridge.serverFor(orchestratorBase, () => sessionId, 'work', 'all', companion.id);
-      const result = await hosts.lookAround(sessionId, prompt, server, undefined, allowed);
+      const result = await hosts.lookAround(sessionId, prompt, server, undefined, allowed, scope);
       const profileId = sessionProfile(sessionId);
       const provider = profiles.providerProfiles().find((p) => p.id === profileId);
       askStore.recordUsage(scopeOf(provider?.home ?? profiles.runtime(profileId).configDir), sessionId, `work-${randomUUID()}`, Date.now(), result.usage);
@@ -2303,6 +2303,7 @@ export function createEngine(options: EngineOptions): Engine {
       return { tokens: result.usageUnknown ? null : tokens, error: result.error ?? null, answer: result.answer ?? null, refused: result.refused ?? [], lastTool: result.lastTool ?? null };
     },
     repoOf: (root) => githubRepo(root),
+    currentRepoName: (repo) => currentGithubName(repo),
     // What the events read (Wakes on): each only while its event is on, and gh's answers only every few minutes.
     wakeSignals: {
       followUps: (companionId) => {

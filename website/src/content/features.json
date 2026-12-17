@@ -6348,7 +6348,7 @@
     },
     {
       "id": "feature:companion-sources",
-      "name": "A companion's sources: installed skills (/ in Add a source, with what each comes with), MCP servers and claude.ai connectors (@, their tools grouped Read, Draft and Act by their annotations, each one you can keep off) and built-ins (its projects, GitHub, Worklog, Seshboard sessions, Web search), each with a level, notes and a tested status; Set up writes a skill's missing key where the skill reads it, never into Seshboard; a run only gets the tools of the sources it may use",
+      "name": "A companion's sources: installed skills (/ in Add a source, with what each comes with), MCP servers and claude.ai connectors (@, their tools grouped Read, Draft and Act by their annotations, each one you can keep off) and built-ins (its projects, GitHub, Worklog, Seshboard sessions, Web search), each with a level, notes and a tested status; GitHub covers its projects' repositories, with a Repositories setting to add others or to read all you can access; Set up writes a skill's missing key where the skill reads it, never into Seshboard; a run only gets the tools of the sources it may use",
       "page": "companions/on-its-own"
     },
     {

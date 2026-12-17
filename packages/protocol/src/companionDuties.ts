@@ -1,4 +1,5 @@
-import { DEFERRED_HINT, githubHint, readBriefRule, type BriefRule } from './companionWork.ts';
+import { DEFERRED_HINT, githubHint, readBriefRule, type BriefRule, type RunRepos } from './companionWork.ts';
+import { BUILTIN_TEXT, repoName, sentenceRepos } from './companionSources.ts';
 import { nextRuns } from './schedules.ts';
 import type { OrchestratorToolSpec } from './orchestrator.ts';
 
@@ -144,7 +145,7 @@ export const dutyTokensSince = (runs: readonly DutyRun[], since: number): number
  * What a duty run is asked: the duty in your words, its sources with your notes on them, what to do with what it finds
  * (by its outcome), and to end with duty_result. Nothing new means no message. Anything to other people is a draft.
  */
-export function dutyPrompt(input: { companion: string; duty: Pick<CompanionDuty, 'name' | 'sentence' | 'outcome'>; sources: ReadonlyArray<{ name: string; level: string; notes: string }>; trying: boolean; repos?: readonly string[] }): string {
+export function dutyPrompt(input: { companion: string; duty: Pick<CompanionDuty, 'name' | 'sentence' | 'outcome'>; sources: ReadonlyArray<{ name: string; level: string; notes: string }>; trying: boolean; github?: RunRepos }): string {
   const outcome: Record<DutyOutcome, string> = {
     tell: 'Do not change anything. If you find something worth the user’s time, describe it in duty_result’s card.',
     draft: 'You may prepare drafts (draft_card for each), never send or change anything for real.',
@@ -153,7 +154,7 @@ export function dutyPrompt(input: { companion: string; duty: Pick<CompanionDuty,
   return [
     `${input.trying ? 'Try run' : 'Duty run'} (from Seshboard, not from the user): ${input.companion}, do your duty “${input.duty.name}”: ${input.duty.sentence}`,
     `Use only these sources (everything else is refused):\n${input.sources.map((s) => `- ${s.name} (${s.level})${s.notes.trim() ? `: ${s.notes.trim()}` : ''}`).join('\n') || '- none: your notes and its projects only'}`,
-    input.sources.some((s) => s.name === GITHUB_NAME) ? githubHint(input.repos ?? []) : '',
+    input.sources.some((s) => s.name === GITHUB_NAME) ? githubHint(input.github ?? { repos: [], readAll: false }) : '',
     outcome[input.duty.outcome],
     'If a source fails (signed out, a key missing, an error), say so once in duty_result and stop.',
     'Finish with duty_result: found true and a card (title and one line) when there is something new for the user, or found false when there is nothing new. Nothing new sends the user nothing.',
@@ -243,6 +244,11 @@ export interface DutyProposal {
   sources: string[];
   outcome: DutyOutcome;
   reasons: { name: string; when: string; sources: string; outcome: string };
+  /**
+   * Repositories the sentence names (`owner/name`). What the engine sends on keeps only those GitHub's source doesn't
+   * reach yet: the form offers to add them.
+   */
+  repos?: string[];
 }
 
 const WEEKDAY_WORDS: Array<[RegExp, number]> = [
@@ -300,7 +306,9 @@ export function heuristicProposal(sentence: string, sources: readonly ProposalSo
     whenReason = quoted(/\b(every|each) (morning|day)\b|\bdaily\b|\bin the brief\b/i.exec(text)![0]);
   }
   const named = sentenceRefs(text, sources).filter((r) => r.match).map((r) => r.match!.id);
-  const picked = named.length ? [...new Set(named)] : [];
+  // GitHub is written as a plain word, without / or @.
+  const github = /\bgithub\b/i.test(text) ? sources.find((s) => s.name === BUILTIN_TEXT.github.name) : undefined;
+  const picked = [...new Set([...named, ...(github ? [github.id] : [])])];
   const outcome: DutyOutcome = /\b(do it|fix|push|merge|close|update|move)\b/i.test(text) && !/\btell me\b/i.test(text) ? 'act' : /\b(draft|reply|respond|write)\b/i.test(text) ? 'draft' : 'tell';
   const outcomeWord = /\btell me\b|\bdo it\b|\bdraft\b|\breply\b|\brespond\b|\bwrite\b|\bfix\b|\bpush\b|\bmerge\b|\bclose\b|\bupdate\b|\bmove\b/i.exec(text)?.[0];
   const name = dutyNameOf(text);
@@ -310,6 +318,7 @@ export function heuristicProposal(sentence: string, sources: readonly ProposalSo
     when,
     sources: picked,
     outcome,
+    ...(sentenceRepos(text).length ? { repos: sentenceRepos(text) } : {}),
     reasons: { name: 'from your sentence', when: whenReason, sources: picked.length ? 'only what it needs' : 'none named: pick what it may use', outcome: outcomeWord ? `“${outcomeWord.toLowerCase()}” in your sentence` : 'tells you, by default' },
   };
 }
@@ -351,12 +360,16 @@ export function parseDutyProposal(answer: string, sentence: string, sources: rea
   const picked = Array.isArray(v.sources) ? v.sources.flatMap((n) => (typeof n === 'string' ? on.filter((s) => s.name.toLowerCase() === n.trim().toLowerCase() || s.name.slice(1).toLowerCase() === n.trim().replace(/^[/@]/, '').toLowerCase()).map((s) => s.id) : [])) : null;
   const outcome = (DUTY_OUTCOMES as readonly unknown[]).includes(v.outcome) ? (v.outcome as DutyOutcome) : base.outcome;
   const name = typeof v.name === 'string' && v.name.trim() ? v.name.trim().slice(0, MAX_DUTY_NAME) : base.name;
+  // Only repositories the sentence itself names: an answer never brings one of its own.
+  const named = sentence.toLowerCase();
+  const repos = Array.isArray(v.repositories) ? [...new Set(v.repositories.flatMap((r) => (typeof r === 'string' ? (repoName(r) ?? []) : [])))].filter((r) => named.includes(r)) : (base.repos ?? []);
   return {
     sentence: sentence.trim(),
     name,
     when: when ?? base.when,
     sources: picked ? [...new Set(picked)] : base.sources,
     outcome,
+    ...(repos.length ? { repos } : {}),
     reasons: { name: reason('name'), when: when ? reason('when') : base.reasons.when, sources: picked ? reason('sources') : base.reasons.sources, outcome: (DUTY_OUTCOMES as readonly unknown[]).includes(v.outcome) ? reason('outcome') : base.reasons.outcome },
   };
 }
@@ -366,8 +379,8 @@ export function proposalPrompt(companion: string, sentence: string, sources: rea
   return [
     `${companion} is a companion in Seshboard. The user wants it to do this regularly: “${sentence.trim()}”.`,
     `Its sources that are on (pick only from these, by name; only what the duty needs): ${sources.filter((s) => s.on).map((s) => s.name).join(', ') || 'none'}.`,
-    'Answer with one JSON object and nothing else: {"name": a short name, "when": {"kind":"brief"} or {"kind":"at","rule":{"kind":"daily"|"weekdays","time":"HH:MM"}} or {"kind":"at","rule":{"kind":"weekly","days":[0-6, Sunday is 0],"time":"HH:MM"}} or {"kind":"every","hours":N (1 or more)} or {"kind":"event","event":"session-finished"|"job-finished"|"pr-changed"}, "sources": [names], "outcome": "tell"|"draft"|"act", "reasons": {"name","when","sources","outcome"} each a few words, such as "from “every morning”" or "only what it needs" or "“tell me” in your sentence"}.',
-    '“Every morning” or “daily” is the brief. Mails and messages to other people are always "draft". Use "act" only when the sentence asks to do something itself.',
+    'Answer with one JSON object and nothing else: {"name": a short name, "when": {"kind":"brief"} or {"kind":"at","rule":{"kind":"daily"|"weekdays","time":"HH:MM"}} or {"kind":"at","rule":{"kind":"weekly","days":[0-6, Sunday is 0],"time":"HH:MM"}} or {"kind":"every","hours":N (1 or more)} or {"kind":"event","event":"session-finished"|"job-finished"|"pr-changed"}, "sources": [names], "outcome": "tell"|"draft"|"act", "repositories": [each GitHub repository the sentence names, as "owner/name"; [] when it names none], "reasons": {"name","when","sources","outcome"} each a few words, such as "from “every morning”" or "only what it needs" or "“tell me” in your sentence"}.',
+    '“Every morning” or “daily” is the brief. Mails and messages to other people are always "draft". Use "act" only when the sentence asks to do something itself. GitHub covers the companion\'s projects: never add a repository the sentence does not name.',
   ].join('\n\n');
 }
 

@@ -1,3 +1,4 @@
+import { NO_SCOPE } from '../../companions/lookGuard.ts';
 import { describe, expect, it, vi } from 'vitest';
 import type { PermissionDecision, PermissionRequest } from '@seshboard/protocol';
 import type { DriverEvents, DriverStatus } from '../provider.ts';
@@ -629,7 +630,7 @@ describe('vibeDriver', () => {
       const { server, driver } = askSetup(discarded);
       forkState.state.session.tokenUsage = { inputTokens: 1_000, outputTokens: 100, totalTokens: 1_100, cachedInputTokens: 200 } as never;
       const look = { name: 'seshboard', config: { command: '/app/node', args: ['/app/seshboard-mcp.mjs'], env: { SESHBOARD_ROLE: 'look' } } };
-      const pending = driver.look!({ sessionId: S, cwd: CWD, prompt: 'Look around.', server: look, tools: ['suggest', 'write_notes'], onFork: () => {} });
+      const pending = driver.look!({ sessionId: S, cwd: CWD, prompt: 'Look around.', server: look, tools: ['suggest', 'write_notes'], scope: NO_SCOPE, onFork: () => {} });
       await vi.waitFor(() => expect(driver.sessions()).toContain('fork-1'));
       // The server goes with the fork alone: the companion's own session keeps its `companion` role.
       expect(server.calls.find((c) => c.method === 'session/fork')!.params).toMatchObject({ agentConfig: { cwd: CWD, mcpServers: [{ transport: 'stdio', name: 'seshboard', command: '/app/node', args: ['/app/seshboard-mcp.mjs'], env: { SESHBOARD_ROLE: 'look' } }] } });
@@ -653,7 +654,7 @@ describe('vibeDriver', () => {
     it('says a look spent unknown tokens when Vibe reports none', async () => {
       forkState.state.session.tokenUsage = null;
       const { server, driver } = askSetup();
-      const pending = driver.look!({ sessionId: S, cwd: CWD, prompt: 'Look around.', server: { name: 'seshboard', config: { command: 'node', args: [], env: {} } }, tools: ['suggest'], onFork: () => {} });
+      const pending = driver.look!({ sessionId: S, cwd: CWD, prompt: 'Look around.', server: { name: 'seshboard', config: { command: 'node', args: [], env: {} } }, tools: ['suggest'], scope: NO_SCOPE, onFork: () => {} });
       await vi.waitFor(() => expect(driver.sessions()).toContain('fork-1'));
       server.notify({ method: 'turn/completed', params: { sessionId: 'fork-1', turn: { id: 't-ask', sessionId: 'fork-1', status: 'completed', error: null } } });
       expect((await pending).usage).toBeNull();

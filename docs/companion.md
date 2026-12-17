@@ -147,7 +147,9 @@ When one of its calls asks or is refused because a path reaches outside its proj
 - **Why not sessions in any folder:** a session needs a project's settings (mode, model, agent, worktree base, instructions) and the rules per project. A folder that is no project has none of these, and nothing in the sidebar would hold the session. A companion that needs one asks you to add the folder to Seshboard. Its own shell and file tools already reach the folder for one-off work.
 - **`list_projects`** names its own projects, then the other Seshboard projects its tools take. Without `project`, a tool picks its only own project, never one of the others.
 - **Its chat restarts** with the new role text when reach changes (`systemOutdated`), as it does when its projects change.
-- **The background look** keeps its own read-only hook (`lookAllows`): reach doesn't change what a look may do.
+- **Its runs of its own** (the look, the brief, events and duties) keep their own hook (`lookCheck` and `workCheck` in `lookGuard.ts`, with a `RunScope`). What they can't do is refused, since nobody is there to ask:
+  - **Files:** reading stays in its reach (its projects, its own folder, the folders you listed, or anywhere), plus the folders and key files of the skills that run may use. Codex reads in its own sandbox instead, which doesn't limit reading.
+  - **`gh`:** `ghScope.ts` reads a command for the chat's guard and for the runs alike (`--repo`, a repository or link as argument, `gh api` paths, GraphQL, `gh search`). Runs get the GitHub source's Repositories (`companion_sources.repos_json`, v114): its projects' remotes, with the new name of a renamed one (`currentGithubName`, asked once before a run with the GitHub source), and the ones you named. All I can access widens reading only. A refusal names the repositories it may use, so the run doesn't search on. Reach doesn't change this.
 - **Shown** as an Anywhere badge on its card in Settings, ", Anywhere" (or ", 2 folders") in its view's header and panel, and in the Rules text. Choosing Anywhere shows a warning before you create or save.
 
 ### Passing on your approval (`on_behalf_of_user`)

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { closestSource, levelGroups, matchSources, mcpToolName, sourceName, sourceTools, sourcesLine, toolGroup, toolsOn, type CompanionSource, type SourceTool } from './companionSources.ts';
+import { closestSource, levelGroups, matchSources, mcpToolName, readRepos, repoName, reposLine, sentenceRepos, sourceName, sourceTools, sourcesLine, toolGroup, toolsOn, withRepos, type CompanionSource, type SourceTool } from './companionSources.ts';
 
 const GMAIL_TOOLS: SourceTool[] = [
   { name: 'search_threads', description: null, group: toolGroup({ name: 'search_threads', readOnly: true }) },
@@ -80,5 +80,28 @@ describe('names and suggestions', () => {
   it('finds the closest name for one it can’t find', () => {
     expect(closestSource(options, '/productiv')?.name).toBe('/productive-api');
     expect(closestSource(options, '/zzz')).toBeNull();
+  });
+});
+
+describe('GitHub’s repositories', () => {
+  it('reads a repository from what you type or paste', () => {
+    for (const text of ['Estruyf/Teleport', ' github.com/estruyf/teleport ', 'https://github.com/estruyf/teleport.git', 'https://github.com/estruyf/teleport/pull/4', 'git@github.com:estruyf/teleport.git']) expect(repoName(text), text).toBe('estruyf/teleport');
+    for (const text of ['teleport', 'estruyf/', 'src/app/main.ts', 'https://ghe.example/estruyf/teleport', '../x', 'a b/c']) expect(repoName(text), text).toBeNull();
+  });
+  it('falls back to its projects for anything it doesn’t know', () => {
+    for (const value of [null, undefined, 'all', { reach: 'everything' }]) expect(readRepos(value)).toEqual({ reach: 'projects', names: [] });
+    expect(readRepos({ reach: 'named', names: ['Octo/Thing', 'octo/thing', 'nope', 3] })).toEqual({ reach: 'named', names: ['octo/thing'] });
+  });
+  it('says the setting in short, and adds repositories to it', () => {
+    expect(reposLine(undefined)).toBe('Its projects');
+    expect(reposLine({ reach: 'named', names: [] })).toBe('Its projects');
+    expect(reposLine({ reach: 'named', names: ['a/b', 'c/d'] })).toBe('Its projects + 2');
+    expect(reposLine({ reach: 'all', names: [] })).toBe('Reads all');
+    // Names kept from before don't come back with it.
+    expect(withRepos({ reach: 'projects', names: ['old/one'] }, ['a/b'])).toEqual({ reach: 'named', names: ['a/b'] });
+    expect(withRepos({ reach: 'all', names: ['c/d'] }, ['a/b'])).toEqual({ reach: 'all', names: ['c/d', 'a/b'] });
+  });
+  it('finds the repositories a sentence names', () => {
+    expect(sentenceRepos('check estruyf/teleport, https://github.com/octo/thing/issues and PRs/issues 24/7.')).toEqual(['estruyf/teleport', 'octo/thing']);
   });
 });

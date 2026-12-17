@@ -54,7 +54,7 @@ import { summarise, type StoredUpNext } from './upNextStore.ts';
 import { limitPrefixes, type LimitStop } from '../usageLimit/usageLimit.ts';
 import type { McpStdioServer } from '../providers/provider.ts';
 import { SDK_DELIVERY } from './sdkDelivery.ts';
-import { lookAllows, LOOK_REASON, workAllows, workBuiltins, WORK_REASON } from '../companions/lookGuard.ts';
+import { lookCheck, workBuiltins, workCheck, type RunScope } from '../companions/lookGuard.ts';
 
 /** A background look's most steps and time (#424): reading several projects takes more than a side question. */
 const LOOK_MAX_TURNS = 30;
@@ -1094,10 +1094,11 @@ export class HostManager {
    * short-lived session in its folder, not a fork of its chat: it starts from its system text (who it is, its scope, its
    * notes index) and the run's prompt, so it costs tens of thousands of tokens, not the whole chat on every step. Its
    * `seshboard` server is in the `look` or `work` role; a PreToolUse hook lets through reading, ToolSearch (to load a
-   * deferred tool) and the look's tools (`lookAllows`) or the tools the run names (`workAllows`). It persists nothing.
+   * deferred tool) and the look's tools (`lookCheck`) or the tools the run names (`workCheck`), both in `scope`: its
+   * folders and its GitHub repositories (nothing but its own folder without one). It persists nothing.
    * Its tokens come back per model, with what it tried that the hook refused and its last tool call.
    */
-  async lookAround(sessionId: string, prompt: string, server: McpStdioServer, timeoutMs = LOOK_TIMEOUT_MS, allowed?: readonly string[]): Promise<AskResult> {
+  async lookAround(sessionId: string, prompt: string, server: McpStdioServer, timeoutMs = LOOK_TIMEOUT_MS, allowed?: readonly string[], scope?: RunScope): Promise<AskResult> {
     const cwd = this.deps.sessionCwd(sessionId);
     if (!cwd) throw new RpcError('NOT_FOUND', 'Unknown session, or its folder is not recorded');
     const profileId = this.deps.sessionProfile(sessionId);
@@ -1109,17 +1110,16 @@ export class HostManager {
     const input: AsyncIterable<SDKUserMessage> = (async function* () {
       yield { type: 'user', message: { role: 'user', content: [{ type: 'text', text: prompt }] }, parent_tool_use_id: null } satisfies SDKUserMessage;
     })();
-    const allows = allowed ? workAllows(allowed) : lookAllows;
-    const reason = allowed ? WORK_REASON : LOOK_REASON;
+    const check = allowed ? workCheck(allowed, scope) : lookCheck(scope);
     const refused: WorkToolCall[] = [];
     let lastTool: WorkToolCall | null = null;
     const guard: HookCallback = async (hook) => {
       const tool = hook as { tool_name?: string; tool_input?: unknown };
       const name = tool.tool_name ?? '';
       const toolInput = (tool.tool_input ?? {}) as Record<string, unknown>;
-      const ok = allows(name, toolInput, cwd);
-      if (!ok) refused.push({ name, input: toolInput });
-      return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: ok ? 'allow' : 'deny', ...(ok ? {} : { permissionDecisionReason: refusalFor(name, toolInput, reason) }) } };
+      const why = check(name, toolInput, cwd);
+      if (why) refused.push({ name, input: toolInput });
+      return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: why ? 'deny' : 'allow', ...(why ? { permissionDecisionReason: refusalFor(name, toolInput, why) } : {}) } };
     };
     const query = sdk.query({
       prompt: input,
@@ -1141,7 +1141,10 @@ export class HostManager {
         maxTurns: LOOK_MAX_TURNS,
         permissionMode: 'default',
         hooks: { PreToolUse: [{ hooks: [guard] }] },
-        canUseTool: async (name, toolInput) => (allows(name, toolInput, cwd) ? { behavior: 'allow', updatedInput: toolInput } : { behavior: 'deny', message: refusalFor(name, toolInput, reason) }),
+        canUseTool: async (name, toolInput) => {
+          const why = check(name, toolInput, cwd);
+          return why ? { behavior: 'deny', message: refusalFor(name, toolInput, why) } : { behavior: 'allow', updatedInput: toolInput };
+        },
         ...(model ? { model } : {}),
         stderr: (data) => this.deps.log('debug', `[claude look] ${data.trimEnd()}`),
       },

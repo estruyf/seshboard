@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AtSign, BookOpen, ChevronDown, ChevronRight, GitPullRequest, Globe, Plus, Slash, SquareStack, X } from 'lucide-react';
-import { BUILTIN_TEXT, isSender, levelGroups, matchSources, needsAttention, sourcesLine, SOURCE_LEVELS, toolsOn, type NamedCompanion, type SourceLevel, type SourceOption, type SourceTool, type SourceView } from '@seshboard/protocol/client';
+import { BUILTIN_TEXT, isGithub, isSender, levelGroups, matchSources, needsAttention, reposLine, sourcesLine, SOURCE_LEVELS, toolsOn, type NamedCompanion, type SourceLevel, type SourceOption, type SourceRepos, type SourceTool, type SourceView } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { shortAge } from '../../lib/format.ts';
 import { toast } from '../../state/toastStore.ts';
@@ -13,6 +13,7 @@ import { Switch } from '../ui/Toggle.tsx';
 import { ConfirmDialog } from '../ConfirmDialog.tsx';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
 import { SuggestionList, useSuggestions } from './SuggestionList.tsx';
+import { SourceReposField } from './SourceReposField.tsx';
 import { Row } from './CompanionSettingsRow.tsx';
 
 /** How many lines the compact card shows before "▸ n more". */
@@ -51,7 +52,7 @@ function useSourceCalls(companion: NamedCompanion) {
   const fail = (what: string) => (e: Error) => toast(`Could not ${what}: ${e.message}`);
   return {
     client,
-    update: (sourceId: string, patch: { on?: boolean; level?: SourceLevel; notes?: string; tools?: Record<string, boolean> }) => void client?.call('companions.updateSource', { id: companion.id, sourceId, ...patch }).catch(fail('change the source')),
+    update: (sourceId: string, patch: { on?: boolean; level?: SourceLevel; notes?: string; tools?: Record<string, boolean>; repos?: SourceRepos }) => void client?.call('companions.updateSource', { id: companion.id, sourceId, ...patch }).catch(fail('change the source')),
     remove: (sourceId: string) => void client?.call('companions.removeSource', { id: companion.id, sourceId }).catch(fail('remove the source')),
     test: async (sourceId: string) => {
       if (!client) return;
@@ -127,6 +128,11 @@ function SourceLine({ companion, source, open, onToggle, onSetup }: { companion:
           <SourceIcon source={source} />
           <span className={`min-w-0 truncate font-mono text-ui ${source.on ? 'text-text' : 'text-muted'}`}>{source.name}</span>
           <span className="shrink-0 text-meta text-faint">{source.kindWord}</span>
+          {isGithub(source) && (
+            <span className="min-w-0 truncate text-meta text-muted" data-companion-source-repos={source.repos?.reach ?? 'projects'}>
+              {reposLine(source.repos)}
+            </span>
+          )}
           <span className="flex shrink-0 items-center gap-1 text-meta text-muted" data-companion-source-status>
             <span aria-hidden className={`size-1.5 rounded-full ${dotClass(source.status.state)}`} />
             {source.status.word}
@@ -178,6 +184,7 @@ function SourceDetails({ companion, source }: { companion: NamedCompanion; sourc
         </Button>
       </p>
       <LevelField source={source} onChange={(level) => calls.update(source.id, { level })} />
+      {isGithub(source) && <SourceReposField name={companion.name} value={source.repos} onChange={(repos) => calls.update(source.id, { repos })} />}
       {source.kind === 'mcp' && source.serverTools.length > 0 && <ToolGroups tools={source.serverTools} level={source.level} overrides={source.tools ?? {}} onChange={(tools) => calls.update(source.id, { tools })} />}
       <div className="flex flex-col gap-1">
         <label htmlFor={`${id}-notes`} className="text-ui text-text">

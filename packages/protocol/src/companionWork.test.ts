@@ -1,3 +1,4 @@
+import { githubHint } from './companionWork.ts';
 import { describe, expect, it } from 'vitest';
 import { lookHold } from './companionLook.ts';
 import { doingLine, effectiveAct, wakeRuleNeeds, briefRule, briefStatusLine, briefStep, defaultWork, inQuietHours, newCompanionWork, nextBrief, QUIET_REASON, SUGGESTED_LIMITS, quietEnd, readWork, TOKENS_REASON, usageToday, WAKES_REASON, workFromLook, workHold, workStatus, type CompanionWork } from './companionWork.ts';
@@ -185,5 +186,26 @@ describe('New companion’s last step', () => {
     expect(NEW_COMPANION_MODE).toBe('check-in');
     expect(newCompanionWork(NEW_COMPANION_MODE)).toMatchObject({ mode: 'check-in', brief: { kind: 'weekdays', time: '08:30' } });
     expect(newCompanionWork('proactive', { kind: 'weekly', days: [1, 3], time: '07:45' })).toMatchObject({ mode: 'proactive', brief: { kind: 'weekly', days: [1, 3], time: '07:45' } });
+  });
+});
+
+describe('githubHint', () => {
+  it('names the repositories first, with one command for each question, and never says to search everywhere', () => {
+    const hint = githubHint({ repos: ['icefirestudios/pointfire-translator-express', 'estruyf/app'], readAll: false });
+    expect(hint).toMatch(/^GitHub: use only these repositories: icefirestudios\/pointfire-translator-express, estruyf\/app\./);
+    expect(hint).toContain('Every other repository is refused');
+    for (const command of ['gh pr list --repo icefirestudios/pointfire-translator-express --state open', '--search "review-requested:@me"', 'gh issue list --repo icefirestudios/pointfire-translator-express --search "comments:0"']) expect(hint).toContain(command);
+    expect(hint).not.toContain('gh search');
+  });
+  it('says there is nothing to check without a repository, and gives no command', () => {
+    const hint = githubHint({ repos: [], readAll: false });
+    expect(hint).toContain('None of your projects has a GitHub repository');
+    expect(hint).toContain('Do not look in other repositories');
+    expect(hint).not.toContain('--repo');
+  });
+  it('lets it read others under All I can access, and change only its own', () => {
+    const hint = githubHint({ repos: ['estruyf/app'], readAll: true });
+    expect(hint).toContain('You may read other repositories when the task needs them, but change nothing outside yours');
+    expect(hint).not.toContain('is refused');
   });
 });

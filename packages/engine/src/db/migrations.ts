@@ -1621,4 +1621,9 @@ export const migrations: readonly string[] = [
   );
   CREATE INDEX question_folders_session ON question_folders (session_id);
   `,
+  // v114: the GitHub repositories a companion's GitHub source may use: its projects' (null, so every source from before
+  // too), those and the ones you named, or reading all you can access. Your choice: kept.
+  `
+  ALTER TABLE companion_sources ADD COLUMN repos_json TEXT;
+  `,
 ];

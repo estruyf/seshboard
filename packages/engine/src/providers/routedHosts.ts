@@ -3,6 +3,7 @@ import { HostManager } from '../host/hostManager.ts';
 import type { AskResult, AskText } from '../host/sideQuestions.ts';
 import type { ProviderHosts } from './providerHosts.ts';
 import type { McpStdioServer } from './provider.ts';
+import type { RunScope } from '../companions/lookGuard.ts';
 
 /**
  * Claude Code's host manager, with the session-level methods routed: a provider's session (GitHub Copilot) goes to
@@ -110,9 +111,9 @@ export class RoutedHostManager extends HostManager {
   }
 
   /** A companion's background look (#424): on its own agent, the provider's when its chat is a provider's. */
-  override async lookAround(sessionId: string, prompt: string, server: McpStdioServer, timeoutMs?: number, allowed?: readonly string[]): Promise<AskResult> {
+  override async lookAround(sessionId: string, prompt: string, server: McpStdioServer, timeoutMs?: number, allowed?: readonly string[], scope?: RunScope): Promise<AskResult> {
     const other = this.providerFor(sessionId);
-    return other ? other.lookAround(sessionId, prompt, server, allowed ?? LOOK_TOOLS) : super.lookAround(sessionId, prompt, server, timeoutMs, allowed);
+    return other ? other.lookAround(sessionId, prompt, server, allowed ?? LOOK_TOOLS, scope) : super.lookAround(sessionId, prompt, server, timeoutMs, allowed, scope);
   }
 
   /** Only Claude Code has a background to send a command to. */

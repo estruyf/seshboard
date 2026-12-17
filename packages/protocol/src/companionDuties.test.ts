@@ -55,7 +55,7 @@ describe('runs', () => {
   });
 });
 
-import { dutyChanges, findDuplicate, heuristicProposal, outcomeConflict, parseDutyProposal, proposalSummary, sentenceRefs, type ProposalSource } from './companionDuties.ts';
+import { dutyChanges, findDuplicate, heuristicProposal, outcomeConflict, parseDutyProposal, proposalPrompt, proposalSummary, sentenceRefs, type ProposalSource } from './companionDuties.ts';
 
 const SOURCES: ProposalSource[] = [
   { id: 's1', name: '/productive-api', level: 'read', on: true },
@@ -86,6 +86,19 @@ describe('proposals', () => {
     expect(loose.outcome).toBe('tell');
     expect(loose.sources).toEqual(['s2']);
     expect(parseDutyProposal('no idea', 'x', SOURCES)).toBeNull();
+  });
+  it('picks GitHub by its plain name', () => {
+    const sources: ProposalSource[] = [...SOURCES, { id: 'gh', name: 'GitHub', level: 'read', on: true }];
+    expect(heuristicProposal('every morning check GitHub for open PRs', sources).sources).toEqual(['gh']);
+    expect(heuristicProposal('every morning check my mail', sources).sources).toEqual([]);
+  });
+  it('keeps the repositories a sentence names, never one only the answer has', () => {
+    const sentence = 'on Mondays check GitHub for open PRs, also in estruyf/teleport, and/or issues';
+    expect(heuristicProposal(sentence, SOURCES).repos).toEqual(['estruyf/teleport']);
+    expect(heuristicProposal('check the issues and PRs/issues 24/7', SOURCES)).not.toHaveProperty('repos');
+    expect(parseDutyProposal('{"repositories":["Estruyf/Teleport","octo/thing"]}', sentence, SOURCES)!.repos).toEqual(['estruyf/teleport']);
+    expect(parseDutyProposal('{"repositories":[]}', sentence, SOURCES)).not.toHaveProperty('repos');
+    expect(proposalPrompt('Pointy', sentence, SOURCES)).toContain('never add a repository the sentence does not name');
   });
   it('finds the names in a sentence, and the closest for one it can’t find', () => {
     const refs = sentenceRefs('check /productiv and @gmail.', SOURCES);
@@ -150,8 +163,8 @@ describe('a run without duty_result', () => {
     expect(toolCallLine({ name: 'Bash', input: { command: `gh api ${'x'.repeat(200)}` } })).toHaveLength(120);
   });
   it('tells a GitHub duty how to use gh outside a repository, and every duty how to load its tools', () => {
-    const prompt = dutyPrompt({ companion: 'Pointy', duty: { name: 'GitHub to-do report', sentence: 'report open PRs', outcome: 'tell' }, sources: [{ name: 'GitHub', level: 'act', notes: '' }], trying: true, repos: ['estruyf/seshboard'] });
-    expect(prompt).toContain('--repo owner/name');
+    const prompt = dutyPrompt({ companion: 'Pointy', duty: { name: 'GitHub to-do report', sentence: 'report open PRs', outcome: 'tell' }, sources: [{ name: 'GitHub', level: 'act', notes: '' }], trying: true, github: { repos: ['estruyf/seshboard'], readAll: false } });
+    expect(prompt).toContain('gh pr list --repo estruyf/seshboard');
     expect(prompt).toContain('estruyf/seshboard');
     expect(prompt).toContain('ToolSearch');
     expect(dutyPrompt({ companion: 'Pointy', duty: { name: 'Mail', sentence: 'check mail', outcome: 'tell' }, sources: [{ name: '@gmail', level: 'read', notes: '' }], trying: false })).not.toContain('--repo');

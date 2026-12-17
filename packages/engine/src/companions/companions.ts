@@ -84,7 +84,12 @@ import {
   BUILTIN_SOURCES,
   BUILTIN_TEXT,
   isBuiltinSource,
+  isGithub,
   isSender,
+  DEFAULT_REPOS,
+  readRepos,
+  type SourceRepos,
+  type RunRepos,
   MAX_SOURCE_NOTES,
   MAX_SOURCES,
   sourceKindWord,
@@ -165,6 +170,8 @@ import { refusedCall } from '../orchestrator/refusedCall.ts';
 import { AgentWaits, MESSAGES_PER_HOUR, MESSAGES_WITHOUT_YOU, MessageLimits, type WaitEnd } from '../orchestrator/agentWaits.ts';
 import { parseRemoteKey, remoteSessionKey } from '../orchestrator/remoteStart.ts';
 import type { CompanionStore, StoredCompanion, StoredCompanionAsk } from './companionStore.ts';
+import type { GithubScope } from './ghScope.ts';
+import type { RunScope } from './lookGuard.ts';
 import { companionScopeCheck, OUT_OF_SCOPE_REASON, outsideFileReason, type ScopeCheck } from './scopeGuard.ts';
 import { systemTempScope, type TempScope } from './tempFolders.ts';
 import { diskFolders, holdsEverything, normaliseFolder, offerFolder, type FolderDisk } from './reachFolders.ts';
@@ -247,7 +254,7 @@ export interface CompanionsDeps {
    * Runs one background look: a read-only fork of the companion's session, with the `look` role's tools, that answers
    * `prompt`. Its tokens (recorded under the companion's session), or why it failed.
    */
-  runLook?(companion: StoredCompanion, sessionId: string, prompt: string): Promise<{ tokens: number | null; error: string | null }>;
+  runLook?(companion: StoredCompanion, sessionId: string, prompt: string, scope: RunScope): Promise<{ tokens: number | null; error: string | null }>;
   /**
    * The agent a profile runs (#424: a companion runs on any agent that can start sessions): its name, and whether it
    * can have a background look (Claude Code's, and a provider's whose driver has `look`). Left out (tests): Claude Code.
@@ -314,11 +321,13 @@ export interface CompanionsDeps {
   /**
    * Runs one turn of its own (the brief, an event, a duty): a fresh, short-lived session with its system text (who it is,
    * its notes index), not a fork of its chat, with the `work` role's server, whose hook lets through reading and only
-   * `allowed`. Its tokens, or why it failed, and what it tried that was refused.
+   * `allowed`, in `scope` (its folders and repositories). Its tokens, or why it failed, and what it tried that was refused.
    */
-  runWork?(companion: StoredCompanion, sessionId: string, prompt: string, allowed: readonly string[]): Promise<{ tokens: number | null; error: string | null; answer?: string | null; refused?: RunToolCall[]; lastTool?: RunToolCall | null }>;
+  runWork?(companion: StoredCompanion, sessionId: string, prompt: string, allowed: readonly string[], scope: RunScope): Promise<{ tokens: number | null; error: string | null; answer?: string | null; refused?: RunToolCall[]; lastTool?: RunToolCall | null }>;
   /** A project's GitHub repository (`owner/name`), for a run that reads GitHub with gh outside it. Null: none. */
   repoOf?(root: string): Promise<string | null>;
+  /** A repository's name on GitHub now (`currentGithubName`, asked once each), null when it can't be told. */
+  currentRepoName?(repo: string): Promise<string | null>;
   /**
    * What its sources are made of (#424, section 3): the skills installed for its profile and projects, the MCP servers
    * and connectors Claude Code reports for it (`refresh` asks again), and `gh auth status`. A key goes where its skill
@@ -368,6 +377,8 @@ interface WorkContext {
   /** The end of a did-on-its-own card's line: why it was allowed to act. */
   because: string;
   allowed: Set<string>;
+  /** The folders it may read and the repositories gh may use. */
+  scope: RunScope;
   reported: number;
   cards: CompanionCard[];
   /** A duty run's duty_result. */
@@ -1272,7 +1283,7 @@ export class Companions {
     this.deps.changed();
     let result: { tokens: number | null; error: string | null };
     try {
-      result = await this.deps.runLook(companion, companion.sessionId!, prompt);
+      result = await this.deps.runLook(companion, companion.sessionId!, prompt, await this.runScope(companion, []));
     } catch (error) {
       result = { tokens: 0, error: (error as Error).message };
     }
@@ -1342,6 +1353,7 @@ export class Companions {
         level: s.level,
         notes: s.notes,
         ...(s.tools ? { tools: s.tools } : {}),
+        ...(s.repos ? { repos: s.repos } : {}),
         name: sourceName(s),
         kindWord: sourceKindWord(s),
         description: skill?.description ?? (s.kind === 'builtin' && isBuiltinSource(s.ref) ? BUILTIN_TEXT[s.ref].line : null),
@@ -1365,7 +1377,7 @@ export class Companions {
    * along, at Read, unless they are there already. A skill it can't find is added only with `anyway`, as Not found: it
    * may not be installed yet, and it is tested again before each run and on Test again.
    */
-  async addSource(id: string, input: { kind: CompanionSource['kind']; ref: string; level: SourceLevel; notes?: string; tools?: Record<string, boolean>; anyway?: boolean }): Promise<string> {
+  async addSource(id: string, input: { kind: CompanionSource['kind']; ref: string; level: SourceLevel; notes?: string; tools?: Record<string, boolean>; repos?: SourceRepos; anyway?: boolean }): Promise<string> {
     const companion = this.deps.store.get(id);
     if (!companion) throw new Error('No such companion.');
     if (input.kind === 'skill') input = { ...input, ref: input.ref.trim().replace(/^\//, '') };
@@ -1378,7 +1390,7 @@ export class Companions {
     const add = (kind: CompanionSource['kind'], ref: string, level: SourceLevel, extra: Partial<CompanionSource> = {}): string => {
       const there = this.deps.store.sourcesOf(id).find((s) => s.kind === kind && s.ref === ref);
       if (there) {
-        if (kind === input.kind && ref === input.ref) this.deps.store.setSource({ ...there, on: true, level, notes, ...(input.tools ? { tools: input.tools } : {}) });
+        if (kind === input.kind && ref === input.ref) this.deps.store.setSource({ ...there, on: true, level, notes, ...(input.tools ? { tools: input.tools } : {}), ...(input.repos && isGithub(input) ? { repos: readRepos(input.repos) } : {}) });
         return there.id;
       }
       if (this.deps.store.sourcesOf(id).length >= MAX_SOURCES) throw new Error(`A companion has at most ${MAX_SOURCES} sources.`);
@@ -1386,7 +1398,7 @@ export class Companions {
       this.deps.store.addSource(id, { id: sourceId, kind, ref, on: true, level, notes: '', ...extra });
       return sourceId;
     };
-    const sourceId = add(input.kind, input.ref, input.level, { notes, ...(input.tools ? { tools: input.tools } : {}) });
+    const sourceId = add(input.kind, input.ref, input.level, { notes, ...(input.tools ? { tools: input.tools } : {}), ...(input.repos && isGithub(input) ? { repos: readRepos(input.repos) } : {}) });
     const added = [sourceId];
     for (const dep of option.comesWith) if (!existing.some((s) => s.kind === 'skill' && s.ref === dep)) added.push(add('skill', dep, 'read'));
     for (const one of added) await this.testSource(id, one, false);
@@ -1394,11 +1406,12 @@ export class Companions {
     return sourceId;
   }
 
-  /** Turns a source on or off, or changes its level, notes or tool overrides. */
-  updateSource(id: string, sourceId: string, patch: Partial<Pick<CompanionSource, 'on' | 'level' | 'notes' | 'tools'>>): void {
+  /** Turns a source on or off, or changes its level, notes, tool overrides or (GitHub) its repositories. */
+  updateSource(id: string, sourceId: string, patch: Partial<Pick<CompanionSource, 'on' | 'level' | 'notes' | 'tools' | 'repos'>>): void {
     const source = this.deps.store.sourcesOf(id).find((s) => s.id === sourceId);
     if (!source) throw new Error('That source is gone.');
-    this.deps.store.setSource({ ...source, ...patch, notes: (patch.notes ?? source.notes).slice(0, MAX_SOURCE_NOTES) });
+    const { repos, ...rest } = patch;
+    this.deps.store.setSource({ ...source, ...rest, ...(repos && isGithub(source) ? { repos: readRepos(repos) } : {}), notes: (patch.notes ?? source.notes).slice(0, MAX_SOURCE_NOTES) });
     this.sourceChanged(id, sourceId);
     this.deps.changed();
   }
@@ -1594,9 +1607,21 @@ export class Companions {
     }
     const trying = kind === 'try';
     const allowed = new Set(this.dutyTools(id, duty, trying));
-    const repos = sources.some((s) => s.kind === 'builtin' && s.ref === 'github') ? await this.reposOf(companion) : [];
-    const prompt = dutyPrompt({ companion: companion.name, duty: { ...duty, outcome: trying && duty.outcome === 'act' ? 'draft' : duty.outcome }, sources: sources.map((s) => ({ name: sourceName(s), level: s.level, notes: s.notes })), trying, repos });
-    const ran = await this.runOwn(companion, { kind: trying ? 'try' : 'duty', ref: duty.id, source: `duty:${duty.id ?? 'draft'}`, because: `“${duty.name}” is on Do it.`, allowed }, trying ? `${prompt}\n\nThis is a try before the user saves the duty: report what you would do; act on nothing.` : prompt);
+    const github = sources.find(isGithub);
+    const scope = await this.runScope(companion, sources);
+    // GitHub alone, and no repository it may use: nothing to run, so it costs nothing, and its status says why.
+    if (github && sources.length === 1 && !scope.github.repos.length && !scope.github.readAll) {
+      const reason = 'None of its projects has a GitHub repository.';
+      const run: DutyRun = { at, kind, result: 'failed', summary: reason, tokens: null, error: reason, ms: Date.now() - started };
+      if (stored && kind === 'run') {
+        const fresh = this.deps.store.dutiesOf(id).find((d) => d.id === stored.id) ?? stored;
+        this.deps.store.putDuty(id, { ...fresh, runs: withRun(fresh.runs, run), skip: null }, fresh.createdAt);
+        this.deps.changed();
+      }
+      return run;
+    }
+    const prompt = dutyPrompt({ companion: companion.name, duty: { ...duty, outcome: trying && duty.outcome === 'act' ? 'draft' : duty.outcome }, sources: sources.map((s) => ({ name: sourceName(s), level: s.level, notes: s.notes })), trying, github: scope.hint });
+    const ran = await this.runOwn(companion, { kind: trying ? 'try' : 'duty', ref: duty.id, source: `duty:${duty.id ?? 'draft'}`, because: `“${duty.name}” is on Do it.`, allowed, scope }, trying ? `${prompt}\n\nThis is a try before the user saves the duty: report what you would do; act on nothing.` : prompt);
     const context = ran.result;
     const result = context?.found ? 'found' : ran.error || !context ? 'failed' : 'nothing';
     // No duty_result: say why (a refused tool, or it stopped), and the last thing it tried.
@@ -1698,6 +1723,7 @@ export class Companions {
       if (answer?.answer) proposal = parseDutyProposal(answer.answer, text, sources);
     }
     proposal ??= heuristicProposal(text, sources.filter((s) => s.on));
+    proposal = await this.reposToAdd(companion, proposal);
     const duplicate = findDuplicate(proposal, this.deps.store.dutiesOf(id));
     return { proposal, duplicate: duplicate ? { id: duplicate.id, name: duplicate.name } : null };
   }
@@ -1707,7 +1733,7 @@ export class Companions {
     const sentence = cardText(args.sentence, MAX_DUTY_SENTENCE);
     if (!sentence) return fail('propose_duty needs the sentence.');
     const sources = this.proposalSources(companion.id);
-    const proposal = parseDutyProposal(JSON.stringify({ name: args.name, when: args.when, sources: args.sources, outcome: args.outcome }), sentence, sources) ?? heuristicProposal(sentence, sources.filter((s) => s.on));
+    const proposal = await this.reposToAdd(companion, parseDutyProposal(JSON.stringify({ name: args.name, when: args.when, sources: args.sources, outcome: args.outcome }), sentence, sources) ?? heuristicProposal(sentence, sources.filter((s) => s.on)));
     const duplicate = findDuplicate(proposal, this.deps.store.dutiesOf(companion.id));
     const nameOf = (sid: string) => sources.find((s) => s.id === sid)?.name ?? 'a source';
     if (duplicate) {
@@ -1840,11 +1866,50 @@ export class Companions {
     this.deps.cardsChanged?.(id, this.deps.store.cardsOf(id));
   }
 
-  /** Its projects' GitHub repositories (`owner/name`), for gh outside them: a companion's folder is no repository. */
-  private async reposOf(companion: StoredCompanion): Promise<string[]> {
-    if (!this.deps.repoOf) return [];
-    const repos = await Promise.all(this.toolProjectsOf(companion).slice(0, 20).map((p) => this.deps.repoOf!(p.root).catch(() => null)));
-    return [...new Set(repos.filter((r): r is string => !!r))];
+  /**
+   * The repositories GitHub's source gives its runs: every remote of its projects (its picks, whatever its reach; all of
+   * them for All projects) and the ones you named. `hint` has the names the run is told, as they are on GitHub now;
+   * `repos` also the name from before a rename, so either matches without asking GitHub on each command.
+   */
+  private async githubScope(companion: StoredCompanion, renames = true): Promise<GithubScope & { hint: RunRepos }> {
+    const setting = this.deps.store.sourcesOf(companion.id).find(isGithub)?.repos ?? DEFAULT_REPOS;
+    const own = await Promise.all(this.projectsOf(companion).map(async (p) => [await this.deps.repoOf?.(p.root).catch(() => null), ...(this.deps.reposOf?.(p.root) ?? [])]));
+    const named = [...new Set([...own.flat(), ...(setting.reach === 'projects' ? [] : setting.names)].flatMap((r) => (r ? [r.toLowerCase()] : [])))];
+    // Without GitHub's source (a skill's shell only), no lookup: the name of the remote still works with gh.
+    const now = renames ? await Promise.all(named.map(async (r) => (await this.deps.currentRepoName?.(r).catch(() => null)) ?? r)) : named;
+    const readAll = setting.reach === 'all';
+    return { repos: [...new Set([...now, ...named])], readAll, hint: { repos: [...new Set(now)], readAll } };
+  }
+
+  /**
+   * What a run of its own reaches: the repositories of GitHub's source, and the folders its file reads stay in (its
+   * projects, the folders you chose, and what the skills among `sources` read: their own folder and their key).
+   */
+  private async runScope(companion: StoredCompanion, sources: readonly CompanionSource[]): Promise<RunScope & { hint: RunRepos }> {
+    // Only a run with GitHub's source or a skill's shell can run gh: the others ask nothing about repositories.
+    const { hint, ...github } = sources.some((s) => isGithub(s) || s.kind === 'skill') ? await this.githubScope(companion, sources.some(isGithub)) : { repos: [], readAll: false, hint: { repos: [], readAll: false } };
+    const all = sources.some((s) => s.kind === 'skill') ? (this.deps.sources?.skills(companion) ?? []) : [];
+    const skills = sources.flatMap((s) => (s.kind === 'skill' ? (findSkill(all, s.ref) ?? []) : []));
+    return {
+      github,
+      hint,
+      roots: [this.folderOf(companion.id), ...this.projectsOf(companion).map((p) => p.root), ...(companion.reach === 'folders' ? companion.folders : []), ...skills.flatMap((s) => (s.keyPath ? [s.dir, s.keyPath] : [s.dir]))],
+      reach: companion.reach,
+      home: this.deps.home ?? homedir(),
+      temp: this.deps.temp ?? systemTempScope(),
+    };
+  }
+
+  /** The repositories a duty's sentence names that GitHub's source doesn't reach yet: the form offers to add them. None without a GitHub source. */
+  private async reposToAdd(companion: StoredCompanion, proposal: DutyProposal): Promise<DutyProposal> {
+    const { repos, ...rest } = proposal;
+    const github = this.deps.store.sourcesOf(companion.id).find(isGithub);
+    // Also while the duty has no GitHub yet: the form offers them once you add it.
+    if (!repos?.length || !github) return rest;
+    const scope = await this.githubScope(companion);
+    // All I can access reads them already; only changing one needs it named.
+    const missing = scope.readAll && proposal.outcome !== 'act' ? [] : repos.filter((r) => !scope.repos.includes(r));
+    return missing.length ? { ...rest, repos: missing } : rest;
   }
 
   /**
@@ -1858,7 +1923,7 @@ export class Companions {
     this.deps.changed();
     let result: { tokens: number | null; error: string | null; answer?: string | null; refused?: RunToolCall[]; lastTool?: RunToolCall | null };
     try {
-      result = await this.deps.runWork(companion, companion.sessionId, prompt, [...ctx.allowed]);
+      result = await this.deps.runWork(companion, companion.sessionId, prompt, [...ctx.allowed], ctx.scope);
     } catch (error) {
       result = { tokens: null, error: (error as Error).message };
     } finally {
@@ -1895,6 +1960,7 @@ export class Companions {
     // Under Check in a duty may read and draft, never act.
     for (const duty of live) this.dutyTools(id, proactive ? duty : { ...duty, outcome: duty.outcome === 'act' ? 'draft' : duty.outcome }, false).forEach((t) => allowed.add(t));
     if (!proactive) allowed.delete('report_action');
+    const scope = await this.runScope(companion, working);
     const all = this.deps.store.suggestionsOf(id);
     const prompt = briefPrompt({
       name: companion.name,
@@ -1904,10 +1970,10 @@ export class Companions {
       recent: all.filter((s) => s.state === 'new').map((s) => s.text),
       duties: live.map((d) => ({ id: d.id, name: d.name, sentence: d.sentence, outcome: !proactive && d.outcome === 'act' ? 'draft' : d.outcome, sources: sources.filter((s) => d.sources.includes(s.id)).map((s) => ({ name: sourceName(s), level: s.level, notes: s.notes })) })),
       sources: working.map((s) => ({ name: sourceName(s), notes: s.notes })),
-      repos: working.some((s) => s.kind === 'builtin' && s.ref === 'github') ? await this.reposOf(companion) : [],
+      github: scope.hint,
     });
     this.looking.set(id, 0);
-    const ran = await this.runOwn(companion, { kind: 'brief', ref: null, source: 'brief', because: 'It works Proactive.', allowed, items: [], duties: live.map((d) => ({ id: d.id, name: d.name })) }, prompt);
+    const ran = await this.runOwn(companion, { kind: 'brief', ref: null, source: 'brief', because: 'It works Proactive.', allowed, scope, items: [], duties: live.map((d) => ({ id: d.id, name: d.name })) }, prompt);
     const made = this.looking.get(id) ?? 0;
     this.looking.delete(id);
     if (!this.deps.store.get(id)) return;
@@ -2062,7 +2128,7 @@ export class Companions {
     const label = WAKE_EVENT_TEXT[fire.event].before;
     if (act === 'do' && !missing.length && this.deps.runWork && companion.sessionId) {
       const allowed = new Set<string>([...WAKE_EVENT_TEXT[fire.event].needs, 'report_action', 'notify_me', 'list_sessions', 'read_session', 'list_projects', 'read_notes', 'find_sessions']);
-      const ran = await this.runOwn(companion, { kind: 'event', ref: fire.event, source: `event:${fire.event}`, because: `“${label}” is on Do it.`, allowed }, eventPrompt(companion.name, fire, setting));
+      const ran = await this.runOwn(companion, { kind: 'event', ref: fire.event, source: `event:${fire.event}`, because: `“${label}” is on Do it.`, allowed, scope: await this.runScope(companion, []) }, eventPrompt(companion.name, fire, setting));
       if (!ran.reported) this.addCard(companion, { kind: 'event', icon: 'event', title: fire.title, line: ran.error ? `${fire.line} It tried to act and failed: ${ran.error}` : `${fire.line} It looked and did nothing.`, actions: fireActions(fire), ref: fire.key, tokens: ran.tokens });
       return;
     }
