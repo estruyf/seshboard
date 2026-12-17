@@ -3350,7 +3350,8 @@ async function actionMenuChecks(win: BrowserWindow): Promise<string> {
   win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Right', modifiers: ['alt'] });
   if (!(await waitInPage(win, `(${order}) === ${JSON.stringify(moved)}`, 3_000))) return `failed: ⌥→ on the pill gave the order ${await js(order)}, not ${moved}`;
   await settle(win);
-  if ((await js(order)) !== moved) return `failed: the order went back to ${await js(order)} after the list was read again`;
+  // The list asked for when Smoke three was added can still come in after the move; the one read after it has the new order.
+  if (!(await waitInPage(win, `(${order}) === ${JSON.stringify(moved)}`, 3_000))) return `failed: the order went back to ${await js(order)} after the list was read again`;
 
   // In a row too narrow for them all, the pills that don't fit go behind "N more"; its menu items have the same context menu.
   const row = "document.querySelector('[data-current-session] [data-action-pills]')";
@@ -4201,7 +4202,7 @@ async function runSettingsSearchStep(win: BrowserWindow): Promise<string> {
       }
       await js(`document.querySelector('[data-setting-result="${id}"]').click()`);
       if (await waitInPage(win, `document.querySelector('[data-settings-page="${page}"] [data-setting-flash="${id}"]')`, 3_000)) landed += 1;
-      else missed.push(`${id}: did not land on ${page}`);
+      else missed.push(`${id}: did not land on ${page} (${String(await js(`(() => { const shown = document.querySelector('[data-settings-page]'); return 'page ' + (shown?.dataset.settingsPage ?? 'none') + ', flash ' + (document.querySelector('[data-setting-flash]')?.dataset.settingFlash ?? 'none') + ', ' + (shown?.innerText.length ?? 0) + ' characters, focus on ' + document.activeElement?.tagName; })()`))})`);
     }
   }
   if (missed.length) return `failed: ${missed.join('; ')}`;
